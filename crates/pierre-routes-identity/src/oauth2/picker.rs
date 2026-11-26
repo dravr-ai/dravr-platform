@@ -53,6 +53,7 @@ use pierre_contremaitre::consent_strings::{
     KEY_STEP_UP_STREAM_RECOVERY_DAILY, KEY_STEP_UP_STREAM_SLEEP, KEY_STEP_UP_STREAM_TRAINING_LOAD,
     KEY_STEP_UP_STREAM_WORKOUT, KEY_STEP_UP_T2_DISCLOSURE, KEY_STEP_UP_TITLE,
 };
+use pierre_contremaitre::consent_strings::{KEY_STEP_UP_LASTS_DAY, KEY_STEP_UP_LASTS_HOUR};
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::constants::time_constants;
 use pierre_core::html::escape_html_attribute;
@@ -266,6 +267,17 @@ impl GrantChoice {
     pub(super) const fn is_preset(&self) -> bool {
         matches!(self.offer, Offer::Requested { .. })
     }
+
+    /// The streams a step-up screen lists, as markup ([`step_up_html`]);
+    /// `None` for any other screen.
+    pub(super) fn step_up_streams(&self, text: &ConsentText<'_>) -> Option<Vec<String>> {
+        match &self.offer {
+            Offer::Requested { details, .. } if details.preset().requires_step_up() => {
+                Some(step_up_stream_labels(details, text))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// A hidden form field.
@@ -334,20 +346,49 @@ fn preset_lines(details: &ResolvedDetails, text: &ConsentText<'_>) -> (String, S
     )
 }
 
-/// How long a preset grant lasts: whole days, else hours rounded up.
-fn lasts_line(details: &ResolvedDetails, text: &ConsentText<'_>) -> String {
+/// How long a preset grant lasts: its count, the line for any count, and the
+/// step-up screen's line for a count of one. Whole days, else hours rounded up.
+fn lasts(details: &ResolvedDetails) -> (i64, &'static str, &'static str) {
     let seconds = details.lifetime().num_seconds();
     let day = i64::from(time_constants::SECONDS_PER_DAY);
     if seconds % day == 0 {
-        text.html(
+        (
+            seconds / day,
             KEY_CONSENT_GRANT_LASTS_DAYS,
-            &[&(seconds / day).to_string()],
+            KEY_STEP_UP_LASTS_DAY,
         )
     } else {
         let hour = i64::from(time_constants::SECONDS_PER_HOUR);
-        let hours = (seconds + hour - 1) / hour;
-        text.html(KEY_CONSENT_GRANT_LASTS_HOURS, &[&hours.to_string()])
+        (
+            (seconds + hour - 1) / hour,
+            KEY_CONSENT_GRANT_LASTS_HOURS,
+            KEY_STEP_UP_LASTS_HOUR,
+        )
     }
+}
+
+/// How long a preset grant lasts, on the plain screen and the picker.
+///
+/// They keep the line for any count, "1 hours" included: a line of their own
+/// for one would join the text every remembered grant was approved under, and
+/// ask each of them again.
+fn lasts_line(details: &ResolvedDetails, text: &ConsentText<'_>) -> String {
+    let (count, any, _) = lasts(details);
+    text.html(any, &[&count.to_string()])
+}
+
+/// How long a step-up lasts: a count of one reads its own line ("1 hour"),
+/// the singular English, French, Spanish, German and Portuguese all give a
+/// whole count of one. Until the catalogue words that line, the line for any
+/// count.
+fn step_up_lasts_line(details: &ResolvedDetails, text: &ConsentText<'_>) -> String {
+    let (count, any, one) = lasts(details);
+    let key = if count == 1 && !text.line(one).is_empty() {
+        one
+    } else {
+        any
+    };
+    text.html(key, &[&count.to_string()])
 }
 
 /// The picker: Everything preselected with the Admin access box beside it,
@@ -466,24 +507,18 @@ fn step_up_html(
         r#"<div class="scopes grant-requested step-up"><p class="grant-label">{}</p><p>{} {}</p><p class="step-up-host">{}</p>"#,
         text.html(KEY_STEP_UP_TITLE, &[client]),
         text.html(KEY_STEP_UP_T2_DISCLOSURE, &[client]),
-        lasts_line(details, text),
+        step_up_lasts_line(details, text),
         text.html(KEY_STEP_UP_HOST, &[client]),
     );
-    let streams = details.picked_streams();
-    if !streams.is_empty() {
+    let labels = step_up_stream_labels(details, text);
+    if !labels.is_empty() {
         write!(
             html,
             r#"<p class="grant-label">{}</p><ul class="step-up-streams">"#,
             text.html(KEY_STEP_UP_STREAMS_TITLE, &[client])
         )
         .ok();
-        for stream in streams {
-            // A stream with no label is named as owl names it: the screen
-            // never hides what the request reads.
-            let label = step_up_stream_key(stream)
-                .map(|key| text.html(key, &[]))
-                .filter(|label| !label.is_empty())
-                .unwrap_or_else(|| escape_html_attribute(stream.name()));
+        for label in labels {
             write!(html, "<li>{label}</li>").ok();
         }
         html.push_str("</ul>");
@@ -503,6 +538,24 @@ fn step_up_html(
     html.push_str(&hidden(FIELD_DIGEST, review_digest));
     html.push_str("</div>");
     html
+}
+
+/// The streams a step-up's `details` read, each as markup the screen names
+/// it by: the list under its streams title and its express-consent line both
+/// read these, so the line never names fewer streams than the list shows.
+fn step_up_stream_labels(details: &ResolvedDetails, text: &ConsentText<'_>) -> Vec<String> {
+    details
+        .picked_streams()
+        .into_iter()
+        .map(|stream| {
+            // A stream with no label is named as owl names it: the screen
+            // never hides what the request reads.
+            step_up_stream_key(stream)
+                .map(|key| text.html(key, &[]))
+                .filter(|label| !label.is_empty())
+                .unwrap_or_else(|| escape_html_attribute(stream.name()))
+        })
+        .collect()
 }
 
 /// The step-up screen's label of `stream`, one of those a one-off question

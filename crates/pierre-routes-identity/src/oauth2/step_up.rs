@@ -28,6 +28,8 @@
 //! checked on every call besides (the stricter carrier wins), and the
 //! athlete's `sensitive_t2` switch at every read.
 
+use std::collections::HashMap;
+
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Redirect, Response};
 use dravr_tronc::dates::{Timestamp, Zone};
@@ -36,6 +38,7 @@ use pierre_auth::oauth2_server::cimd::host_profile_tier;
 use pierre_auth::oauth2_server::endpoints::CheckedAuthorization;
 use pierre_auth::oauth2_server::models::{AuthorizeRequest, OAuth2Error};
 use pierre_auth::security::cookies::auth_cookie_name_on;
+use pierre_contremaitre::consent_strings::KEY_SIGN_IN_STEP_UP_REASON;
 use pierre_core::errors::AppError;
 use pierre_core::models::{
     ChildGrant, GrantApproval, HostProfileBasis, OAuthClientGrant, StepUpTerms, OWNER_VERIFIED_ACR,
@@ -44,8 +47,26 @@ use pierre_core::models::{
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+use super::consent_copy::{client_label, client_span};
+use super::consent_text::ConsentText;
 use super::session::SignInCookie;
 use super::{OAuth2Context, OAuth2Routes};
+
+/// The hosted sign-in's query parameter marking a sign-in a step-up sent the
+/// athlete to, so the page says why it asks ([`OAuth2Routes::step_up_sign_in_reason`]).
+/// It only asks the page to look: the page says so only for a request it
+/// resolves to a step-up itself.
+pub(super) const STEP_UP_SIGN_IN_PARAM: &str = "step_up";
+
+/// `login_url`, the hosted sign-in for a pending request, marked as a sign-in
+/// a step-up asks for when `checked` is one.
+pub(super) fn mark_step_up_sign_in(login_url: &mut String, checked: &CheckedAuthorization) {
+    if asks_step_up(checked.details.as_ref()) {
+        login_url.push('&');
+        login_url.push_str(STEP_UP_SIGN_IN_PARAM);
+        login_url.push_str("=1");
+    }
+}
 
 /// The refusal of a step-up whose client holds no live grant to step up.
 pub(super) const STEP_UP_NEEDS_A_GRANT: &str = "step-up needs a live grant";
@@ -162,7 +183,50 @@ impl OAuth2Routes {
             return None;
         }
         info!("Step-up authorization without a fresh sign-in, redirecting to login");
-        Some(Redirect::to(&Self::build_login_url_with_oauth_params(request)).into_response())
+        let mut login_url = Self::build_login_url_with_oauth_params(request);
+        mark_step_up_sign_in(&mut login_url, checked);
+        Some(Redirect::to(&login_url).into_response())
+    }
+
+    /// What the hosted sign-in says above its form for `params`, in
+    /// `locale`: that the app asked for sensitive health data, so the athlete
+    /// signs in again to confirm it is them. Markup, the app's name escaped.
+    ///
+    /// Only for a page marked as a step-up's sign-in
+    /// ([`STEP_UP_SIGN_IN_PARAM`]) whose request resolves, as the authorize
+    /// step resolves it, to a step-up: the mark alone names no app and
+    /// claims nothing. `None` otherwise, and while the catalogue does not word
+    /// the line.
+    pub(super) async fn step_up_sign_in_reason(
+        context: &OAuth2Context,
+        params: &HashMap<String, String>,
+        locale: &str,
+    ) -> Option<String> {
+        params.get(STEP_UP_SIGN_IN_PARAM)?;
+        let text = ConsentText::new(&context.strings, locale);
+        if text.line(KEY_SIGN_IN_STEP_UP_REASON).is_empty() {
+            return None;
+        }
+        let resolved = Self::resolve_authorize_params(context, params.clone())
+            .await
+            .ok()?;
+        let request = Self::parse_authorize_request(&resolved.params).ok()?;
+        let checked = Self::authorization_server(context)
+            .check_authorize_request(&request)
+            .await
+            .ok()?;
+        if !asks_step_up(checked.details.as_ref()) {
+            warn!(
+                client_id = %request.client_id,
+                "sign-in marked as a step-up's for a request that is not one"
+            );
+            return None;
+        }
+        let client = client_span(client_label(
+            checked.client_name.as_deref(),
+            &request.client_id,
+        ));
+        Some(text.html(KEY_SIGN_IN_STEP_UP_REASON, &[&client]))
     }
 
     /// Record `approval` as a child of the client's live grant for

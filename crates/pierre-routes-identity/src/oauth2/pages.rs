@@ -17,17 +17,17 @@ use pierre_auth::oauth2_server::{
 };
 use pierre_contremaitre::consent_strings::{
     KEY_CONSENT_ALLOW, KEY_CONSENT_DENY, KEY_CONSENT_FIRST_PARTY_ONLY, KEY_CONSENT_LEAD,
-    KEY_CONSENT_LIST_PAIR, KEY_CONSENT_PRIVACY_POLICY, KEY_CONSENT_RETURNS_TO,
-    KEY_CONSENT_REVOKE_ANYTIME, KEY_CONSENT_ROLE_COACH, KEY_CONSENT_SCOPES_TITLE,
-    KEY_CONSENT_SIGNED_IN_AS, KEY_CONSENT_TERMS, KEY_CONSENT_TITLE,
-    KEY_CONSENT_USE_ANOTHER_ACCOUNT, KEY_ERROR_TITLE, KEY_ERROR_TRY_AGAIN,
+    KEY_CONSENT_PRIVACY_POLICY, KEY_CONSENT_RETURNS_TO, KEY_CONSENT_REVOKE_ANYTIME,
+    KEY_CONSENT_ROLE_COACH, KEY_CONSENT_SCOPES_TITLE, KEY_CONSENT_SIGNED_IN_AS, KEY_CONSENT_TERMS,
+    KEY_CONSENT_TITLE, KEY_CONSENT_USE_ANOTHER_ACCOUNT, KEY_ERROR_TITLE, KEY_ERROR_TRY_AGAIN,
 };
 use pierre_core::html::{escape_html_attribute, oauth_error_page, with_hosted_page_css};
 use url::Url;
 
 use super::admin_access::admin_access_box;
 use super::consent_copy::{
-    client_span, express_consent_line, health_line, outside_quebec_line, trust_line, ClientTrust,
+    client_label, client_span, express_consent_line, health_line, named_list, outside_quebec_line,
+    step_up_express_line, trust_line, ClientTrust,
 };
 use super::consent_text::ConsentText;
 use super::login_text::{LoginPageLabels, LoginText};
@@ -71,6 +71,9 @@ pub struct LoginHtmlParams<'a> {
     pub google_start_url: Option<&'a str>,
     /// The form's text in the athlete's language
     pub labels: &'a LoginPageLabels,
+    /// Why the page asks before a step-up, as markup
+    /// (`OAuth2Routes::step_up_sign_in_reason`); `None` on any other sign-in
+    pub step_up_reason: Option<&'a str>,
 }
 
 impl fmt::Debug for LoginHtmlParams<'_> {
@@ -94,6 +97,7 @@ impl fmt::Debug for LoginHtmlParams<'_> {
                 &self.google_start_url.map(|_| "[REDACTED]"),
             )
             .field("labels", &self.labels)
+            .field("step_up_reason", &self.step_up_reason)
             .finish()
     }
 }
@@ -216,6 +220,10 @@ impl OAuth2Routes {
     const GOOGLE_SIGN_IN_BLOCK: &'static str = r#"<p class="fineprint">{{T_OR}}</p>
         <a class="btn btn-secondary btn-block" href="{{GOOGLE_START_URL}}">{{T_GOOGLE}}</a>"#;
 
+    /// The login form's field carrying a step-up's mark through a failed
+    /// password and back.
+    const STEP_UP_FIELD: &'static str = r#"<input type="hidden" name="step_up" value="1">"#;
+
     /// OAuth login error template embedded at compile-time
     /// Loaded with `include_str`!() to avoid blocking filesystem IO at runtime
     const OAUTH_LOGIN_ERROR_TEMPLATE: &'static str =
@@ -250,10 +258,7 @@ impl OAuth2Routes {
             role,
             grant_choice,
         } = reader;
-        let client_label = client_name
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&request.client_id);
+        let client_label = client_label(client_name, &request.client_id);
         let switch_account_url = Self::authorize_params_url("/oauth2/login", request);
         let html = Self::generate_consent_html(ConsentHtmlParams {
             client_id: &request.client_id,
@@ -337,6 +342,22 @@ impl OAuth2Routes {
                 &escape_html_attribute(params.default_password),
             )
             .replace("{{GOOGLE_SIGN_IN}}", &google_sign_in)
+            // The reason is shown, and the form carries the mark back on a
+            // failed password, only for a sign-in a step-up asked for.
+            .replace(
+                "{{STEP_UP_REASON}}",
+                &params.step_up_reason.map_or_else(String::new, |reason| {
+                    format!(r#"<p class="disclosure">{reason}</p>"#)
+                }),
+            )
+            .replace(
+                "{{STEP_UP_FIELD}}",
+                if params.step_up_reason.is_some() {
+                    Self::STEP_UP_FIELD
+                } else {
+                    ""
+                },
+            )
             // Last: the client's own text, so nothing in it is expanded.
             .replace(
                 "{{AUTHORIZATION_DETAILS}}",
@@ -372,6 +393,13 @@ impl OAuth2Routes {
             .collect();
 
         let trust = ClientTrust::of(params.client_id, params.redirect_uri);
+        // A step-up names in its express consent the streams it lists; every
+        // other screen keeps the line its kind of grant reads.
+        let express_line = params
+            .grant_choice
+            .and_then(|choice| choice.step_up_streams(text))
+            .and_then(|streams| step_up_express_line(params.client_label, &streams, text))
+            .unwrap_or_else(|| express_consent_line(params.client_label, preset, text));
 
         let client = client_span(params.client_label);
         let admin_box = if params.role.admin {
@@ -441,10 +469,7 @@ impl OAuth2Routes {
                 "{{OUTSIDE_QUEBEC_LINE}}",
                 &outside_quebec_line(&trust, params.client_label, text),
             )
-            .replace(
-                "{{EXPRESS_CONSENT_LINE}}",
-                &express_consent_line(params.client_label, preset, text),
-            )
+            .replace("{{EXPRESS_CONSENT_LINE}}", &express_line)
             .replace("{{ADMIN_ACCESS}}", &admin_box)
             .replace("{{CLIENT_ID}}", &escape_html_attribute(params.client_id))
             .replace(
@@ -563,16 +588,23 @@ impl OAuth2Routes {
                     urlencoding::encode(form.get("dpop_jkt").map_or("", |v| v)).as_ref(),
                 ),
             )
-            // A pushed request's retry carries its request_uri (RFC 9126);
-            // a request sent in the query carries none.
+            // The retry carries what the request names besides: a pushed
+            // request's request_uri (RFC 9126), a request's own
+            // authorization_details (RFC 9396), without which a one-off
+            // question would come back as a plain request, and a step-up's
+            // mark, so the page says again why it asks.
             .replace(
-                "{{REQUEST_URI_PARAM}}",
-                &form
-                    .get("request_uri")
-                    .filter(|v| !v.is_empty())
-                    .map_or_else(String::new, |v| {
-                        escape_html_attribute(&format!("&request_uri={}", urlencoding::encode(v)))
-                    }),
+                "{{OPTIONAL_PARAMS}}",
+                &escape_html_attribute(
+                    &["request_uri", "authorization_details", "step_up"]
+                        .into_iter()
+                        .filter_map(|name| {
+                            form.get(name)
+                                .filter(|v| !v.is_empty())
+                                .map(|v| format!("&{name}={}", urlencoding::encode(v)))
+                        })
+                        .collect::<String>(),
+                ),
             );
 
         (status, Html(error_html)).into_response()
@@ -600,17 +632,12 @@ pub(super) fn first_party_only_line(
     client: &str,
     text: &ConsentText<'_>,
 ) -> String {
-    let Some((last, rest)) = sources.split_last() else {
+    let escaped: Vec<String> = sources
+        .iter()
+        .map(|source| escape_html_attribute(source))
+        .collect();
+    let Some(named) = named_list(&escaped, text) else {
         return String::new();
-    };
-    let last = escape_html_attribute(last);
-    let named = if rest.is_empty() {
-        last
-    } else {
-        text.html(
-            KEY_CONSENT_LIST_PAIR,
-            &[&escape_html_attribute(&rest.join(", ")), &last],
-        )
     };
     format!(
         r#"<p class="disclosure">{}</p>"#,
