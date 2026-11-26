@@ -33,7 +33,9 @@ use std::collections::HashMap;
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Redirect, Response};
 use dravr_tronc::dates::{Timestamp, Zone};
-use pierre_auth::oauth2_server::authorization_details::ResolvedDetails;
+use pierre_auth::oauth2_server::authorization_details::{
+    parse_authorization_details, ResolvedDetails,
+};
 use pierre_auth::oauth2_server::cimd::host_profile_tier;
 use pierre_auth::oauth2_server::endpoints::CheckedAuthorization;
 use pierre_auth::oauth2_server::models::{AuthorizeRequest, OAuth2Error};
@@ -193,10 +195,12 @@ impl OAuth2Routes {
     /// signs in again to confirm it is them. Markup, the app's name escaped.
     ///
     /// Only for a page marked as a step-up's sign-in
-    /// ([`STEP_UP_SIGN_IN_PARAM`]) whose request resolves, as the authorize
-    /// step resolves it, to a step-up: the mark alone names no app and
-    /// claims nothing. `None` otherwise, and while the catalogue does not word
-    /// the line.
+    /// ([`STEP_UP_SIGN_IN_PARAM`]) whose request names a step-up preset, for
+    /// a client Dravr has stored (a step-up needs a live grant, so its client
+    /// always is): the mark alone names no app and claims nothing. Read from
+    /// stored data only, so a page anyone can open with the mark never makes
+    /// the server fetch a client's metadata. `None` otherwise, and while the
+    /// catalogue does not word the line.
     pub(super) async fn step_up_sign_in_reason(
         context: &OAuth2Context,
         params: &HashMap<String, String>,
@@ -211,19 +215,23 @@ impl OAuth2Routes {
             .await
             .ok()?;
         let request = Self::parse_authorize_request(&resolved.params).ok()?;
-        let checked = Self::authorization_server(context)
-            .check_authorize_request(&request)
-            .await
-            .ok()?;
-        if !asks_step_up(checked.details.as_ref()) {
+        let requested =
+            parse_authorization_details(request.authorization_details.as_deref()?).ok()?;
+        if !requested.preset().requires_step_up() {
             warn!(
                 client_id = %request.client_id,
                 "sign-in marked as a step-up's for a request that is not one"
             );
             return None;
         }
+        let client = context
+            .oauth2_server
+            .get_client(&request.client_id)
+            .await
+            .ok()
+            .flatten()?;
         let client = client_span(client_label(
-            checked.client_name.as_deref(),
+            client.client_name.as_deref(),
             &request.client_id,
         ));
         Some(text.html(KEY_SIGN_IN_STEP_UP_REASON, &[&client]))

@@ -1520,3 +1520,67 @@ async fn a_failed_password_before_a_step_up_comes_back_with_its_details_and_reas
         "bug: the retry drops the step-up's mark: {href}"
     );
 }
+
+#[tokio::test]
+async fn a_browser_signed_in_nowhere_is_told_why_before_a_step_up_too() {
+    let world = world().await;
+    let client = register(&world).await;
+    light_step_up(&world);
+    word(&world, &[SIGN_IN_REASON]);
+    let to_login = authorize_one_off(&world, &client, "").await;
+    assert_eq!(to_login.status(), 303, "{}", to_login.body_text());
+    let page = follow_to_login(&world, &to_login).await;
+    assert!(
+        page.contains("asked for sensitive health data (test wording)."),
+        "bug: the first sign-in before a step-up does not say why it asks: {page}"
+    );
+}
+
+#[tokio::test]
+async fn a_pushed_step_up_is_resolved_from_the_store_for_its_sign_in_reason() {
+    let world = world().await;
+    let client = register(&world).await;
+    approve_parent(&world, &client).await;
+    light_step_up(&world);
+    word(&world, &[SIGN_IN_REASON]);
+    let details = one_off_details(&world);
+    let challenge = challenge();
+    let state = fresh_state();
+    let pushed = AxumTestRequest::post("/oauth2/par")
+        .form(&[
+            ("client_id", client.id.as_str()),
+            ("client_secret", client.secret.as_str()),
+            ("response_type", "code"),
+            ("redirect_uri", REDIRECT),
+            ("state", state.as_str()),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
+            ("authorization_details", details.as_str()),
+        ])
+        .send(app(&world.resources))
+        .await;
+    assert_eq!(pushed.status(), 201, "{}", pushed.body_text());
+    let request_uri = serde_json::from_str::<Value>(&pushed.body_text()).unwrap()["request_uri"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // A pushed request names only its client and request_uri (RFC 9126).
+    let query = format!(
+        "client_id={}&request_uri={}",
+        urlencoding::encode(&client.id),
+        urlencoding::encode(&request_uri)
+    );
+    let to_login = AxumTestRequest::get(&format!("/oauth2/authorize?{query}"))
+        .header("cookie", &world.cookie)
+        .send(app(&world.resources))
+        .await;
+    assert_eq!(to_login.status(), 303, "{}", to_login.body_text());
+    assert_eq!(param(&to_login, "request_uri"), request_uri);
+    let page = follow_to_login(&world, &to_login).await;
+    assert!(
+        page.contains(
+            r#"<span class="client">Grant details client</span> asked for sensitive health data (test wording)."#
+        ),
+        "bug: a pushed step-up's sign-in does not say why it asks: {page}"
+    );
+}
