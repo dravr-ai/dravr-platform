@@ -7,6 +7,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { i18n } from '@pierre/i18n';
 import { AgentConsentPrompt } from '../AgentConsentPrompt';
 import { oauthApi } from '../../../services/api';
 
@@ -59,6 +60,18 @@ describe('AgentConsentPrompt', () => {
     expect(screen.getByText('Should your agent remember you?')).toBeTruthy();
     expect(screen.getByTestId('agent-consent-prompt-memory').props.accessibilityState).toEqual({ checked: false });
     expect(screen.getByTestId('agent-consent-prompt-medical').props.accessibilityState).toEqual({ checked: false });
+  });
+
+  it('says the memory box covers Dravr\'s agent alone, never an outside AI app', async () => {
+    renderPrompt();
+    await screen.findByTestId('agent-consent-prompt');
+    // carnet#1544: T3 never reaches an outside client (ChefFamille
+    // 2026-11-25), so the box carries the copy saying so, never the earlier
+    // one claiming Claude or ChatGPT read the intimate records.
+    const label = screen.getByText(i18n.t('providers.aiConsent.agentPrompt.memoryLabelAgentOnly', { lng: 'en' }));
+    // The info tone's ink is a theme token, so the label reads in light and dark.
+    expect(label.props.className).toContain('text-on-info-container');
+    expect(screen.queryByText(i18n.t('providers.aiConsent.agentPrompt.memoryLabel', { lng: 'en' }))).toBeNull();
   });
 
   it('saves only the ticked consent and is not shown again', async () => {

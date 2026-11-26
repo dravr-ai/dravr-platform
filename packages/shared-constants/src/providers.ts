@@ -330,15 +330,15 @@ export const SENSITIVE_T3_CONSENT = 'sensitive_t3';
 
 /**
  * The privacy settings' Sensitive health records block, shown to every
- * account. Its copy names Dravr's own agent, which both switches now govern
- * (carnet#1544).
+ * account. Its copy names Dravr's own agent, which both switches now govern,
+ * and its T3 hint says outside AI apps never read those records (carnet#1544).
  */
 export const SENSITIVE_CONSENT_KEYS = {
   title: 'providers.aiConsent.sensitive.title',
   blurb: 'providers.aiConsent.sensitive.agentBlurb',
   t2Label: 'providers.aiConsent.sensitive.agentT2Label',
   t3Label: 'providers.aiConsent.sensitive.agentT3Label',
-  t3Hint: 'providers.aiConsent.sensitive.agentT3Hint',
+  t3Hint: 'providers.aiConsent.sensitive.agentT3HintAgentOnly',
   allowed: 'providers.aiConsent.sensitive.allowed',
   withdrawn: 'providers.aiConsent.sensitive.withdrawn',
 } as const;
@@ -346,12 +346,13 @@ export const SENSITIVE_CONSENT_KEYS = {
 /**
  * The one-time question asking the athlete to let their agent read its
  * memory (`sensitive_t3`) and their health records (`sensitive_t2`), shown
- * once in Dravr's app until answered (carnet#1544).
+ * once in Dravr's app until answered (carnet#1544). The memory box says only
+ * Dravr's agent reads what it covers.
  */
 export const AGENT_CONSENT_PROMPT_KEYS = {
   title: 'providers.aiConsent.agentPrompt.title',
   body: 'providers.aiConsent.agentPrompt.body',
-  memoryLabel: 'providers.aiConsent.agentPrompt.memoryLabel',
+  memoryLabel: 'providers.aiConsent.agentPrompt.memoryLabelAgentOnly',
   medicalLabel: 'providers.aiConsent.agentPrompt.medicalLabel',
   save: 'providers.aiConsent.agentPrompt.save',
   notNow: 'providers.aiConsent.agentPrompt.notNow',

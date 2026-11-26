@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { i18n } from '@pierre/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AgentConsentPrompt } from '../AgentConsentPrompt';
 
@@ -60,6 +61,18 @@ describe('AgentConsentPrompt', () => {
     expect(screen.getByText('Should your agent remember you?')).toBeInTheDocument();
     expect(screen.getByTestId('agent-consent-prompt-memory')).not.toBeChecked();
     expect(screen.getByTestId('agent-consent-prompt-medical')).not.toBeChecked();
+  });
+
+  it('says the memory box covers Dravr\'s agent alone, never an outside AI app', async () => {
+    renderPrompt();
+    const prompt = await screen.findByTestId('agent-consent-prompt');
+    // carnet#1544: T3 never reaches an outside client (ChefFamille
+    // 2026-11-25), so the box carries the copy saying so, never the earlier
+    // one claiming Claude or ChatGPT read the intimate records.
+    expect(prompt).toHaveTextContent(i18n.t('providers.aiConsent.agentPrompt.memoryLabelAgentOnly', { lng: 'en' }));
+    expect(prompt).not.toHaveTextContent(i18n.t('providers.aiConsent.agentPrompt.memoryLabel', { lng: 'en' }));
+    // The info tone carries its own light and dark colours, which the label inherits.
+    expect(prompt).toHaveClass('alert-info');
   });
 
   it('saves only the ticked consent and is not shown again', async () => {

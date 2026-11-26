@@ -8,6 +8,7 @@ import React from 'react';
 import { Alert } from 'react-native';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { i18n } from '@pierre/i18n';
 import { AiConsentSection } from '../AiConsentSection';
 import { oauthApi } from '../../../services/api';
 
@@ -136,16 +137,20 @@ describe('AiConsentSection', () => {
     await waitFor(() => expect(screen.getByTestId('ai-consent-switch-sensitive_t2').props.value).toBe(false));
   });
 
-  it('gives the intimate records consent its own switch, naming outside AI apps', async () => {
+  it('gives the intimate records consent its own switch, read by Dravr\'s agent alone', async () => {
     renderSection();
     await waitFor(() => expect(screen.getByTestId('ai-consent-switch-sensitive_t3').props.disabled).toBe(false));
     expect(getAiConsent).toHaveBeenCalledWith('sensitive_t3');
     expect(
       screen.getByText("Let AI read my notes, my agent's memory and my intimate health records (cycle tracking, mental and reproductive health)"),
     ).toBeTruthy();
-    expect(screen.getByTestId('ai-consent-hint-sensitive_t3').props.children).toContain('Claude or ChatGPT');
-    // carnet#1544: the switch now governs Dravr's own agent too.
-    expect(screen.getByTestId('ai-consent-hint-sensitive_t3').props.children).toContain('Covers your Dravr agent');
+    // carnet#1544: T3 never reaches an outside AI app, whatever the switch
+    // says (ChefFamille 2026-11-25), so the hint is the copy saying so, never
+    // the earlier one claiming Claude or ChatGPT read these records.
+    const hint = screen.getByTestId('ai-consent-hint-sensitive_t3');
+    expect(hint.props.children).toBe(i18n.t('providers.aiConsent.sensitive.agentT3HintAgentOnly', { lng: 'en' }));
+    // The theme token flips with the theme, so the hint reads in light and dark.
+    expect(hint.props.className).toContain('text-text-secondary');
 
     fireEvent(screen.getByTestId('ai-consent-switch-sensitive_t3'), 'valueChange', true);
     await waitFor(() => expect(grantAiConsent).toHaveBeenCalledWith('sensitive_t3'));
