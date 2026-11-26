@@ -841,4 +841,55 @@ mod tests {
             "bug: a plain grant's digest is its text version"
         );
     }
+
+    /// The step-up screen's singular lifetimes and its express line, and the
+    /// hosted sign-in's step-up reason, are read on no plain screen: wording
+    /// them leaves the plain text version, and with it every remembered
+    /// grant, as it was. The step-up's own digest covers its lines.
+    #[test]
+    fn the_step_up_screens_own_lines_ask_no_remembered_grant_again() {
+        use pierre_auth::oauth2_server::authorization_details::{preset_defaults, Preset};
+        use pierre_contremaitre::consent_strings::{
+            KEY_SIGN_IN_STEP_UP_REASON, KEY_STEP_UP_EXPRESS, KEY_STEP_UP_LASTS_DAY,
+            KEY_STEP_UP_LASTS_HOUR,
+        };
+        const NEW_LINES: [&str; 4] = [
+            KEY_STEP_UP_LASTS_HOUR,
+            KEY_STEP_UP_LASTS_DAY,
+            KEY_STEP_UP_EXPRESS,
+            KEY_SIGN_IN_STEP_UP_REASON,
+        ];
+        let subject = claude(&SOURCES);
+        let source = "https://mcp.example.test/mcp";
+        let training = preset_defaults(Preset::TrainingCoach, source);
+        let one_off = preset_defaults(Preset::OneOffQuestion, source);
+
+        let unworded = MessagingStringsRegistry::new();
+        for key in NEW_LINES {
+            unworded.update(key, "en", String::new(), String::new());
+        }
+        let before = version(&unworded, "en");
+        let remembered = grant(review_digest(&before, Some(&training)).ok(), Some("en"));
+        let step_up_before =
+            screen_version(&before, &ConsentText::new(&unworded, "en"), Some(&one_off));
+
+        let worded = MessagingStringsRegistry::new();
+        for key in NEW_LINES {
+            worded.update(key, "en", format!("{key} {{0}}"), "worded".to_owned());
+        }
+        assert_eq!(
+            version(&worded, "en"),
+            before,
+            "bug: a step-up line changed the plain screen's version"
+        );
+        assert!(
+            approved_under_current_text(&worded, &remembered, Some(&training), subject),
+            "bug: wording the step-up's lines asked a remembered grant again"
+        );
+        assert_ne!(
+            screen_version(&before, &ConsentText::new(&worded, "en"), Some(&one_off)),
+            step_up_before,
+            "bug: the step-up's digest does not cover its own lines"
+        );
+    }
 }

@@ -344,6 +344,7 @@ impl OAuth2Routes {
         let Some(authenticated_user_id) = user_id else {
             info!("No authenticated session for OAuth authorization, redirecting to login");
             let mut login_url = Self::build_login_url_with_oauth_params(&request);
+            step_up::mark_step_up_sign_in(&mut login_url, &checked);
             // The language the app asked for carries to the page (one of the
             // platform's own locale codes, so nothing to escape)
             if let Some(locale) = supported_ui_locale(params.get("ui_locales").map(String::as_str))
@@ -853,6 +854,7 @@ impl OAuth2Routes {
         )
         .labels();
         let lang = labels.lang.clone();
+        let step_up_reason = Self::step_up_sign_in_reason(&context, &params, &lang).await;
         // Extract OAuth parameters to preserve them through login flow (including PKCE)
         let client_id = params
             .get("client_id")
@@ -938,6 +940,7 @@ impl OAuth2Routes {
                 default_password: &default_password,
                 google_start_url: google_start_url.as_deref(),
                 labels: &labels,
+                step_up_reason: step_up_reason.as_deref(),
             })
         })
         .await

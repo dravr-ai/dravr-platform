@@ -16,10 +16,11 @@ use pierre_auth::oauth2_server::cimd::is_metadata_document_id;
 use pierre_auth::oauth2_server::client_registration::redirects_to_loopback;
 use pierre_contremaitre::consent_strings::{
     KEY_CONSENT_ALLOW, KEY_CONSENT_EXPRESS, KEY_CONSENT_EXPRESS_PRESET, KEY_CONSENT_HEALTH,
-    KEY_CONSENT_HEALTH_PRESET, KEY_CONSENT_IN_UNITED_STATES, KEY_CONSENT_OUTSIDE_QUEBEC_KNOWN,
-    KEY_CONSENT_OUTSIDE_QUEBEC_UNKNOWN, KEY_CONSENT_UNVERIFIED_BODY,
-    KEY_CONSENT_UNVERIFIED_LOOPBACK, KEY_CONSENT_UNVERIFIED_PUBLISHED_BY,
-    KEY_CONSENT_UNVERIFIED_TITLE, KEY_CONSENT_VERIFIED,
+    KEY_CONSENT_HEALTH_PRESET, KEY_CONSENT_IN_UNITED_STATES, KEY_CONSENT_LIST_PAIR,
+    KEY_CONSENT_OUTSIDE_QUEBEC_KNOWN, KEY_CONSENT_OUTSIDE_QUEBEC_UNKNOWN,
+    KEY_CONSENT_UNVERIFIED_BODY, KEY_CONSENT_UNVERIFIED_LOOPBACK,
+    KEY_CONSENT_UNVERIFIED_PUBLISHED_BY, KEY_CONSENT_UNVERIFIED_TITLE, KEY_CONSENT_VERIFIED,
+    KEY_STEP_UP_EXPRESS,
 };
 use pierre_core::html::escape_html_attribute;
 use url::Url;
@@ -219,6 +220,52 @@ pub(super) fn express_consent_line(
             ],
         ),
     )
+}
+
+/// The name a page gives the client: the name it registered, trimmed, else
+/// its `client_id` when it registered none.
+pub(super) fn client_label<'a>(client_name: Option<&'a str>, client_id: &'a str) -> &'a str {
+    client_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(client_id)
+}
+
+/// Law 25 s.12 on the step-up screen: the express consent names the
+/// `streams` the screen lists (already markup), and nothing it does not ask
+/// for. `None` while the catalogue does not word the line, or the request
+/// names no stream: the screen then keeps [`express_consent_line`].
+pub(super) fn step_up_express_line(
+    client_label: &str,
+    streams: &[String],
+    text: &ConsentText<'_>,
+) -> Option<String> {
+    if text.line(KEY_STEP_UP_EXPRESS).is_empty() {
+        return None;
+    }
+    let named = named_list(streams, text)?;
+    Some(format!(
+        r#"<p class="disclosure">{}</p>"#,
+        text.html(
+            KEY_STEP_UP_EXPRESS,
+            &[
+                &text.html(KEY_CONSENT_ALLOW, &[]),
+                &client_span(client_label),
+                &named,
+            ],
+        ),
+    ))
+}
+
+/// `names`, already markup, as one phrase: "A", "A and B", "A, B and C";
+/// `None` for no name.
+pub(super) fn named_list(names: &[String], text: &ConsentText<'_>) -> Option<String> {
+    let (last, rest) = names.split_last()?;
+    Some(if rest.is_empty() {
+        last.clone()
+    } else {
+        text.html(KEY_CONSENT_LIST_PAIR, &[&rest.join(", "), last])
+    })
 }
 
 #[cfg(test)]

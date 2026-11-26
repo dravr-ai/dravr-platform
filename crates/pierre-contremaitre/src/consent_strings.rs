@@ -172,11 +172,35 @@ pub const KEY_STEP_UP_STREAM_RECOVERY_DAILY: &str = "oauth.stepUp.stream.recover
 pub const KEY_STEP_UP_STREAM_PROFILE: &str = "oauth.stepUp.stream.profile";
 /// Key: the lab results stream, on the step-up screen. No placeholders.
 pub const KEY_STEP_UP_STREAM_LABS: &str = "oauth.stepUp.stream.labs";
+/// Key: [`KEY_CONSENT_GRANT_LASTS_HOURS`] for a count of one, on the step-up
+/// screen: `{0}`, the 1
+pub const KEY_STEP_UP_LASTS_HOUR: &str = "oauth.stepUp.lastsHour";
+/// Key: [`KEY_CONSENT_GRANT_LASTS_DAYS`] for a count of one, on the step-up
+/// screen: `{0}`, the 1
+pub const KEY_STEP_UP_LASTS_DAY: &str = "oauth.stepUp.lastsDay";
+/// Key: Law 25 s.12 on the step-up screen, in place of
+/// [`KEY_CONSENT_EXPRESS_PRESET`]: choosing the button `{0}` expressly
+/// consents to sharing with `{1}` the streams `{2}` names, and only those
+pub const KEY_STEP_UP_EXPRESS: &str = "oauth.stepUp.express";
+
+/// Key: the hosted sign-in's reason for asking before a step-up: `{0}`, the
+/// app, asked for sensitive health data, so the athlete signs in to confirm
+/// it is them, even when already signed in
+pub const KEY_SIGN_IN_STEP_UP_REASON: &str = "oauth.signIn.stepUpReason";
+
+/// The step-up screen's lines that replace a line of the plain screen when
+/// the catalogue words them, and leave it in place until then: worded or not,
+/// they never switch the step-up off ([`step_up_worded`]).
+const STEP_UP_REPLACING_KEYS: [&str; 3] = [
+    KEY_STEP_UP_LASTS_HOUR,
+    KEY_STEP_UP_LASTS_DAY,
+    KEY_STEP_UP_EXPRESS,
+];
 
 /// Every line the step-up screen can show beside the requested details': its
 /// own review digest covers them, and its test holds every `oauth.stepUp.`
 /// key in the catalogue to this list.
-pub const STEP_UP_SCREEN_KEYS: [&str; 14] = [
+pub const STEP_UP_SCREEN_KEYS: [&str; 17] = [
     KEY_STEP_UP_TITLE,
     KEY_STEP_UP_T2_DISCLOSURE,
     KEY_STEP_UP_HOST,
@@ -191,6 +215,9 @@ pub const STEP_UP_SCREEN_KEYS: [&str; 14] = [
     KEY_STEP_UP_STREAM_RECOVERY_DAILY,
     KEY_STEP_UP_STREAM_PROFILE,
     KEY_STEP_UP_STREAM_LABS,
+    KEY_STEP_UP_LASTS_HOUR,
+    KEY_STEP_UP_LASTS_DAY,
+    KEY_STEP_UP_EXPRESS,
 ];
 
 /// Whether `strings` word every line of the step-up screen in English.
@@ -198,11 +225,14 @@ pub const STEP_UP_SCREEN_KEYS: [&str; 14] = [
 /// The one switch of the step-up. The pinned catalogue words them; a catalogue
 /// that lost any (a contremaitre sync dropping it) turns the step-up off
 /// rather than show an athlete a screen with a line missing: the AS refuses a
-/// step-up request and no tool refusal offers one.
+/// step-up request and no tool refusal offers one. A line that replaces one of
+/// the plain screen's ([`STEP_UP_REPLACING_KEYS`]) is not needed: unworded,
+/// the screen shows the line it replaces.
 #[must_use]
 pub fn step_up_worded(strings: &MessagingStringsRegistry) -> bool {
     STEP_UP_SCREEN_KEYS
         .iter()
+        .filter(|key| !STEP_UP_REPLACING_KEYS.contains(key))
         .all(|key| strings.get_exact(key, "en").is_some())
 }
 
@@ -309,3 +339,32 @@ pub const KEY_ERROR_DENIED: &str = "oauth.error.denied";
 pub const KEY_ERROR_SERVER: &str = "oauth.error.serverError";
 /// Key: any other `temporarily_unavailable`. No format placeholders.
 pub const KEY_ERROR_UNAVAILABLE: &str = "oauth.error.unavailable";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line that replaces one of the plain screen's never switches the
+    /// step-up off: the screen shows the line it replaces until it is
+    /// worded. Every other step-up line still does.
+    #[test]
+    fn only_a_missing_step_up_line_of_its_own_turns_the_step_up_off() {
+        let strings = MessagingStringsRegistry::new();
+        for key in STEP_UP_SCREEN_KEYS {
+            strings.update(key, "en", format!("{key} {{0}}"), "worded".to_owned());
+        }
+        assert!(step_up_worded(&strings), "a fully worded step-up is on");
+        for key in STEP_UP_REPLACING_KEYS {
+            strings.update(key, "en", String::new(), String::new());
+        }
+        assert!(
+            step_up_worded(&strings),
+            "bug: an unworded replacing line turned the step-up off"
+        );
+        strings.update(KEY_STEP_UP_TITLE, "en", String::new(), String::new());
+        assert!(
+            !step_up_worded(&strings),
+            "bug: a step-up with no title is on"
+        );
+    }
+}
