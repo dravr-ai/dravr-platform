@@ -32,6 +32,8 @@ pub mod activity_write_intents;
 pub mod admin;
 /// The admin audit trail (`Postgres`) backing `AdminAuditRepository`.
 pub mod admin_audit;
+/// Outside clients' proposed records and their record-log outbox (Postgres)
+pub mod agent_written_records;
 /// Agent package artefacts — flavour, skeleton, workouts stored per agent (Postgres)
 pub mod agent_artefacts;
 /// Parked agent drafts (`Postgres`) backing `AgentDraftsRepository`.

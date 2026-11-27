@@ -318,6 +318,7 @@ account_reset_tables!(
     "daily_activity",
     "self_reports",
     "clinical_records",
+    "agent_written_records",
     "lab_documents",
     "data_point_series" where "data_source_id IN (SELECT d.id FROM data_sources d WHERE CAST(d.user_id AS TEXT) = $1)",
     "data_sources",

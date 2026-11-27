@@ -25,7 +25,8 @@ use crate::repositories::{
     DossierRepository, EmailVerificationRepository, EngagementRepository, FeatureFlagsRepository,
     FederatedIdentityRepository, FeedbackMessageRepository, FirebaseIdentityDeletionRepository,
     FirstRunProgressRepository, FitnessConfigRepository, GarminPushInboxRepository,
-    GrantMemberReadRepository, HarnessMemoryRepository, HealthRecordRepository,
+    AgentWrittenRecordRepository, GrantMemberReadRepository, HarnessMemoryRepository,
+    HealthRecordRepository,
     HealthSnapshotRepository, HomePreferencesRepository, HostProfileClaimRepository,
     ImpersonationRepository, ImportTombstoneRepository, LlmCredentialRepository,
     LlmUsageRepository, McpTaskRepository, MemoryExtractionJobRepository, MessagingRepository,
@@ -169,6 +170,8 @@ pub struct RepositoryRegistry {
     pub feedback_messages: Arc<dyn FeedbackMessageRepository>,
     /// The T2–T3 health records imports and lab documents yield (carnet#1544)
     pub health_records: Arc<dyn HealthRecordRepository>,
+    /// Outside clients' proposed records, pending the athlete's review (carnet#1544)
+    pub agent_written_records: Arc<dyn AgentWrittenRecordRepository>,
     /// Durable per-user onboarding step completion state (server-driven onboarding flow)
     pub user_onboarding: Arc<dyn UserOnboardingRepository>,
     /// Store listings for agent marketplace
@@ -403,6 +406,7 @@ impl RepositoryRegistry {
             routines: db.clone(),
             feedback_messages: db.clone(),
             health_records: db.clone(),
+            agent_written_records: db.clone(),
             user_onboarding: db.clone(),
             store_listings: db.clone(),
             tenants: db.clone(),
@@ -529,6 +533,7 @@ impl RepositoryRegistry {
             routines: db.clone(),
             feedback_messages: db.clone(),
             health_records: db.clone(),
+            agent_written_records: db.clone(),
             user_onboarding: db.clone(),
             store_listings: db.clone(),
             tenants: db.clone(),
