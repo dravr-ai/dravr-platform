@@ -69,7 +69,6 @@ use uuid::Uuid;
 mod access;
 /// Admin-only tool calls from outside Dravr's own surfaces, on the audit trail.
 mod admin_call_audit;
-/// The confirmed agent records a read's streams hold, joined to its result
 mod agent_records;
 /// Binding B's write child, read for an agent-write call (carnet#1544 slice 4c).
 pub mod agent_write;
@@ -922,11 +921,10 @@ impl UniversalExecutor {
         let (_, member_read) = self.coach_read(&tool_name, subject.as_ref());
         // Past the tier gate a single-use grant is spent before it reads.
         let ceiling = call_ceiling.as_ref();
-        let joined_streams = agent_records::joined_streams(call_data.as_ref());
+        let on = agent_records::joined_streams(call_data.as_ref());
         let claimed = self.single_use_claimed(&tool_name, parties, ceiling, async move {
             // What the call derives from here on is the athlete's (carnet#1174),
             // and so is every attribution what it serves owes (carnet#1464).
-            let owner = agent_records::owner_of(ctx.user_id.as_deref(), ctx.tenant_id.as_deref());
             let response = match member_read {
                 Some((read, wellness_recorded)) => {
                     subject::reading_member(
@@ -938,15 +936,7 @@ impl UniversalExecutor {
                 }
                 None => tool.execute(&self.resources, &ctx, args).await,
             };
-            // The athlete's confirmed agent records of what it read (§21.9).
-            let repos = self.resources.repos();
-            Box::pin(agent_records::joined(
-                repos,
-                owner,
-                &joined_streams,
-                response,
-            ))
-            .await
+            Box::pin(agent_records::joined(&self.resources, &ctx, &on, response)).await
         });
         let execute = tier_gate::gated(&tool_name, streams, Box::pin(claimed));
         // A call that answers a chat turn under its real turn token may hand

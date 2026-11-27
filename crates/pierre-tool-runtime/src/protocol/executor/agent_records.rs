@@ -30,10 +30,12 @@
 //!   agent wrote it (`untrusted`, PDPP §7.5).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use dravr_barrage::{Stream, Tier};
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::mcp::schema::{Content, ToolResponse};
+use dravr_tronc::mcp::tool::ToolContext;
 use pierre_core::constants::oauth_providers::AGENT_WRITE;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_database::repositories::{StoredAgentRecord, MAX_AGENT_RECORDS_PAGE};
@@ -47,6 +49,7 @@ use crate::context::scoped_read_subject;
 use crate::conversions::tool_result_to_response;
 #[cfg(feature = "tools-data")]
 use crate::read_subject;
+use crate::runtime::ToolRuntime;
 use crate::tool_data::ToolData;
 
 /// The key the joined records sit under, in the structured result and in
@@ -77,27 +80,28 @@ pub(super) fn joined_streams(data: Option<&ToolData>) -> Vec<Stream> {
         .map_or_else(Vec::new, |data| data.streams().to_vec())
 }
 
-/// `response`, the result of a call reading `streams` of the athlete
-/// `owner` (their id and tenant, as the call's context names them), with
-/// the confirmed agent records it reaches joined to it.
+/// `response`, the result of a call reading `streams` of the athlete its
+/// context `ctx` names (their id and tenant), with the confirmed agent
+/// records it reaches joined to it.
 ///
 /// An error result, a call naming no athlete or no stream, and a read
 /// reaching no record are returned as they are. A store failure fails the
 /// call: a read leaving out records it should serve is never answered as
 /// whole.
 pub(super) async fn joined(
-    repos: &RepositoryRegistry,
-    owner: Option<(Uuid, String)>,
+    runtime: &Arc<dyn ToolRuntime>,
+    ctx: &ToolContext,
     streams: &[Stream],
     response: ToolResponse,
 ) -> ToolResponse {
     if response.is_error || streams.is_empty() {
         return response;
     }
-    let Some((user_id, tenant_id)) = owner else {
+    let Some((user_id, tenant_id)) = owner_of(ctx.user_id.as_deref(), ctx.tenant_id.as_deref())
+    else {
         return response;
     };
-    match served(repos, user_id, &tenant_id, streams).await {
+    match served(runtime.repos(), user_id, &tenant_id, streams).await {
         Ok(records) if records.is_empty() => response,
         Ok(records) => {
             ai_scope::note_served_from(AGENT_WRITE);
@@ -232,7 +236,7 @@ fn with_records(mut response: ToolResponse, records: &[ServedAgentRecord]) -> To
 }
 
 /// The owner a call's context names, as the join reads it.
-pub(super) fn owner_of(user_id: Option<&str>, tenant_id: Option<&str>) -> Option<(Uuid, String)> {
+fn owner_of(user_id: Option<&str>, tenant_id: Option<&str>) -> Option<(Uuid, String)> {
     let user_id = Uuid::parse_str(user_id?).ok()?;
     let tenant_id = Uuid::parse_str(tenant_id?).ok()?;
     Some((user_id, tenant_id.to_string()))
