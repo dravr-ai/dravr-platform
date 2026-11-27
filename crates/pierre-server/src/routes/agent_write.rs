@@ -82,7 +82,7 @@ async fn admit(
     resources: &ServerContext,
     headers: &HeaderMap,
     path: &str,
-) -> Result<AgentWriteAdmission, Response> {
+) -> Result<AgentWriteAdmission, Box<Response>> {
     let config = &resources.common.config.oauth2_server;
     let mut request = JsonRpcRequest::notification("agent_write", None);
     PresentedCall::from_http(headers, "POST", path).attach(&mut request);
@@ -102,7 +102,7 @@ async fn admit(
             if let Some(value) = challenge.and_then(|c| HeaderValue::from_str(&c).ok()) {
                 response.headers_mut().insert(WWW_AUTHENTICATE, value);
             }
-            response
+            Box::new(response)
         })
 }
 
@@ -114,7 +114,7 @@ async fn post_records(
 ) -> Response {
     let admitted = match admit(&resources, &headers, uri.path()).await {
         Ok(admitted) => admitted,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let body: ProposalBody = match serde_json::from_slice(&body) {
         Ok(body) => body,
