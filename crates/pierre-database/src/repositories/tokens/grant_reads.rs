@@ -83,3 +83,34 @@ pub(crate) const LIST_LIVE_CHILD_GRANTS_SQL: &str = r"
               AND parent_grant_id IS NOT NULL AND scope <> 'pdpp:agent_write'
             ORDER BY granted_at DESC
             ";
+
+/// The live parent grant `$1` a child would be approved under, held by `$2`
+/// in `$3` for client `$4`, locked; `user_id` + `tenant_id` is the ownership
+/// check. `$lock` is the backend's clause: `FOR UPDATE` on `PostgreSQL`, so a
+/// revoke or a withdrawal of the parent in flight is waited out and read
+/// committed (the row then no longer matches), and one that starts after
+/// waits for the child to commit and ends it; nothing on `SQLite`, whose
+/// `BEGIN IMMEDIATE` already holds the one write lock (carnet#1544).
+macro_rules! find_live_parent_grant_sql {
+    ($lock:literal) => {
+        concat!(
+            "SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at, ",
+            "consent_version, consent_locale, authorization_details, expires_at ",
+            "FROM oauth_client_grants ",
+            "WHERE id = $1 AND user_id = $2 AND tenant_id = $3 AND client_id = $4 ",
+            "AND parent_grant_id IS NULL AND revoked_at IS NULL ",
+            $lock
+        )
+    };
+}
+pub(crate) use find_live_parent_grant_sql;
+
+/// The latest `issue` event of grant `$3`, held by `$2` in `$1`: a step-up
+/// child's is its `step_up`.
+pub(crate) const LATEST_ISSUE_RECEIPT_SQL: &str = r"
+            SELECT id FROM oauth_grant_events
+            WHERE tenant_id = $1 AND user_id = $2 AND client_grant_id = $3
+              AND event IN ('issue', 'step_up')
+            ORDER BY at DESC, id DESC
+            LIMIT 1
+            ";

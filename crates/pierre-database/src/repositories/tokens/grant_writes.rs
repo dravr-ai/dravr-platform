@@ -227,27 +227,6 @@ pub(crate) const STORE_CHILD_GRANT_SQL: &str = r"
                       host_profile_tier
             ";
 
-/// The live parent grant `$1` a child would be approved under, held by `$2`
-/// in `$3` for client `$4`, locked; `user_id` + `tenant_id` is the ownership
-/// check. `$lock` is the backend's clause: `FOR UPDATE` on `PostgreSQL`, so a
-/// revoke or a withdrawal of the parent in flight is waited out and read
-/// committed (the row then no longer matches), and one that starts after
-/// waits for the child to commit and ends it; nothing on `SQLite`, whose
-/// `BEGIN IMMEDIATE` already holds the one write lock (carnet#1544).
-macro_rules! find_live_parent_grant_sql {
-    ($lock:literal) => {
-        concat!(
-            "SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at, ",
-            "consent_version, consent_locale, authorization_details, expires_at ",
-            "FROM oauth_client_grants ",
-            "WHERE id = $1 AND user_id = $2 AND tenant_id = $3 AND client_id = $4 ",
-            "AND parent_grant_id IS NULL AND revoked_at IS NULL ",
-            $lock
-        )
-    };
-}
-pub(crate) use find_live_parent_grant_sql;
-
 /// Soft-delete the live child of parent `$1` of one kind, held by `$2` in `$3`.
 ///
 /// Its agent-write child when `$4` is true, its step-up child otherwise. Storing a child of one
@@ -304,6 +283,31 @@ pub(crate) const CONSUME_CHILD_GRANT_SQL: &str = r"
                       host_profile_tier
             ";
 
+/// Record an agent-write child of grant `$10`; its step-up and Host Profile
+/// columns stay NULL. Returns it.
+pub(crate) const STORE_WRITE_CHILD_GRANT_SQL: &str = r"
+            INSERT INTO oauth_client_grants
+                (id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                 consent_version, consent_locale, authorization_details, expires_at,
+                 parent_grant_id)
+            VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, NULL, $6, $7, $8, $9, $10)
+            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                      consent_version, consent_locale, authorization_details, expires_at
+            ";
+
+/// Soft-delete the live agent-write children a user's grants to client `$3`
+/// hold in tenant `$2`; returns them.
+pub(crate) const REVOKE_CLIENT_WRITE_CHILDREN_SQL: &str = r"
+            UPDATE oauth_client_grants
+            SET revoked_at = CURRENT_TIMESTAMP
+            WHERE user_id = $1 AND tenant_id = $2 AND client_id = $3 AND revoked_at IS NULL
+              AND parent_grant_id IS NOT NULL AND scope = 'pdpp:agent_write'
+            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                      consent_version, consent_locale, authorization_details, expires_at,
+                      parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                      host_profile_tier
+            ";
+
 /// Write one grant event. A second terminal event for the same grant
 /// conflicts with the partial unique index and writes nothing.
 pub(crate) const INSERT_GRANT_EVENT_SQL: &str = r"
@@ -312,16 +316,6 @@ pub(crate) const INSERT_GRANT_EVENT_SQL: &str = r"
                  payload, payload_sha256, jws, logged_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, NULL)
             ON CONFLICT DO NOTHING
-            ";
-
-/// The latest `issue` event of grant `$3`, held by `$2` in `$1`: a step-up
-/// child's is its `step_up`.
-pub(crate) const LATEST_ISSUE_RECEIPT_SQL: &str = r"
-            SELECT id FROM oauth_grant_events
-            WHERE tenant_id = $1 AND user_id = $2 AND client_grant_id = $3
-              AND event IN ('issue', 'step_up')
-            ORDER BY at DESC, id DESC
-            LIMIT 1
             ";
 
 /// Emit the grant-writing helpers for one backend type, `$row` being its row
@@ -343,9 +337,8 @@ macro_rules! impl_client_grant_writes {
                 approval: ReceiptApproval<'_>,
                 at: Timestamp,
             ) -> AppResult<bool> {
-                use $crate::repositories::tokens::grant_writes::{
-                    INSERT_GRANT_EVENT_SQL, LATEST_ISSUE_RECEIPT_SQL,
-                };
+                use $crate::repositories::tokens::grant_reads::LATEST_ISSUE_RECEIPT_SQL;
+                use $crate::repositories::tokens::grant_writes::INSERT_GRANT_EVENT_SQL;
                 let event_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to record an OAuth grant event: {e}"))
                 };
@@ -1032,8 +1025,9 @@ macro_rules! impl_client_grant_writes {
                 child: &ChildGrant,
                 approval: &GrantApproval,
             ) -> AppResult<Option<String>> {
+                use $crate::repositories::tokens::grant_reads::find_live_parent_grant_sql;
                 use $crate::repositories::tokens::grant_writes::{
-                    find_live_parent_grant_sql, REVOKE_LIVE_CHILD_GRANTS_OF_KIND_SQL,
+                    REVOKE_LIVE_CHILD_GRANTS_OF_KIND_SQL,
                     STORE_CHILD_GRANT_SQL,
                 };
                 use pierre_core::models::AGENT_WRITE_SCOPE;

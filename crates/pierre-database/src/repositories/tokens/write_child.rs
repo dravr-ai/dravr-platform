@@ -17,31 +17,6 @@
 //! `idx_oauth_client_grants_active`, which the previous binary's consent
 //! still arbitrates on, holds one live row per `(client, scope)`.
 
-/// Record an agent-write child of grant `$10`; its step-up and Host Profile
-/// columns stay NULL. Returns it.
-pub(crate) const STORE_WRITE_CHILD_GRANT_SQL: &str = r"
-            INSERT INTO oauth_client_grants
-                (id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
-                 consent_version, consent_locale, authorization_details, expires_at,
-                 parent_grant_id)
-            VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, NULL, $6, $7, $8, $9, $10)
-            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
-                      consent_version, consent_locale, authorization_details, expires_at
-            ";
-
-/// Soft-delete the live agent-write children a user's grants to client `$3`
-/// hold in tenant `$2`; returns them.
-pub(crate) const REVOKE_CLIENT_WRITE_CHILDREN_SQL: &str = r"
-            UPDATE oauth_client_grants
-            SET revoked_at = CURRENT_TIMESTAMP
-            WHERE user_id = $1 AND tenant_id = $2 AND client_id = $3 AND revoked_at IS NULL
-              AND parent_grant_id IS NOT NULL AND scope = 'pdpp:agent_write'
-            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
-                      consent_version, consent_locale, authorization_details, expires_at,
-                      parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
-                      host_profile_tier
-            ";
-
 /// Emit the agent-write child writes for one backend type, beside
 /// [`impl_client_grant_writes`](super::impl_client_grant_writes), whose
 /// helpers they call: `$begin` opens the transaction and `$row_lock` locks
@@ -60,7 +35,7 @@ macro_rules! impl_write_child_grant_writes {
                 approval: &GrantApproval,
             ) -> AppResult<Option<String>> {
                 use pierre_core::models::AGENT_WRITE_SCOPE;
-                use $crate::repositories::tokens::grant_writes::find_live_parent_grant_sql;
+                use $crate::repositories::tokens::grant_reads::find_live_parent_grant_sql;
                 let store_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to store an agent-write grant: {e}"))
                 };
@@ -154,7 +129,7 @@ macro_rules! impl_write_child_grant_writes {
                 actor: GrantActor,
             ) -> AppResult<()> {
                 use pierre_core::models::AGENT_WRITE_SCOPE;
-                use $crate::repositories::tokens::write_child::REVOKE_CLIENT_WRITE_CHILDREN_SQL;
+                use $crate::repositories::tokens::grant_writes::REVOKE_CLIENT_WRITE_CHILDREN_SQL;
                 if stored.scope != AGENT_WRITE_SCOPE {
                     return Ok(());
                 }
@@ -180,7 +155,7 @@ macro_rules! impl_write_child_grant_writes {
             ) -> AppResult<(String, bool)> {
                 use $crate::repositories::tokens::grant_writes::REVOKE_LIVE_CHILD_GRANTS_OF_KIND_SQL;
                 use pierre_core::models::AGENT_WRITE_SCOPE;
-                use $crate::repositories::tokens::write_child::STORE_WRITE_CHILD_GRANT_SQL;
+                use $crate::repositories::tokens::grant_writes::STORE_WRITE_CHILD_GRANT_SQL;
                 let store_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to store an agent-write grant: {e}"))
                 };

@@ -366,10 +366,22 @@ impl OAuth2Routes {
         // A preset grant's screen lists the data it shares, so its lines
         // name no injuries and no activity places the preset never reads.
         let preset = params.grant_choice.is_some_and(GrantChoice::is_preset);
-        let scope_items: String = displayed_scope
-            .split_whitespace()
-            .map(|scope| text.scope_item(scope, preset))
-            .collect();
+        // An agent-write request alone reads nothing: its screen lists no
+        // scope, only its write section.
+        let reads_nothing = params.grant_choice.is_some_and(GrantChoice::reads_nothing);
+        let scope_items: String = if reads_nothing {
+            String::new()
+        } else {
+            displayed_scope
+                .split_whitespace()
+                .map(|scope| text.scope_item(scope, preset))
+                .collect()
+        };
+        let scopes_title = if reads_nothing {
+            String::new()
+        } else {
+            text.html(KEY_CONSENT_SCOPES_TITLE, &[])
+        };
 
         let trust = ClientTrust::of(params.client_id, params.redirect_uri);
 
@@ -398,10 +410,7 @@ impl OAuth2Routes {
         with_hosted_page_css(template)
             .replace("{{LANG}}", text.lang())
             .replace("{{T_TITLE}}", &text.html(KEY_CONSENT_TITLE, &[]))
-            .replace(
-                "{{T_SCOPES_TITLE}}",
-                &text.html(KEY_CONSENT_SCOPES_TITLE, &[]),
-            )
+            .replace("{{T_SCOPES_TITLE}}", &scopes_title)
             .replace("{{T_ALLOW}}", &text.html(KEY_CONSENT_ALLOW, &[]))
             .replace("{{T_DENY}}", &text.html(KEY_CONSENT_DENY, &[]))
             .replace(

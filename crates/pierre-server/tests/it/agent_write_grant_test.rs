@@ -30,7 +30,7 @@ use crate::oauth2_step_up_test::{
 
 use dravr_tronc::dates::Timestamp;
 use jsonwebtoken::dangerous::insecure_decode;
-use pierre_auth::auth::Claims;
+use pierre_auth::auth::{Claims, DelegatedGrant};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_contremaitre::consent_strings::{AGENT_WRITE_SCREEN_KEYS, KEY_AGENT_WRITE_TITLE};
 use pierre_core::models::{
@@ -227,6 +227,33 @@ async fn redeem(world: &World, client: &Client, code: &str, key: Option<Key>) ->
             .proof("POST", &issuer_url(world, "/oauth2/token"), None)
             .unwrap();
         request = request.header("dpop", &proof);
+    }
+    request.send(app(&world.resources)).await
+}
+
+/// The MCP resource's origin, as a client dials it.
+fn mcp_origin(world: &World) -> String {
+    url::Url::parse(&mcp_resource(world))
+        .unwrap()
+        .origin()
+        .ascii_serialization()
+}
+
+/// `POST /mcp` `tools/list` under `authorization`, with `proof` as its
+/// `DPoP` header, dialed at the MCP resource's host.
+async fn mcp_list(world: &World, authorization: &str, proof: Option<&str>) -> AxumTestResponse {
+    let origin = url::Url::parse(&mcp_resource(world)).unwrap();
+    let host = origin.port().map_or_else(
+        || origin.host_str().unwrap().to_owned(),
+        |port| format!("{}:{port}", origin.host_str().unwrap()),
+    );
+    let mut request = AxumTestRequest::post("/mcp")
+        .header("host", &host)
+        .header("x-forwarded-proto", origin.scheme())
+        .header("authorization", authorization)
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}));
+    if let Some(proof) = proof {
+        request = request.header("dpop", proof);
     }
     request.send(app(&world.resources)).await
 }
@@ -465,11 +492,18 @@ async fn binding_a_mints_an_agent_write_token_bound_to_its_key() {
     word_agent_write(&world);
     let client = register(&world).await;
     let parent = read_parent(&world, &client).await;
+    // The client's read token, minted while its read grant is its only one.
+    let read_code = code_of(&approve_with(&world, &client, &[], Some("training_coach")).await);
+    let (read_token, _) = tokens(&exchange(&world, &client, &read_code).await);
     let extra = profile_request(&world, Some(A));
     let page = screen(&world, &client, &extra).await;
     assert!(
         page.contains("asks to propose records (test wording)"),
         "bug: the write section is not shown: {page}"
+    );
+    assert!(
+        !page.contains("(profile:read)") && !page.contains("(fitness:read)"),
+        "bug: a write-only screen lists scopes it does not grant: {page}"
     );
     assert!(
         !page.contains("standing_policy") && !page.contains("admin_access"),
@@ -572,23 +606,47 @@ async fn binding_a_mints_an_agent_write_token_bound_to_its_key() {
 
     // The token reads nothing: refused at /mcp and at the REST routes.
     let token = body["access_token"].as_str().unwrap();
-    let mcp = AxumTestRequest::post("/mcp")
-        .header("authorization", &format!("DPoP {token}"))
-        .header(
-            "dpop",
-            &A.proof(
-                "POST",
-                &format!("{}/mcp", mcp_resource(&world).trim_end_matches("/mcp")),
-                Some(token),
-            )
-            .unwrap(),
-        )
-        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}))
-        .send(app(&world.resources))
-        .await;
+    // The same request with the client's read token is served: the
+    // refusal is the token's kind, not the request's shape.
+    let served = mcp_list(&world, &format!("Bearer {read_token}"), None).await;
+    assert_eq!(
+        served.status(),
+        200,
+        "the read token is served: {}",
+        served.body_text()
+    );
+    let proof = A
+        .proof("POST", &format!("{}/mcp", mcp_origin(&world)), Some(token))
+        .unwrap();
+    let mcp = mcp_list(&world, &format!("DPoP {token}"), Some(&proof)).await;
     assert!(
         matches!(mcp.status(), 401 | 403),
         "bug: an agent_write token was admitted at /mcp: {} {}",
+        mcp.status(),
+        mcp.body_text()
+    );
+    // Unbound, so no proof can be what refuses it: still refused.
+    let scopes = vec![AGENT_WRITE_SCOPE.to_owned()];
+    let resource = write_resource(&world);
+    let unbound = world
+        .resources
+        .auth
+        .auth_manager
+        .generate_oauth_access_token(
+            &world.resources.auth.jwks_manager,
+            &DelegatedGrant {
+                client_id: &client.id,
+                scopes: &scopes,
+                audience: Some(&resource),
+            },
+            &world.user.id,
+            Some(world.tenant_id.clone()),
+        )
+        .unwrap();
+    let mcp = mcp_list(&world, &format!("Bearer {unbound}"), None).await;
+    assert!(
+        matches!(mcp.status(), 401 | 403),
+        "bug: an unbound agent_write token was admitted at /mcp: {} {}",
         mcp.status(),
         mcp.body_text()
     );

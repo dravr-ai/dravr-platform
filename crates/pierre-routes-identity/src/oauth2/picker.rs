@@ -309,6 +309,12 @@ impl GrantChoice {
         !matches!(self.offer, Offer::Plain { .. })
     }
 
+    /// Whether the screen grants nothing to read: an agent-write request
+    /// alone, whose screen lists no scope.
+    pub(super) const fn reads_nothing(&self) -> bool {
+        matches!(self.offer, Offer::WriteOnly)
+    }
+
     /// Whether the screen grants one preset alone: a request's own details,
     /// which always narrow a preset. The picker offers Everything too.
     pub(super) const fn is_preset(&self) -> bool {
