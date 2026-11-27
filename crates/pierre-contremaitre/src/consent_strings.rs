@@ -247,6 +247,12 @@ pub const KEY_STEP_UP_STREAM_PROCEDURES: &str = "oauth.stepUp.stream.procedures"
 /// agent-write section.
 pub const STREAM_LABEL_PREFIX: &str = "oauth.stepUp.stream.";
 
+/// The prefix of every proposable field's label key: `healthFields.` and
+/// owl's field name (`healthFields.soreness`), in the agent-write section and
+/// on the athlete's proposals screens (carnet#1544, plan §21.14). Every field
+/// any writable stream proposes has one.
+pub const HEALTH_FIELD_PREFIX: &str = "healthFields.";
+
 /// Every line the agent-write section can show beside the stream labels.
 ///
 /// Its review digest covers them, and its test holds every

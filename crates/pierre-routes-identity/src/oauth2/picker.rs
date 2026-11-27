@@ -67,7 +67,7 @@ use tracing::{error, warn};
 
 use super::agent_write::WriteOffer;
 use super::consent_text::ConsentText;
-use super::consent_version::{consent_version, screen_version, ConsentSubject};
+use super::consent_version::{consent_version, health_field_keys, screen_version, ConsentSubject};
 
 /// Every line the picker and the requested details show.
 const GRANT_KEYS: [&str; 13] = [
@@ -143,7 +143,11 @@ pub(super) fn step_up_offered(strings: &MessagingStringsRegistry) -> bool {
 /// An agent-write request is resolved only then, and refused before sign-in "agent writes are
 /// not offered yet" otherwise (`consent-agent-write` in `feature-phases.yaml`).
 pub(super) fn agent_write_offered(strings: &MessagingStringsRegistry) -> bool {
-    offered(strings) && agent_write_worded(strings)
+    offered(strings)
+        && agent_write_worded(strings)
+        && health_field_keys()
+            .iter()
+            .all(|key| strings.get_exact(key, "en").is_some())
 }
 
 /// One of the picker's choices.

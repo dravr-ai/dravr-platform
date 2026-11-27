@@ -151,7 +151,10 @@ fn joined_over_mcp(body: &Value) -> BTreeSet<String> {
     let ids = joined(&result["structuredContent"]);
     let text = result["content"].to_string();
     for id in &ids {
-        assert!(text.contains(id.as_str()), "bug: the text form lacks {id}: {text}");
+        assert!(
+            text.contains(id.as_str()),
+            "bug: the text form lacks {id}: {text}"
+        );
     }
     ids
 }
@@ -176,10 +179,20 @@ fn date_args() -> Value {
 async fn a_proposal_is_served_by_its_streams_reader_only_once_confirmed() {
     let f = fixture().await;
     let pending = f
-        .proposed(Stream::RecoveryDaily, Some(2), recovery_row(), AgentReviewState::Pending)
+        .proposed(
+            Stream::RecoveryDaily,
+            Some(2),
+            recovery_row(),
+            AgentReviewState::Pending,
+        )
         .await;
     let rejected = f
-        .proposed(Stream::RecoveryDaily, Some(3), recovery_row(), AgentReviewState::Rejected)
+        .proposed(
+            Stream::RecoveryDaily,
+            Some(3),
+            recovery_row(),
+            AgentReviewState::Rejected,
+        )
         .await;
     let sleep = f
         .proposed(
@@ -259,7 +272,12 @@ async fn a_write_tool_and_a_failed_read_carry_no_record() {
 async fn an_outside_read_labels_the_confirmed_record_agent_written_and_untrusted() {
     let f = fixture().await;
     let confirmed = f
-        .proposed(Stream::RecoveryDaily, Some(2), recovery_row(), AgentReviewState::Confirmed)
+        .proposed(
+            Stream::RecoveryDaily,
+            Some(2),
+            recovery_row(),
+            AgentReviewState::Confirmed,
+        )
         .await;
     let answer = f
         .ask(Transport::McpHttp, "get_recovery_metrics", date_args())
@@ -303,7 +321,10 @@ async fn a_grant_serves_only_its_streams_records_inside_its_window() {
         .await;
     let body = call(&f.world, &token, "get_sleep_sessions", &date_args()).await;
     let ids = joined_over_mcp(&body);
-    assert!(ids.contains(&recent), "bug: the record inside the window: {body}");
+    assert!(
+        ids.contains(&recent),
+        "bug: the record inside the window: {body}"
+    );
     assert!(
         !ids.contains(&ancient),
         "bug: a record dated before the grant's window was served: {body}"
@@ -353,7 +374,11 @@ async fn each_clinical_kind_serves_its_own_confirmed_records() {
     }
     for ((kind, stream), id) in kinds.into_iter().zip(&ids) {
         let answer = f
-            .ask(Transport::WebApp, "get_health_records", json!({ "kind": kind }))
+            .ask(
+                Transport::WebApp,
+                "get_health_records",
+                json!({ "kind": kind }),
+            )
             .await;
         let result = answer.result.unwrap_or_default();
         assert_eq!(
@@ -365,7 +390,11 @@ async fn each_clinical_kind_serves_its_own_confirmed_records() {
     // The kinds owl names no stream for read none of them.
     for kind in ["clinical", "glucose", "self_reports"] {
         let answer = f
-            .ask(Transport::WebApp, "get_health_records", json!({ "kind": kind }))
+            .ask(
+                Transport::WebApp,
+                "get_health_records",
+                json!({ "kind": kind }),
+            )
             .await;
         assert!(
             joined(&answer.result.unwrap_or_default()).is_empty(),

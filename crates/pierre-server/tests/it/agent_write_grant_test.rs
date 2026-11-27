@@ -33,7 +33,12 @@ use dravr_tronc::dates::Timestamp;
 use jsonwebtoken::dangerous::insecure_decode;
 use pierre_auth::auth::{Claims, DelegatedGrant};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
-use pierre_contremaitre::consent_strings::{AGENT_WRITE_SCREEN_KEYS, KEY_AGENT_WRITE_TITLE};
+use std::collections::BTreeSet;
+
+use dravr_barrage::agent_write::{row_schema, writable_streams};
+use pierre_contremaitre::consent_strings::{
+    AGENT_WRITE_SCREEN_KEYS, HEALTH_FIELD_PREFIX, KEY_AGENT_WRITE_TITLE,
+};
 use pierre_core::models::{
     GrantActor, GrantApproval, GrantEvent, OAuthClientGrant, WriteChildGrant, AGENT_WRITE_SCOPE,
 };
@@ -59,6 +64,22 @@ pub(crate) fn word_agent_write(world: &World) {
             strings.update(key, locale, line.clone(), "test".to_owned());
         }
     }
+    for key in health_field_keys() {
+        let line = format!("{key} (test label)");
+        for locale in ["en", world.user.locale.as_str()] {
+            strings.update(&key, locale, line.clone(), "test".to_owned());
+        }
+    }
+}
+
+/// The label key of every field a writable stream proposes, from barrage's
+/// row schemas.
+pub(crate) fn health_field_keys() -> BTreeSet<String> {
+    writable_streams()
+        .filter_map(row_schema)
+        .flat_map(|schema| schema.fields.iter())
+        .map(|field| format!("{HEALTH_FIELD_PREFIX}{}", field.name))
+        .collect()
 }
 
 /// The agent-write resource this server binds a profile grant to.
@@ -826,6 +847,48 @@ async fn an_agent_write_request_is_refused_while_the_section_is_dark() {
         "invalid_authorization_details",
         "{:?}",
         refused.header("location")
+    );
+}
+
+/// A section with one field unlabelled is dark too: the athlete never reads
+/// a field by its wire name (plan §21.14).
+#[tokio::test]
+async fn an_agent_write_request_is_refused_while_a_field_has_no_label() {
+    let world = world().await;
+    word_agent_write(&world);
+    let strings = &world.resources.mcp.messaging_strings_registry;
+    let unlabelled = format!("{HEALTH_FIELD_PREFIX}soreness");
+    assert!(
+        health_field_keys().contains(&unlabelled),
+        "fixture: soreness is proposable"
+    );
+    strings.update(&unlabelled, "en", String::new(), String::new());
+    let client = register(&world).await;
+    let refused = authorize(
+        &world,
+        &client,
+        &world.cookie,
+        &profile_request(&world, Some(A)),
+    )
+    .await;
+    assert_eq!(
+        param(&refused, "error"),
+        "invalid_authorization_details",
+        "bug: a section was offered with a field unlabelled: {:?}",
+        refused.header("location")
+    );
+}
+
+/// Each field reads by its label on the screen, never by its wire name.
+#[tokio::test]
+async fn the_write_section_names_each_field_by_its_label() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let page = screen(&world, &client, &profile_request(&world, Some(A))).await;
+    assert!(
+        page.contains("healthFields.soreness (test label)"),
+        "bug: soreness is not read by its label: {page}"
     );
 }
 

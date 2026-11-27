@@ -49,7 +49,9 @@ use uuid::Uuid;
 
 use super::consent::{read_grant_row, ApprovedGrant, CONSENT_NOT_RECORDED};
 use super::consent_text::ConsentText;
-use super::consent_version::{consent_version, write_screen_version, ConsentSubject};
+use super::consent_version::{
+    consent_version, health_field_key, write_screen_version, ConsentSubject,
+};
 use super::picker::stream_label_key;
 use super::step_up::STEP_UP_SIGN_IN_STALE;
 use super::{OAuth2Context, OAuth2Routes};
@@ -158,11 +160,12 @@ fn target_html(target: &AgentWriteTarget, text: &ConsentText<'_>) -> String {
         .map(|key| text.html(key, &[]))
         .filter(|label| !label.is_empty())
         .unwrap_or_else(|| escape_html_attribute(target.stream.name()));
-    // Each field as owl names it; build step 4 gives each its `healthFields.` label (plan §21.14).
+    // Each field by its label (plan §21.14): no section is offered while a
+    // field has none (`agent_write_offered`).
     let fields: Vec<String> = target
         .fields
         .iter()
-        .map(|field| escape_html_attribute(field))
+        .map(|field| text.html(&health_field_key(field), &[]))
         .collect();
     format!(
         r#"<li><span class="grant-label">{label}</span> <span class="agent-write-fields">{} {}</span></li>"#,
