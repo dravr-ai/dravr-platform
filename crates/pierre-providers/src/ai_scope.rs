@@ -49,11 +49,10 @@
 //! The same accumulator records whose data was read when it is a group
 //! member's (carnet#1174): a tool that reads a member under their consent, or
 //! a coach's message quoting their room words (carnet#1249), calls
-//! [`note_member_read`], and a row derived from that one member is
-//! stamped with them ([`derived_member`]), so a member who withdraws or
+//! [`note_member_read`] with how it read them (carnet#1511 call 19), and a
+//! row derived from it carries that read, so a member who withdraws or
 //! deletes their account takes the row out of every later prompt. A tool
-//! round's rows are stamped from the calls of that round alone
-//! ([`reading_members`]).
+//! round's rows carry the reads of that round alone ([`reading_members`]).
 
 use std::cell::RefCell;
 use std::future::Future;
@@ -67,7 +66,7 @@ use pierre_core::constants::oauth_providers::{
     garmin_device, source_attribution, source_class_of, GARMIN_ATTRIBUTION,
 };
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{Activity, PlannedWorkout};
+use pierre_core::models::{Activity, PlannedWorkout, PushedEventPairing};
 use pierre_core::transport::{Transport, TransportPolicy};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -92,6 +91,8 @@ mod provenance;
 mod source_classes;
 /// Provider-terms filtering of stored health records.
 mod stored_health;
+/// The transport a call is served over, as its layers declare it.
+mod transport;
 
 pub use consent::{
     ai_consent_withheld, ai_reads_tier, consented_read, subject_consents, tier_readable,
@@ -112,13 +113,16 @@ pub use group_chat::{
 };
 pub use human_coach::for_human_coach;
 pub use provenance::{
-    derived_member, note_member_read, reading_about, reading_members, sole, Provenance,
+    note_member_read, note_member_written, note_replayed_member_read, note_replayed_unknown_member,
+    note_round_read, reading_about, reading_in_room, reading_member_about, reading_members,
+    Provenance, RoomView,
 };
 pub use source_classes::{
     admit_agent_written, admit_profile, judging, note_agent_written, note_served_from,
     note_source_classes, note_sport_anchors,
 };
 pub use stored_health::{filter_stored_health, StoredHealthRecord};
+pub use transport::{declared_transport, effective_transport, serve_over, served_outside};
 
 tokio::task_local! {
     /// Set while a read is for a model.
@@ -330,44 +334,6 @@ pub fn for_display<F: Future>(fut: F) -> impl Future<Output = F::Output> {
     DISPLAY.scope(true, fut)
 }
 
-/// Run `fut` as a call served over `transport`.
-///
-/// A declaration only narrows: inside a call already served over an external
-/// transport, the work stays external whatever it declares. The enclosing
-/// declaration is read when the future runs, not when it is built, so a
-/// future built outside a scope and awaited inside it is still narrowed.
-pub async fn serve_over<F: Future>(transport: Transport, fut: F) -> F::Output {
-    let effective = declared_transport().map_or(transport, |outer| outer.narrowed_by(transport));
-    TRANSPORT.scope(effective, fut).await
-}
-
-/// The transport declared for the current call, if any.
-#[must_use]
-pub fn declared_transport() -> Option<Transport> {
-    TRANSPORT.try_with(|transport| *transport).ok()
-}
-
-/// Whether the current request is served to an outside client.
-///
-/// It is when its credential is an outside client's (`outside_credential`:
-/// an API key, an MCP token, an OAuth application's grant), or when the
-/// transport layer declared it outside Dravr's own surfaces. A request no
-/// layer declared is read by its credential alone.
-#[must_use]
-pub fn served_outside(outside_credential: bool) -> bool {
-    outside_credential || declared_transport().is_some_and(|served| !served.is_first_party())
-}
-
-/// The transport a call bound to `bound` serves when it runs here: the
-/// enclosing declaration narrowed by `bound`, or whichever of the two exists.
-#[must_use]
-pub fn effective_transport(bound: Option<Transport>) -> Option<Transport> {
-    match (declared_transport(), bound) {
-        (Some(outer), Some(inner)) => Some(outer.narrowed_by(inner)),
-        (outer, inner) => outer.or(inner),
-    }
-}
-
 fn flag(key: &'static LocalKey<bool>) -> bool {
     key.try_with(|set| *set).unwrap_or(false)
 }
@@ -540,6 +506,24 @@ pub fn filter_activities(
     note_rows(kept.len());
     // A grant without routes reads the sessions, not where they were.
     without_route(kept)
+}
+
+/// The pairing of Dravr's pushes to `provider`'s calendar, as the gates let it be seen.
+///
+/// Unchanged when no gate applies. Keyed on the calendar's provider, as a
+/// plan is.
+#[must_use]
+fn filter_pushed_pairings(
+    lookup: &dyn ProviderTerms,
+    provider: &str,
+    pushed: Vec<PushedEventPairing>,
+) -> Vec<PushedEventPairing> {
+    filter_typed(
+        lookup,
+        pushed,
+        |_| (provider.to_owned(), None),
+        &["external_id"],
+    )
 }
 
 /// Planned workouts as a model, or a caller over an external transport, may

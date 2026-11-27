@@ -21,14 +21,12 @@
 use crate::coaching::CoachingTurns;
 use crate::events::TASK_EVENTS;
 use crate::protocol_types::{
-    authentication_required_info, error_info, A2ASpecError, Artifact, Message, Part, PartContent,
-    SendMessageRequest, StreamResponse, Task, TaskState, WireTaskStatus,
+    A2ASpecError, Artifact, Message, Part, PartContent, SendMessageRequest, StreamResponse, Task,
+    TaskState, WireTaskStatus,
 };
-use crate::{A2ARequest, A2AResponse, JSONRPC_VERSION};
+use crate::{A2ARequest, A2AResponse};
 use dravr_tronc::dates::SecondsFormat;
-use dravr_tronc::error::{
-    INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_ERROR_START,
-};
+use dravr_tronc::error::{INTERNAL_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_ERROR_START};
 use pierre_core::models::a2a::user_task_key;
 pub use pierre_core::models::a2a::{A2ATask, TaskStatus};
 use pierre_core::permissions::impersonation::CallerCredential;
@@ -54,6 +52,8 @@ use tokio::sync::broadcast;
 use tracing::{error, info};
 use uuid::Uuid;
 
+/// The JSON-RPC and A2A-spec error responses every handler answers with
+mod errors;
 /// `GetExtendedAgentCard`: the live registry's tools as skills, listed per caller
 mod extended_card;
 mod finalize;
@@ -62,6 +62,8 @@ mod principal;
 mod push_config;
 /// An admin's support session through their agent, as A2A serves it (carnet#1511)
 mod support;
+mod task_members;
+mod task_reads;
 mod tasks;
 mod text_turn;
 use principal::AuthPrincipal;
@@ -293,73 +295,6 @@ impl A2AServer {
             Ok(principal) => handler(self, request, principal).await,
             Err(err_response) => *err_response,
         }
-    }
-
-    /// Create a standard A2A JSON-RPC error response
-    fn a2a_error(code: i32, message: impl Into<String>, request_id: Option<Value>) -> A2AResponse {
-        A2AResponse::error(request_id, code, message)
-    }
-
-    /// Create an A2A-spec error response (`-32001..-32009`) with the
-    /// mandatory `google.rpc.ErrorInfo` detail.
-    fn spec_error(err: A2ASpecError, request_id: Option<Value>) -> A2AResponse {
-        A2AResponse {
-            jsonrpc: JSONRPC_VERSION.to_owned(),
-            result: None,
-            error: Some(err.into()),
-            id: request_id,
-        }
-    }
-
-    /// Create an A2A-spec error response carrying a caller-facing message in
-    /// place of the variant's generic text, keeping the spec code and the
-    /// mandatory `google.rpc.ErrorInfo` detail.
-    fn spec_error_with_message(
-        err: A2ASpecError,
-        message: impl Into<String>,
-        request_id: Option<Value>,
-    ) -> A2AResponse {
-        A2AResponse::error_with_data(request_id, err.code(), message, error_info(err.reason()))
-    }
-
-    /// Create an invalid-params (`-32602`) error response.
-    fn invalid_params(message: impl Into<String>, request_id: Option<Value>) -> A2AResponse {
-        Self::a2a_error(INVALID_PARAMS, message, request_id)
-    }
-
-    /// Create an authentication-failure response. Carries the
-    /// `AUTHENTICATION_REQUIRED` reason so HTTP bindings can map it to 401.
-    fn auth_error(message: impl Into<String>, request_id: Option<Value>) -> A2AResponse {
-        A2AResponse::error_with_data(
-            request_id,
-            SERVER_ERROR_START,
-            message,
-            authentication_required_info(None),
-        )
-    }
-
-    /// An authentication refusal by the `DPoP` binding rules, naming the
-    /// RFC 9449 error `code` the 401 challenge carries.
-    fn dpop_auth_error(
-        message: impl Into<String>,
-        code: &str,
-        request_id: Option<Value>,
-    ) -> A2AResponse {
-        A2AResponse::error_with_data(
-            request_id,
-            SERVER_ERROR_START,
-            message,
-            authentication_required_info(Some(code)),
-        )
-    }
-
-    /// Create a standard server-not-configured error response
-    fn server_not_configured_error(request_id: Option<Value>) -> A2AResponse {
-        Self::a2a_error(
-            SERVER_ERROR_START,
-            "A2A server not properly configured",
-            request_id,
-        )
     }
 
     /// Successful JSON-RPC response wrapper.
@@ -768,11 +703,28 @@ impl A2AServer {
         let outcome = match (text_turn, Self::extract_tool_intent(&user_message)) {
             (Some(turn), _) => Self::run_text_turn(ctx, &task_id, turn).await,
             (None, Some((tool_name, params))) => {
-                Self::execute_registered_tool(ctx, tool_runtime, &principal, &tool_name, params)
-                    .await
-                    .map_or_else(SendOutcome::Failure, |(result, labels)| {
-                        SendOutcome::Tool(tool_name, result, labels)
-                    })
+                // A live support session runs the call as its user
+                // (carnet#1511), and its task is read only while it lives
+                // (call 28).
+                match Self::acting_for(ctx.as_ref(), &principal, &tool_name).await {
+                    Err(refused) => SendOutcome::Failure(SendFailure::text(refused)),
+                    Ok(acting) => {
+                        let support = acting.support.as_ref().map(|live| live.session.id.clone());
+                        let run = Self::execute_registered_tool(
+                            ctx,
+                            tool_runtime,
+                            &principal,
+                            acting,
+                            &tool_name,
+                            params,
+                        );
+                        Self::recording_members(ctx, &task_id, support, run)
+                            .await
+                            .map_or_else(SendOutcome::Failure, |(result, labels)| {
+                                SendOutcome::Tool(tool_name, result, labels)
+                            })
+                    }
+                }
             }
             // A message addressing no registered tool has nothing to run:
             // the task fails with the shape the surface accepts.
@@ -929,13 +881,10 @@ impl A2AServer {
         ctx: &Arc<dyn A2ACtx>,
         tool_runtime: &Arc<dyn ToolRuntime>,
         principal: &AuthPrincipal,
+        acting: support::Acting,
         tool_name: &str,
         tool_params: Value,
     ) -> Result<(Value, Option<Value>), SendFailure> {
-        // A live support session runs the call as its user (carnet#1511).
-        let acting = Self::acting_for(ctx.as_ref(), principal, tool_name)
-            .await
-            .map_err(SendFailure::text)?;
         let user_id = acting.user_id;
         // Resolve tenant context — required for all A2A tool execution.
         let tenant = acting.tenant;
@@ -1184,7 +1133,14 @@ impl A2AServer {
         }
 
         let receiver = TASK_EVENTS.subscribe(&record.id);
-        let snapshot = Self::wire_task(&record, params.history_length, true);
+        let snapshot = Self::readable_wire_task(
+            resources,
+            principal.user_id,
+            &record,
+            params.history_length,
+            true,
+        )
+        .await;
         Ok((snapshot, receiver))
     }
 }
