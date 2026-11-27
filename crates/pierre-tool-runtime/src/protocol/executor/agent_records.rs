@@ -45,6 +45,8 @@ use uuid::Uuid;
 
 use crate::context::scoped_read_subject;
 use crate::conversions::tool_result_to_response;
+#[cfg(feature = "tools-data")]
+use crate::read_subject;
 use crate::tool_data::ToolData;
 
 /// The key the joined records sit under, in the structured result and in
@@ -187,7 +189,7 @@ fn coach_reaches(tier: Tier) -> bool {
 
 #[cfg(feature = "tools-data")]
 fn coach_holds_health_records() -> bool {
-    crate::read_subject::health_records_named()
+    read_subject::health_records_named()
 }
 
 #[cfg(not(feature = "tools-data"))]
