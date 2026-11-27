@@ -254,7 +254,7 @@ impl McpTool<dyn ToolRuntime> for ProposeHealthRecordsTool {
             let standing = write_child_standing(
                 context.resources.repos(),
                 (context.user_id, &tenant),
-                &package,
+                package,
                 &args,
                 now,
             )
