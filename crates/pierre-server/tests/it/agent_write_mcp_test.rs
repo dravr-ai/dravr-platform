@@ -13,7 +13,8 @@
 //! without the athlete's fresh sign-in, and with and without `DPoP`.
 
 use crate::agent_write_grant_test::{
-    approve, mcp_origin, package_request, redeem, screen, word_agent_write, write_detail,
+    approve, mcp_origin, package_request, redeem, screen, word_agent_write, write_child_of,
+    write_detail,
 };
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::oauth2_grant_details_test::{
@@ -459,7 +460,7 @@ async fn a_revoked_or_expired_write_child_is_typed() {
     let bearer = format!("Bearer {token}");
     let approved = approve_write_child(&world, &client, &hosted_sign_in(&world)).await;
     code_of(&approved);
-    let child = crate::agent_write_grant_test::write_child_of(&world, &parent)
+    let child = write_child_of(&world, &parent)
         .await
         .expect("a write child");
     let (content, is_error) =
@@ -535,9 +536,7 @@ async fn a_reconsented_package_ends_its_write_child() {
 
     let (again, new_token) = read_package(&world, &client).await;
     assert!(
-        crate::agent_write_grant_test::write_child_of(&world, &again)
-            .await
-            .is_none(),
+        write_child_of(&world, &again).await.is_none(),
         "bug: the write child outlived the package's re-consent"
     );
     for token in [&token, &new_token] {

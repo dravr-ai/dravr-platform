@@ -753,19 +753,16 @@ mod tests {
     // included.
     #[test]
     fn an_agent_write_tool_is_offered_to_a_live_package_alone() {
+        use dravr_barrage::Preset;
+        use dravr_tronc::dates::{Timestamp, Zone};
+        use pierre_auth::oauth2_server::authorization_details::preset_defaults;
+
         let write = tool(ToolReach::AgentWrite, Audience::Athlete, WRITE);
-        let details = pierre_auth::oauth2_server::authorization_details::preset_defaults(
-            dravr_barrage::Preset::SleepCoach,
-            "https://mcp.example.test/mcp",
-        )
-        .freeze(
-            dravr_tronc::dates::Timestamp::now(),
-            &dravr_tronc::dates::Zone::utc(),
-        )
-        .unwrap()
-        .0;
-        let ceiling =
-            GrantCeiling::of_details("g", &details, &dravr_tronc::dates::Zone::utc()).unwrap();
+        let details = preset_defaults(Preset::SleepCoach, "https://mcp.example.test/mcp")
+            .freeze(Timestamp::now(), &Zone::utc())
+            .unwrap()
+            .0;
+        let ceiling = GrantCeiling::of_details("g", &details, &Zone::utc()).unwrap();
         for transport in [Transport::McpHttp, Transport::A2a] {
             let package = Caller {
                 package: Some("grant"),
