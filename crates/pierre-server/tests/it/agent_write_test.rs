@@ -11,6 +11,8 @@
 
 use std::sync::Arc;
 
+use dravr_tronc::dates::{Timestamp, Zone};
+
 use pierre_core::models::AGENT_WRITE_SCOPE;
 use pierre_database::repositories::{AgentReviewState, AGENT_WRITE_PROVIDER};
 use pierre_services::record_log_worker::{GrantReceiptOutbox, RecordLogWorker};
@@ -623,4 +625,49 @@ async fn the_agent_write_purge_deletes_the_proposals() {
         "bug: {purge:?}"
     );
     assert_eq!(writer.stored().await, 0, "bug: the purge left proposals");
+}
+
+// ============================================================================
+// "Today" is the athlete's civil date, wherever they live
+// ============================================================================
+
+/// The status of proposing a recovery row dated the athlete's today, or
+/// their tomorrow when `tomorrow`, the athlete living in `zone`.
+async fn propose_dated_in(zone: &str, tomorrow: bool) -> u16 {
+    let writer = writer().await;
+    writer
+        .world
+        .resources
+        .common
+        .repos
+        .users
+        .set_timezone(writer.world.user.id, zone)
+        .await
+        .unwrap();
+    let today = Zone::from_name(zone).unwrap().date_at(Timestamp::now());
+    let day = if tomorrow {
+        today.succ().unwrap()
+    } else {
+        today
+    };
+    let row = json!({"local_date": day.to_string(), "soreness": 2, "fatigue": 3});
+    writer.propose(RECOVERY, vec![row]).await.status()
+}
+
+#[tokio::test]
+async fn a_record_dated_the_athletes_today_is_accepted_and_tomorrow_refused() {
+    // UTC+14 is a day ahead of UTC from 10:00 UTC, UTC-11 a day behind
+    // until 11:00 UTC: at any hour, one of them reads a date UTC does not.
+    for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+        assert_eq!(
+            propose_dated_in(zone, false).await,
+            202,
+            "bug: a record dated today in {zone} was refused as future"
+        );
+        assert_eq!(
+            propose_dated_in(zone, true).await,
+            400,
+            "bug: a record dated tomorrow in {zone} was accepted"
+        );
+    }
 }

@@ -106,8 +106,7 @@ impl WriteOffer {
         })?;
         let until = Timestamp::now()
             .checked_add(detail.lifetime())
-            .map(|end| zone.date_at(end).to_string())
-            .unwrap_or_default();
+            .map_or_else(String::new, |end| zone.date_at(end).to_string());
         Ok(Some(Self {
             detail: detail.clone(),
             review_digest,
@@ -134,7 +133,7 @@ impl WriteOffer {
         }
         write!(
             html,
-            r#"</ul><p>{rate_line}</p><p>{}</p>"#,
+            "</ul><p>{rate_line}</p><p>{}</p>",
             text.html(
                 KEY_AGENT_WRITE_UNTIL,
                 &[&escape_html_attribute(&self.until)]
@@ -197,6 +196,52 @@ fn refuse_beside_one_off(checked: &CheckedAuthorization) -> Result<(), OAuth2Err
     Ok(())
 }
 
+/// Check the submitted form against what the screen rendered: the write
+/// section's digest, then a combined request's read section, which keeps its
+/// own. Returns the write digest and the read one, if any.
+fn check_submitted_digests(
+    form: &HashMap<String, String>,
+    checked: &CheckedAuthorization,
+    write: &ResolvedAgentWrite,
+    text: &ConsentText<'_>,
+    subject: ConsentSubject<'_>,
+    user_id: Uuid,
+) -> Result<(String, Option<String>), OAuth2Error> {
+    refuse_beside_one_off(checked)?;
+    let expected = write_digest(write, text, subject).map_err(|e| {
+        error!("The agent-write submission's review digest could not be computed: {e}");
+        OAuth2Error::server_error(CONSENT_NOT_RECORDED)
+    })?;
+    if form.get(FIELD_WRITE_DIGEST) != Some(&expected) {
+        warn!(user_id = %user_id, "agent-write consent refused: the section changed since it was rendered");
+        return Err(OAuth2Error::access_denied(WRITE_SECTION_CHANGED));
+    }
+    let read_digest = checked
+        .details
+        .as_ref()
+        .map(|details| {
+            super::picker::check_review_digest(
+                form,
+                super::picker::FIELD_DIGEST,
+                Some(details),
+                text,
+                subject,
+            )
+        })
+        .transpose()?;
+    Ok((expected, read_digest))
+}
+
+/// What decides where an approved write grant is stored.
+struct Binding<'req> {
+    checked: &'req CheckedAuthorization,
+    write: &'req ResolvedAgentWrite,
+    client_id: &'req str,
+    text: &'req ConsentText<'req>,
+    zone: Zone,
+    read_digest: Option<String>,
+}
+
 /// An agent-write approval to record: the consent form's request, as the
 /// screen showed it.
 pub(super) struct WriteApproval<'req> {
@@ -216,9 +261,11 @@ pub(super) struct WriteApproval<'req> {
 
 impl OAuth2Routes {
     /// Record the athlete's approval of an agent-write request, `form` the
-    /// consent screen's submission: the grant the code is to name.
+    /// consent screen's submission: the grant the code is to name. A client
+    /// first seen in this flow gets its row first.
     ///
     /// # Errors
+    /// The enrolment's error when the client's row cannot be stored;
     /// `access_denied` when either section changed since it was rendered,
     /// or the sign-in is not fresh; `invalid_authorization_details` for a
     /// write child with no live read grant to sit under, or beside a one-off
@@ -239,26 +286,11 @@ impl OAuth2Routes {
             subject,
             zone,
         } = approval;
-        refuse_beside_one_off(checked)?;
-        let expected = write_digest(write, text, subject).map_err(|e| {
-            error!("The agent-write submission's review digest could not be computed: {e}");
-            OAuth2Error::server_error(CONSENT_NOT_RECORDED)
-        })?;
-        if form.get(FIELD_WRITE_DIGEST) != Some(&expected) {
-            warn!(user_id = %user_id, "agent-write consent refused: the section changed since it was rendered");
-            return Err(OAuth2Error::access_denied(WRITE_SECTION_CHANGED));
-        }
-        // A combined request's read section keeps its own digest.
-        let read_digest = match &checked.details {
-            Some(details) => Some(super::picker::check_review_digest(
-                form,
-                super::picker::FIELD_DIGEST,
-                Some(details),
-                text,
-                subject,
-            )?),
-            None => None,
-        };
+        Self::authorization_server(context)
+            .enroll_checked_client(checked)
+            .await?;
+        let (expected, read_digest) =
+            check_submitted_digests(form, checked, write, text, subject, user_id)?;
         let Some(auth_time) = Self::fresh_sign_in(headers, context, Timestamp::now()).await else {
             warn!(user_id = %user_id, "agent-write refused: no sign-in on this page in the last five minutes");
             return Err(OAuth2Error::access_denied(STEP_UP_SIGN_IN_STALE));
@@ -295,31 +327,15 @@ impl OAuth2Routes {
             authorization_details: Some(approved.to_document().map_err(failed)?),
             expires_at: Some(expires_at),
         };
-        let stored = match (write.sender_constraint(), checked.details.as_ref()) {
-            (SenderConstraint::Dpop, _) => Self::store_profile_grant(context, &write_grant)
-                .await
-                .map_err(failed)?,
-            (SenderConstraint::None, None) => {
-                Self::store_write_child(context, write_grant, &checked.scope, now).await?
-            }
-            (SenderConstraint::None, Some(details)) => {
-                let read = ApprovedGrant {
-                    client_id,
-                    scope: &OAuth2AuthorizationServer::granted_scope(
-                        checked,
-                        AdminAccess::Withheld,
-                    ),
-                    details: Some(details),
-                    consent_version: read_digest.unwrap_or_default(),
-                    consent_locale: text.lang().to_owned(),
-                    zone,
-                    approval: GrantApproval::by_user(),
-                };
-                Self::store_package(context, &read, &write_grant, user_id, &tid)
-                    .await
-                    .map_err(failed)?
-            }
+        let binding = Binding {
+            checked,
+            write,
+            client_id,
+            text,
+            zone,
+            read_digest,
         };
+        let stored = Self::store_by_binding(context, binding, write_grant, user_id, now).await?;
         // The token about to be minted reads the client's standing: drop the
         // cached one so this grant is in it.
         context
@@ -329,6 +345,49 @@ impl OAuth2Routes {
             .await;
         info!(user_id = %user_id, client_id, grant_id = %stored, "Agent-write grant recorded");
         Ok(stored)
+    }
+
+    /// Store `write_grant` as its binding says: binding A alone, B2 under
+    /// the live read grant, B1 with the read grant it arrives beside.
+    /// Returns the id the code is to name.
+    async fn store_by_binding(
+        context: &OAuth2Context,
+        binding: Binding<'_>,
+        write_grant: OAuthClientGrant,
+        user_id: Uuid,
+        now: Timestamp,
+    ) -> Result<String, OAuth2Error> {
+        let failed = |e: AppError| {
+            error!(user_id = %user_id, client_id = binding.client_id, error = %e, "Failed to record an agent-write grant");
+            OAuth2Error::server_error(CONSENT_NOT_RECORDED)
+        };
+        let checked = binding.checked;
+        match (binding.write.sender_constraint(), checked.details.as_ref()) {
+            (SenderConstraint::Dpop, _) => Self::store_profile_grant(context, &write_grant)
+                .await
+                .map_err(failed),
+            (SenderConstraint::None, None) => {
+                Self::store_write_child(context, write_grant, &checked.scope, now).await
+            }
+            (SenderConstraint::None, Some(details)) => {
+                let tid = write_grant.tenant_id.clone();
+                let read = ApprovedGrant {
+                    client_id: binding.client_id,
+                    scope: &OAuth2AuthorizationServer::granted_scope(
+                        checked,
+                        AdminAccess::Withheld,
+                    ),
+                    details: Some(details),
+                    consent_version: binding.read_digest.unwrap_or_default(),
+                    consent_locale: binding.text.lang().to_owned(),
+                    zone: binding.zone,
+                    approval: GrantApproval::by_user(),
+                };
+                Self::store_package(context, &read, &write_grant, user_id, &tid)
+                    .await
+                    .map_err(failed)
+            }
+        }
     }
 
     /// Binding A: store `grant`, replacing the client's live agent-write

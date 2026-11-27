@@ -14,10 +14,12 @@
 //! personal MCP token, a read token and a Bearer agent-write token are all
 //! refused before the request reads or spends anything.
 
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{CivilDate, Timestamp, Zone};
 use pierre_auth::auth::{Claims, PDPP_TOKEN_KINDS};
 use pierre_auth::dpop::{DpopContext, PresentedScheme};
-use pierre_auth::oauth2_server::authorization_details::{GrantDocument, ResolvedAgentWrite};
+use pierre_auth::oauth2_server::authorization_details::{
+    athlete_zone, GrantDocument, ResolvedAgentWrite,
+};
 use pierre_auth::rate_limiting::{calculate_grant_budget, grant_window_start, RequestBudget};
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::AGENT_WRITE_SCOPE;
@@ -42,6 +44,16 @@ pub struct AgentWriteAdmission {
     pub client_grant_id: String,
     /// The grant's terms: its targets, rate and lifetime.
     pub detail: ResolvedAgentWrite,
+    /// The athlete's time zone, which their civil dates are read in.
+    pub zone: Zone,
+}
+
+impl AgentWriteAdmission {
+    /// The athlete's civil date at `now`: the latest date a record may carry.
+    #[must_use]
+    pub fn today(&self, now: Timestamp) -> CivilDate {
+        self.zone.date_at(now)
+    }
 }
 
 /// The refusal of a credential that is not an agent-write token.
@@ -189,6 +201,7 @@ impl McpAuthMiddleware {
             client_id,
             client_grant_id,
             detail,
+            zone: athlete_zone(user.timezone.as_deref()),
         })
     }
 

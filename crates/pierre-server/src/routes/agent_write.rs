@@ -131,7 +131,7 @@ async fn post_records(
     let proposal = Proposal {
         target_stream: &body.target_stream,
         records: &body.records,
-        today: now.utc_date(),
+        today: admitted.today(now),
         now,
     };
     let repos = &resources.common.repos;

@@ -132,35 +132,9 @@ impl OAuth2Routes {
                 .into_response();
         };
 
-        let approved = form
-            .get("decision")
-            .is_some_and(|decision| decision == "approve");
-        if !approved {
-            return error_redirect(
-                &context.config.issuer_url,
-                &redirect_uri,
-                request.state.as_deref(),
-                &OAuth2Error::access_denied("The user denied the authorization request"),
-            );
-        }
-
-        // An approval must come from the consent screen this server rendered
-        // for this user, not a form another site posts with the user's cookie;
-        // a denial needs no proof, and must reach the client (RFC 6749 §4.1.2.1).
-        let form_token = form.get("csrf_token").map_or("", String::as_str);
-        if let Err(e) = context.csrf_manager.validate_token(form_token, user_id) {
-            warn!(user_id = %user_id, "OAuth consent refused: {e}");
-            let text = Self::reader_text(&context, &headers).await;
-            return Self::render_oauth_error_response(
-                &OAuth2Error::access_denied(CONSENT_EXPIRED),
-                &text,
-            );
-        }
-
-        // The account may have been suspended since the screen was rendered.
-        let user = match Self::account_gate(&context, user_id, &headers).await {
+        let user = match Self::approving_user(&context, &headers, &form, &request, user_id).await {
             Ok(user) => user,
-            Err(refused) => return *refused,
+            Err(answer) => return *answer,
         };
         // The text the screen was rendered in for this user, which the
         // approval is recorded under.
@@ -176,14 +150,6 @@ impl OAuth2Routes {
         // Admin access, no standing policy, and a grant of its binding's
         // shape (carnet#1544 slice 4c).
         if let Some(write) = checked.agent_write.as_ref() {
-            if let Err(error) = server.enroll_checked_client(&checked).await {
-                return error_redirect(
-                    &context.config.issuer_url,
-                    &redirect_uri,
-                    request.state.as_deref(),
-                    &error,
-                );
-            }
             let approval = WriteApproval {
                 checked: &checked,
                 write,
@@ -308,6 +274,43 @@ impl OAuth2Routes {
             Some(client_grant_id),
         )
         .await
+    }
+
+    /// The account approving `request`, once the form says approve, came
+    /// from the screen this server rendered for `user_id`, and the account
+    /// still stands; otherwise the answer to send.
+    async fn approving_user(
+        context: &OAuth2Context,
+        headers: &HeaderMap,
+        form: &HashMap<String, String>,
+        request: &AuthorizeRequest,
+        user_id: Uuid,
+    ) -> Result<User, Box<Response>> {
+        let approved = form
+            .get("decision")
+            .is_some_and(|decision| decision == "approve");
+        if !approved {
+            return Err(Box::new(error_redirect(
+                &context.config.issuer_url,
+                &request.redirect_uri,
+                request.state.as_deref(),
+                &OAuth2Error::access_denied("The user denied the authorization request"),
+            )));
+        }
+        // An approval must come from the consent screen this server rendered
+        // for this user, not a form another site posts with the user's cookie;
+        // a denial needs no proof, and must reach the client (RFC 6749 §4.1.2.1).
+        let form_token = form.get("csrf_token").map_or("", String::as_str);
+        if let Err(e) = context.csrf_manager.validate_token(form_token, user_id) {
+            warn!(user_id = %user_id, "OAuth consent refused: {e}");
+            let text = Self::reader_text(context, headers).await;
+            return Err(Box::new(Self::render_oauth_error_response(
+                &OAuth2Error::access_denied(CONSENT_EXPIRED),
+                &text,
+            )));
+        }
+        // The account may have been suspended since the screen was rendered.
+        Self::account_gate(context, user_id, headers).await
     }
 
     /// The answer to a step-up or agent-write approval `recorded`: a code
