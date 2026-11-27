@@ -30,9 +30,10 @@ use pierre_core::constants::oauth_providers;
 use pierre_core::errors::AppResult;
 use uuid::Uuid;
 
-/// The provider key a purge names to delete the athlete's agent-written
-/// records, as barrage's `SourceKey::AgentWrite` writes it: the source key a
-/// read serving one records ([`oauth_providers::AGENT_WRITE`]).
+/// The provider key a purge names to delete the athlete's agent-written records.
+///
+/// barrage's `SourceKey::AgentWrite` writes it, and a read serving one records
+/// it ([`oauth_providers::AGENT_WRITE`]).
 pub const AGENT_WRITE_PROVIDER: &str = oauth_providers::AGENT_WRITE;
 
 /// The most rows one list returns.
