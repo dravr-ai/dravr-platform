@@ -13,12 +13,12 @@
 //! chokepoint's to give in band.
 
 use dravr_tronc::dates::Timestamp;
+use dravr_tronc::mcp::protocol::JsonRpcRequest;
+use pierre_auth::auth::AuthResult;
 use pierre_auth::oauth2_server::step_up_scope::write_challenge_scope;
 use pierre_core::permissions::scopes::OAuthScope;
-use pierre_auth::auth::AuthResult;
 use pierre_tool_runtime::protocol::executor::agent_write::{write_child_standing, WriteChild};
 use pierre_tool_runtime::security::ToolReach;
-use dravr_tronc::mcp::protocol::JsonRpcRequest;
 use serde_json::Value;
 use tracing::warn;
 
@@ -59,7 +59,9 @@ impl PierreAuthHook {
             Timestamp::now(),
         )
         .await
-        .map_err(|error| warn!(%error, "an agent-write child could not be read for /mcp's challenge"))
+        .map_err(
+            |error| warn!(%error, "an agent-write child could not be read for /mcp's challenge"),
+        )
         .ok()?;
         match standing {
             WriteChild::Challenge(stream) => Some(write_challenge_scope(

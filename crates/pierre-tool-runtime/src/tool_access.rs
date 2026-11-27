@@ -758,7 +758,10 @@ mod tests {
             dravr_barrage::Preset::SleepCoach,
             "https://mcp.example.test/mcp",
         )
-        .freeze(dravr_tronc::dates::Timestamp::now(), &dravr_tronc::dates::Zone::utc())
+        .freeze(
+            dravr_tronc::dates::Timestamp::now(),
+            &dravr_tronc::dates::Zone::utc(),
+        )
         .unwrap()
         .0;
         let ceiling =

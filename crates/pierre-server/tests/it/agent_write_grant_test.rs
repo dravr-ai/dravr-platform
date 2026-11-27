@@ -238,7 +238,7 @@ pub(crate) async fn redeem(
 }
 
 /// The MCP resource's origin, as a client dials it.
-fn mcp_origin(world: &World) -> String {
+pub(crate) fn mcp_origin(world: &World) -> String {
     url::Url::parse(&mcp_resource(world))
         .unwrap()
         .origin()

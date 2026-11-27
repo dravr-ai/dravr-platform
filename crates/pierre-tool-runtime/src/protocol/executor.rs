@@ -66,10 +66,10 @@ use uuid::Uuid;
 
 /// The access refusal: what the one access predicate withholds, rendered (carnet#1511)
 mod access;
-/// Binding B's write child, read for an agent-write call (carnet#1544 slice 4c).
-pub mod agent_write;
 /// Admin-only tool calls from outside Dravr's own surfaces, on the audit trail.
 mod admin_call_audit;
+/// Binding B's write child, read for an agent-write call (carnet#1544 slice 4c).
+pub mod agent_write;
 /// The usage row of a tool call an outside client made (carnet#1543).
 mod delegated_read;
 /// Charging a dispatch to the athlete's tool budget and telling admins it ran.

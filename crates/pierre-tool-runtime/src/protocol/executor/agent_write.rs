@@ -249,7 +249,10 @@ impl UniversalExecutor {
             Ok(standing) => {
                 let refused = standing_refusal(tool_name, &standing);
                 if refused.is_some() {
-                    info!(tool_name, "agent-write call refused by its package's write child");
+                    info!(
+                        tool_name,
+                        "agent-write call refused by its package's write child"
+                    );
                 }
                 refused
             }
@@ -272,8 +275,11 @@ mod tests {
 
     #[test]
     fn a_challenge_names_the_write_scope_of_its_stream() {
-        let refused = standing_refusal("propose_health_records", &WriteChild::Challenge(Stream::Sleep))
-            .expect("a challenge refuses");
+        let refused = standing_refusal(
+            "propose_health_records",
+            &WriteChild::Challenge(Stream::Sleep),
+        )
+        .expect("a challenge refuses");
         let result = refused.result.unwrap_or_default();
         assert_eq!(result["error_code"], STEP_UP_REQUIRED);
         assert_eq!(
@@ -295,7 +301,10 @@ mod tests {
 
     #[test]
     fn the_target_stream_is_read_as_sent() {
-        assert_eq!(named_stream(&json!({"target_stream": "sleep.summary"})), "sleep.summary");
+        assert_eq!(
+            named_stream(&json!({"target_stream": "sleep.summary"})),
+            "sleep.summary"
+        );
         assert_eq!(named_stream(&json!({})), "");
     }
 }

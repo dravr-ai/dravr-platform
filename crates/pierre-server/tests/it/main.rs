@@ -127,6 +127,7 @@ mod agent_tool_name_migration_test;
 mod agent_vocabulary_migration_test;
 mod agent_welcome_test;
 mod agent_write_grant_test;
+mod agent_write_mcp_test;
 mod agent_write_migration_test;
 mod agent_write_test;
 mod agents_database_test;

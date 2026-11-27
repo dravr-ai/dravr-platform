@@ -81,10 +81,10 @@ use crate::constants::errors::ERROR_INTERNAL_ERROR;
 use crate::constants::get_server_config;
 use crate::constants::protocol::{server_name_multitenant, SERVER_VERSION};
 
-/// RFC 6750 / RFC 9728 challenges and the transport refusal an auth failure maps to
-mod auth_challenge;
 /// `/mcp`'s 403 for an agent-write call no write child covers (carnet#1544 slice 4c)
 mod agent_write_challenge;
+/// RFC 6750 / RFC 9728 challenges and the transport refusal an auth failure maps to
+mod auth_challenge;
 /// The handler for the methods the engine leaves open: `resources/*` and `prompts/*`
 mod method_handler;
 /// An admin's support session through their assistant, as `/mcp` serves it (carnet#1511)
