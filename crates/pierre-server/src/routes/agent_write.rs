@@ -36,7 +36,6 @@ use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
 use dravr_tronc::mcp::protocol::JsonRpcRequest;
 use pierre_auth::dpop::dpop_challenge;
-use pierre_auth::oauth2_server::authorization_details::AGENT_WRITE_RESOURCE_PATH;
 use pierre_middleware::dpop_request::{dialed_uri, dpop_context, PresentedCall};
 use pierre_middleware::AgentWriteAdmission;
 use pierre_services::agent_writes::{propose, Proposal, ProposalGrant, ProposalRefusal};
@@ -44,9 +43,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::mcp::resources::ServerContext;
-
-/// The records path under the agent-write resource.
-const RECORDS_PATH: &str = "/records";
 
 /// The body of a proposal.
 #[derive(Debug, Deserialize)]
@@ -58,10 +54,8 @@ struct ProposalBody {
 
 /// The agent-write routes.
 pub fn agent_write_routes() -> Router<Arc<ServerContext>> {
-    Router::new().route(
-        &format!("{AGENT_WRITE_RESOURCE_PATH}{RECORDS_PATH}"),
-        post(post_records),
-    )
+    // AGENT_WRITE_RESOURCE_PATH + "/records", spelled out for the route scan.
+    Router::new().route("/api/agent-write/v0/records", post(post_records))
 }
 
 /// A JSON error body with `status`.
@@ -174,5 +168,19 @@ async fn post_records(
             response
         }
         Err(ProposalRefusal::Server(error)) => error.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_auth::oauth2_server::authorization_details::AGENT_WRITE_RESOURCE_PATH;
+
+    #[test]
+    fn the_route_sits_under_the_agent_write_resource() {
+        assert_eq!(
+            format!("{AGENT_WRITE_RESOURCE_PATH}/records"),
+            "/api/agent-write/v0/records",
+            "bug: the route left the resource the PRM publishes"
+        );
     }
 }
