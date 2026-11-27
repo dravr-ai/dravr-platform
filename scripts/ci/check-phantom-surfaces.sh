@@ -952,6 +952,14 @@ if [[ -n "$BASE_REF" ]]; then
             # (registered_gap_issue), and the issue number is printed here so a
             # registered gap stays visible in the run instead of disappearing
             # into a pass.
+            # A route whose caller is outside the tree by design is declared,
+            # with who calls it, in the file --all-routes holds to the tree
+            # (OUTSIDE_CALLERS): the same declaration passes it here.
+            if [[ -f "$OUTSIDE_CALLERS" ]] \
+                && awk -v r="$r" '$1 == r { found = 1 } END { exit !found }' "$OUTSIDE_CALLERS"; then
+                echo -e "${BLUE}ℹ️  Called from outside the tree: ${r}${NC}"
+                continue
+            fi
             issue="$(registered_gap_issue "$r" "$TMP/route_sites.txt")"
             if [[ -n "$issue" ]]; then
                 echo -e "${YELLOW}⚠️  Registered gap (${issue}): ${r} has no client${NC}"

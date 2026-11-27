@@ -253,6 +253,34 @@ expect "a marker for /api/widgets does not register /api/widgets/extra" "$root" 
 expect_output "the unregistered route is named" "New /api/ route no client mentions: /api/widgets/extra"
 
 # ---------------------------------------------------------------------------
+# 5b. A new route declared as called from outside the tree
+# ---------------------------------------------------------------------------
+# Its caller cannot be in the tree (a protocol client), and the declared file
+# says who it is: the diff gate takes the declaration --all-routes takes,
+# rather than demand a LIMITATION for a route nothing is missing from.
+root="$(tree declared)"
+printf '# who calls each route from outside the tree
+' > "$root/scripts/ci/routes-called-from-outside.txt"
+commit "$root" base
+routes "$root" "$MULTILINE_WIDGETS"
+printf '# who calls each route from outside the tree
+/api/widgets    A protocol client: its own token proposes widgets
+' \
+    > "$root/scripts/ci/routes-called-from-outside.txt"
+commit "$root" "add a route an outside client calls"
+expect "a new route declared as called from outside passes" "$root" 0 HEAD~1
+expect_output "the declared route stays visible with who calls it" "Called from outside the tree: /api/widgets"
+
+routes "$root" "$MULTILINE_WIDGETS"'        .route(
+            "/api/widgets/extra",
+            get(extra),
+        )
+'
+commit "$root" "add a longer route no one declared"
+expect "a declaration for /api/widgets does not cover /api/widgets/extra" "$root" 1 HEAD~1
+expect_output "the undeclared route is named" "New /api/ route no client mentions: /api/widgets/extra"
+
+# ---------------------------------------------------------------------------
 # 6. No argument still gates
 # ---------------------------------------------------------------------------
 # An empty base used to mean "stock only", which is what every
