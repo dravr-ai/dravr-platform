@@ -135,13 +135,12 @@ impl Fixture {
 fn joined(result: &Value) -> BTreeSet<String> {
     result["agent_records"]
         .as_array()
-        .map(|records| {
+        .map_or_else(BTreeSet::new, |records| {
             records
                 .iter()
                 .map(|record| record["id"].as_str().unwrap().to_owned())
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// The ids of the agent records an MCP `tools/call` answer carries, in its
