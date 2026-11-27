@@ -1455,7 +1455,7 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 [[package]]
 name = "dravr-barrage"
 version = "0.35.2"
-source = "git+https://github.com/dravr-ai/dravr-barrage.git?rev=017b7358ec1c8ad90b8ebad24e3dd67dc570a262#017b7358ec1c8ad90b8ebad24e3dd67dc570a262"
+source = "git+https://github.com/dravr-ai/dravr-barrage.git?rev=c826eaaf37895683b049bc953faf5ab912730066#c826eaaf37895683b049bc953faf5ab912730066"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
