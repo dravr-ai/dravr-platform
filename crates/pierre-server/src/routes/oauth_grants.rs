@@ -45,7 +45,7 @@ use pierre_auth::oauth2_server::client_registration::client_display_host;
 use pierre_core::errors::AppError;
 use pierre_core::models::{
     ChildGrant, GrantActor, GrantEvent, HostProfileBasis, OAuthClientGrant, OAuthGrantEvent,
-    OAuthStandingPolicy,
+    OAuthStandingPolicy, AGENT_WRITE_SCOPE,
 };
 use pierre_middleware::extract_auth_from_headers;
 use pierre_runtime_context::require_tenant;
@@ -81,6 +81,10 @@ struct GrantView {
     /// slice 4b), listed under its app and revocable on its own; `None`
     /// when it has none.
     step_up: Option<StepUpChildView>,
+    /// Whether the app may propose records for the athlete to review: the
+    /// grant is an agent-write grant, or it holds a live write child
+    /// (carnet#1544 slice 4c).
+    agent_write: bool,
 }
 
 /// A connected app's live step-up child.
@@ -191,6 +195,14 @@ async fn handle_list_grants(
         let redirect_uris = client.as_ref().map_or(&[][..], |c| &c.redirect_uris[..]);
         let client_host = client_display_host(&grant.client_id, redirect_uris);
         let (preset, max_tier) = preset_and_tier(&grant);
+        let agent_write = grant.scope == AGENT_WRITE_SCOPE
+            || resources
+                .common
+                .repos
+                .oauth2_server
+                .find_write_child_grant(&auth.user_id.to_string(), &tenant_id, &grant.id)
+                .await?
+                .is_some_and(|child| child.is_live_at(now));
         views.push(GrantView {
             id: grant.id,
             client_name: client.and_then(|client| client.client_name),
@@ -202,6 +214,7 @@ async fn handle_list_grants(
             max_tier,
             expires_at: grant.expires_at.map(Timestamp::to_rfc3339),
             step_up,
+            agent_write,
         });
     }
     Ok(Json(GrantsResponse { grants: views }).into_response())

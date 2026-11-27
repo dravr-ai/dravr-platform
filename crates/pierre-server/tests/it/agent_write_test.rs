@@ -671,3 +671,21 @@ async fn a_record_dated_the_athletes_today_is_accepted_and_tomorrow_refused() {
         );
     }
 }
+
+/// Connected apps says which app may propose records, so the athlete can
+/// find its proposals from its line.
+#[tokio::test]
+async fn connected_apps_names_the_app_that_may_propose_records() {
+    let writer = writer().await;
+    let response = AxumTestRequest::get("/api/me/oauth-grants")
+        .header("authorization", &writer.session().await)
+        .send(app(&writer.world.resources))
+        .await;
+    assert_eq!(response.status(), 200, "{}", response.body_text());
+    let grants = body_of(&response)["grants"].as_array().unwrap().clone();
+    let line = grants
+        .iter()
+        .find(|grant| grant["id"] == writer.grant_id.as_str())
+        .unwrap_or_else(|| panic!("bug: the agent-write grant is listed: {grants:?}"));
+    assert_eq!(line["agent_write"], true, "bug: {line}");
+}
