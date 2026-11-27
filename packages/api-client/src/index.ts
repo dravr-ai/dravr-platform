@@ -187,6 +187,10 @@ export type { AccessFeedApi } from './domains/accessFeed';
 // (frontend/src/services/api/healthRecords.ts, frontend-mobile/src/services/api/index.ts).
 export { createHealthRecordsApi, LAB_DOCUMENT_UPLOAD_TIMEOUT_MS } from './domains/healthRecords';
 export type { HealthRecordsApi, HealthRecordsWindow } from './domains/healthRecords';
+// Not built by createPierreApi either: only the web's lazy proposals screen reaches it
+// (frontend/src/services/api/agentProposals.ts).
+export { createAgentProposalsApi } from './domains/agentProposals';
+export type { AgentProposalsApi } from './domains/agentProposals';
 export { createDataAccessRequestsApi } from './domains/dataAccessRequests';
 export type { DataAccessRequestsApi } from './domains/dataAccessRequests';
 export { uploadExport } from './core/exportUpload';

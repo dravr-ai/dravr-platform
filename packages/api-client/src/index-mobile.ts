@@ -185,6 +185,8 @@ export { createAccessFeedApi } from './domains/accessFeed';
 export type { AccessFeedApi } from './domains/accessFeed';
 export { createHealthRecordsApi, LAB_DOCUMENT_UPLOAD_TIMEOUT_MS } from './domains/healthRecords';
 export type { HealthRecordsApi, HealthRecordsWindow } from './domains/healthRecords';
+export { createAgentProposalsApi } from './domains/agentProposals';
+export type { AgentProposalsApi } from './domains/agentProposals';
 export { createDataAccessRequestsApi } from './domains/dataAccessRequests';
 export type { DataAccessRequestsApi } from './domains/dataAccessRequests';
 export { uploadExport } from './core/exportUpload';
@@ -248,6 +250,7 @@ import { createImportsApi } from './domains/imports';
 import { createDataExportApi } from './domains/dataExport';
 import { createAccessFeedApi } from './domains/accessFeed';
 import { createHealthRecordsApi } from './domains/healthRecords';
+import { createAgentProposalsApi } from './domains/agentProposals';
 import { createDataAccessRequestsApi } from './domains/dataAccessRequests';
 export { createPersonasApi } from './domains/personas';
 export type { PersonasApi, PersonaCard, PersonaRule, PersonasResponse } from './domains/personas';
@@ -314,6 +317,8 @@ export interface PierreApiService {
   accessFeed: ReturnType<typeof createAccessFeedApi>;
   /** The athlete's health records: served records by kind, the lab review queue, uploaded lab reports */
   healthRecords: ReturnType<typeof createHealthRecordsApi>;
+  /** What outside apps proposed for the athlete to review, and the athlete's confirm or reject */
+  agentProposals: ReturnType<typeof createAgentProposalsApi>;
   /** Statutory access requests to a company: the letter the athlete sends, and its legal deadline */
   dataAccessRequests: ReturnType<typeof createDataAccessRequestsApi>;
   /** The « Style de coaching » cards, rendered from the live persona-contract registry */
@@ -365,6 +370,7 @@ export function createPierreApi(adapter: PlatformAdapter): PierreApiService {
     dataExport: createDataExportApi(axios),
     accessFeed: createAccessFeedApi(axios),
     healthRecords: createHealthRecordsApi(axios),
+    agentProposals: createAgentProposalsApi(axios),
     dataAccessRequests: createDataAccessRequestsApi(axios),
     personas: createPersonasApi(axios),
     i18n: createI18nApi(axios),

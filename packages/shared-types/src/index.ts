@@ -378,6 +378,22 @@ export {
   parseLabRecord,
 } from './health-records.js';
 
+// What outside apps proposed for the athlete to review (owl Data Model §2.5)
+export type {
+  AgentProposal,
+  AgentReviewAnswer,
+  AgentReviewDecision,
+  AgentReviewState,
+} from './agent-proposals.js';
+export {
+  AGENT_REVIEW_STATES,
+  AGENT_STREAM_PREFIX,
+  agentStreamName,
+  parseAgentProposal,
+  parseAgentProposalList,
+  parseAgentReviewAnswer,
+} from './agent-proposals.js';
+
 // The on-device health stores (HealthKit, Health Connect): the raw samples the phone sends and the counts it gets back
 export type {
   DeviceCategorySample,
