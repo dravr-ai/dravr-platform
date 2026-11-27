@@ -27,7 +27,8 @@ use crate::oauth2_grant_details_test::{
 use crate::oauth2_step_up_test::{
     children, events as step_up_events, hosted_sign_in, param, step_up_again, stepped_up_in,
 };
-
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use dravr_tronc::dates::Timestamp;
 use jsonwebtoken::dangerous::insecure_decode;
 use pierre_auth::auth::{Claims, DelegatedGrant};
@@ -695,10 +696,7 @@ async fn introspection_echoes_an_agent_write_token() {
     let approved = approve(&world, &client, &hosted_sign_in(&world), &page, &extra).await;
     let issued = redeem(&world, &client, &code_of(&approved), Some(A)).await;
     let body: Value = serde_json::from_str(&issued.body_text()).unwrap();
-    let basic = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        format!("{introspector}:{secret}"),
-    );
+    let basic = STANDARD.encode(format!("{introspector}:{secret}"));
     let answer = AxumTestRequest::post("/oauth2/introspect")
         .header("authorization", &format!("Basic {basic}"))
         .form(&[("token", body["access_token"].as_str().unwrap())])
@@ -769,7 +767,7 @@ async fn an_agent_write_approval_needs_a_fresh_sign_in() {
 }
 
 /// Requests whose binding does not fit their resource are refused: a
-/// combined request bound by DPoP, and `none` bound to the agent-write
+/// combined request bound by `DPoP`, and `none` bound to the agent-write
 /// resource.
 #[tokio::test]
 async fn a_binding_that_does_not_fit_its_resource_is_refused() {

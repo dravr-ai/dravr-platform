@@ -246,9 +246,9 @@ async fn a_proposal_lands_pending_once_and_is_decided_once() {
         writer.review(&[id], "reject").await.is_empty(),
         "bug: a decided record was decided again"
     );
-    assert!(writer.listed("pending").await.is_empty());
+    assert_eq!(writer.listed("pending").await, Vec::<Value>::new());
     assert_eq!(writer.listed("confirmed").await.len(), 1);
-    assert!(writer.listed("rejected").await.is_empty());
+    assert_eq!(writer.listed("rejected").await, Vec::<Value>::new());
 }
 
 #[tokio::test]
