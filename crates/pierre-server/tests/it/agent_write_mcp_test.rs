@@ -29,7 +29,7 @@ use pierre_core::models::{
 use pierre_core::permissions::impersonation::{CallerCredential, CredentialKind};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
-use pierre_database::repositories::AgentReviewState;
+use pierre_database::repositories::{AgentReviewState, USER_EXPORT_TABLES};
 use pierre_test_support::dpop::A;
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::support_session::CALLER_CREDENTIAL;
@@ -689,4 +689,49 @@ async fn the_tool_takes_the_athletes_today_and_refuses_their_tomorrow() {
             "bug: a record dated tomorrow in {zone} was accepted"
         );
     }
+}
+
+// ============================================================================
+// The athlete's export carries what an app proposed
+// ============================================================================
+
+/// A record proposed through the tool is in the athlete's export, pending,
+/// under the write child and client that proposed it.
+#[tokio::test]
+async fn the_athletes_export_carries_a_proposed_record() {
+    let world = world().await;
+    let client = register(&world).await;
+    let (parent, token) = read_package(&world, &client).await;
+    let child = store_write_child(&world, &client, &parent, None).await;
+    let (content, is_error) = answered(
+        &mcp(
+            &world,
+            &format!("Bearer {token}"),
+            None,
+            &call(&proposal(&[recovery(14)])),
+        )
+        .await,
+    );
+    assert!(!is_error, "{content}");
+    let id = content["pending_ids"][0].as_str().unwrap().to_owned();
+    let table = USER_EXPORT_TABLES
+        .iter()
+        .find(|table| table.name == "agent_written_records")
+        .expect("the table is exported");
+    let page = world
+        .resources
+        .common
+        .repos
+        .user_export
+        .export_page(table, world.user.id, "")
+        .await
+        .unwrap();
+    let row = page
+        .rows
+        .iter()
+        .find(|row| row["id"] == id.as_str())
+        .unwrap_or_else(|| panic!("bug: the proposal is not exported: {:?}", page.rows));
+    assert_eq!(row["client_grant_id"], child.as_str(), "{row}");
+    assert_eq!(row["client_id"], client.id.as_str(), "{row}");
+    assert_eq!(row["stream"], "recovery.daily.summary", "{row}");
 }

@@ -33,6 +33,7 @@ use crate::read_subject::ReadSubject;
 use crate::reply_check;
 use crate::runtime::ToolRuntime;
 use crate::scopes::missing_scope;
+use crate::security::RuntimeTool;
 use crate::security::SecurityLabels;
 use crate::support_session;
 use crate::tool_access::CallerRole;
@@ -458,12 +459,14 @@ impl UniversalExecutor {
 
     /// Pre-dispatch authorization refusals shared by every transport: the
     /// always-on tool-disable, per tenant and per user (S3, fail-closed on a
-    /// genuine lookup error). Returns `Some(refusal)`
+    /// genuine lookup error), then an agent-write call's package's write
+    /// child (carnet#1544 slice 4c). Returns `Some(refusal)`
     /// to block in-band (a refusal the LLM adapts to — NOT a security block that
     /// abandons the turn), or `None` to proceed to the Guardian budget check.
     async fn authorization_refusal(
         &self,
-        tool_name: &str,
+        tool: &dyn RuntimeTool,
+        (tool_name, args): (&str, &JsonValue),
         parties: Parties,
         provider_gate: ProviderGate<'_>,
         ceiling: Option<&GrantCeiling>,
@@ -482,6 +485,10 @@ impl UniversalExecutor {
                 "tool disabled for tenant — returning in-band refusal"
             );
             return Ok(Some(refusal_response::tenant_disabled_response(tool_name)));
+        }
+        let write = Box::pin(self.agent_write_refusal(tool, (tool_name, args), parties));
+        if let Some(refusal) = write.await {
+            return Ok(Some(refusal));
         }
 
         // The data sources asked of are the reader's: a coach's read of their
@@ -816,18 +823,14 @@ impl UniversalExecutor {
                 .filter(|s| !s.is_empty()),
         };
         if let Some(refusal) = self
-            .authorization_refusal(&tool_name, parties, provider_gate, call_ceiling.as_ref())
+            .authorization_refusal(
+                tool.as_ref(),
+                (&tool_name, &args),
+                parties,
+                provider_gate,
+                call_ceiling.as_ref(),
+            )
             .await?
-        {
-            return Ok(refusal);
-        }
-        if let Some(refusal) = Box::pin(self.agent_write_refusal(
-            tool.as_ref(),
-            (&tool_name, &args),
-            user_uuid,
-            tenant_uuid,
-        ))
-        .await
         {
             return Ok(refusal);
         }

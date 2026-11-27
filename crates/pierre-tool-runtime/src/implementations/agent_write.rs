@@ -4,10 +4,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! `propose_health_records` (owl PDPP §7.3, §7.5; carnet#1544 slice 4c,
-//! plan revision 21 §21.7).
+//! Binding B's write tool.
 //!
-//! The arguments are binding A's body, `{target_stream, records[]}`, checked,
+//! Owl PDPP §7.3, §7.5; carnet#1544 slice 4c, plan revision 21 §21.7. The
+//! arguments are binding A's body, `{target_stream, records[]}`, checked,
 //! counted and stored by the same [`propose`] the agent-write endpoint
 //! calls; `structuredContent` is `{pending_ids}`. It takes no URL or
 //! destination (PDPP §7.5).
@@ -90,12 +90,12 @@ fn properties() -> BTreeMap<String, PropertySchema> {
 }
 
 /// An in-band refusal naming `code`.
-fn refused(code: &str, detail: Value) -> AppResult<ToolResult> {
+fn refused(code: &str, detail: Value) -> ToolResult {
     let mut body = json!({ "error_code": code, "reason": code });
     if let (Some(body), Value::Object(detail)) = (body.as_object_mut(), detail) {
         body.extend(detail);
     }
-    Ok(ToolResult::error(body))
+    ToolResult::error(body)
 }
 
 /// Spend one of `admitted`'s requests this hour: `Some(retry after)` when
@@ -139,10 +139,10 @@ async fn propose_under(
     now: Timestamp,
 ) -> AppResult<ToolResult> {
     if let Some(retry) = hour_spent(context, admitted, now).await {
-        return refused(
+        return Ok(refused(
             "requests_per_hour_exceeded",
             json!({ "retry_after_secs": retry }),
-        );
+        ));
     }
     let repos = context.resources.repos();
     let timezone = repos
@@ -180,21 +180,22 @@ async fn propose_under(
     .await
     {
         Ok(pending_ids) => ok_typed(PROPOSE_HEALTH_RECORDS, ProposalResult { pending_ids }),
-        Err(ProposalRefusal::StreamNotGranted(stream)) => {
-            refused("stream_not_granted", json!({ "target_stream": stream }))
-        }
+        Err(ProposalRefusal::StreamNotGranted(stream)) => Ok(refused(
+            "stream_not_granted",
+            json!({ "target_stream": stream }),
+        )),
         Err(ProposalRefusal::Schema {
             index,
             field,
             reason,
-        }) => refused(
+        }) => Ok(refused(
             "health_write_schema_violation",
             json!({ "index": index, "field": field, "violation": reason }),
-        ),
-        Err(ProposalRefusal::OverDailyCap { retry_after_secs }) => refused(
+        )),
+        Err(ProposalRefusal::OverDailyCap { retry_after_secs }) => Ok(refused(
             "records_per_day_exceeded",
             json!({ "retry_after_secs": retry_after_secs }),
-        ),
+        )),
         Err(ProposalRefusal::Server(error)) => Err(error),
     }
 }
@@ -255,17 +256,13 @@ impl McpTool<dyn ToolRuntime> for ProposeHealthRecordsTool {
                 now,
             )
             .await?;
-            match &standing {
-                WriteChild::Admitted(admitted) => {
-                    propose_under(&context, admitted, &args, now).await
-                }
-                _ => {
-                    let refusal = standing_refusal(PROPOSE_HEALTH_RECORDS, &standing)
-                        .and_then(|response| response.result)
-                        .unwrap_or_default();
-                    Ok(ToolResult::error(refusal))
-                }
+            if let WriteChild::Admitted(admitted) = &standing {
+                return propose_under(&context, admitted, &args, now).await;
             }
+            let refusal = standing_refusal(PROPOSE_HEALTH_RECORDS, &standing)
+                .and_then(|response| response.result)
+                .unwrap_or_default();
+            Ok(ToolResult::error(refusal))
         }
         .await;
         tool_result_to_response(result)

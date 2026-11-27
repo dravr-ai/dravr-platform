@@ -4,7 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! What authorises a call to an agent-write tool ([`ToolReach::AgentWrite`]).
+//! What authorises an agent-write call.
+//!
+//! A tool declared [`ToolReach::AgentWrite`] is authorised by its package.
 //!
 //! Owl PDPP §7.3, §7.4, §7.7; carnet#1544 slice 4c, plan revision 21 §21.7.
 //!
@@ -41,6 +43,7 @@ use serde_json::{json, Value};
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use super::subject::Parties;
 use super::UniversalExecutor;
 use crate::protocol::types::UniversalResponse;
 use crate::security::{RuntimeTool, ToolReach};
@@ -223,9 +226,9 @@ impl UniversalExecutor {
         &self,
         tool: &dyn RuntimeTool,
         (tool_name, args): (&str, &Value),
-        user_id: Uuid,
-        tenant_id: Option<Uuid>,
+        parties: Parties,
     ) -> Option<UniversalResponse> {
+        let (user_id, tenant_id) = (parties.requester, parties.requester_tenant);
         if tool.reach() != ToolReach::AgentWrite {
             return None;
         }
