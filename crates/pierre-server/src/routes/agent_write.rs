@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! `POST {health_agent_write_base}/records` (owl PDPP §5.3; carnet#1544,
-//! plan revision 21 §21.6).
+//! `POST {health_agent_write_base}/records`.
+//!
+//! Owl PDPP §5.3; carnet#1544, plan revision 21 §21.6.
 //!
 //! The body is `{target_stream, records[]}`. The request is admitted by
 //! [`McpAuthMiddleware::authenticate_agent_write_request`]: an `agent_write`

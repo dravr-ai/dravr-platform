@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Agent-written records (owl phase 5, slice 4c; carnet#1544, plan revision
-//! 21 §21.8, §21.11).
+//! Agent-written records.
+//!
+//! Owl phase 5, slice 4c; carnet#1544, plan revision 21 §21.8, §21.11.
 //!
 //! An outside client holding an agent-write grant **proposes** typed rows;
 //! each waits in `agent_written_records` until the athlete confirms or

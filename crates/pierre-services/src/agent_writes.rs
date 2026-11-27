@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Proposing records under an agent-write grant (owl PDPP §4.5, §5.3;
-//! carnet#1544, plan revision 21 §21.6, §21.7).
+//! Proposing records under an agent-write grant.
+//!
+//! Owl PDPP §4.5, §5.3; carnet#1544, plan revision 21 §21.6, §21.7.
 //!
 //! A request names one of its grant's target streams and 1 to
 //! `records_per_day` records. Every record goes through barrage's
@@ -211,14 +212,14 @@ async fn count_today(
 ) -> Result<(), ProposalRefusal> {
     let day = now.utc_date().to_string();
     let user = grant.user_id.to_string();
-    let counter = daily_counter(grant.client_grant_id);
-    let counted = counters
-        .increment_counter(grant.tenant_id, &user, &counter, &day, n)
+    let bucket = daily_counter(grant.client_grant_id);
+    let total = counters
+        .increment_counter(grant.tenant_id, &user, &bucket, &day, n)
         .await?;
-    if counted.value <= i64::from(per_day) {
+    if total.value <= i64::from(per_day) {
         return Ok(());
     }
-    give_back(counters, grant.tenant_id, &user, &counter, &day, n).await?;
+    give_back(counters, grant.tenant_id, &user, &bucket, &day, n).await?;
     let next_day = now
         .utc_date()
         .succ()

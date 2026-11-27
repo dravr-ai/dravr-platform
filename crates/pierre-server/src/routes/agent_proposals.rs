@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Agent proposals (owl Data Model §2.5, §10; carnet#1544, plan revision 21
-//! §21.8).
+//! Agent proposals.
+//!
+//! Owl Data Model §2.5, §10; carnet#1544, plan revision 21 §21.8.
 //!
 //! - `GET /api/me/agent-proposals?state=pending|confirmed|rejected&limit` —
 //!   the athlete's agent-written records in one state, newest first, each

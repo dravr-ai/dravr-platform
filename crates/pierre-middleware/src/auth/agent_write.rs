@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! The agent-write endpoint's door (owl PDPP §5.1, §5.3; carnet#1544, plan
-//! revision 21 §21.6).
+//! The agent-write endpoint's door.
+//!
+//! Owl PDPP §5.1, §5.3; carnet#1544, plan revision 21 §21.6.
 //!
 //! It takes one credential: an `agent_write` access token, audience-bound
 //! to the agent-write resource exactly, presented under `DPoP` with a proof
