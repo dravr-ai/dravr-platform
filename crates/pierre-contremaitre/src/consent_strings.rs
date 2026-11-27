@@ -247,8 +247,9 @@ pub const KEY_STEP_UP_STREAM_PROCEDURES: &str = "oauth.stepUp.stream.procedures"
 /// agent-write section.
 pub const STREAM_LABEL_PREFIX: &str = "oauth.stepUp.stream.";
 
-/// Every line the agent-write section can show beside the step-up screen's
-/// stream labels: its review digest covers them, and its test holds every
+/// Every line the agent-write section can show beside the stream labels.
+///
+/// Its review digest covers them, and its test holds every
 /// `oauth.agentWrite.` key, and every `oauth.stepUp.` key the step-up list
 /// leaves out, to this list.
 ///
