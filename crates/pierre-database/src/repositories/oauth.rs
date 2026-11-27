@@ -545,8 +545,9 @@ pub trait OAuth2ServerRepository: Send + Sync {
         tenant_id: &str,
     ) -> AppResult<bool>;
 
-    /// The newest agent-write child (scope `pdpp:agent_write`) of package
-    /// `parent_grant_id`, live or revoked, when `user_id` holds it in
+    /// The agent-write child (scope `pdpp:agent_write`) of package
+    /// `parent_grant_id` that is not revoked, else the newest revoked one,
+    /// when `user_id` holds it in
     /// `tenant_id`: what binding B's write tool is authorised by.
     async fn find_write_child_grant(
         &self,

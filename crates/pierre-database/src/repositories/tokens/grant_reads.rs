@@ -45,14 +45,17 @@ pub(crate) const GET_CLIENT_GRANT_SQL: &str = r"
             WHERE id = $1 AND user_id = $2 AND tenant_id = $3
             ";
 
-/// The newest agent-write child of one package, live or revoked.
+/// The agent-write child of one package that is not revoked (storing one
+/// revokes the one before, so there is at most one), else the newest
+/// revoked one. Unrevoked first: a child stored in the second its
+/// predecessor was granted ties it on `granted_at`.
 pub(crate) const FIND_WRITE_CHILD_GRANT_SQL: &str = r"
             SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
                    consent_version, consent_locale, authorization_details, expires_at
             FROM oauth_client_grants
             WHERE user_id = $1 AND tenant_id = $2 AND parent_grant_id = $3
               AND scope = 'pdpp:agent_write'
-            ORDER BY granted_at DESC, id DESC
+            ORDER BY (revoked_at IS NULL) DESC, granted_at DESC, id DESC
             LIMIT 1
             ";
 
