@@ -144,18 +144,15 @@ async fn served(
             if !reaches(stored_tier(&record.tier)?, stream) {
                 continue;
             }
-            let proposed_by = match names.get(&record.client_id) {
-                Some(name) => name.clone(),
-                None => {
-                    let name = repos
-                        .oauth2_server
-                        .get_client(&record.client_id)
-                        .await?
-                        .and_then(|client| client.client_name);
-                    names.insert(record.client_id.clone(), name.clone());
-                    name
-                }
-            };
+            if !names.contains_key(&record.client_id) {
+                let name = repos
+                    .oauth2_server
+                    .get_client(&record.client_id)
+                    .await?
+                    .and_then(|client| client.client_name);
+                names.insert(record.client_id.clone(), name);
+            }
+            let proposed_by = names.get(&record.client_id).cloned().flatten();
             served.push(served_record(record, proposed_by)?);
         }
     }
@@ -224,7 +221,11 @@ fn with_records(mut response: ToolResponse, records: &[ServedAgentRecord]) -> To
     let joined = json!(records);
     let mut structured = match response.structured_content.take() {
         Some(Value::Object(object)) => object,
-        Some(other) => Map::from_iter([("result".to_owned(), other)]),
+        Some(other) => {
+            let mut kept = Map::new();
+            kept.insert("result".to_owned(), other);
+            kept
+        }
         None => Map::new(),
     };
     structured.insert(AGENT_RECORDS_KEY.to_owned(), joined.clone());
