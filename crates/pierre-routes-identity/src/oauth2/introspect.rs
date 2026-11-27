@@ -259,11 +259,14 @@ impl OAuth2Routes {
         token: &str,
     ) -> Result<Introspection, AppError> {
         let a2a = context.config.a2a_resources();
+        // The agent-write resource's tokens too: binding A's (owl PDPP §5.1).
+        let agent_write = context.config.agent_write_resources();
         let served: Vec<&str> = context
             .config
             .mcp_resources()
             .into_iter()
             .chain(a2a.iter().map(String::as_str))
+            .chain(agent_write.iter().map(String::as_str))
             .chain(
                 context
                     .config

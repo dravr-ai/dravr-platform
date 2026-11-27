@@ -36,5 +36,10 @@ url = "2.5"
 urlencoding = "2.1"
 uuid = { version = "1.29", features = ["v4", "serde"] }
 
+[dev-dependencies]
+# The streams a record can be proposed into, which the agent-write section
+# must label (no default features: no store)
+dravr-barrage = { workspace = true }
+
 [lints]
 workspace = true

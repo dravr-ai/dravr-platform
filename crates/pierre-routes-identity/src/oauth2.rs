@@ -22,6 +22,7 @@ use pierre_auth::auth::{AuthManager, Claims};
 use pierre_auth::config::oauth::OAuth2ServerConfig;
 use pierre_auth::dpop::DpopProofs;
 use pierre_auth::oauth2_server::{
+    authorization_details::athlete_zone,
     client_auth::{is_basic_authorization, resolve_client_credentials},
     client_registration::ClientRegistrationManager,
     endpoints::{AdminAccess, CheckedAuthorization, OAuth2AuthorizationServer},
@@ -57,6 +58,8 @@ use self::session::SignInCookie;
 
 /// The consent screen's Admin access box, offered to a live admin (carnet#1511)
 mod admin_access;
+/// The agent-write section of the consent screen and its approval
+mod agent_write;
 /// How a pending authorization request travels between the flow's pages
 mod authorize_params;
 /// The consent form's submission: the user's decision on an authorization
@@ -550,12 +553,13 @@ impl OAuth2Routes {
         let role = Self::consent_role(context, &user, checked.admin_grantable).await;
         let raw_details = request.authorization_details.as_deref();
         let standing_policy_box = picker::offers_standing_policy_box(&user);
+        let zone = athlete_zone(user.timezone.as_deref());
         let choice = match GrantChoice::for_screen(
             checked,
             raw_details,
             &text,
             subject,
-            standing_policy_box,
+            (standing_policy_box, &zone),
         ) {
             Ok(choice) => choice,
             Err(error) => return Self::render_oauth_error_response(&error, &text),

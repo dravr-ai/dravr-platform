@@ -15,8 +15,9 @@
 //! athlete to sign in again, and the consent submission refuses.
 //!
 //! The approval records a **child** of the client's live parent grant
-//! ([`ChildGrant`]): the most recent live, non-child grant the athlete gave
-//! the client in the tenant, whatever its scope. None: refused, "step-up
+//! ([`ChildGrant`]): the most recent live, non-child read grant the athlete
+//! gave the client in the tenant, whatever its scope, never an agent-write
+//! profile grant. None: refused, "step-up
 //! needs a live grant"; a plain parent, which no ceiling governs, and a
 //! request asking a scope the parent does not hold are refused too. The
 //! code is minted naming the parent, so the client's token keeps the
@@ -212,14 +213,10 @@ impl OAuth2Routes {
             OAuth2Error::server_error(super::consent::CONSENT_NOT_RECORDED)
         };
         let user = user_id.to_string();
-        let parent = context
-            .oauth2_server
-            .list_client_grants(&user, tenant_id)
+        // Never an agent-write profile grant: it reads nothing to step up.
+        let parent = Self::live_read_parent(context, &user, tenant_id, client_id, now)
             .await
             .map_err(failed)?
-            .into_iter()
-            .filter(|grant| grant.client_id == client_id && grant.is_live_at(now))
-            .max_by_key(|grant| grant.granted_at)
             .ok_or_else(|| OAuth2Error::access_denied(STEP_UP_NEEDS_A_GRANT))?;
         // A plain grant runs under no ceiling, so a child of it would open
         // nothing: a step-up stands on a preset grant.

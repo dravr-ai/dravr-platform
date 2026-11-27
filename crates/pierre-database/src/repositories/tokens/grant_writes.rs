@@ -418,12 +418,13 @@ macro_rules! impl_client_grant_writes {
                 user_id: &str,
                 tenant_id: &str,
                 actor: GrantActor,
-            ) -> AppResult<Option<String>> {
+            ) -> AppResult<Option<(String, bool)>> {
                 use $crate::repositories::tokens::grant_writes::REVOKE_CLIENT_GRANT_SQL;
                 use $crate::repositories::tokens::{
-                    client_grant_from_row, REVOKE_CLIENT_OAUTH2_AUTH_CODES_SQL,
-                    REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_SQL,
+                    client_grant_from_row, REVOKE_CLIENT_OAUTH2_AUTH_CODES_OF_KIND_SQL,
+                    REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_OF_KIND_SQL,
                 };
+                use pierre_core::models::AGENT_WRITE_SCOPE;
                 let revoke_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to revoke OAuth client grant: {e}"))
                 };
@@ -448,49 +449,58 @@ macro_rules! impl_client_grant_writes {
                     actor,
                 )
                 .await?;
+                let agent_write = grant.scope == AGENT_WRITE_SCOPE;
                 let client_id = grant.client_id;
 
                 // The grant is the consent the client's refresh tokens ride
                 // on: revoking it without them would leave the client
-                // refreshing indefinitely.
-                sqlx::query(REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_SQL)
+                // refreshing indefinitely. Only its own kind's: an
+                // agent-write grant and the client's read grant each keep
+                // their own lifecycle (plan revision 21 §21.4).
+                sqlx::query(REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_OF_KIND_SQL)
                     .bind(tenant_id)
                     .bind(user_id)
                     .bind(&client_id)
+                    .bind(agent_write)
                     .execute(&mut *conn)
                     .await
                     .map_err(revoke_error)?;
-                sqlx::query(REVOKE_CLIENT_OAUTH2_AUTH_CODES_SQL)
+                sqlx::query(REVOKE_CLIENT_OAUTH2_AUTH_CODES_OF_KIND_SQL)
                     .bind(tenant_id)
                     .bind(user_id)
                     .bind(&client_id)
+                    .bind(agent_write)
                     .execute(&mut *conn)
                     .await
                     .map_err(revoke_error)?;
                 let families =
-                    $crate::repositories::support_binding::RevokedCredential::ClientFamilies {
+                    $crate::repositories::support_binding::RevokedCredential::ClientFamiliesOfKind {
                         tenant_id,
                         user_id,
                         client_id: &client_id,
+                        agent_write,
                     };
                 Self::end_sessions_of_revoked(conn, families).await?;
-                Ok(Some(client_id))
+                Ok(Some((client_id, agent_write)))
             }
 
             /// Revoke the refresh tokens the client's refresh may have written
             /// after the transaction's snapshot. A refresh checks the grant
             /// after writing its successor, and this runs once the revocation
-            /// is visible, so one of the two always sees the other.
+            /// is visible, so one of the two always sees the other. Only the
+            /// tokens of the ended grant's kind (`agent_write`).
             async fn revoke_late_refresh_tokens(
                 &self,
                 user_id: &str,
                 tenant_id: &str,
                 client_id: &str,
+                agent_write: bool,
             ) -> AppResult<()> {
-                sqlx::query($crate::repositories::tokens::REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_SQL)
+                sqlx::query($crate::repositories::tokens::REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_OF_KIND_SQL)
                     .bind(tenant_id)
                     .bind(user_id)
                     .bind(client_id)
+                    .bind(agent_write)
                     .execute(self.pool())
                     .await
                     .map_err(|e| {
@@ -559,6 +569,7 @@ macro_rules! impl_client_grant_writes {
                         &grant.user_id,
                         &grant.tenant_id,
                         &grant.client_id,
+                        grant.scope == pierre_core::models::AGENT_WRITE_SCOPE,
                     )
                     .await?;
                 }
@@ -593,6 +604,9 @@ macro_rules! impl_client_grant_writes {
                     .await
                     .map_err(store_error)?;
                 let stored = $crate::repositories::tokens::client_grant_from_row(&row)?;
+                // One live agent-write grant per client: a profile grant
+                // ends the client's write children (write_child.rs).
+                Self::end_client_write_children_in(conn, &stored, approval.actor).await?;
                 let at = if stored.id == grant.id {
                     stored.granted_at
                 } else {
@@ -633,7 +647,7 @@ macro_rules! impl_client_grant_writes {
                     AppError::database(format!("Failed to revoke OAuth client grant: {e}"))
                 };
                 let mut tx = self.pool().begin().await.map_err(revoke_error)?;
-                let Some(client_id) =
+                let Some((client_id, agent_write)) =
                     Self::revoke_grant_in(&mut tx, id, user_id, tenant_id, actor).await?
                 else {
                     let child = sqlx::query(
@@ -648,22 +662,24 @@ macro_rules! impl_client_grant_writes {
                     let Some(row) = child else {
                         return Ok(false);
                     };
-                    let child = $crate::repositories::tokens::child_grant_from_row(&row)?;
-                    let ended_at = child.grant.revoked_at.unwrap_or(child.grant.granted_at);
-                    let (event, actor, at) = GrantEvent::ending(&child.grant, actor, ended_at);
-                    Self::record_grant_event_in(
-                        &mut tx,
-                        &child.grant,
-                        event,
-                        ReceiptApproval::by(actor).stepped_up(&child.terms),
-                        at,
-                    )
-                    .await?;
+                    // A child of either kind: an agent-write child records no
+                    // step-up.
+                    let (grant, terms) = $crate::repositories::tokens::ended_child_from_row(&row)?;
+                    let ended_at = grant.revoked_at.unwrap_or(grant.granted_at);
+                    let (event, actor, at) = GrantEvent::ending(&grant, actor, ended_at);
+                    let approval = ReceiptApproval::by(actor);
+                    let approval = match &terms {
+                        Some(terms) => approval.stepped_up(terms),
+                        None => approval,
+                    };
+                    Self::record_grant_event_in(&mut tx, &grant, event, approval, at).await?;
                     tx.commit().await.map_err(revoke_error)?;
                     return Ok(true);
                 };
-                // A revoke also ends the athlete's standing policies for the
-                // client, so nothing renews the grant behind the revoke.
+                // A revoke of a read grant also ends the athlete's standing
+                // policies for the client, so nothing renews the grant behind
+                // the revoke. No policy ever renews an agent-write grant.
+                if !agent_write {
                 sqlx::query(
                     $crate::repositories::standing_policies::REVOKE_USER_CLIENT_STANDING_POLICIES_SQL,
                 )
@@ -678,8 +694,9 @@ macro_rules! impl_client_grant_writes {
                         "Failed to revoke the client's standing policies: {e}"
                     ))
                 })?;
+                }
                 tx.commit().await.map_err(revoke_error)?;
-                self.revoke_late_refresh_tokens(user_id, tenant_id, &client_id)
+                self.revoke_late_refresh_tokens(user_id, tenant_id, &client_id, agent_write)
                     .await?;
                 Ok(true)
             }
@@ -718,6 +735,7 @@ macro_rules! impl_client_grant_writes {
                         &grant.user_id,
                         &grant.tenant_id,
                         &grant.client_id,
+                        grant.scope == pierre_core::models::AGENT_WRITE_SCOPE,
                     )
                     .await?;
                 }
@@ -894,17 +912,16 @@ macro_rules! impl_client_grant_writes {
                         continue;
                     }
                     // A step-up child's ending states its step-up, as every
-                    // other receipt of a child does.
-                    let child = $crate::repositories::tokens::child_grant_from_row(row)?;
-                    let (event, actor, at) = GrantEvent::ending(&child.grant, actor, ended_at);
-                    Self::record_grant_event_in(
-                        conn,
-                        &child.grant,
-                        event,
-                        ReceiptApproval::by(actor).stepped_up(&child.terms),
-                        at,
-                    )
-                    .await?;
+                    // other receipt of a child does; an agent-write child
+                    // records none.
+                    let (grant, terms) = $crate::repositories::tokens::ended_child_from_row(row)?;
+                    let (event, actor, at) = GrantEvent::ending(&grant, actor, ended_at);
+                    let approval = ReceiptApproval::by(actor);
+                    let approval = match &terms {
+                        Some(terms) => approval.stepped_up(terms),
+                        None => approval,
+                    };
+                    Self::record_grant_event_in(conn, &grant, event, approval, at).await?;
                 }
                 Ok(())
             }

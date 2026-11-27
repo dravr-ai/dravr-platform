@@ -147,6 +147,21 @@ pub struct ChildGrant {
     pub terms: StepUpTerms,
 }
 
+/// An agent-write child grant: the writes a host's MCP package may propose
+/// (owl PDPP §7.3, carnet#1544 slice 4c binding B).
+///
+/// Its row carries scope [`AGENT_WRITE_SCOPE`] and the approved agent-write
+/// document, whose `step_up_result` holds the fresh sign-in it stood on; it
+/// records no Host Profile and none of a step-up child's columns. A parent
+/// holds at most one live write child beside its step-up child.
+#[derive(Debug, Clone)]
+pub struct WriteChildGrant {
+    /// The row, as every grant's
+    pub grant: OAuthClientGrant,
+    /// The live read grant of the package it is approved under
+    pub parent_grant_id: String,
+}
+
 /// The step-up a receipt or introspection states (owl §4.2 `step_up_result`):
 /// when and how the athlete stepped up. `device` is always null: no device
 /// key signs a Dravr approval.

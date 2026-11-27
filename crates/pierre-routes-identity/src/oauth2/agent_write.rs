@@ -1,0 +1,451 @@
+// ABOUTME: The agent-write section of the consent screen and its approval (owl PDPP §4.5, §7.3): what a client may propose for review
+// ABOUTME: A DPoP-bound grant is its own profile grant; one without DPoP is a write child of the client's MCP package, alone or with its parent
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+//! # Agent-write approvals (carnet#1544 slice 4c, plan revision 21 §21.4)
+//!
+//! The screen shows, per target, the stream and the fields a client may
+//! propose, the record caps and the end date, under its own review digest
+//! ([`agent_write_review_digest`] over [`write_screen_version`]). Every
+//! approval stands on a sign-in on Dravr's hosted page at most five minutes
+//! old, recorded as the document's `step_up_result`; none is remembered, and
+//! no standing policy ever renews one.
+//!
+//! - **Binding A** (`sender_constraint: dpop`): a parent grant of scope
+//!   `pdpp:agent_write` beside the client's read grant. A new approval
+//!   replaces the client's previous one, never renews it in place: its
+//!   sign-in and its end are the new approval's.
+//! - **Binding B2** (`none`, alone): a write child of the client's live read
+//!   grant, whose scope the request may not exceed. No live read grant:
+//!   "connect the app first".
+//! - **Binding B1** (`none`, with a read request): the read grant and its
+//!   write child, stored in one transaction.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use axum::http::HeaderMap;
+use dravr_tronc::dates::{Timestamp, Zone};
+use pierre_auth::oauth2_server::authorization_details::{
+    agent_write_review_digest, AgentWriteTarget, ResolvedAgentWrite, SenderConstraint,
+    StepUpResult, AGENT_WRITE_SCOPE,
+};
+use pierre_auth::oauth2_server::endpoints::{
+    AdminAccess, CheckedAuthorization, OAuth2AuthorizationServer,
+};
+use pierre_auth::oauth2_server::models::OAuth2Error;
+use pierre_contremaitre::consent_strings::{
+    KEY_AGENT_WRITE_FIELDS_TITLE, KEY_AGENT_WRITE_PROPOSES, KEY_AGENT_WRITE_RATE,
+    KEY_AGENT_WRITE_RATE_HOURLY, KEY_AGENT_WRITE_REVIEW, KEY_AGENT_WRITE_TITLE,
+    KEY_AGENT_WRITE_UNTIL,
+};
+use pierre_core::errors::AppError;
+use pierre_core::html::escape_html_attribute;
+use pierre_core::models::{GrantApproval, OAuthClientGrant, WriteChildGrant, OWNER_VERIFIED_ACR};
+use tracing::{error, info, warn};
+use uuid::Uuid;
+
+use super::consent::{read_grant_row, ApprovedGrant, CONSENT_NOT_RECORDED};
+use super::consent_text::ConsentText;
+use super::consent_version::{consent_version, write_screen_version, ConsentSubject};
+use super::picker::stream_label_key;
+use super::step_up::STEP_UP_SIGN_IN_STALE;
+use super::{OAuth2Context, OAuth2Routes};
+
+/// The form field carrying the write section's review digest.
+pub(super) const FIELD_WRITE_DIGEST: &str = "agent_write_digest";
+
+/// The refusal of a write child whose client holds no live read grant.
+pub(super) const AGENT_WRITE_NEEDS_A_PACKAGE: &str =
+    "connect the app first: an agent-write grant without DPoP is part of the app's live connection";
+
+/// The refusal of a write child asking a scope its package does not hold.
+const AGENT_WRITE_WIDER_SCOPE: &str =
+    "an agent-write request asks for no scope beyond the live grant's";
+
+/// The refusal of an agent-write detail beside a one-off question, which is
+/// its own step-up.
+pub(super) const AGENT_WRITE_WITH_ONE_OFF: &str =
+    "an agent-write grant is not asked beside a one-off question; ask each on its own";
+
+/// The refusal of a write section that changed since it was rendered.
+const WRITE_SECTION_CHANGED: &str =
+    "The records this app may propose changed since the screen was shown; start the connection again";
+
+/// The agent-write section a consent screen shows, with its review digest.
+#[derive(Debug, Clone)]
+pub(super) struct WriteOffer {
+    detail: ResolvedAgentWrite,
+    review_digest: String,
+    /// The date the grant would end, approved now, in the athlete's zone
+    until: String,
+}
+
+impl WriteOffer {
+    /// The section `checked` asks for, read in `text` for `subject`, its end
+    /// dated in `zone`; `None` for a request with no agent-write detail.
+    ///
+    /// # Errors
+    /// `invalid_authorization_details` beside a one-off question;
+    /// `server_error` when the digest cannot be computed.
+    pub(super) fn for_screen(
+        checked: &CheckedAuthorization,
+        text: &ConsentText<'_>,
+        subject: ConsentSubject<'_>,
+        zone: &Zone,
+    ) -> Result<Option<Self>, OAuth2Error> {
+        let Some(detail) = &checked.agent_write else {
+            return Ok(None);
+        };
+        refuse_beside_one_off(checked)?;
+        let review_digest = write_digest(detail, text, subject).map_err(|e| {
+            error!("The agent-write section's review digest could not be computed: {e}");
+            OAuth2Error::server_error(super::consent::CONSENT_UNAVAILABLE)
+        })?;
+        let until = Timestamp::now()
+            .checked_add(detail.lifetime())
+            .map(|end| zone.date_at(end).to_string())
+            .unwrap_or_default();
+        Ok(Some(Self {
+            detail: detail.clone(),
+            review_digest,
+            until,
+        }))
+    }
+
+    /// The section's markup, `client` the client's escaped label.
+    pub(super) fn render(&self, client: &str, text: &ConsentText<'_>) -> String {
+        let rate = self.detail.rate();
+        let mut rate_line = text.html(KEY_AGENT_WRITE_RATE, &[&rate.records_per_day.to_string()]);
+        if let Some(hourly) = rate.requests_per_hour {
+            rate_line.push(' ');
+            rate_line.push_str(&text.html(KEY_AGENT_WRITE_RATE_HOURLY, &[&hourly.to_string()]));
+        }
+        let mut html = format!(
+            r#"<div class="scopes grant-requested agent-write"><p class="grant-label">{}</p><p>{}</p><p class="grant-label">{}</p><ul class="agent-write-targets">"#,
+            text.html(KEY_AGENT_WRITE_TITLE, &[client]),
+            text.html(KEY_AGENT_WRITE_REVIEW, &[]),
+            text.html(KEY_AGENT_WRITE_PROPOSES, &[client]),
+        );
+        for target in self.detail.targets() {
+            html.push_str(&target_html(target, text));
+        }
+        write!(
+            html,
+            r#"</ul><p>{rate_line}</p><p>{}</p>"#,
+            text.html(
+                KEY_AGENT_WRITE_UNTIL,
+                &[&escape_html_attribute(&self.until)]
+            )
+        )
+        .ok();
+        write!(
+            html,
+            r#"<input type="hidden" name="{FIELD_WRITE_DIGEST}" value="{}"></div>"#,
+            escape_html_attribute(&self.review_digest)
+        )
+        .ok();
+        html
+    }
+}
+
+/// One target's line: its stream's label, then the fields it may hold.
+fn target_html(target: &AgentWriteTarget, text: &ConsentText<'_>) -> String {
+    // A stream with no label is named as owl names it: the screen never
+    // hides what the client may propose.
+    let label = stream_label_key(target.stream)
+        .map(|key| text.html(key, &[]))
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| escape_html_attribute(target.stream.name()));
+    // Each field as owl names it; build step 4 gives each its `healthFields.` label (plan §21.14).
+    let fields: Vec<String> = target
+        .fields
+        .iter()
+        .map(|field| escape_html_attribute(field))
+        .collect();
+    format!(
+        r#"<li><span class="grant-label">{label}</span> <span class="agent-write-fields">{} {}</span></li>"#,
+        text.html(KEY_AGENT_WRITE_FIELDS_TITLE, &[]),
+        fields.join(", ")
+    )
+}
+
+/// The digest a write section for `detail` is rendered and approved under.
+fn write_digest(
+    detail: &ResolvedAgentWrite,
+    text: &ConsentText<'_>,
+    subject: ConsentSubject<'_>,
+) -> pierre_core::errors::AppResult<String> {
+    let version = write_screen_version(&consent_version(text, subject), text);
+    agent_write_review_digest(&version, detail)
+}
+
+/// Refuse an agent-write detail beside a one-off question.
+fn refuse_beside_one_off(checked: &CheckedAuthorization) -> Result<(), OAuth2Error> {
+    if checked
+        .details
+        .as_ref()
+        .is_some_and(|details| details.preset().requires_step_up())
+    {
+        warn!("agent-write refused: asked beside a one-off question");
+        return Err(OAuth2Error::invalid_authorization_details(
+            AGENT_WRITE_WITH_ONE_OFF,
+        ));
+    }
+    Ok(())
+}
+
+/// An agent-write approval to record: the consent form's request, as the
+/// screen showed it.
+pub(super) struct WriteApproval<'req> {
+    /// The checked request
+    pub(super) checked: &'req CheckedAuthorization,
+    /// Its agent-write detail
+    pub(super) write: &'req ResolvedAgentWrite,
+    /// The client approved
+    pub(super) client_id: &'req str,
+    /// The screen's text
+    pub(super) text: &'req ConsentText<'req>,
+    /// Who the screen was shown for
+    pub(super) subject: ConsentSubject<'req>,
+    /// The athlete's zone, which a read grant's window is frozen in
+    pub(super) zone: Zone,
+}
+
+impl OAuth2Routes {
+    /// Record the athlete's approval of an agent-write request, `form` the
+    /// consent screen's submission: the grant the code is to name.
+    ///
+    /// # Errors
+    /// `access_denied` when either section changed since it was rendered,
+    /// or the sign-in is not fresh; `invalid_authorization_details` for a
+    /// write child with no live read grant to sit under, or beside a one-off
+    /// question; `server_error` when the grant cannot be written.
+    pub(super) async fn approve_agent_write(
+        context: &OAuth2Context,
+        headers: &HeaderMap,
+        form: &HashMap<String, String>,
+        approval: WriteApproval<'_>,
+        user_id: Uuid,
+        tenant_id: Option<String>,
+    ) -> Result<String, OAuth2Error> {
+        let WriteApproval {
+            checked,
+            write,
+            client_id,
+            text,
+            subject,
+            zone,
+        } = approval;
+        refuse_beside_one_off(checked)?;
+        let expected = write_digest(write, text, subject).map_err(|e| {
+            error!("The agent-write submission's review digest could not be computed: {e}");
+            OAuth2Error::server_error(CONSENT_NOT_RECORDED)
+        })?;
+        if form.get(FIELD_WRITE_DIGEST) != Some(&expected) {
+            warn!(user_id = %user_id, "agent-write consent refused: the section changed since it was rendered");
+            return Err(OAuth2Error::access_denied(WRITE_SECTION_CHANGED));
+        }
+        // A combined request's read section keeps its own digest.
+        let read_digest = match &checked.details {
+            Some(details) => Some(super::picker::check_review_digest(
+                form,
+                super::picker::FIELD_DIGEST,
+                Some(details),
+                text,
+                subject,
+            )?),
+            None => None,
+        };
+        let Some(auth_time) = Self::fresh_sign_in(headers, context, Timestamp::now()).await else {
+            warn!(user_id = %user_id, "agent-write refused: no sign-in on this page in the last five minutes");
+            return Err(OAuth2Error::access_denied(STEP_UP_SIGN_IN_STALE));
+        };
+        let Some(tid) = Self::resolve_grant_tenant(context, user_id, tenant_id).await else {
+            error!(user_id = %user_id, "agent-write not recorded: the grant has no tenant");
+            return Err(OAuth2Error::server_error(CONSENT_NOT_RECORDED));
+        };
+        let failed = |e: AppError| {
+            error!(user_id = %user_id, client_id, error = %e, "Failed to record an agent-write grant");
+            OAuth2Error::server_error(CONSENT_NOT_RECORDED)
+        };
+        let now = Timestamp::now();
+        let (approved, expires_at) = write
+            .approve(
+                now,
+                StepUpResult {
+                    satisfied_at: auth_time,
+                    // LIMITATION(registre#1849): `acr` OWNER_VERIFIED_ACR is recorded for a password or Google sign-in, not a passkey.
+                    acr: OWNER_VERIFIED_ACR.to_owned(),
+                },
+            )
+            .map_err(failed)?;
+        let write_grant = OAuthClientGrant {
+            id: Uuid::new_v4().to_string(),
+            user_id: user_id.to_string(),
+            tenant_id: tid.clone(),
+            client_id: client_id.to_owned(),
+            scope: AGENT_WRITE_SCOPE.to_owned(),
+            granted_at: now,
+            revoked_at: None,
+            consent_version: Some(expected),
+            consent_locale: Some(text.lang().to_owned()),
+            authorization_details: Some(approved.to_document().map_err(failed)?),
+            expires_at: Some(expires_at),
+        };
+        let stored = match (write.sender_constraint(), checked.details.as_ref()) {
+            (SenderConstraint::Dpop, _) => Self::store_profile_grant(context, &write_grant)
+                .await
+                .map_err(failed)?,
+            (SenderConstraint::None, None) => {
+                Self::store_write_child(context, write_grant, &checked.scope, now).await?
+            }
+            (SenderConstraint::None, Some(details)) => {
+                let read = ApprovedGrant {
+                    client_id,
+                    scope: &OAuth2AuthorizationServer::granted_scope(
+                        checked,
+                        AdminAccess::Withheld,
+                    ),
+                    details: Some(details),
+                    consent_version: read_digest.unwrap_or_default(),
+                    consent_locale: text.lang().to_owned(),
+                    zone,
+                    approval: GrantApproval::by_user(),
+                };
+                Self::store_package(context, &read, &write_grant, user_id, &tid)
+                    .await
+                    .map_err(failed)?
+            }
+        };
+        // The token about to be minted reads the client's standing: drop the
+        // cached one so this grant is in it.
+        context
+            .accounts
+            .grant_standings()
+            .forget(user_id, &tid, client_id)
+            .await;
+        info!(user_id = %user_id, client_id, grant_id = %stored, "Agent-write grant recorded");
+        Ok(stored)
+    }
+
+    /// Binding A: store `grant`, replacing the client's live agent-write
+    /// grant when it holds one. Returns its id.
+    async fn store_profile_grant(
+        context: &OAuth2Context,
+        grant: &OAuthClientGrant,
+    ) -> pierre_core::errors::AppResult<String> {
+        let live = context
+            .oauth2_server
+            .find_active_client_grant(
+                &grant.user_id,
+                &grant.tenant_id,
+                &grant.client_id,
+                AGENT_WRITE_SCOPE,
+            )
+            .await?;
+        let approval = GrantApproval::by_user();
+        match live {
+            Some(live) => {
+                context
+                    .oauth2_server
+                    .replace_client_grant(&live.id, grant, &approval)
+                    .await
+            }
+            None => {
+                context
+                    .oauth2_server
+                    .store_client_grant(grant, &approval)
+                    .await
+            }
+        }
+    }
+
+    /// Binding B2: store `grant` as the write child of the client's live
+    /// read grant, which must hold every scope the request asks (`scope`).
+    /// Returns the parent's id, the grant the code names.
+    async fn store_write_child(
+        context: &OAuth2Context,
+        grant: OAuthClientGrant,
+        scope: &str,
+        now: Timestamp,
+    ) -> Result<String, OAuth2Error> {
+        let client_id = grant.client_id.clone();
+        let failed = |e: AppError| {
+            error!(client_id = %client_id, error = %e, "Failed to record an agent-write child");
+            OAuth2Error::server_error(CONSENT_NOT_RECORDED)
+        };
+        let parent = Self::live_read_parent(
+            context,
+            &grant.user_id,
+            &grant.tenant_id,
+            &grant.client_id,
+            now,
+        )
+        .await
+        .map_err(failed)?
+        .ok_or_else(|| OAuth2Error::invalid_authorization_details(AGENT_WRITE_NEEDS_A_PACKAGE))?;
+        let held: Vec<&str> = parent.scope.split_whitespace().collect();
+        if !scope.split_whitespace().all(|asked| held.contains(&asked)) {
+            return Err(OAuth2Error::access_denied(AGENT_WRITE_WIDER_SCOPE));
+        }
+        let child = WriteChildGrant {
+            grant,
+            parent_grant_id: parent.id.clone(),
+        };
+        context
+            .oauth2_server
+            .store_write_child_grant(&child, &GrantApproval::by_user())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| {
+                OAuth2Error::invalid_authorization_details(AGENT_WRITE_NEEDS_A_PACKAGE)
+            })?;
+        Ok(parent.id)
+    }
+
+    /// Binding B1: store the read grant `read` approves and `write` as its
+    /// write child, in one transaction. Returns the read grant's id.
+    async fn store_package(
+        context: &OAuth2Context,
+        read: &ApprovedGrant<'_>,
+        write: &OAuthClientGrant,
+        user_id: Uuid,
+        tenant_id: &str,
+    ) -> pierre_core::errors::AppResult<String> {
+        let parent = read_grant_row(read, user_id, tenant_id, Timestamp::now())?;
+        let replaces = Self::grant_to_replace(context, &parent, read.details).await?;
+        context
+            .oauth2_server
+            .store_package_grant(&parent, replaces.as_deref(), write, &read.approval)
+            .await
+    }
+
+    /// The client's live read grant the athlete gave in `tenant_id`, most
+    /// recent first: the parent a step-up or a write child sits under. An
+    /// agent-write profile grant is never one.
+    ///
+    /// # Errors
+    /// A database error when the grants cannot be read.
+    pub(super) async fn live_read_parent(
+        context: &OAuth2Context,
+        user_id: &str,
+        tenant_id: &str,
+        client_id: &str,
+        now: Timestamp,
+    ) -> pierre_core::errors::AppResult<Option<OAuthClientGrant>> {
+        Ok(context
+            .oauth2_server
+            .list_client_grants(user_id, tenant_id)
+            .await?
+            .into_iter()
+            .filter(|grant| {
+                grant.client_id == client_id
+                    && grant.scope != AGENT_WRITE_SCOPE
+                    && grant.is_live_at(now)
+            })
+            .max_by_key(|grant| grant.granted_at))
+    }
+}

@@ -35,12 +35,13 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use dravr_tronc::dates::Zone;
 use pierre_auth::oauth2_server::authorization_details::{
     preset_defaults, review_digest, GrantDocument, Preset, Representation, ResolvedDetails, Stream,
 };
 use pierre_auth::oauth2_server::endpoints::CheckedAuthorization;
 use pierre_auth::oauth2_server::models::OAuth2Error;
-use pierre_contremaitre::consent_strings::step_up_worded;
+use pierre_contremaitre::consent_strings::{agent_write_worded, step_up_worded};
 use pierre_contremaitre::consent_strings::{
     KEY_CONSENT_GRANT_CHOICE_TITLE, KEY_CONSENT_GRANT_COMMITMENTS, KEY_CONSENT_GRANT_EVERYTHING,
     KEY_CONSENT_GRANT_EVERYTHING_HINT, KEY_CONSENT_GRANT_LASTS_DAYS, KEY_CONSENT_GRANT_LASTS_HOURS,
@@ -53,12 +54,18 @@ use pierre_contremaitre::consent_strings::{
     KEY_STEP_UP_STREAM_RECOVERY_DAILY, KEY_STEP_UP_STREAM_SLEEP, KEY_STEP_UP_STREAM_TRAINING_LOAD,
     KEY_STEP_UP_STREAM_WORKOUT, KEY_STEP_UP_T2_DISCLOSURE, KEY_STEP_UP_TITLE,
 };
+use pierre_contremaitre::consent_strings::{
+    KEY_STEP_UP_STREAM_ALLERGIES, KEY_STEP_UP_STREAM_CONDITIONS, KEY_STEP_UP_STREAM_IMMUNIZATIONS,
+    KEY_STEP_UP_STREAM_MEDICATIONS, KEY_STEP_UP_STREAM_PROCEDURES, KEY_STEP_UP_STREAM_REPORTS,
+    KEY_STEP_UP_STREAM_VITALS,
+};
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::constants::time_constants;
 use pierre_core::html::escape_html_attribute;
 use pierre_core::models::{OAuthClientGrant, User};
 use tracing::{error, warn};
 
+use super::agent_write::WriteOffer;
 use super::consent_text::ConsentText;
 use super::consent_version::{consent_version, screen_version, ConsentSubject};
 
@@ -85,7 +92,7 @@ const EVERYTHING: &str = "everything";
 
 /// The form field carrying a plain screen's or a request's review digest;
 /// the picker's choices each carry theirs as `review_digest_<choice>`.
-const FIELD_DIGEST: &str = "review_digest";
+pub(super) const FIELD_DIGEST: &str = "review_digest";
 
 /// The form field of a request's standing-policy box; the picker's presets
 /// each carry theirs as `standing_policy_<preset>`.
@@ -129,18 +136,14 @@ pub(super) fn step_up_offered(strings: &MessagingStringsRegistry) -> bool {
     offered(strings) && step_up_worded(strings)
 }
 
-/// The catalogue line whose presence offers agent-write grants: the write
-/// section's title on the consent screen (carnet#1544 slice 4c).
-pub(super) const KEY_AGENT_WRITE_TITLE: &str = "oauth.agentWrite.title";
-
-/// Whether the catalogue words an agent-write consent, in English at least.
+/// Whether the catalogue words an agent-write consent, in English at least
+/// (carnet#1544 slice 4c): every line of the write section and every stream
+/// label.
 ///
 /// An agent-write request is resolved only then, and refused before sign-in "agent writes are
 /// not offered yet" otherwise (`consent-agent-write` in `feature-phases.yaml`).
 pub(super) fn agent_write_offered(strings: &MessagingStringsRegistry) -> bool {
-    !ConsentText::new(strings, "en")
-        .line(KEY_AGENT_WRITE_TITLE)
-        .is_empty()
+    offered(strings) && agent_write_worded(strings)
 }
 
 /// One of the picker's choices.
@@ -166,6 +169,8 @@ enum Offer {
         raw: String,
         review_digest: String,
     },
+    /// An agent-write request alone: nothing to read, only its write section
+    WriteOnly,
 }
 
 /// What the consent screen offers the athlete to grant, each choice with the
@@ -175,6 +180,8 @@ enum Offer {
 pub struct GrantChoice {
     offer: Offer,
     standing_policy_box: bool,
+    /// The agent-write section, when the request asks to propose records
+    write: Option<WriteOffer>,
 }
 
 impl GrantChoice {
@@ -182,20 +189,29 @@ impl GrantChoice {
     /// `raw` is the request's `authorization_details` parameter, echoed by a
     /// form whose request was not pushed. `standing_policy_box` places the
     /// box beside each preset choice: for anyone but an admin
-    /// ([`offers_standing_policy_box`]), and only while the catalogue words it.
+    /// ([`offers_standing_policy_box`]), and only while the catalogue words it;
+    /// never beside an agent-write section, which no policy renews. An
+    /// agent-write section's end is dated in `zone`.
     pub(super) fn for_screen(
         checked: &CheckedAuthorization,
         raw: Option<&str>,
         text: &ConsentText<'_>,
         subject: ConsentSubject<'_>,
-        standing_policy_box: bool,
+        (standing_policy_box, zone): (bool, &Zone),
     ) -> Result<Self, OAuth2Error> {
-        let standing_policy_box =
-            standing_policy_box && !text.line(KEY_CONSENT_STANDING_POLICY).is_empty();
-        let offer = Self::offer(checked, raw, text, subject)?;
+        let write = WriteOffer::for_screen(checked, text, subject, zone)?;
+        let standing_policy_box = standing_policy_box
+            && write.is_none()
+            && !text.line(KEY_CONSENT_STANDING_POLICY).is_empty();
+        let offer = if checked.details.is_none() && write.is_some() {
+            Offer::WriteOnly
+        } else {
+            Self::offer(checked, raw, text, subject)?
+        };
         Ok(Self {
             offer,
             standing_policy_box,
+            write,
         })
     }
 
@@ -255,7 +271,8 @@ impl GrantChoice {
                 String::new()
             }
         };
-        match &self.offer {
+        let read = match &self.offer {
+            Offer::WriteOnly => String::new(),
             Offer::Plain { review_digest } => hidden(FIELD_DIGEST, review_digest),
             Offer::Requested {
                 details,
@@ -277,12 +294,17 @@ impl GrantChoice {
                 &policy_box(FIELD_STANDING_POLICY),
             ),
             Offer::Picker { choices } => picker_html(choices, admin_box, client, text, &policy_box),
+        };
+        match &self.write {
+            Some(write) => read + &write.render(client, text),
+            None => read,
         }
     }
 
     /// Whether the choice decides where the Admin access box goes, so the
     /// page places none of its own: the picker shows it beside Everything,
     /// and a request's own details never show it.
+    /// An agent-write request alone never shows it: it grants no tool.
     pub(super) const fn places_admin_box(&self) -> bool {
         !matches!(self.offer, Offer::Plain { .. })
     }
@@ -507,7 +529,7 @@ fn step_up_html(
         for stream in streams {
             // A stream with no label is named as owl names it: the screen
             // never hides what the request reads.
-            let label = step_up_stream_key(stream)
+            let label = stream_label_key(stream)
                 .map(|key| text.html(key, &[]))
                 .filter(|label| !label.is_empty())
                 .unwrap_or_else(|| escape_html_attribute(stream.name()));
@@ -616,7 +638,7 @@ pub(super) fn selection_digest(
 
 /// The step-up screen's label of `stream`, one of those a one-off question
 /// may pick; `None` for any other.
-const fn step_up_stream_key(stream: Stream) -> Option<&'static str> {
+pub(super) const fn stream_label_key(stream: Stream) -> Option<&'static str> {
     Some(match stream {
         Stream::ActivityDaily => KEY_STEP_UP_STREAM_ACTIVITY_DAILY,
         Stream::Workout => KEY_STEP_UP_STREAM_WORKOUT,
@@ -628,6 +650,13 @@ const fn step_up_stream_key(stream: Stream) -> Option<&'static str> {
         Stream::RecoveryDaily => KEY_STEP_UP_STREAM_RECOVERY_DAILY,
         Stream::Profile => KEY_STEP_UP_STREAM_PROFILE,
         Stream::Labs => KEY_STEP_UP_STREAM_LABS,
+        Stream::Vitals => KEY_STEP_UP_STREAM_VITALS,
+        Stream::Reports => KEY_STEP_UP_STREAM_REPORTS,
+        Stream::Medications => KEY_STEP_UP_STREAM_MEDICATIONS,
+        Stream::Conditions => KEY_STEP_UP_STREAM_CONDITIONS,
+        Stream::Allergies => KEY_STEP_UP_STREAM_ALLERGIES,
+        Stream::Immunizations => KEY_STEP_UP_STREAM_IMMUNIZATIONS,
+        Stream::Procedures => KEY_STEP_UP_STREAM_PROCEDURES,
         _ => return None,
     })
 }
@@ -896,7 +925,9 @@ mod tests {
         let strings = worded();
         let text = ConsentText::new(&strings, "en");
         let checked = scope_only();
-        let offered = GrantChoice::for_screen(&checked, None, &text, subject(), true).unwrap();
+        let offered =
+            GrantChoice::for_screen(&checked, None, &text, subject(), (true, &Zone::utc()))
+                .unwrap();
         let page = offered.render("<admin-box>", "Client", &text);
         for preset in ordinary_presets() {
             assert!(
@@ -919,15 +950,22 @@ mod tests {
             "bug: the plain choice carries a box: {page}"
         );
 
-        let off = GrantChoice::for_screen(&checked, None, &text, subject(), false).unwrap();
+        let off = GrantChoice::for_screen(&checked, None, &text, subject(), (false, &Zone::utc()))
+            .unwrap();
         assert!(
             !off.render("", "Client", &text).contains("standing_policy"),
             "bug: the box shows on a screen that offers none"
         );
         let unworded = unworded();
         let unworded_text = ConsentText::new(&unworded, "en");
-        let unlabelled =
-            GrantChoice::for_screen(&checked, None, &unworded_text, subject(), true).unwrap();
+        let unlabelled = GrantChoice::for_screen(
+            &checked,
+            None,
+            &unworded_text,
+            subject(),
+            (true, &Zone::utc()),
+        )
+        .unwrap();
         assert!(
             !unlabelled
                 .render("", "Client", &unworded_text)
@@ -940,14 +978,27 @@ mod tests {
     fn every_stream_a_one_off_question_may_pick_has_its_label() {
         for stream in Preset::OneOffQuestion.streams() {
             assert!(
-                step_up_stream_key(*stream).is_some(),
+                stream_label_key(*stream).is_some(),
                 "bug: {} has no step-up label",
                 stream.name()
             );
         }
         assert!(
-            step_up_stream_key(Stream::RestrictedNotes).is_none(),
+            stream_label_key(Stream::RestrictedNotes).is_none(),
             "bug: a T3 stream has a step-up label"
         );
+    }
+
+    /// The agent-write section names every stream a record can be proposed
+    /// into by its label, never by owl's name alone.
+    #[test]
+    fn every_writable_stream_has_its_label() {
+        for stream in dravr_barrage::agent_write::writable_streams() {
+            assert!(
+                stream_label_key(stream).is_some(),
+                "bug: {} has no label on the agent-write section",
+                stream.name()
+            );
+        }
     }
 }

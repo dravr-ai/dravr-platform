@@ -49,7 +49,9 @@
 
 use pierre_auth::oauth2_server::authorization_details::{review_digest, ResolvedDetails};
 use pierre_auth::oauth2_server::client_registration::redirects_to_loopback;
-use pierre_contremaitre::consent_strings::{CONSENT_SCREEN_KEYS, STEP_UP_SCREEN_KEYS};
+use pierre_contremaitre::consent_strings::{
+    AGENT_WRITE_SCREEN_KEYS, CONSENT_SCREEN_KEYS, STEP_UP_SCREEN_KEYS, STREAM_LABEL_PREFIX,
+};
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::models::OAuthClientGrant;
 use pierre_core::permissions::scopes::OAuthScope;
@@ -92,6 +94,27 @@ pub(super) fn screen_version(
     let mut digest = Sha256::new();
     digest.update(version.as_bytes());
     for key in STEP_UP_SCREEN_KEYS {
+        digest.update(b"\n");
+        digest.update(key.as_bytes());
+        digest.update(b"=");
+        digest.update(text.line(key).as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
+/// The text version an agent-write section is approved under: the screen's
+/// `version` with every line the section can show
+/// ([`AGENT_WRITE_SCREEN_KEYS`] and the stream labels), so a change to any of
+/// them is a section nobody approved. `agent_write_review_digest` binds it to
+/// the detail.
+pub(super) fn write_screen_version(version: &str, text: &ConsentText<'_>) -> String {
+    let mut digest = Sha256::new();
+    digest.update(version.as_bytes());
+    digest.update(b"\nagent-write");
+    let labels = STEP_UP_SCREEN_KEYS
+        .iter()
+        .filter(|key| key.starts_with(STREAM_LABEL_PREFIX));
+    for key in AGENT_WRITE_SCREEN_KEYS.iter().chain(labels) {
         digest.update(b"\n");
         digest.update(key.as_bytes());
         digest.update(b"=");
@@ -267,6 +290,9 @@ mod tests {
             .map(|(key, _, _)| key)
             .filter(|key| key.starts_with("oauth.stepUp."))
             .filter(|key| !STEP_UP_SCREEN_KEYS.contains(&key.as_str()))
+            // A stream label only the agent-write section shows is its
+            // digest's.
+            .filter(|key| !AGENT_WRITE_SCREEN_KEYS.contains(&key.as_str()))
             .collect();
         missing.sort_unstable();
         missing.dedup();
@@ -279,6 +305,33 @@ mod tests {
                 .iter()
                 .all(|key| !CONSENT_SCREEN_KEYS.contains(key)),
             "bug: a step-up line is in the plain screen's version"
+        );
+    }
+
+    /// The agent-write section's lines are its own review digest's: a key
+    /// added under `oauth.agentWrite.` and left out of its list would change
+    /// the section without changing what its approval is bound to.
+    #[test]
+    fn every_agent_write_key_in_the_catalogue_is_in_the_write_digest() {
+        let registry = MessagingStringsRegistry::new();
+        let mut missing: Vec<String> = registry
+            .list()
+            .into_iter()
+            .map(|(key, _, _)| key)
+            .filter(|key| key.starts_with("oauth.agentWrite."))
+            .filter(|key| !AGENT_WRITE_SCREEN_KEYS.contains(&key.as_str()))
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "bug: add these keys to AGENT_WRITE_SCREEN_KEYS: {missing:?}"
+        );
+        assert!(
+            AGENT_WRITE_SCREEN_KEYS
+                .iter()
+                .all(|key| !CONSENT_SCREEN_KEYS.contains(key) && !STEP_UP_SCREEN_KEYS.contains(key)),
+            "bug: an agent-write line is in another screen's version"
         );
     }
 

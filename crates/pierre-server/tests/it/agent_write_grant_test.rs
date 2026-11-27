@@ -1,0 +1,927 @@
+// ABOUTME: Agent-write grants (owl PDPP §4.5, §7.3) end to end: the consent screen's write section, both bindings, the token they mint
+// ABOUTME: A DPoP-bound profile grant and the MCP package's write child each keep their own lifecycle beside the client's read grant
+
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(missing_docs)]
+
+//! carnet#1544 slice 4c, plan revision 21 §21.4 and §21.5. The catalogue is
+//! worded by each test (the pinned one lacks the section's lines until the
+//! strings land), the athlete signs in on the hosted page, and the approval
+//! records the grant its binding asks for:
+//! - `dpop` alone, bound to the agent-write resource: a profile grant of
+//!   scope `pdpp:agent_write` whose code redeems only with its proof;
+//! - `none` alone: a write child of the client's live read grant;
+//! - `none` beside a read request: the read grant and its write child.
+
+use crate::common;
+use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use crate::helpers::consent_form::hidden_field;
+use crate::oauth2_grant_details_test::{
+    access_detail, app, approve_with, code_of, fresh_state, live_grants, mcp_resource, refresh,
+    register, request_query, tokens, world, world_with, Client, World, REDIRECT, VERIFIER,
+};
+use crate::oauth2_step_up_test::{children, hosted_sign_in, param, step_up_again, stepped_up_in};
+
+use dravr_tronc::dates::Timestamp;
+use jsonwebtoken::dangerous::insecure_decode;
+use pierre_auth::auth::Claims;
+use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
+use pierre_contremaitre::consent_strings::{AGENT_WRITE_SCREEN_KEYS, KEY_AGENT_WRITE_TITLE};
+use pierre_core::models::{
+    GrantActor, GrantApproval, GrantEvent, OAuthClientGrant, WriteChildGrant, AGENT_WRITE_SCOPE,
+};
+use pierre_database::backends::factory::DatabaseBackend;
+use pierre_test_support::dpop::{Key, A};
+use serde_json::{json, Value};
+use sqlx::Row as _;
+use uuid::Uuid;
+
+const AGENT_WRITE: &str = "https://dravr.ai/pdpp/health-profile/v0/agent-write";
+
+/// Word the write section in the athlete's language, each line marked so a
+/// test can find it on the page.
+fn word_agent_write(world: &World) {
+    let strings = &world.resources.mcp.messaging_strings_registry;
+    for key in AGENT_WRITE_SCREEN_KEYS {
+        let line = if key == KEY_AGENT_WRITE_TITLE {
+            "{0} asks to propose records (test wording)".to_owned()
+        } else {
+            format!("{key} {{0}} (test wording)")
+        };
+        for locale in ["en", world.user.locale.as_str()] {
+            strings.update(key, locale, line.clone(), "test".to_owned());
+        }
+    }
+}
+
+/// The agent-write resource this server binds a profile grant to.
+fn write_resource(world: &World) -> String {
+    world
+        .resources
+        .common
+        .config
+        .oauth2_server
+        .agent_write_resource_url()
+}
+
+/// The authorization server's own URL for `path`: a proof's `htu`.
+fn issuer_url(world: &World, path: &str) -> String {
+    format!(
+        "{}{path}",
+        world
+            .resources
+            .common
+            .config
+            .oauth2_server
+            .issuer_url
+            .trim_end_matches('/')
+    )
+}
+
+/// An agent-write detail for daily recovery, bound by `binding`.
+fn write_detail(binding: &str) -> Value {
+    json!({
+        "type": AGENT_WRITE,
+        "critical": true,
+        "token_kind": "agent_write",
+        "targets": [{
+            "stream": "health.vault.recovery.daily.summary",
+            "fields": ["local_date", "soreness", "fatigue"],
+        }],
+        "max_tier": "T1",
+        "rate": {"records_per_day": 5},
+        "lifetime": "P30D",
+        "review": "owner_confirm",
+        "sender_constraint": binding,
+    })
+}
+
+/// The parameters of a binding A request: the detail alone, bound to the
+/// agent-write resource and to `key`.
+fn profile_request(world: &World, key: Option<Key>) -> Vec<(String, String)> {
+    let mut extra = vec![
+        (
+            "authorization_details".to_owned(),
+            json!([write_detail("dpop")]).to_string(),
+        ),
+        ("resource".to_owned(), write_resource(world)),
+    ];
+    if let Some(key) = key {
+        extra.push(("dpop_jkt".to_owned(), key.thumbprint().unwrap()));
+    }
+    extra
+}
+
+/// The parameters of a binding B request: `details` beside the write
+/// detail, bound to the MCP resource.
+fn package_request(world: &World, details: &[Value]) -> Vec<(String, String)> {
+    let mut all = details.to_vec();
+    all.push(write_detail("none"));
+    vec![
+        (
+            "authorization_details".to_owned(),
+            Value::Array(all).to_string(),
+        ),
+        ("resource".to_owned(), mcp_resource(world)),
+    ]
+}
+
+fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
+    extra
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect()
+}
+
+/// `GET /oauth2/authorize` for `extra` under `cookie`.
+async fn authorize(
+    world: &World,
+    client: &Client,
+    cookie: &str,
+    extra: &[(String, String)],
+) -> AxumTestResponse {
+    let query = request_query(client, &fresh_state(), &borrowed(extra));
+    AxumTestRequest::get(&format!("/oauth2/authorize?{query}"))
+        .header("cookie", cookie)
+        .send(app(&world.resources))
+        .await
+}
+
+/// The consent screen for `extra` under a fresh hosted sign-in: its page.
+async fn screen(world: &World, client: &Client, extra: &[(String, String)]) -> String {
+    let screen = authorize(world, client, &hosted_sign_in(world), extra).await;
+    assert_eq!(screen.status(), 200, "{}", screen.body_text());
+    screen.body_text()
+}
+
+/// Approve the screen `page` showed for `extra`, under `cookie`.
+async fn approve(
+    world: &World,
+    client: &Client,
+    cookie: &str,
+    page: &str,
+    extra: &[(String, String)],
+) -> AxumTestResponse {
+    let csrf = world
+        .resources
+        .auth
+        .csrf_manager
+        .generate_token(world.user.id)
+        .unwrap();
+    let challenge = crate::oauth2_grant_details_test::challenge();
+    let state = fresh_state();
+    let mut form: Vec<(String, String)> = vec![
+        ("response_type".to_owned(), "code".to_owned()),
+        ("client_id".to_owned(), client.id.clone()),
+        ("redirect_uri".to_owned(), REDIRECT.to_owned()),
+        ("state".to_owned(), state),
+        ("code_challenge".to_owned(), challenge),
+        ("code_challenge_method".to_owned(), "S256".to_owned()),
+        ("decision".to_owned(), "approve".to_owned()),
+        ("csrf_token".to_owned(), csrf),
+    ];
+    for field in ["agent_write_digest", "review_digest"] {
+        if let Some(digest) = hidden_field(page, field) {
+            form.push((field.to_owned(), digest));
+        }
+    }
+    form.extend_from_slice(extra);
+    AxumTestRequest::post("/oauth2/consent")
+        .header("cookie", cookie)
+        .form(&borrowed(&form))
+        .send(app(&world.resources))
+        .await
+}
+
+/// The athlete's read grant to `client`, approved on the picker.
+async fn read_parent(world: &World, client: &Client) -> String {
+    let approved = approve_with(world, client, &[], Some("training_coach")).await;
+    assert_eq!(approved.status(), 303, "{}", approved.body_text());
+    code_of(&approved);
+    live_grants(world)
+        .await
+        .into_iter()
+        .find(|grant| grant.client_id == client.id)
+        .expect("the read grant is live")
+        .id
+}
+
+/// Redeem `code` with a proof by `key` (none: a Bearer exchange).
+async fn redeem(world: &World, client: &Client, code: &str, key: Option<Key>) -> AxumTestResponse {
+    let mut request = AxumTestRequest::post("/oauth2/token").form(&[
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", REDIRECT),
+        ("client_id", client.id.as_str()),
+        ("client_secret", client.secret.as_str()),
+        ("code_verifier", VERIFIER),
+    ]);
+    if let Some(key) = key {
+        let proof = key
+            .proof("POST", &issuer_url(world, "/oauth2/token"), None)
+            .unwrap();
+        request = request.header("dpop", &proof);
+    }
+    request.send(app(&world.resources)).await
+}
+
+/// Every grant row of the athlete, children and revoked ones included:
+/// id, scope, parent and whether it is live.
+async fn rows(world: &World) -> Vec<(String, String, Option<String>, bool)> {
+    const SELECT: &str = "SELECT id, scope, parent_grant_id, revoked_at IS NULL \
+         FROM oauth_client_grants WHERE user_id = $1";
+    let user = world.user.id.to_string();
+    macro_rules! rows {
+        ($pool:expr) => {
+            sqlx::query(SELECT)
+                .bind(&user)
+                .fetch_all($pool)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3)))
+                .collect()
+        };
+    }
+    match world.resources.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => rows!(db.pool()),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => rows!(db.pool()),
+    }
+}
+
+/// The live write child under `parent`, if any.
+async fn write_child_of(world: &World, parent: &str) -> Option<String> {
+    rows(world)
+        .await
+        .into_iter()
+        .find(|(_, scope, of, live)| {
+            *live && scope == AGENT_WRITE_SCOPE && of.as_deref() == Some(parent)
+        })
+        .map(|(id, ..)| id)
+}
+
+/// The events of grant `id`, oldest first.
+async fn events(world: &World, id: &str) -> Vec<GrantEvent> {
+    crate::oauth2_step_up_test::events(world, id).await
+}
+
+/// A profile grant row for `client`, stored straight through the repository.
+async fn store_profile_grant(world: &World, client: &Client) -> String {
+    let grant = OAuthClientGrant {
+        id: Uuid::new_v4().to_string(),
+        user_id: world.user.id.to_string(),
+        tenant_id: world.tenant_id.clone(),
+        client_id: client.id.clone(),
+        scope: AGENT_WRITE_SCOPE.to_owned(),
+        granted_at: Timestamp::now(),
+        revoked_at: None,
+        consent_version: Some("digest".to_owned()),
+        consent_locale: Some("en".to_owned()),
+        authorization_details: Some(json!([write_detail("dpop")]).to_string()),
+        expires_at: None,
+    };
+    world
+        .resources
+        .common
+        .repos
+        .oauth2_server
+        .store_client_grant(&grant, &GrantApproval::by_user())
+        .await
+        .unwrap()
+}
+
+// ============================================================================
+// The repository: each kind keeps its own lifecycle
+// ============================================================================
+
+/// Revoking the client's agent-write profile grant leaves its read grant's
+/// refresh tokens working, and revoking the read grant leaves the profile
+/// grant live: neither ends the other (plan revision 21 §21.4).
+#[tokio::test]
+async fn revoking_one_kind_of_grant_never_ends_the_others_tokens() {
+    let world = world().await;
+    let client = register(&world).await;
+    let parent = read_parent(&world, &client).await;
+    let code = {
+        let approved = approve_with(&world, &client, &[], Some("training_coach")).await;
+        code_of(&approved)
+    };
+    let (_, refresh_token) =
+        tokens(&crate::oauth2_grant_details_test::exchange(&world, &client, &code).await);
+    let profile = store_profile_grant(&world, &client).await;
+    let repo = &world.resources.common.repos.oauth2_server;
+    assert!(
+        repo.revoke_client_grant(
+            &profile,
+            &world.user.id.to_string(),
+            &world.tenant_id,
+            GrantActor::User
+        )
+        .await
+        .unwrap(),
+        "the profile grant is revoked"
+    );
+    let refreshed = refresh(&world, &client, &refresh_token).await;
+    assert_eq!(
+        refreshed.status(),
+        200,
+        "bug: revoking the agent-write grant ended the read grant's refresh: {}",
+        refreshed.body_text()
+    );
+    let profile = store_profile_grant(&world, &client).await;
+    repo.revoke_client_grant(
+        &parent,
+        &world.user.id.to_string(),
+        &world.tenant_id,
+        GrantActor::User,
+    )
+    .await
+    .unwrap();
+    assert!(
+        rows(&world)
+            .await
+            .iter()
+            .any(|(id, _, _, live)| *id == profile && *live),
+        "bug: revoking the read grant ended the agent-write grant"
+    );
+}
+
+/// An agent-write child revoked by its id ends alone, with its receipt, and
+/// so does one ended with its client: neither is read as a step-up child.
+#[tokio::test]
+async fn a_write_child_revoked_by_id_or_with_its_client_ends_with_a_receipt() {
+    let world = world().await;
+    let client = register(&world).await;
+    let parent = read_parent(&world, &client).await;
+    let repo = &world.resources.common.repos.oauth2_server;
+    let child = |id: &str| WriteChildGrant {
+        grant: OAuthClientGrant {
+            id: id.to_owned(),
+            user_id: world.user.id.to_string(),
+            tenant_id: world.tenant_id.clone(),
+            client_id: client.id.clone(),
+            scope: AGENT_WRITE_SCOPE.to_owned(),
+            granted_at: Timestamp::now(),
+            revoked_at: None,
+            consent_version: Some("digest".to_owned()),
+            consent_locale: Some("en".to_owned()),
+            authorization_details: Some(json!([write_detail("none")]).to_string()),
+            expires_at: None,
+        },
+        parent_grant_id: parent.clone(),
+    };
+    let first = Uuid::new_v4().to_string();
+    let stored = repo
+        .store_write_child_grant(&child(&first), &GrantApproval::by_user())
+        .await
+        .unwrap();
+    assert_eq!(stored.as_deref(), Some(first.as_str()));
+    assert!(
+        repo.revoke_client_grant(
+            &first,
+            &world.user.id.to_string(),
+            &world.tenant_id,
+            GrantActor::User
+        )
+        .await
+        .unwrap(),
+        "bug: an agent-write child could not be revoked by its id"
+    );
+    assert_eq!(
+        events(&world, &first).await,
+        vec![GrantEvent::Issue, GrantEvent::Revoke]
+    );
+    assert!(
+        rows(&world)
+            .await
+            .iter()
+            .any(|(id, _, _, live)| *id == parent && *live),
+        "bug: revoking the write child ended its parent"
+    );
+    let second = Uuid::new_v4().to_string();
+    repo.store_write_child_grant(&child(&second), &GrantApproval::by_user())
+        .await
+        .unwrap()
+        .expect("stored under the live parent");
+    repo.delete_client(&client.id).await.unwrap();
+    assert_eq!(
+        events(&world, &second).await.last(),
+        Some(&GrantEvent::Revoke),
+        "bug: a write child ended with its client has no ending receipt"
+    );
+}
+
+/// A write child is never stored under an agent-write profile grant, which
+/// is a package of nothing to read.
+#[tokio::test]
+async fn a_write_child_never_sits_under_a_profile_grant() {
+    let world = world().await;
+    let client = register(&world).await;
+    let profile = store_profile_grant(&world, &client).await;
+    let child = WriteChildGrant {
+        grant: OAuthClientGrant {
+            id: Uuid::new_v4().to_string(),
+            user_id: world.user.id.to_string(),
+            tenant_id: world.tenant_id.clone(),
+            client_id: client.id.clone(),
+            scope: AGENT_WRITE_SCOPE.to_owned(),
+            granted_at: Timestamp::now(),
+            revoked_at: None,
+            consent_version: None,
+            consent_locale: None,
+            authorization_details: None,
+            expires_at: None,
+        },
+        parent_grant_id: profile,
+    };
+    let stored = world
+        .resources
+        .common
+        .repos
+        .oauth2_server
+        .store_write_child_grant(&child, &GrantApproval::by_user())
+        .await
+        .unwrap();
+    assert_eq!(stored, None, "bug: a write child sat under a profile grant");
+}
+
+// ============================================================================
+// Binding A: a DPoP-bound profile grant
+// ============================================================================
+
+/// The athlete approves a DPoP-bound request after a fresh hosted sign-in:
+/// a profile grant of scope `pdpp:agent_write` beside the read grant, whose
+/// code redeems only with its key's proof for an `agent_write` token bound
+/// to the agent-write resource, and refreshes keeping that scope.
+#[tokio::test]
+async fn binding_a_mints_an_agent_write_token_bound_to_its_key() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let parent = read_parent(&world, &client).await;
+    let extra = profile_request(&world, Some(A));
+    let page = screen(&world, &client, &extra).await;
+    assert!(
+        page.contains("asks to propose records (test wording)"),
+        "bug: the write section is not shown: {page}"
+    );
+    assert!(
+        !page.contains("standing_policy") && !page.contains("admin_access"),
+        "bug: an agent-write screen offered a policy or Admin access: {page}"
+    );
+    let approved = approve(&world, &client, &hosted_sign_in(&world), &page, &extra).await;
+    assert_eq!(approved.status(), 303, "{}", approved.body_text());
+    assert!(
+        param(&approved, "error").is_empty(),
+        "{:?}",
+        approved.header("location")
+    );
+    let code = code_of(&approved);
+    let grants = live_grants(&world).await;
+    let profile = grants
+        .iter()
+        .find(|grant| grant.scope == AGENT_WRITE_SCOPE)
+        .expect("bug: no profile grant was stored");
+    assert!(
+        grants.iter().any(|grant| grant.id == parent),
+        "bug: the profile grant replaced the read grant"
+    );
+    assert!(
+        profile
+            .authorization_details
+            .as_deref()
+            .is_some_and(|document| document.contains("\"step_up_result\"")),
+        "bug: the profile grant records no sign-in: {profile:?}"
+    );
+    assert!(
+        profile.expires_at.is_some(),
+        "bug: the profile grant never ends"
+    );
+    let unproven = redeem(&world, &client, &code, None).await;
+    assert_ne!(
+        unproven.status(),
+        200,
+        "bug: a DPoP-bound code redeemed without its proof"
+    );
+
+    // A second approval replaces the first: its own sign-in, its own end.
+    let page = screen(&world, &client, &extra).await;
+    let approved = approve(&world, &client, &hosted_sign_in(&world), &page, &extra).await;
+    let code = code_of(&approved);
+    let issued = redeem(&world, &client, &code, Some(A)).await;
+    assert_eq!(issued.status(), 200, "{}", issued.body_text());
+    let body: Value = serde_json::from_str(&issued.body_text()).unwrap();
+    assert_eq!(body["token_type"], "DPoP", "{body}");
+    let claims = insecure_decode::<Claims>(body["access_token"].as_str().unwrap())
+        .unwrap()
+        .claims;
+    assert_eq!(claims.scope, AGENT_WRITE_SCOPE, "bug: the token's scope");
+    assert_eq!(
+        claims.pdpp_token_kind(),
+        Some("agent_write"),
+        "bug: the token's kind"
+    );
+    let live: Vec<_> = live_grants(&world)
+        .await
+        .into_iter()
+        .filter(|grant| grant.scope == AGENT_WRITE_SCOPE)
+        .collect();
+    assert_eq!(
+        live.len(),
+        1,
+        "bug: the second approval did not replace the first"
+    );
+    assert_ne!(
+        live[0].id, profile.id,
+        "bug: the second approval renewed the first in place"
+    );
+    assert_eq!(
+        claims.client_grant_id.as_deref(),
+        Some(live[0].id.as_str()),
+        "bug: the token does not name the profile grant"
+    );
+    let rotated = AxumTestRequest::post("/oauth2/token")
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", body["refresh_token"].as_str().unwrap()),
+            ("client_id", client.id.as_str()),
+            ("client_secret", client.secret.as_str()),
+        ])
+        .header(
+            "dpop",
+            &A.proof("POST", &issuer_url(&world, "/oauth2/token"), None)
+                .unwrap(),
+        )
+        .send(app(&world.resources))
+        .await;
+    assert_eq!(rotated.status(), 200, "{}", rotated.body_text());
+    let rotated: Value = serde_json::from_str(&rotated.body_text()).unwrap();
+    let claims = insecure_decode::<Claims>(rotated["access_token"].as_str().unwrap())
+        .unwrap()
+        .claims;
+    assert_eq!(
+        claims.scope, AGENT_WRITE_SCOPE,
+        "bug: a refresh dropped the scope"
+    );
+
+    // The token reads nothing: refused at /mcp and at the REST routes.
+    let token = body["access_token"].as_str().unwrap();
+    let mcp = AxumTestRequest::post("/mcp")
+        .header("authorization", &format!("DPoP {token}"))
+        .header(
+            "dpop",
+            &A.proof(
+                "POST",
+                &format!("{}/mcp", mcp_resource(&world).trim_end_matches("/mcp")),
+                Some(token),
+            )
+            .unwrap(),
+        )
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}))
+        .send(app(&world.resources))
+        .await;
+    assert!(
+        matches!(mcp.status(), 401 | 403),
+        "bug: an agent_write token was admitted at /mcp: {} {}",
+        mcp.status(),
+        mcp.body_text()
+    );
+    let rest = AxumTestRequest::get("/api/me/access-feed")
+        .header("authorization", &format!("Bearer {token}"))
+        .send(app(&world.resources))
+        .await;
+    assert!(
+        matches!(rest.status(), 401 | 403),
+        "bug: an agent_write token was admitted at /api: {} {}",
+        rest.status(),
+        rest.body_text()
+    );
+    let session = AxumTestRequest::get("/api/me/access-feed")
+        .header("cookie", &world.cookie)
+        .send(app(&world.resources))
+        .await;
+    assert_eq!(
+        session.status(),
+        200,
+        "the route is served: {}",
+        session.body_text()
+    );
+}
+
+/// Introspection names the third kind, its key and the detail.
+#[tokio::test]
+async fn introspection_echoes_an_agent_write_token() {
+    let introspector = format!("resource-server-{}", Uuid::new_v4().simple());
+    let mut config = common::test_server_config();
+    config.oauth2_server.introspection_clients = vec![introspector.clone()];
+    let world = world_with(config).await;
+    let secret = ClientRegistrationManager::new(world.resources.common.repos.oauth2_server.clone())
+        .register_client_credentials_client(&introspector, "Resource server")
+        .await
+        .unwrap();
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let extra = profile_request(&world, Some(A));
+    let page = screen(&world, &client, &extra).await;
+    let approved = approve(&world, &client, &hosted_sign_in(&world), &page, &extra).await;
+    let issued = redeem(&world, &client, &code_of(&approved), Some(A)).await;
+    let body: Value = serde_json::from_str(&issued.body_text()).unwrap();
+    let basic = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("{introspector}:{secret}"),
+    );
+    let answer = AxumTestRequest::post("/oauth2/introspect")
+        .header("authorization", &format!("Basic {basic}"))
+        .form(&[("token", body["access_token"].as_str().unwrap())])
+        .send(app(&world.resources))
+        .await;
+    assert_eq!(answer.status(), 200, "{}", answer.body_text());
+    let answer: Value = serde_json::from_str(&answer.body_text()).unwrap();
+    assert_eq!(answer["active"], true, "{answer}");
+    assert_eq!(answer["pdpp_token_kind"], "agent_write", "{answer}");
+    assert_eq!(answer["cnf"]["jkt"], A.thumbprint().unwrap(), "{answer}");
+    assert_eq!(answer["scope"], AGENT_WRITE_SCOPE, "{answer}");
+    assert!(
+        answer["authorization_details"]
+            .as_array()
+            .is_some_and(|details| details.iter().any(|detail| detail["type"] == AGENT_WRITE)),
+        "bug: introspection does not echo the agent-write detail: {answer}"
+    );
+}
+
+/// A DPoP-bound request without `dpop_jkt` is refused before the screen.
+#[tokio::test]
+async fn binding_a_without_dpop_jkt_is_refused() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let refused = authorize(
+        &world,
+        &client,
+        &hosted_sign_in(&world),
+        &profile_request(&world, None),
+    )
+    .await;
+    assert_eq!(
+        param(&refused, "error"),
+        "invalid_authorization_details",
+        "{:?}",
+        refused.header("location")
+    );
+}
+
+/// An approval posted without a hosted sign-in in the last five minutes
+/// stores nothing, under either binding.
+#[tokio::test]
+async fn an_agent_write_approval_needs_a_fresh_sign_in() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    read_parent(&world, &client).await;
+    for extra in [
+        profile_request(&world, Some(A)),
+        package_request(&world, &[]),
+    ] {
+        let page = screen(&world, &client, &extra).await;
+        let before = rows(&world).await.len();
+        let approved = approve(&world, &client, &world.cookie, &page, &extra).await;
+        assert_eq!(
+            param(&approved, "error"),
+            "access_denied",
+            "{:?}",
+            approved.header("location")
+        );
+        assert_eq!(
+            rows(&world).await.len(),
+            before,
+            "bug: a stale sign-in stored a grant"
+        );
+    }
+}
+
+/// Requests whose binding does not fit their resource are refused: a
+/// combined request bound by DPoP, and `none` bound to the agent-write
+/// resource.
+#[tokio::test]
+async fn a_binding_that_does_not_fit_its_resource_is_refused() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let combined = vec![
+        (
+            "authorization_details".to_owned(),
+            json!([access_detail(&world, &Value::Null), write_detail("dpop")]).to_string(),
+        ),
+        ("resource".to_owned(), write_resource(&world)),
+        ("dpop_jkt".to_owned(), A.thumbprint().unwrap()),
+    ];
+    let refused = authorize(&world, &client, &hosted_sign_in(&world), &combined).await;
+    assert!(
+        !param(&refused, "error").is_empty(),
+        "bug: a combined DPoP request was accepted: {:?}",
+        refused.header("location")
+    );
+    let none_to_write = vec![
+        (
+            "authorization_details".to_owned(),
+            json!([write_detail("none")]).to_string(),
+        ),
+        ("resource".to_owned(), write_resource(&world)),
+    ];
+    let refused = authorize(&world, &client, &hosted_sign_in(&world), &none_to_write).await;
+    assert_eq!(
+        param(&refused, "error"),
+        "invalid_target",
+        "{:?}",
+        refused.header("location")
+    );
+}
+
+/// While the catalogue lacks the section's lines, an agent-write request is
+/// refused before sign-in.
+#[tokio::test]
+async fn an_agent_write_request_is_refused_while_the_section_is_dark() {
+    let world = world().await;
+    let strings = &world.resources.mcp.messaging_strings_registry;
+    for key in AGENT_WRITE_SCREEN_KEYS {
+        strings.update(key, "en", String::new(), String::new());
+    }
+    let client = register(&world).await;
+    let refused = authorize(
+        &world,
+        &client,
+        &world.cookie,
+        &profile_request(&world, Some(A)),
+    )
+    .await;
+    assert_eq!(
+        param(&refused, "error"),
+        "invalid_authorization_details",
+        "{:?}",
+        refused.header("location")
+    );
+}
+
+// ============================================================================
+// Binding B: a write child inside the MCP package
+// ============================================================================
+
+/// `none` alone needs a live read grant: refused with none, a child under
+/// it otherwise, the code naming the parent.
+#[tokio::test]
+async fn binding_b2_is_a_write_child_of_the_live_read_grant() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let extra = package_request(&world, &[]);
+    let page = screen(&world, &client, &extra).await;
+    let refused = approve(&world, &client, &hosted_sign_in(&world), &page, &extra).await;
+    assert_eq!(
+        param(&refused, "error"),
+        "invalid_authorization_details",
+        "bug: a write child with no package: {:?}",
+        refused.header("location")
+    );
+    let parent = read_parent(&world, &client).await;
+    let page = screen(&world, &client, &extra).await;
+    let approved = approve(&world, &client, &hosted_sign_in(&world), &page, &extra).await;
+    let code = code_of(&approved);
+    let named = world
+        .resources
+        .common
+        .repos
+        .oauth2_server
+        .peek_auth_code(&code, &client.id, REDIRECT, Timestamp::now())
+        .await
+        .unwrap()
+        .expect("a live code")
+        .client_grant_id;
+    assert_eq!(
+        named.as_deref(),
+        Some(parent.as_str()),
+        "bug: the code does not name the parent"
+    );
+    let child = write_child_of(&world, &parent)
+        .await
+        .expect("bug: no write child");
+    assert_eq!(events(&world, &child).await, vec![GrantEvent::Issue]);
+    let (access, _) = tokens(&redeem(&world, &client, &code, None).await);
+    let claims = insecure_decode::<Claims>(&access).unwrap().claims;
+    assert_eq!(
+        claims.pdpp_token_kind(),
+        Some("client"),
+        "bug: binding B minted a new kind"
+    );
+}
+
+/// A combined request stores the read grant and its write child in one
+/// approval, each with its `issue` receipt; a step-up approved after it
+/// keeps the write child.
+#[tokio::test]
+async fn binding_b1_stores_the_package_and_a_step_up_keeps_its_write_child() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let extra = package_request(&world, &[access_detail(&world, &Value::Null)]);
+    let page = screen(&world, &client, &extra).await;
+    assert!(
+        page.contains("asks to propose records (test wording)") && page.contains("review_digest"),
+        "bug: the combined screen lacks a section: {page}"
+    );
+    let approved = approve(&world, &client, &hosted_sign_in(&world), &page, &extra).await;
+    assert!(
+        param(&approved, "error").is_empty(),
+        "{:?}",
+        approved.header("location")
+    );
+    code_of(&approved);
+    let parent = live_grants(&world)
+        .await
+        .into_iter()
+        .find(|grant| grant.client_id == client.id && grant.scope != AGENT_WRITE_SCOPE)
+        .expect("bug: no read grant")
+        .id;
+    let child = write_child_of(&world, &parent)
+        .await
+        .expect("bug: no write child");
+    assert_eq!(events(&world, &parent).await, vec![GrantEvent::Issue]);
+    assert_eq!(events(&world, &child).await, vec![GrantEvent::Issue]);
+
+    // A second write child replaces the first and leaves the parent.
+    let extra = package_request(&world, &[]);
+    let page = screen(&world, &client, &extra).await;
+    code_of(&approve(&world, &client, &hosted_sign_in(&world), &page, &extra).await);
+    let second = write_child_of(&world, &parent)
+        .await
+        .expect("a write child");
+    assert_ne!(
+        second, child,
+        "bug: the new write child did not replace the old"
+    );
+    assert_eq!(
+        events(&world, &child).await.last(),
+        Some(&GrantEvent::Revoke)
+    );
+}
+
+/// A write child and a step-up child live side by side under one parent:
+/// approving either never ends the other, and a newer agent-write profile
+/// grant is never taken for the parent a step-up sits under. A client holds
+/// one agent-write grant of either binding: the write child ends its
+/// profile grant.
+#[tokio::test]
+async fn a_step_up_and_a_write_child_never_end_each_other() {
+    let (world, client, parent, _, _) = stepped_up_in(world().await, &Value::Null).await;
+    word_agent_write(&world);
+    // A newer profile grant of the same client: a step-up still finds the
+    // read grant.
+    let profile = store_profile_grant(&world, &client).await;
+    let again = step_up_again(&world, &client).await;
+    assert!(
+        param(&again, "error").is_empty(),
+        "bug: a step-up took the profile grant for its parent: {:?}",
+        again.header("location")
+    );
+    let step_up = children(&world)
+        .await
+        .into_iter()
+        .find(|child| child.terms.parent_grant_id == parent)
+        .expect("bug: the step-up is not under the read grant")
+        .grant
+        .id;
+    let extra = package_request(&world, &[]);
+    let page = screen(&world, &client, &extra).await;
+    code_of(&approve(&world, &client, &hosted_sign_in(&world), &page, &extra).await);
+    let write = write_child_of(&world, &parent)
+        .await
+        .expect("bug: no write child");
+    assert!(
+        children(&world)
+            .await
+            .iter()
+            .any(|child| child.grant.id == step_up),
+        "bug: approving a write child ended the step-up child"
+    );
+    assert!(
+        rows(&world)
+            .await
+            .iter()
+            .any(|(id, _, _, live)| *id == profile && !*live),
+        "bug: the write child left the client a second agent-write grant"
+    );
+    let again = step_up_again(&world, &client).await;
+    assert!(
+        param(&again, "error").is_empty(),
+        "{:?}",
+        again.header("location")
+    );
+    assert_eq!(
+        write_child_of(&world, &parent).await.as_deref(),
+        Some(write.as_str()),
+        "bug: approving a step-up ended the write child"
+    );
+}

@@ -126,6 +126,7 @@ mod agent_tier_consent_test;
 mod agent_tool_name_migration_test;
 mod agent_vocabulary_migration_test;
 mod agent_welcome_test;
+mod agent_write_grant_test;
 mod agent_write_migration_test;
 mod agents_database_test;
 mod agents_parser_test;

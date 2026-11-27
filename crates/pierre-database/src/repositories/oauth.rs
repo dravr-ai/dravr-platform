@@ -14,7 +14,7 @@ use pierre_core::models::{
     GrantApproval, OAuth2AuthCode, OAuth2Client, OAuth2ClientSweep, OAuth2PushedRequest,
     OAuth2RefreshToken, OAuth2State, OAuthClientGrant, OAuthClientState, ProviderAccountRole,
     ProviderConnection, ReauthMark, StravaPoolApp, StravaSeatHolder, StravaTokenApp, UserOAuthApp,
-    UserOAuthToken,
+    UserOAuthToken, WriteChildGrant,
 };
 use uuid::Uuid;
 
@@ -503,6 +503,37 @@ pub trait OAuth2ServerRepository: Send + Sync {
         child: &ChildGrant,
         approval: &GrantApproval,
     ) -> AppResult<Option<String>>;
+
+    /// Record agent-write child `child` under the live read grant it names
+    /// (carnet#1544 slice 4c binding B2): the parent's previous live write
+    /// child is revoked, the child inserted and its `issue` receipt written,
+    /// in one transaction. The parent, its step-up child and the client's
+    /// tokens are not touched.
+    ///
+    /// Returns the child's id, or `None`, storing nothing, when the parent is
+    /// not a live read grant of the same user, tenant and client.
+    async fn store_write_child_grant(
+        &self,
+        child: &WriteChildGrant,
+        approval: &GrantApproval,
+    ) -> AppResult<Option<String>>;
+
+    /// Record a read grant and an agent-write child under it, approved on
+    /// one consent screen (binding B1), in one transaction.
+    ///
+    /// `parent` is stored as [`store_client_grant`](Self::store_client_grant)
+    /// stores one, after revoking `replaces` (a live grant of other terms) as
+    /// [`replace_client_grant`](Self::replace_client_grant) does; then
+    /// `write`, whose `parent_grant_id` is ignored, is stored as the write
+    /// child of the row that holds the parent. Each gets its `issue` receipt.
+    /// Returns the parent's id, the grant the code names.
+    async fn store_package_grant(
+        &self,
+        parent: &OAuthClientGrant,
+        replaces: Option<&str>,
+        write: &OAuthClientGrant,
+        approval: &GrantApproval,
+    ) -> AppResult<String>;
 
     /// Consume single-use child grant `id`, held by `user_id` in
     /// `tenant_id`, with its `consume` receipt. One statement decides, so two
