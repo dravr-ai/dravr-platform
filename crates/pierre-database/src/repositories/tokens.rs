@@ -842,6 +842,24 @@ macro_rules! impl_oauth2_server_repository {
                 self.consume_child_rows(id, user_id, tenant_id).await
             }
 
+            async fn find_write_child_grant(
+                &self,
+                user_id: &str,
+                tenant_id: &str,
+                parent_grant_id: &str,
+            ) -> AppResult<Option<OAuthClientGrant>> {
+                let row = sqlx::query($crate::repositories::tokens::grant_reads::FIND_WRITE_CHILD_GRANT_SQL)
+                    .bind(user_id)
+                    .bind(tenant_id)
+                    .bind(parent_grant_id)
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read an agent-write child: {e}"))
+                    })?;
+                row.map(|row| client_grant_from_row(&row)).transpose()
+            }
+
             async fn list_live_child_grants(
                 &self,
                 user_id: &str,

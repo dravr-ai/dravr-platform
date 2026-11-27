@@ -869,6 +869,23 @@ impl AuthManager {
         self.validate_detailed_for(token, jwks_manager, &resource_audiences(resources))
     }
 
+    /// Validate a RS256 JWT token audience-bound to one of `audiences` alone,
+    /// with detailed error information: the platform audience is refused, so a
+    /// resource that takes only its own tokens (the agent-write endpoint,
+    /// owl PDPP §5.3) never reads a token minted for another.
+    ///
+    /// # Errors
+    /// As [`Self::validate_token_detailed`], for a token bound to any other
+    /// audience included.
+    pub fn validate_audience_token_detailed(
+        &self,
+        token: &str,
+        jwks_manager: &JwksManager,
+        audiences: &[&str],
+    ) -> Result<Claims, JwtValidationError> {
+        self.validate_detailed_for(token, jwks_manager, audiences)
+    }
+
     /// Validate a RS256 JWT token whose audience is one of `audiences`, with
     /// detailed error information.
     fn validate_detailed_for(

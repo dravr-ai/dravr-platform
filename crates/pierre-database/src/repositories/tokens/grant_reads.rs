@@ -45,6 +45,17 @@ pub(crate) const GET_CLIENT_GRANT_SQL: &str = r"
             WHERE id = $1 AND user_id = $2 AND tenant_id = $3
             ";
 
+/// The newest agent-write child of one package, live or revoked.
+pub(crate) const FIND_WRITE_CHILD_GRANT_SQL: &str = r"
+            SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                   consent_version, consent_locale, authorization_details, expires_at
+            FROM oauth_client_grants
+            WHERE user_id = $1 AND tenant_id = $2 AND parent_grant_id = $3
+              AND scope = 'pdpp:agent_write'
+            ORDER BY granted_at DESC, id DESC
+            LIMIT 1
+            ";
+
 /// Every grant, live or revoked, a user gave one client in one tenant;
 /// parents only: a child consumed or revoked never reads as the client's
 /// access withdrawn.

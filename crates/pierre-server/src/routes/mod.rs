@@ -135,6 +135,10 @@ pub mod contremaitre_webhook;
 pub mod athlete_home;
 /// The athlete's own health records: the served list, the review queue, lab report upload (carnet#1544).
 pub mod health_records;
+/// Binding A's agent-write endpoint: an outside client proposes records for review (carnet#1544).
+pub mod agent_write;
+/// The athlete's review of what outside clients proposed: list, confirm, reject (carnet#1544).
+pub mod agent_proposals;
 /// The refusal of an outside credential on a route served to the athlete's own screens only.
 pub(crate) mod own_screens;
 

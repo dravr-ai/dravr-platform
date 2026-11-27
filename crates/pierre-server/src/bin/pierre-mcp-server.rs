@@ -885,7 +885,9 @@ fn spawn_background_workers(
                         uploads: Arc::clone(&resources.common.originals),
                     }
                 }),
-            )),
+            )
+            // Outside clients' proposals: their ingest and review entries.
+            .with_agent_records(Arc::clone(&repos.agent_written_records))),
             Arc::clone(&repos.worker_runs),
         );
     }

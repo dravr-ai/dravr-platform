@@ -10,7 +10,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use futures_util::future::BoxFuture;
 use pierre_auth::admin::jwks::JwksManager;
 use pierre_auth::api_keys::ApiKeyManager;
-use pierre_auth::auth::{AuthManager, AuthMethod, AuthResult, Claims};
+use pierre_auth::auth::{AuthManager, AuthMethod, AuthResult, Claims, PDPP_TOKEN_KINDS};
 use pierre_auth::dpop::{DpopContext, DpopProofs};
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
 use pierre_auth::rate_limiting::{
@@ -34,6 +34,8 @@ use uuid::Uuid;
 
 use crate::rate_limiting::{enforce_request_budget, log_budget_refusal, report_api_key_request};
 
+/// Admission at the agent-write endpoint (owl PDPP §5.3)
+mod agent_write;
 /// The `DPoP` binding rules a JWT meets before it is admitted (RFC 9449 §7)
 mod dpop_binding;
 /// The consent grant a delegated token is admitted under, and its ceiling
@@ -43,6 +45,7 @@ mod impersonation;
 mod outcome;
 
 use dpop_binding::{jwt_credential, Presented};
+pub use agent_write::AgentWriteAdmission;
 pub use outcome::AuthRefusal;
 use outcome::{settle, Admitted, Checked, Refused};
 
@@ -926,6 +929,21 @@ impl McpAuthMiddleware {
                     "First-party session token refused on a delegated-access endpoint"
                 );
                 return Err(Refused::from(session_token_refused()));
+            }
+            // An agent-write token proposes records at its own endpoint and
+            // reads nothing (owl PDPP §5.1): refused on every scoped path,
+            // whatever its audience.
+            GrantPolicy::ScopesEnforced { .. }
+                if claims.pdpp_token_kind() == Some(PDPP_TOKEN_KINDS[2]) =>
+            {
+                warn!(
+                    user_id = %user_id,
+                    "An agent_write token refused on a delegated-access endpoint"
+                );
+                return Err(Refused::from(AppError::new(
+                    ErrorCode::PermissionDenied,
+                    "token_kind_unauthorized: an agent_write token is accepted only by the agent-write endpoint",
+                )));
             }
             GrantPolicy::DirectOnly | GrantPolicy::ScopesEnforced { .. } => {}
         }

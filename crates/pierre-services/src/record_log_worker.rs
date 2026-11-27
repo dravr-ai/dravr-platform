@@ -63,12 +63,14 @@ use dravr_barrage::record_log::checkpoint::{Anchor, Checkpoint};
 use dravr_barrage::record_log::entry::EntryKind;
 use dravr_barrage::record_log::{cut_checkpoint, standing_checkpoint, LOG_PAGE};
 use dravr_barrage::store::{ActivityRecordStore, BarrageStores, RecordPlace};
-use dravr_barrage::{BarrageError, Importer, Scope, UserId};
+use dravr_barrage::agent_write::{ingest_content, review_content, ReviewDecision};
+use dravr_barrage::{BarrageError, Importer, Scope, SourceKey, UserId};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{GrantEvent, OAuthGrantEvent};
 use pierre_database::repositories::{
-    subject_hash, AccountDeletionRepository, ContentNamedFile, ImportTombstoneRepository,
+    subject_hash, AccountDeletionRepository, AgentRecordOutboxRow, AgentWrittenRecordRepository,
+    ContentNamedFile, ImportTombstoneRepository,
     OAuthGrantEventRepository, ReceiptAnchor, UploadHolder, UserRepository, WorkerRunRepository,
     MAX_GRANT_RECEIPT_ATTEMPTS,
 };
@@ -116,6 +118,9 @@ pub struct RecordLogTick {
     pub grant_receipts_logged: u64,
     /// Grant receipts signed; 0 without a signer.
     pub grant_receipts_signed: u64,
+    /// `ingest` and `review` entries of agent-written records appended (or
+    /// found appended) this tick; 0 without the store wired.
+    pub agent_entries_logged: u64,
     /// Legacy Apple records re-keyed; `None` without an importer.
     pub legacy_apple: Option<LegacyApplePage>,
 }
@@ -272,6 +277,9 @@ pub struct RecordLogWorker {
     /// Where the legacy Apple re-key resumes: one page per tick, wrapping
     /// around.
     legacy_apple: Mutex<LegacyAppleSweep>,
+    /// Outside clients' proposals, whose `ingest` and `review` entries the
+    /// worker appends (owl PDPP §9.1); `None` until wired.
+    agent_records: Option<Arc<dyn AgentWrittenRecordRepository>>,
 }
 
 impl fmt::Debug for RecordLogWorker {
@@ -311,7 +319,19 @@ impl RecordLogWorker {
             keyed_names: Mutex::new(KeyedNamesSweep::default()),
             upload_names: Mutex::new(UploadNamesSweep::default()),
             legacy_apple: Mutex::new(LegacyAppleSweep::default()),
+            agent_records: None,
         }
+    }
+
+    /// This worker, also appending the `ingest` and `review` entries of the
+    /// agent-written records `agent_records` holds.
+    #[must_use]
+    pub fn with_agent_records(
+        mut self,
+        agent_records: Arc<dyn AgentWrittenRecordRepository>,
+    ) -> Self {
+        self.agent_records = Some(agent_records);
+        self
     }
 
     /// One tick.
@@ -354,6 +374,9 @@ impl RecordLogWorker {
         tick.grant_receipts_logged = self.log_grant_receipts().await?;
         if let Some(signer) = &self.signer {
             tick.grant_receipts_signed = self.sign_grant_receipts(signer.as_ref()).await?;
+        }
+        if let Some(agent_records) = &self.agent_records {
+            tick.agent_entries_logged = self.log_agent_records(agent_records.as_ref()).await?;
         }
         if let Some(importer) = self
             .renames
@@ -522,6 +545,100 @@ impl RecordLogWorker {
             .await
             .map_err(ReceiptFailure::Transient)?;
         Ok(())
+    }
+
+    /// Append one page of agent-written records' missing entries to their
+    /// athletes' logs: the `ingest` of each record not yet logged, then the
+    /// `review` of each decided one. A record whose own row is at fault is
+    /// counted and poisoned at [`MAX_GRANT_RECEIPT_ATTEMPTS`], as a receipt
+    /// is; a store or database failure is retried uncounted. `log_agent_write`
+    /// appends nothing for an entry the log holds, so a crash between append
+    /// and mark only marks it next tick.
+    async fn log_agent_records(&self, repo: &dyn AgentWrittenRecordRepository) -> AppResult<u64> {
+        let mut logged = 0;
+        for row in repo.list_unlogged_agent_records(BACKFILL_PER_TICK).await? {
+            match self.log_agent_record(repo, &row).await {
+                Ok(entries) => logged += entries,
+                Err(ReceiptFailure::Row(error)) => {
+                    let counted = repo
+                        .record_agent_log_failure(
+                            &row.tenant_id,
+                            &row.user_id,
+                            &row.id,
+                            MAX_GRANT_RECEIPT_ATTEMPTS,
+                            Timestamp::now(),
+                        )
+                        .await;
+                    error!(
+                        record_id = %row.id,
+                        attempts = ?counted.ok().flatten(),
+                        error = %error,
+                        "An agent-written record's log entry could not be written; counted against it"
+                    );
+                }
+                Err(ReceiptFailure::Transient(error)) => warn!(
+                    record_id = %row.id,
+                    error = %error,
+                    "An agent-written record's log entry failed on the store; retried next tick uncounted"
+                ),
+            }
+        }
+        Ok(logged)
+    }
+
+    /// Append `row`'s missing entries and mark each: the entries appended.
+    async fn log_agent_record(
+        &self,
+        repo: &dyn AgentWrittenRecordRepository,
+        row: &AgentRecordOutboxRow,
+    ) -> Result<u64, ReceiptFailure> {
+        let uuid = |field: &str, value: &str| {
+            Uuid::parse_str(value).map_err(|e| {
+                ReceiptFailure::Row(AppError::internal(format!(
+                    "agent record {}: {field} `{value}`: {e}",
+                    row.id
+                )))
+            })
+        };
+        let scope = Scope::new(uuid("tenant_id", &row.tenant_id)?, uuid("user_id", &row.user_id)?);
+        let store = |e: BarrageError| {
+            ReceiptFailure::Transient(AppError::internal(format!("record_log agent entry: {e}")))
+        };
+        let mut appended = 0;
+        if !row.ingest_logged {
+            let content = ingest_content(&row.provenance, &row.fields);
+            self.records
+                .log_agent_write(&scope, EntryKind::Ingest, SourceKey::AgentWrite, &row.id, content)
+                .await
+                .map_err(store)?;
+            repo.mark_agent_ingest_logged(&row.tenant_id, &row.user_id, &row.id, Timestamp::now())
+                .await
+                .map_err(ReceiptFailure::Transient)?;
+            appended += 1;
+        }
+        let decision = match row.review_state.as_str() {
+            "confirmed" => Some(ReviewDecision::Confirmed),
+            "rejected" => Some(ReviewDecision::Rejected),
+            "pending" => None,
+            other => {
+                return Err(ReceiptFailure::Row(AppError::internal(format!(
+                    "agent record {}: review_state `{other}`",
+                    row.id
+                ))))
+            }
+        };
+        if let Some(decision) = decision {
+            let content = review_content(&row.id, decision);
+            self.records
+                .log_agent_write(&scope, EntryKind::Review, SourceKey::AgentWrite, &row.id, content)
+                .await
+                .map_err(store)?;
+            repo.mark_agent_review_logged(&row.tenant_id, &row.user_id, &row.id, Timestamp::now())
+                .await
+                .map_err(ReceiptFailure::Transient)?;
+            appended += 1;
+        }
+        Ok(appended)
     }
 
     /// Sign one page of unsigned grant receipts with `signer`. A receipt

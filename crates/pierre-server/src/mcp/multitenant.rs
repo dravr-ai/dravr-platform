@@ -51,7 +51,7 @@ use crate::routes::{
     user_profile::routes as user_profile_routes,
 };
 use crate::routes::{
-    calendar_preference::CalendarPreferenceRoutes, check_in::CheckInRoutes,
+    agent_proposals, agent_write, calendar_preference::CalendarPreferenceRoutes, check_in::CheckInRoutes,
     coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes, onboarding::OnboardingRoutes,
     viz::VizRoutes,
 };
@@ -655,6 +655,12 @@ impl ProviderToolRouter {
             .merge(imports::internal_import_routes(resources).with_state(Arc::clone(resources)))
             .merge(device_health::device_health_routes().with_state(Arc::clone(resources)))
             .merge(user_profile_routes().with_state(Arc::clone(resources)));
+
+        // Binding A's agent-write endpoint (owl PDPP §5.3): an outside
+        // client's proposals, admitted by its own door, never a session's.
+        let app = app
+            .merge(agent_write::agent_write_routes().with_state(Arc::clone(resources)))
+            .merge(agent_proposals::agent_proposal_routes().with_state(Arc::clone(resources)));
 
         // Webhook routes for provider-pushed health data (WHOOP, Garmin, Oura)
         #[cfg(feature = "health-sync")]
