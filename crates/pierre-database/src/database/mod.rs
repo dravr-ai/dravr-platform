@@ -28,12 +28,12 @@ pub mod activity_write_intents;
 pub mod admin;
 /// The admin audit trail (`SQLite`) backing `AdminAuditRepository`.
 pub mod admin_audit;
-/// Outside clients' proposed records and their record-log outbox (SQLite)
-pub mod agent_written_records;
 /// Agent package artefacts — flavour, skeleton, workouts stored per agent (`SQLite`)
 pub mod agent_artefacts;
 /// Parked agent drafts (`SQLite`) backing `AgentDraftsRepository`.
 pub mod agent_drafts;
+/// Outside clients' proposed records and their record-log outbox (SQLite)
+pub mod agent_written_records;
 /// Coaches (custom AI personas) storage and management
 pub mod agents;
 /// Analytics and usage statistics database operations

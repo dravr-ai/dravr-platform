@@ -44,8 +44,8 @@ mod impersonation;
 /// One credential's outcome, and how it becomes the request's answer.
 mod outcome;
 
-use dpop_binding::{jwt_credential, Presented};
 pub use agent_write::AgentWriteAdmission;
+use dpop_binding::{jwt_credential, Presented};
 pub use outcome::AuthRefusal;
 use outcome::{settle, Admitted, Checked, Refused};
 

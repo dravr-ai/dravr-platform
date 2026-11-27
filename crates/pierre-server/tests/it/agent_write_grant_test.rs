@@ -213,7 +213,12 @@ pub(crate) async fn read_parent(world: &World, client: &Client) -> String {
 }
 
 /// Redeem `code` with a proof by `key` (none: a Bearer exchange).
-pub(crate) async fn redeem(world: &World, client: &Client, code: &str, key: Option<Key>) -> AxumTestResponse {
+pub(crate) async fn redeem(
+    world: &World,
+    client: &Client,
+    code: &str,
+    key: Option<Key>,
+) -> AxumTestResponse {
     let mut request = AxumTestRequest::post("/oauth2/token").form(&[
         ("grant_type", "authorization_code"),
         ("code", code),

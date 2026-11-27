@@ -444,9 +444,7 @@ macro_rules! impl_agent_written_record_repository {
                     .bind(bound_page(limit))
                     .fetch_all(self.pool())
                     .await
-                    .map_err(|e| {
-                        AppError::database(format!("list_unlogged_agent_records: {e}"))
-                    })?;
+                    .map_err(|e| AppError::database(format!("list_unlogged_agent_records: {e}")))?;
                 rows.iter()
                     .map(|row| {
                         let logged: Option<Timestamp> =
@@ -562,9 +560,7 @@ macro_rules! impl_agent_written_record_repository {
                     .bind(at)
                     .execute(self.pool())
                     .await
-                    .map_err(|e| {
-                        AppError::database(format!("mark_clinical_review_logged: {e}"))
-                    })?;
+                    .map_err(|e| AppError::database(format!("mark_clinical_review_logged: {e}")))?;
                 Ok(())
             }
         }

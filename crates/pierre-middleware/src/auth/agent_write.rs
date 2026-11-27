@@ -86,7 +86,9 @@ impl McpAuthMiddleware {
             .auth_manager
             .validate_audience_token_detailed(token, &self.jwks_manager, resources)
             .map_err(|e| {
-                AuthRefusal::from(AppError::auth_invalid(format!("JWT validation failed: {e}")))
+                AuthRefusal::from(AppError::auth_invalid(format!(
+                    "JWT validation failed: {e}"
+                )))
             })?;
         let user_id = token_user_id(&claims).map_err(AuthRefusal::from)?;
         // The kind before the proof: a read token or a session never reaches

@@ -135,8 +135,9 @@ pub async fn propose(
             reason: "out_of_range",
         });
     }
-    let tenant = Uuid::parse_str(grant.tenant_id)
-        .map_err(|e| AppError::internal(format!("agent write tenant `{}`: {e}", grant.tenant_id)))?;
+    let tenant = Uuid::parse_str(grant.tenant_id).map_err(|e| {
+        AppError::internal(format!("agent write tenant `{}`: {e}", grant.tenant_id))
+    })?;
     let scope = Scope::new(tenant, grant.user_id);
     let author = AgentAuthor {
         client_id: grant.client_id.to_owned(),
@@ -154,12 +155,15 @@ pub async fn propose(
         let row = validate(stream, &target.fields, record, proposal.today)
             .map_err(|e| schema(e.field, e.reason.as_str()))?;
         let (id, fhir) = if is_clinical_shaped(stream) {
-            let built = agent_written_clinical(&row, &author, keyed, &scope).map_err(|e| match e {
-                AgentWriteError::Refused(refused) => schema(refused.field, refused.reason.as_str()),
-                AgentWriteError::Barrage(e) => {
-                    ProposalRefusal::Server(AppError::internal(format!("agent write: {e}")))
-                }
-            })?;
+            let built =
+                agent_written_clinical(&row, &author, keyed, &scope).map_err(|e| match e {
+                    AgentWriteError::Refused(refused) => {
+                        schema(refused.field, refused.reason.as_str())
+                    }
+                    AgentWriteError::Barrage(e) => {
+                        ProposalRefusal::Server(AppError::internal(format!("agent write: {e}")))
+                    }
+                })?;
             (built.id, Some(built.resource.to_string()))
         } else {
             let id = agent_record_id(keyed, &scope, grant.client_id, &row)
@@ -172,16 +176,23 @@ pub async fn propose(
             client_id: grant.client_id.to_owned(),
             stream: stream.name().to_owned(),
             tier: tier_code(stream),
-            effective_at: row
-                .effective_at()
-                .or_else(|| row.local_date().and_then(|date| date.and_hms(0, 0, 0).ok()?.and_utc().ok())),
+            effective_at: row.effective_at().or_else(|| {
+                row.local_date()
+                    .and_then(|date| date.and_hms(0, 0, 0).ok()?.and_utc().ok())
+            }),
             fields: row.canonical_json(),
             fhir,
             provenance: provenance.clone(),
         });
     }
-    count_today(counters, grant, i64::try_from(count).unwrap_or(i64::MAX), per_day, proposal.now)
-        .await?;
+    count_today(
+        counters,
+        grant,
+        i64::try_from(count).unwrap_or(i64::MAX),
+        per_day,
+        proposal.now,
+    )
+    .await?;
     records_repo
         .insert_agent_records(grant.tenant_id, grant.user_id, &writes, proposal.now)
         .await?;
@@ -208,7 +219,10 @@ async fn count_today(
         return Ok(());
     }
     give_back(counters, grant.tenant_id, &user, &counter, &day, n).await?;
-    let next_day = now.utc_date().succ().and_then(|d| d.and_hms(0, 0, 0).ok()?.and_utc().ok());
+    let next_day = now
+        .utc_date()
+        .succ()
+        .and_then(|d| d.and_hms(0, 0, 0).ok()?.and_utc().ok());
     let retry_after_secs = next_day
         .map(|next| (next - now).num_seconds().max(1))
         .and_then(|secs| u64::try_from(secs).ok())
@@ -242,7 +256,10 @@ mod tests {
 
     #[test]
     fn a_target_stream_reads_with_or_without_owls_prefix() {
-        assert_eq!(target_stream("health.vault.labs.summary"), Some(Stream::Labs));
+        assert_eq!(
+            target_stream("health.vault.labs.summary"),
+            Some(Stream::Labs)
+        );
         assert_eq!(target_stream("labs.summary"), Some(Stream::Labs));
         assert_eq!(target_stream("health.vault.nothing"), None);
     }

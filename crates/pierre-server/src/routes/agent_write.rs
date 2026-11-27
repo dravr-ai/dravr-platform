@@ -149,9 +149,11 @@ async fn post_records(
     )
     .await
     {
-        Ok(pending_ids) => {
-            (StatusCode::ACCEPTED, Json(json!({ "pending_ids": pending_ids }))).into_response()
-        }
+        Ok(pending_ids) => (
+            StatusCode::ACCEPTED,
+            Json(json!({ "pending_ids": pending_ids })),
+        )
+            .into_response(),
         Err(ProposalRefusal::StreamNotGranted(stream)) => refusal(
             StatusCode::FORBIDDEN,
             json!({ "error": "stream_not_granted", "target_stream": stream }),

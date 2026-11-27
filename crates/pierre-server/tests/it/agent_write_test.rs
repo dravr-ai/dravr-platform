@@ -17,9 +17,7 @@ use pierre_services::record_log_worker::{GrantReceiptOutbox, RecordLogWorker};
 use pierre_test_support::dpop::{Key, A, B};
 use serde_json::{json, Value};
 
-use crate::agent_write_grant_test::{
-    approve, redeem, screen, word_agent_write, write_resource,
-};
+use crate::agent_write_grant_test::{approve, redeem, screen, word_agent_write, write_resource};
 use crate::common;
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::oauth2_grant_details_test::{
@@ -70,7 +68,10 @@ async fn writer_with(detail: Value) -> Writer {
     word_agent_write(&world);
     let client = register(&world).await;
     let extra = vec![
-        ("authorization_details".to_owned(), json!([detail]).to_string()),
+        (
+            "authorization_details".to_owned(),
+            json!([detail]).to_string(),
+        ),
         ("resource".to_owned(), write_resource(&world)),
         ("dpop_jkt".to_owned(), A.thumbprint().unwrap()),
     ];
@@ -209,14 +210,24 @@ async fn a_proposal_lands_pending_once_and_is_decided_once() {
     let writer = writer().await;
     let ids = pending_ids(&writer.propose(RECOVERY, vec![recovery(20)]).await);
     assert_eq!(ids.len(), 1);
-    assert!(ids[0].starts_with("agent-k"), "bug: not a keyed id: {ids:?}");
+    assert!(
+        ids[0].starts_with("agent-k"),
+        "bug: not a keyed id: {ids:?}"
+    );
 
     // A resend, its keys in another order, is the same record.
     let resent = writer
-        .propose(RECOVERY, vec![json!({"fatigue": 3, "soreness": 2, "local_date": "2026-11-20"})])
+        .propose(
+            RECOVERY,
+            vec![json!({"fatigue": 3, "soreness": 2, "local_date": "2026-11-20"})],
+        )
         .await;
     assert_eq!(pending_ids(&resent), ids, "bug: a resend is a new record");
-    assert_eq!(writer.stored().await, 1, "bug: a resend stored a second row");
+    assert_eq!(
+        writer.stored().await,
+        1,
+        "bug: a resend stored a second row"
+    );
 
     let pending = writer.listed("pending").await;
     assert_eq!(pending.len(), 1, "{pending:?}");
@@ -268,7 +279,12 @@ async fn the_door_refuses_every_other_credential_and_presentation() {
         .json(&body)
         .send(app(&world.resources))
         .await;
-    assert_eq!(response.status(), 401, "bug: a session wrote: {}", response.body_text());
+    assert_eq!(
+        response.status(),
+        401,
+        "bug: a session wrote: {}",
+        response.body_text()
+    );
 
     // The athlete's own session token, as Bearer.
     let session = post(world, Some(&writer.session().await), None, &body).await;
@@ -279,12 +295,30 @@ async fn the_door_refuses_every_other_credential_and_presentation() {
     );
 
     // The agent_write token as Bearer, and under DPoP without a proof.
-    let bearer = post(world, Some(&format!("Bearer {}", writer.token)), None, &body).await;
-    assert_eq!(bearer.status(), 401, "bug: Bearer agent_write: {}", bearer.body_text());
+    let bearer = post(
+        world,
+        Some(&format!("Bearer {}", writer.token)),
+        None,
+        &body,
+    )
+    .await;
+    assert_eq!(
+        bearer.status(),
+        401,
+        "bug: Bearer agent_write: {}",
+        bearer.body_text()
+    );
     let unproven = post(world, Some(&format!("DPoP {}", writer.token)), None, &body).await;
-    assert_eq!(unproven.status(), 401, "bug: no proof: {}", unproven.body_text());
+    assert_eq!(
+        unproven.status(),
+        401,
+        "bug: no proof: {}",
+        unproven.body_text()
+    );
     assert!(
-        unproven.header("www-authenticate").is_some_and(|c| c.contains("DPoP")),
+        unproven
+            .header("www-authenticate")
+            .is_some_and(|c| c.contains("DPoP")),
         "bug: no DPoP challenge"
     );
 
@@ -303,9 +337,18 @@ async fn the_door_refuses_every_other_credential_and_presentation() {
         code_of(&approve_with(world, &writer.client, &[], Some("training_coach")).await);
     let (read_token, _) = tokens(&exchange(world, &writer.client, &read_code).await);
     let read = post(world, Some(&format!("Bearer {read_token}")), None, &body).await;
-    assert_eq!(read.status(), 401, "bug: a read token wrote: {}", read.body_text());
+    assert_eq!(
+        read.status(),
+        401,
+        "bug: a read token wrote: {}",
+        read.body_text()
+    );
 
-    assert_eq!(writer.stored().await, 0, "bug: a refused request stored a record");
+    assert_eq!(
+        writer.stored().await,
+        0,
+        "bug: a refused request stored a record"
+    );
 }
 
 // ============================================================================
@@ -315,19 +358,35 @@ async fn the_door_refuses_every_other_credential_and_presentation() {
 #[tokio::test]
 async fn a_refused_body_stores_nothing_and_names_why() {
     let writer = writer().await;
-    let not_granted = writer.propose("health.vault.sleep.summary", vec![recovery(20)]).await;
+    let not_granted = writer
+        .propose("health.vault.sleep.summary", vec![recovery(20)])
+        .await;
     assert_eq!(not_granted.status(), 403, "{}", not_granted.body_text());
     assert_eq!(body_of(&not_granted)["error"], "stream_not_granted");
 
     let cases = [
-        (json!({"local_date": "2026-11-20", "soreness": 2, "injury": 1}), "injury", "not_granted"),
+        (
+            json!({"local_date": "2026-11-20", "soreness": 2, "injury": 1}),
+            "injury",
+            "not_granted",
+        ),
         (json!({"soreness": 2}), "local_date", "missing"),
-        (json!({"local_date": "2026-11-20", "soreness": "sore"}), "soreness", "type"),
-        (json!({"local_date": "2026-11-20", "id": "x"}), "id", "as_set"),
+        (
+            json!({"local_date": "2026-11-20", "soreness": "sore"}),
+            "soreness",
+            "type",
+        ),
+        (
+            json!({"local_date": "2026-11-20", "id": "x"}),
+            "id",
+            "as_set",
+        ),
     ];
     for (record, field, reason) in cases {
         // A valid record first: the bad one still refuses the whole request.
-        let response = writer.propose(RECOVERY, vec![recovery(21), record.clone()]).await;
+        let response = writer
+            .propose(RECOVERY, vec![recovery(21), record.clone()])
+            .await;
         assert_eq!(response.status(), 400, "{record}: {}", response.body_text());
         let body = body_of(&response);
         assert_eq!(body["error"], "health_write_schema_violation", "{body}");
@@ -345,10 +404,19 @@ async fn a_refused_body_stores_nothing_and_names_why() {
             })],
         )
         .await;
-    assert_eq!(t3.status(), 400, "bug: a T3-coded condition: {}", t3.body_text());
+    assert_eq!(
+        t3.status(),
+        400,
+        "bug: a T3-coded condition: {}",
+        t3.body_text()
+    );
     assert_eq!(body_of(&t3)["reason"], "tier_t3");
 
-    assert_eq!(writer.stored().await, 0, "bug: a refused request stored a record");
+    assert_eq!(
+        writer.stored().await,
+        0,
+        "bug: a refused request stored a record"
+    );
 }
 
 #[tokio::test]
@@ -406,15 +474,31 @@ async fn the_day_caps_what_is_stored_even_under_concurrent_requests() {
         statuses.contains(&202) && statuses.contains(&429),
         "bug: two requests of 3 under a day of 5: {statuses:?}"
     );
-    assert_eq!(writer.stored().await, 3, "bug: the day stored more than it allows");
+    assert_eq!(
+        writer.stored().await,
+        3,
+        "bug: the day stored more than it allows"
+    );
 
-    let two_more = writer.propose(RECOVERY, vec![recovery(7), recovery(8)]).await;
-    assert_eq!(pending_ids(&two_more).len(), 2, "bug: the refused count was not given back");
+    let two_more = writer
+        .propose(RECOVERY, vec![recovery(7), recovery(8)])
+        .await;
+    assert_eq!(
+        pending_ids(&two_more).len(),
+        2,
+        "bug: the refused count was not given back"
+    );
     let over = writer.propose(RECOVERY, vec![recovery(9)]).await;
     assert_eq!(over.status(), 429, "{}", over.body_text());
     assert!(over.header("retry-after").is_some(), "bug: no Retry-After");
-    let too_many = writer.propose(RECOVERY, (10..16).map(recovery).collect()).await;
-    assert_eq!(too_many.status(), 400, "bug: more records than a day in one request");
+    let too_many = writer
+        .propose(RECOVERY, (10..16).map(recovery).collect())
+        .await;
+    assert_eq!(
+        too_many.status(),
+        400,
+        "bug: more records than a day in one request"
+    );
     assert_eq!(writer.stored().await, 5);
 }
 
@@ -423,10 +507,20 @@ async fn the_hour_refuses_its_limit_plus_one() {
     let writer = writer_with(detail(50, Some(2))).await;
     for day in [1, 2] {
         let response = writer.propose(RECOVERY, vec![recovery(day)]).await;
-        assert_eq!(response.status(), 202, "request {day}: {}", response.body_text());
+        assert_eq!(
+            response.status(),
+            202,
+            "request {day}: {}",
+            response.body_text()
+        );
     }
     let third = writer.propose(RECOVERY, vec![recovery(3)]).await;
-    assert_eq!(third.status(), 429, "bug: the hour's third request: {}", third.body_text());
+    assert_eq!(
+        third.status(),
+        429,
+        "bug: the hour's third request: {}",
+        third.body_text()
+    );
     assert_eq!(writer.stored().await, 2);
 }
 
@@ -449,16 +543,29 @@ async fn a_revoked_grant_writes_no_more_and_leaves_its_pending_records() {
         revoked.body_text()
     );
     let after = writer.propose(RECOVERY, vec![recovery(21)]).await;
-    assert_eq!(after.status(), 401, "bug: a revoked grant wrote: {}", after.body_text());
+    assert_eq!(
+        after.status(),
+        401,
+        "bug: a revoked grant wrote: {}",
+        after.body_text()
+    );
     let pending = writer.listed("pending").await;
-    assert_eq!(pending.len(), 1, "bug: revocation took the athlete's records");
+    assert_eq!(
+        pending.len(),
+        1,
+        "bug: revocation took the athlete's records"
+    );
     assert_eq!(pending[0]["grant_live"], false);
 }
 
 #[tokio::test]
 async fn the_record_log_holds_one_ingest_and_one_review_per_record() {
     let writer = writer().await;
-    let ids = pending_ids(&writer.propose(RECOVERY, vec![recovery(20), recovery(21)]).await);
+    let ids = pending_ids(
+        &writer
+            .propose(RECOVERY, vec![recovery(20), recovery(21)])
+            .await,
+    );
     writer.review(&[ids[0].as_str()], "reject").await;
     let resources = &writer.world.resources;
     let repos = &resources.common.repos;
@@ -476,7 +583,10 @@ async fn the_record_log_holds_one_ingest_and_one_review_per_record() {
     )
     .with_agent_records(Arc::clone(&repos.agent_written_records));
     let tick = worker.run().await.unwrap();
-    assert_eq!(tick.agent_entries_logged, 3, "bug: two ingests and one review: {tick:?}");
+    assert_eq!(
+        tick.agent_entries_logged, 3,
+        "bug: two ingests and one review: {tick:?}"
+    );
     assert_eq!(
         worker.run().await.unwrap().agent_entries_logged,
         0,
@@ -493,7 +603,11 @@ async fn the_record_log_holds_one_ingest_and_one_review_per_record() {
 #[tokio::test]
 async fn the_agent_write_purge_deletes_the_proposals() {
     let writer = writer().await;
-    pending_ids(&writer.propose(RECOVERY, vec![recovery(20), recovery(21)]).await);
+    pending_ids(
+        &writer
+            .propose(RECOVERY, vec![recovery(20), recovery(21)])
+            .await,
+    );
     let purge = writer
         .world
         .resources
@@ -503,6 +617,10 @@ async fn the_agent_write_purge_deletes_the_proposals() {
         .purge_provider_data(pierre_database::repositories::AGENT_WRITE_PROVIDER)
         .await
         .unwrap();
-    assert_eq!(purge.removed_from("agent_written_records"), 2, "bug: {purge:?}");
+    assert_eq!(
+        purge.removed_from("agent_written_records"),
+        2,
+        "bug: {purge:?}"
+    );
     assert_eq!(writer.stored().await, 0, "bug: the purge left proposals");
 }

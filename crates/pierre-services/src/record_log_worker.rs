@@ -56,6 +56,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use dravr_barrage::agent_write::{ingest_content, review_content, ReviewDecision};
 use dravr_barrage::blob::backfill_keyed_names;
 use dravr_barrage::digest::Sha256;
 use dravr_barrage::keyed::{KeyedDigest, Signer};
@@ -63,16 +64,14 @@ use dravr_barrage::record_log::checkpoint::{Anchor, Checkpoint};
 use dravr_barrage::record_log::entry::EntryKind;
 use dravr_barrage::record_log::{cut_checkpoint, standing_checkpoint, LOG_PAGE};
 use dravr_barrage::store::{ActivityRecordStore, BarrageStores, RecordPlace};
-use dravr_barrage::agent_write::{ingest_content, review_content, ReviewDecision};
 use dravr_barrage::{BarrageError, Importer, Scope, SourceKey, UserId};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{GrantEvent, OAuthGrantEvent};
 use pierre_database::repositories::{
     subject_hash, AccountDeletionRepository, AgentRecordOutboxRow, AgentWrittenRecordRepository,
-    ContentNamedFile, ImportTombstoneRepository,
-    OAuthGrantEventRepository, ReceiptAnchor, UploadHolder, UserRepository, WorkerRunRepository,
-    MAX_GRANT_RECEIPT_ATTEMPTS,
+    ContentNamedFile, ImportTombstoneRepository, OAuthGrantEventRepository, ReceiptAnchor,
+    UploadHolder, UserRepository, WorkerRunRepository, MAX_GRANT_RECEIPT_ATTEMPTS,
 };
 use pierre_providers::originals::OriginalsStore;
 use tokio::task::AbortHandle;
@@ -600,7 +599,10 @@ impl RecordLogWorker {
                 )))
             })
         };
-        let scope = Scope::new(uuid("tenant_id", &row.tenant_id)?, uuid("user_id", &row.user_id)?);
+        let scope = Scope::new(
+            uuid("tenant_id", &row.tenant_id)?,
+            uuid("user_id", &row.user_id)?,
+        );
         let store = |e: BarrageError| {
             ReceiptFailure::Transient(AppError::internal(format!("record_log agent entry: {e}")))
         };
@@ -608,7 +610,13 @@ impl RecordLogWorker {
         if !row.ingest_logged {
             let content = ingest_content(&row.provenance, &row.fields);
             self.records
-                .log_agent_write(&scope, EntryKind::Ingest, SourceKey::AgentWrite, &row.id, content)
+                .log_agent_write(
+                    &scope,
+                    EntryKind::Ingest,
+                    SourceKey::AgentWrite,
+                    &row.id,
+                    content,
+                )
                 .await
                 .map_err(store)?;
             repo.mark_agent_ingest_logged(&row.tenant_id, &row.user_id, &row.id, Timestamp::now())
@@ -630,7 +638,13 @@ impl RecordLogWorker {
         if let Some(decision) = decision {
             let content = review_content(&row.id, decision);
             self.records
-                .log_agent_write(&scope, EntryKind::Review, SourceKey::AgentWrite, &row.id, content)
+                .log_agent_write(
+                    &scope,
+                    EntryKind::Review,
+                    SourceKey::AgentWrite,
+                    &row.id,
+                    content,
+                )
                 .await
                 .map_err(store)?;
             repo.mark_agent_review_logged(&row.tenant_id, &row.user_id, &row.id, Timestamp::now())

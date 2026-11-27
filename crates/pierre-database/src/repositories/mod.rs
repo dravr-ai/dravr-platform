@@ -34,12 +34,12 @@ pub mod admin_audit;
 pub(crate) mod admin_standing;
 /// Repository trait for agent package artefacts (flavour, skeleton, workouts beside an agent's prompt).
 pub mod agent_artefacts;
-/// Outside clients' proposed records, pending the athlete's review (carnet#1544)
-pub mod agent_written_records;
 /// Repository trait for the agent drafts `/agent create` parks for `/confirm` and `/deny`.
 pub mod agent_drafts;
 /// The agent row decoders both backends share, emitted per backend.
 pub(crate) mod agent_rows;
+/// Outside clients' proposed records, pending the athlete's review (carnet#1544)
+pub mod agent_written_records;
 /// Repository traits for the agents catalogue and coaching groups.
 pub mod agents;
 /// The one `AgentsRepository` body, emitted per backend.
@@ -348,10 +348,6 @@ pub use activity_conversations::*;
 pub use activity_route_tracks::*;
 pub use activity_streams::*;
 pub use activity_write_intents::{ActivityWriteIntent, ActivityWriteIntentRepository};
-pub use agent_written_records::{
-    AgentRecordOutboxRow, AgentRecordWrite, AgentReviewState, AgentWrittenRecordRepository,
-    ClinicalReviewOutboxRow, StoredAgentRecord, AGENT_WRITE_PROVIDER, MAX_AGENT_RECORDS_PAGE,
-};
 pub use admin::*;
 pub use admin_audit::{
     AdminAuditRepository, AuditEventFilter, AuditEventRecord, AuditOutcome, AuditSource,
@@ -360,6 +356,10 @@ pub use admin_audit::{
 pub use admin_standing::{StandingWrite, WithdrawnAdminCredentials};
 pub use agent_artefacts::*;
 pub use agent_drafts::*;
+pub use agent_written_records::{
+    AgentRecordOutboxRow, AgentRecordWrite, AgentReviewState, AgentWrittenRecordRepository,
+    ClinicalReviewOutboxRow, StoredAgentRecord, AGENT_WRITE_PROVIDER, MAX_AGENT_RECORDS_PAGE,
+};
 pub use agents::*;
 pub use api_keys::*;
 pub use app_attest_keys::AppAttestKeyRepository;

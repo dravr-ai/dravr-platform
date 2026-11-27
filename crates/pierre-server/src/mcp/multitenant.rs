@@ -45,15 +45,15 @@ use crate::routes::request_support::declare_support_session;
 use crate::routes::request_transport::declare_request_transport;
 #[cfg(feature = "client-messaging")]
 use crate::routes::routines;
+use crate::routes::{
+    agent_proposals, agent_write, calendar_preference::CalendarPreferenceRoutes,
+    check_in::CheckInRoutes, coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes,
+    onboarding::OnboardingRoutes, viz::VizRoutes,
+};
 #[cfg(feature = "client-settings")]
 use crate::routes::{
     athlete_gear, athlete_home, device_health, health_records, imports,
     user_profile::routes as user_profile_routes,
-};
-use crate::routes::{
-    agent_proposals, agent_write, calendar_preference::CalendarPreferenceRoutes, check_in::CheckInRoutes,
-    coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes, onboarding::OnboardingRoutes,
-    viz::VizRoutes,
 };
 #[cfg(feature = "client-messaging")]
 use crate::services::user_approval_notifier::ApprovalNotifier;

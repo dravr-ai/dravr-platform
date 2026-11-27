@@ -200,7 +200,11 @@ async fn post_review(
     let decision = match body.decision.as_str() {
         "confirm" => AgentReviewState::Confirmed,
         "reject" => AgentReviewState::Rejected,
-        _ => return Err(AppError::invalid_input("decision must be confirm or reject")),
+        _ => {
+            return Err(AppError::invalid_input(
+                "decision must be confirm or reject",
+            ))
+        }
     };
     if body.ids.is_empty() || body.ids.len() > MAX_REVIEW_IDS {
         return Err(AppError::invalid_input(format!(
@@ -211,7 +215,13 @@ async fn post_review(
         .common
         .repos
         .agent_written_records
-        .decide_agent_records(&tenant_id, auth.user_id, &body.ids, decision, Timestamp::now())
+        .decide_agent_records(
+            &tenant_id,
+            auth.user_id,
+            &body.ids,
+            decision,
+            Timestamp::now(),
+        )
         .await?;
     Ok(Json(ReviewAnswer {
         decided,
