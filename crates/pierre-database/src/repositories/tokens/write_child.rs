@@ -153,8 +153,9 @@ macro_rules! impl_write_child_grant_writes {
                 stored: &OAuthClientGrant,
                 actor: GrantActor,
             ) -> AppResult<()> {
+                use pierre_core::models::AGENT_WRITE_SCOPE;
                 use $crate::repositories::tokens::write_child::REVOKE_CLIENT_WRITE_CHILDREN_SQL;
-                if stored.scope != pierre_core::models::AGENT_WRITE_SCOPE {
+                if stored.scope != AGENT_WRITE_SCOPE {
                     return Ok(());
                 }
                 Self::end_children_in(
@@ -178,11 +179,12 @@ macro_rules! impl_write_child_grant_writes {
                 approval: &GrantApproval,
             ) -> AppResult<(String, bool)> {
                 use $crate::repositories::tokens::grant_writes::REVOKE_LIVE_CHILD_GRANTS_OF_KIND_SQL;
+                use pierre_core::models::AGENT_WRITE_SCOPE;
                 use $crate::repositories::tokens::write_child::STORE_WRITE_CHILD_GRANT_SQL;
                 let store_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to store an agent-write grant: {e}"))
                 };
-                if grant.scope != pierre_core::models::AGENT_WRITE_SCOPE {
+                if grant.scope != AGENT_WRITE_SCOPE {
                     return Err(AppError::internal(
                         "An agent-write child carries the agent-write scope",
                     ));

@@ -41,7 +41,7 @@ use pierre_contremaitre::consent_strings::{
     KEY_AGENT_WRITE_RATE_HOURLY, KEY_AGENT_WRITE_REVIEW, KEY_AGENT_WRITE_TITLE,
     KEY_AGENT_WRITE_UNTIL,
 };
-use pierre_core::errors::AppError;
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::html::escape_html_attribute;
 use pierre_core::models::{GrantApproval, OAuthClientGrant, WriteChildGrant, OWNER_VERIFIED_ACR};
 use tracing::{error, info, warn};
@@ -177,7 +177,7 @@ fn write_digest(
     detail: &ResolvedAgentWrite,
     text: &ConsentText<'_>,
     subject: ConsentSubject<'_>,
-) -> pierre_core::errors::AppResult<String> {
+) -> AppResult<String> {
     let version = write_screen_version(&consent_version(text, subject), text);
     agent_write_review_digest(&version, detail)
 }
@@ -336,7 +336,7 @@ impl OAuth2Routes {
     async fn store_profile_grant(
         context: &OAuth2Context,
         grant: &OAuthClientGrant,
-    ) -> pierre_core::errors::AppResult<String> {
+    ) -> AppResult<String> {
         let live = context
             .oauth2_server
             .find_active_client_grant(
@@ -414,7 +414,7 @@ impl OAuth2Routes {
         write: &OAuthClientGrant,
         user_id: Uuid,
         tenant_id: &str,
-    ) -> pierre_core::errors::AppResult<String> {
+    ) -> AppResult<String> {
         let parent = read_grant_row(read, user_id, tenant_id, Timestamp::now())?;
         let replaces = Self::grant_to_replace(context, &parent, read.details).await?;
         context
@@ -435,7 +435,7 @@ impl OAuth2Routes {
         tenant_id: &str,
         client_id: &str,
         now: Timestamp,
-    ) -> pierre_core::errors::AppResult<Option<OAuthClientGrant>> {
+    ) -> AppResult<Option<OAuthClientGrant>> {
         Ok(context
             .oauth2_server
             .list_client_grants(user_id, tenant_id)

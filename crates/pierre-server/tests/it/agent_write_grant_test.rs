@@ -20,10 +20,13 @@ use crate::common;
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use crate::helpers::consent_form::hidden_field;
 use crate::oauth2_grant_details_test::{
-    access_detail, app, approve_with, code_of, fresh_state, live_grants, mcp_resource, refresh,
-    register, request_query, tokens, world, world_with, Client, World, REDIRECT, VERIFIER,
+    access_detail, app, approve_with, challenge, code_of, exchange, fresh_state, live_grants,
+    mcp_resource, refresh, register, request_query, tokens, world, world_with, Client, World,
+    REDIRECT, VERIFIER,
 };
-use crate::oauth2_step_up_test::{children, hosted_sign_in, param, step_up_again, stepped_up_in};
+use crate::oauth2_step_up_test::{
+    children, events as step_up_events, hosted_sign_in, param, step_up_again, stepped_up_in,
+};
 
 use dravr_tronc::dates::Timestamp;
 use jsonwebtoken::dangerous::insecure_decode;
@@ -171,7 +174,7 @@ async fn approve(
         .csrf_manager
         .generate_token(world.user.id)
         .unwrap();
-    let challenge = crate::oauth2_grant_details_test::challenge();
+    let challenge = challenge();
     let state = fresh_state();
     let mut form: Vec<(String, String)> = vec![
         ("response_type".to_owned(), "code".to_owned()),
@@ -266,7 +269,7 @@ async fn write_child_of(world: &World, parent: &str) -> Option<String> {
 
 /// The events of grant `id`, oldest first.
 async fn events(world: &World, id: &str) -> Vec<GrantEvent> {
-    crate::oauth2_step_up_test::events(world, id).await
+    step_up_events(world, id).await
 }
 
 /// A profile grant row for `client`, stored straight through the repository.
@@ -310,8 +313,7 @@ async fn revoking_one_kind_of_grant_never_ends_the_others_tokens() {
         let approved = approve_with(&world, &client, &[], Some("training_coach")).await;
         code_of(&approved)
     };
-    let (_, refresh_token) =
-        tokens(&crate::oauth2_grant_details_test::exchange(&world, &client, &code).await);
+    let (_, refresh_token) = tokens(&exchange(&world, &client, &code).await);
     let profile = store_profile_grant(&world, &client).await;
     let repo = &world.resources.common.repos.oauth2_server;
     assert!(

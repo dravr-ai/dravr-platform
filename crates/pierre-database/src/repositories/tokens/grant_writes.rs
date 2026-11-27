@@ -556,6 +556,7 @@ macro_rules! impl_client_grant_writes {
                 grant: &OAuthClientGrant,
                 approval: &GrantApproval,
             ) -> AppResult<String> {
+                use pierre_core::models::AGENT_WRITE_SCOPE;
                 let store_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to store OAuth client grant: {e}"))
                 };
@@ -569,7 +570,7 @@ macro_rules! impl_client_grant_writes {
                         &grant.user_id,
                         &grant.tenant_id,
                         &grant.client_id,
-                        grant.scope == pierre_core::models::AGENT_WRITE_SCOPE,
+                        grant.scope == AGENT_WRITE_SCOPE,
                     )
                     .await?;
                 }
@@ -713,6 +714,7 @@ macro_rules! impl_client_grant_writes {
                 grant: &OAuthClientGrant,
                 approval: &GrantApproval,
             ) -> AppResult<String> {
+                use pierre_core::models::AGENT_WRITE_SCOPE;
                 let replace_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to replace OAuth client grant: {e}"))
                 };
@@ -735,7 +737,7 @@ macro_rules! impl_client_grant_writes {
                         &grant.user_id,
                         &grant.tenant_id,
                         &grant.client_id,
-                        grant.scope == pierre_core::models::AGENT_WRITE_SCOPE,
+                        grant.scope == AGENT_WRITE_SCOPE,
                     )
                     .await?;
                 }
