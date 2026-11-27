@@ -46,7 +46,7 @@ const AGENT_WRITE: &str = "https://dravr.ai/pdpp/health-profile/v0/agent-write";
 
 /// Word the write section in the athlete's language, each line marked so a
 /// test can find it on the page.
-fn word_agent_write(world: &World) {
+pub(crate) fn word_agent_write(world: &World) {
     let strings = &world.resources.mcp.messaging_strings_registry;
     for key in AGENT_WRITE_SCREEN_KEYS {
         let line = if key == KEY_AGENT_WRITE_TITLE {
@@ -61,7 +61,7 @@ fn word_agent_write(world: &World) {
 }
 
 /// The agent-write resource this server binds a profile grant to.
-fn write_resource(world: &World) -> String {
+pub(crate) fn write_resource(world: &World) -> String {
     world
         .resources
         .common
@@ -71,7 +71,7 @@ fn write_resource(world: &World) -> String {
 }
 
 /// The authorization server's own URL for `path`: a proof's `htu`.
-fn issuer_url(world: &World, path: &str) -> String {
+pub(crate) fn issuer_url(world: &World, path: &str) -> String {
     format!(
         "{}{path}",
         world
@@ -85,7 +85,7 @@ fn issuer_url(world: &World, path: &str) -> String {
 }
 
 /// An agent-write detail for daily recovery, bound by `binding`.
-fn write_detail(binding: &str) -> Value {
+pub(crate) fn write_detail(binding: &str) -> Value {
     json!({
         "type": AGENT_WRITE,
         "critical": true,
@@ -104,7 +104,7 @@ fn write_detail(binding: &str) -> Value {
 
 /// The parameters of a binding A request: the detail alone, bound to the
 /// agent-write resource and to `key`.
-fn profile_request(world: &World, key: Option<Key>) -> Vec<(String, String)> {
+pub(crate) fn profile_request(world: &World, key: Option<Key>) -> Vec<(String, String)> {
     let mut extra = vec![
         (
             "authorization_details".to_owned(),
@@ -120,7 +120,7 @@ fn profile_request(world: &World, key: Option<Key>) -> Vec<(String, String)> {
 
 /// The parameters of a binding B request: `details` beside the write
 /// detail, bound to the MCP resource.
-fn package_request(world: &World, details: &[Value]) -> Vec<(String, String)> {
+pub(crate) fn package_request(world: &World, details: &[Value]) -> Vec<(String, String)> {
     let mut all = details.to_vec();
     all.push(write_detail("none"));
     vec![
@@ -132,7 +132,7 @@ fn package_request(world: &World, details: &[Value]) -> Vec<(String, String)> {
     ]
 }
 
-fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
+pub(crate) fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
     extra
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -154,14 +154,14 @@ async fn authorize(
 }
 
 /// The consent screen for `extra` under a fresh hosted sign-in: its page.
-async fn screen(world: &World, client: &Client, extra: &[(String, String)]) -> String {
+pub(crate) async fn screen(world: &World, client: &Client, extra: &[(String, String)]) -> String {
     let screen = authorize(world, client, &hosted_sign_in(world), extra).await;
     assert_eq!(screen.status(), 200, "{}", screen.body_text());
     screen.body_text()
 }
 
 /// Approve the screen `page` showed for `extra`, under `cookie`.
-async fn approve(
+pub(crate) async fn approve(
     world: &World,
     client: &Client,
     cookie: &str,
@@ -200,7 +200,7 @@ async fn approve(
 }
 
 /// The athlete's read grant to `client`, approved on the picker.
-async fn read_parent(world: &World, client: &Client) -> String {
+pub(crate) async fn read_parent(world: &World, client: &Client) -> String {
     let approved = approve_with(world, client, &[], Some("training_coach")).await;
     assert_eq!(approved.status(), 303, "{}", approved.body_text());
     code_of(&approved);
@@ -213,7 +213,7 @@ async fn read_parent(world: &World, client: &Client) -> String {
 }
 
 /// Redeem `code` with a proof by `key` (none: a Bearer exchange).
-async fn redeem(world: &World, client: &Client, code: &str, key: Option<Key>) -> AxumTestResponse {
+pub(crate) async fn redeem(world: &World, client: &Client, code: &str, key: Option<Key>) -> AxumTestResponse {
     let mut request = AxumTestRequest::post("/oauth2/token").form(&[
         ("grant_type", "authorization_code"),
         ("code", code),
@@ -260,7 +260,7 @@ async fn mcp_list(world: &World, authorization: &str, proof: Option<&str>) -> Ax
 
 /// Every grant row of the athlete, children and revoked ones included:
 /// id, scope, parent and whether it is live.
-async fn rows(world: &World) -> Vec<(String, String, Option<String>, bool)> {
+pub(crate) async fn rows(world: &World) -> Vec<(String, String, Option<String>, bool)> {
     const SELECT: &str = "SELECT id, scope, parent_grant_id, revoked_at IS NULL \
          FROM oauth_client_grants WHERE user_id = $1";
     let user = world.user.id.to_string();
@@ -284,7 +284,7 @@ async fn rows(world: &World) -> Vec<(String, String, Option<String>, bool)> {
 }
 
 /// The live write child under `parent`, if any.
-async fn write_child_of(world: &World, parent: &str) -> Option<String> {
+pub(crate) async fn write_child_of(world: &World, parent: &str) -> Option<String> {
     rows(world)
         .await
         .into_iter()
