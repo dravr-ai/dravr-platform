@@ -21,7 +21,7 @@ use crate::oauth2_grant_details_test::{
     Client, World,
 };
 use crate::oauth2_step_up_test::{challenged_scope, hosted_sign_in, param};
-use dravr_tronc::dates::{Elapsed, Timestamp};
+use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_core::models::{
     GrantActor, GrantApproval, OAuthClientGrant, WriteChildGrant, AGENT_WRITE_SCOPE,
 };
@@ -631,4 +631,63 @@ async fn a_dpop_bound_package_writes_under_its_proof_alone() {
         1,
         "bug: the Bearer call stored a record"
     );
+}
+
+// ============================================================================
+// "Today" is the athlete's civil date, as binding A reads it
+// ============================================================================
+
+/// Whether the tool refuses a recovery row dated the athlete's today, or
+/// their tomorrow when `tomorrow`, the athlete living in `zone`.
+async fn refused_dated_in(zone: &str, tomorrow: bool) -> bool {
+    let world = world().await;
+    let client = register(&world).await;
+    let (parent, token) = read_package(&world, &client).await;
+    store_write_child(&world, &client, &parent, None).await;
+    world
+        .resources
+        .common
+        .repos
+        .users
+        .set_timezone(world.user.id, zone)
+        .await
+        .unwrap();
+    let today = Zone::from_name(zone).unwrap().date_at(Timestamp::now());
+    let day = if tomorrow {
+        today.succ().unwrap()
+    } else {
+        today
+    };
+    let row = json!({"local_date": day.to_string(), "soreness": 2, "fatigue": 3});
+    let (content, is_error) = answered(
+        &mcp(
+            &world,
+            &format!("Bearer {token}"),
+            None,
+            &call(&proposal(&[row])),
+        )
+        .await,
+    );
+    if is_error {
+        assert_eq!(
+            content["error_code"], "health_write_schema_violation",
+            "{content}"
+        );
+    }
+    is_error
+}
+
+#[tokio::test]
+async fn the_tool_takes_the_athletes_today_and_refuses_their_tomorrow() {
+    // UTC+14 and UTC-11: at any hour, one of them reads a date UTC does not.
+    for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+        assert!(
+            !refused_dated_in(zone, false).await,
+            "bug: a record dated today in {zone} was refused as future"
+        );
+        assert!(
+            refused_dated_in(zone, true).await,
+            "bug: a record dated tomorrow in {zone} was accepted"
+        );
+    }
 }
