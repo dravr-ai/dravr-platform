@@ -26,12 +26,14 @@
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
+use pierre_core::constants::oauth_providers;
 use pierre_core::errors::AppResult;
 use uuid::Uuid;
 
 /// The provider key a purge names to delete the athlete's agent-written
-/// records, as barrage's `SourceKey::AgentWrite` writes it.
-pub const AGENT_WRITE_PROVIDER: &str = "agent_write";
+/// records, as barrage's `SourceKey::AgentWrite` writes it: the source key a
+/// read serving one records ([`oauth_providers::AGENT_WRITE`]).
+pub const AGENT_WRITE_PROVIDER: &str = oauth_providers::AGENT_WRITE;
 
 /// The most rows one list returns.
 pub const MAX_AGENT_RECORDS_PAGE: u32 = 200;
@@ -179,6 +181,19 @@ pub trait AgentWrittenRecordRepository: Send + Sync {
         limit: u32,
     ) -> AppResult<Vec<StoredAgentRecord>>;
 
+    /// The athlete's confirmed records of `stream` (owl's name, without the
+    /// `health.vault.` prefix), newest first, at most `limit` (clamped to
+    /// 1–[`MAX_AGENT_RECORDS_PAGE`]): when `since` is given, those dated at or
+    /// after it and those no date applies to (a profile); every one otherwise.
+    async fn list_confirmed_agent_records(
+        &self,
+        tenant_id: &str,
+        user_id: Uuid,
+        stream: &str,
+        since: Option<Timestamp>,
+        limit: u32,
+    ) -> AppResult<Vec<StoredAgentRecord>>;
+
     /// Decide each of `ids` that is the athlete's and still pending as
     /// `decision`, at `now`; one statement per id, so two racing decisions
     /// decide a row once. Returns the ids decided.
@@ -261,6 +276,18 @@ pub(crate) const LIST_AGENT_RECORDS_SQL: &str = r"
     WHERE tenant_id = $1 AND user_id = $2 AND review_state = $3
     ORDER BY created_at DESC, id
     LIMIT $4";
+
+/// The athlete's confirmed records of one stream, newest first: those dated
+/// from `$4` and those carrying no date when it is bound, every one when it
+/// is NULL.
+pub(crate) const LIST_CONFIRMED_AGENT_RECORDS_SQL: &str = r"
+    SELECT id, client_grant_id, client_id, stream, tier, effective_at, fields, fhir,
+           provenance, review_state, decided_at, created_at
+    FROM agent_written_records
+    WHERE tenant_id = $1 AND user_id = $2 AND stream = $3 AND review_state = 'confirmed'
+      AND ($4 IS NULL OR effective_at IS NULL OR effective_at >= $4)
+    ORDER BY effective_at DESC, created_at DESC, id
+    LIMIT $5";
 
 /// The athlete's decision on one pending record of theirs.
 pub(crate) const DECIDE_AGENT_RECORD_SQL: &str = r"
@@ -408,6 +435,28 @@ macro_rules! impl_agent_written_record_repository {
                     .fetch_all(self.pool())
                     .await
                     .map_err(|e| AppError::database(format!("list_agent_records: {e}")))?;
+                rows.iter().map(agent_record_from_row).collect()
+            }
+
+            async fn list_confirmed_agent_records(
+                &self,
+                tenant_id: &str,
+                user_id: Uuid,
+                stream: &str,
+                since: Option<Timestamp>,
+                limit: u32,
+            ) -> AppResult<Vec<StoredAgentRecord>> {
+                let rows = sqlx::query(LIST_CONFIRMED_AGENT_RECORDS_SQL)
+                    .bind(tenant_id)
+                    .bind($ids::bind(user_id))
+                    .bind(stream)
+                    .bind(since)
+                    .bind(bound_page(limit))
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("list_confirmed_agent_records: {e}"))
+                    })?;
                 rows.iter().map(agent_record_from_row).collect()
             }
 

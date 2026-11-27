@@ -56,20 +56,85 @@ pub enum RecordKind {
     Glucose,
     /// Cycle tracking and the other self-reports.
     SelfReports,
+    /// Vital signs: Observations of the `vital-signs` category.
+    Vitals,
+    /// Diagnostic reports.
+    Reports,
+    /// Medication statements and requests.
+    Medications,
+    /// Conditions.
+    Conditions,
+    /// Allergies and intolerances.
+    Allergies,
+    /// Immunizations.
+    Immunizations,
+    /// Procedures.
+    Procedures,
 }
 
 impl RecordKind {
+    /// Every kind, each with its name.
+    pub const NAMED: [(&'static str, Self); 11] = [
+        ("labs", Self::Labs),
+        ("clinical", Self::Clinical),
+        ("glucose", Self::Glucose),
+        ("self_reports", Self::SelfReports),
+        ("vitals", Self::Vitals),
+        ("reports", Self::Reports),
+        ("medications", Self::Medications),
+        ("conditions", Self::Conditions),
+        ("allergies", Self::Allergies),
+        ("immunizations", Self::Immunizations),
+        ("procedures", Self::Procedures),
+    ];
+
     /// The kind `name` spells.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "labs" => Some(Self::Labs),
-            "clinical" => Some(Self::Clinical),
-            "glucose" => Some(Self::Glucose),
-            "self_reports" => Some(Self::SelfReports),
-            _ => None,
+        Self::NAMED
+            .iter()
+            .find(|(named, _)| *named == name)
+            .map(|(_, kind)| *kind)
+    }
+
+    /// The owl stream a kind of one FHIR resource type reads alone, with its
+    /// resource types (the same one twice for a single type); `None` for
+    /// labs, the other clinical records, glucose and self-reports, which are
+    /// read as before.
+    #[must_use]
+    pub const fn typed_stream(self) -> Option<(Stream, [&'static str; 2])> {
+        match self {
+            Self::Vitals => Some((Stream::Vitals, ["Observation", "Observation"])),
+            Self::Reports => Some((Stream::Reports, ["DiagnosticReport", "DiagnosticReport"])),
+            Self::Medications => Some((
+                Stream::Medications,
+                ["MedicationStatement", "MedicationRequest"],
+            )),
+            Self::Conditions => Some((Stream::Conditions, ["Condition", "Condition"])),
+            Self::Allergies => Some((
+                Stream::Allergies,
+                ["AllergyIntolerance", "AllergyIntolerance"],
+            )),
+            Self::Immunizations => Some((Stream::Immunizations, ["Immunization", "Immunization"])),
+            Self::Procedures => Some((Stream::Procedures, ["Procedure", "Procedure"])),
+            Self::Labs | Self::Clinical | Self::Glucose | Self::SelfReports => None,
         }
     }
+}
+
+/// The FHIR Observation category of vital signs.
+const VITAL_SIGNS_CATEGORY: &str = "vital-signs";
+
+/// Whether `resource`, an Observation, is of the `vital-signs` category.
+fn is_vital_sign(resource: &Value) -> bool {
+    resource
+        .get("category")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|category| category.get("coding").and_then(Value::as_array))
+        .flatten()
+        .any(|coding| coding.get("code").and_then(Value::as_str) == Some(VITAL_SIGNS_CATEGORY))
 }
 
 /// Which copy of a clinical record a read serves.
@@ -296,6 +361,38 @@ async fn clinical_page(
     Ok(served)
 }
 
+/// The served clinical records of a kind of one FHIR resource type, read
+/// as its `stream` alone; for vitals, the Observations of the `vital-signs`
+/// category only.
+async fn typed_page(
+    repos: &RepositoryRegistry,
+    (user_id, tenant): (Uuid, &TenantId),
+    (stream, resource_types): (Stream, [&'static str; 2]),
+    window: RecordWindow,
+    (view, coach): (RecordView, Option<CoachReach>),
+) -> AppResult<Vec<ServedClinicalRecord>> {
+    let stored = repos
+        .health_records
+        .list_clinical_records(
+            tenant,
+            user_id,
+            ClinicalSelection::ServedOfTypes { resource_types },
+            window,
+        )
+        .await?;
+    let mut served = Vec::with_capacity(stored.len());
+    for record in stored {
+        let record = served_clinical(record, view)?;
+        if stream == Stream::Vitals && !is_vital_sign(&record.resource) {
+            continue;
+        }
+        if reaches(stored_tier(&record.tier)?, Some(stream), coach) {
+            served.push(record);
+        }
+    }
+    Ok(served)
+}
+
 /// The athlete's glucose in `range`: the timed readings, then each day's.
 ///
 /// `project` cuts each day's body row as the reader may see it (a coach's
@@ -438,6 +535,22 @@ impl RecordsRead<'_> {
                     ..HealthRecordsPage::default()
                 })
             }
+            RecordKind::Vitals
+            | RecordKind::Reports
+            | RecordKind::Medications
+            | RecordKind::Conditions
+            | RecordKind::Allergies
+            | RecordKind::Immunizations
+            | RecordKind::Procedures => {
+                let typed = kind.typed_stream().ok_or_else(|| {
+                    AppError::internal(format!("{kind:?} names no stream of its own"))
+                })?;
+                Ok(HealthRecordsPage {
+                    records: typed_page(self.repos, owner, typed, window, (self.view, self.coach))
+                        .await?,
+                    ..HealthRecordsPage::default()
+                })
+            }
             RecordKind::Glucose => {
                 let until = window.until.unwrap_or_else(Timestamp::now);
                 let since = window
@@ -467,15 +580,52 @@ mod tests {
 
     #[test]
     fn a_kind_is_read_by_its_name() {
-        for (name, kind) in [
-            ("labs", RecordKind::Labs),
-            ("clinical", RecordKind::Clinical),
-            ("glucose", RecordKind::Glucose),
-            ("self_reports", RecordKind::SelfReports),
-        ] {
+        for (name, kind) in RecordKind::NAMED {
             assert_eq!(RecordKind::parse(name), Some(kind), "bug: {name}");
+            let wire = serde_json::to_value(kind).unwrap_or_default();
+            assert_eq!(wire, name, "bug: {name} serializes as its name");
         }
         assert_eq!(RecordKind::parse("notes"), None, "bug: an unknown kind");
+    }
+
+    #[test]
+    fn each_typed_kind_reads_its_own_stream() {
+        let typed: Vec<Stream> = RecordKind::NAMED
+            .iter()
+            .filter_map(|(_, kind)| kind.typed_stream().map(|(stream, _)| stream))
+            .collect();
+        assert_eq!(
+            typed,
+            [
+                Stream::Vitals,
+                Stream::Reports,
+                Stream::Medications,
+                Stream::Conditions,
+                Stream::Allergies,
+                Stream::Immunizations,
+                Stream::Procedures,
+            ],
+            "bug: the seven owl clinical streams, one kind each"
+        );
+        assert!(
+            RecordKind::Labs.typed_stream().is_none(),
+            "bug: labs is read as before"
+        );
+    }
+
+    #[test]
+    fn a_vital_sign_is_told_by_its_category() {
+        let vital = serde_json::json!({
+            "resourceType": "Observation",
+            "category": [{ "coding": [{ "code": "vital-signs" }] }],
+        });
+        let lab = serde_json::json!({
+            "resourceType": "Observation",
+            "category": [{ "coding": [{ "code": "laboratory" }] }],
+        });
+        assert!(is_vital_sign(&vital), "bug: a vital sign");
+        assert!(!is_vital_sign(&lab), "bug: a lab result");
+        assert!(!is_vital_sign(&serde_json::json!({})), "bug: no category");
     }
 
     #[test]

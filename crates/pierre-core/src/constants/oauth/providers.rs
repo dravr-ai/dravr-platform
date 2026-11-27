@@ -383,6 +383,14 @@ fn device_label(device_name: &str) -> String {
 /// freshness both leave this key out (`activity_cache/sql.rs`).
 pub const UPLOAD: &str = "upload";
 
+/// The source key of records an outside client proposed and the athlete
+/// confirmed (owl Data Model §2.5, carnet#1544).
+///
+/// Not a connection: nothing is fetched, refreshed or revoked under it. A
+/// read serving a confirmed proposal records it under this key, so the
+/// result's trust label says an agent wrote it ([`SourceClass::AgentWritten`]).
+pub const AGENT_WRITE: &str = "agent_write";
+
 /// The source key of a Strava history the athlete imported from their own
 /// Strava bulk export (carnet#1218), held by dravr-barrage and served from
 /// the activity cache like an upload.
@@ -497,6 +505,7 @@ pub fn source_class_of(provider: &str) -> SourceClass {
     match mirrored {
         STRAVA | GARMIN | COROS | WAHOO | WHOOP => SourceClass::Device,
         ATHLETE => SourceClass::PatientEntered,
+        AGENT_WRITE => SourceClass::AgentWritten,
         user_provided if is_user_provided(user_provided) => SourceClass::Device,
         _ => SourceClass::ThirdPartyApp,
     }

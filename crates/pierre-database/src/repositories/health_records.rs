@@ -198,6 +198,13 @@ pub enum ClinicalSelection {
         /// Observations, or every other resource type, or both.
         observations: Option<bool>,
     },
+    /// The records that may be served, as [`Self::Served`], of either of two
+    /// FHIR resource types (the same one twice for a single type): a
+    /// medication's `MedicationStatement` and `MedicationRequest`.
+    ServedOfTypes {
+        /// The resource types read.
+        resource_types: [&'static str; 2],
+    },
     /// The records waiting for the athlete, undecided.
     Pending,
 }
@@ -567,6 +574,21 @@ pub(crate) const LIST_SERVED_CLINICAL_SQL: &str = concat!(
      LIMIT $6"
 );
 
+/// The athlete's servable clinical records of either of two resource types
+/// (`$5`, `$6`) effective in a window, as [`LIST_SERVED_CLINICAL_SQL`].
+pub(crate) const LIST_SERVED_CLINICAL_OF_TYPES_SQL: &str = concat!(
+    "SELECT ",
+    clinical_columns!(),
+    " FROM clinical_records \
+     WHERE tenant_id = $1 AND user_id = $2 \
+       AND ((review_state = 'none' AND review_decision IS NULL) OR review_decision = 'confirmed') \
+       AND ($3 IS NULL OR effective_at IS NULL OR effective_at >= $3) \
+       AND ($4 IS NULL OR effective_at IS NULL OR effective_at < $4) \
+       AND resource_type IN ($5, $6) \
+     ORDER BY effective_at DESC, id \
+     LIMIT $7"
+);
+
 /// The athlete's records waiting for them, undecided, newest first.
 pub(crate) const LIST_PENDING_CLINICAL_SQL: &str = concat!(
     "SELECT ",
@@ -905,6 +927,16 @@ macro_rules! impl_health_record_repository {
                             .bind(observations)
                             .bind(window.bound_limit())
                     }
+                    ClinicalSelection::ServedOfTypes {
+                        resource_types: [first, second],
+                    } => sqlx::query(LIST_SERVED_CLINICAL_OF_TYPES_SQL)
+                        .bind($ids::bind(tenant_id.as_uuid()))
+                        .bind($ids::bind(user_id))
+                        .bind(window.since)
+                        .bind(window.until)
+                        .bind(first)
+                        .bind(second)
+                        .bind(window.bound_limit()),
                     ClinicalSelection::Pending => sqlx::query(LIST_PENDING_CLINICAL_SQL)
                         .bind($ids::bind(tenant_id.as_uuid()))
                         .bind($ids::bind(user_id))

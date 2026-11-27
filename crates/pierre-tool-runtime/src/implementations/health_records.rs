@@ -72,7 +72,9 @@ fn kind_property() -> PropertySchema {
     PropertySchema {
         property_type: "string".to_owned(),
         description: Some(
-            "labs, clinical, glucose (mg/dL) or self_reports (cycle tracking)".to_owned(),
+            "labs, clinical, glucose (mg/dL), self_reports (cycle tracking), vitals, reports, \
+             medications, conditions, allergies, immunizations or procedures"
+                .to_owned(),
         ),
         ..Default::default()
     }
@@ -94,7 +96,10 @@ fn kind_of(args: &Value) -> AppResult<RecordKind> {
         .and_then(Value::as_str)
         .and_then(RecordKind::parse)
         .ok_or_else(|| {
-            AppError::invalid_input("kind must be labs, clinical, glucose or self_reports")
+            AppError::invalid_input(
+                "kind must be labs, clinical, glucose, self_reports, vitals, reports, \
+                 medications, conditions, allergies, immunizations or procedures",
+            )
         })
 }
 
@@ -125,8 +130,9 @@ impl McpTool<dyn ToolRuntime> for GetHealthRecordsTool {
         };
         answers_with::<Formatted<HealthRecordsResult>>(tool_definition(
             "get_health_records",
-            "The athlete's lab results, clinical records, glucose or cycle tracking, as far as \
-             they let AI read them",
+            "The athlete's lab results, vital signs, reports, medications, conditions, allergies, \
+             immunizations, procedures, other clinical records, glucose or cycle tracking, as far \
+             as they let AI read them",
             schema,
             annotations("Get health records", Effect::ReadOnly, Reach::Internal),
         ))
@@ -194,8 +200,17 @@ impl McpTool<dyn ToolRuntime> for GetHealthRecordsTool {
 // The T2–T3 records every import stores (carnet#1544). A call names one
 // kind and reads that kind's streams alone: a `labs` read is the labs stream
 // (T2), which an outside client reads through a step-up child holding it
-// (slice 4b); every other kind, or a call naming none, is asked about every
-// stream, the T3 ones among them, so no outside client reaches it.
+// (slice 4b), and each of owl's seven clinical kinds its own stream (4c).
+// `clinical`, `glucose` and `self_reports` are asked about the raw and T3
+// streams, so no outside client reaches them; a call naming no kind about
+// every stream. The executor joins the confirmed agent records of exactly
+// the streams a call reads, so a glucose read never carries a medication.
+const OTHER_RECORDS: &[Stream] = &[
+    Stream::ClinicalRaw,
+    Stream::RestrictedClinical,
+    Stream::RestrictedSelfReport,
+];
+
 crate::declare_security!(
     GetHealthRecordsTool => empty,
     reads: ToolData::of(
@@ -205,9 +220,31 @@ crate::declare_security!(
             Stream::ClinicalRaw,
             Stream::RestrictedClinical,
             Stream::RestrictedSelfReport,
+            Stream::Vitals,
+            Stream::Reports,
+            Stream::Medications,
+            Stream::Conditions,
+            Stream::Allergies,
+            Stream::Immunizations,
+            Stream::Procedures,
         ],
     )
-    .with_streams_by("kind", &[("labs", &[Stream::Labs])]),
+    .with_streams_by(
+        "kind",
+        &[
+            ("labs", &[Stream::Labs]),
+            ("clinical", OTHER_RECORDS),
+            ("glucose", OTHER_RECORDS),
+            ("self_reports", OTHER_RECORDS),
+            ("vitals", &[Stream::Vitals]),
+            ("reports", &[Stream::Reports]),
+            ("medications", &[Stream::Medications]),
+            ("conditions", &[Stream::Conditions]),
+            ("allergies", &[Stream::Allergies]),
+            ("immunizations", &[Stream::Immunizations]),
+            ("procedures", &[Stream::Procedures]),
+        ],
+    ),
 );
 
 #[cfg(test)]
@@ -215,7 +252,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_call_names_one_kind_of_four() {
+    fn a_call_names_one_kind_of_eleven() {
         assert_eq!(
             kind_of(&json!({ "kind": "labs" })).ok(),
             Some(RecordKind::Labs),
