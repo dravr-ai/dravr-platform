@@ -45,8 +45,9 @@ const DEFAULT_PAGE: u32 = 100;
 /// The query of `GET /api/me/agent-proposals`.
 #[derive(Debug, Deserialize)]
 pub struct ProposalsQuery {
-    /// `pending` (the default), `confirmed` or `rejected`.
-    pub state: Option<String>,
+    /// `pending` (the default), `confirmed` or `rejected`, as `?state=`.
+    #[serde(rename = "state")]
+    pub review_state: Option<String>,
     /// At most this many records, 1 to 200.
     pub limit: Option<u32>,
 }
@@ -130,7 +131,7 @@ async fn get_proposals(
     Query(query): Query<ProposalsQuery>,
 ) -> AppResult<Json<ProposalList>> {
     let tenant_id = own_tenant(&resources, &auth).await?.to_string();
-    let state = match query.state.as_deref() {
+    let state = match query.review_state.as_deref() {
         None => AgentReviewState::Pending,
         Some(state) => AgentReviewState::parse(state).ok_or_else(|| {
             AppError::invalid_input("state must be pending, confirmed or rejected")
