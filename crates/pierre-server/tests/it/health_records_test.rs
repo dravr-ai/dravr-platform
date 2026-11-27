@@ -426,3 +426,84 @@ async fn deleting_the_account_deletes_the_records() {
         "bug: the records outlived the account"
     );
 }
+
+/// A T2 `resource_type` record whose stripped copy carries `category`.
+fn typed(id: &str, resource_type: &str, category: Option<&str>) -> ClinicalResource {
+    let mut record = clinical(id, resource_type, Tier::T2, None);
+    if let Some(code) = category {
+        let category = json!([{ "coding": [{ "code": code }] }]);
+        record.stripped["category"] = category.clone();
+        record.resource["category"] = category;
+    }
+    record
+}
+
+#[tokio::test]
+async fn each_typed_kind_reads_its_own_resource_type_and_labs_is_unchanged() {
+    let f = imported("health-records-typed").await;
+    let export = WellnessRecords {
+        clinical: vec![
+            typed("v-1", "Observation", Some("vital-signs")),
+            typed("l-1", "Observation", Some("laboratory")),
+            typed("r-1", "DiagnosticReport", None),
+            typed("m-1", "MedicationStatement", None),
+            typed("m-2", "MedicationRequest", None),
+            typed("k-1", "Condition", None),
+            typed("a-1", "AllergyIntolerance", None),
+            typed("i-1", "Immunization", None),
+            typed("p-1", "Procedure", None),
+        ],
+        ..WellnessRecords::default()
+    };
+    let sink = CachedActivitiesSink::new(Arc::clone(&f.resources));
+    sink.project_wellness(&f.scope(), SourceKey::GarminArchive, &export)
+        .await
+        .unwrap();
+
+    // Each record read, as its resource type and category.
+    let ids = |page: HealthRecordsPage| {
+        let mut ids: Vec<String> = page
+            .records
+            .into_iter()
+            .map(|record| {
+                let category = record.resource["category"][0]["coding"][0]["code"]
+                    .as_str()
+                    .unwrap_or("-")
+                    .to_owned();
+                format!("{}/{category}", record.resource_type)
+            })
+            .collect();
+        ids.sort();
+        ids
+    };
+    for (kind, expected) in [
+        (RecordKind::Vitals, vec!["Observation/vital-signs"]),
+        (RecordKind::Reports, vec!["DiagnosticReport/-"]),
+        (
+            RecordKind::Medications,
+            vec!["MedicationRequest/-", "MedicationStatement/-"],
+        ),
+        (RecordKind::Conditions, vec!["Condition/-", "Condition/-"]),
+        (RecordKind::Allergies, vec!["AllergyIntolerance/-"]),
+        (RecordKind::Immunizations, vec!["Immunization/-"]),
+        (RecordKind::Procedures, vec!["Procedure/-"]),
+    ] {
+        let read = ids(f.own(kind).await);
+        assert_eq!(
+            read.iter().map(String::as_str).collect::<Vec<_>>(),
+            expected,
+            "bug: {kind:?} read another resource type"
+        );
+    }
+    // Labs reads every Observation, a vital sign's among them, as before.
+    let labs = ids(f.own(RecordKind::Labs).await);
+    assert_eq!(
+        labs,
+        [
+            "Observation/-",
+            "Observation/laboratory",
+            "Observation/vital-signs"
+        ],
+        "bug: labs changed"
+    );
+}
