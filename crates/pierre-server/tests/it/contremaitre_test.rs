@@ -840,6 +840,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "predict_performance",
     "prescribe_workout",
     "propose_athlete_link",
+    "propose_health_records",
     "publish_training_plan",
     "push_training_plan",
     "query_activities",

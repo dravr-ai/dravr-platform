@@ -31,14 +31,17 @@ use std::sync::Arc;
 use dravr_tronc::mcp::protocol::JsonRpcRequest;
 use dravr_tronc::mcp::server::McpServer;
 use dravr_tronc::mcp::tool::ToolContext;
+use pierre_core::permissions::impersonation::{CallerCredential, CredentialKind};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_mcp_server::mcp::host_seams::build_mcp_server;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_tool_runtime::first_party_tools::FIRST_PARTY_SURFACE_ERROR_CODE;
 use pierre_tool_runtime::guardian::TENANT_DISABLED_ERROR_CODE;
+use pierre_tool_runtime::protocol::executor::agent_write::AGENT_WRITE_PACKAGE_REQUIRED;
 use pierre_tool_runtime::protocols::{ProtocolError, UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::runtime::ToolRuntime;
+use pierre_tool_runtime::support_session::CALLER_CREDENTIAL;
 use pierre_tool_runtime::tool_access::{COACH_ROLE_REQUIRED, SENSITIVE_TIER_WITHHELD};
 use serde_json::{json, Value};
 
@@ -173,7 +176,8 @@ async fn answer(res: &Arc<ServerContext>, seat: &Seat, tool: &str) -> Answer {
             Some(
                 code @ (FIRST_PARTY_SURFACE_ERROR_CODE
                 | COACH_ROLE_REQUIRED
-                | SENSITIVE_TIER_WITHHELD),
+                | SENSITIVE_TIER_WITHHELD
+                | AGENT_WRITE_PACKAGE_REQUIRED),
             ) => Answer::RefusedAccess(code.to_owned()),
             _ => Answer::Other(format!("{response:?}")),
         },
@@ -354,18 +358,29 @@ async fn under_a_preset_grant_list_card_and_dispatch_agree() {
                 .await
                 .ok();
         }
+        // The credential the token is, its package named, as `/mcp` scopes it.
+        let credential = CallerCredential {
+            kind: CredentialKind::OAuthGrant,
+            client_id: Some(grant.client_id.clone()),
+            binding: None,
+            package_grant_id: Some(grant.id.clone()),
+        };
         for tool in &registered {
-            let called = UniversalToolExecutor::new(res.clone())
-                .with_scopes(scopes.clone())
-                .with_ceiling(Some(ceiling.clone()))
-                .with_transport(Transport::McpHttp)
-                .with_caller_writing_reply()
-                .execute_tool(UniversalRequest {
-                    tool_name: tool.clone(),
-                    parameters: json!({}),
-                    user_id: world.user.id.to_string(),
-                    protocol: "mcp".to_owned(),
-                    tenant_id: Some(world.tenant_id.clone()),
+            let called = CALLER_CREDENTIAL
+                .scope(Some(credential.clone()), async {
+                    UniversalToolExecutor::new(res.clone())
+                        .with_scopes(scopes.clone())
+                        .with_ceiling(Some(ceiling.clone()))
+                        .with_transport(Transport::McpHttp)
+                        .with_caller_writing_reply()
+                        .execute_tool(UniversalRequest {
+                            tool_name: tool.clone(),
+                            parameters: json!({}),
+                            user_id: world.user.id.to_string(),
+                            protocol: "mcp".to_owned(),
+                            tenant_id: Some(world.tenant_id.clone()),
+                        })
+                        .await
                 })
                 .await;
             let passed = matches!(
@@ -419,6 +434,7 @@ fn a_tool_every_call_of_which_reads_t3_is_offered_only_on_dravrs_own_surfaces() 
             transport: Some(transport),
             support_session: false,
             ceiling: None,
+            package: None,
         };
         retain_offered(&registry, &mut schemas, &caller);
         schemas

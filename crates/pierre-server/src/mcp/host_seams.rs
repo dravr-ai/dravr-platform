@@ -83,6 +83,8 @@ use crate::constants::protocol::{server_name_multitenant, SERVER_VERSION};
 
 /// RFC 6750 / RFC 9728 challenges and the transport refusal an auth failure maps to
 mod auth_challenge;
+/// `/mcp`'s 403 for an agent-write call no write child covers (carnet#1544 slice 4c)
+mod agent_write_challenge;
 /// The handler for the methods the engine leaves open: `resources/*` and `prompts/*`
 mod method_handler;
 /// An admin's support session through their assistant, as `/mcp` serves it (carnet#1511)
@@ -273,6 +275,9 @@ impl PierreAuthHook {
         granted: &[OAuthScope],
     ) -> Option<OAuthScope> {
         let name = called_tool(request)?;
+        if self.calls_agent_write_tool(request) {
+            return None;
+        }
         let capabilities = self.resources.mcp.tool_registry.get(name)?.capabilities();
         missing_scope(granted, capabilities)
     }
@@ -500,7 +505,14 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
                 // the scope refusal is: the dispatch chokepoint answers the
                 // same call in band, from the same predicate.
                 // Boxed: the hook's future rides in every request's.
-                if let Some(scope) = Box::pin(self.step_up_scope_for(request, &auth_result)).await {
+                let tenant = tenant_ctx.tenant_id.to_string();
+                let write_scope =
+                    Box::pin(self.write_step_up_scope_for(request, &auth_result, &tenant)).await;
+                let scope = match write_scope {
+                    Some(scope) => Some(scope),
+                    None => Box::pin(self.step_up_scope_for(request, &auth_result)).await,
+                };
+                if let Some(scope) = scope {
                     debug!(
                         scope,
                         "MCP request rejected: a step-up would open what this tool reads"
@@ -867,6 +879,9 @@ impl ToolDispatcher<dyn ToolRuntime> for PierreToolDispatcher {
                 transport: Some(Transport::McpHttp),
                 support_session: support.is_some(),
                 ceiling: ceiling.as_ref(),
+                package: credential
+                    .as_ref()
+                    .and_then(|credential| credential.package_grant_id.as_deref()),
             };
             tool_access::retain_offered(&self.resources.mcp.tool_registry, &mut schemas, &caller);
         }

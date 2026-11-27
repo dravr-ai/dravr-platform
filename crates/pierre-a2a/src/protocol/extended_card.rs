@@ -57,6 +57,7 @@ impl A2AServer {
             transport: Some(Transport::A2a),
             support_session: acting.support.is_some(),
             ceiling: principal.ceiling.as_ref(),
+            package: principal.credential.package_grant_id.as_deref(),
         };
         card.skills.retain(|skill| {
             registry.get(&skill.id).is_none_or(|tool| {

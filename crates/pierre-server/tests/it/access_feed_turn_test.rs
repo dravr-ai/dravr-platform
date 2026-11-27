@@ -380,6 +380,7 @@ async fn an_a2a_agents_turn_is_one_agent_turn_row_naming_its_client() {
             kind: CredentialKind::OAuthGrant,
             client_id: Some(A2A_CLIENT.to_owned()),
             binding: None,
+            package_grant_id: None,
         }),
     )
     .await;
@@ -727,6 +728,7 @@ async fn an_api_key_turn_that_fails_writes_one_error_row_naming_what_it_ran() {
             kind: CredentialKind::ApiKey,
             client_id: None,
             binding: None,
+            package_grant_id: None,
         }),
         turn,
     )

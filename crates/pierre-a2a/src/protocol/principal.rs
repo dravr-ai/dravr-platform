@@ -339,6 +339,7 @@ impl A2AServer {
                 kind: CredentialKind::A2aClientCredentials,
                 client_id: Some(client.id.clone()),
                 binding: None,
+                package_grant_id: None,
             },
             client_id: Some(client.id),
             scopes,

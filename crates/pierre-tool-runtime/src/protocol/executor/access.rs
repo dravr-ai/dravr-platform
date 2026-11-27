@@ -93,6 +93,10 @@ impl UniversalExecutor {
             transport,
             support_session: self.support_session.is_some(),
             ceiling,
+            package: self
+                .credential
+                .as_ref()
+                .and_then(|credential| credential.package_grant_id.as_deref()),
         };
         let registry = self.resources.tool_registry();
         let answer = withheld_call(registry, tool_name, tool, &caller, args).or_else(|| {
@@ -291,6 +295,7 @@ fn render_withheld(
         Withheld::Stream => Ok(grant_ceiling_refusal::stream(tool_name)),
         Withheld::Window => Ok(grant_ceiling_refusal::window(tool_name)),
         Withheld::NeverExternal => Ok(super::tier_gate::never_external(tool_name)),
+        Withheld::NoPackage => Ok(super::agent_write::no_package(tool_name)),
         Withheld::SupportSession => {
             warn!(
                 tool_name = %tool_name,

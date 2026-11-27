@@ -478,6 +478,8 @@ pub fn offered_schemas(
         // A chat turn runs under the account's own grant, never a detailed
         // consent grant's ceiling.
         ceiling: None,
+        // Nor in an outside client's package: a turn is Dravr's agent's.
+        package: None,
     };
     // In a coach's thread about one athlete the thread names the athlete, so
     // no seat-holder is offered the argument on a training or wellness read

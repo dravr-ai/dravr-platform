@@ -281,9 +281,11 @@ async fn test_configuration_tools_count_in_total() {
     // 2026-11-23: save_workout_to_library added (121→122, total 127→128) — a
     // plan session kept as a template in the caller's own Intervals.icu
     // library, carnet#1726.
+    // 2026-11-27: propose_health_records added (122→123, total 128→129) —
+    // binding B's write tool, an outside app's package's alone, carnet#1544.
     assert_eq!(
-        fitness_tools, 122,
-        "Expected exactly 122 non-configuration tools"
+        fitness_tools, 123,
+        "Expected exactly 123 non-configuration tools"
     );
     // 2026-09-04: estimate_vo2max added (104→105, total 110→111) — the field-test
     // capture path for VO2max, closing carnet#265.
@@ -298,5 +300,7 @@ async fn test_configuration_tools_count_in_total() {
     // T2–T3 records every import stores, each row by its own tier, carnet#1544.
     // 2026-11-23: save_workout_to_library added (121→122, total 127→128) — a
     // plan session into the caller's own workout library, carnet#1726.
-    assert_eq!(tools.len(), 128, "Expected total of 128 tools"); // 122 non-configuration + 6 configuration
+    // 2026-11-27: propose_health_records added (122→123, total 128→129) —
+    // binding B's write tool, carnet#1544.
+    assert_eq!(tools.len(), 129, "Expected total of 129 tools"); // 123 non-configuration + 6 configuration
 }

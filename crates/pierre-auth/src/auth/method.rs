@@ -216,6 +216,9 @@ impl AuthResult {
             kind,
             client_id: self.client_id.clone(),
             binding: self.bound_credential(),
+            package_grant_id: (kind == CredentialKind::OAuthGrant)
+                .then(|| self.client_grant_id.clone())
+                .flatten(),
         }
     }
 

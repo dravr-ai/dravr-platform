@@ -66,6 +66,8 @@ use uuid::Uuid;
 
 /// The access refusal: what the one access predicate withholds, rendered (carnet#1511)
 mod access;
+/// Binding B's write child, read for an agent-write call (carnet#1544 slice 4c).
+pub mod agent_write;
 /// Admin-only tool calls from outside Dravr's own surfaces, on the audit trail.
 mod admin_call_audit;
 /// The usage row of a tool call an outside client made (carnet#1543).
@@ -816,6 +818,16 @@ impl UniversalExecutor {
         if let Some(refusal) = self
             .authorization_refusal(&tool_name, parties, provider_gate, call_ceiling.as_ref())
             .await?
+        {
+            return Ok(refusal);
+        }
+        if let Some(refusal) = Box::pin(self.agent_write_refusal(
+            tool.as_ref(),
+            (&tool_name, &args),
+            user_uuid,
+            tenant_uuid,
+        ))
+        .await
         {
             return Ok(refusal);
         }
