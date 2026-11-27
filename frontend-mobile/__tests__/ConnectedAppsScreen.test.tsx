@@ -24,6 +24,10 @@ jest.mock('../src/services/api', () => ({
     removeStandingPolicy: (id: string) => mockRemoveStandingPolicy(id),
     listGrantReceipts: (page?: { limit?: number; offset?: number }) => mockListGrantReceipts(page),
   },
+  agentProposalsApi: {
+    list: () => Promise.resolve([]),
+    review: () => Promise.resolve({ decided: [], reviewState: 'confirmed' }),
+  },
 }));
 
 import { ConnectedAppsScreen } from '../src/screens/settings/ConnectedAppsScreen';
@@ -367,5 +371,21 @@ describe('ConnectedAppsScreen', () => {
       expect(i18n.t('tokens.connectedAppsHint')).not.toEqual('tokens.connectedAppsHint');
       expect(i18n.t('app.revokeAppLabel')).not.toEqual('app.revokeAppLabel');
     }
+  });
+  // carnet#1544 slice 4c: an app that may propose records says so on its
+  // line; its proposals are reviewed in the section below.
+  it('says an app may propose records', async () => {
+    mockListConnectedApps.mockResolvedValue([
+      { ...GRANT, id: 'writer-1', scope: 'pdpp:agent_write', agent_write: true },
+      { ...GRANT, id: 'reader-1', agent_write: false },
+    ]);
+    renderScreen();
+    const writer = await screen.findByTestId('connected-app-writer-1');
+    expect(writer).toHaveTextContent(i18n.t('tokens.connectedAppsAgentWrite'), { exact: false });
+    expect(screen.getByTestId('connected-app-reader-1')).not.toHaveTextContent(
+      i18n.t('tokens.connectedAppsAgentWrite'),
+      { exact: false },
+    );
+    expect(await screen.findByTestId('agent-proposals-empty')).toBeTruthy();
   });
 });

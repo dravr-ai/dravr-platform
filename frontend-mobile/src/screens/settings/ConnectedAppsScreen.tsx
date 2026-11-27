@@ -14,6 +14,7 @@ import { useTranslation } from '@pierre/i18n';
 import { alwaysAllowedClients, connectedAppPresetLabel, describeApiError, stepUpLines } from '@pierre/ui-logic';
 import { formatDate, formatDateTime } from '@pierre/chat-utils';
 import { StandingPoliciesSection } from './StandingPoliciesSection';
+import { AgentProposalsSection } from './AgentProposalsSection';
 import { GrantHistorySection } from './GrantHistorySection';
 
 /** Whether a grant ending at `expiresAt` has already ended. */
@@ -119,6 +120,8 @@ export function ConnectedAppsScreen(): React.JSX.Element {
                       grant.client_host,
                       connectedAppPresetLabel(grant.preset, t) ?? grant.scope,
                       alwaysAllowed.has(grant.client_id) ? t('tokens.connectedAppsAlwaysAllowed') : null,
+                      // It may propose records, which the athlete reviews below.
+                      grant.agent_write ? t('tokens.connectedAppsAgentWrite') : null,
                       t('app.connectedOn', { date: formatDate(grant.granted_at, language) }),
                       grant.expires_at && !expired
                         ? t('apiKeys.expiresOn', { date: formatDate(grant.expires_at, language) })
@@ -188,6 +191,7 @@ export function ConnectedAppsScreen(): React.JSX.Element {
               })
             )}
           </Section>
+          <AgentProposalsSection />
           <StandingPoliciesSection />
           <GrantHistorySection grants={grants} policies={policies ?? []} />
         </PaneScrollView>

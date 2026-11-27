@@ -77,6 +77,8 @@ export const accessFeedApi = api.accessFeed;
 // The athlete's health records: served records by kind, the lab review queue, uploaded lab reports.
 // Built here over the shared client: createPierreApi leaves it out for the web's entry budget.
 export const healthRecordsApi = createHealthRecordsApi(api.axios);
+// What outside apps proposed for the athlete to review, and the athlete's confirm or reject.
+export const agentProposalsApi = api.agentProposals;
 // The athlete's statutory access requests to a company: the letter they send and its legal deadline.
 export const dataAccessRequestsApi = api.dataAccessRequests;
 // The live string catalogue, overlaid on the embedded copy at start-up.
