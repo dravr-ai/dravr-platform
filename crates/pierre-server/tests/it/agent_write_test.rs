@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use pierre_core::models::AGENT_WRITE_SCOPE;
-use pierre_database::repositories::AgentReviewState;
+use pierre_database::repositories::{AgentReviewState, AGENT_WRITE_PROVIDER};
 use pierre_services::record_log_worker::{GrantReceiptOutbox, RecordLogWorker};
 use pierre_test_support::dpop::{Key, A, B};
 use serde_json::{json, Value};
@@ -614,7 +614,7 @@ async fn the_agent_write_purge_deletes_the_proposals() {
         .common
         .repos
         .provider_data
-        .purge_provider_data(pierre_database::repositories::AGENT_WRITE_PROVIDER)
+        .purge_provider_data(AGENT_WRITE_PROVIDER)
         .await
         .unwrap();
     assert_eq!(

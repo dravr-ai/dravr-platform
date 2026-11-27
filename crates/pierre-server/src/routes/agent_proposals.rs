@@ -24,6 +24,7 @@ use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
+use pierre_auth::oauth2_server::authorization_details::STREAM_NAME_PREFIX;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::TenantId;
 use pierre_database::repositories::{AgentReviewState, MAX_AGENT_RECORDS_PAGE};
@@ -172,11 +173,7 @@ async fn get_proposals(
         records.push(ProposalView {
             fields: serde_json::from_str(&record.fields)
                 .map_err(|e| AppError::internal(format!("agent record {}: {e}", record.id)))?,
-            stream: format!(
-                "{}{}",
-                pierre_auth::oauth2_server::authorization_details::STREAM_NAME_PREFIX,
-                record.stream
-            ),
+            stream: format!("{}{}", STREAM_NAME_PREFIX, record.stream),
             proposed_by: names.get(&record.client_id).cloned().flatten(),
             grant_live: live.get(&record.client_grant_id).copied().unwrap_or(false),
             id: record.id,

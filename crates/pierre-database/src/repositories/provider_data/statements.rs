@@ -640,11 +640,12 @@ pub(crate) const PROVIDER_PURGE_SQL: [(&str, &str); 24] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repositories::agent_written_records::AGENT_WRITE_PROVIDER;
     use crate::repositories::health_records::{LAB_DOCUMENT_PROVIDER, LAB_DOCUMENT_SOURCE_MARKER};
 
     #[test]
     fn the_agent_write_purges_name_the_agent_write_provider() {
-        let provider = format!("'{}'", crate::repositories::AGENT_WRITE_PROVIDER);
+        let provider = format!("'{AGENT_WRITE_PROVIDER}'");
         for set in [&USER_WELLNESS_ROWS_SQL[..], &PROVIDER_PURGE_SQL[..]] {
             let statement = set
                 .iter()
