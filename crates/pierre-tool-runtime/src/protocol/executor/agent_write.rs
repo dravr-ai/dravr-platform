@@ -35,8 +35,11 @@ use dravr_barrage::Stream;
 use dravr_tronc::dates::Timestamp;
 use pierre_auth::oauth2_server::authorization_details::{GrantDocument, ResolvedAgentWrite};
 use pierre_auth::oauth2_server::step_up_scope::WRITE_STREAM_SCOPE;
+use pierre_contremaitre::consent_strings::agent_write_worded;
+use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::errors::AppResult;
 use pierre_core::models::STEP_UP_MAX_AGE_SECS;
+use pierre_core::permissions::impersonation::CallerCredential;
 use pierre_database::RepositoryRegistry;
 use pierre_services::agent_writes::target_stream;
 use serde_json::{json, Value};
@@ -89,6 +92,19 @@ pub enum WriteChild {
     Revoked,
     /// The newest child expired.
     Expired,
+}
+
+/// The package `credential` names, while the catalogue words the write
+/// consent (`agent_write_worded`): until it does, no write child can be
+/// approved, so no package is offered the tool or challenged for one.
+#[must_use]
+pub fn offered_package<'a>(
+    credential: Option<&'a CallerCredential>,
+    strings: &MessagingStringsRegistry,
+) -> Option<&'a str> {
+    credential
+        .and_then(|credential| credential.package_grant_id.as_deref())
+        .filter(|_| agent_write_worded(strings))
 }
 
 /// The stream named by a call's `target_stream` argument, as it was sent.
@@ -232,10 +248,12 @@ impl UniversalExecutor {
         if tool.reach() != ToolReach::AgentWrite {
             return None;
         }
-        let package = self
-            .credential
-            .as_ref()
-            .and_then(|credential| credential.package_grant_id.as_deref());
+        // A chat turn is Dravr's own agent, whatever credential reached it.
+        let package = offered_package(
+            self.credential.as_ref(),
+            self.resources.messaging_strings_registry(),
+        )
+        .filter(|_| self.turn_role.is_none());
         let (Some(package), Some(tenant_id)) = (package, tenant_id) else {
             return Some(no_package(tool_name));
         };

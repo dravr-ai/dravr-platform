@@ -16,9 +16,16 @@ use dravr_tronc::dates::Timestamp;
 use dravr_tronc::mcp::protocol::JsonRpcRequest;
 use pierre_auth::auth::AuthResult;
 use pierre_auth::oauth2_server::step_up_scope::write_challenge_scope;
+use pierre_core::permissions::impersonation::CallerCredential;
 use pierre_core::permissions::scopes::OAuthScope;
-use pierre_tool_runtime::protocol::executor::agent_write::{write_child_standing, WriteChild};
+use pierre_core::transport::Transport;
+use pierre_tool_runtime::protocol::executor::agent_write::{
+    offered_package, write_child_standing, WriteChild,
+};
 use pierre_tool_runtime::security::ToolReach;
+use pierre_tool_runtime::support_session::live_support;
+
+use crate::mcp::resources::ServerContext;
 use serde_json::Value;
 use tracing::warn;
 
@@ -44,7 +51,17 @@ impl PierreAuthHook {
         if !self.calls_agent_write_tool(request) {
             return None;
         }
-        let package = auth.client_grant_id.as_deref()?;
+        // The package as the chokepoint reads it: dark while the catalogue
+        // does not word the write consent, and none in an admin's support
+        // session, which the chokepoint refuses in band.
+        let credential = auth.caller_credential();
+        let package = offered_package(
+            Some(&credential),
+            &self.resources.mcp.messaging_strings_registry,
+        )?;
+        if support_session_bound(&self.resources, auth, &credential).await {
+            return None;
+        }
         let args = request
             .params
             .as_ref()
@@ -71,4 +88,22 @@ impl PierreAuthHook {
             _ => None,
         }
     }
+}
+
+/// Whether `auth`'s `credential` runs an admin's support session now; a
+/// lookup that fails reads as one, so no challenge is given over it.
+async fn support_session_bound(
+    resources: &ServerContext,
+    auth: &AuthResult,
+    credential: &CallerCredential,
+) -> bool {
+    live_support(
+        &resources.common.repos,
+        auth.user_id,
+        &auth.scopes,
+        Some(credential),
+        Transport::McpHttp,
+    )
+    .await
+    .map_or(true, |live| live.is_some())
 }

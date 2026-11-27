@@ -39,7 +39,7 @@ use crate::annotations::{annotations, Effect, Reach};
 use crate::context::ToolExecutionContext;
 use crate::conversions::{answers_with, ok_typed, tool_definition, tool_result_to_response};
 use crate::protocol::executor::agent_write::{
-    standing_refusal, write_child_standing, AdmittedWrite, WriteChild,
+    offered_package, standing_refusal, write_child_standing, AdmittedWrite, WriteChild,
 };
 use crate::read_subject::DataClass;
 use crate::runtime::ToolRuntime;
@@ -239,14 +239,17 @@ impl McpTool<dyn ToolRuntime> for ProposeHealthRecordsTool {
         let context = ToolExecutionContext::from_tronc(state, ctx);
         let result: AppResult<ToolResult> = async {
             let tenant = context.require_tenant()?.to_string();
-            let package = support_session::current_credential()
-                .and_then(|credential| credential.package_grant_id)
-                .ok_or_else(|| {
-                    AppError::invalid_input(
-                        "propose_health_records is called by an application the athlete \
+            let credential = support_session::current_credential();
+            let package = offered_package(
+                credential.as_ref(),
+                context.resources.messaging_strings_registry(),
+            )
+            .ok_or_else(|| {
+                AppError::invalid_input(
+                    "propose_health_records is called by an application the athlete \
                          connected",
-                    )
-                })?;
+                )
+            })?;
             let now = Timestamp::now();
             let standing = write_child_standing(
                 context.resources.repos(),

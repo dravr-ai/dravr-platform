@@ -33,6 +33,7 @@ use pierre_database::repositories::{AgentReviewState, USER_EXPORT_TABLES};
 use pierre_test_support::dpop::A;
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use pierre_tool_runtime::support_session::CALLER_CREDENTIAL;
+use pierre_tool_runtime::tool_access::CallerRole;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -150,6 +151,16 @@ async fn store_write_child(
     parent: &str,
     expires_at: Option<Timestamp>,
 ) -> String {
+    store_write_child_with(world, (client, parent), write_detail("none"), expires_at).await
+}
+
+/// [`store_write_child`] with `detail` for its terms.
+async fn store_write_child_with(
+    world: &World,
+    (client, parent): (&Client, &str),
+    detail: Value,
+    expires_at: Option<Timestamp>,
+) -> String {
     let child = WriteChildGrant {
         grant: OAuthClientGrant {
             id: Uuid::new_v4().to_string(),
@@ -161,7 +172,7 @@ async fn store_write_child(
             revoked_at: None,
             consent_version: Some("digest".to_owned()),
             consent_locale: Some("en".to_owned()),
-            authorization_details: Some(json!([write_detail("none")]).to_string()),
+            authorization_details: Some(json!([detail]).to_string()),
             expires_at,
         },
         parent_grant_id: parent.to_owned(),
@@ -412,6 +423,7 @@ async fn no_write_child_is_challenged_and_the_athletes_step_up_cures_it() {
 #[tokio::test]
 async fn a_host_that_cannot_follow_a_403_reads_step_up_required() {
     let world = world().await;
+    word_agent_write(&world);
     let client = register(&world).await;
     let (parent, _) = read_package(&world, &client).await;
     let response = CALLER_CREDENTIAL
@@ -640,6 +652,7 @@ async fn a_dpop_bound_package_writes_under_its_proof_alone() {
 /// their tomorrow when `tomorrow`, the athlete living in `zone`.
 async fn refused_dated_in(zone: &str, tomorrow: bool) -> bool {
     let world = world().await;
+    word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
     store_write_child(&world, &client, &parent, None).await;
@@ -700,6 +713,7 @@ async fn the_tool_takes_the_athletes_today_and_refuses_their_tomorrow() {
 #[tokio::test]
 async fn the_athletes_export_carries_a_proposed_record() {
     let world = world().await;
+    word_agent_write(&world);
     let client = register(&world).await;
     let (parent, token) = read_package(&world, &client).await;
     let child = store_write_child(&world, &client, &parent, None).await;
@@ -734,4 +748,105 @@ async fn the_athletes_export_carries_a_proposed_record() {
     assert_eq!(row["client_grant_id"], child.as_str(), "{row}");
     assert_eq!(row["client_id"], client.id.as_str(), "{row}");
     assert_eq!(row["stream"], "recovery.daily.summary", "{row}");
+}
+
+// ============================================================================
+// Dark, metered, and never Dravr's own agent's
+// ============================================================================
+
+/// While the catalogue does not word the write consent (the pinned one
+/// today), no write child can be approved: a package is neither listed the
+/// tool nor challenged for one, and a call is refused in band.
+#[tokio::test]
+async fn while_the_write_consent_is_dark_no_package_is_offered_or_challenged() {
+    let world = world().await;
+    let client = register(&world).await;
+    let (_, token) = read_package(&world, &client).await;
+    let bearer = format!("Bearer {token}");
+    let offered = listed(&mcp(&world, &bearer, None, &list()).await);
+    assert!(
+        !offered.iter().any(|name| name == TOOL),
+        "bug: a dark write consent listed the write tool"
+    );
+    let (content, is_error) =
+        answered(&mcp(&world, &bearer, None, &call(&proposal(&[recovery(20)]))).await);
+    assert!(is_error, "{content}");
+    assert_eq!(
+        content["error_code"], "agent_write_package_required",
+        "bug: a dark write consent challenged the host: {content}"
+    );
+}
+
+/// A write child's `requests_per_hour` is metered on the child: the call
+/// after its limit is refused and stores nothing.
+#[tokio::test]
+async fn a_write_childs_hour_refuses_its_limit_plus_one() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let (parent, token) = read_package(&world, &client).await;
+    let mut detail = write_detail("none");
+    detail["rate"] = json!({"records_per_day": 5, "requests_per_hour": 2});
+    store_write_child_with(&world, (&client, &parent), detail, None).await;
+    let bearer = format!("Bearer {token}");
+    for day in [10, 11] {
+        let (content, is_error) =
+            answered(&mcp(&world, &bearer, None, &call(&proposal(&[recovery(day)]))).await);
+        assert!(!is_error, "within the hour: {content}");
+    }
+    let (content, is_error) =
+        answered(&mcp(&world, &bearer, None, &call(&proposal(&[recovery(12)]))).await);
+    assert!(
+        is_error,
+        "bug: the third request of a two-an-hour child was admitted"
+    );
+    assert_eq!(
+        content["error_code"], "requests_per_hour_exceeded",
+        "{content}"
+    );
+    assert!(
+        content["retry_after_secs"]
+            .as_i64()
+            .is_some_and(|secs| secs > 0),
+        "{content}"
+    );
+    assert_eq!(
+        pending(&world).await,
+        2,
+        "bug: the refused request stored a record"
+    );
+}
+
+/// A chat turn is Dravr's own agent, so it never proposes under the
+/// package whose credential reached it (an A2A text turn, say).
+#[tokio::test]
+async fn a_chat_turn_never_writes_under_a_package() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let (parent, _) = read_package(&world, &client).await;
+    store_write_child(&world, &client, &parent, None).await;
+    let response = CALLER_CREDENTIAL
+        .scope(Some(package_credential(&client, &parent)), async {
+            UniversalToolExecutor::new(world.resources.clone())
+                .with_scopes(OAuthScope::delegable_grant())
+                .with_transport(Transport::A2a)
+                .with_turn_role(CallerRole::default())
+                .execute_tool(UniversalRequest {
+                    tool_name: TOOL.to_owned(),
+                    parameters: proposal(&[recovery(20)]),
+                    user_id: world.user.id.to_string(),
+                    protocol: "a2a".to_owned(),
+                    tenant_id: Some(world.tenant_id.clone()),
+                })
+                .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        response.result.unwrap_or_default()["error_code"],
+        "agent_write_package_required",
+        "bug: a chat turn reached the write tool"
+    );
+    assert_eq!(pending(&world).await, 0, "bug: a chat turn stored a record");
 }

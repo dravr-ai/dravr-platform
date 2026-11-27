@@ -58,6 +58,7 @@ use pierre_middleware::rate_limiting::{
 use pierre_providers::ai_scope;
 use pierre_tool_runtime::context::{AuthMethod, SUPPORT_SESSION};
 use pierre_tool_runtime::deployment_tools;
+use pierre_tool_runtime::protocol::executor::agent_write::offered_package;
 use pierre_tool_runtime::protocol::provider_offer::accept_no_provider_answer;
 use pierre_tool_runtime::protocol::{record_refused_admin_call, RefusedAdminCall};
 use pierre_tool_runtime::registry::ToolRegistry as RuntimeToolRegistry;
@@ -879,9 +880,10 @@ impl ToolDispatcher<dyn ToolRuntime> for PierreToolDispatcher {
                 transport: Some(Transport::McpHttp),
                 support_session: support.is_some(),
                 ceiling: ceiling.as_ref(),
-                package: credential
-                    .as_ref()
-                    .and_then(|credential| credential.package_grant_id.as_deref()),
+                package: offered_package(
+                    credential.as_ref(),
+                    &self.resources.mcp.messaging_strings_registry,
+                ),
             };
             tool_access::retain_offered(&self.resources.mcp.tool_registry, &mut schemas, &caller);
         }
