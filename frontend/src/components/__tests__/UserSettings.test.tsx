@@ -106,6 +106,14 @@ const removeStandingPolicy = vi.fn().mockResolvedValue(undefined);
 const listGrantReceipts = vi.fn().mockResolvedValue([]);
 
 // Mock API service - factory must be self-contained (vi.mock is hoisted)
+// The proposals section in Connected apps reads its own lazy module.
+vi.mock('../../services/api/agentProposals', () => ({
+  agentProposalsApi: {
+    list: vi.fn().mockResolvedValue([]),
+    review: vi.fn().mockResolvedValue({ decided: [], reviewState: 'confirmed' }),
+  },
+}));
+
 vi.mock('../../services/api', () => ({
   userApi: {
     updateTheme: vi.fn().mockResolvedValue(undefined),
@@ -821,6 +829,49 @@ describe('UserSettings Component', () => {
         expect(screen.queryByTestId('connected-app-step-up-parent-1')).not.toBeInTheDocument(),
       );
       expect(screen.getByText('Claude')).toBeInTheDocument();
+    });
+
+    // An app that may propose records says so on its line and links to the
+    // proposals it sent (carnet#1544 slice 4c).
+    it('says an app may propose records and links to its proposals', async () => {
+      listConnectedApps.mockResolvedValue([
+        {
+          id: 'writer-1',
+          client_id: 'client-writer',
+          client_name: 'Recovery app',
+          client_host: 'recovery.example',
+          scope: 'pdpp:agent_write',
+          granted_at: '2026-11-01T10:00:00Z',
+          preset: null,
+          max_tier: 'T1',
+          expires_at: null,
+          step_up: null,
+          agent_write: true,
+        },
+        {
+          id: 'reader-1',
+          client_id: 'client-reader',
+          client_name: 'Reader',
+          client_host: 'reader.example',
+          scope: 'fitness:read',
+          granted_at: '2026-11-01T10:00:00Z',
+          preset: null,
+          max_tier: null,
+          expires_at: null,
+          step_up: null,
+          agent_write: false,
+        },
+      ]);
+
+      await act(async () => {
+        renderUserSettings({ initialTab: 'account' });
+      });
+
+      const line = await screen.findByTestId('connected-app-agent-write-writer-1');
+      expect(line).toHaveTextContent(i18n.t('tokens.connectedAppsAgentWrite'));
+      const link = within(line).getByRole('link', { name: i18n.t('agentProposals.title') });
+      expect(link).toHaveAttribute('href', '#agent-proposals');
+      expect(screen.queryByTestId('connected-app-agent-write-reader-1')).not.toBeInTheDocument();
     });
 
     it('says what a one-off question reads and on what the app\'s word stands', async () => {

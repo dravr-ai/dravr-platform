@@ -79,6 +79,7 @@ import { useAiConsent } from '../hooks/useAiConsent';
 import { useConnectedApps, useRevokeConnectedApps } from '../hooks/useAccessFeed';
 import { useStandingPolicies } from '../hooks/useGrantHistory';
 import StandingPoliciesSection from './settings/StandingPoliciesSection';
+import AgentProposalsSection, { AGENT_PROPOSALS_ANCHOR } from './settings/AgentProposalsSection';
 import GrantHistorySection from './settings/GrantHistorySection';
 import { useFeatureFlags, FEATURE_KEYS } from '../hooks/useFeatureFlags';
 import SciotteLoginModal from './SciotteLoginModal';
@@ -1585,6 +1586,17 @@ Authorization: Bearer <your-token-here>`}
                                       </p>
                                     )
                                   )}
+                                  {app.agent_write && (
+                                    <p
+                                      className="mt-1 text-xs text-on-surface-variant break-words"
+                                      data-testid={`connected-app-agent-write-${app.id}`}
+                                    >
+                                      {t('tokens.connectedAppsAgentWrite')}{' '}
+                                      <a className="text-primary underline" href={`#${AGENT_PROPOSALS_ANCHOR}`}>
+                                        {t('agentProposals.title')}
+                                      </a>
+                                    </p>
+                                  )}
                                   {app.step_up && (
                                     <div
                                       className="mt-2 flex flex-wrap items-center gap-2"
@@ -1640,6 +1652,7 @@ Authorization: Bearer <your-token-here>`}
                           <EmptyState>{t('tokens.connectedAppsEmpty')}</EmptyState>
                         )}
                         </Section>
+                        <AgentProposalsSection />
                         <StandingPoliciesSection />
                         <GrantHistorySection grants={connectedApps ?? []} policies={standingPolicies ?? []} />
                       </div>

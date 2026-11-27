@@ -830,6 +830,11 @@ export interface OAuthGrant {
    * own, by its own id; `null` when it has none. Absent from a server that predates it.
    */
   step_up?: OAuthGrantStepUp | null;
+  /**
+   * Whether the app may propose records for the athlete to review: an agent-write grant, or one
+   * holding a live write child. Absent from a server that predates it.
+   */
+  agent_write?: boolean;
 }
 
 /** A connected app's live one-off T2 question, approved after a fresh sign-in on Dravr's page. */
