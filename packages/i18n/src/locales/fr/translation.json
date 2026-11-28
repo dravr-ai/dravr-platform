@@ -5057,6 +5057,74 @@
       "fri": "ven",
       "sat": "sam",
       "sun": "dim"
+    },
+    "settings": {
+      "title": "Routines",
+      "description": "Ce que Dravr fait de lui-même, selon un horaire. Pour en ajouter une, demande-le dans la discussion.",
+      "activeCount": "{{active}} sur {{max}} actives",
+      "loading": "Chargement de tes routines",
+      "loadFailed": "Impossible de charger tes routines.",
+      "retry": "Réessayer",
+      "empty": "Tu n’as pas encore mis en place de routine à toi. Demande à Dravr dans la discussion, par exemple : « Chaque dimanche soir, fais le bilan de ma semaine. »",
+      "emptyLink": "Ouvrir la discussion",
+      "zone": "Les heures sont dans ton fuseau horaire, {{zone}}.",
+      "name": {
+        "checkIn": "Point régulier",
+        "morningBrief": "Brief du matin",
+        "untitled": "Routine sans titre"
+      },
+      "about": {
+        "checkIn": "Un court mot sur ton entraînement récent, dans ton propre fil.",
+        "morningBrief": "Qui a besoin de ton attention aujourd’hui, d’après ta file À traiter."
+      },
+      "state": {
+        "active": "Active",
+        "paused": "En pause",
+        "off": "Désactivée"
+      },
+      "schedule": "{{days}} à {{time}}",
+      "days": {
+        "everyDay": "Tous les jours",
+        "weekdays": "En semaine",
+        "weekends": "Le week-end"
+      },
+      "asks": "Elle te pose une question, donc elle t’écrit à chaque fois.",
+      "lastRun": {
+        "never": "Pas encore lancée",
+        "posted": "Envoyée {{when}}",
+        "empty": "Lancée {{when}} : rien à signaler",
+        "held": "Retenue {{when}} pour ne pas t’interrompre",
+        "skipped": "Pas lancée {{when}} : rien sur quoi s’appuyer"
+      },
+      "when": {
+        "today": "aujourd’hui à {{time}}",
+        "yesterday": "hier à {{time}}",
+        "date": "le {{date}} à {{time}}"
+      },
+      "toggle": "{{title}} : active",
+      "editLabel": "Modifier {{title}}",
+      "limitReached": "Tu as déjà {{max}} routines actives, le maximum possible. Mets-en une en pause ou supprimes-en une, puis reprends celle-ci.",
+      "saveFailed": "Impossible d’enregistrer. Réessaie.",
+      "editor": {
+        "title": "Modifier la routine",
+        "nameLabel": "Nom",
+        "daysLabel": "Jours",
+        "hourLabel": "Heure",
+        "instructionLabel": "Ce qu’elle fait",
+        "instructionHint": "Entre {{min}} et {{max}} caractères. Une routine peut lire tes données, jamais les modifier.",
+        "pushLabel": "Me notifier quand elle m’écrit",
+        "noDay": "Choisis au moins un jour.",
+        "instructionLength": "Écris entre {{min}} et {{max}} caractères.",
+        "briefMore": "Ce que le brief vérifie et qui il exclut se règlent depuis la ligne du brief, au-dessus de ta file À traiter.",
+        "builtIn": "Cette routine est intégrée. Tu peux la mettre en pause, pas la supprimer.",
+        "delete": "Supprimer la routine"
+      },
+      "delete": {
+        "title": "Supprimer {{title}} ?",
+        "body": "Elle ne se lance plus et son historique est supprimé. Tu peux demander à Dravr de la remettre en place."
+      },
+      "deleteFailed": "Impossible de supprimer. Réessaie.",
+      "deleted": "Routine supprimée"
     }
   },
   "settings": {

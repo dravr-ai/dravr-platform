@@ -5057,6 +5057,74 @@
       "fri": "vie",
       "sat": "sáb",
       "sun": "dom"
+    },
+    "settings": {
+      "title": "Rutinas",
+      "description": "Lo que Dravr hace por su cuenta, según un horario. Para añadir una, pídelo en el chat.",
+      "activeCount": "{{active}} de {{max}} activas",
+      "loading": "Cargando tus rutinas",
+      "loadFailed": "No se pudieron cargar tus rutinas.",
+      "retry": "Reintentar",
+      "empty": "Aún no has configurado ninguna rutina propia. Pídeselo a Dravr en el chat, por ejemplo: «Cada domingo por la tarde, repasa mi semana».",
+      "emptyLink": "Abrir el chat",
+      "zone": "Las horas están en tu zona horaria, {{zone}}.",
+      "name": {
+        "checkIn": "Seguimiento",
+        "morningBrief": "Resumen de la mañana",
+        "untitled": "Rutina sin título"
+      },
+      "about": {
+        "checkIn": "Una nota corta sobre tu entrenamiento reciente, en tu propio hilo.",
+        "morningBrief": "Quién necesita tu atención hoy, según tu cola Por atender."
+      },
+      "state": {
+        "active": "Activa",
+        "paused": "En pausa",
+        "off": "Desactivada"
+      },
+      "schedule": "{{days}} a las {{time}}",
+      "days": {
+        "everyDay": "Todos los días",
+        "weekdays": "Entre semana",
+        "weekends": "Los fines de semana"
+      },
+      "asks": "Te hace una pregunta, así que siempre te escribe.",
+      "lastRun": {
+        "never": "Aún no se ha ejecutado",
+        "posted": "Enviada {{when}}",
+        "empty": "Ejecutada {{when}}: nada que reportar",
+        "held": "Retenida {{when}} para no interrumpirte",
+        "skipped": "No se ejecutó {{when}}: no había nada con qué trabajar"
+      },
+      "when": {
+        "today": "hoy a las {{time}}",
+        "yesterday": "ayer a las {{time}}",
+        "date": "el {{date}} a las {{time}}"
+      },
+      "toggle": "{{title}}: activa",
+      "editLabel": "Editar {{title}}",
+      "limitReached": "Ya tienes {{max}} rutinas activas, el máximo posible. Pausa o elimina una y luego reanuda esta.",
+      "saveFailed": "No se pudo guardar. Inténtalo de nuevo.",
+      "editor": {
+        "title": "Editar rutina",
+        "nameLabel": "Nombre",
+        "daysLabel": "Días",
+        "hourLabel": "Hora",
+        "instructionLabel": "Qué hace",
+        "instructionHint": "Entre {{min}} y {{max}} caracteres. Una rutina puede leer tus datos, nunca cambiarlos.",
+        "pushLabel": "Avisarme cuando me escriba",
+        "noDay": "Elige al menos un día.",
+        "instructionLength": "Escribe entre {{min}} y {{max}} caracteres.",
+        "briefMore": "Qué revisa el resumen y a quién deja fuera se ajusta desde la línea del resumen, encima de tu cola Por atender.",
+        "builtIn": "Esta rutina viene integrada. Puedes pausarla, no eliminarla.",
+        "delete": "Eliminar rutina"
+      },
+      "delete": {
+        "title": "¿Eliminar {{title}}?",
+        "body": "Deja de ejecutarse y se elimina su historial. Puedes pedirle a Dravr que la configure de nuevo."
+      },
+      "deleteFailed": "No se pudo eliminar. Inténtalo de nuevo.",
+      "deleted": "Rutina eliminada"
     }
   },
   "settings": {

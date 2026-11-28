@@ -5057,6 +5057,74 @@
       "fri": "Fr",
       "sat": "Sa",
       "sun": "So"
+    },
+    "settings": {
+      "title": "Routinen",
+      "description": "Was Dravr von sich aus tut, nach einem Zeitplan. Um eine hinzuzufügen, frag im Chat.",
+      "activeCount": "{{active}} von {{max}} aktiv",
+      "loading": "Deine Routinen werden geladen",
+      "loadFailed": "Deine Routinen konnten nicht geladen werden.",
+      "retry": "Erneut versuchen",
+      "empty": "Du hast noch keine eigene Routine eingerichtet. Frag Dravr im Chat, zum Beispiel: „Geh jeden Sonntagabend meine Woche durch.“",
+      "emptyLink": "Chat öffnen",
+      "zone": "Die Zeiten gelten in deiner Zeitzone, {{zone}}.",
+      "name": {
+        "checkIn": "Check-in",
+        "morningBrief": "Morgen-Briefing",
+        "untitled": "Routine ohne Titel"
+      },
+      "about": {
+        "checkIn": "Eine kurze Notiz zu deinem letzten Training, in deiner eigenen Unterhaltung.",
+        "morningBrief": "Wer heute deine Aufmerksamkeit braucht, aus deiner Liste „Zu erledigen“."
+      },
+      "state": {
+        "active": "Aktiv",
+        "paused": "Pausiert",
+        "off": "Aus"
+      },
+      "schedule": "{{days}} um {{time}}",
+      "days": {
+        "everyDay": "Jeden Tag",
+        "weekdays": "An Wochentagen",
+        "weekends": "Am Wochenende"
+      },
+      "asks": "Sie stellt dir eine Frage, also schreibt sie dir immer.",
+      "lastRun": {
+        "never": "Noch nicht gelaufen",
+        "posted": "Gesendet {{when}}",
+        "empty": "Gelaufen {{when}}: nichts zu melden",
+        "held": "Zurückgehalten {{when}}, um dich nicht zu unterbrechen",
+        "skipped": "Nicht gelaufen {{when}}: nichts, worauf sie aufbauen konnte"
+      },
+      "when": {
+        "today": "heute um {{time}}",
+        "yesterday": "gestern um {{time}}",
+        "date": "am {{date}} um {{time}}"
+      },
+      "toggle": "{{title}}: aktiv",
+      "editLabel": "{{title}} bearbeiten",
+      "limitReached": "Du hast schon {{max}} aktive Routinen, mehr geht nicht. Pausiere oder lösche eine und setze diese dann fort.",
+      "saveFailed": "Speichern fehlgeschlagen. Versuch es noch einmal.",
+      "editor": {
+        "title": "Routine bearbeiten",
+        "nameLabel": "Name",
+        "daysLabel": "Tage",
+        "hourLabel": "Uhrzeit",
+        "instructionLabel": "Was sie tut",
+        "instructionHint": "Zwischen {{min}} und {{max}} Zeichen. Eine Routine kann deine Daten lesen, aber nie ändern.",
+        "pushLabel": "Benachrichtige mich, wenn sie mir schreibt",
+        "noDay": "Wähle mindestens einen Tag.",
+        "instructionLength": "Schreib zwischen {{min}} und {{max}} Zeichen.",
+        "briefMore": "Was das Briefing prüft und wen es auslässt, stellst du in der Briefing-Zeile über deiner Liste „Zu erledigen“ ein.",
+        "builtIn": "Diese Routine ist fest eingebaut. Du kannst sie pausieren, aber nicht löschen.",
+        "delete": "Routine löschen"
+      },
+      "delete": {
+        "title": "{{title}} löschen?",
+        "body": "Sie läuft nicht mehr und ihr Verlauf wird entfernt. Du kannst Dravr bitten, sie neu einzurichten."
+      },
+      "deleteFailed": "Löschen fehlgeschlagen. Versuch es noch einmal.",
+      "deleted": "Routine gelöscht"
     }
   },
   "settings": {

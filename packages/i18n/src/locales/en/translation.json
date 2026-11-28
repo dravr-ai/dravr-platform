@@ -5057,6 +5057,74 @@
       "fri": "Fri",
       "sat": "Sat",
       "sun": "Sun"
+    },
+    "settings": {
+      "title": "Routines",
+      "description": "What Dravr does on its own, on a schedule. To add one, ask in chat.",
+      "activeCount": "{{active}} of {{max}} active",
+      "loading": "Loading your routines",
+      "loadFailed": "Couldn’t load your routines.",
+      "retry": "Try again",
+      "empty": "You haven’t set up a routine of your own yet. Ask Dravr in chat, for example: “Every Sunday evening, review my week.”",
+      "emptyLink": "Open chat",
+      "zone": "Times are in your time zone, {{zone}}.",
+      "name": {
+        "checkIn": "Check-in",
+        "morningBrief": "Morning brief",
+        "untitled": "Untitled routine"
+      },
+      "about": {
+        "checkIn": "A short note on your recent training, in your own thread.",
+        "morningBrief": "Who needs your attention today, from your To handle queue."
+      },
+      "state": {
+        "active": "Active",
+        "paused": "Paused",
+        "off": "Off"
+      },
+      "schedule": "{{days}} at {{time}}",
+      "days": {
+        "everyDay": "Every day",
+        "weekdays": "Weekdays",
+        "weekends": "Weekends"
+      },
+      "asks": "It asks you a question, so it always posts.",
+      "lastRun": {
+        "never": "Hasn’t run yet",
+        "posted": "Sent {{when}}",
+        "empty": "Ran {{when}}: nothing to report",
+        "held": "Held back {{when}} so it wouldn’t interrupt you",
+        "skipped": "Didn’t run {{when}}: there was nothing to work from"
+      },
+      "when": {
+        "today": "today at {{time}}",
+        "yesterday": "yesterday at {{time}}",
+        "date": "on {{date}} at {{time}}"
+      },
+      "toggle": "{{title}}: active",
+      "editLabel": "Edit {{title}}",
+      "limitReached": "You already have {{max}} active routines, the most you can have. Pause or delete one, then resume this one.",
+      "saveFailed": "Couldn’t save. Try again.",
+      "editor": {
+        "title": "Edit routine",
+        "nameLabel": "Name",
+        "daysLabel": "Days",
+        "hourLabel": "Time",
+        "instructionLabel": "What it does",
+        "instructionHint": "Between {{min}} and {{max}} characters. A routine can read your data, never change it.",
+        "pushLabel": "Notify me when it posts",
+        "noDay": "Pick at least one day.",
+        "instructionLength": "Write between {{min}} and {{max}} characters.",
+        "briefMore": "What the brief checks and who it leaves out are set from the brief’s line above your To handle queue.",
+        "builtIn": "This routine is built in. You can pause it, not delete it.",
+        "delete": "Delete routine"
+      },
+      "delete": {
+        "title": "Delete {{title}}?",
+        "body": "It stops running and its history is removed. You can ask Dravr to set it up again."
+      },
+      "deleteFailed": "Couldn’t delete. Try again.",
+      "deleted": "Routine deleted"
     }
   },
   "settings": {
