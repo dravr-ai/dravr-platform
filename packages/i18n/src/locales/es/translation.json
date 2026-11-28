@@ -5043,6 +5043,8 @@
       "refused_hour": "No puedo configurar esa: las rutinas se ejecutan a la hora en punto, entre las 05:00 y las 23:00.",
       "refused_days": "No puedo configurar esa: necesita al menos un día de la semana.",
       "refused_instruction": "No puedo configurar esa: lo que debe hacer tiene que ocupar entre {0} y {1} caracteres.",
+      "refused_title": "No puedo configurar esa: su nombre debe tener como máximo {0} caracteres.",
+      "refused_unreadable": "No he podido leer esa rutina. Pídemelo de nuevo y la prepararé.",
       "refused_scope": "Las rutinas sobre otras personas aún no están disponibles.",
       "no_buttons": "Las rutinas se confirman con un botón. Abre esta conversación en la app de Dravr para configurar una."
     },

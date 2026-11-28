@@ -5043,6 +5043,8 @@
       "refused_hour": "I can't set that one up: routines run on the hour, between 05:00 and 23:00.",
       "refused_days": "I can't set that one up: it needs at least one day of the week.",
       "refused_instruction": "I can't set that one up: what it should do must be between {0} and {1} characters.",
+      "refused_title": "I can't set that one up: its name must be at most {0} characters.",
+      "refused_unreadable": "I couldn't read that routine. Ask me again and I'll draft it.",
       "refused_scope": "Routines about other people aren't available yet.",
       "no_buttons": "Routines are confirmed with a button. Open this conversation in the Dravr app to set one up."
     },

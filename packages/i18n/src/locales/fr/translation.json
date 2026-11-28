@@ -5043,6 +5043,8 @@
       "refused_hour": "Je ne peux pas mettre celle-là en place : les routines se lancent à l’heure pile, entre 05:00 et 23:00.",
       "refused_days": "Je ne peux pas mettre celle-là en place : il lui faut au moins un jour de la semaine.",
       "refused_instruction": "Je ne peux pas mettre celle-là en place : ce qu’elle doit faire doit tenir entre {0} et {1} caractères.",
+      "refused_title": "Je ne peux pas mettre celle-là en place : son nom doit faire au plus {0} caractères.",
+      "refused_unreadable": "Je n’ai pas pu lire cette routine. Redemande-moi et je la préparerai.",
       "refused_scope": "Les routines qui concernent d’autres personnes ne sont pas encore disponibles.",
       "no_buttons": "Les routines se confirment avec un bouton. Ouvre cette conversation dans l’app Dravr pour en mettre une en place."
     },

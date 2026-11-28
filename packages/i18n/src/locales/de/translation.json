@@ -5043,6 +5043,8 @@
       "refused_hour": "Die kann ich nicht einrichten: Routinen laufen zur vollen Stunde, zwischen 05:00 und 23:00 Uhr.",
       "refused_days": "Die kann ich nicht einrichten: Sie braucht mindestens einen Wochentag.",
       "refused_instruction": "Die kann ich nicht einrichten: Was sie tun soll, muss zwischen {0} und {1} Zeichen lang sein.",
+      "refused_title": "Die kann ich nicht einrichten: Ihr Name darf höchstens {0} Zeichen lang sein.",
+      "refused_unreadable": "Ich konnte diese Routine nicht lesen. Frag mich noch einmal, dann entwerfe ich sie.",
       "refused_scope": "Routinen über andere Personen sind noch nicht verfügbar.",
       "no_buttons": "Routinen werden mit einem Button bestätigt. Öffne diese Unterhaltung in der Dravr-App, um eine einzurichten."
     },
