@@ -120,7 +120,7 @@ pub(crate) async fn run_custom_routine(
             ReplyAdmission::Grounded
         },
     };
-    let posted = post_to_one(
+    let outcome = post_to_one(
         resources,
         poster.post,
         poster.resolver,
@@ -130,7 +130,7 @@ pub(crate) async fn run_custom_routine(
         intent,
     )
     .await;
-    match posted {
+    match outcome {
         None => {
             day.release().await;
             CustomRun::Unattempted

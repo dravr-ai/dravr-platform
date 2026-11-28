@@ -51,8 +51,8 @@ use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::check_in::CHECK_IN_HOUR;
 use pierre_core::models::{
     CheckInCadence, DraftRefusal, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
-    RunOutcome, Weekdays, INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
-    NO_WAKE_BEFORE_HOUR, TITLE_MAX_CHARS,
+    RunOutcome, Schedule, Weekdays, INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES,
+    MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR, TITLE_MAX_CHARS,
 };
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
@@ -209,7 +209,7 @@ impl RoutineItem {
             RoutineKind::MorningBrief => MORNING_BRIEF_HOUR,
             RoutineKind::CheckIn | RoutineKind::Custom => CHECK_IN_HOUR,
         };
-        let days = schedule.map_or(Weekdays::NONE, |schedule| schedule.days());
+        let days = schedule.map_or(Weekdays::NONE, Schedule::days);
         Self {
             id: routine.id,
             kind: routine.kind,
@@ -220,7 +220,7 @@ impl RoutineItem {
                 .into_iter()
                 .filter(|day| days.contains(day.weekday()))
                 .collect(),
-            hour: schedule.map_or(default_hour, |schedule| schedule.hour()),
+            hour: schedule.map_or(default_hour, Schedule::hour),
             zone: zone.name().to_owned(),
             instruction: routine
                 .custom
