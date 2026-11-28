@@ -52,10 +52,10 @@ pub mod next_steps;
 pub mod quota_policy;
 pub mod recorders;
 pub(crate) mod recovery;
-/// The card a routine drafted in chat is confirmed with (carnet#1793).
-pub(crate) mod routine_card;
 /// Relaying a web or mobile turn into its group's connected chat (carnet#1683, D2).
 pub mod room_relay;
+/// The card a routine drafted in chat is confirmed with (carnet#1793).
+pub(crate) mod routine_card;
 pub mod stages;
 pub mod suggestions;
 /// Detached work, spawned with a watcher that reports how it failed.
