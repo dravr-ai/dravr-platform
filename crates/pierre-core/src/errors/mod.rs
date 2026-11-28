@@ -607,11 +607,19 @@ impl AppError {
     /// or mobile client out. A server-side failure raised while
     /// authenticating (any 5xx, such as a database error reading the user or
     /// the usage counter) is returned unchanged for the same reason: it says
-    /// nothing about the credential. Everything else is a refused credential
-    /// and becomes [`ErrorCode::AuthInvalid`], prefixed with `context`.
+    /// nothing about the credential. An account the status gate refused
+    /// ([`ErrorCode::AccountPending`], [`ErrorCode::AccountSuspended`]) keeps
+    /// its 403 and its code: the credential authenticated and the account is
+    /// not admitted, so a client shows that state instead of signing the
+    /// athlete out. Everything else is a refused credential and becomes
+    /// [`ErrorCode::AuthInvalid`], prefixed with `context`.
     #[must_use]
     pub fn into_auth_refusal(self, context: &str) -> Self {
-        if self.code == ErrorCode::RateLimitExceeded || self.is_server_fault() {
+        if matches!(
+            self.code,
+            ErrorCode::RateLimitExceeded | ErrorCode::AccountPending | ErrorCode::AccountSuspended
+        ) || self.is_server_fault()
+        {
             self
         } else {
             Self::auth_invalid(format!("{context}: {self}"))

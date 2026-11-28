@@ -5,6 +5,7 @@
 // ABOUTME: One classifier, so an offline device never reads back as a rejected password
 
 import { providerBrand, sciotteTargetForBackend } from '@pierre/shared-constants';
+import type { UserStatus } from '@pierre/shared-types';
 
 /**
  * What went wrong, in terms a screen can turn into a sentence.
@@ -232,6 +233,20 @@ export const COACH_INVITE_NOT_FOR_ACCOUNT_REASON = 'coach_invite_not_for_account
 /** Whether a refusal says a coach invite link is not for the signed-in account. */
 export function isCoachInviteNotForAccount(err: unknown): boolean {
   return refusalReason(err) === COACH_INVITE_NOT_FOR_ACCOUNT_REASON;
+}
+
+/**
+ * The account state a refusal names, when the server refused the account
+ * rather than the credential: `AccountPending` or `AccountSuspended`, both a
+ * 403. The session is good and stays; the screen shows the account's state
+ * instead of signing the athlete out.
+ */
+export function accountStatusRefusal(err: unknown): Exclude<UserStatus, 'active'> | null {
+  const response = (err as AxiosShape | null | undefined)?.response;
+  if (response?.status !== 403) return null;
+  if (response.data?.code === 'AccountPending') return 'pending';
+  if (response.data?.code === 'AccountSuspended') return 'suspended';
+  return null;
 }
 
 /**

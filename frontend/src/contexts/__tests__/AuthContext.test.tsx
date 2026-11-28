@@ -175,6 +175,30 @@ describe('AuthContext', () => {
     expect(localStorage.getItem('pierre_user')).toBe(JSON.stringify(mockUser))
   })
 
+  it.each([
+    ['AccountPending', 'pending'],
+    ['AccountSuspended', 'suspended'],
+  ])('keeps the athlete signed in when session restore answers 403 %s', async (code, status) => {
+    const mockUser = { id: '1', email: 'test@example.com', display_name: 'Test User', user_status: 'active' }
+    localStorage.setItem('pierre_user', JSON.stringify(mockUser))
+
+    const { authApi } = await import('../../services/api')
+    // The credential authenticated; the account is not admitted.
+    vi.mocked(authApi.getSession).mockRejectedValue({
+      response: { status: 403, data: { code, message: 'Account is not admitted' } },
+    })
+
+    renderWithAuth()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('loading')).toHaveTextContent('Not Loading')
+    })
+    expect(screen.getByTestId('authenticated')).toHaveTextContent('Authenticated')
+    expect(screen.getByTestId('user-email')).toHaveTextContent('test@example.com')
+    expect(JSON.parse(localStorage.getItem('pierre_user') ?? '{}').user_status).toBe(status)
+    expect(mockAuthStorage.clear).not.toHaveBeenCalled()
+  })
+
   it('still signs out when session restore is refused as unauthorized', async () => {
     const mockUser = { id: '1', email: 'test@example.com', display_name: 'Test User' }
     localStorage.setItem('pierre_user', JSON.stringify(mockUser))

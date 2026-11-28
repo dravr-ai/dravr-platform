@@ -39,6 +39,17 @@ pub fn error_info(reason: &str) -> Value {
 /// Both bindings map it to HTTP 429 with a `Retry-After` header.
 pub const RATE_LIMIT_EXCEEDED_REASON: &str = "RATE_LIMIT_EXCEEDED";
 
+/// `google.rpc.ErrorInfo` reason of a refusal for a pending account.
+///
+/// Both bindings map it to HTTP 403: the credential authenticated and the
+/// account is not admitted, so a client must not re-authenticate.
+pub const ACCOUNT_PENDING_REASON: &str = "ACCOUNT_PENDING";
+
+/// `google.rpc.ErrorInfo` reason of a refusal for a suspended account.
+///
+/// Both bindings map it to HTTP 403, as [`ACCOUNT_PENDING_REASON`].
+pub const ACCOUNT_SUSPENDED_REASON: &str = "ACCOUNT_SUSPENDED";
+
 /// `@type` of the `google.rpc.RetryInfo` detail.
 const RETRY_INFO_TYPE: &str = "type.googleapis.com/google.rpc.RetryInfo";
 

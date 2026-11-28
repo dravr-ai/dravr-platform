@@ -28,7 +28,10 @@ use tracing::error;
 use uuid::Uuid;
 
 use super::{A2AResources, A2AServer, A2ATask};
-use crate::protocol_types::{rate_limit_details, A2ASpecError, Message, A2A_VERSION};
+use crate::protocol_types::{
+    error_info, rate_limit_details, A2ASpecError, Message, A2A_VERSION, ACCOUNT_PENDING_REASON,
+    ACCOUNT_SUSPENDED_REASON,
+};
 use crate::{A2ARequest, A2AResponse};
 
 /// The authenticated caller of a protocol method.
@@ -455,14 +458,30 @@ impl A2AServer {
     /// A spent budget keeps its retry window and is never an authentication
     /// failure: a client told its token is bad re-authenticates, and is
     /// refused again. A server-side failure while authenticating says nothing
-    /// about the credential either. Mirrors `AppError::into_auth_refusal` on
-    /// the REST routes.
+    /// about the credential either.
+    ///
+    /// An account the status gate refused (pending approval, suspended)
+    /// authenticated, so its refusal names that state. Mirrors
+    /// `AppError::into_auth_refusal` on the REST routes.
     fn auth_refusal(error: &AppError, request_id: Value) -> A2AResponse {
         if error.code == ErrorCode::RateLimitExceeded {
             return Self::rate_limited_error(
                 error.sanitized_message(),
                 error.retry_after_secs().unwrap_or(1),
                 Some(request_id),
+            );
+        }
+        let account_refusal = match error.code {
+            ErrorCode::AccountPending => Some(ACCOUNT_PENDING_REASON),
+            ErrorCode::AccountSuspended => Some(ACCOUNT_SUSPENDED_REASON),
+            _ => None,
+        };
+        if let Some(reason) = account_refusal {
+            return A2AResponse::error_with_data(
+                Some(request_id),
+                SERVER_ERROR_START,
+                error.sanitized_message(),
+                error_info(reason),
             );
         }
         if error.is_server_fault() {

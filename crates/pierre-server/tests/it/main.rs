@@ -43,6 +43,7 @@ mod access_feed_turn_test;
 mod account_activation_info_test;
 mod account_deletion_ledger_test;
 mod account_self_deletion_test;
+mod account_status_refusal_test;
 mod acronym_expansion_test;
 mod activities_payload_projection_test;
 mod activity_backfill_coverage_test;

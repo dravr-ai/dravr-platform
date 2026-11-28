@@ -160,7 +160,6 @@ fn test_auth_refusal_keeps_a_spent_budget_and_a_server_fault() {
 
     for refused in [
         AppError::auth_invalid("JWT validation failed: expired"),
-        AppError::account_pending("pending approval"),
         AppError::not_found("User 42"),
     ] {
         let original = refused.to_string();
@@ -170,6 +169,38 @@ fn test_auth_refusal_keeps_a_spent_budget_and_a_server_fault() {
         assert_eq!(
             refusal.message,
             format!("Authentication failed: {original}")
+        );
+    }
+}
+
+#[test]
+fn test_auth_refusal_keeps_an_account_the_status_gate_refused() {
+    // The credential authenticated; the account is not admitted. A 401 here
+    // would sign a pending athlete out instead of showing the pending state.
+    for (refused, code) in [
+        (
+            AppError::account_pending("Account is pending admin approval"),
+            ErrorCode::AccountPending,
+        ),
+        (
+            AppError::account_suspended("Account has been suspended"),
+            ErrorCode::AccountSuspended,
+        ),
+    ] {
+        let message = refused.message.clone();
+        let refusal = refused.into_auth_refusal("Authentication failed");
+        assert_eq!(
+            refusal.code, code,
+            "bug: into_auth_refusal folded the account-status code into another"
+        );
+        assert_eq!(
+            refusal.http_status(),
+            403,
+            "bug: an account the status gate refused must stay a 403, not sign the athlete out"
+        );
+        assert_eq!(
+            refusal.message, message,
+            "bug: into_auth_refusal rewrote the account-status message"
         );
     }
 }

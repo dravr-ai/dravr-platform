@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { classifyApiError, type SignInFailure } from '@pierre/ui-logic';
+import { accountStatusRefusal, classifyApiError, type SignInFailure } from '@pierre/ui-logic';
 import { readSignInCallback, type CompleteSignIn } from '@pierre/api-client';
 import { hasAdminRole } from '@pierre/shared-types';
 import type { LoginResponse, ViewMode } from '@pierre/shared-types';
@@ -210,8 +210,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const storedUser = localStorage.getItem(STORAGE_KEYS.USER);
       const storedImpersonation = localStorage.getItem(STORAGE_KEYS.IMPERSONATION);
 
-      if (storedUser && storedUser !== 'undefined') {
-        setUser(JSON.parse(storedUser));
+      const cachedUser: User | null =
+        storedUser && storedUser !== 'undefined' ? (JSON.parse(storedUser) as User) : null;
+      if (cachedUser) {
+        setUser(cachedUser);
       }
       if (storedImpersonation) {
         setImpersonation(JSON.parse(storedImpersonation));
@@ -233,6 +235,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // signed in on the cached user. Signing them out would only send
             // them to a login that answers the same 429.
             if (classifyApiError(err).kind === 'quota') {
+              return;
+            }
+            // A pending or suspended account (403) authenticated: the session
+            // is good and the account is not admitted. The athlete stays signed
+            // in on the cached user, now in that state, so the app shows the
+            // pending or suspended screen instead of the login.
+            const refusedStatus = accountStatusRefusal(err);
+            if (refusedStatus !== null && cachedUser) {
+              const held: User = { ...cachedUser, user_status: refusedStatus };
+              setUser(held);
+              localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(held));
               return;
             }
             // Cookie expired or invalid — clear cached user. The route the dead

@@ -32,14 +32,12 @@ pub(super) fn insufficient_scope_challenge(resource_url: &str, missing: OAuthSco
 /// server-side failure (a database error reading the user or the usage
 /// counter) is a 500: neither says anything about the credential, and a 401
 /// for either loops the client through re-authorization only to be refused
-/// again. Mirrors [`AppError::into_auth_refusal`] on the REST routes.
+/// again. An account the status gate refused (pending approval, suspended) is
+/// a 403 naming that state, for the same reason: the token authenticated.
+/// Mirrors [`AppError::into_auth_refusal`] on the REST routes.
 pub(super) fn auth_refusal(error: &AppError, resource_url: &str) -> AuthError {
-    if error.code == ErrorCode::RateLimitExceeded {
-        debug!(error = %error, "MCP request refused: the credential's request budget is spent");
-        return AuthError::RateLimited {
-            retry_after_secs: error.retry_after_secs().unwrap_or(1),
-            reason: error.sanitized_message(),
-        };
+    if let Some(refusal) = credential_kept_refusal(error) {
+        return refusal;
     }
     if error.is_server_fault() {
         error!(error = %error, "MCP request failed: authentication could not complete");
@@ -50,5 +48,28 @@ pub(super) fn auth_refusal(error: &AppError, resource_url: &str) -> AuthError {
     debug!(error = %error, "MCP request rejected: bearer token failed validation");
     AuthError::Unauthorized {
         www_authenticate: www_authenticate_challenge(resource_url, Some("invalid_token")),
+    }
+}
+
+/// The refusal for a credential that authenticated.
+///
+/// A spent request budget is a 429 and an account the status gate did not
+/// admit a 403; `None` for any other failure.
+fn credential_kept_refusal(error: &AppError) -> Option<AuthError> {
+    match error.code {
+        ErrorCode::RateLimitExceeded => {
+            debug!(error = %error, "MCP request refused: the credential's request budget is spent");
+            Some(AuthError::RateLimited {
+                retry_after_secs: error.retry_after_secs().unwrap_or(1),
+                reason: error.sanitized_message(),
+            })
+        }
+        ErrorCode::AccountPending | ErrorCode::AccountSuspended => {
+            debug!(error = %error, "MCP request refused: the account is not admitted");
+            Some(AuthError::Forbidden {
+                reason: error.sanitized_message(),
+            })
+        }
+        _ => None,
     }
 }
