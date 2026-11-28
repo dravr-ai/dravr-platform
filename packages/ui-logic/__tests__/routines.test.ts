@@ -200,8 +200,6 @@ describe('routineLastRunWords', () => {
     const later = words({ last_run: held }, '2026-11-27T15:00:00Z');
     expect(later.startsWith(`${ROUTINE_LAST_RUN_KEY.held}{"time":"07:04, `)).toBe(true);
     expect(later).toContain('24');
-    // The list is not told which gate held a run, so the line is not the one that names a reason.
-    expect(ROUTINE_LAST_RUN_KEY.held).not.toBe('routines.settings.lastRun.held');
   });
 
   it('falls back to the device’s zone for a zone the runtime does not know', () => {
@@ -466,6 +464,17 @@ describe('the catalogue behind the Routines section', () => {
   for (const [locale, catalogue] of Object.entries(CATALOGUES)) {
     it(`${locale} names every key the Routines section reads`, () => {
       expect(keys.filter((key) => typeof lookup(catalogue, key) !== 'string')).toEqual([]);
+    });
+  }
+
+  // The catalogue is the data under test: a held run is rendered with its time and nothing else,
+  // because the list is not told which gate held it. A held line that takes any other placeholder
+  // (the one that names a reason takes `when`) would be drawn with a raw `{{…}}` in it.
+  for (const [locale, catalogue] of Object.entries(CATALOGUES)) {
+    it(`${locale} words a held run with its time alone`, () => {
+      const line = lookup(catalogue, ROUTINE_LAST_RUN_KEY.held);
+      const placeholders = typeof line === 'string' ? [...line.matchAll(/{{\s*(\w+)\s*}}/g)].map((match) => match[1]) : [];
+      expect(placeholders).toEqual(['time']);
     });
   }
 });

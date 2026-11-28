@@ -19,7 +19,7 @@ pub const AGENT_PROPOSAL_ACTION: &str = "coach.create_proposal";
 ///
 /// The routine an agent drafted in chat, waiting for its owner to press
 /// Confirm on its card. No registered tool either, and never an agent draft:
-/// the `/confirm` path claims it and runs nothing.
+/// `/confirm` and `/deny` leave it waiting and answer as for an unknown code.
 pub const ROUTINE_DRAFT_ACTION: &str = "routine.draft";
 
 /// How long an elapsed routine draft that nobody answered is kept, in days.
@@ -28,7 +28,7 @@ pub const ROUTINE_DRAFT_ACTION: &str = "routine.draft";
 /// lapsed is reported once, on its owner's next turn, so it outlives its
 /// expiry until then: for this long at most, after which it is storage like
 /// any other elapsed row.
-pub const ROUTINE_DRAFT_LAPSE_DAYS: i64 = 30;
+pub(crate) const ROUTINE_DRAFT_LAPSE_DAYS: i64 = 30;
 
 /// An action parked pending its owner's answer: the agent draft `/agent create`
 /// proposed.
@@ -116,9 +116,8 @@ pub trait AgentDraftsRepository: Send + Sync {
     ///
     /// Claims already filter expired rows, so this is storage hygiene only;
     /// it is invoked opportunistically when a new action is parked. A
-    /// routine draft still `pending` is spared for
-    /// [`ROUTINE_DRAFT_LAPSE_DAYS`] past its expiry, so its lapse can be
-    /// reported.
+    /// routine draft still `pending` is spared for `ROUTINE_DRAFT_LAPSE_DAYS`
+    /// days past its expiry, so its lapse can be reported.
     async fn delete_expired_pending_actions(&self) -> AppResult<u64>;
 }
 

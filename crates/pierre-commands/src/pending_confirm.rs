@@ -23,7 +23,9 @@ use pierre_contremaitre::messaging_strings::{
     KEY_AGENT_CREATE_DISCARDED, KEY_GUARDIAN_CONFIRM_ELSEWHERE, KEY_GUARDIAN_CONFIRM_EXPIRED,
     KEY_GUARDIAN_CONFIRM_NOT_FOUND, KEY_GUARDIAN_CONFIRM_TYPE_IN_THREAD,
 };
-use pierre_database::repositories::{ClaimOutcome, AGENT_PROPOSAL_ACTION};
+use pierre_database::repositories::{
+    ClaimOutcome, PendingAgentDraft, AGENT_PROPOSAL_ACTION, ROUTINE_DRAFT_ACTION,
+};
 
 use crate::agent_create::{confirmed_where_drafted, create_from_claimed_proposal};
 use crate::{CommandHandler, PlatformCommandContext};
@@ -80,12 +82,36 @@ pub(crate) async fn resolve_pending(
         return Ok(not_found());
     }
 
+    let waiting = ctx
+        .ctx
+        .repos()
+        .agent_drafts
+        .pending_action(id, &ctx.user_id.to_string(), &ctx.tenant_id.to_string())
+        .await?;
+
+    // A routine draft shares this store and is answered by its card's two
+    // buttons, never by these commands: typed on its token they spend
+    // nothing, so the card still waits, and the code is answered as an
+    // unknown one.
+    if waiting
+        .as_ref()
+        .is_some_and(|action| action.tool_name == ROUTINE_DRAFT_ACTION)
+    {
+        info!(
+            user_id = %ctx.user_id,
+            "an agent-draft command named a routine draft; it was left waiting"
+        );
+        return Ok(not_found());
+    }
+
     // Only the draft's owner reaches this answer (the read is owner-scoped),
     // so it says plainly where the draft can be confirmed; anyone else is
     // answered as for an unknown code. A surface that names no conversation
     // (a card button in a chat that holds no session) is told what to type
-    // in the draft's own conversation.
-    if resolution == "confirmed" && confirmed_elsewhere(ctx, id).await? {
+    // in the draft's own conversation. Read before the claim, so a confirm
+    // typed elsewhere spends nothing: the draft still waits in its own
+    // thread. A row that no longer waits is the claim's to answer.
+    if resolution == "confirmed" && confirmed_elsewhere(ctx, waiting.as_ref()) {
         let refusal = if ctx.conversation_id.is_some() {
             reg.render(KEY_GUARDIAN_CONFIRM_ELSEWHERE, locale, &[])
         } else {
@@ -155,25 +181,16 @@ pub(crate) async fn resolve_pending(
     create_from_claimed_proposal(ctx, &action).await
 }
 
-/// Whether `/confirm <id>` runs outside the conversation the draft `id` was
-/// proposed in ([`confirmed_where_drafted`]).
-///
-/// Read before the claim, so a confirm typed elsewhere spends nothing: the
-/// draft still waits in its own thread. A row that no longer waits is the
-/// claim's to answer.
-async fn confirmed_elsewhere(ctx: &PlatformCommandContext, id: &str) -> Result<bool, AppError> {
-    let waiting = ctx
-        .ctx
-        .repos()
-        .agent_drafts
-        .pending_action(id, &ctx.user_id.to_string(), &ctx.tenant_id.to_string())
-        .await?;
-    let elsewhere = waiting.is_some_and(|action| !confirmed_where_drafted(ctx, &action));
+/// Whether `/confirm` runs outside the conversation the draft `waiting` was
+/// proposed in ([`confirmed_where_drafted`]). A code no draft waits under is
+/// not elsewhere: the claim answers it.
+fn confirmed_elsewhere(ctx: &PlatformCommandContext, waiting: Option<&PendingAgentDraft>) -> bool {
+    let elsewhere = waiting.is_some_and(|action| !confirmed_where_drafted(ctx, action));
     if elsewhere {
         info!(
             user_id = %ctx.user_id,
             "agent draft confirm refused outside the conversation it was drafted in"
         );
     }
-    Ok(elsewhere)
+    elsewhere
 }

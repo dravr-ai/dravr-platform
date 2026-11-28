@@ -1173,16 +1173,17 @@ async fn a_block_in_a_group_room_is_stripped_and_parks_nothing() {
     );
 }
 
-/// `/confirm <token>` is the agent draft's command. Typed on a routine
-/// draft's token it makes no routine: only the card's own button does.
+/// `/confirm <token>` and `/deny <token>` are the agent draft's commands.
+/// Typed on a routine draft's token they make no routine and spend nothing:
+/// the card still waits, and only its own buttons answer it.
 #[tokio::test]
-async fn the_agents_confirm_command_does_not_run_a_routine_draft() {
+async fn the_agents_confirm_and_deny_commands_leave_a_routine_draft_waiting() {
     let desk = desk().await;
     let owner = desk.owner.clone();
     let reply = say(&desk, Sent::by(&owner, ASK), &sunday_block()).await;
     desk.model.answer_with("Understood.");
 
-    for command in ["/confirm", "/agent create confirm"] {
+    for command in ["/confirm", "/agent create confirm", "/deny"] {
         run(
             &desk,
             Sent::by(&owner, &format!("{command} {}", reply.token())),
@@ -1196,7 +1197,24 @@ async fn the_agents_confirm_command_does_not_run_a_routine_draft() {
             desk.scheduler.queued().is_empty(),
             "bug: `{command} <token>` queued a wake"
         );
+        assert_eq!(
+            drafts_waiting(&desk, &owner).await,
+            1,
+            "bug: `{command} <token>` spent a routine draft it cannot answer"
+        );
     }
+
+    let answer = press(&desk, &owner, &reply.confirm()).await;
+    assert!(
+        answer.starts_with(&format!("[{KEY_ROUTINES_CARD_CONFIRMED}]")),
+        "bug: the card's own Confirm no longer works after the agent's commands were typed on \
+         its token: {answer}"
+    );
+    assert_eq!(
+        routines(&desk, &owner).await.len(),
+        1,
+        "bug: the owner's Confirm did not make exactly one routine"
+    );
 }
 
 /// The contract's rule is the feature's switch: until it teaches the block,

@@ -77,8 +77,7 @@ pub struct Grounding {
 
 /// Whether `reply` asks a question, as a routine built to ask one must: it
 /// carries a question mark, in either width.
-#[must_use]
-pub fn asks_a_question(reply: &str) -> bool {
+fn asks_a_question(reply: &str) -> bool {
     reply.contains(['?', '？'])
 }
 

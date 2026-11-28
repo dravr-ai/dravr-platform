@@ -92,6 +92,7 @@ pub(crate) async fn run_custom_routine(
             scope = routine.scope.as_str(),
             "Custom routine: only a routine about its owner, with an instruction, is run"
         );
+        // LIMITATION(registre#1886): a routine about one athlete or the roster is modelled but never run; coach routines (slice 6 of the Routines build) add the reads and delete this.
         return CustomRun::ScopeNotRun;
     };
     let owner = PostAthlete {

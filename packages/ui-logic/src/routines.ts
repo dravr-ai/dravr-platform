@@ -182,7 +182,7 @@ export function routineDayName(day: RoutineDay, language: string, width: 'short'
 }
 
 /** A routine's days in week order, whatever order they came in. */
-export function orderedDays(days: readonly RoutineDay[]): RoutineDay[] {
+function orderedDays(days: readonly RoutineDay[]): RoutineDay[] {
   return ROUTINE_DAYS.filter((day) => days.includes(day));
 }
 
