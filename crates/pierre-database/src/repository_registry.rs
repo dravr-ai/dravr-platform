@@ -36,15 +36,16 @@ use crate::repositories::{
     PreApprovedEmailRepository, PrescribedWorkoutRepository, ProfileRepository,
     ProviderConnectionRepository, ProviderDataRepository, PushedDataRepository, RecipeRepository,
     RecoveryRepository, ResumableTurnRepository, RouteSummaryRepository, RoutineRepository,
-    SecurityRepository, SeederRepository, SessionRefreshTokenRepository, ShortLinkRepository,
-    SignupCodeRepository, SignupCohortRepository, SleepRepository, StoreListingsRepository,
-    StravaSeatReclaimWarningRepository, SubscriptionsRepository, SyncCursorRepository,
-    SystemSettingsRepository, TenantRepository, ToolSelectionRepository, TrainingHistoryRepository,
-    TrainingPlanRepository, UnitPreferencesRepository, UploadedActivityFileRepository,
-    UsageCounterRepository, UsageRepository, UseCaseExposureRepository, UserExportBundleRepository,
-    UserExportRepository, UserInvitationRepository, UserMcpTokenRepository,
-    UserOnboardingRepository, UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository,
-    UserRepository, UserTierOverrideRepository, UserToolOverrideRepository, WeatherCacheRepository,
+    RoutineRunRepository, SecurityRepository, SeederRepository, SessionRefreshTokenRepository,
+    ShortLinkRepository, SignupCodeRepository, SignupCohortRepository, SleepRepository,
+    StoreListingsRepository, StravaSeatReclaimWarningRepository, SubscriptionsRepository,
+    SyncCursorRepository, SystemSettingsRepository, TenantRepository, ToolSelectionRepository,
+    TrainingHistoryRepository, TrainingPlanRepository, UnitPreferencesRepository,
+    UploadedActivityFileRepository, UsageCounterRepository, UsageRepository,
+    UseCaseExposureRepository, UserExportBundleRepository, UserExportRepository,
+    UserInvitationRepository, UserMcpTokenRepository, UserOnboardingRepository,
+    UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository, UserRepository,
+    UserTierOverrideRepository, UserToolOverrideRepository, WeatherCacheRepository,
     WebsiteSignInTokenRepository, WorkerRunRepository, WorkoutTemplateRepository,
 };
 use dravr_riviere::TimeSeriesStore;
@@ -165,6 +166,8 @@ pub struct RepositoryRegistry {
     pub check_in_preferences: Arc<dyn CheckInPreferenceRepository>,
     /// What makes the platform speak first, and when each fires next (ADR-036)
     pub routines: Arc<dyn RoutineRepository>,
+    /// What each firing of a routine did, and the athletes a brief listed
+    pub routine_runs: Arc<dyn RoutineRunRepository>,
     /// The athletes' in-app feedback threads with the Dravr team (carnet#1235)
     pub feedback_messages: Arc<dyn FeedbackMessageRepository>,
     /// The T2–T3 health records imports and lab documents yield (carnet#1544)
@@ -398,6 +401,7 @@ impl RepositoryRegistry {
             platform_post_claims: db.clone(),
             check_in_preferences: db.clone(),
             routines: db.clone(),
+            routine_runs: db.clone(),
             feedback_messages: db.clone(),
             health_records: db.clone(),
             user_onboarding: db.clone(),
@@ -523,6 +527,7 @@ impl RepositoryRegistry {
             platform_post_claims: db.clone(),
             check_in_preferences: db.clone(),
             routines: db.clone(),
+            routine_runs: db.clone(),
             feedback_messages: db.clone(),
             health_records: db.clone(),
             user_onboarding: db.clone(),

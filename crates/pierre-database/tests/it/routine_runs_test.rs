@@ -207,7 +207,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
         reason: "nothing_received".to_owned(),
     }];
     repos
-        .routines
+        .routine_runs
         .record_run(&NewRoutineRun {
             routine: &created,
             slot: ran_at,
@@ -224,7 +224,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
         .await
         .unwrap();
     let last = repos
-        .routines
+        .routine_runs
         .last_run(tenant, created.id)
         .await
         .unwrap()
@@ -247,7 +247,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
     let since = ran_at - Elapsed::hours(1);
     let later = ran_at + Elapsed::hours(2);
     let elsewhere = repos
-        .routines
+        .routine_runs
         .mark_listed_acted(
             TenantId::generate(),
             coach,
@@ -263,7 +263,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
         "bug: another tenant's action reached the item"
     );
     let too_late = repos
-        .routines
+        .routine_runs
         .mark_listed_acted(
             tenant,
             coach,
@@ -280,7 +280,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
     );
 
     let first = repos
-        .routines
+        .routine_runs
         .mark_listed_acted(tenant, coach, athlete, since, "treated", later)
         .await
         .unwrap();
@@ -290,7 +290,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
         "bug: the listed item did not count"
     );
     let second = repos
-        .routines
+        .routine_runs
         .mark_listed_acted(tenant, coach, athlete, since, "opened", later)
         .await
         .unwrap();

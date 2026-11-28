@@ -157,6 +157,8 @@ pub mod recipes;
 pub mod resumable_turns;
 /// Endurance cached GPX `route_summaries` repository (Postgres)
 pub mod route_summaries;
+/// What each firing of a routine did (`PostgreSQL`)
+pub mod routine_runs;
 /// Routines and when each fires next (`PostgreSQL`)
 pub mod routines;
 /// Security and notification repository implementations
