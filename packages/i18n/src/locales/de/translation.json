@@ -1505,6 +1505,7 @@
       "status_empty_left_out": "Um {{time}} gelaufen: nichts zu melden · {{count}} nicht enthalten",
       "missed_unreadable": "verpasste Einheiten für {{count}} nicht geprüft: Kalender oder Aktivitäten konnten nicht gelesen werden",
       "missed_off": "verpasste Einheiten für {{count}} nicht geprüft: auf ihrer Seite ausgeschaltet",
+      "missed_unchecked": "verpasste Einheiten für {{count}} nicht geprüft",
       "status_posted": "Um {{time}} gesendet: {{count}} zu erledigen",
       "status_held": "Um {{time}} zurückgehalten",
       "status_paused": "Pausiert",
@@ -3224,7 +3225,13 @@
     },
     "missedSessionCheck": {
       "label": "{{coach}} benachrichtigen, wenn geplante Einheiten verpasst werden",
-      "hint": "Wenn zu keiner der an aufeinanderfolgenden geplanten Tagen geplanten Einheiten eine passende Aktivität vorliegt, zeigen Zu erledigen und das Morgen-Briefing von {{coach}} das mit den Zahlen an. Dravr vergleicht nur, was geplant war, mit dem, was aufgezeichnet wurde; es rät nie, warum. Schalte das aus, und {{coach}} sieht nichts mehr über verpasste Einheiten."
+      "hint": "Wenn zu keiner der an aufeinanderfolgenden geplanten Tagen geplanten Einheiten eine passende Aktivität vorliegt, zeigen Zu erledigen und das Morgen-Briefing von {{coach}} das mit den Zahlen an. Dravr vergleicht nur, was geplant war, mit dem, was aufgezeichnet wurde; es rät nie, warum. Schalte das aus, und Dravr prüft nicht mehr: {{coach}} sieht nur, dass verpasste Einheiten für eine betreute Person nicht geprüft wurden, nie warum."
+    },
+    "missedSessionNotice": {
+      "title": "Verpasste geplante Einheiten",
+      "body": "Solange du dein Training mit {{coach}} teilst, vergleicht Dravr deine geplanten Einheiten mit dem, was du aufgezeichnet hast. Wenn zu keiner der an aufeinanderfolgenden geplanten Tagen geplanten Einheiten eine passende Aktivität vorliegt, zeigen Zu erledigen und das Morgen-Briefing von {{coach}} das mit den Zahlen an. Dravr rät nie, warum. Das ist eingeschaltet, solange du es nicht ausschaltest, und du kannst es unten jederzeit ändern.",
+      "keepOn": "Eingeschaltet lassen",
+      "turnOff": "Ausschalten"
     },
     "routineDetection": {
       "label": "{{coach}} benachrichtigen, wenn eine Pause für dich ungewöhnlich ist",
@@ -4634,10 +4641,15 @@
     "morning_brief": {
       "links": "In Zu erledigen öffnen:",
       "missed_off": "Verpasste Einheiten für {0} nicht geprüft: auf ihrer Seite ausgeschaltet",
+      "missed_unchecked": "Verpasste Einheiten für {0} nicht geprüft",
       "missed_unreadable": "Verpasste Einheiten für {0} nicht geprüft: Kalender oder Aktivitäten konnten nicht gelesen werden",
       "not_sharing": "{0} nicht enthalten: Teilen ausgeschaltet",
       "prompt": "Morgen-Briefing. Das sind die Athleten auf meiner Liste, die mich heute Morgen brauchen, aus meiner Liste Zu erledigen, einer pro Zeile mit dem, was sie markiert hat:\n{0}\nSchreib mir ein kurzes Morgen-Briefing nur aus diesen Zeilen: zuerst was heute ansteht, dann diese Woche, eine kurze Zeile pro Athlet in der gegebenen Reihenfolge, mit dem, was anzuschauen ist. Behalte die Zahlen und den Kontext der Zeilen bei; nie ein Prozentsatz, nie eine Vermutung über die Gesundheit oder das Befinden von jemandem. Füge keinen Athleten, keine Zahl und keinen Rat hinzu, den die Zeilen nicht enthalten, und nenne keine Links: Sie folgen deinem Text. Keine Überschriften, unter 120 Wörtern.",
       "unreadable": "{0} nicht enthalten: Ihre Daten konnten nicht gelesen werden"
+    },
+    "routine": {
+      "custom_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
+      "nothing_to_report": "Nichts zu melden."
     }
   },
   "profile": {
@@ -5006,6 +5018,45 @@
       "countEntries_other": "{{count}} Einträge",
       "nothingArrived": "Von {{name}} ist noch nichts angekommen. Wenn du einige Typen ausgeschaltet gelassen hast, kannst du sie in den Einstellungen von {{name}} erlauben.",
       "permissionCopy": "Dravr liest deine Trainings, deinen Schlaf, deine Herzfrequenz, dein Gewicht, dein Zyklustracking, deinen Blutzucker und deine Gemütslage, damit dein Agent dein Training anpassen kann. Dravr schreibt nie in Health."
+    }
+  },
+  "routines": {
+    "card": {
+      "heading_create": "Routine zum Bestätigen: {0}",
+      "heading_change": "Änderung zum Bestätigen: {0}",
+      "when": "Wann: {0} um {1} ({2})",
+      "who_me": "Wer: du",
+      "what": "Was: {0}",
+      "where": "Wo: im Chat, aus dem du Dravr zuletzt geschrieben hast, sonst in deiner Dravr-Unterhaltung in der App",
+      "asks": "Sie stellt dir eine Frage, also schreibt sie dir immer.",
+      "pending": "Nichts läuft, bevor du bestätigst.",
+      "confirm": "Bestätigen",
+      "not_now": "Nicht jetzt",
+      "confirmed": "Erledigt. {0} läuft {1} um {2}. Nächstes Mal: {3}. Du kannst sie in den Einstellungen unter Routinen pausieren oder ändern.",
+      "changed": "Erledigt. {0} läuft jetzt {1} um {2}.",
+      "declined": "Kein Problem. Es wurde nichts eingerichtet.",
+      "expired": "Diese Karte ist abgelaufen. Frag mich noch einmal, dann entwerfe ich sie neu.",
+      "gone": "Diese Karte wurde schon beantwortet.",
+      "elsewhere": "Diese Karte gehört zu einer anderen Unterhaltung. Beantworte sie dort.",
+      "limit": "Du hast schon {0} aktive Routinen, mehr geht nicht. Pausiere oder lösche eine in den Einstellungen unter Routinen und tippe dann noch einmal auf Bestätigen.",
+      "routine_missing": "Diese Routine gibt es nicht mehr, es gibt also nichts zu ändern.",
+      "refused_hour": "Die kann ich nicht einrichten: Routinen laufen zur vollen Stunde, zwischen 05:00 und 23:00 Uhr.",
+      "refused_days": "Die kann ich nicht einrichten: Sie braucht mindestens einen Wochentag.",
+      "refused_instruction": "Die kann ich nicht einrichten: Was sie tun soll, muss zwischen {0} und {1} Zeichen lang sein.",
+      "refused_scope": "Routinen über andere Personen sind noch nicht verfügbar.",
+      "no_buttons": "Routinen werden mit einem Button bestätigt. Öffne diese Unterhaltung in der Dravr-App, um eine einzurichten."
+    },
+    "days": {
+      "every_day": "jeden Tag",
+      "weekdays": "an Wochentagen",
+      "weekends": "am Wochenende",
+      "mon": "Mo",
+      "tue": "Di",
+      "wed": "Mi",
+      "thu": "Do",
+      "fri": "Fr",
+      "sat": "Sa",
+      "sun": "So"
     }
   },
   "settings": {

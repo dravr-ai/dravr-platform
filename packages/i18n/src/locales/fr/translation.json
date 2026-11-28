@@ -1505,6 +1505,7 @@
       "status_empty_left_out": "Passé à {{time}} : rien à signaler · {{count}} non inclus",
       "missed_unreadable": "séances manquées non vérifiées pour {{count}} : leur calendrier ou leurs activités n’ont pas pu être lus",
       "missed_off": "séances manquées non vérifiées pour {{count}} : désactivé de leur côté",
+      "missed_unchecked": "séances manquées non vérifiées pour {{count}}",
       "status_posted": "Envoyé à {{time}} : {{count}} à traiter",
       "status_held": "Retenu à {{time}}",
       "status_paused": "En pause",
@@ -3224,7 +3225,13 @@
     },
     "missedSessionCheck": {
       "label": "Prévenir {{coach}} quand des séances planifiées sont manquées",
-      "hint": "Quand aucune des séances planifiées sur des jours planifiés consécutifs n’a d’activité correspondante, À traiter et le brief du matin de {{coach}} le signalent, avec les chiffres. Dravr compare seulement ce qui était prévu à ce qui a été enregistré ; il ne devine jamais pourquoi. Désactive-le et {{coach}} ne voit plus rien des séances manquées."
+      "hint": "Quand aucune des séances planifiées sur des jours planifiés consécutifs n’a d’activité correspondante, À traiter et le brief du matin de {{coach}} le signalent, avec les chiffres. Dravr compare seulement ce qui était prévu à ce qui a été enregistré ; il ne devine jamais pourquoi. Désactive-le et Dravr arrête de vérifier : {{coach}} voit seulement que les séances manquées n’ont pas été vérifiées pour l’un de ses athlètes, jamais pourquoi."
+    },
+    "missedSessionNotice": {
+      "title": "Séances planifiées manquées",
+      "body": "Tant que tu partages ton entraînement avec {{coach}}, Dravr compare tes séances planifiées à ce que tu as enregistré. Quand aucune des séances planifiées sur des jours planifiés consécutifs n’a d’activité correspondante, À traiter et le brief du matin de {{coach}} le signalent, avec les chiffres. Dravr ne devine jamais pourquoi. C’est activé tant que tu ne le désactives pas, et tu peux le changer à tout moment ci-dessous.",
+      "keepOn": "Laisser activé",
+      "turnOff": "Désactiver"
     },
     "routineDetection": {
       "label": "Prévenir {{coach}} quand une pause sort de tes habitudes",
@@ -4634,10 +4641,15 @@
     "morning_brief": {
       "links": "Ouvrir dans À traiter :",
       "missed_off": "Séances manquées non vérifiées pour {0} : désactivé de leur côté",
+      "missed_unchecked": "Séances manquées non vérifiées pour {0}",
       "missed_unreadable": "Séances manquées non vérifiées pour {0} : leur calendrier ou leurs activités n’ont pas pu être lus",
       "not_sharing": "{0} non inclus : partage désactivé",
       "prompt": "Brief du matin. Voici les athlètes de ma liste qui ont besoin de moi ce matin, tirés de ma file À traiter, un par ligne avec ce qui les a signalés :\n{0}\nÉcris-moi un court brief du matin à partir de ces lignes seulement : d’abord ce qui est pour aujourd’hui, puis pour cette semaine, une courte ligne par athlète dans l’ordre donné, en disant quoi regarder. Garde les chiffres et le contexte que portent les lignes ; jamais de pourcentage, jamais de supposition sur la santé de quelqu’un ou sur comment il se sent. N’ajoute aucun athlète, chiffre ou conseil que les lignes ne portent pas, et ne mets aucun lien : ils suivent ton texte. Pas de titres, moins de 120 mots.",
       "unreadable": "{0} non inclus : leurs données n’ont pas pu être lues"
+    },
+    "routine": {
+      "custom_prompt": "C’est une routine que j’ai mise en place avec toi. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Lis ce qu’il te faut dans mes services connectés et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si elle te dit de me demander quelque chose, demande-le simplement et arrête-toi là. Si elle te demande seulement de me prévenir si quelque chose est le cas, vérifie, et quand ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
+      "nothing_to_report": "Rien à signaler."
     }
   },
   "profile": {
@@ -5006,6 +5018,45 @@
       "countEntries_other": "{{count}} entrées",
       "nothingArrived": "Rien n’est encore arrivé de {{name}}. Si tu as laissé certains types désactivés, tu peux les autoriser dans les réglages de {{name}}.",
       "permissionCopy": "Dravr lit tes entraînements, ton sommeil, ta fréquence cardiaque, ton poids, ton suivi du cycle, ta glycémie et ton état d’esprit pour que ton agent adapte ton entraînement. Dravr n’écrit jamais dans Santé."
+    }
+  },
+  "routines": {
+    "card": {
+      "heading_create": "Routine à confirmer : {0}",
+      "heading_change": "Changement à confirmer : {0}",
+      "when": "Quand : {0} à {1} ({2})",
+      "who_me": "Qui : toi",
+      "what": "Quoi : {0}",
+      "where": "Où : la conversation d’où tu as écrit à Dravr en dernier, sinon ton fil Dravr dans l’app",
+      "asks": "Elle te pose une question, donc elle t’écrit à chaque fois.",
+      "pending": "Rien ne se lance tant que tu n’as pas confirmé.",
+      "confirm": "Confirmer",
+      "not_now": "Pas maintenant",
+      "confirmed": "C’est fait. {0} se lance {1} à {2}. Prochaine fois : {3}. Tu peux la mettre en pause ou la modifier dans Réglages, sous Routines.",
+      "changed": "C’est fait. {0} se lance maintenant {1} à {2}.",
+      "declined": "Pas de souci. Rien n’a été mis en place.",
+      "expired": "Cette carte a expiré. Redemande-moi et je la préparerai.",
+      "gone": "Cette carte a déjà reçu une réponse.",
+      "elsewhere": "Cette carte appartient à une autre conversation. Réponds-y là-bas.",
+      "limit": "Tu as déjà {0} routines actives, le maximum possible. Mets-en une en pause ou supprimes-en une dans Réglages, sous Routines, puis appuie de nouveau sur Confirmer.",
+      "routine_missing": "Cette routine n’existe plus, il n’y a donc rien à modifier.",
+      "refused_hour": "Je ne peux pas mettre celle-là en place : les routines se lancent à l’heure pile, entre 05:00 et 23:00.",
+      "refused_days": "Je ne peux pas mettre celle-là en place : il lui faut au moins un jour de la semaine.",
+      "refused_instruction": "Je ne peux pas mettre celle-là en place : ce qu’elle doit faire doit tenir entre {0} et {1} caractères.",
+      "refused_scope": "Les routines qui concernent d’autres personnes ne sont pas encore disponibles.",
+      "no_buttons": "Les routines se confirment avec un bouton. Ouvre cette conversation dans l’app Dravr pour en mettre une en place."
+    },
+    "days": {
+      "every_day": "tous les jours",
+      "weekdays": "en semaine",
+      "weekends": "le week-end",
+      "mon": "lun",
+      "tue": "mar",
+      "wed": "mer",
+      "thu": "jeu",
+      "fri": "ven",
+      "sat": "sam",
+      "sun": "dim"
     }
   },
   "settings": {

@@ -1505,6 +1505,7 @@
       "status_empty_left_out": "Ran at {{time}}: nothing to report · {{count}} not included",
       "missed_unreadable": "missed sessions not checked for {{count}}: their calendar or activities couldn’t be read",
       "missed_off": "missed sessions not checked for {{count}}: switched off on their side",
+      "missed_unchecked": "missed sessions not checked for {{count}}",
       "status_posted": "Sent at {{time}}: {{count}} to handle",
       "status_held": "Held back at {{time}}",
       "status_paused": "Paused",
@@ -3224,7 +3225,13 @@
     },
     "missedSessionCheck": {
       "label": "Tell {{coach}} when planned sessions are missed",
-      "hint": "When none of the sessions planned on consecutive planned days has a matching activity, {{coach}}’s To handle and morning brief say so, with the counts. Dravr only compares what was planned with what was recorded; it never guesses why. Turn this off and {{coach}} sees nothing about missed sessions."
+      "hint": "When none of the sessions planned on consecutive planned days has a matching activity, {{coach}}’s To handle and morning brief say so, with the counts. Dravr only compares what was planned with what was recorded; it never guesses why. Turn this off and Dravr stops checking: {{coach}} only sees that missed sessions weren’t checked for one of their athletes, never why."
+    },
+    "missedSessionNotice": {
+      "title": "Missed planned sessions",
+      "body": "While you share your training with {{coach}}, Dravr compares your planned sessions with what you recorded. When none of the sessions planned on consecutive planned days has a matching activity, {{coach}}’s To handle and morning brief say so, with the counts. Dravr never guesses why. This is on unless you turn it off, and you can change it at any time below.",
+      "keepOn": "Keep on",
+      "turnOff": "Turn off"
     },
     "routineDetection": {
       "label": "Tell {{coach}} when a break is unusual for you",
@@ -4634,10 +4641,15 @@
     "morning_brief": {
       "links": "Open in To handle:",
       "missed_off": "Missed sessions not checked for {0}: switched off on their side",
+      "missed_unchecked": "Missed sessions not checked for {0}",
       "missed_unreadable": "Missed sessions not checked for {0}: their calendar or activities couldn't be read",
       "not_sharing": "{0} not included: sharing off",
       "prompt": "Morning brief. These are the athletes on my roster who need me this morning, from my To handle queue, one per line with what flagged them:\n{0}\nWrite me a short morning brief from these lines only: today's items first, then this week's, one short line per athlete in the order given, saying what to look at. Keep the counts and context the lines carry; never a percentage, never a guess about anyone's health or how they feel. Add no athlete, figure or advice the lines don't carry, and list no links: they follow your text. No headings, under 120 words.",
       "unreadable": "{0} not included: their data couldn't be read"
+    },
+    "routine": {
+      "custom_prompt": "This is a routine I set up with you. Do what it says now, for me: «{0}». Read what you need from my connected services and quote only figures you actually fetched. Describe load against my usual level, never as a risk. If it tells you to ask me something, ask it plainly and stop there. If it only asks you to tell me if something is the case, check, and when it is not the case, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
+      "nothing_to_report": "Nothing to report."
     }
   },
   "profile": {
@@ -5006,6 +5018,45 @@
       "countEntries_other": "{{count}} entries",
       "nothingArrived": "Nothing has arrived from {{name}} yet. If you kept some types off, you can allow them in {{name}}'s settings.",
       "permissionCopy": "Dravr reads your workouts, sleep, heart rate, weight, cycle tracking, glucose and State of Mind so your agent can adapt your training. Dravr never writes to Health."
+    }
+  },
+  "routines": {
+    "card": {
+      "heading_create": "Routine to confirm: {0}",
+      "heading_change": "Change to confirm: {0}",
+      "when": "When: {0} at {1} ({2})",
+      "who_me": "Who: you",
+      "what": "What: {0}",
+      "where": "Where: the chat you last wrote to Dravr from, otherwise your Dravr thread in the app",
+      "asks": "It asks you a question, so it always posts.",
+      "pending": "Nothing runs until you confirm.",
+      "confirm": "Confirm",
+      "not_now": "Not now",
+      "confirmed": "Done. {0} runs {1} at {2}. Next: {3}. You can pause or change it in Settings, under Routines.",
+      "changed": "Done. {0} now runs {1} at {2}.",
+      "declined": "No problem. Nothing was set up.",
+      "expired": "That card has expired. Ask me again and I'll draft it.",
+      "gone": "That card was already answered.",
+      "elsewhere": "That card belongs to another conversation. Answer it there.",
+      "limit": "You already have {0} active routines, the most you can have. Pause or delete one in Settings, under Routines, then press Confirm again.",
+      "routine_missing": "That routine no longer exists, so there is nothing to change.",
+      "refused_hour": "I can't set that one up: routines run on the hour, between 05:00 and 23:00.",
+      "refused_days": "I can't set that one up: it needs at least one day of the week.",
+      "refused_instruction": "I can't set that one up: what it should do must be between {0} and {1} characters.",
+      "refused_scope": "Routines about other people aren't available yet.",
+      "no_buttons": "Routines are confirmed with a button. Open this conversation in the Dravr app to set one up."
+    },
+    "days": {
+      "every_day": "every day",
+      "weekdays": "on weekdays",
+      "weekends": "on weekends",
+      "mon": "Mon",
+      "tue": "Tue",
+      "wed": "Wed",
+      "thu": "Thu",
+      "fri": "Fri",
+      "sat": "Sat",
+      "sun": "Sun"
     }
   },
   "settings": {

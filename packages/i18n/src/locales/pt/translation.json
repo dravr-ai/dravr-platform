@@ -1505,6 +1505,7 @@
       "status_empty_left_out": "Verificado às {{time}}: nada a relatar · {{count}} não incluídos",
       "missed_unreadable": "sessões não feitas por verificar para {{count}}: não foi possível ler o calendário ou as atividades",
       "missed_off": "sessões não feitas por verificar para {{count}}: desligado do lado deles",
+      "missed_unchecked": "sessões não feitas por verificar para {{count}}",
       "status_posted": "Enviado às {{time}}: {{count}} a tratar",
       "status_held": "Retido às {{time}}",
       "status_paused": "Em pausa",
@@ -3224,7 +3225,13 @@
     },
     "missedSessionCheck": {
       "label": "Avisar {{coach}} quando sessões planeadas não forem feitas",
-      "hint": "Quando nenhuma das sessões planeadas em dias planeados consecutivos tem uma atividade correspondente, A tratar e o resumo da manhã de {{coach}} indicam-no, com os números. O Dravr só compara o que foi planeado com o que foi registado; nunca adivinha porquê. Desliga isto e {{coach}} deixa de ver o que quer que seja sobre sessões não feitas."
+      "hint": "Quando nenhuma das sessões planeadas em dias planeados consecutivos tem uma atividade correspondente, A tratar e o resumo da manhã de {{coach}} indicam-no, com os números. O Dravr só compara o que foi planeado com o que foi registado; nunca adivinha porquê. Desliga isto e o Dravr deixa de verificar: {{coach}} só vê que as sessões não feitas não foram verificadas para um dos seus atletas, nunca porquê."
+    },
+    "missedSessionNotice": {
+      "title": "Sessões planeadas não feitas",
+      "body": "Enquanto partilhas o teu treino com {{coach}}, o Dravr compara as tuas sessões planeadas com o que registaste. Quando nenhuma das sessões planeadas em dias planeados consecutivos tem uma atividade correspondente, A tratar e o resumo da manhã de {{coach}} indicam-no, com os números. O Dravr nunca adivinha porquê. Está ligado a menos que o desligues, e podes mudá-lo a qualquer momento abaixo.",
+      "keepOn": "Manter ligado",
+      "turnOff": "Desligar"
     },
     "routineDetection": {
       "label": "Avisar {{coach}} quando uma pausa for invulgar para ti",
@@ -4634,10 +4641,15 @@
     "morning_brief": {
       "links": "Abrir em A tratar:",
       "missed_off": "Sessões não feitas por verificar para {0}: desligado do lado deles",
+      "missed_unchecked": "Sessões não feitas por verificar para {0}",
       "missed_unreadable": "Sessões não feitas por verificar para {0}: não foi possível ler o calendário ou as atividades",
       "not_sharing": "{0} não incluídos: partilha desligada",
       "prompt": "Resumo da manhã. Estes são os atletas da minha lista que precisam de mim esta manhã, tirados da minha lista A tratar, um por linha com o que os assinalou:\n{0}\nEscreve-me um resumo da manhã curto só a partir destas linhas: primeiro o que é para hoje e depois o desta semana, uma linha curta por atleta pela ordem dada, a dizer o que ver. Mantém os números e o contexto que as linhas trazem; nunca uma percentagem, nunca uma suposição sobre a saúde de alguém ou sobre como se sente. Não acrescentes nenhum atleta, número ou conselho que as linhas não tragam, e não ponhas links: vêm depois do teu texto. Sem títulos, menos de 120 palavras.",
       "unreadable": "{0} não incluídos: não foi possível ler os dados"
+    },
+    "routine": {
+      "custom_prompt": "Esta é uma rotina que configurei contigo. Faz agora o que ela diz, para mim: «{0}». Lê o que precisares dos meus serviços ligados e cita só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Se ela te disser para me perguntares alguma coisa, pergunta-o de forma simples e fica por aí. Se ela só pedir que me avises caso algo se verifique, confirma, e quando não se verificar, responde exatamente com esta frase e nada mais: «Nada a assinalar.» Sê breve.",
+      "nothing_to_report": "Nada a assinalar."
     }
   },
   "profile": {
@@ -5006,6 +5018,45 @@
       "countEntries_other": "{{count}} registros",
       "nothingArrived": "Nada chegou de {{name}} ainda. Se você deixou alguns tipos desativados, pode permiti-los nos ajustes de {{name}}.",
       "permissionCopy": "O Dravr lê seus treinos, sono, frequência cardíaca, peso, acompanhamento do ciclo, glicemia e estado de espírito para que seu agente adapte seu treino. O Dravr nunca escreve no Saúde."
+    }
+  },
+  "routines": {
+    "card": {
+      "heading_create": "Rotina por confirmar: {0}",
+      "heading_change": "Alteração por confirmar: {0}",
+      "when": "Quando: {0} às {1} ({2})",
+      "who_me": "Quem: tu",
+      "what": "O quê: {0}",
+      "where": "Onde: a conversa de onde escreveste ao Dravr pela última vez; caso contrário, a tua conversa com o Dravr na app",
+      "asks": "Faz-te uma pergunta, por isso escreve-te sempre.",
+      "pending": "Nada corre até confirmares.",
+      "confirm": "Confirmar",
+      "not_now": "Agora não",
+      "confirmed": "Feito. {0} corre {1} às {2}. Próxima vez: {3}. Podes pausá-la ou alterá-la nas Definições, em Rotinas.",
+      "changed": "Feito. {0} corre agora {1} às {2}.",
+      "declined": "Sem problema. Nada foi configurado.",
+      "expired": "Esse cartão expirou. Pede-me outra vez e eu preparo-o.",
+      "gone": "Esse cartão já foi respondido.",
+      "elsewhere": "Esse cartão pertence a outra conversa. Responde-lhe lá.",
+      "limit": "Já tens {0} rotinas ativas, o máximo possível. Pausa ou elimina uma nas Definições, em Rotinas, e volta a carregar em Confirmar.",
+      "routine_missing": "Essa rotina já não existe, por isso não há nada para alterar.",
+      "refused_hour": "Não consigo configurar essa: as rotinas correm à hora certa, entre as 05:00 e as 23:00.",
+      "refused_days": "Não consigo configurar essa: precisa de pelo menos um dia da semana.",
+      "refused_instruction": "Não consigo configurar essa: o que ela deve fazer tem de ter entre {0} e {1} caracteres.",
+      "refused_scope": "As rotinas sobre outras pessoas ainda não estão disponíveis.",
+      "no_buttons": "As rotinas confirmam-se com um botão. Abre esta conversa na app Dravr para configurar uma."
+    },
+    "days": {
+      "every_day": "todos os dias",
+      "weekdays": "nos dias úteis",
+      "weekends": "ao fim de semana",
+      "mon": "seg",
+      "tue": "ter",
+      "wed": "qua",
+      "thu": "qui",
+      "fri": "sex",
+      "sat": "sáb",
+      "sun": "dom"
     }
   },
   "settings": {
