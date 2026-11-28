@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, info};
 
+use crate::backends::shared::encryption::HasEncryption;
 use crate::RepositoryRegistry;
 use dravr_tronc::dates::Timestamp;
 
@@ -54,6 +55,24 @@ pub enum DatabaseBackend {
 }
 
 impl DatabaseBackend {
+    /// This backend's encryption keys, whichever backend it is.
+    ///
+    /// The one place that matches the backend for them: the `PostgreSQL`
+    /// variant exists under this crate's `postgresql` feature, so a caller
+    /// matching it under a feature of its own goes non-exhaustive whenever
+    /// another crate turns this one's on.
+    ///
+    /// Arc: the keys are the backend instance itself, shared rather than
+    /// copied, so a caller can hold them past this borrow.
+    #[must_use]
+    pub fn encryption_keys(&self) -> Arc<dyn HasEncryption + Send + Sync> {
+        match self {
+            Self::SQLite(db) => db.clone(),
+            #[cfg(feature = "postgresql")]
+            Self::PostgreSQL(db) => db.clone(),
+        }
+    }
+
     /// Build the repository registry over this backend's shared instance.
     fn build_registry(&self) -> RepositoryRegistry {
         match self {
