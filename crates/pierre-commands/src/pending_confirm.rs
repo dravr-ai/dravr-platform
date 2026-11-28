@@ -62,6 +62,33 @@ impl CommandHandler for DenyHandler {
     }
 }
 
+/// Whether the waiting row is a routine draft, which only its card answers.
+fn left_to_its_card(ctx: &PlatformCommandContext, waiting: Option<&PendingAgentDraft>) -> bool {
+    let routine_draft = waiting.is_some_and(|action| action.tool_name == ROUTINE_DRAFT_ACTION);
+    if routine_draft {
+        info!(
+            user_id = %ctx.user_id,
+            "an agent-draft command named a routine draft; it was left waiting"
+        );
+    }
+    routine_draft
+}
+
+/// What a confirm typed outside the draft's own conversation is answered.
+fn elsewhere_refusal(ctx: &PlatformCommandContext, id: &str) -> String {
+    let reg = ctx.ctx.messaging_strings_registry();
+    let locale = ctx.locale.as_str();
+    if ctx.conversation_id.is_some() {
+        reg.render(KEY_GUARDIAN_CONFIRM_ELSEWHERE, locale, &[])
+    } else {
+        reg.render(
+            KEY_GUARDIAN_CONFIRM_TYPE_IN_THREAD,
+            locale,
+            &[&format!("/agent create confirm {id}")],
+        )
+    }
+}
+
 /// Claim the pending draft `id` for the calling user and act on the outcome.
 ///
 /// The one claim behind `/confirm`, `/deny` and `/agent create confirm`.
@@ -93,14 +120,7 @@ pub(crate) async fn resolve_pending(
     // buttons, never by these commands: typed on its token they spend
     // nothing, so the card still waits, and the code is answered as an
     // unknown one.
-    if waiting
-        .as_ref()
-        .is_some_and(|action| action.tool_name == ROUTINE_DRAFT_ACTION)
-    {
-        info!(
-            user_id = %ctx.user_id,
-            "an agent-draft command named a routine draft; it was left waiting"
-        );
+    if left_to_its_card(ctx, waiting.as_ref()) {
         return Ok(not_found());
     }
 
@@ -112,16 +132,7 @@ pub(crate) async fn resolve_pending(
     // typed elsewhere spends nothing: the draft still waits in its own
     // thread. A row that no longer waits is the claim's to answer.
     if resolution == "confirmed" && confirmed_elsewhere(ctx, waiting.as_ref()) {
-        let refusal = if ctx.conversation_id.is_some() {
-            reg.render(KEY_GUARDIAN_CONFIRM_ELSEWHERE, locale, &[])
-        } else {
-            reg.render(
-                KEY_GUARDIAN_CONFIRM_TYPE_IN_THREAD,
-                locale,
-                &[&format!("/agent create confirm {id}")],
-            )
-        };
-        return Ok(CommandResponse::rich_text(refusal));
+        return Ok(CommandResponse::rich_text(elsewhere_refusal(ctx, id)));
     }
 
     let outcome = ctx
