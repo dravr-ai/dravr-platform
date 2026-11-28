@@ -335,18 +335,18 @@ impl NextSteps {
     #[must_use]
     pub(crate) fn routine_card(card: RoutineCard) -> Self {
         let RoutineCard {
-            token,
+            draft_id,
             confirm,
             not_now,
         } = card;
-        let button = |choice, token, label| Step {
-            postback: Postback::RoutineCard { choice, token },
+        let button = |choice, draft_id, label| Step {
+            postback: Postback::RoutineCard { choice, draft_id },
             label,
         };
         Self {
             steps: vec![
-                button(CardChoice::Confirm, token.clone(), confirm),
-                button(CardChoice::NotNow, token, not_now),
+                button(CardChoice::Confirm, draft_id.clone(), confirm),
+                button(CardChoice::NotNow, draft_id, not_now),
             ],
             offer: None,
         }

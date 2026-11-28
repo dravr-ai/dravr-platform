@@ -167,7 +167,7 @@ pub(super) async fn resolve_suggestion_tap(
         }
         Resolution::RoutineCard {
             choice,
-            token,
+            draft_id,
             postback,
         } => {
             let user_id = request.user_id.to_string();
@@ -197,7 +197,7 @@ pub(super) async fn resolve_suggestion_tap(
                     surface: profile.surface.as_str(),
                 },
                 choice,
-                &token,
+                &draft_id,
             )
             .await?;
             Ok(TapOutcome::Answered(Box::new(platform_line(text))))

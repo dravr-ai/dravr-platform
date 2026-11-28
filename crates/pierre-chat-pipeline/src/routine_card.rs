@@ -151,11 +151,13 @@ pub(crate) fn parse(rest: &str) -> Option<(CardChoice, String)> {
     is_token.then_some((CardChoice::parse(choice)?, token.to_owned()))
 }
 
-/// The card a reply ends on: its draft's claim token and its two labels.
+/// The card a reply ends on: its draft's id and its two labels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoutineCard {
-    /// The parked draft's claim token.
-    pub token: String,
+    /// The parked draft's id, which the card's postbacks carry to claim it.
+    /// No credential: a claim also takes its owner's own turn in the
+    /// conversation it was drafted in.
+    pub draft_id: String,
     /// The Confirm button's label, in the owner's language.
     pub confirm: String,
     /// The Not now button's label.
@@ -273,8 +275,8 @@ pub(crate) struct Drafter<'a> {
 /// A draft waiting for its owner's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Waiting {
-    /// Its claim token.
-    pub token: String,
+    /// Its id, which its card's postbacks carry to claim it.
+    pub draft_id: String,
     /// What it would make.
     pub draft: ParkedDraft,
 }
@@ -349,7 +351,7 @@ pub(crate) async fn waiting_draft(
         };
         if draft.conversation_id == drafter.conversation_id {
             waiting = Some(Waiting {
-                token: action.id,
+                draft_id: action.id,
                 draft,
             });
         }
@@ -634,7 +636,7 @@ async fn propose(
         .map_or_else(|| first_cue(&input.content), |waiting| waiting.draft.cue);
     let parked = ParkedDraft::of(&draft, &input.conversation_id, routine_id, cue);
     let card = RoutineCard {
-        token: Uuid::new_v4().simple().to_string(),
+        draft_id: Uuid::new_v4().simple().to_string(),
         confirm: strings.get(KEY_ROUTINES_CARD_CONFIRM, locale),
         not_now: strings.get(KEY_ROUTINES_CARD_NOT_NOW, locale),
     };
@@ -646,7 +648,7 @@ async fn propose(
         return Ok(Proposal::Nothing);
     }
     let zone = user_routines::owner_zone(repos, user_id).await?;
-    park(repos, &drafter, &card.token, &parked).await?;
+    park(repos, &drafter, &card.draft_id, &parked).await?;
     report_offer(repos, &drafter, &parked, waiting.as_ref()).await?;
     let summary = summary(strings, locale, &parked, &zone);
     Ok(Proposal::Card(summary, card))
@@ -710,7 +712,7 @@ async fn report_offer(
     repos
         .agent_drafts
         .claim_pending_action(
-            &replaced.token,
+            &replaced.draft_id,
             &drafter.user_id.to_string(),
             &drafter.tenant_id.to_string(),
             "denied",

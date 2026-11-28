@@ -176,8 +176,10 @@ pub(crate) enum Postback {
     RoutineCard {
         /// Which button was pressed.
         choice: CardChoice,
-        /// The parked draft's claim token.
-        token: String,
+        /// The parked draft's id, which the button's postback carries to
+        /// claim it. No credential: a claim also takes its owner's own turn
+        /// in the conversation it was drafted in.
+        draft_id: String,
     },
 }
 
@@ -192,7 +194,7 @@ impl Postback {
             Self::QuickReply { position, text } => format!("{QR_PREFIX}{position}:{text}"),
             Self::GettingStarted { position, id } => getting_started_postback(*position, id),
             Self::TeamOffer { choice, pillar } => team_offer::encode(*choice, *pillar),
-            Self::RoutineCard { choice, token } => routine_card::encode(*choice, token),
+            Self::RoutineCard { choice, draft_id } => routine_card::encode(*choice, draft_id),
         }
     }
 
@@ -230,8 +232,8 @@ impl Postback {
             return Some(Self::TeamOffer { choice, pillar });
         }
         if let Some(rest) = text.strip_prefix(ROUTINE_CARD_PREFIX) {
-            let (choice, token) = routine_card::parse(rest)?;
-            return Some(Self::RoutineCard { choice, token });
+            let (choice, draft_id) = routine_card::parse(rest)?;
+            return Some(Self::RoutineCard { choice, draft_id });
         }
         let (position, id) = catalogue_slot(text.strip_prefix(USE_CASE_POSTBACK_PREFIX)?)?;
         Some(Self::UseCase { position, id })
@@ -387,8 +389,10 @@ pub(crate) enum Resolution {
     RoutineCard {
         /// Which button was pressed.
         choice: CardChoice,
-        /// The parked draft's claim token.
-        token: String,
+        /// The parked draft's id, which the button's postback carries to
+        /// claim it. No credential: a claim also takes its owner's own turn
+        /// in the conversation it was drafted in.
+        draft_id: String,
         /// The postback that was tapped.
         postback: Postback,
     },
@@ -435,10 +439,10 @@ pub(crate) async fn resolve(
                 postback,
             });
         }
-        Postback::RoutineCard { choice, token } => {
+        Postback::RoutineCard { choice, draft_id } => {
             return Ok(Resolution::RoutineCard {
                 choice: *choice,
-                token: token.clone(),
+                draft_id: draft_id.clone(),
                 postback,
             });
         }
@@ -805,7 +809,7 @@ mod tests {
         for choice in [CardChoice::Confirm, CardChoice::NotNow] {
             let postback = Postback::RoutineCard {
                 choice,
-                token: TOKEN.to_owned(),
+                draft_id: TOKEN.to_owned(),
             };
             let value = postback.encode();
             assert!(
@@ -826,7 +830,7 @@ mod tests {
         assert_eq!(
             Postback::RoutineCard {
                 choice: CardChoice::Confirm,
-                token: TOKEN.to_owned()
+                draft_id: TOKEN.to_owned()
             }
             .encode(),
             format!("rt:ok:{TOKEN}"),
@@ -835,7 +839,7 @@ mod tests {
         assert_eq!(
             Postback::RoutineCard {
                 choice: CardChoice::NotNow,
-                token: TOKEN.to_owned()
+                draft_id: TOKEN.to_owned()
             }
             .encode(),
             format!("rt:no:{TOKEN}"),
