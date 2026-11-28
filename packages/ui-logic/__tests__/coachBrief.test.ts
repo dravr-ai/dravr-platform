@@ -47,7 +47,7 @@ const RAN_AT = '2026-11-24T12:04:00Z';
 
 describe('briefStatusWords', () => {
   it('says paused, with no schedule beside it, whatever the last run was', () => {
-    const words = briefStatusWords(echo, 'en', brief({ state: 'paused', last_run: { ran_at: RAN_AT, outcome: 'posted', items: 3, not_sharing: 0, unreadable: 0, missed_unreadable: 0, missed_off: 0 } }));
+    const words = briefStatusWords(echo, 'en', brief({ state: 'paused', last_run: { ran_at: RAN_AT, outcome: 'posted', items: 3, not_sharing: 0, unreadable: 0, missed_unchecked: 0 } }));
     expect(words).toEqual({ status: 'coachHome.brief.status_paused', schedule: null });
     expect(briefStatusLine(words)).toBe('coachHome.brief.status_paused');
   });
@@ -60,65 +60,65 @@ describe('briefStatusWords', () => {
   });
 
   it('names an empty run with the local time it ran', () => {
-    const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 0, unreadable: 0, missed_unreadable: 0, missed_off: 0 } }));
+    const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 0, unreadable: 0, missed_unchecked: 0 } }));
     expect(words.status).toBe(`coachHome.brief.status_empty{"time":"${localTime(RAN_AT)}"}`);
   });
 
   it('names an empty run that left athletes out with how many, never as all fine', () => {
-    const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 2, unreadable: 1, missed_unreadable: 0, missed_off: 0 } }));
+    const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 2, unreadable: 1, missed_unchecked: 0 } }));
     expect(words.status).toBe(`coachHome.brief.status_empty_left_out{"time":"${localTime(RAN_AT)}","count":3}`);
   });
 
   it('names a posted run with its time and how many it named', () => {
-    const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'posted', items: 3, not_sharing: 0, unreadable: 0, missed_unreadable: 0, missed_off: 0 } }));
+    const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'posted', items: 3, not_sharing: 0, unreadable: 0, missed_unchecked: 0 } }));
     expect(words.status).toBe(`coachHome.brief.status_posted{"time":"${localTime(RAN_AT)}","count":3}`);
     expect(briefStatusLine(words)).toBe(`${words.status} · coachHome.brief.schedule{"time":"07:00"}`);
   });
 
   it('reads held, withheld and skipped alike: held back at the time it ran', () => {
     for (const outcome of ['held', 'withheld', 'skipped'] as const) {
-      const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome, items: 2, not_sharing: 0, unreadable: 0, missed_unreadable: 0, missed_off: 0 } }));
+      const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome, items: 2, not_sharing: 0, unreadable: 0, missed_unchecked: 0 } }));
       expect(words.status).toBe(`coachHome.brief.status_held{"time":"${localTime(RAN_AT)}"}`);
     }
   });
 
-  it('closes a posted run on whom it did not check for missed sessions: an unread calendar, then a check switched off', () => {
-    const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'posted', items: 3, not_sharing: 0, unreadable: 0, missed_unreadable: 2, missed_off: 1 } }));
-    expect(words.status).toBe(
-      `coachHome.brief.status_posted{"time":"${localTime(RAN_AT)}","count":3}` +
-        ' · coachHome.brief.missed_unreadable{"count":2}' +
-        ' · coachHome.brief.missed_off{"count":1}',
+  it('closes a posted run on one count of whom it did not check for missed sessions, never why', () => {
+    const words = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'posted', items: 3, not_sharing: 0, unreadable: 0, missed_unchecked: 3 } }));
+    expect(words.status, 'bug: the run does not close on the single unchecked clause').toBe(
+      `coachHome.brief.status_posted{"time":"${localTime(RAN_AT)}","count":3} · coachHome.brief.missed_unchecked{"count":3}`,
     );
+    expect(words.status, 'bug: the line tells the coach why an athlete went unchecked').not.toMatch(/missed_off|missed_unreadable/);
     expect(briefStatusLine(words)).toBe(`${words.status} · coachHome.brief.schedule{"time":"07:00"}`);
   });
 
-  it('names each count on its own and never adds it to the athletes an empty run left out', () => {
-    const offOnly = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 0, unreadable: 0, missed_unreadable: 0, missed_off: 4 } }));
-    expect(offOnly.status).toBe(`coachHome.brief.status_empty{"time":"${localTime(RAN_AT)}"} · coachHome.brief.missed_off{"count":4}`);
-    const unreadOnly = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 1, unreadable: 0, missed_unreadable: 1, missed_off: 0 } }));
-    expect(unreadOnly.status).toBe(
-      `coachHome.brief.status_empty_left_out{"time":"${localTime(RAN_AT)}","count":1} · coachHome.brief.missed_unreadable{"count":1}`,
+  it('says nothing of the check when everyone was checked, and never adds the count to the athletes an empty run left out', () => {
+    const none = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 0, unreadable: 0, missed_unchecked: 0 } }));
+    expect(none.status, 'bug: a run that checked everyone names an unchecked count').toBe(`coachHome.brief.status_empty{"time":"${localTime(RAN_AT)}"}`);
+    const unchecked = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 0, unreadable: 0, missed_unchecked: 4 } }));
+    expect(unchecked.status).toBe(`coachHome.brief.status_empty{"time":"${localTime(RAN_AT)}"} · coachHome.brief.missed_unchecked{"count":4}`);
+    const leftOut = briefStatusWords(echo, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 1, unreadable: 0, missed_unchecked: 1 } }));
+    expect(leftOut.status, 'bug: an unchecked athlete joined the left-out count').toBe(
+      `coachHome.brief.status_empty_left_out{"time":"${localTime(RAN_AT)}","count":1} · coachHome.brief.missed_unchecked{"count":1}`,
     );
   });
 
-  it('reads the missed-session clauses in the catalogue words, after the run they close', () => {
+  it('reads the missed-session clause in the catalogue words, after the run it closes', () => {
     const lookup = (key: string): unknown =>
       key.split('.').reduce<unknown>((node, part) => (node !== null && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined), en);
     const t = (key: string, options?: Record<string, unknown>) =>
       String(lookup(key) ?? key).replace(/\{\{(\w+)\}\}/g, (_m, name: string) => String(options?.[name] ?? ''));
-    const words = briefStatusWords(t, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'posted', items: 1, not_sharing: 0, unreadable: 0, missed_unreadable: 1, missed_off: 2 } }));
-    const unreadable = t('coachHome.brief.missed_unreadable', { count: 1 });
-    const off = t('coachHome.brief.missed_off', { count: 2 });
-    expect(unreadable, 'the unread-calendar clause is missing from the catalogue').not.toContain('coachHome.');
-    expect(off, 'the switched-off clause is missing from the catalogue').not.toContain('coachHome.');
-    expect(words.status.endsWith(` · ${unreadable} · ${off}`)).toBe(true);
+    const words = briefStatusWords(t, 'en', brief({ last_run: { ran_at: RAN_AT, outcome: 'posted', items: 1, not_sharing: 0, unreadable: 0, missed_unchecked: 3 } }));
+    const unchecked = t('coachHome.brief.missed_unchecked', { count: 3 });
+    expect(unchecked, 'bug: the unchecked clause is missing from the catalogue').not.toContain('coachHome.');
+    expect(unchecked, 'bug: the unchecked clause does not carry its count').toContain('3');
+    expect(words.status.endsWith(` · ${unchecked}`), 'bug: the run does not close on the unchecked clause').toBe(true);
   });
 });
 
 describe('isCoachBrief', () => {
   it('takes a brief, with or without a last run', () => {
     expect(isCoachBrief(brief())).toBe(true);
-    expect(isCoachBrief(brief({ state: 'paused', last_run: { ran_at: RAN_AT, outcome: 'skipped', items: 0, not_sharing: 0, unreadable: 0, missed_unreadable: 0, missed_off: 0 } }))).toBe(true);
+    expect(isCoachBrief(brief({ state: 'paused', last_run: { ran_at: RAN_AT, outcome: 'skipped', items: 0, not_sharing: 0, unreadable: 0, missed_unchecked: 0 } }))).toBe(true);
   });
 
   it('refuses what a fallback page, an older server or a newer outcome answers', () => {
@@ -128,11 +128,12 @@ describe('isCoachBrief', () => {
     expect(isCoachBrief({ ...brief(), state: 'sleeping' })).toBe(false);
     expect(isCoachBrief({ ...brief(), muted: undefined })).toBe(false);
     expect(isCoachBrief({ ...brief(), last_run: undefined })).toBe(false);
-    expect(isCoachBrief({ ...brief(), last_run: { ran_at: RAN_AT, outcome: 'exploded', items: 0, not_sharing: 0, unreadable: 0, missed_unreadable: 0, missed_off: 0 } })).toBe(false);
+    expect(isCoachBrief({ ...brief(), last_run: { ran_at: RAN_AT, outcome: 'exploded', items: 0, not_sharing: 0, unreadable: 0, missed_unchecked: 0 } })).toBe(false);
     expect(isCoachBrief({ ...brief(), last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0 } })).toBe(false);
     expect(isCoachBrief({ ...brief(), last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 1 } })).toBe(false);
     expect(isCoachBrief({ ...brief(), last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 1, unreadable: 0 } })).toBe(false);
-    expect(isCoachBrief({ ...brief(), last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 1, unreadable: 0, missed_unreadable: 0 } })).toBe(false);
+    // The split an older server answered: who switched the check off is never read.
+    expect(isCoachBrief({ ...brief(), last_run: { ran_at: RAN_AT, outcome: 'empty', items: 0, not_sharing: 1, unreadable: 0, missed_unreadable: 0, missed_off: 0 } }), 'bug: a run that still splits the unchecked count is taken').toBe(false);
   });
 });
 
@@ -352,8 +353,7 @@ describe('the catalogue behind the brief', () => {
       'status_posted',
       'status_held',
       'status_paused',
-      'missed_unreadable',
-      'missed_off',
+      'missed_unchecked',
       'pause',
       'resume',
       'settings',

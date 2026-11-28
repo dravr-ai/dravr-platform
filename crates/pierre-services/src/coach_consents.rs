@@ -60,6 +60,10 @@
 //!   is profiling (Law 25 art. 8.1), so it is off until granted in the app.
 //!   Offered where the group has a human coach other than the member, who is
 //!   asked once ([`routine_detection_notice_due`]); every answer is stamped.
+//! - `missed_session_check`: the group's coach is told of the planned
+//!   sessions the member missed (carnet#1792). On by default, so the member
+//!   is told once that it is ([`missed_session_notice_due`]) and keeps it on
+//!   or turns it off; every answer is stamped.
 //!
 //! No coach can change a consent: every write is scoped to the member's own
 //! membership.
@@ -256,6 +260,22 @@ pub fn routine_detection_notice_due(offer: ConsentOffer, member: &GroupMember) -
     offer.routine_detection
         && member.coach_sharing_consent
         && member.coach_consents.routine_detection_at.is_none()
+}
+
+/// Whether the apps tell `member` once that their coach is told of the
+/// planned sessions they missed (carnet#1792): the check is on by default,
+/// and a member who shared before it existed was never told.
+///
+/// Due while the relationship offers the check (`offer`: the group has a
+/// human coach other than the member), the member shares their training with
+/// the coach, and they never answered (`missed_session_check_at` unset). Any
+/// answer clears it, "keep on" included: that is a write of the value it
+/// already holds, and every answer is stamped ([`set_coach_consents`]).
+#[must_use]
+pub fn missed_session_notice_due(offer: ConsentOffer, member: &GroupMember) -> bool {
+    offer.missed_session_check
+        && member.coach_sharing_consent
+        && member.coach_consents.missed_session_check_at.is_none()
 }
 
 /// The consents `member` gave the coach of the group `group_id`: those on
@@ -489,10 +509,12 @@ const fn keep(change: Option<bool>, offered: bool) -> Option<bool> {
 /// given before it widened ([`wellness_notice_due`]). Every
 /// `routine_detection` answer is stamped too, a revoke while already off
 /// included: that is "not now" on the card that asks for it
-/// ([`routine_detection_notice_due`]). Revoking `wellness_read` deletes the
-/// wellness the member's confirmed links in the group wrote, whatever it
-/// stood at before, so a revoke repeated after a failed purge deletes what
-/// the first one left.
+/// ([`routine_detection_notice_due`]). So is every `missed_session_check`
+/// answer, turning it on while already on included: that is "keep on" on
+/// the card that says it is on ([`missed_session_notice_due`]). Revoking
+/// `wellness_read` deletes the wellness the member's confirmed links in the
+/// group wrote, whatever it stood at before, so a revoke repeated after a
+/// failed purge deletes what the first one left.
 ///
 /// # Errors
 ///
@@ -1047,6 +1069,70 @@ mod tests {
             not_now.within(own),
             not_now,
             "bug: a routine-detection revoke is dropped"
+        );
+    }
+
+    /// The check is on by default, so a sharing member is told once that it
+    /// is: until they answer, "keep on" included.
+    #[test]
+    fn the_missed_session_card_is_due_once_to_a_sharing_member_offered_the_check() {
+        use pierre_core::models::groups::GroupRole;
+
+        let now = Timestamp::now();
+        let member = |sharing: bool, answered_at: Option<Timestamp>| GroupMember {
+            id: Uuid::new_v4(),
+            group_id: Uuid::new_v4(),
+            user_id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4().to_string(),
+            role: GroupRole::Member,
+            peer_sharing_consent: false,
+            coach_sharing_consent: sharing,
+            coach_sharing_consent_at: Some(now),
+            coach_consents: CoachConsents {
+                missed_session_check_at: answered_at,
+                ..CoachConsents::default()
+            },
+            consent_given_at: now,
+            joined_at: now,
+            left_at: None,
+            display_name: None,
+        };
+        let offer = |missed_session_check: bool| ConsentOffer {
+            calendar_write: false,
+            wellness_read: false,
+            assistant_read: false,
+            missed_session_check,
+            routine_detection: false,
+        };
+        let sharer = member(true, None);
+        assert!(
+            sharer.coach_consents.missed_session_check,
+            "bug: the check is not on by default"
+        );
+        assert!(
+            missed_session_notice_due(offer(true), &sharer),
+            "bug: a sharing member who never answered is not told the check is on"
+        );
+        assert!(
+            !missed_session_notice_due(offer(true), &member(true, Some(now))),
+            "bug: the card is shown again after an answer"
+        );
+        assert!(
+            !missed_session_notice_due(offer(true), &member(false, None)),
+            "bug: a member who does not share with the coach is shown the card"
+        );
+        assert!(
+            !missed_session_notice_due(offer(false), &sharer),
+            "bug: the card is shown where the check is not offered"
+        );
+        let keep_on = ConsentChange {
+            missed_session_check: Some(true),
+            ..ConsentChange::default()
+        };
+        assert_eq!(
+            keep_on.within(offer(true)),
+            keep_on,
+            "bug: \"keep on\" is dropped where the check is offered"
         );
     }
 

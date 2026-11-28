@@ -74,12 +74,10 @@ pub struct BriefRun {
     pub not_sharing: u32,
     /// How many it left out because their data could not be read.
     pub unreadable: u32,
-    /// How many it did not check for missed sessions because a calendar
-    /// could not be read (carnet#1792).
-    pub missed_unreadable: u32,
-    /// How many it did not check for missed sessions because they switched
-    /// the check off.
-    pub missed_off: u32,
+    /// How many it did not check for missed sessions (carnet#1792): one
+    /// count, never split by why, so the coach cannot tell an athlete who
+    /// switched the check off from one whose calendar could not be read.
+    pub missed_unchecked: u32,
 }
 
 impl From<RoutineRun> for BriefRun {
@@ -90,8 +88,7 @@ impl From<RoutineRun> for BriefRun {
             items: run.items,
             not_sharing: run.left_out.not_sharing,
             unreadable: run.left_out.unreadable,
-            missed_unreadable: run.left_out.missed_unreadable,
-            missed_off: run.left_out.missed_off,
+            missed_unchecked: run.left_out.missed_unchecked(),
         }
     }
 }

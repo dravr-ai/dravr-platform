@@ -40,6 +40,7 @@ function consents(overrides: Partial<CoachConsentsResponse> = {}): CoachConsents
     missed_session_check: true,
     missed_session_check_at: null,
     missed_session_check_supported: false,
+    missed_session_notice_due: false,
     routine_detection: false,
     routine_detection_at: null,
     routine_detection_supported: false,

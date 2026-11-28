@@ -568,10 +568,10 @@ pub trait CoachingGroupRepository:
 
     /// The live member `user_id` of `group_id` turns on (`on`) or off their
     /// human coach being told, on To handle and in the morning brief, of the
-    /// planned sessions they missed (carnet#1792), stamped `now` when the
-    /// value changes. Scoped to the member's own row and cross-tenant, as
-    /// [`Self::set_coach_consents`]. Returns the membership as it now stands,
-    /// or `None` when `user_id` is not a live member.
+    /// planned sessions they missed (carnet#1792), stamped `now` on every
+    /// answer, a repeat included. Scoped to the member's own row and
+    /// cross-tenant, as [`Self::set_coach_consents`]. Returns the membership
+    /// as it now stands, or `None` when `user_id` is not a live member.
     async fn set_coach_missed_session_check(
         &self,
         group_id: &str,

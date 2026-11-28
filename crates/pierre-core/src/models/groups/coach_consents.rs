@@ -49,7 +49,8 @@ pub struct CoachConsents {
     /// was recorded — and the member turns it off.
     #[serde(default = "on")]
     pub missed_session_check: bool,
-    /// When the member last turned `missed_session_check` on or off; `None`
+    /// When the member last answered for `missed_session_check`: turned it
+    /// on or off, or kept it on from the card that says it is on; `None`
     /// while they never did.
     #[serde(default)]
     pub missed_session_check_at: Option<Timestamp>,

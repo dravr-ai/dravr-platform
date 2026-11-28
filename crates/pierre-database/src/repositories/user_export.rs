@@ -94,7 +94,8 @@ pub struct UserExportTable {
     /// tenant the athlete does not belong to are never read; a row with no
     /// tenant at all is the athlete's own and is.
     pub tenant_column: Option<&'static str>,
-    /// Columns the export never carries: credentials and raw bytes.
+    /// Columns the export never carries: credentials, raw bytes, and a figure
+    /// its owner is never shown.
     pub excluded: &'static [&'static str],
     /// Rows read per page. Tables whose rows carry a document (streams, route
     /// tracks) read few at a time so one page stays small.
@@ -426,7 +427,7 @@ user_export_tables_sql!(
     "user_unit_preferences" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },
     "user_check_in_preferences" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 5, key: [uuid "tenant_id", uuid "user_id"] },
     "routines" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: [], page: 50, key: [uuid "id"] },
-    "routine_runs" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "id"] },
+    "routine_runs" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: ["missed_unreadable", "missed_off"], page: 100, key: [uuid "id"] },
     "user_onboarding" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 50, key: [text "user_id", text "step_id"] },
     "calendar_preferences" { rows: [uuid "user_id"], tenant: "tenant_id", except: ["set_by"], page: 5, key: [text "tenant_id", uuid "user_id"] },
     "coach_data_reads" { rows: [uuid "user_id"], tenant: "tenant_id", except: ["coach_user_id", "impersonator_user_id"], page: 200, key: [uuid "id"] },

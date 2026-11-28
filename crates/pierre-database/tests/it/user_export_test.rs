@@ -167,6 +167,23 @@ async fn no_credential_or_binary_column_is_read() {
     );
 }
 
+/// A coach is shown one count of athletes whose missed sessions went
+/// unchecked, never which of them switched the check off (carnet#1797): the
+/// two stored counts that tell them apart stay out of the coach's own export.
+#[test]
+fn a_brief_runs_two_unchecked_counts_are_never_exported() {
+    let runs = USER_EXPORT_TABLES
+        .iter()
+        .find(|table| table.name == "routine_runs")
+        .expect("bug: routine_runs left the export without a decision");
+    for column in ["missed_unreadable", "missed_off"] {
+        assert!(
+            runs.excluded.contains(&column),
+            "bug: the export hands a coach routine_runs.{column}, which tells a switched-off check from an unreadable calendar"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_table_with_a_tenant_column_is_filtered_by_tenant() {
     let db = create_test_db().await.unwrap();

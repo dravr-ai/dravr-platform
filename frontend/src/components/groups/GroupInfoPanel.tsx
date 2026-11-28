@@ -45,6 +45,7 @@ import GroupInsightsPanel from './GroupInsightsPanel';
 import GroupTranscriptPanel from './GroupTranscriptPanel';
 import DelegatedConnectionsSection from './DelegatedConnectionsSection';
 import CoachAssistantNotice from './CoachAssistantNotice';
+import MissedSessionNotice from './MissedSessionNotice';
 import RoutineDetectionNotice from './RoutineDetectionNotice';
 import CoachConsentsSection from './CoachConsentsSection';
 import CoachReadLog from './CoachReadLog';
@@ -580,6 +581,17 @@ export default function GroupInfoPanel({
                 coach={coachName}
                 disabled={isSavingCoachSharing}
                 onAnswer={(keep) => void handleCoachSharingChange(keep)}
+              />
+            </div>
+          )}
+          {/* Told once to a sharing member until they answer it here: the
+              coach is told of the planned sessions they missed (carnet#1792). */}
+          {showsCoachSharing && coachName && coachConsents?.missed_session_notice_due && (
+            <div className="mb-3">
+              <MissedSessionNotice
+                coach={coachName}
+                disabled={isSavingCoachConsents}
+                onAnswer={(on) => void handleMissedSessionCheckChange(on)}
               />
             </div>
           )}

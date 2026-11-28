@@ -107,11 +107,11 @@ pub(crate) const SET_COACH_CONSENTS_SQL: &str = r"UPDATE coaching_group_members
       WHERE group_id = $4 AND user_id = $5 AND left_at IS NULL";
 
 /// A live member turns on or off `$1` their human coach being told of the
-/// sessions they missed (carnet#1792), stamped `$2` when the value changes.
+/// sessions they missed (carnet#1792), stamped `$2` on every answer, a repeat
+/// included: "keep on" on the card that says the check is on is a write of
+/// the value it already holds, and its stamp is what clears the card.
 pub(crate) const SET_COACH_MISSED_SESSION_CHECK_SQL: &str = r"UPDATE coaching_group_members
-        SET coach_missed_session_check = $1,
-            coach_missed_session_check_at = CASE WHEN $1 = coach_missed_session_check
-                                                 THEN coach_missed_session_check_at ELSE $2 END
+        SET coach_missed_session_check = $1, coach_missed_session_check_at = $2
       WHERE group_id = $3 AND user_id = $4 AND left_at IS NULL";
 
 /// A live member grants or revokes `$1` their human coach being told of a

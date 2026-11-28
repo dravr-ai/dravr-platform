@@ -821,10 +821,21 @@ export interface CoachConsentsResponse {
    * On by default under coach sharing; the member turns it off.
    */
   missed_session_check: boolean;
-  /** When the member last turned `missed_session_check` on or off (RFC 3339); `null` while they never did. */
+  /**
+   * When the member last answered for `missed_session_check` (RFC 3339):
+   * turned it on or off, or "Keep on" on the card that says it is on; `null`
+   * while they never did.
+   */
   missed_session_check_at: string | null;
   /** The group has an active human coach other than the member, so the member can turn `missed_session_check` off. */
   missed_session_check_supported: boolean;
+  /**
+   * Both apps tell the member, once, that `missed_session_check` is on: it is
+   * offered, they share with the coach, and they never answered. Any answer,
+   * "Keep on" (`missed_session_check: true` while already on) included,
+   * clears this.
+   */
+  missed_session_notice_due: boolean;
   /**
    * The coach is told, on To handle and in the morning brief, when nothing is
    * planned for the member and their current break is longer than any in

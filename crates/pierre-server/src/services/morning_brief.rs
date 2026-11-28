@@ -31,9 +31,8 @@ use std::sync::Arc;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_contremaitre::messaging_strings::{
     format_template, KEY_PLATFORM_POST_MORNING_BRIEF_LINKS,
-    KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_OFF, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNREADABLE,
-    KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING, KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
-    KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
+    KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED, KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING,
+    KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT, KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
 };
 use pierre_core::errors::AppError;
 use pierre_core::models::{
@@ -122,6 +121,12 @@ pub(crate) struct BriefFindings {
 }
 
 impl BriefFindings {
+    /// Sharers whose missed sessions went unchecked, whatever the reason:
+    /// the one figure the coach is shown.
+    pub(crate) const fn missed_unchecked(&self) -> usize {
+        self.missed_unreadable.saturating_add(self.missed_off)
+    }
+
     /// The athletes the brief could not judge, as a run records them.
     pub(crate) fn left_out(&self) -> LeftOut {
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
@@ -267,13 +272,11 @@ pub(crate) fn appendix(
             findings.unreadable,
             KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
         ),
+        // One count for both reasons: the coach is never shown which athlete
+        // switched the check off.
         (
-            findings.missed_unreadable,
-            KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNREADABLE,
-        ),
-        (
-            findings.missed_off,
-            KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_OFF,
+            findings.missed_unchecked(),
+            KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
         ),
     ];
     let footer: Vec<String> = left_out
@@ -821,6 +824,11 @@ mod tests {
             "bug: an unchecked athlete was not counted under why"
         );
         assert_eq!(
+            found.missed_unchecked(),
+            2,
+            "bug: the one count the coach is shown is not the sum of both reasons"
+        );
+        assert_eq!(
             found.items.len(),
             1,
             "bug: an unchecked athlete is still listed for another reason"
@@ -830,6 +838,11 @@ mod tests {
             (left_out.missed_off, left_out.missed_unreadable),
             (1, 1),
             "bug: the run records other counts than the findings"
+        );
+        assert_eq!(
+            left_out.missed_unchecked(),
+            2,
+            "bug: the run serves another count than the sum of both reasons"
         );
         let unchecked = BriefSettings {
             reasons_off: vec![AttentionKind::PlannedSessionsMissed.as_str().to_owned()],

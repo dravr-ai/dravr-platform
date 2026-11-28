@@ -48,6 +48,21 @@ export const ROUTINE_DETECTION_NOTICE_KEYS = {
   notNow: 'humanCoach.routineDetectionNotice.notNow',
 } as const;
 
+/**
+ * The words of the one-time card telling a member who shares with a human
+ * coach that the coach is told of the planned sessions they missed
+ * (`missed_session_notice_due` on their coach consents, carnet#1792): its
+ * title, its body (naming `{{coach}}`), and its two answers. The check is on
+ * by default: "Keep on" answers `missed_session_check: true`, "Turn off"
+ * answers `false`; either is stamped, so the server's reply clears the card.
+ */
+export const MISSED_SESSION_NOTICE_KEYS = {
+  title: 'humanCoach.missedSessionNotice.title',
+  body: 'humanCoach.missedSessionNotice.body',
+  keepOn: 'humanCoach.missedSessionNotice.keepOn',
+  turnOff: 'humanCoach.missedSessionNotice.turnOff',
+} as const;
+
 /** The key of the words each kind of data a read reached reads as. */
 const COACH_READ_CLASS_KEYS: Record<CoachReadDataClass, string> = {
   training: 'humanCoach.readLog.training',
@@ -96,6 +111,7 @@ export const COACH_READ_LOG_ALL_KEYS: readonly string[] = [
   ...Object.values(COACH_READ_LOG_KEYS),
   ...Object.values(COACH_ASSISTANT_NOTICE_KEYS),
   ...Object.values(ROUTINE_DETECTION_NOTICE_KEYS),
+  ...Object.values(MISSED_SESSION_NOTICE_KEYS),
   ...Object.values(COACH_READ_CLASS_KEYS),
   ...Object.values(COACH_READ_SOURCE_KEYS),
 ];

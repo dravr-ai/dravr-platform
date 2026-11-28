@@ -21,9 +21,9 @@ use std::sync::Arc;
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_contremaitre::messaging_strings::{
-    KEY_PLATFORM_POST_MORNING_BRIEF_LINKS, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_OFF,
-    KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNREADABLE, KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING,
-    KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT, KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
+    KEY_PLATFORM_POST_MORNING_BRIEF_LINKS, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
+    KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING, KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
+    KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
 };
 use pierre_core::models::{LeftOut, RoutineKind, RunOutcome, SUPPORTED_LOCALES};
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -45,7 +45,7 @@ use crate::helpers::coach_roster_fixtures::{
 use crate::recording_post::RecordingPost;
 
 /// The brief's words, registered whatever the pinned catalogue carries.
-const BRIEF_STRINGS: [(&str, &str); 6] = [
+const BRIEF_STRINGS: [(&str, &str); 5] = [
     (
         KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
         "Morning brief from these lines:\n{0}",
@@ -60,12 +60,8 @@ const BRIEF_STRINGS: [(&str, &str); 6] = [
     ),
     (KEY_PLATFORM_POST_MORNING_BRIEF_LINKS, "Open in To handle:"),
     (
-        KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNREADABLE,
-        "Missed sessions not checked for {0}: calendar unreadable",
-    ),
-    (
-        KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_OFF,
-        "Missed sessions not checked for {0}: switched off",
+        KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
+        "Missed sessions not checked for {0}",
     ),
 ];
 
@@ -552,8 +548,12 @@ async fn the_athletes_switch_takes_them_out_of_the_check_and_the_brief_says_so()
         .as_deref()
         .expect("bug: the brief carried no appendix");
     assert!(
-        appendix.contains("Missed sessions not checked for 1: switched off"),
-        "bug: the footer does not say whose missed sessions went unchecked: {appendix}"
+        appendix.contains("Missed sessions not checked for 1"),
+        "bug: the footer does not count the athlete whose missed sessions went unchecked: {appendix}"
+    );
+    assert!(
+        !appendix.contains("switched off") && !appendix.contains("unreadable"),
+        "bug: the footer tells the coach why an athlete went unchecked: {appendix}"
     );
     assert!(
         !asked[0].prompt.contains("planned_sessions_missed"),
@@ -568,8 +568,17 @@ async fn the_athletes_switch_takes_them_out_of_the_check_and_the_brief_says_so()
     );
     let (status, body) = get(&d.router(), "/api/coach/brief", &d.coach.auth).await;
     assert_eq!(status, 200, "{body:#}");
-    assert_eq!(body["last_run"]["missed_off"], 1, "{body:#}");
-    assert_eq!(body["last_run"]["missed_unreadable"], 0, "{body:#}");
+    assert_eq!(
+        body["last_run"]["missed_unchecked"], 1,
+        "bug: the brief does not serve the one count of unchecked athletes: {body:#}"
+    );
+    let served = body["last_run"]
+        .as_object()
+        .expect("bug: the last run is not an object");
+    assert!(
+        !served.contains_key("missed_off") && !served.contains_key("missed_unreadable"),
+        "bug: the brief still tells the coach who switched the check off: {body:#}"
+    );
 }
 
 /// The push half of delivery: compiled only where notifications are.

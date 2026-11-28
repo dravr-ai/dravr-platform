@@ -34,15 +34,15 @@ use crate::helpers::coach_roster_fixtures::{
 
 /// A group whose human coach is `coach`, with `athlete` sharing their
 /// training with them.
-struct Squad {
-    res: Arc<ServerContext>,
+pub(crate) struct Squad {
+    pub(crate) res: Arc<ServerContext>,
     router: Router,
-    group: Uuid,
-    coach: Person,
-    athlete: Person,
+    pub(crate) group: Uuid,
+    pub(crate) coach: Person,
+    pub(crate) athlete: Person,
 }
 
-async fn squad(label: &str) -> Squad {
+pub(crate) async fn squad(label: &str) -> Squad {
     let res = create_test_server_resources().await.unwrap();
     let coach = coach(&res, &format!("coach-{label}@routine.test"), "Casey Coach").await;
     let athlete = person(
@@ -73,7 +73,7 @@ impl Squad {
     }
 
     /// The caller's coach consents, as the apps read them.
-    async fn read(&self, authorization: &str) -> Value {
+    pub(crate) async fn read(&self, authorization: &str) -> Value {
         let (status, body) = get(&self.router, &self.path(), authorization).await;
         assert_eq!(
             status, 200,
@@ -83,7 +83,7 @@ impl Squad {
     }
 
     /// The caller answers with `body`.
-    async fn answer(&self, authorization: &str, body: &Value) -> (u16, Value) {
+    pub(crate) async fn answer(&self, authorization: &str, body: &Value) -> (u16, Value) {
         let response = AxumTestRequest::put(&self.path())
             .header("authorization", authorization)
             .json(body)
@@ -94,7 +94,7 @@ impl Squad {
     }
 
     /// `member`'s coach consents as stored on their membership.
-    async fn stored(&self, member: Uuid) -> CoachConsents {
+    pub(crate) async fn stored(&self, member: Uuid) -> CoachConsents {
         self.res
             .common
             .repos

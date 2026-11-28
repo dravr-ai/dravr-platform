@@ -47,9 +47,9 @@ use pierre_providers::request_budget::in_background;
 use pierre_runtime_context::require_tenant;
 use pierre_runtime_context::{GroupsCtx, MiddlewareCtx};
 use pierre_services::coach_consents::{
-    consent_offer, link_consents, link_offer, link_reads_wellness, routine_detection_notice_due,
-    set_coach_consents, wellness_notice_due, wellness_read_skipped, ConsentChange, ConsentOffer,
-    SensitiveWindow, WellnessReadSkip,
+    consent_offer, link_consents, link_offer, link_reads_wellness, missed_session_notice_due,
+    routine_detection_notice_due, set_coach_consents, wellness_notice_due, wellness_read_skipped,
+    ConsentChange, ConsentOffer, SensitiveWindow, WellnessReadSkip,
 };
 use pierre_services::coach_platform::{check_roster_transport, roster_platform};
 use pierre_services::delegated_connections::{
@@ -224,7 +224,8 @@ pub struct UpdateCoachConsentsRequest {
     pub assistant_read: Option<bool>,
     /// Turn on (`true`) or off (`false`) the coach being told, on To handle
     /// and in the morning brief, of the planned sessions the member missed
-    /// (carnet#1792)
+    /// (carnet#1792); every answer is stamped, `true` while already on
+    /// ("keep on" on the card) included
     #[serde(default)]
     pub missed_session_check: Option<bool>,
     /// Grant (`true`) or revoke (`false`) the coach being told, on To handle
@@ -285,11 +286,16 @@ pub struct CoachConsentsResponse {
     /// The group's coach is told of the planned sessions the member missed;
     /// on by default (carnet#1792)
     pub missed_session_check: bool,
-    /// When the member last turned `missed_session_check` on or off (RFC 3339)
+    /// When the member last answered for `missed_session_check` (RFC 3339):
+    /// turned it on or off, or "keep on" on the card
     pub missed_session_check_at: Option<String>,
     /// Whether the group has a human coach other than the member, so the
     /// member can turn `missed_session_check` off
     pub missed_session_check_supported: bool,
+    /// Whether the apps tell the member, once, that `missed_session_check`
+    /// is on: it is offered, they share with the coach, and they never
+    /// answered; any answer, "keep on" included, clears this
+    pub missed_session_notice_due: bool,
     /// The group's coach is told of a break longer than the member's usual
     /// ones while nothing is planned for them; off until granted (carnet#1792)
     pub routine_detection: bool,
@@ -774,6 +780,7 @@ impl DelegatedConnectionRoutes {
             missed_session_check: consents.missed_session_check,
             missed_session_check_at: consents.missed_session_check_at.map(Timestamp::to_rfc3339),
             missed_session_check_supported: offer.missed_session_check,
+            missed_session_notice_due: missed_session_notice_due(offer, membership),
             routine_detection: consents.routine_detection,
             routine_detection_at: consents.routine_detection_at.map(Timestamp::to_rfc3339),
             routine_detection_supported: offer.routine_detection,

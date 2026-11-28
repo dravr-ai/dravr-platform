@@ -457,6 +457,16 @@ pub struct LeftOut {
     pub missed_off: u32,
 }
 
+impl LeftOut {
+    /// How many athletes' missed sessions went unchecked, whatever the
+    /// reason: the one figure a coach is shown, so an athlete who switched
+    /// the check off reads as one whose calendar could not be read.
+    #[must_use]
+    pub const fn missed_unchecked(&self) -> u32 {
+        self.missed_unreadable.saturating_add(self.missed_off)
+    }
+}
+
 impl Routine {
     /// The schedule it fires on, when it is active and scheduled.
     #[must_use]
