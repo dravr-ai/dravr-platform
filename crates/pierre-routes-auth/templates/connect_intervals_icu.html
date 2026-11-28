@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<!-- ABOUTME: Hosted Intervals.icu connect page a chat link opens: authorize when offered, or athlete id + API key posted with the link-token -->
+<!-- ABOUTME: Hosted Intervals.icu connect page the picker opens: authorize when offered, or athlete id + API key posted with the connect session -->
 <!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; a plain form, so it works without script -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Copyright (c) 2026 dravr.ai -->
 <!--
   Hosted Intervals.icu connect page, reached from the connect picker.
   An athlete authorizes Dravr on Intervals.icu: while a client resolves for
-  it, the page leads with that authorization, a link to the link-token-authed
-  OAuth init. A coach links with their athlete id + personal API key instead,
+  it, the page leads with that authorization, a form POST of the connect
+  session to the picker's OAuth start, so no URL carries it. A coach links with their athlete id + personal API key instead,
   since only the key reads the athletes they coach: the form below collects
-  both and POSTs them with the signed connect link-token (the hidden `token`
-  field) to the same origin. With no client, the form is the only way in. The
+  both and POSTs them with the connect session (the hidden `token` field) to
+  the same origin. With no client, the form is the only way in. The
   server validates the pair against Intervals.icu before storing it, then
   redirects to the success page. The key is typed here over TLS — never into
   the chat transcript — and is never written back into the page.
@@ -37,11 +37,15 @@
         <div id="error-banner" class="alert alert-error" role="alert"{{ERROR_HIDDEN}}>{{ERROR_MESSAGE}}</div>
 
         <section id="phase-api-key">
-            <a class="btn btn-tertiary back-link" href="/providers/connect?token={{LINK_TOKEN_QUERY}}">&larr; {{t:hosted.common.back}}</a>
+            <a class="btn btn-tertiary back-link" href="/providers/connect?p={{PAGE_ID}}">&larr; {{t:hosted.common.back}}</a>
             <h1>{{ACCOUNT_TITLE}}</h1>
             <div id="authorize"{{AUTHORIZE_HIDDEN}}>
                 <p class="lead">{{t:hosted.intervals.authorizeNote}}</p>
-                <a class="btn btn-primary btn-block" id="authorize-intervals" href="/api/providers/connect/oauth-init/intervals_icu?token={{LINK_TOKEN_QUERY}}">{{t:shell.intervalsAuthorizeAction}}</a>
+                <form method="post" action="/api/providers/connect/oauth-init">
+                    <input type="hidden" name="token" value="{{LINK_TOKEN}}">
+                    <input type="hidden" name="provider" value="intervals_icu">
+                    <button type="submit" class="btn btn-primary btn-block" id="authorize-intervals">{{t:shell.intervalsAuthorizeAction}}</button>
+                </form>
                 <p class="fineprint"><strong>{{t:shell.intervalsCoachKeyAction}}</strong><br>{{t:hosted.intervals.coachNote}}</p>
             </div>
             <form id="api-key-form" method="post" action="/providers/connect/intervals_icu">

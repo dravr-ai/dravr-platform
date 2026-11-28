@@ -1,4 +1,4 @@
-// ABOUTME: Who is calling a session sign-in route: a Pierre session, a hosted sign-in session, or a connect link-token
+// ABOUTME: Who is calling a session sign-in route: a Pierre session, a hosted sign-in session, or a connect session
 // ABOUTME: Carries the hosted page's channel context so a sign-in it started posts back to its conversation
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,8 +7,8 @@
 use axum::http::HeaderMap;
 use pierre_core::errors::AppError;
 use pierre_middleware::provider_link_token::{
-    extract_bearer_link_token, verify_link_token, verify_signin_session_token,
-    ProviderLinkTokenClaims, CONNECT_PROVIDER,
+    extract_bearer_link_token, verify_connect_session_token, verify_link_token,
+    verify_signin_session_token, ProviderLinkTokenClaims,
 };
 use pierre_runtime_context::require_tenant_in;
 use tracing::warn;
@@ -53,10 +53,11 @@ pub(crate) struct LinkContext {
 /// Accepts two authentication methods, tried in order:
 /// 1. The bearer a hosted page signs in with: the sign-in session token the
 ///    hosted sign-in page minted when it burned its provider link-token, or the
-///    hosted connect picker's connect link-token. It reaches only the login,
-///    2FA, OTP, browser hand-over and cancel routes. A provider link-token
-///    itself is refused here: its page burned it, and a copy of its URL must
-///    sign in to nothing (carnet#1874).
+///    connect session the hosted connect picker minted when it burned its
+///    connect link-token. It reaches only the login, 2FA, OTP, browser
+///    hand-over and cancel routes. A link-token itself, of either scope, is
+///    refused here: its page burned it, and a copy of its URL must sign in to
+///    nothing (carnet#1874, carnet#1881).
 /// 2. A standard Pierre session (cookie or Bearer JWT) — used by the web/mobile
 ///    `SciotteLoginModal` component.
 ///
@@ -103,13 +104,13 @@ pub(crate) async fn authenticate(
 
 /// The claims of a hosted page's sign-in bearer in the `Authorization` header.
 ///
-/// That bearer is a sciotte sign-in session token or a connect link-token,
+/// That bearer is a sciotte sign-in session token or a connect session token,
 /// verified against the server's admin JWT secret.
 ///
 /// Returns None when the header is absent, not a Bearer token, or neither of
 /// those (so the caller falls through to normal auth, which refuses a
-/// link-token). A sciotte provider link-token is logged on its way to that
-/// refusal: the hosted page never sends one, so it is a copied link.
+/// link-token). A sciotte or connect link-token is logged on its way to that
+/// refusal: no hosted page sends one, so it is a copied link.
 fn try_verify_link_token_from_headers(
     resources: &AuthRoutesContext,
     headers: &HeaderMap,
@@ -120,9 +121,10 @@ fn try_verify_link_token_from_headers(
     if let Ok(claims) = verify_signin_session_token(token, secret, "sciotte") {
         return Some(claims);
     }
-    if let Ok(claims) = verify_link_token(token, secret, CONNECT_PROVIDER) {
+    if let Ok(claims) = verify_connect_session_token(token, secret) {
         return Some(claims);
     }
+    // The sciotte scope check also passes a connect-scoped link-token.
     if let Ok(claims) = verify_link_token(token, secret, "sciotte") {
         warn!(
             user_id = %claims.sub,

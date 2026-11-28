@@ -682,7 +682,7 @@ async fn the_hosted_picker_offers_no_garmin_grant_on_a_connected_card() {
             urlencoding::encode(&token)
         ))
         .header("accept-language", "en")
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
     };
 
     let (user_id, _user, tenant, _token) = athlete(&resources).await;

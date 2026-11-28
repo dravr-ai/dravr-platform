@@ -762,10 +762,14 @@ if [[ "$ROUTE_N" -eq 0 ]]; then
     FAILED=true
 else
     # Every file that could name an endpoint: the api-client, the web app, the
-    # SDK, and shared-constants (which carries generated route tables).
-    find packages/api-client/src frontend/src sdk/src packages/shared-constants/src \
-         \( -name '*.ts' -o -name '*.tsx' \) 2>/dev/null \
-        | grep -vE '__tests__|\.test\.|\.spec\.' > "$TMP/client_files.txt"
+    # SDK, shared-constants (which carries generated route tables), and the
+    # server-rendered hosted pages, whose scripts and forms call the server
+    # from the athlete's browser (the --all-routes mode reads them too).
+    {
+        find packages/api-client/src frontend/src sdk/src packages/shared-constants/src \
+             \( -name '*.ts' -o -name '*.tsx' \) 2>/dev/null
+        find crates -path '*/templates/*' -name '*.html' 2>/dev/null
+    } | grep -vE '__tests__|\.test\.|\.spec\.' > "$TMP/client_files.txt"
 
     : > "$TMP/orphan_routes.txt"
     if [[ -s "$TMP/client_files.txt" ]]; then

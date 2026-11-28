@@ -27,10 +27,10 @@
 use crate::common;
 use crate::helpers;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use helpers::axum_test::AxumTestRequest;
-use helpers::hosted_signin::hosted_signin_session;
+use helpers::hosted_signin::{connect_session, hosted_signin_session, opened_connect_page};
 use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_COMMON_ACCOUNT_TITLE, KEY_HOSTED_COMMON_BACK, KEY_HOSTED_COMMON_CREDENTIALS_NOTE,
     KEY_HOSTED_COMMON_EMAIL_LABEL, KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL,
@@ -39,13 +39,13 @@ use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_COMMON_SIGN_IN_EXPIRED, KEY_HOSTED_COMMON_SIGN_IN_REJECTED,
     KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE, KEY_HOSTED_COMMON_SUBTITLE,
     KEY_HOSTED_COMMON_SUBTITLE_NAMED, KEY_HOSTED_COMMON_YOUR_CHAT_APP, KEY_HOSTED_ERROR_HEADING,
-    KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_MISSING_TOKEN,
-    KEY_HOSTED_ERROR_OAUTH_START_FAILED, KEY_HOSTED_ERROR_PAGE_TITLE,
-    KEY_HOSTED_INTERVALS_API_KEY_REQUIRED, KEY_HOSTED_INTERVALS_ATHLETE_ID_REQUIRED,
-    KEY_HOSTED_INTERVALS_AUTHORIZE_NOTE, KEY_HOSTED_INTERVALS_COACH_NOTE,
-    KEY_HOSTED_INTERVALS_PAGE_TITLE, KEY_HOSTED_INTERVALS_STORAGE_NOTE,
-    KEY_HOSTED_PICKER_DATA_AVAILABLE, KEY_HOSTED_PICKER_HEADING, KEY_HOSTED_PICKER_PAGE_TITLE,
-    KEY_HOSTED_PICKER_SECURITY_NOTE, KEY_HOSTED_PICKER_TAG_API_KEY,
+    KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
+    KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_ERROR_OAUTH_START_FAILED,
+    KEY_HOSTED_ERROR_PAGE_TITLE, KEY_HOSTED_INTERVALS_API_KEY_REQUIRED,
+    KEY_HOSTED_INTERVALS_ATHLETE_ID_REQUIRED, KEY_HOSTED_INTERVALS_AUTHORIZE_NOTE,
+    KEY_HOSTED_INTERVALS_COACH_NOTE, KEY_HOSTED_INTERVALS_PAGE_TITLE,
+    KEY_HOSTED_INTERVALS_STORAGE_NOTE, KEY_HOSTED_PICKER_DATA_AVAILABLE, KEY_HOSTED_PICKER_HEADING,
+    KEY_HOSTED_PICKER_PAGE_TITLE, KEY_HOSTED_PICKER_SECURITY_NOTE, KEY_HOSTED_PICKER_TAG_API_KEY,
     KEY_HOSTED_PICKER_TAG_CONNECTED, KEY_HOSTED_SUCCESS_AUTO_CLOSE,
     KEY_HOSTED_SUCCESS_DATA_AVAILABLE, KEY_HOSTED_SUCCESS_HEADING,
     KEY_HOSTED_SUCCESS_HEADING_GENERIC, KEY_HOSTED_SUCCESS_RETURN_TO_CHAT,
@@ -117,6 +117,9 @@ struct Fixture {
     resources: Arc<ServerContext>,
     user_id: Uuid,
     tenant_id: TenantId,
+    /// The browser's cookies: the connect sessions of the picker pages it
+    /// opened, which their Intervals.icu pages read.
+    jar: Mutex<Vec<String>>,
 }
 
 /// A server and one athlete whose stored locale is `locale`.
@@ -152,6 +155,7 @@ async fn athlete(locale: &str) -> Fixture {
         resources,
         user_id,
         tenant_id,
+        jar: Mutex::new(Vec::new()),
     }
 }
 
@@ -198,13 +202,41 @@ impl Fixture {
         )
     }
 
+    /// The Intervals.icu page of a picker the connect link `link` opened in
+    /// this browser: its URL, with the picker's session cookie in the jar.
+    fn intervals_page_of(&self, link: &str) -> String {
+        let (url, cookie) = opened_connect_page(
+            "/providers/connect/intervals_icu",
+            link,
+            &self.resources.auth.admin_jwt_secret,
+        );
+        self.jar
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(cookie);
+        url
+    }
+
+    /// The Intervals.icu page of a picker this athlete's fresh link opened.
+    fn intervals_page(&self) -> String {
+        self.intervals_page_of(&self.connect_token())
+    }
+
     async fn get(&self, url: &str, accept_language: Option<&str>) -> String {
         let mut request = AxumTestRequest::get(url);
         if let Some(value) = accept_language {
             request = request.header("accept-language", value);
         }
+        let jar = self
+            .jar
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .join("; ");
+        if !jar.is_empty() {
+            request = request.header("cookie", &jar);
+        }
         request
-            .send(AuthRoutes::routes(self.resources.auth_routes_context()))
+            .send_opening_link(AuthRoutes::routes(self.resources.auth_routes_context()))
             .await
             .text()
     }
@@ -375,12 +407,14 @@ fn card_description(body: &str, target: &str) -> String {
 async fn a_stated_language_never_overrides_the_athletes_stored_locale() {
     let fixture = athlete("de").await;
     let german = Catalogue::new("de");
-    let token = fixture.connect_token();
-
+    // Each open burns its link, so each page opens from a fresh one.
     for url in [
-        format!("/providers/connect?token={token}"),
-        format!("/providers/connect?token={token}&lang=en&locale=en"),
-        format!("/providers/connect/intervals_icu?token={token}&lang=en"),
+        format!("/providers/connect?token={}", fixture.connect_token()),
+        format!(
+            "/providers/connect?token={}&lang=en&locale=en",
+            fixture.connect_token()
+        ),
+        format!("{}&lang=en", fixture.intervals_page()),
         "/providers/connect/success?channel=telegram&target=strava&locale=de&lang=en".to_owned(),
     ] {
         let body = fixture.get(&url, Some("en-US,en;q=0.9")).await;
@@ -403,12 +437,7 @@ async fn the_intervals_form_is_written_in_the_athletes_locale_in_all_five() {
         let fixture = athlete(locale).await;
         let catalogue = Catalogue::new(locale);
         let token = fixture.connect_token();
-        let body = fixture
-            .get(
-                &format!("/providers/connect/intervals_icu?token={token}"),
-                None,
-            )
-            .await;
+        let body = fixture.get(&fixture.intervals_page_of(&token), None).await;
 
         assert_lang(&body, locale, "the form");
         assert_fully_rendered(&body, &format!("{locale} form"));
@@ -462,7 +491,7 @@ async fn the_intervals_form_is_written_in_the_athletes_locale_in_all_five() {
         ] {
             let resp = AxumTestRequest::post("/providers/connect/intervals_icu")
                 .form(&[
-                    ("token", token.as_str()),
+                    ("token", fixture.session(&token).as_str()),
                     ("athlete_id", athlete_id),
                     ("api_key", api_key),
                 ])
@@ -497,7 +526,7 @@ async fn the_form_literals_read_in_french_and_german() {
         let token = fixture.connect_token();
         let refused = AxumTestRequest::post("/providers/connect/intervals_icu")
             .form(&[
-                ("token", token.as_str()),
+                ("token", fixture.session(&token).as_str()),
                 ("athlete_id", ""),
                 ("api_key", "a-key"),
             ])
@@ -628,8 +657,9 @@ async fn a_refused_link_is_explained_in_the_browsers_language() {
                 KEY_HOSTED_ERROR_MISSING_TOKEN,
             ),
             (
-                "/providers/connect/intervals_icu?token=not-a-jwt",
-                KEY_HOSTED_ERROR_INVALID_LINK,
+                // A page id this browser holds no session for.
+                "/providers/connect/intervals_icu?p=00000000-0000-0000-0000-000000000000",
+                KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
             ),
             (HOSTED_SIGNIN_PATH, KEY_HOSTED_ERROR_MISSING_TOKEN),
             (invalid_signin.as_str(), KEY_HOSTED_ERROR_INVALID_LINK),
@@ -762,10 +792,7 @@ async fn an_athlete_without_a_stored_locale_reads_the_resolvers_default() {
     .expect("mint connect token");
 
     let body = fixture
-        .get(
-            &format!("/providers/connect/intervals_icu?token={nobody}"),
-            Some("en-US"),
-        )
+        .get(&fixture.intervals_page_of(&nobody), Some("en-US"))
         .await;
     assert_lang(&body, DEFAULT_LOCALE, "the form of an unknown athlete");
     assert!(body.contains(&Catalogue::new("fr").html(KEY_HOSTED_COMMON_SUBTITLE, &[])));
@@ -827,6 +854,12 @@ impl Fixture {
         .await
     }
 
+    /// The connect session the picker exchanges the connect link `link` for:
+    /// what its forms post and its calls carry.
+    fn session(&self, link: &str) -> String {
+        connect_session(link, &self.resources.auth.admin_jwt_secret)
+    }
+
     /// A connect token for a link sent to `channel`.
     fn connect_token_from(&self, channel: &str) -> String {
         mint_connect_link_token(
@@ -841,13 +874,12 @@ impl Fixture {
 
     /// Every page a Telegram link opens, each from a fresh token.
     fn telegram_pages(&self) -> [(&'static str, String); 3] {
-        let token = self.connect_token();
         [
-            ("the picker", format!("/providers/connect?token={token}")),
             (
-                "the Intervals.icu form",
-                format!("/providers/connect/intervals_icu?token={token}"),
+                "the picker",
+                format!("/providers/connect?token={}", self.connect_token()),
             ),
+            ("the Intervals.icu form", self.intervals_page()),
             (
                 "the hosted login",
                 format!(
@@ -907,7 +939,7 @@ async fn a_channel_language_override_writes_the_pages_the_chat_links_to() {
     let token = fixture.connect_token();
     let refused = AxumTestRequest::post("/providers/connect/intervals_icu")
         .form(&[
-            ("token", token.as_str()),
+            ("token", fixture.session(&token).as_str()),
             ("athlete_id", ""),
             ("api_key", "a-key"),
         ])

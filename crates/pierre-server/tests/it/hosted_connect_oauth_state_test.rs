@@ -1,17 +1,18 @@
 // ABOUTME: Pins that a hosted-connect provider OAuth start sends the provider an opaque state
-// ABOUTME: The connect link token stays in the server-side state row, and the callback still returns the athlete to the picker
+// ABOUTME: The return URL stays in the server-side state row, and the callback still returns the athlete to the picker
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 //! Hosted connect OAuth state suite (carnet#1873).
 //!
-//! The hosted picker starts a provider's OAuth with a return URL that carries
-//! the athlete's connect link token. That URL used to ride base64-encoded in
+//! The hosted picker starts a provider's OAuth with a return URL to itself,
+//! which carried the athlete's connect link token until the picker moved to a
+//! session cookie (carnet#1881). That URL used to ride base64-encoded in
 //! the `state`, so the token reached the provider's authorize URL and every
 //! request log of our callback. These tests drive the real routes: the state
 //! the provider receives names nothing, the callback returns the athlete to the
-//! picker with its token from the row it redeems, and a state the server never
+//! picker from the row it redeems, with no token, and a state the server never
 //! issued — including one forged in the old shape — returns nobody there.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -28,7 +29,9 @@ use base64::Engine as _;
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use pierre_core::models::TenantId;
 use pierre_mcp_server::mcp::resources::ServerContext;
-use pierre_middleware::provider_link_token::mint_connect_link_token;
+use pierre_middleware::provider_link_token::{
+    mint_connect_link_token, verify_link_token, CONNECT_PROVIDER,
+};
 use pierre_routes_auth::AuthRoutes;
 use url::Url;
 use uuid::Uuid;
@@ -71,12 +74,14 @@ fn location(response: &AxumTestResponse) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The picker URL a hosted start returns the athlete to.
-fn picker_url(token: &str) -> String {
-    format!(
-        "{BASE_URL}/providers/connect?token={}",
-        urlencoding::encode(token)
-    )
+/// The picker URL a hosted start opened with `token` returns the athlete
+/// to: the picker page its session belongs to, named by the link's `jti`
+/// (a page id, no credential).
+fn picker_url(resources: &ServerContext, token: &str) -> String {
+    let page_id = verify_link_token(token, &resources.auth.admin_jwt_secret, CONNECT_PROVIDER)
+        .expect("verify connect token")
+        .jti;
+    format!("{BASE_URL}/providers/connect?p={page_id}")
 }
 
 /// Start Strava's OAuth from the hosted picker and return the provider's
@@ -133,7 +138,7 @@ async fn the_state_a_hosted_start_sends_the_provider_names_no_token_url_or_user(
 
     let authorize = start(&resources, &token).await;
     let state = state_of(&authorize);
-    let return_url = picker_url(&token);
+    let return_url = picker_url(&resources, &token);
     let encoded = URL_SAFE_NO_PAD.encode(return_url.as_bytes());
     let user = user_id.to_string();
     for (what, leak) in [
@@ -160,7 +165,7 @@ async fn the_state_a_hosted_start_sends_the_provider_names_no_token_url_or_user(
 }
 
 #[tokio::test]
-async fn the_callback_returns_the_athlete_to_the_picker_with_its_token() {
+async fn the_callback_returns_the_athlete_to_the_picker_without_a_token() {
     let (resources, user_id, tenant_id) = setup().await;
     let token = mint_connect_link_token(
         user_id,
@@ -184,11 +189,11 @@ async fn the_callback_returns_the_athlete_to_the_picker_with_its_token() {
         Some(
             format!(
                 "{}&provider=strava&success=false&error=access_denied",
-                picker_url(&token)
+                picker_url(&resources, &token)
             )
             .as_str()
         ),
-        "the athlete lands back on the hosted picker, connect token intact"
+        "the athlete lands back on the hosted picker, which re-opens from its session cookie and carries no token (carnet#1881)"
     );
 
     let replay = decline(&resources, &state).await;
@@ -216,7 +221,7 @@ async fn a_tampered_or_forged_state_returns_nobody_to_the_picker() {
     let forged = format!(
         "{user_id}:{}:{}",
         Uuid::new_v4(),
-        URL_SAFE_NO_PAD.encode(picker_url(&token).as_bytes())
+        URL_SAFE_NO_PAD.encode(picker_url(&resources, &token).as_bytes())
     );
     for (what, bad) in [("a tampered state", &tampered), ("a forged state", &forged)] {
         let response = decline(&resources, bad).await;
@@ -229,7 +234,7 @@ async fn a_tampered_or_forged_state_returns_nobody_to_the_picker() {
 
     let response = decline(&resources, &state).await;
     assert!(
-        location(&response).is_some_and(|to| to.contains("/providers/connect?token=")),
+        location(&response).is_some_and(|to| to.contains("/providers/connect?p=")),
         "the genuine state still redeems after the refused ones: {:?}",
         location(&response)
     );

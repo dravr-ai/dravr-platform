@@ -10,10 +10,12 @@
 //! ([`pierre_middleware::provider_link_token::mint_connect_link_token`]) and
 //! hands the user a `/providers/connect?token=...` URL. This page:
 //!
-//! 1. Validates the connect-scoped link-token (no nonce burn — the token stays
-//!    usable so the user can try one provider, fail, and try another; the
-//!    reusable window is capped by the deliberately short
-//!    `CONNECT_LINK_TOKEN_TTL_MINUTES`, not by a burn).
+//! 1. Opens the link once ([`crate::connect_session`]): the first open burns
+//!    the connect token, stores a connect session in an `HttpOnly` cookie and
+//!    redirects to `/providers/connect` with no token. A refresh, the return
+//!    from a provider's consent and the Back links re-render from that
+//!    cookie, so the athlete can try one provider, fail, and try another
+//!    while a copy of the link opens nothing (carnet#1881).
 //! 2. Renders the provider cards, computed from the SAME
 //!    [`crate::oauth::compute_providers_status`] the web/mobile onboarding uses,
 //!    so Strava and Garmin are OAuth-first while their seats remain and fall
@@ -21,21 +23,22 @@
 //!    goes back to the picker with a retry, Strava's with its credential
 //!    fallback.
 //! 3. Routes the user's choice to the session sign-in credential state machine
-//!    (`/api/providers/sciotte/*`), the link-token-authed OAuth init
-//!    (`/api/providers/connect/oauth-init/{provider}`), or — for Intervals.icu,
+//!    (`/api/providers/sciotte/*`, with the session as its bearer), the
+//!    session-authed OAuth start (a form POST to
+//!    `/api/providers/connect/oauth-init`), or — for Intervals.icu,
 //!    which an athlete authorizes and a coach links with an API key — the
 //!    hosted Intervals.icu page (`/providers/connect/intervals_icu`,
 //!    [`crate::connect_hosted_intervals`]), which offers both.
 //! 4. Under a card whose provider's own export this server imports through
 //!    the hosted import page, offers "Have an export? Import it": that page
 //!    (`/providers/connect/import?source=…`, [`crate::connect_hosted_import`]),
-//!    opened with the same link-token. After a grant whose history is not in
+//!    opened from the same session. After a grant whose history is not in
 //!    (Garmin), the page asks how to bring it in: sign in once, import the
 //!    export, or not now.
 //!
-//! Every page is written in the locale of the athlete the link-token names
+//! Every page is written in the locale of the athlete the session names
 //! ([`crate::hosted_page`]), from the dravr-contremaitre catalogue. A page
-//! with no verifiable token follows the browser's `Accept-Language`.
+//! with no verifiable session follows the browser's `Accept-Language`.
 //!
 //! Passwords and OAuth consent happen here over TLS — never in the chat
 //! transcript. Identity (`user_id` + `tenant_id`) comes from the signed token,
@@ -48,10 +51,11 @@ use crate::sciotte_hosted_templates::{exposure_notice, ExposureNotice};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
+use axum::Form;
 use pierre_contremaitre::hosted_strings::{
-    KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LOAD_FAILED, KEY_HOSTED_ERROR_MALFORMED_LINK,
-    KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_ERROR_NOTICE_REQUIRED,
-    KEY_HOSTED_ERROR_OAUTH_START_FAILED,
+    KEY_HOSTED_ERROR_LINK_ALREADY_OPENED, KEY_HOSTED_ERROR_LOAD_FAILED,
+    KEY_HOSTED_ERROR_MALFORMED_LINK, KEY_HOSTED_ERROR_MISSING_TOKEN,
+    KEY_HOSTED_ERROR_NOTICE_REQUIRED, KEY_HOSTED_ERROR_OAUTH_START_FAILED,
 };
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
@@ -62,9 +66,7 @@ use pierre_core::constants::oauth::INTERVALS_ICU;
 use pierre_core::constants::oauth_providers::offered_at_connect;
 use pierre_core::errors::AppError;
 use pierre_core::models::TenantId;
-use pierre_middleware::provider_link_token::{
-    verify_link_token, ProviderLinkTokenClaims, CONNECT_PROVIDER,
-};
+use pierre_middleware::provider_link_token::ProviderLinkTokenClaims;
 use pierre_providers::backend_resolver;
 use pierre_providers::sciotte_provider::SciotteTarget;
 use pierre_services::oauth_flow::{AuthUrlOptions, OAuthService};
@@ -73,8 +75,12 @@ use uuid::Uuid;
 use crate::card_seats::require_garmin_seat;
 use crate::connect_hosted_import::hosted_import_source;
 use crate::connect_hosted_templates;
+use crate::connect_session::{
+    open_connect_link, redirect_without_token, session_from_cookie, session_from_token,
+    with_session_cookie, ConnectSession, RefusedLink,
+};
 use crate::dead_grant::dead_grant_sign_in_url;
-use crate::hosted_page::{locale_for_reader, success_page_locale, PageStrings};
+use crate::hosted_page::{locale_for_claims, locale_for_reader, success_page_locale, PageStrings};
 use crate::oauth::compute_providers_status;
 use crate::oauth_start::{query_consents, require_oauth_start_notice};
 use crate::short_link::preferred_locale;
@@ -88,14 +94,41 @@ const HIDDEN_FROM_PICKER: &[&str] = &["synthetic", "synthetic_sleep"];
 /// Query parameters for the hosted connect page.
 #[derive(Debug, Deserialize)]
 pub(crate) struct ConnectPageQuery {
-    /// The signed connect link-token authorizing this page.
+    /// The signed connect link-token of a first open, which the page burns
+    /// and redirects away from. Absent, the page opens from the session
+    /// cookie of page `p`.
     pub token: Option<SecretString>,
+    /// The page id: which of the browser's connect session cookies the page
+    /// reads ([`crate::connect_session`]). No credential.
+    pub p: Option<String>,
+    /// The provider an OAuth round trip comes back from.
+    pub provider: Option<String>,
+    /// Whether that round trip connected it (`"true"`).
+    pub success: Option<String>,
+    /// The provider's refusal, when it did not.
+    pub error: Option<String>,
 }
 
-/// Query parameters for the hosted OAuth-init endpoint.
+impl ConnectPageQuery {
+    /// The OAuth result parameters, as query pairs to keep across the
+    /// redirect that drops the token (`&…` each, or empty).
+    fn oauth_result_query(&self) -> String {
+        [
+            ("provider", &self.provider),
+            ("success", &self.success),
+            ("error", &self.error),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.as_ref().map(|v| format!("&{key}={}", encode(v))))
+        .collect()
+    }
+}
+
+/// Query parameters of a chat-sent OAuth start
+/// (`oauth-init/{provider}?token=…`).
 #[derive(Debug, Deserialize)]
 pub(crate) struct ConnectOAuthInitQuery {
-    /// The signed connect link-token authorizing the OAuth start.
+    /// The connect link-token the chat link carries, burned on this open.
     pub token: Option<SecretString>,
     /// The athlete ticked the provider's notice on the picker (WHOOP's owner
     /// authorization) before this start.
@@ -103,6 +136,24 @@ pub(crate) struct ConnectOAuthInitQuery {
     pub tos_consent: bool,
     /// The offered consents the athlete ticked on the picker (Garmin's AI use
     /// and workout transfer), comma-separated.
+    #[serde(default)]
+    pub consents: Option<String>,
+}
+
+/// The picker's OAuth start: a form POST to `/api/providers/connect/oauth-init`
+/// carrying the connect session in its body, never in a URL.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ConnectOAuthStartForm {
+    /// The connect session the picker page carries.
+    #[serde(default)]
+    pub token: Option<SecretString>,
+    /// The provider whose authorization starts.
+    #[serde(default)]
+    pub provider: String,
+    /// The athlete ticked the provider's notice on the picker.
+    #[serde(default)]
+    pub tos_consent: bool,
+    /// The offered consents the athlete ticked, comma-separated.
     #[serde(default)]
     pub consents: Option<String>,
 }
@@ -153,8 +204,8 @@ struct ConnectProviderCard {
     /// The card's usr/pwd login copies its history once: the one-time
     /// sign-in a card whose history is still to bring in opens.
     history_sign_in: bool,
-    /// The hosted import page for the provider's own export, carrying the
-    /// connect link-token and the source, where this server imports it there.
+    /// The hosted import page for the provider's own export, by its source,
+    /// where this server imports it there. It opens from the session cookie.
     #[serde(skip_serializing_if = "Option::is_none")]
     archive_url: Option<String>,
     /// "oauth" (full-page redirect to consent), [`CREDENTIALS_KIND`] (the
@@ -178,7 +229,7 @@ struct ConnectProviderCard {
     notice: Option<ExposureNotice>,
     /// Where picking the card navigates, for a card whose flow is a hosted
     /// page of its own (the Intervals.icu page, with its authorization and
-    /// its API-key form): a same-origin path carrying the connect link-token.
+    /// its API-key form): a same-origin path, opened from the session cookie.
     /// Absent for the other OAuth cards and the session sign-in cards, whose flows the
     /// picker page runs itself.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -210,16 +261,6 @@ fn oauth_fallback(p: &ProviderStatus) -> bool {
         && p.seats_left.is_some_and(|left| left > 0)
 }
 
-/// Verify a connect-scoped link-token. A narrow per-provider token (e.g. a
-/// Canot-minted `provider:sciotte:login`) is rejected here — only a connect
-/// token may drive the picker and the OAuth-init endpoint.
-pub(crate) fn validate_connect_token(
-    resources: &AuthRoutesContext,
-    token: &str,
-) -> Result<ProviderLinkTokenClaims, AppError> {
-    verify_link_token(token, &resources.admin_jwt_secret, CONNECT_PROVIDER)
-}
-
 /// Map the provider catalogue into the picker's cards, applying the web
 /// onboarding OAuth-first decision tree. `strings` words each card's notice
 /// and description in the page's locale.
@@ -228,7 +269,7 @@ async fn build_connect_providers(
     strings: &PageStrings<'_>,
     user_id: Uuid,
     tenant_id: Option<Uuid>,
-    link_token: &str,
+    session: &ConnectSession,
 ) -> Result<Vec<ConnectProviderCard>, AppError> {
     let status = compute_providers_status(resources, user_id, tenant_id, strings.locale()).await?;
     let history = |p: &ProviderStatus| CardHistory {
@@ -238,7 +279,7 @@ async fn build_connect_providers(
             .history
             .archive_source
             .as_deref()
-            .and_then(|source| hosted_import_url(resources, link_token, source)),
+            .and_then(|source| hosted_import_url(resources, session, source)),
     };
 
     // The `sciotte` card already counts a native Strava OAuth grant as
@@ -345,10 +386,7 @@ async fn build_connect_providers(
                 target: INTERVALS_ICU.to_owned(),
                 consent_required: false,
                 notice: None,
-                form_url: Some(format!(
-                    "/providers/connect/{INTERVALS_ICU}?token={}",
-                    encode(link_token)
-                )),
+                form_url: Some(session.page_url(&format!("/providers/connect/{INTERVALS_ICU}"))),
                 login_identifier: "email",
                 oauth_fallback: false,
                 consents: offered_at_connect(&provider_name).collect(),
@@ -385,17 +423,17 @@ struct CardHistory {
     archive_url: Option<String>,
 }
 
-/// The hosted import page for `source`, opened with `link_token`, when this
-/// server imports that source there ([`hosted_import_source`]); else `None`.
+/// The hosted import page for `source` when this server imports that
+/// source there ([`hosted_import_source`]); else `None`.
 fn hosted_import_url(
     resources: &AuthRoutesContext,
-    link_token: &str,
+    session: &ConnectSession,
     source: &str,
 ) -> Option<String> {
     let source = hosted_import_source(resources, source)?;
     Some(format!(
-        "/providers/connect/import?token={}&source={}",
-        encode(link_token),
+        "{}&source={}",
+        session.page_url("/providers/connect/import"),
         encode(source)
     ))
 }
@@ -410,40 +448,99 @@ fn error_page(resources: &AuthRoutesContext, locale: &str, message_key: &str) ->
     .into_response()
 }
 
-/// GET `/providers/connect?token=...` — the hosted provider picker.
+/// The page a refused connect link shows: worded in the athlete's locale
+/// when the link verified, else in the browser's.
+pub(crate) async fn refused_link_page(
+    resources: &AuthRoutesContext,
+    headers: &HeaderMap,
+    refused: RefusedLink,
+) -> Response {
+    let locale = match refused.claims.as_ref() {
+        Some(claims) => locale_for_claims(resources, claims).await,
+        None => None,
+    }
+    .unwrap_or_else(|| preferred_locale(headers).to_owned());
+    error_page(resources, &locale, refused.message_key)
+}
+
+/// GET `/providers/connect` — the hosted provider picker.
+///
+/// Opened with `?token=` (the chat link), it burns the connect token and
+/// redirects to itself without it, storing the session cookie; opened
+/// without one, it renders from that cookie. An OAuth round trip that comes
+/// back to a browser holding no session (the provider's app handed the
+/// return to another browser) still shows its success: the connection is
+/// stored by the callback, whichever browser it returns to.
 pub(crate) async fn handle_connect_hosted_page(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
     Query(query): Query<ConnectPageQuery>,
 ) -> Response {
-    // Until the token names a user there is nobody's stored locale to read:
-    // the pages that refuse the link follow the browser's language.
-    let browser_locale = preferred_locale(&headers);
-    let Some(token) = query.token.as_ref().map(ExposeSecret::expose_secret) else {
-        return error_page(&resources, browser_locale, KEY_HOSTED_ERROR_MISSING_TOKEN);
-    };
+    if let Some(token) = query.token.as_ref().map(ExposeSecret::expose_secret) {
+        return match open_connect_link(&resources, &headers, token).await {
+            Ok(opened) => {
+                let location = format!(
+                    "{}{}",
+                    opened.session.page_url("/providers/connect"),
+                    query.oauth_result_query()
+                );
+                redirect_without_token(&location, opened)
+            }
+            Err(refused) => refused_link_page(&resources, &headers, refused).await,
+        };
+    }
 
-    let claims = match validate_connect_token(&resources, token) {
-        Ok(c) => c,
-        Err(e) => {
-            warn!(error = %e, "Rejected hosted connect page: invalid link-token");
-            return error_page(&resources, browser_locale, KEY_HOSTED_ERROR_INVALID_LINK);
+    let session = query
+        .p
+        .as_deref()
+        .and_then(|page_id| session_from_cookie(&resources, &headers, page_id));
+    let Some(session) = session else {
+        if query.success.as_deref() == Some("true") {
+            let strings =
+                PageStrings::new(&resources.messaging_strings, preferred_locale(&headers));
+            return Html(connect_hosted_templates::render_connect_success_page(
+                &strings,
+                "",
+                query.provider.as_deref().unwrap_or(""),
+            ))
+            .into_response();
         }
+        // A page id with no session behind it in this browser: the link was
+        // opened in another browser, or its session ended.
+        let message_key = if query.p.is_some() {
+            KEY_HOSTED_ERROR_LINK_ALREADY_OPENED
+        } else {
+            KEY_HOSTED_ERROR_MISSING_TOKEN
+        };
+        return error_page(&resources, preferred_locale(&headers), message_key);
     };
+    render_picker(&resources, &headers, &session).await
+}
 
+/// The picker for `session`, its cards drawn from the athlete's connections.
+async fn render_picker(
+    resources: &AuthRoutesContext,
+    headers: &HeaderMap,
+    session: &ConnectSession,
+) -> Response {
+    let claims = &session.claims;
     let Ok(user_id) = Uuid::parse_str(&claims.sub) else {
-        return error_page(&resources, browser_locale, KEY_HOSTED_ERROR_MALFORMED_LINK);
+        return error_page(
+            resources,
+            preferred_locale(headers),
+            KEY_HOSTED_ERROR_MALFORMED_LINK,
+        );
     };
 
-    // The link-token names the session's tenant; one it cannot parse asks
-    // for no notice, as a session without a tenant does.
+    // The session names the link's tenant; one it cannot parse asks for no
+    // notice, as a session without a tenant does.
     let tenant_id = Uuid::parse_str(&claims.tid).ok();
 
-    // The page is written in the stored locale of the athlete the token
+    // The page is written in the stored locale of the athlete the session
     // names, on the channel it names — resolved, never read from the request.
-    let locale = locale_for_reader(&resources, user_id, tenant_id, &claims.channel).await;
+    let locale = locale_for_reader(resources, user_id, tenant_id, &claims.channel).await;
     let strings = PageStrings::new(&resources.messaging_strings, locale);
-    let cards = build_connect_providers(&resources, &strings, user_id, tenant_id, token)
+    let cards = build_connect_providers(resources, &strings, user_id, tenant_id, session)
         .await
         .and_then(|cards| {
             let json = serde_json::to_value(&cards)
@@ -454,7 +551,7 @@ pub(crate) async fn handle_connect_hosted_page(
         Ok(cards) => cards,
         Err(e) => {
             warn!(user_id = %user_id, error = %e, "Could not read the user's connections for the hosted connect picker");
-            return error_page(&resources, strings.locale(), KEY_HOSTED_ERROR_LOAD_FAILED);
+            return error_page(resources, strings.locale(), KEY_HOSTED_ERROR_LOAD_FAILED);
         }
     };
 
@@ -466,35 +563,93 @@ pub(crate) async fn handle_connect_hosted_page(
         "Rendered hosted connect picker"
     );
 
-    Html(connect_hosted_templates::render_connect_page(
-        &strings,
-        token,
-        &claims.channel,
-        &providers,
-    ))
-    .into_response()
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(connect_hosted_templates::render_connect_page(
+            &strings,
+            session.token.expose_secret(),
+            &claims.channel,
+            &providers,
+        )),
+    )
+        .into_response()
 }
 
-/// GET `/api/providers/connect/oauth-init/{provider}?token=...`
+/// GET `/api/providers/connect/oauth-init/{provider}?token=...` — a
+/// chat-sent OAuth start (the reconnect notice's link).
 ///
-/// Link-token-authed OAuth initiation: recovers `user_id` + `tenant_id` from the
-/// connect token (no session cookie), applies the provider's notice
-/// precondition (`&tos_consent=true` carries the acceptance the picker took),
-/// mints the authorize URL via the shared [`OAuthService`], and 302-redirects
-/// the browser to the provider's consent screen. The existing session-less
-/// callback completes the exchange.
+/// The open burns the connect token and stores the session cookie, as the
+/// picker's first open does, so the provider's consent returns to a picker
+/// that renders from it. The same link opened again in the same browser
+/// resumes that session.
 pub(crate) async fn handle_connect_oauth_init(
     State(resources): State<AuthRoutesContext>,
+    headers: HeaderMap,
     Path(provider): Path<String>,
     Query(query): Query<ConnectOAuthInitQuery>,
 ) -> Response {
     let Some(token) = query.token.as_ref().map(ExposeSecret::expose_secret) else {
         return AppError::auth_invalid("Missing connect token").into_response();
     };
-    let claims = match validate_connect_token(&resources, token) {
-        Ok(c) => c,
-        Err(e) => return e.into_response(),
+    let opened = match open_connect_link(&resources, &headers, token).await {
+        Ok(opened) => opened,
+        Err(refused) => {
+            let mut page = refused_link_page(&resources, &headers, refused).await;
+            *page.status_mut() = StatusCode::UNAUTHORIZED;
+            return page;
+        }
     };
+    let response = start_connect_oauth(
+        &resources,
+        &opened.session.claims,
+        &provider,
+        query.tos_consent,
+        query.consents.as_deref(),
+    )
+    .await;
+    with_session_cookie(response, opened.set_cookie)
+}
+
+/// POST `/api/providers/connect/oauth-init` — the picker's OAuth start.
+///
+/// The connect session rides in the form body, never in a URL, and is what
+/// authorizes the start: a cross-site form cannot hold it.
+pub(crate) async fn handle_connect_oauth_start(
+    State(resources): State<AuthRoutesContext>,
+    Form(form): Form<ConnectOAuthStartForm>,
+) -> Response {
+    let token = form.token.as_ref().map_or("", ExposeSecret::expose_secret);
+    let session = match session_from_token(&resources, token) {
+        Ok(session) => session,
+        Err(e) => {
+            warn!(error = %e, provider = %form.provider, "Hosted connect: OAuth start without a live session");
+            return e.into_response();
+        }
+    };
+    start_connect_oauth(
+        &resources,
+        &session.claims,
+        &form.provider,
+        form.tos_consent,
+        form.consents.as_deref(),
+    )
+    .await
+}
+
+/// Start `provider`'s OAuth for the athlete `claims` names.
+///
+/// Recovers `user_id` + `tenant_id` from the claims (no app session cookie),
+/// applies the provider's notice precondition (`tos_consent` carries the
+/// acceptance the picker took), mints the authorize URL via the shared
+/// [`OAuthService`], and 302-redirects the browser to the provider's consent
+/// screen. The existing session-less callback completes the exchange.
+async fn start_connect_oauth(
+    resources: &AuthRoutesContext,
+    claims: &ProviderLinkTokenClaims,
+    provider: &str,
+    tos_consent: bool,
+    consents: Option<&str>,
+) -> Response {
     let (Ok(user_id), Ok(tenant_uuid)) =
         (Uuid::parse_str(&claims.sub), Uuid::parse_str(&claims.tid))
     else {
@@ -506,10 +661,10 @@ pub(crate) async fn handle_connect_oauth_init(
     // A dead grant reconnects through its hosted sign-in, never its OAuth
     // (carnet#1494), however the picker was reached.
     match dead_grant_sign_in_url(
-        &resources,
+        resources,
         user_id,
         tenant_id,
-        &provider,
+        provider,
         &claims.channel,
         false,
     )
@@ -526,38 +681,38 @@ pub(crate) async fn handle_connect_oauth_init(
     // without its acceptance goes back to the picker rather than on to the
     // provider.
     if let Err(e) = require_oauth_start_notice(
-        &resources,
+        resources,
         user_id,
         tenant_id,
-        &provider,
-        query.tos_consent,
-        &query_consents(query.consents.as_deref()),
+        provider,
+        tos_consent,
+        &query_consents(consents),
     )
     .await
     {
         warn!(provider = %provider, user_id = %user_id, error = %e, "Hosted connect: OAuth start refused");
         let locale =
-            locale_for_reader(&resources, user_id, Some(tenant_uuid), &claims.channel).await;
-        return error_page(&resources, &locale, KEY_HOSTED_ERROR_NOTICE_REQUIRED);
+            locale_for_reader(resources, user_id, Some(tenant_uuid), &claims.channel).await;
+        return error_page(resources, &locale, KEY_HOSTED_ERROR_NOTICE_REQUIRED);
     }
 
     // On return from the provider's consent screen, bounce back to THIS hosted
-    // picker (carrying the same connect token) rather than the SPA: on success
-    // the picker shows its success page or the history step, and on failure
-    // it offers the retry (Strava, its credential fallback) — so a channel
-    // user is never stranded on the SPA's "Connection Failed" page. The URL
-    // carries the connect token, so it is kept in the flow's server-side state
-    // row, never in the `state` the provider sees (carnet#1873); the callback
+    // picker rather than the SPA: on success the picker shows its success
+    // page or the history step, and on failure it offers the retry (Strava,
+    // its credential fallback) — so a channel user is never stranded on the
+    // SPA's "Connection Failed" page. The picker renders from the session
+    // cookie its page id names, so the URL carries no token (carnet#1881),
+    // and a cookie another site set beside it is never read; the callback
     // validates it against the redirect allowlist (same origin as base_url)
     // before honoring it.
     let return_url = format!(
-        "{}/providers/connect?token={}",
+        "{}/providers/connect?p={}",
         resources.config.base_url.trim_end_matches('/'),
-        encode(token)
+        encode(&claims.jti)
     );
 
     if let Some(back) =
-        back_to_picker_without_garmin_seat(&resources, user_id, tenant_id, &provider, &return_url)
+        back_to_picker_without_garmin_seat(resources, user_id, tenant_id, provider, &return_url)
             .await
     {
         return back;
@@ -569,7 +724,7 @@ pub(crate) async fn handle_connect_oauth_init(
         .get_auth_url(
             user_id,
             tenant_id,
-            &provider,
+            provider,
             AuthUrlOptions {
                 return_redirect: Some(&return_url),
             },
@@ -585,10 +740,10 @@ pub(crate) async fn handle_connect_oauth_init(
                 .into_response()
         }
         Err(e) => {
-            log_oauth_init_failure(&provider, &user_id, &e);
+            log_oauth_init_failure(provider, &user_id, &e);
             let locale =
-                locale_for_reader(&resources, user_id, Some(tenant_uuid), &claims.channel).await;
-            error_page(&resources, &locale, KEY_HOSTED_ERROR_OAUTH_START_FAILED)
+                locale_for_reader(resources, user_id, Some(tenant_uuid), &claims.channel).await;
+            error_page(resources, &locale, KEY_HOSTED_ERROR_OAUTH_START_FAILED)
         }
     }
 }
@@ -634,8 +789,8 @@ fn log_oauth_init_failure(provider: &str, user_id: &dyn Display, e: &AppError) {
 
 /// GET `/providers/connect/success` — shown after a successful connection.
 ///
-/// The picker and the Intervals.icu form send the connect token along, so the
-/// page is written in the locale of the athlete it names.
+/// The picker and the Intervals.icu form send the page's locale along, so
+/// this page reads in the same language.
 pub(crate) async fn handle_connect_hosted_success_page(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,

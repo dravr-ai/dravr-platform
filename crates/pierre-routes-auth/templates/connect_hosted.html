@@ -6,15 +6,16 @@
 <!--
   Hosted connect picker for channel-initiated provider connection.
   Mirrors the web onboarding decision tree: the user picks a provider, then
-  connects via OAuth (full-page redirect to the link-token-authed oauth-init),
-  the hosted Intervals.icu API-key form (full-page, same link-token),
+  connects via OAuth (a form POST of the connect session to the OAuth start),
+  the hosted Intervals.icu page (full-page, from the session cookie),
   or the credential sign-in state machine (the same credential API the
   web/mobile credential login uses). Under a card whose provider's export this
   server imports here, "Have an export? Import it" opens the hosted import
-  page with the same link-token. A grant whose history is not in (Garmin)
+  page from the same cookie. A grant whose history is not in (Garmin)
   goes straight into the one-time credential sign-in that copies it
-  (carnet#1472). The signed connect link-token is embedded
-  and sent as `Authorization: Bearer` on every API call. Passwords never leave
+  (carnet#1472). The connect session the server exchanged for the burned
+  link-token is embedded and sent as `Authorization: Bearer` on every API
+  call; no URL this page builds carries it (carnet#1881). Passwords never leave
   this TLS page — they are not typed into the chat transcript.
 -->
 <html lang="{{LANG}}">
@@ -396,21 +397,31 @@
                 window.location.assign('/providers/connect/success?' + qs);
             }
 
-            // Full-page redirect to the link-token-authed OAuth init, carrying
-            // the notice's acceptance when the athlete just gave it.
+            // Full-page form POST of the connect session to the OAuth start,
+            // carrying the notice's acceptance when the athlete just gave it.
+            // A POST keeps the session out of the URL, the history and the
+            // Referer the provider's page would see.
             // The boxes the athlete ticked on the picked card's consents phase
             // (Garmin's AI use and workout transfer): sent with its OAuth start
             // or its credentials, whichever the card goes on to.
             let connectConsents = [];
 
             function startOAuth(provider, accepted) {
-                const url = '/api/providers/connect/oauth-init/' + encodeURIComponent(provider)
-                    + '?token=' + encodeURIComponent(CONFIG.token)
-                    + (accepted ? '&tos_consent=true' : '')
-                    + (connectConsents.length
-                        ? '&consents=' + encodeURIComponent(connectConsents.join(','))
-                        : '');
-                window.location.assign(url);
+                const form = document.createElement('form');
+                form.method = 'post';
+                form.action = '/api/providers/connect/oauth-init';
+                const fields = { token: CONFIG.token, provider: provider };
+                if (accepted) fields.tos_consent = 'true';
+                if (connectConsents.length) fields.consents = connectConsents.join(',');
+                Object.keys(fields).forEach((name) => {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = name;
+                    input.value = fields[name];
+                    form.appendChild(input);
+                });
+                document.body.appendChild(form);
+                form.submit();
             }
 
             // The provider picked whose notice is on screen (WHOOP's owner
@@ -462,7 +473,7 @@
             function continueProvider(p) {
                 // A card with a hosted form of its own (the Intervals.icu
                 // API-key form): full-page navigation to the URL the server
-                // put on the card, which carries the same connect token.
+                // put on the card, which opens from the session cookie.
                 if (p.form_url) {
                     window.location.assign(p.form_url);
                     return;
@@ -764,7 +775,7 @@
                 const provider = params.get('provider') || '';
                 const ok = params.get('success') === 'true';
                 // Strip the OAuth result params so a reload doesn't re-trigger
-                // this; keep the connect token so a credential submit stays authed.
+                // this; the page keeps its session, so a credential submit stays authed.
                 const clean = new URL(window.location.href);
                 ['provider', 'success', 'error'].forEach((k) => clean.searchParams.delete(k));
                 window.history.replaceState({}, document.title, clean.pathname + clean.search);

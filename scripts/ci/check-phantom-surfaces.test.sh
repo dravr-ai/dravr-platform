@@ -172,6 +172,19 @@ TS
 commit "$root" "call it"
 expect "a {param} route a client interpolates passes" "$root" 0 HEAD~2
 
+# ...and a route a server-rendered hosted page posts to is called, as the
+# --all-routes mode already counts it.
+root="$(tree hosted)"
+commit "$root" base
+routes "$root" '        .route("/api/hosted/start", post(start))
+'
+mkdir -p "$root/crates/demo/templates"
+cat > "$root/crates/demo/templates/page.html" <<'HTML'
+<form method="post" action="/api/hosted/start"><button>Go</button></form>
+HTML
+commit "$root" "a hosted page posts to a new route"
+expect "a route a hosted template calls passes" "$root" 0 HEAD~1
+
 # ---------------------------------------------------------------------------
 # 3. A router mounted under a .nest prefix through a let binding
 # ---------------------------------------------------------------------------

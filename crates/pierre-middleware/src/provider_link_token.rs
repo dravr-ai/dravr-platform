@@ -33,10 +33,9 @@
 //!   token logs in only to the platform its `tgt` names.
 //! - **Bounded lifetime, tiered by scope**: provider-specific tokens get a
 //!   24-hour TTL (`PROVIDER_LINK_TOKEN_TTL_MINUTES`) so a reconnect nudge the
-//!   user reads hours later still resolves — they are nonce-burned on first
-//!   page load. Generic connect tokens are **not** nonce-burned (the picker
-//!   must survive refreshes and multi-provider connects), so they get a 1-hour
-//!   TTL (`CONNECT_LINK_TOKEN_TTL_MINUTES`) to cap the reusable window.
+//!   user reads hours later still resolves. Generic connect tokens get a
+//!   1-hour TTL (`CONNECT_LINK_TOKEN_TTL_MINUTES`). Both are nonce-burned on
+//!   their first open.
 //! - **Signed with `admin_jwt_secret`**: the same server-wide HMAC secret used for
 //!   admin-token hashing, so no new secret material is introduced.
 //! - **One-time page load**: each token's `jti` is burned on the first
@@ -45,10 +44,16 @@
 //!   nothing: the page's sign-in calls carry the session token that load minted,
 //!   which never appears in a URL and lives the sign-in flow's window
 //!   ([`SIGNIN_SESSION_TOKEN_TTL_MINUTES`]), never longer than the link (carnet#1874).
+//!   The connect picker burns its connect token the same way, on the first
+//!   open of the picker or of a chat-sent OAuth start, and keeps working
+//!   across refreshes and OAuth round trips on the *connect session* that
+//!   open minted ([`mint_connect_session_token`]), which no URL carries
+//!   (carnet#1881).
 //! - **Minted in-process only**: no HTTP route mints a provider or connect
 //!   token, so there is no caller to rate-limit; every mint follows a platform
-//!   decision about the user. The one exchange is the hosted import page, which
-//!   narrows a valid connect token into an *import* token
+//!   decision about the user. The exchanges only narrow a token the platform
+//!   minted: the hosted pages trade a burned link for a session, and the
+//!   hosted import page narrows a connect session into an *import* token
 //!   ([`mint_import_link_token`]) that reaches only the hosted import
 //!   endpoints of one source and never outlives the connect token.
 //! - **Replica-safe**: [`NonceStore`] is backed by
@@ -68,6 +73,10 @@ use uuid::Uuid;
 
 use pierre_core::errors::{AppError, AppResult};
 
+mod connect_session;
+
+pub use connect_session::{mint_connect_session_token, verify_connect_session_token};
+
 /// Default TTL for provider-specific link-tokens (24 hours).
 ///
 /// These tokens back the channel reconnect nudges a user reads whenever they
@@ -85,15 +94,14 @@ pub const PROVIDER_LINK_TOKEN_TTL_MINUTES: i64 = 24 * 60;
 /// TTL for *generic connect* link-tokens (1 hour) — deliberately much shorter
 /// than [`PROVIDER_LINK_TOKEN_TTL_MINUTES`].
 ///
-/// The connect picker never nonce-burns its token (the page must survive
-/// refreshes and multi-provider connects, see `connect_hosted`), so for the
-/// connect scope the token is a **reusable** bearer credential for its whole
-/// life — and the connect scope is a superset accepted by every per-provider
-/// endpoint. A 24-hour reusable superset credential sitting in chat transcripts
-/// and request logs is too wide a window; one hour still covers the in-chat
-/// flow (the connect Card is a direct reply to an active conversation, unlike
-/// the reauth nudge that must survive being read the next morning). An expired
-/// link degrades gracefully: the user asks again and gets a fresh Card.
+/// The connect scope is a superset: the picker it opens reaches every
+/// provider's connect. A 24-hour superset credential sitting in chat
+/// transcripts is too wide a window, even burned on its first open (the
+/// picker exchanges it for a session, [`mint_connect_session_token`]); one
+/// hour still covers the in-chat flow (the connect Card is a direct reply to
+/// an active conversation, unlike the reauth nudge that must survive being
+/// read the next morning). An expired link degrades gracefully: the user asks
+/// again and gets a fresh Card.
 pub const CONNECT_LINK_TOKEN_TTL_MINUTES: i64 = 60;
 
 /// JWT issuer claim for provider link-tokens
@@ -416,8 +424,9 @@ const SIGNIN_SESSION_TOKEN_AUDIENCE: &str = "pierre-hosted-signin-session";
 /// # Errors
 ///
 /// [`AppError::auth_invalid`] when `link` is a connect token's claims: the
-/// connect picker is not nonce-burned and keeps its own token; an internal
-/// error when JWT encoding fails.
+/// connect picker exchanges its own for a connect session
+/// ([`mint_connect_session_token`]); an internal error when JWT encoding
+/// fails.
 pub fn mint_signin_session_token(
     link: &ProviderLinkTokenClaims,
     admin_jwt_secret: &str,
@@ -497,7 +506,8 @@ pub fn import_scope(source: &str) -> String {
 }
 
 /// Mint an *import* link-token for the hosted import page, from the verified
-/// claims of the connect token that opened it.
+/// claims of the connect session that opened it (a connect token's claims,
+/// carried over by [`mint_connect_session_token`]).
 ///
 /// The import token is narrower than the connect token in every way:
 ///
@@ -511,8 +521,8 @@ pub fn import_scope(source: &str) -> String {
 ///   with the connect token if that comes first, so an exchange never extends
 ///   a link's life.
 ///
-/// The hosted import page mints it when a valid connect token opens the page:
-/// the one HTTP path that mints a link-token, and only by narrowing one the
+/// The hosted import page mints it when a valid connect session opens the
+/// page: an HTTP path that mints a link-token only by narrowing one the
 /// platform already minted.
 ///
 /// # Errors

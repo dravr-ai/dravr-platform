@@ -160,7 +160,7 @@ async fn connect_page_rejects_garbage_token() {
 
     let resp = AxumTestRequest::get("/providers/connect?token=not-a-jwt")
         .header("accept-language", "en")
-        .send(app)
+        .send_opening_link(app)
         .await;
 
     assert_eq!(resp.status(), 200);
@@ -197,7 +197,7 @@ async fn connect_page_rejects_narrow_sciotte_token() {
         urlencoding::encode(&narrow)
     ))
     .header("accept-language", "en")
-    .send(app)
+    .send_opening_link(app)
     .await;
 
     assert_eq!(resp.status(), 200);
@@ -219,7 +219,7 @@ async fn connect_page_renders_picker_for_valid_connect_token() {
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(app)
+    .send_opening_link(app)
     .await;
 
     assert_eq!(resp.status(), 200);
@@ -272,7 +272,7 @@ async fn connect_page_merges_strava_oauth_connection_into_card() {
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(app)
+    .send_opening_link(app)
     .await;
 
     assert_eq!(resp.status(), 200);
@@ -297,7 +297,7 @@ async fn connect_page_shows_garmin_connected_on_an_api_row_alone() {
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(app)
+    .send_opening_link(app)
     .await;
 
     assert_eq!(resp.status(), 200);
@@ -327,7 +327,7 @@ async fn connect_page_shows_garmin_connected_on_the_mirror_row() {
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(app)
+    .send_opening_link(app)
     .await;
 
     assert_eq!(resp.status(), 200);
@@ -441,13 +441,16 @@ async fn success_page_renders_with_channel_and_target() {
 #[tokio::test]
 async fn connect_page_offers_trainingpeaks_and_lights_it_on_the_mirror_row() {
     let (resources, user_id, tenant_id) = test_setup().await;
-    let url = format!(
-        "/providers/connect?token={}",
-        urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
-    );
+    // Each open burns its link: every GET opens a fresh one.
+    let url = || {
+        format!(
+            "/providers/connect?token={}",
+            urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
+        )
+    };
 
-    let before = AxumTestRequest::get(&url)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+    let before = AxumTestRequest::get(&url())
+        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
         .await;
     assert_eq!(before.status(), 200);
     let body = before.text();
@@ -465,8 +468,8 @@ async fn connect_page_offers_trainingpeaks_and_lights_it_on_the_mirror_row() {
         oauth_providers::SCIOTTE_TRAININGPEAKS,
     )
     .await;
-    let after = AxumTestRequest::get(&url)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+    let after = AxumTestRequest::get(&url())
+        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
         .await
         .text();
     assert!(
@@ -671,13 +674,16 @@ fn picker_card<'a>(cards: &'a [serde_json::Value], target: &str) -> &'a serde_js
 async fn picker_asks_each_provider_for_its_own_notice() {
     let (resources, user_id, tenant_id) = test_setup().await;
     arm_notice(&resources, user_id).await;
-    let url = format!(
-        "/providers/connect?token={}",
-        urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
-    );
+    // Each open burns its link: every GET opens a fresh one.
+    let url = || {
+        format!(
+            "/providers/connect?token={}",
+            urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
+        )
+    };
 
-    let body = AxumTestRequest::get(&url)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+    let body = AxumTestRequest::get(&url())
+        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
         .await
         .text();
     assert!(body.contains("id=\"consent-block\" hidden>"));
@@ -740,8 +746,8 @@ async fn picker_asks_each_provider_for_its_own_notice() {
         .record_provider_terms(user_id, TP_NOTICE_BACKEND, tp_terms_version())
         .await
         .unwrap();
-    let accepted = AxumTestRequest::get(&url)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+    let accepted = AxumTestRequest::get(&url())
+        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
         .await
         .text();
     let cards = picker_cards(&accepted);
@@ -797,12 +803,15 @@ async fn expired_short_link_page_draws_with_the_boreal_sheet() {
 async fn an_unarmed_account_is_asked_for_no_notice() {
     let (resources, user_id, tenant_id) = test_setup().await;
 
-    let url = format!(
-        "/providers/connect?token={}",
-        urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
-    );
-    let body = AxumTestRequest::get(&url)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+    // Each open burns its link: every GET opens a fresh one.
+    let url = || {
+        format!(
+            "/providers/connect?token={}",
+            urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
+        )
+    };
+    let body = AxumTestRequest::get(&url())
+        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
         .await
         .text();
     let cards = picker_cards(&body);
@@ -836,13 +845,16 @@ async fn picker_cards_carry_the_served_description() {
         .update_locale(user_id, "fr")
         .await
         .expect("set the user's locale");
-    let url = format!(
-        "/providers/connect?token={}",
-        urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
-    );
+    // Each open burns its link: every GET opens a fresh one.
+    let url = || {
+        format!(
+            "/providers/connect?token={}",
+            urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
+        )
+    };
 
-    let body = AxumTestRequest::get(&url)
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+    let body = AxumTestRequest::get(&url())
+        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
         .await
         .text();
     let cards = picker_cards(&body);
@@ -892,7 +904,7 @@ fn every_channel() -> [ChannelType; 5] {
 async fn page(resources: &Arc<ServerContext>, url: &str) -> String {
     let resp = AxumTestRequest::get(url)
         .header("accept-language", "en")
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
         .await;
     assert_eq!(resp.status(), 200, "{url} renders");
     resp.text()
@@ -1094,7 +1106,7 @@ async fn garmin_picker_card(
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
     .await;
     assert_eq!(
         resp.status(),
@@ -1234,7 +1246,7 @@ async fn a_sign_in_first_strava_card_falls_back_to_the_strava_oauth() {
             "/providers/connect?token={}",
             urlencoding::encode(&token)
         ))
-        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
         .await;
         picker_card(&picker_cards(&resp.text()), "strava").clone()
     };
@@ -1325,7 +1337,7 @@ async fn a_garmin_grant_with_no_history_names_its_sign_in_and_offers_no_choice()
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
     .await
     .text();
     // The page's script, which opens that sign-in on the return and on a tap,
