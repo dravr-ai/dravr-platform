@@ -26,6 +26,12 @@
 //! ([`RoutineRepository::mark_listed_acted`]).
 //!
 //! Every statement is keyed by `tenant_id`.
+//!
+//! A row whose kind, scope or trigger this binary does not know — written by
+//! a newer one, read here after a rollback or during a rolling deploy — is
+//! not a routine of this binary ([`DecodedRoutine::Unknown`]): a list read
+//! leaves it out and a read of that one row answers `None`, each with a
+//! warning. Every other row of the tenant is still read.
 
 use std::fmt;
 
@@ -37,18 +43,21 @@ use pierre_core::models::{
     BriefSettings, CheckInCadence, LeftOut, Routine, RoutineKind, RoutineRun, RoutineScope,
     RoutineState, RoutineTrigger, RunOutcome, Schedule, TenantId, Weekdays,
 };
+use tracing::warn;
 use uuid::Uuid;
 
 /// The routines the engine reads and schedules.
 #[async_trait]
 pub trait RoutineRepository: Send + Sync {
-    /// Every active routine of `tenant_id`, oldest first.
+    /// Every active routine of `tenant_id` this binary knows, oldest first.
     async fn active_routines(&self, tenant_id: TenantId) -> AppResult<Vec<Routine>>;
 
-    /// One routine of `tenant_id`, or `None` when it is gone.
+    /// One routine of `tenant_id`, or `None` when it is gone or is of a kind,
+    /// scope or trigger this binary does not know.
     async fn routine(&self, tenant_id: TenantId, id: Uuid) -> AppResult<Option<Routine>>;
 
-    /// The built-in routine of `kind` that `owner_user_id` has, if any.
+    /// The built-in routine of `kind` that `owner_user_id` has, if any this
+    /// binary can read.
     async fn builtin_routine(
         &self,
         tenant_id: TenantId,
@@ -348,6 +357,9 @@ pub(crate) fn check_in_routine_columns(cadence: CheckInCadence) -> (i64, i64, &'
     )
 }
 
+/// The stored `trigger_kind` of the one trigger this binary reads.
+const SCHEDULE_TRIGGER: &str = "schedule";
+
 /// One routine row, decoded column by column by the backend that read it.
 #[derive(Debug)]
 pub(crate) struct RoutineColumns {
@@ -367,19 +379,82 @@ pub(crate) struct RoutineColumns {
     pub settings: Option<String>,
 }
 
+/// What a routine row decodes to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DecodedRoutine {
+    /// A routine this binary reads.
+    Known(Routine),
+    /// A row whose kind, scope or trigger this binary does not know: one a
+    /// newer binary wrote.
+    Unknown(UnknownRoutine),
+}
+
+/// A routine row this binary cannot read, and the stored value it stopped at.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct UnknownRoutine {
+    /// The routine's id.
+    pub id: Uuid,
+    /// The owner's tenant.
+    pub tenant_id: Uuid,
+    /// The column holding the value: `kind`, `scope` or `trigger_kind`.
+    pub column: &'static str,
+    /// The stored spelling this binary does not know.
+    pub value: String,
+}
+
+impl DecodedRoutine {
+    /// The routine, or `None` with a warning for a row this binary does not
+    /// know.
+    pub(crate) fn known(self) -> Option<Routine> {
+        match self {
+            Self::Known(routine) => Some(routine),
+            Self::Unknown(unknown) => {
+                warn!(
+                    routine_id = %unknown.id,
+                    tenant_id = %unknown.tenant_id,
+                    column = unknown.column,
+                    value = %unknown.value,
+                    "Routines: a row this binary does not know was left out of the read"
+                );
+                None
+            }
+        }
+    }
+}
+
 impl RoutineColumns {
-    /// The routine the columns describe.
+    /// The routine the columns describe, or the row as
+    /// [`DecodedRoutine::Unknown`] when its kind, scope or trigger is a
+    /// spelling this binary does not know. Those three are read before
+    /// anything else: the other columns of a row a newer binary wrote mean
+    /// what that binary says, so nothing here judges them.
     ///
     /// # Errors
     ///
-    /// A database error naming the column when a stored spelling is not one
-    /// the model reads, or a timestamp is out of range.
-    pub(crate) fn into_routine(self) -> AppResult<Routine> {
+    /// A database error naming the column when a known routine's state, days,
+    /// hour or settings is not readable, or a timestamp is out of range.
+    pub(crate) fn into_routine(self) -> AppResult<DecodedRoutine> {
         let bad = |column: &str, value: &dyn fmt::Debug| {
             AppError::database(format!("routines.{column} {value:?} is not readable"))
         };
-        let kind = RoutineKind::parse(&self.kind).ok_or_else(|| bad("kind", &self.kind))?;
-        let scope = RoutineScope::parse(&self.scope).ok_or_else(|| bad("scope", &self.scope))?;
+        let (id, tenant_id) = (self.id, self.tenant_id);
+        let unknown = |column: &'static str, value: String| {
+            Ok(DecodedRoutine::Unknown(UnknownRoutine {
+                id,
+                tenant_id,
+                column,
+                value,
+            }))
+        };
+        let Some(kind) = RoutineKind::parse(&self.kind) else {
+            return unknown("kind", self.kind);
+        };
+        let Some(scope) = RoutineScope::parse(&self.scope) else {
+            return unknown("scope", self.scope);
+        };
+        if self.trigger_kind != SCHEDULE_TRIGGER {
+            return unknown("trigger_kind", self.trigger_kind);
+        }
         let state = RoutineState::parse(&self.state_label)
             .ok_or_else(|| bad("state", &self.state_label))?;
         let days = u8::try_from(self.days_mask)
@@ -388,18 +463,15 @@ impl RoutineColumns {
             .ok_or_else(|| bad("days_mask", &self.days_mask))?;
         let hour =
             u32::try_from(self.local_hour).map_err(|_| bad("local_hour", &self.local_hour))?;
-        let trigger = match self.trigger_kind.as_str() {
-            // A schedule with no day is a paused check-in's: no trigger to read.
-            "schedule" => Schedule::try_new(days, hour).map(RoutineTrigger::Schedule),
-            other => return Err(bad("trigger_kind", &other)),
-        };
+        // A schedule with no day is a paused check-in's: no trigger to read.
+        let trigger = Schedule::try_new(days, hour).map(RoutineTrigger::Schedule);
         let at = |column: &str, ms: Option<i64>| {
             ms.map(|ms| Timestamp::from_epoch_millis(ms).map_err(|_| bad(column, &ms)))
                 .transpose()
         };
-        Ok(Routine {
-            id: self.id,
-            tenant_id: TenantId::from_uuid(self.tenant_id),
+        Ok(DecodedRoutine::Known(Routine {
+            id,
+            tenant_id: TenantId::from_uuid(tenant_id),
             owner_user_id: self.owner_user_id,
             kind,
             scope,
@@ -417,13 +489,15 @@ impl RoutineColumns {
                 .transpose()
                 .map_err(|_| bad("settings", &self.settings))?
                 .unwrap_or_default(),
-        })
+        }))
     }
 }
 
 macro_rules! impl_routine_repository {
     ($ty:ty, $ids:ident, $row:ty) => {
-        fn routine_from_row(row: &$row) -> AppResult<Routine> {
+        fn routine_from_row(
+            row: &$row,
+        ) -> AppResult<$crate::repositories::routines::DecodedRoutine> {
             fn column<'r, T>(row: &'r $row, name: &str) -> AppResult<T>
             where
                 T: sqlx::Decode<'r, <$row as sqlx::Row>::Database>
@@ -459,7 +533,11 @@ macro_rules! impl_routine_repository {
                     .fetch_all(self.pool())
                     .await
                     .map_err(|e| AppError::database(format!("Failed to list routines: {e}")))?;
-                rows.iter().map(routine_from_row).collect()
+                let mut routines = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    routines.extend(routine_from_row(row)?.known());
+                }
+                Ok(routines)
             }
 
             async fn routine(&self, tenant_id: TenantId, id: Uuid) -> AppResult<Option<Routine>> {
@@ -469,7 +547,11 @@ macro_rules! impl_routine_repository {
                     .fetch_optional(self.pool())
                     .await
                     .map_err(|e| AppError::database(format!("Failed to read a routine: {e}")))?;
-                row.as_ref().map(routine_from_row).transpose()
+                Ok(row
+                    .as_ref()
+                    .map(routine_from_row)
+                    .transpose()?
+                    .and_then($crate::repositories::routines::DecodedRoutine::known))
             }
 
             async fn builtin_routine(
@@ -487,7 +569,11 @@ macro_rules! impl_routine_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to read a built-in routine: {e}"))
                     })?;
-                row.as_ref().map(routine_from_row).transpose()
+                Ok(row
+                    .as_ref()
+                    .map(routine_from_row)
+                    .transpose()?
+                    .and_then($crate::repositories::routines::DecodedRoutine::known))
             }
 
             async fn schedule_routine(
@@ -698,3 +784,98 @@ macro_rules! impl_routine_repository {
     };
 }
 pub(crate) use impl_routine_repository;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An active daily check-in at 08:00, as its columns are stored.
+    fn check_in_columns() -> RoutineColumns {
+        RoutineColumns {
+            id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            owner_user_id: Uuid::new_v4(),
+            kind: "check_in".to_owned(),
+            scope: "me".to_owned(),
+            trigger_kind: "schedule".to_owned(),
+            days_mask: 127,
+            local_hour: 8,
+            state_label: "active".to_owned(),
+            next_slot_ms: None,
+            next_fire_ms: None,
+            deferrals: 0,
+            last_fired_at_ms: None,
+            settings: None,
+        }
+    }
+
+    #[test]
+    fn a_known_row_decodes_to_its_routine() {
+        let decoded = check_in_columns().into_routine().unwrap();
+        let DecodedRoutine::Known(routine) = decoded else {
+            panic!("bug: a check-in row this binary wrote decoded as unknown: {decoded:?}");
+        };
+        assert_eq!(
+            routine.kind,
+            RoutineKind::CheckIn,
+            "bug: a check-in row reads back as another kind"
+        );
+        assert!(
+            routine.schedule().is_some(),
+            "bug: a daily 08:00 check-in reads back with no schedule"
+        );
+    }
+
+    #[test]
+    fn a_kind_scope_or_trigger_from_a_newer_binary_decodes_as_unknown() {
+        type Set = fn(&mut RoutineColumns, String);
+        let cases: [(&str, &str, Set); 3] = [
+            ("kind", "custom", |columns, value| columns.kind = value),
+            ("scope", "group", |columns, value| columns.scope = value),
+            ("trigger_kind", "event", |columns, value| {
+                columns.trigger_kind = value;
+            }),
+        ];
+        for (column, value, set) in cases {
+            let mut columns = check_in_columns();
+            // A newer binary's row need not carry an hour this one accepts.
+            columns.local_hour = -1;
+            set(&mut columns, value.to_owned());
+            let (id, tenant_id) = (columns.id, columns.tenant_id);
+            assert_eq!(
+                columns.into_routine().unwrap(),
+                DecodedRoutine::Unknown(UnknownRoutine {
+                    id,
+                    tenant_id,
+                    column,
+                    value: value.to_owned(),
+                }),
+                "bug: a row with {column} {value:?} is not reported as unknown by that column"
+            );
+        }
+    }
+
+    #[test]
+    fn a_corrupt_known_row_still_fails() {
+        type Corrupt = fn(&mut RoutineColumns);
+        let cases: [(&str, Corrupt); 5] = [
+            ("state", |columns| {
+                "archived".clone_into(&mut columns.state_label);
+            }),
+            ("days_mask", |columns| columns.days_mask = 255),
+            ("local_hour", |columns| columns.local_hour = -1),
+            ("deferrals", |columns| columns.deferrals = -1),
+            ("settings", |columns| {
+                columns.settings = Some("not json".to_owned());
+            }),
+        ];
+        for (column, corrupt) in cases {
+            let mut columns = check_in_columns();
+            corrupt(&mut columns);
+            assert!(
+                columns.into_routine().is_err(),
+                "bug: a known row with an unreadable {column} was tolerated"
+            );
+        }
+    }
+}
