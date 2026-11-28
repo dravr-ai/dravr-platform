@@ -19,8 +19,9 @@ import {
 } from '@pierre/chat-utils';
 import { FoldedTurnTrail, LiveTurnIndicator, LiveTurnLine } from '../TurnTrail';
 
-function withTool(trail: TurnTrail, id: string, title: string, status: string): TurnTrail {
-  return reduceTurnTrail(trail, { type: 'progress', progress: { kind: 'tool', id, title, status } });
+/** A tool frame as the server sends it, with the step key it chose for the tool. */
+function withTool(trail: TurnTrail, id: string, title: string, status: string, step: string): TurnTrail {
+  return reduceTurnTrail(trail, { type: 'progress', progress: { kind: 'tool', id, title, status, step } });
 }
 
 describe('LiveTurnIndicator', () => {
@@ -61,13 +62,13 @@ describe('LiveTurnIndicator', () => {
   });
 
   it('checks finished steps and spins on the running one', () => {
-    let trail = withTool(startTurnTrail(Date.now()), 'c1', 'get_training_plan', 'Completed');
-    trail = withTool(trail, 'c2', 'list_workout_templates', 'InProgress');
+    let trail = withTool(startTurnTrail(Date.now()), 'c1', 'get_training_plan', 'Completed', 'chat.turn.step.readPlan');
+    trail = withTool(trail, 'c2', 'list_workout_templates', 'InProgress', 'chat.turn.step.pickWorkouts');
     render(<LiveTurnIndicator trail={trail} />);
     const done = screen.getAllByTestId('turn-step-done');
     expect(done).toHaveLength(1);
-    expect(done[0]).toHaveTextContent(i18n.t(TURN_STEP_KEYS.readPlan));
-    expect(screen.getByTestId('turn-current-step')).toHaveTextContent(i18n.t(TURN_STEP_KEYS.pickWorkouts));
+    expect(done[0]).toHaveTextContent(i18n.t('chat.turn.step.readPlan'));
+    expect(screen.getByTestId('turn-current-step')).toHaveTextContent(i18n.t('chat.turn.step.pickWorkouts'));
   });
 
   it('times a restored turn from when its question was asked, with no steps', () => {
@@ -76,6 +77,24 @@ describe('LiveTurnIndicator', () => {
       i18n.t(TURN_TRAIL_KEYS.elapsedMinutes, { minutes: 2, seconds: 14 }),
     );
     expect(screen.queryByTestId('turn-step-done')).not.toBeInTheDocument();
+  });
+});
+
+describe('a step key the catalogue does not carry', () => {
+  it('reads as the generic step, never as the key, live and folded', async () => {
+    const unknown = 'chat.turn.step.notInThisCatalogue';
+    const running = withTool(startTurnTrail(Date.now()), 'c1', 'new_tool', 'InProgress', unknown);
+    const { unmount } = render(<LiveTurnIndicator trail={running} />);
+    expect(screen.getByTestId('turn-current-step')).toHaveTextContent(i18n.t(TURN_STEP_KEYS.lookingUp));
+    expect(screen.getByTestId('turn-current-step')).not.toHaveTextContent(unknown);
+    unmount();
+
+    const start = Date.now() - 20_000;
+    let trail = withTool(startTurnTrail(start), 'c1', 'new_tool', 'Completed', unknown);
+    trail = reduceTurnTrail(trail, { type: 'finished', at: start + 20_000 });
+    render(<FoldedTurnTrail trail={trail} />);
+    await userEvent.click(screen.getByRole('button'));
+    expect(screen.getByTestId('turn-trail-steps')).toHaveTextContent(i18n.t(TURN_STEP_KEYS.lookingUp));
   });
 });
 
@@ -97,8 +116,8 @@ describe('FoldedTurnTrail', () => {
   });
 
   it('folds a long turn into its duration and steps, and opens into them', async () => {
-    let trail = withTool(startTurnTrail(start), 'c1', 'recommend_plan_flavour', 'Completed');
-    trail = withTool(trail, 'c2', 'save_training_plan', 'Completed');
+    let trail = withTool(startTurnTrail(start), 'c1', 'recommend_plan_flavour', 'Completed', 'chat.turn.step.choosePlanApproach');
+    trail = withTool(trail, 'c2', 'save_training_plan', 'Completed', 'chat.turn.step.savePlan');
     trail = reduceTurnTrail(trail, { type: 'finished', at: start + 420_000 });
     render(<FoldedTurnTrail trail={trail} />);
 
@@ -109,7 +128,7 @@ describe('FoldedTurnTrail', () => {
     expect(screen.queryByTestId('turn-trail-steps')).not.toBeInTheDocument();
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('turn-trail-steps')).toHaveTextContent(i18n.t(TURN_STEP_KEYS.choosePlanApproach));
+    expect(screen.getByTestId('turn-trail-steps')).toHaveTextContent(i18n.t('chat.turn.step.choosePlanApproach'));
   });
 
   it('says only how long a long turn took when it called no tool', () => {

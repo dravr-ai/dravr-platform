@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: A running turn as the steps it has taken, the time it has run and the line it folds into when its reply lands
-// ABOUTME: One reducer and one label table for both chat UIs; each client only paints what it returns
+// ABOUTME: One reducer for both chat UIs; a step's words are the key the server sent, each client only paints them
 
 import type { AwaitingReply, Message, TurnProgress } from '@pierre/shared-types';
 
@@ -35,46 +35,26 @@ const STAGE_STARTED = 'started';
 /** The stage in which the server reads the question and builds the prompt. */
 const PROMPT_ASSEMBLY_STAGE = 'prompt_assembly';
 
-/** Catalogue keys of the steps a turn takes, by what the step does. */
+/**
+ * Catalogue keys of the turn's own phases, and of the step a tool call reads
+ * as when its frame names none the client can use.
+ *
+ * What a tool call does for the athlete is the server's to say: each tool
+ * `progress` frame carries its step key (`step`), and a finished turn's
+ * telemetry the keys of every call it ran (`tool_steps`), from the one table
+ * in `crates/pierre-tool-runtime/src/turn_step.rs` (carnet#1887). No client
+ * maps a tool name to a step.
+ */
 export const TURN_STEP_KEYS = {
   thinking: 'chat.turn.step.thinking',
   readingQuestion: 'chat.turn.step.readingQuestion',
   analysing: 'chat.turn.step.analysing',
   writing: 'chat.turn.step.writing',
   lookingUp: 'chat.turn.step.lookingUp',
-  readActivities: 'chat.turn.step.readActivities',
-  readMemberActivities: 'chat.turn.step.readMemberActivities',
-  readHistory: 'chat.turn.step.readHistory',
-  readRecovery: 'chat.turn.step.readRecovery',
-  readProfile: 'chat.turn.step.readProfile',
-  readGroup: 'chat.turn.step.readGroup',
-  choosePlanApproach: 'chat.turn.step.choosePlanApproach',
-  readPlan: 'chat.turn.step.readPlan',
-  pickWorkouts: 'chat.turn.step.pickWorkouts',
-  savePlan: 'chat.turn.step.savePlan',
-  saveToLibrary: 'chat.turn.step.saveToLibrary',
-  checkWeather: 'chat.turn.step.checkWeather',
-  nutrition: 'chat.turn.step.nutrition',
-  predict: 'chat.turn.step.predict',
-  updateCalendar: 'chat.turn.step.updateCalendar',
-  syncData: 'chat.turn.step.syncData',
-  checkConnections: 'chat.turn.step.checkConnections',
-  manageConnection: 'chat.turn.step.manageConnection',
-  updateProfile: 'chat.turn.step.updateProfile',
-  setGoal: 'chat.turn.step.setGoal',
-  reviewGoals: 'chat.turn.step.reviewGoals',
-  updateNotes: 'chat.turn.step.updateNotes',
-  reviewNotes: 'chat.turn.step.reviewNotes',
-  recommend: 'chat.turn.step.recommend',
-  findRoutes: 'chat.turn.step.findRoutes',
-  recipes: 'chat.turn.step.recipes',
-  deleteRecipe: 'chat.turn.step.deleteRecipe',
-  lookUpFood: 'chat.turn.step.lookUpFood',
-  chooseMobility: 'chat.turn.step.chooseMobility',
-  browseAgents: 'chat.turn.step.browseAgents',
-  addAgent: 'chat.turn.step.addAgent',
-  linkMember: 'chat.turn.step.linkMember',
 } as const;
+
+/** The namespace every step key the server sends lives in. */
+const TURN_STEP_NAMESPACE = 'chat.turn.step.';
 
 /** The other words the indicator and the folded line are made of. */
 export const TURN_TRAIL_KEYS = {
@@ -98,128 +78,17 @@ export const TURN_FOLDED_KEYS: CountKeys = {
   many: TURN_TRAIL_KEYS.foldedN,
 };
 
-type StepKind = keyof typeof TURN_STEP_KEYS;
-
 /**
- * What each tool the agent calls is doing, in the athlete's words — the one
- * table both clients read.
+ * The words of a tool call, from the step key the server sent with it.
  *
- * A tool's own name (`get_group_member_activities`) is plumbing: the trail
- * says what the step does for the athlete. It covers every tool a chat turn
- * can call (the server's `chat_callable_schemas`); a name not listed here
- * reads as the generic "looking things up" — never as its name.
+ * A frame from a server that names no step, or a key outside the step
+ * namespace, reads as the generic "looking things up" — never as the tool's
+ * own name.
  */
-const TOOL_STEP: Readonly<Record<string, StepKind>> = {
-  get_activities: 'readActivities',
-  get_activity_intelligence: 'readActivities',
-  analyze_activity: 'readActivities',
-  compare_activities: 'readActivities',
-  extract_activity_streams: 'readActivities',
-  get_heart_rate_series: 'readActivities',
-  get_segment_history: 'readActivities',
-  calculate_metrics: 'readActivities',
-  export_intervals: 'readActivities',
-  export_routes: 'readActivities',
-  export_latest_snapshot: 'readActivities',
-  get_group_member_activities: 'readMemberActivities',
-  get_training_history: 'readHistory',
-  compute_training_history: 'readHistory',
-  get_stats: 'readHistory',
-  query_activities: 'readHistory',
-  analyze_performance_trends: 'readHistory',
-  analyze_training_load: 'readHistory',
-  calculate_fitness_score: 'readHistory',
-  detect_patterns: 'readHistory',
-  get_recovery_metrics: 'readRecovery',
-  calculate_recovery_score: 'readRecovery',
-  get_sleep_sessions: 'readRecovery',
-  analyze_sleep_quality: 'readRecovery',
-  get_health_snapshots: 'readRecovery',
-  track_sleep_trends: 'readRecovery',
-  optimize_sleep_schedule: 'readRecovery',
-  get_athlete: 'readProfile',
-  get_health_records: 'readProfile',
-  estimate_lactate_thresholds: 'readProfile',
-  export_dossier: 'readProfile',
-  set_physiology: 'updateProfile',
-  import_provider_thresholds: 'updateProfile',
-  set_preferred_calendar: 'updateProfile',
-  name_place: 'updateProfile',
-  get_roster_overview: 'readGroup',
-  get_provider_roster: 'readGroup',
-  propose_athlete_link: 'linkMember',
-  recommend_plan_flavour: 'choosePlanApproach',
-  get_training_plan: 'readPlan',
-  get_planned_workouts: 'readPlan',
-  get_group_member_plan_status: 'readPlan',
-  list_workout_templates: 'pickWorkouts',
-  save_training_plan: 'savePlan',
-  publish_training_plan: 'savePlan',
-  save_workout_to_library: 'saveToLibrary',
-  prescribe_workout: 'updateCalendar',
-  push_training_plan: 'updateCalendar',
-  withdraw_prescribed_workout: 'updateCalendar',
-  get_weather_forecast: 'checkWeather',
-  analyze_weather_impact: 'checkWeather',
-  discover_routes: 'findRoutes',
-  compose_route: 'findRoutes',
-  calculate_daily_nutrition: 'nutrition',
-  analyze_meal_nutrition: 'nutrition',
-  get_nutrient_timing: 'nutrition',
-  search_food: 'lookUpFood',
-  get_food_details: 'lookUpFood',
-  get_recipe: 'recipes',
-  get_recipe_constraints: 'recipes',
-  list_recipes: 'recipes',
-  search_recipes: 'recipes',
-  validate_recipe: 'recipes',
-  save_recipe: 'recipes',
-  delete_recipe: 'deleteRecipe',
-  list_stretching_exercises: 'chooseMobility',
-  get_stretching_exercise: 'chooseMobility',
-  suggest_stretches_for_activity: 'chooseMobility',
-  list_yoga_poses: 'chooseMobility',
-  get_yoga_pose: 'chooseMobility',
-  suggest_yoga_sequence: 'chooseMobility',
-  predict_performance: 'predict',
-  analyze_goal_feasibility: 'predict',
-  estimate_vo2max: 'predict',
-  set_goal: 'setGoal',
-  suggest_goals: 'reviewGoals',
-  track_progress: 'reviewGoals',
-  generate_recommendations: 'recommend',
-  suggest_rest_day: 'recommend',
-  remember_fact: 'updateNotes',
-  commitment_create: 'updateNotes',
-  commitment_cancel: 'updateNotes',
-  recall_user_memory: 'reviewNotes',
-  list_coaching_playbooks: 'reviewNotes',
-  refresh_provider_data: 'syncData',
-  get_connection_status: 'checkConnections',
-  get_data_freshness: 'checkConnections',
-  list_data_sources: 'checkConnections',
-  connect_provider: 'manageConnection',
-  disconnect_provider: 'manageConnection',
-  browse_agent_store: 'browseAgents',
-  search_agent_store: 'browseAgents',
-  install_agent_from_store: 'addAgent',
-};
-
-/** Tool names longest first, so a qualified title matches its most specific tool. */
-const KNOWN_TOOLS: readonly string[] = Object.keys(TOOL_STEP).sort((a, b) => b.length - a.length);
-
-/**
- * The step a tool call is, from the title its progress frame carries.
- *
- * The title is the tool's name, sometimes qualified by the runner
- * (`pierre__get_training_plan`), so a known name anywhere in it counts.
- */
-export function toolStepLabel(title: string): TranslatableText {
-  const exact = TOOL_STEP[title];
-  if (exact) return { key: TURN_STEP_KEYS[exact] };
-  const lowered = title.toLowerCase();
-  const known = KNOWN_TOOLS.find(name => lowered.includes(name));
-  return { key: TURN_STEP_KEYS[known ? TOOL_STEP[known] : 'lookingUp'] };
+export function stepLabel(step: string | null | undefined): TranslatableText {
+  return {
+    key: typeof step === 'string' && step.startsWith(TURN_STEP_NAMESPACE) ? step : TURN_STEP_KEYS.lookingUp,
+  };
 }
 
 /** One tool call the turn made. */
@@ -259,11 +128,12 @@ export type TurnTrailEvent =
    */
   | { type: 'retract' }
   /**
-   * The turn ended at `at`. `toolsCalled` is the finished turn's own record
-   * of the tools it ran (`telemetry.tools_called`), which may name calls no
-   * progress frame announced — a runner that streams no tool frames.
+   * The turn ended at `at`. `toolSteps` is the finished turn's own record of
+   * the calls it ran, as their step keys (`telemetry.tool_steps`), which may
+   * name calls no progress frame announced — a runner that streams no tool
+   * frames.
    */
-  | { type: 'finished'; at: number; toolsCalled?: readonly string[] };
+  | { type: 'finished'; at: number; toolSteps?: readonly string[] };
 
 /** A turn that started at `at` and has done nothing yet. */
 export function startTurnTrail(at: number): TurnTrail {
@@ -287,7 +157,7 @@ function applyProgress(trail: TurnTrail, progress: TurnProgress): TurnTrail {
   }
   const done = !TOOL_RUNNING_STATES.has(progress.status);
   if (index === -1) {
-    const step: TurnStep = { id: progress.id, label: toolStepLabel(progress.title), done };
+    const step: TurnStep = { id: progress.id, label: stepLabel(progress.step), done };
     // A tool call means the question has been read; between calls the
     // model is thinking again.
     return { ...trail, steps: [...trail.steps, step], phase: 'thinking' };
@@ -300,11 +170,11 @@ function applyProgress(trail: TurnTrail, progress: TurnProgress): TurnTrail {
 }
 
 /** The tool calls a finished turn ran that no progress frame announced, as done steps. */
-function unannouncedSteps(steps: readonly TurnStep[], toolsCalled: readonly string[]): TurnStep[] {
-  if (toolsCalled.length <= steps.length) return [];
-  return toolsCalled.slice(steps.length).map((tool, index) => ({
+function unannouncedSteps(steps: readonly TurnStep[], toolSteps: readonly string[]): TurnStep[] {
+  if (toolSteps.length <= steps.length) return [];
+  return toolSteps.slice(steps.length).map((step, index) => ({
     id: `called-${steps.length + index}`,
-    label: toolStepLabel(tool),
+    label: stepLabel(step),
     done: true,
   }));
 }
@@ -330,7 +200,7 @@ export function reduceTurnTrail(trail: TurnTrail, event: TurnTrailEvent): TurnTr
       const closed = trail.steps.map(step => (step.done ? step : { ...step, done: true }));
       return {
         ...trail,
-        steps: [...closed, ...unannouncedSteps(closed, event.toolsCalled ?? [])],
+        steps: [...closed, ...unannouncedSteps(closed, event.toolSteps ?? [])],
         finishedAt: Math.max(event.at, trail.startedAt),
       };
     }
@@ -355,7 +225,7 @@ export interface TurnTrails {
 export type TurnTrailsAction =
   | { type: 'begin'; at: number }
   | { type: 'event'; event: TurnTrailEvent }
-  | { type: 'finish'; at: number; replyId: string | null; toolsCalled?: readonly string[] }
+  | { type: 'finish'; at: number; replyId: string | null; toolSteps?: readonly string[] }
   | { type: 'reset' };
 
 /** A thread with no turn running and nothing folded. */
@@ -385,7 +255,7 @@ export function reduceTurnTrails(state: TurnTrails, action: TurnTrailsAction): T
       const closed = reduceTurnTrail(state.live, {
         type: 'finished',
         at: action.at,
-        toolsCalled: action.toolsCalled,
+        toolSteps: action.toolSteps,
       });
       return { live: null, finished: new Map(state.finished).set(action.replyId, closed) };
     }

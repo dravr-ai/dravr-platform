@@ -22,6 +22,7 @@ use pierre_chat_pipeline::{
 };
 use pierre_database::database::MessageRecord;
 use pierre_services::plan_card::PlanCardDraft;
+use pierre_tool_runtime::turn_step;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -212,6 +213,10 @@ pub struct TurnTelemetryResponse {
     pub tool_calls_count: u32,
     /// Names of every tool invoked, in call order.
     pub tools_called: Vec<String>,
+    /// What each of [`Self::tools_called`] did for the athlete, as its step's
+    /// catalogue key (`chat.turn.step.*`), in the same order: the words a
+    /// client folds a call no `progress` frame announced into (carnet#1887).
+    pub tool_steps: Vec<String>,
     /// Wall time from handler entry to reply, in milliseconds.
     pub execution_time_ms: u64,
     /// Request parameters the serving provider reported ignoring; omitted
@@ -392,11 +397,17 @@ fn notice_response(kind: NoticeKind) -> NoticeResponse {
 
 /// Serialize the turn's cost and provenance facts.
 fn telemetry_response(telemetry: TurnTelemetry, execution_time_ms: u64) -> TurnTelemetryResponse {
+    let tool_steps: Vec<String> = telemetry
+        .tools_called
+        .iter()
+        .map(|tool| turn_step::for_tool(tool).key().to_owned())
+        .collect();
     TurnTelemetryResponse {
         model: telemetry.model,
         provider_name: telemetry.provider_name,
         tool_calls_count: telemetry.tool_calls_count,
         tools_called: telemetry.tools_called,
+        tool_steps,
         execution_time_ms,
         provider_warnings: telemetry.provider_warnings,
     }
@@ -431,4 +442,43 @@ pub(super) fn platform_blocks(
         });
     }
     blocks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telemetry_names_the_step_of_every_tool_the_turn_ran_in_call_order() {
+        let telemetry = TurnTelemetry {
+            model: "m".to_owned(),
+            provider_name: "p".to_owned(),
+            tools_called: vec![
+                "get_training_plan".to_owned(),
+                "save_training_plan".to_owned(),
+                "frobnicate_widgets".to_owned(),
+            ],
+            tool_calls_count: 3,
+            activity_list_captured: false,
+            activities_prefetched: false,
+            usage: None,
+            identity_leak: None,
+            provider_warnings: Vec::new(),
+        };
+        let response = telemetry_response(telemetry, 10);
+        assert_eq!(
+            response.tool_steps,
+            [
+                "chat.turn.step.readPlan",
+                "chat.turn.step.savePlan",
+                "chat.turn.step.lookingUp",
+            ],
+            "one step key per tool, in the order the tools ran"
+        );
+        assert_eq!(
+            response.tools_called.len(),
+            response.tool_steps.len(),
+            "a bug: every tool the turn ran has exactly one step"
+        );
+    }
 }

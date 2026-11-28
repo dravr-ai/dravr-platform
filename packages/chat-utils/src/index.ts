@@ -85,7 +85,7 @@ export type {
 
 // A running turn as a trail of steps: the reducer both clients feed progress
 // frames into, the thread-level state machine both clients' hooks hold, the
-// coach-facing name of every tool, the timer and the
+// words of the step key each tool frame carries, the timer and the
 // safe-to-leave note's thresholds, the line a finished turn folds into, and
 // when a thread the server says is still being answered has its reply.
 export {
@@ -104,7 +104,6 @@ export {
   reduceTurnTrails,
   runningStep,
   startTurnTrail,
-  toolStepLabel,
   turnCurrentLine,
   turnElapsedMs,
   turnIndicator,

@@ -26,9 +26,18 @@ function useText(): (text: TranslatableText) => string {
   return text => t(text.key, text.params);
 }
 
+/**
+ * A step's words. The key is the server's (carnet#1887), so one this
+ * catalogue does not carry reads as the generic step, never as the key.
+ */
+function useStepText(): (text: TranslatableText) => string {
+  const { t } = useTranslation();
+  return text => t(text.key, { ...text.params, defaultValue: t(TURN_STEP_KEYS.lookingUp) });
+}
+
 function DoneStep({ step }: { step: TurnStep }) {
   const { t } = useTranslation();
-  const text = useText();
+  const text = useStepText();
   return (
     <li className="flex items-center gap-2 text-sm text-on-surface-variant" data-testid="turn-step-done">
       <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
@@ -70,6 +79,7 @@ function Elapsed({ elapsed }: { elapsed: TranslatableText | null }) {
 export function LiveTurnIndicator({ trail, startedAt }: LiveTurnProps) {
   const { t } = useTranslation();
   const text = useText();
+  const stepText = useStepText();
   const indicator = turnIndicator(useTurnElapsedMs(startedAt ?? trail?.startedAt));
   const current: TranslatableText = trail ? turnCurrentLine(trail) : { key: TURN_STEP_KEYS.thinking };
   const done = trail ? doneSteps(trail) : [];
@@ -82,7 +92,7 @@ export function LiveTurnIndicator({ trail, startedAt }: LiveTurnProps) {
         <li className="flex items-center gap-2 text-sm text-on-surface" data-testid="turn-current-step">
           <span className="pierre-spinner h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span role="status" aria-live="polite">
-            {text(current)}
+            {stepText(current)}
           </span>
           <Elapsed elapsed={indicator.elapsed} />
         </li>
@@ -98,14 +108,14 @@ export function LiveTurnIndicator({ trail, startedAt }: LiveTurnProps) {
 
 /** The one line under a reply's streaming words: what the turn is on, and for how long. */
 export function LiveTurnLine({ trail, startedAt }: LiveTurnProps) {
-  const text = useText();
+  const stepText = useStepText();
   const indicator = turnIndicator(useTurnElapsedMs(startedAt ?? trail?.startedAt));
   const current: TranslatableText = trail ? turnCurrentLine(trail) : { key: TURN_STEP_KEYS.thinking };
   return (
     <div className="mt-1 flex items-center gap-2 text-xs text-on-surface-variant" data-testid="turn-current-step">
       <span className="pierre-spinner h-3 w-3 shrink-0" aria-hidden="true" />
       <span role="status" aria-live="polite">
-        {text(current)}
+        {stepText(current)}
       </span>
       <Elapsed elapsed={indicator.elapsed} />
     </div>

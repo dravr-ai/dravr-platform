@@ -169,6 +169,8 @@ pub mod tool_progress;
 pub mod training_history_compute;
 /// What a chat turn runs once after its reply, handed over by its calls (carnet#1702).
 pub mod turn_end;
+/// What each tool a chat turn calls is doing, as the step key every client reads (carnet#1887).
+pub mod turn_step;
 /// The per-turn store a headless turn's signals leave the ACP loopback through.
 mod turn_store;
 /// The tools an outside caller's chat turn ran, kept per turn (carnet#1543).

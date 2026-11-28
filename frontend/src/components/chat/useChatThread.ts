@@ -837,7 +837,7 @@ export function useChatThread({
 
         // The trail folds into one line above the reply it led to, and a
         // reply landing in a hidden tab marks the tab.
-        finishTrail(assistantMessageId || null, turn.telemetry.tools_called);
+        finishTrail(assistantMessageId || null, turn.telemetry);
         markReplyLanded();
 
         if (showsReplyModel && assistantMessageId && model) {
@@ -1062,7 +1062,7 @@ export function useChatThread({
         ended();
         const assistantMessageId = turn.assistant.message.id;
         const { model, execution_time_ms: executionTimeMs } = turn.telemetry;
-        finishTrail(assistantMessageId || null, turn.telemetry.tools_called);
+        finishTrail(assistantMessageId || null, turn.telemetry);
         markReplyLanded();
         if (showsReplyModel && assistantMessageId && model) {
           setMessageMetadata(prev => new Map(prev).set(assistantMessageId, { model, executionTimeMs }));

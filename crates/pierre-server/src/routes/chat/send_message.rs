@@ -559,6 +559,7 @@ impl TurnEgress {
                 provider_name: COMMAND_PROVIDER.to_owned(),
                 tool_calls_count: 0,
                 tools_called: Vec::new(),
+                tool_steps: Vec::new(),
                 execution_time_ms: 0,
                 provider_warnings: Vec::new(),
             },

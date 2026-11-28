@@ -126,15 +126,18 @@ test.describe('a long turn', () => {
     expect(reads).toBe(readsAfter);
   });
 
+  /** A tool frame as the server sends it: the tool's name, and the step key it chose for it. */
+  const toolFrame = (id: string, title: string, status: string, step: string) => ({ kind: 'tool', id, title, status, step });
+
   test('a finished turn folds its steps into one line above the reply', async ({ page }, testInfo) => {
     await setupDashboardMocks(page, { role: 'user' });
     const frames = [
       ['progress', { kind: 'stage', id: 'prompt_assembly', title: 'prompt_assembly', status: 'started' }],
-      ['progress', { kind: 'tool', id: 'c1', title: 'get_group_member_activities', status: 'InProgress' }],
-      ['progress', { kind: 'tool', id: 'c1', title: 'get_group_member_activities', status: 'Completed' }],
-      ['progress', { kind: 'tool', id: 'c2', title: 'recommend_plan_flavour', status: 'InProgress' }],
-      ['progress', { kind: 'tool', id: 'c2', title: 'recommend_plan_flavour', status: 'Completed' }],
-      ['progress', { kind: 'tool', id: 'c3', title: 'save_training_plan', status: 'Completed' }],
+      ['progress', toolFrame('c1', 'get_group_member_activities', 'InProgress', 'chat.turn.step.readMemberActivities')],
+      ['progress', toolFrame('c1', 'get_group_member_activities', 'Completed', 'chat.turn.step.readMemberActivities')],
+      ['progress', toolFrame('c2', 'recommend_plan_flavour', 'InProgress', 'chat.turn.step.choosePlanApproach')],
+      ['progress', toolFrame('c2', 'recommend_plan_flavour', 'Completed', 'chat.turn.step.choosePlanApproach')],
+      ['progress', toolFrame('c3', 'save_training_plan', 'Completed', 'chat.turn.step.savePlan')],
       ['delta', { delta: REPLY }],
       [
         'done',
@@ -152,6 +155,7 @@ test.describe('a long turn', () => {
             provider_name: 'p',
             tool_calls_count: 3,
             tools_called: ['get_group_member_activities', 'recommend_plan_flavour', 'save_training_plan'],
+            tool_steps: ['chat.turn.step.readMemberActivities', 'chat.turn.step.choosePlanApproach', 'chat.turn.step.savePlan'],
             execution_time_ms: 480_000,
           },
         },

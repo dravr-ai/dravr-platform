@@ -90,14 +90,21 @@ function heldTurn() {
   };
 }
 
-function turnEnding(content: string, toolsCalled: string[]) {
+/** The finished turn's envelope; each tool it ran is (name, the step key the server chose). */
+function turnEnding(content: string, calls: [string, string][]) {
   return {
     assistant: {
       message: { id: 'm4', role: 'assistant', content, created_at: '2026-09-30T08:01:00Z' },
       blocks: [{ type: 'prose', text: content }],
       finish_reason: 'stop',
     },
-    telemetry: { model: 'test-model', execution_time_ms: 10, tools_called: toolsCalled, tool_calls_count: toolsCalled.length },
+    telemetry: {
+      model: 'test-model',
+      execution_time_ms: 10,
+      tools_called: calls.map(([tool]) => tool),
+      tool_steps: calls.map(([, step]) => step),
+      tool_calls_count: calls.length,
+    },
   };
 }
 
@@ -165,22 +172,25 @@ describe('a long turn in the web thread', () => {
     const current = await screen.findByTestId('turn-current-step');
     expect(current).toHaveTextContent(i18n.t(TURN_STEP_KEYS.thinking));
 
-    act(() => turn.progress({ kind: 'tool', id: 'c1', title: 'get_group_member_activities', status: 'InProgress' }));
-    expect(screen.getByTestId('turn-current-step')).toHaveTextContent(i18n.t(TURN_STEP_KEYS.readMemberActivities));
+    act(() => turn.progress({ kind: 'tool', id: 'c1', title: 'get_group_member_activities', status: 'InProgress', step: 'chat.turn.step.readMemberActivities' }));
+    expect(screen.getByTestId('turn-current-step')).toHaveTextContent(i18n.t('chat.turn.step.readMemberActivities'));
 
-    act(() => turn.progress({ kind: 'tool', id: 'c1', title: 'get_group_member_activities', status: 'Completed' }));
+    act(() => turn.progress({ kind: 'tool', id: 'c1', title: 'get_group_member_activities', status: 'Completed', step: 'chat.turn.step.readMemberActivities' }));
     // Between tools the line is the agent analysing, not a reset to the first line.
     expect(screen.getByTestId('turn-current-step')).toHaveTextContent(i18n.t(TURN_STEP_KEYS.analysing));
     expect(screen.getAllByTestId('turn-step-done')).toHaveLength(1);
 
-    act(() => turn.progress({ kind: 'tool', id: 'c2', title: 'save_training_plan', status: 'InProgress' }));
-    expect(screen.getByTestId('turn-current-step')).toHaveTextContent(i18n.t(TURN_STEP_KEYS.savePlan));
+    act(() => turn.progress({ kind: 'tool', id: 'c2', title: 'save_training_plan', status: 'InProgress', step: 'chat.turn.step.savePlan' }));
+    expect(screen.getByTestId('turn-current-step')).toHaveTextContent(i18n.t('chat.turn.step.savePlan'));
     expect(screen.queryByText(/get_group_member_activities|save_training_plan/)).not.toBeInTheDocument();
     // The stop button stands for the whole turn.
     expect(screen.getByTestId('stop-turn-button')).toBeInTheDocument();
 
     await act(async () => {
-      turn.finish(turnEnding('Léa’s plan is saved.', ['get_group_member_activities', 'save_training_plan']));
+      turn.finish(turnEnding('Léa’s plan is saved.', [
+          ['get_group_member_activities', 'chat.turn.step.readMemberActivities'],
+          ['save_training_plan', 'chat.turn.step.savePlan'],
+        ]));
     });
     await screen.findByText('Léa’s plan is saved.');
     expect(screen.queryByTestId('turn-indicator')).not.toBeInTheDocument();
@@ -193,8 +203,8 @@ describe('a long turn in the web thread', () => {
     await user.click(toggle);
     const steps = within(folded).getByTestId('turn-trail-steps');
     expect(within(steps).getAllByRole('listitem')).toHaveLength(2);
-    expect(steps).toHaveTextContent(i18n.t(TURN_STEP_KEYS.readMemberActivities));
-    expect(steps).toHaveTextContent(i18n.t(TURN_STEP_KEYS.savePlan));
+    expect(steps).toHaveTextContent(i18n.t('chat.turn.step.readMemberActivities'));
+    expect(steps).toHaveTextContent(i18n.t('chat.turn.step.savePlan'));
   });
 
   it('empties the streaming bubble back to thinking when its words are taken back', async () => {
@@ -224,7 +234,7 @@ describe('a long turn in the web thread', () => {
     expect(screen.queryByText(/Let me look/)).not.toBeInTheDocument();
 
     await act(async () => {
-      turn.finish(turnEnding('Three easy runs this week.', ['get_activities']));
+      turn.finish(turnEnding('Three easy runs this week.', [['get_activities', 'chat.turn.step.readActivities']]));
     });
     await waitFor(() => expect(screen.queryByTestId('turn-indicator')).not.toBeInTheDocument());
     expect(screen.getAllByText('Three easy runs this week.')).toHaveLength(1);
