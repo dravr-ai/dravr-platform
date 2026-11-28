@@ -82,7 +82,7 @@ import SciotteLoginModal from './SciotteLoginModal';
 import { ProviderNoticeDialog } from './ProviderNotice';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import UnitsSettings from './settings/UnitsSettings';
-import CheckInSettings from './settings/CheckInSettings';
+import RoutinesSettings from './settings/RoutinesSettings';
 import PreferredCalendarSettings from './settings/PreferredCalendarSettings';
 import IntervalsIcuLinkModal from './IntervalsIcuLinkModal';
 import OAuthAppSetupModal from './OAuthAppSetupModal';
@@ -839,7 +839,6 @@ export default function UserSettings({
                 <LanguageSwitcher serverLocale={user?.locale} />
               </div>
               <UnitsSettings />
-              <CheckInSettings />
             </Section>
 
             {/* Two numbers, label over value, set apart by space — not two
@@ -1309,7 +1308,14 @@ Authorization: Bearer <your-token-here>`}
 
         {activeTab === 'messaging' && <MessagingSettingsTab />}
 
-        {activeTab === 'notifications' && <NotificationSettingsTab />}
+        {/* Routines first: what Dravr sends on its own, then the quiet hours
+            and limits every notification — a routine's post included — keeps. */}
+        {activeTab === 'notifications' && (
+          <>
+            <RoutinesSettings />
+            <NotificationSettingsTab />
+          </>
+        )}
 
         {activeTab === 'memory' && <MemoryPanel />}
 

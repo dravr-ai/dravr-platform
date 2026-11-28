@@ -317,6 +317,15 @@ export async function applyTestStubs(page: Page) {
       body: JSON.stringify({ units: update?.units === 'imperial' ? 'imperial' : 'metric' }),
     });
   });
+  // The Routines section of Settings (carnet#1793): no routine until a spec
+  // serves its own list with `mockRoutines`.
+  await page.route('**/api/routines', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ routines: [], active_custom: 0, max_active_custom: 3 }),
+    });
+  });
   await page.route('**/api/me/activities/recent**', async (route) => {
     await route.fulfill({
       status: 200,

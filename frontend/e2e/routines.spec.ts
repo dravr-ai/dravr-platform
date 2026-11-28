@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+// ABOUTME: The Routines section in Settings against a mocked server — the list, pause, the limit's refusal, an edit, a delete, and the empty state (carnet#1793)
+// ABOUTME: Selects on test ids and roles, never on a sentence, so it holds in every locale
+
+import { test, expect, type Page } from '@playwright/test';
+import { setupDashboardMocks, loginToDashboard } from './test-helpers';
+import { builtInRoutines, mockRoutines, populatedRoutines } from './routines-mocks';
+
+async function openRoutines(page: Page) {
+  await loginToDashboard(page);
+  await page.evaluate(() => {
+    window.location.hash = 'settings/notifications';
+  });
+  await expect(page.getByTestId('routines-settings')).toBeVisible({ timeout: 15000 });
+}
+
+test.describe('Routines in Settings', () => {
+  test.beforeEach(async ({ page }) => {
+    await setupDashboardMocks(page, { role: 'user' });
+  });
+
+  test('lists the built-ins and the user-built routines, with the count against the limit', async ({ page }) => {
+    await mockRoutines(page, populatedRoutines());
+    await openRoutines(page);
+    await expect(page.getByTestId('check-in-settings')).toBeVisible();
+    await expect(page.getByTestId('routine-r-brief')).toBeVisible();
+    await expect(page.getByTestId('routine-r-week')).toHaveAttribute('data-state', 'active');
+    await expect(page.getByTestId('routine-r-long-ride')).toHaveAttribute('data-state', 'paused');
+    await expect(page.getByTestId('routines-active-count')).toBeVisible();
+    await expect(page.getByTestId('routines-empty')).toHaveCount(0);
+    // The check-in is its own row, drawn once.
+    await expect(page.getByTestId('routine-r-check-in')).toHaveCount(0);
+    await expect(page.getByTestId('check-in-settings-select')).toHaveValue('three_per_week');
+  });
+
+  test('pauses a routine from its switch', async ({ page }) => {
+    const calls = await mockRoutines(page, populatedRoutines());
+    await openRoutines(page);
+    await page.getByTestId('routine-toggle-r-week').click();
+    await expect(page.getByTestId('routine-r-week')).toHaveAttribute('data-state', 'paused');
+    expect(calls.patched).toEqual([{ id: 'r-week', body: { paused: true } }]);
+  });
+
+  test('explains the refusal when a resume would pass the limit', async ({ page }) => {
+    const three = populatedRoutines().filter((routine) => routine.kind === 'custom');
+    const extra = [1, 2].map((n) => ({ ...three[0], id: `r-extra-${n}`, title: `Extra ${n}`, asks: false }));
+    await mockRoutines(page, [...three, ...extra]);
+    await openRoutines(page);
+    await page.getByTestId('routine-toggle-r-long-ride').click();
+    await expect(page.getByTestId('routine-limit-r-long-ride')).toBeVisible();
+    await expect(page.getByTestId('routine-r-long-ride')).toHaveAttribute('data-state', 'paused');
+    await expect(page.getByTestId('routine-toggle-r-long-ride')).toHaveAttribute('aria-checked', 'false');
+  });
+
+  test('edits a routine’s days and hour in one change', async ({ page }) => {
+    const calls = await mockRoutines(page, populatedRoutines());
+    await openRoutines(page);
+    await page.getByTestId('routine-edit-r-week').click();
+    const sheet = page.getByTestId('routine-editor');
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByTestId('routine-editor-save')).toBeDisabled();
+    await sheet.getByTestId('routine-editor-day-sat').click();
+    await sheet.getByTestId('routine-editor-hour').selectOption('19');
+    await sheet.getByTestId('routine-editor-save').click();
+    await expect(sheet).toHaveCount(0);
+    expect(calls.patched).toEqual([{ id: 'r-week', body: { days: ['sat', 'sun'], hour: 19 } }]);
+  });
+
+  test('offers a built-in no delete, and deletes a user-built routine once confirmed', async ({ page }) => {
+    const calls = await mockRoutines(page, populatedRoutines());
+    await openRoutines(page);
+    await page.getByTestId('routine-edit-r-brief').click();
+    await expect(page.getByTestId('routine-editor-built-in')).toBeVisible();
+    await expect(page.getByTestId('routine-editor-delete')).toHaveCount(0);
+    await page.getByTestId('routine-editor-cancel').click();
+
+    await page.getByTestId('routine-edit-r-long-ride').click();
+    await page.getByTestId('routine-editor-delete').click();
+    expect(calls.deleted).toEqual([]);
+    // The confirmation's one destructive button, whatever it is called in the reader's language.
+    await page.locator('.btn-danger').click();
+    await expect(page.getByTestId('routine-r-long-ride')).toHaveCount(0);
+    expect(calls.deleted).toEqual(['r-long-ride']);
+  });
+
+  test('tells a user with no routine of their own that one is made in chat', async ({ page }) => {
+    await mockRoutines(page, builtInRoutines());
+    await openRoutines(page);
+    await expect(page.getByTestId('routines-empty')).toBeVisible();
+    await expect(page.getByTestId('routines-empty-link')).toHaveAttribute('href', '#home');
+    await expect(page.getByTestId('routines-active-count')).toHaveCount(0);
+  });
+});

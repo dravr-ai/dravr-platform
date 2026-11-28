@@ -82,6 +82,8 @@ export type { TurnCallbacks, TurnProgressSink, SseFrame } from './core/turn-stre
 export { createCoachesApi } from './domains/coaches';
 export { createCoachRosterApi } from './domains/coachRoster';
 export type { CoachRosterApi } from './domains/coachRoster';
+export { createRoutinesApi } from './domains/routines';
+export type { RoutinesApi } from './domains/routines';
 export { createCoachRepliesApi } from './domains/coachReplies';
 export type { CoachRepliesApi } from './domains/coachReplies';
 export { createApiKeysApi } from './domains/apiKeys';
@@ -233,6 +235,7 @@ import { createAuthApi } from './domains/auth';
 import { createChatApi } from './domains/chat';
 import { createCoachesApi } from './domains/coaches';
 import { createCoachRosterApi } from './domains/coachRoster';
+import { createRoutinesApi } from './domains/routines';
 import { createCoachRepliesApi } from './domains/coachReplies';
 import { createApiKeysApi } from './domains/apiKeys';
 import { createOAuthApi } from './domains/oauth';
@@ -285,6 +288,8 @@ export interface PierreApiService {
   coaches: ReturnType<typeof createCoachesApi>;
   /** The human coach's roster for Coach Home */
   coachRoster: ReturnType<typeof createCoachRosterApi>;
+  /** Every routine the caller has: the list, a change, a removal */
+  routines: ReturnType<typeof createRoutinesApi>;
   /** The human coach's review of the agent's group replies */
   coachReplies: ReturnType<typeof createCoachRepliesApi>;
   /** The caller's own API keys */
@@ -350,6 +355,7 @@ export function createPierreApi(adapter: PlatformAdapter): PierreApiService {
     chat: createChatApi(axios, adapter),
     coaches: createCoachesApi(axios),
     coachRoster: createCoachRosterApi(axios),
+    routines: createRoutinesApi(axios),
     coachReplies: createCoachRepliesApi(axios),
     apiKeys: createApiKeysApi(axios),
     oauth: createOAuthApi(axios),

@@ -754,3 +754,17 @@ export type {
   CoachBriefUpdate,
   CoachBriefOpenedRequest,
 } from './coach-brief';
+// Every routine a user has, and a change to one (carnet#1793)
+export type {
+  RoutineKind,
+  RoutineScope,
+  RoutineState,
+  RoutineDay,
+  RoutineRunOutcome,
+  RoutineLastRun,
+  RoutineControls,
+  RoutineItem,
+  RoutineList,
+  RoutineUpdate,
+  RoutineRemoval,
+} from './routines';

@@ -137,6 +137,14 @@ export const ENDPOINTS = {
     BRIEF_OPENED: '/api/coach/brief/opened',
   },
 
+  // ==================== ROUTINES ====================
+  ROUTINES: {
+    /** Every routine the caller has, built in or built with the agent */
+    LIST: '/api/routines',
+    /** One routine: a change to it (PATCH), or its removal (DELETE) */
+    ITEM: (routineId: string) => `/api/routines/${encodeURIComponent(routineId)}`,
+  },
+
   // ==================== COACH REPLIES ====================
   COACH_REPLIES: {
     /** One page of the agent's group replies the human coach reviews */
