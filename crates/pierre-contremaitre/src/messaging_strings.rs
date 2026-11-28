@@ -552,6 +552,7 @@ pub const KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT: &str = "platform_post.activi
 
 /// Key: the instruction a routine built with the agent runs on
 /// (carnet#1793). `{0}` = the instruction its owner agreed with the agent.
+///
 /// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word as
 /// the answer to give when there is nothing to say.
 pub const KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT: &str = "platform_post.routine.custom_prompt";
