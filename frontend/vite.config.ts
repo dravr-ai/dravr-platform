@@ -5,6 +5,7 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { stripServerRenderedKeys } from './scripts/strip-server-rendered-keys'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -18,6 +19,9 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       react(),
+      // The server-rendered fifth of every locale catalogue never reaches the
+      // browser's screen; French ships in the entry, so it was first-paint weight.
+      stripServerRenderedKeys(),
       // Add-to-Home-Screen + offline app shell. The service worker precaches
       // ONLY hashed build assets (the shell) and NEVER caches /api, /oauth,
       // /admin, /a2a, /ws, /__ — those are tenant-scoped or backend-proxied, and

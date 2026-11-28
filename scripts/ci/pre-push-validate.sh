@@ -101,6 +101,8 @@ while IFS= read -r file; do
             ;;
         frontend/*) HAS_FRONTEND_CHANGES=true ;;
         packages/i18n/src/locales/*) HAS_I18N_CATALOGUE_CHANGES=true; HAS_SHARED_PACKAGE_CHANGES=true ;;
+        # The server-rendered key list is part of the same copy: Checks 6 and 8.
+        packages/i18n/src/server-rendered-keys.txt) HAS_I18N_CATALOGUE_CHANGES=true; HAS_SHARED_PACKAGE_CHANGES=true ;;
         packages/mcp-types/*) HAS_MCP_TYPES_CHANGES=true; HAS_SHARED_PACKAGE_CHANGES=true ;;
         packages/api-client/*) HAS_API_CLIENT_CHANGES=true; HAS_SHARED_PACKAGE_CHANGES=true ;;
         packages/*) HAS_SHARED_PACKAGE_CHANGES=true ;;
@@ -763,6 +765,29 @@ if [[ -x "$PROJECT_ROOT/scripts/ci/check-i18n-keys.sh" ]] \
     if ! "$PROJECT_ROOT/scripts/ci/check-i18n-keys.sh"; then
         echo ""
         echo "FAIL: a client asks for a translation key the catalogue does not carry!"
+        exit 1
+    fi
+    echo ""
+fi
+
+# The same second, the other half of the same promise: the web build strips
+# the keys the server alone renders from every catalogue it bundles
+# (frontend/scripts/strip-server-rendered-keys.ts), so a listed key a client
+# references must be on the web's keep-list or it renders raw. Fires on any
+# client source, the list, the keep-list and the scan itself.
+if [[ -x "$PROJECT_ROOT/scripts/ci/check-server-rendered-keys.sh" ]] \
+    && git diff --name-only "$BASE_REF"...HEAD 2>/dev/null \
+       | grep -qE '^frontend/src/|^packages/[^/]+/src/|^frontend/scripts/server-rendered-keys\.keep\.txt$|^scripts/ci/(check-server-rendered-keys(\.test)?\.sh|server_rendered_key_refs\.py)$'; then
+    echo "Tier 1k: server-rendered keys stay off the client"
+    echo "-------------------------------------------------"
+    if ! "$PROJECT_ROOT/scripts/ci/check-server-rendered-keys.test.sh" >/dev/null; then
+        echo ""
+        echo "FAIL: check-server-rendered-keys.test.sh — the scan no longer catches what it is pinned to catch!"
+        exit 1
+    fi
+    if ! "$PROJECT_ROOT/scripts/ci/check-server-rendered-keys.sh"; then
+        echo ""
+        echo "FAIL: a client references a server-rendered key the web build strips, or the keep-list is stale!"
         exit 1
     fi
     echo ""

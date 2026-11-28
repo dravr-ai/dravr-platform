@@ -39,6 +39,20 @@ five files and every `KEY_*` the registry declares to be present;
 positional `{0}`, `{1}` placeholders, filled by `format_template` in Rust. Client
 keys use i18next's `{{name}}`. Tier 1b rejects a key that mixes them.
 
+**The web does not ship the server's keys.** Which keys are server-rendered is
+contremaitre's list, `strings/server-rendered-keys.txt`; `src/server-rendered-keys.txt`
+is the platform's copy of the pinned rev's, written by the bump lane with the strings
+and held to it byte for byte by the same checks. The web build reads it and removes
+those keys from every catalogue it bundles
+(`frontend/scripts/strip-server-rendered-keys.ts`, a Vite plugin: build, dev server and
+the web's Vitest alike) — about a fifth of the French catalogue, which ships in the
+entry and so costs first paint. Nothing changes in this package: the files on disk and
+`embeddedCatalogue`, which the phone app bundles, stay whole. A few listed keys are
+rendered by client code too (the import flow, the plan card's evidence chips); the web
+keeps those through `frontend/scripts/server-rendered-keys.keep.txt`, and
+`scripts/ci/check-server-rendered-keys.sh` fails a push in which client code references
+a listed key that file does not keep.
+
 The second thing this package joins is the *language*: `initI18n` takes a
 **required** `persistLocale` writer, and every language change made through
 `useLanguageSwitcher` / `useLanguageSwitcherNative` writes both halves —

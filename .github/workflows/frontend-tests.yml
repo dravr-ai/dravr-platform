@@ -21,6 +21,10 @@ on:
       - 'scripts/ci/nginx-routing-check.sh'
       - 'scripts/ci/backend-routes.py'
       - 'scripts/ci/backend-route-prefixes.txt'
+      # The guard on the keys the web build strips, and its fixture test.
+      - 'scripts/ci/check-server-rendered-keys.sh'
+      - 'scripts/ci/check-server-rendered-keys.test.sh'
+      - 'scripts/ci/server_rendered_key_refs.py'
   pull_request:
     branches: [ main ]
     paths:
@@ -41,6 +45,10 @@ on:
       - 'scripts/ci/nginx-routing-check.sh'
       - 'scripts/ci/backend-routes.py'
       - 'scripts/ci/backend-route-prefixes.txt'
+      # The guard on the keys the web build strips, and its fixture test.
+      - 'scripts/ci/check-server-rendered-keys.sh'
+      - 'scripts/ci/check-server-rendered-keys.test.sh'
+      - 'scripts/ci/server_rendered_key_refs.py'
   workflow_dispatch:  # Allow manual triggering
 
 concurrency:
@@ -165,6 +173,14 @@ jobs:
 
       - name: Install all workspace dependencies
         run: bun install --frozen-lockfile
+
+      - name: Server-rendered keys stay off the client
+        # The build below strips the keys the server alone renders from every
+        # catalogue it bundles. Compile-free and about a second, so it runs
+        # first: a stripped key a client asks for would render as the raw key.
+        run: |
+          ./scripts/ci/check-server-rendered-keys.test.sh
+          ./scripts/ci/check-server-rendered-keys.sh
 
       - name: Lint code
         working-directory: frontend

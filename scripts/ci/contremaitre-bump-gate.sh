@@ -68,6 +68,9 @@ STALL_PREFIX="contremaitre-bump"
 BOT="github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
 TITLE_PREFIX="[platform] dravr-contremaitre bump stalled"
 LOCALES="packages/i18n/src/locales"
+# The server-rendered key list travels with the strings: the web build strips
+# the keys it names, so it decides what the web suite's catalogue holds.
+SERVER_KEYS="packages/i18n/src/server-rendered-keys.txt"
 SUITES=(web packages)
 
 die() { echo "::error::$2" >&2; exit "$1"; }
@@ -237,8 +240,14 @@ cmd_test() {
     # Main's own copy, through the same suites: a failure it shares is not the
     # bump's, and parking the bump over a red main would wedge every string
     # behind somebody else's test.
-    trap 'git checkout -q HEAD -- "$LOCALES"' EXIT
-    git checkout -q HEAD~1 -- "$LOCALES"
+    # The key list too, where both commits carry one: a bump across the commit
+    # that first added it compares the strings alone.
+    local copy=("$LOCALES")
+    if git cat-file -e "HEAD~1:${SERVER_KEYS}" 2>/dev/null && git cat-file -e "HEAD:${SERVER_KEYS}" 2>/dev/null; then
+        copy+=("$SERVER_KEYS")
+    fi
+    trap 'git checkout -q HEAD -- "${copy[@]}"' EXIT
+    git checkout -q HEAD~1 -- "${copy[@]}"
     : >"$out/base.ids"
     for suite in "${again[@]}"; do
         echo "::group::${suite} on main's copy"
@@ -248,7 +257,7 @@ cmd_test() {
         echo "::endgroup::"
         base_ids "$suite" "$out/${suite}.base.log" "$rc" >>"$out/base.ids"
     done
-    git checkout -q HEAD -- "$LOCALES"
+    git checkout -q HEAD -- "${copy[@]}"
     trap - EXIT
     sort -u -o "$out/base.ids" "$out/base.ids"
     git diff --quiet HEAD -- || die 2 "the tests rewrote tracked files"

@@ -195,11 +195,13 @@ jobs:
         # Strings are authored in dravr-contremaitre; packages/i18n holds a
         # byte-identical copy of the pinned strings/<locale>.json, which the
         # server compiles in as the messaging registry's seed and both clients
-        # bundle as their cold-start catalogue. check-contremaitre-sync.sh
-        # refuses any byte of difference, so the copy moves in the same commit
-        # as the pin it follows, never in a human's hands afterwards
-        # (carnet#593). The training catalogue and the evidence corpus need no
-        # copy: the pinned crate compiles them in.
+        # bundle as their cold-start catalogue, and of its
+        # strings/server-rendered-keys.txt, the keys the web build strips from
+        # the catalogues it ships. check-contremaitre-sync.sh refuses any byte
+        # of difference, so the copy moves in the same commit as the pin it
+        # follows, never in a human's hands afterwards (carnet#593). The
+        # training catalogue and the evidence corpus need no copy: the pinned
+        # crate compiles them in.
         #
         # `cargo fetch` first because the sync reads the pinned checkout on
         # disk rather than cloning contremaitre a second time; `cargo update`
@@ -255,6 +257,17 @@ jobs:
         if: steps.bump.outputs.changed == 'true'
         run: scripts/ci/check-admin-vocabulary.sh packages/i18n/src/locales
 
+      - name: Refuse to push a key list that strips a string a client renders
+        # The web build drops every key the list names from its catalogues,
+        # bar the ones on frontend/scripts/server-rendered-keys.keep.txt. A key
+        # contremaitre newly lists may be one a client already asks for, and
+        # from that commit on the web would render it as the raw key string.
+        # The copy moves only in this lane (Check 8), so failing HERE, like the
+        # steps above, keeps main green: the key goes on the keep-list on main,
+        # or stops being listed upstream, and the next poll retries.
+        if: steps.bump.outputs.changed == 'true'
+        run: scripts/ci/check-server-rendered-keys.sh
+
       - name: Commit the bump
         id: commit
         if: steps.bump.outputs.changed == 'true'
@@ -265,16 +278,23 @@ jobs:
           # Re-discover and stage all consumer manifests + the lockfile, so the
           # commit carries every file the bump touched (no hardcoded list).
           # Stage the manifests, the lockfile, AND the string copy the sync
-          # rewrote — the pin and the copy it implies travel together or the
-          # commit reintroduces the drift it was meant to close.
+          # rewrote, its server-rendered key list included — the pin and the
+          # copy it implies travel together or the commit reintroduces the
+          # drift it was meant to close.
           git add $(grep -rl 'dravr-contremaitre = { git' crates/ Cargo.toml --include=Cargo.toml) Cargo.lock \
-                  packages/i18n/src/locales
+                  packages/i18n/src/locales packages/i18n/src/server-rendered-keys.txt
           CORPUS_NOTE=""
           COPY_CHANGED=false
           if ! git diff --cached --quiet -- packages/i18n/src/locales; then
             COPY_CHANGED=true
             CORPUS_NOTE=$(printf '\n\nSyncs the platform string copy to match: %s locale file(s) changed.' \
               "$(git diff --cached --numstat -- packages/i18n/src/locales | wc -l | tr -d ' ')")
+          fi
+          # The key list alone changes what the web bundles, so it sends the
+          # bump through the client unit tests like a string does.
+          if ! git diff --cached --quiet -- packages/i18n/src/server-rendered-keys.txt; then
+            COPY_CHANGED=true
+            CORPUS_NOTE="${CORPUS_NOTE}$(printf '\n\nSyncs the server-rendered key list to match.')"
           fi
           # The subject is what Check 8 recognises on a stall branch: change it
           # there and in contremaitre-bump-gate.sh together.

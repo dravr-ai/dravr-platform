@@ -36,9 +36,22 @@ import { gzipSync } from 'node:zlib';
  * editor's sport chips, sets and step targets (carnet#1727) load lazily with
  * the sheet, but their 48 French strings (through contremaitre dcb83215) and
  * the mobility and strength sport labels ship in the entry, which took the CI
- * build to 325.4 KB, so the budget is 330 KB.
+ * build to 325.4 KB, so the budget is 330 KB. On 2026-11-28 the routine card
+ * strings (through contremaitre 584ac6d9, then 401b35ea) took the CI build
+ * to 330.7 KB and then 331.4 KB, a sixth trip in a month with about 85 more
+ * strings on their way, and Phil chose a trim over a sixth raise. About a
+ * fifth of the catalogue is server-rendered: messaging replies, slash
+ * commands, platform posts, routine cards and notifications the Rust server
+ * words with positional {0} placeholders, which no browser renders. The build
+ * now strips the 1,015 keys contremaitre lists in
+ * strings/server-rendered-keys.txt from every catalogue it bundles, bar the
+ * 110 the web renders too (scripts/strip-server-rendered-keys.ts and its
+ * keep-list). The same commit built 331.4 KB before the strip and 304.5 KB
+ * after, so the budget is 315 KB: the measured size, CI's ~0.2 KB, and 10 KB
+ * for features. A new client string still grows the entry; a new server
+ * string no longer does.
  */
-const BUDGET_BYTES = 330 * 1024;
+const BUDGET_BYTES = 315 * 1024;
 
 const DIST = resolve(import.meta.dirname, '..', 'dist');
 const html = readFileSync(join(DIST, 'index.html'), 'utf8');

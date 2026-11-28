@@ -21,6 +21,7 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 UNDER_TEST="$REPO_ROOT/scripts/ci/sync-contremaitre-fallback.sh"
 CATALOGUE="$REPO_ROOT/packages/i18n/src/locales"
+KEYS_COPY="$REPO_ROOT/packages/i18n/src/server-rendered-keys.txt"
 
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "  ✓ $1"; }
@@ -29,7 +30,7 @@ bad() { fail=$((fail + 1)); echo "  ✗ $1"; }
 # The catalogue is a git working copy, so restore through git. A snapshot of
 # the wrong thing would silently make every case pass.
 restore() {
-    git -C "$REPO_ROOT" checkout -- "$CATALOGUE" 2>/dev/null || true
+    git -C "$REPO_ROOT" checkout -- "$CATALOGUE" "$KEYS_COPY" 2>/dev/null || true
     git -C "$REPO_ROOT" clean -fdq -- "$CATALOGUE" 2>/dev/null || true
 }
 cleanup() { restore; [ -n "${FAKE_HOME:-}" ] && rm -rf "$FAKE_HOME"; }
@@ -37,8 +38,8 @@ trap cleanup EXIT
 
 # `status --porcelain` rather than `diff --quiet`: an untracked file under the
 # catalogue is work too, and `git clean` below would delete it.
-if [ -n "$(git -C "$REPO_ROOT" status --porcelain -- "$CATALOGUE")" ]; then
-    echo "REFUSING TO RUN: $CATALOGUE has uncommitted changes." >&2
+if [ -n "$(git -C "$REPO_ROOT" status --porcelain -- "$CATALOGUE" "$KEYS_COPY")" ]; then
+    echo "REFUSING TO RUN: $CATALOGUE or $KEYS_COPY has uncommitted changes." >&2
     echo "This test rewrites it and restores it with git checkout and git clean," >&2
     echo "which would destroy that work. Commit it first." >&2
     exit 2
@@ -57,8 +58,9 @@ for dir in "$CATALOGUE"/*/; do
     locale="$(basename "$dir")"
     cp "$dir/translation.json" "$CANON/$locale.json"
 done
-export CARGO_HOME="$FAKE_HOME"
 LOCALE_COUNT="$(ls "$CANON" | wc -l | tr -d ' ')"
+cp "$KEYS_COPY" "$CANON/server-rendered-keys.txt"
+export CARGO_HOME="$FAKE_HOME"
 
 echo "sync-contremaitre-fallback.sh  (synthetic checkout, pinned ${PINNED:0:8}, ${LOCALE_COUNT} locales)"
 
@@ -67,7 +69,7 @@ echo "sync-contremaitre-fallback.sh  (synthetic checkout, pinned ${PINNED:0:8}, 
 # doing nothing. Assert the script sees it, and compared every locale, before
 # trusting any result.
 out="$("$UNDER_TEST" --check 2>&1)"
-if [ $? = 0 ] && printf '%s' "$out" | grep -qF "${LOCALE_COUNT} locale(s) byte-identical"; then
+if [ $? = 0 ] && printf '%s' "$out" | grep -qF "${LOCALE_COUNT} locale(s) and the server-rendered key list byte-identical"; then
     ok "harness: the script resolves the synthetic checkout and compares all ${LOCALE_COUNT} locales"
 else
     bad "harness: script cannot see the synthetic checkout — every case below is vacuous"
@@ -144,12 +146,70 @@ restore
 # Not idempotent means the bump lane commits a diff on every hourly no-op.
 "$UNDER_TEST" >/dev/null 2>&1
 "$UNDER_TEST" >/dev/null 2>&1
-if [ -z "$(git -C "$REPO_ROOT" status --porcelain -- "$CATALOGUE")" ]; then
-    ok "idempotent: two consecutive runs leave the catalogue unchanged"
+if [ -z "$(git -C "$REPO_ROOT" status --porcelain -- "$CATALOGUE" "$KEYS_COPY")" ]; then
+    ok "idempotent: two consecutive runs leave the catalogue and the key list unchanged"
 else
     bad "idempotent: a run on an in-sync tree produced a diff"
-    git -C "$REPO_ROOT" status --porcelain -- "$CATALOGUE" | sed 's/^/      /'
+    git -C "$REPO_ROOT" status --porcelain -- "$CATALOGUE" "$KEYS_COPY" | sed 's/^/      /'
 fi
+restore
+
+# --- case 7: the server-rendered key list moves with the strings --------------
+# The web build strips the keys this list names, so a list that lags the pin
+# strips the wrong set. Upstream lists a key: --check reports it, a run copies it.
+echo "zz.fixture.server_only" >> "$CANON/server-rendered-keys.txt"
+rc=0; "$UNDER_TEST" --check >/dev/null 2>&1 || rc=$?
+if [ "$rc" = "1" ]; then
+    ok "key list, upstream edit: --check reports it with exit 1"
+else
+    bad "key list, upstream edit: --check exited $rc while the list differed"
+fi
+"$UNDER_TEST" >/dev/null 2>&1
+if cmp -s "$CANON/server-rendered-keys.txt" "$KEYS_COPY"; then
+    ok "key list, upstream edit: a plain run copies it in byte-identical"
+else
+    bad "key list, upstream edit: the platform copy still differs after sync"
+fi
+git -C "$REPO_ROOT" show "HEAD:packages/i18n/src/server-rendered-keys.txt" > "$CANON/server-rendered-keys.txt"
+restore
+
+# A key dropped from the copy by hand: reported, and put back.
+sed -i.bak -e '$d' "$KEYS_COPY"; rm -f "${KEYS_COPY}.bak"
+rc=0; "$UNDER_TEST" --check >/dev/null 2>&1 || rc=$?
+"$UNDER_TEST" >/dev/null 2>&1
+if [ "$rc" = "1" ] && git -C "$REPO_ROOT" diff --quiet -- "$KEYS_COPY"; then
+    ok "key list, hand edit: --check exits 1 and a plain run restores the contremaitre bytes"
+else
+    bad "key list, hand edit: --check exited $rc, or the edit survived the sync"
+fi
+restore
+
+# No copy at all is drift, never a pass: a build with no list strips nothing.
+rm -f "$KEYS_COPY"
+out="$("$UNDER_TEST" --check 2>&1)"; rc=$?
+if [ "$rc" = "1" ] && printf '%s' "$out" | grep -qF "server-rendered-keys.txt is missing"; then
+    ok "key list, missing copy: --check exits 1 and says it is missing"
+else
+    bad "key list, missing copy: --check exited $rc"
+    printf '%s\n' "$out" | sed 's/^/      /'
+fi
+"$UNDER_TEST" >/dev/null 2>&1
+if git -C "$REPO_ROOT" diff --quiet -- "$KEYS_COPY" && [ -f "$KEYS_COPY" ]; then
+    ok "key list, missing copy: a plain run writes it"
+else
+    bad "key list, missing copy: a plain run did not write the pinned list"
+fi
+restore
+
+# An upstream rev without the list is not one to copy from.
+mv "$CANON/server-rendered-keys.txt" "$FAKE_HOME/held-keys.txt"
+rc=0; "$UNDER_TEST" --check >/dev/null 2>&1 || rc=$?
+if [ "$rc" = "2" ]; then
+    ok "key list, absent upstream: --check refuses with exit 2"
+else
+    bad "key list, absent upstream: --check exited $rc"
+fi
+mv "$FAKE_HOME/held-keys.txt" "$CANON/server-rendered-keys.txt"
 restore
 
 # --- case 6: consumers disagreeing on the rev is refused, not guessed --------
