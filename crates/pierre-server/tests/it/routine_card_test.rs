@@ -24,6 +24,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use std::slice;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -1046,7 +1047,7 @@ async fn an_edit_names_its_routine_by_reference_and_changes_only_what_was_asked(
     );
     assert_eq!(
         routines(&desk, &owner).await,
-        [legs.clone()],
+        slice::from_ref(&legs),
         "bug: the routine changed before its owner confirmed the change"
     );
 
