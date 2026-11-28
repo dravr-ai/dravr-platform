@@ -547,6 +547,115 @@ pub const KEY_PLATFORM_POST_MORNING_BRIEF_LINKS: &str = "platform_post.morning_b
 /// (`YYYY-MM-DD HH:MM`), `{1}` = its activity id, `{2}` = its provider key.
 pub const KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT: &str = "platform_post.activity_landed.prompt";
 
+/// Key: the instruction a routine built with the agent runs on
+/// (carnet#1793). `{0}` = the instruction its owner agreed with the agent.
+///
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word as
+/// the answer to give when there is nothing to say.
+pub const KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT: &str = "platform_post.routine.custom_prompt";
+
+/// Key: the canonical sentence a routine answers with when it has nothing to
+/// report. A reply that is this sentence is withheld, and the run is recorded
+/// as having found nothing. No placeholders.
+pub const KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT: &str =
+    "platform_post.routine.nothing_to_report";
+
+// ── Routine card keys ─────────────────────────────────────────────────────
+// The card a routine drafted in chat is confirmed with (carnet#1793): its
+// summary lines, its two buttons, and the platform's answer to each press.
+
+/// Key: the first line of a card proposing a routine. `{0}` = its title.
+pub const KEY_ROUTINES_CARD_HEADING_CREATE: &str = "routines.card.heading_create";
+/// Key: the first line of a card proposing a change to a routine. `{0}` = its
+/// title.
+pub const KEY_ROUTINES_CARD_HEADING_CHANGE: &str = "routines.card.heading_change";
+/// Key: the card's schedule line. `{0}` = the days phrase, `{1}` = the hour as
+/// `HH:00`, `{2}` = the owner's zone.
+pub const KEY_ROUTINES_CARD_WHEN: &str = "routines.card.when";
+/// Key: the card's line saying the routine speaks to its owner. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_WHO_ME: &str = "routines.card.who_me";
+/// Key: the card's instruction line. `{0}` = the instruction, in full.
+pub const KEY_ROUTINES_CARD_WHAT: &str = "routines.card.what";
+/// Key: the card's line saying where the routine posts. No placeholders.
+pub const KEY_ROUTINES_CARD_WHERE: &str = "routines.card.where";
+/// Key: the card's line for a routine built to ask a question. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_ASKS: &str = "routines.card.asks";
+/// Key: the card's last line: nothing runs until it is confirmed. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_PENDING: &str = "routines.card.pending";
+/// Key: the label of the card's Confirm button. No placeholders.
+pub const KEY_ROUTINES_CARD_CONFIRM: &str = "routines.card.confirm";
+/// Key: the label of the card's Not now button. No placeholders.
+pub const KEY_ROUTINES_CARD_NOT_NOW: &str = "routines.card.not_now";
+/// Key: the answer to Confirm on a new routine. `{0}` = its title, `{1}` = the
+/// days phrase, `{2}` = the hour, `{3}` = the day of its first firing.
+pub const KEY_ROUTINES_CARD_CONFIRMED: &str = "routines.card.confirmed";
+/// Key: the answer to Confirm on a change. `{0}` = the routine's title, `{1}` =
+/// the days phrase, `{2}` = the hour.
+pub const KEY_ROUTINES_CARD_CHANGED: &str = "routines.card.changed";
+/// Key: the answer to Not now. No placeholders.
+pub const KEY_ROUTINES_CARD_DECLINED: &str = "routines.card.declined";
+/// Key: the answer to a button of a card whose draft lapsed. No placeholders.
+pub const KEY_ROUTINES_CARD_EXPIRED: &str = "routines.card.expired";
+/// Key: the answer to a button of a card already answered or replaced. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_GONE: &str = "routines.card.gone";
+/// Key: the answer to a button pressed outside the conversation the card was
+/// drafted in. No placeholders.
+pub const KEY_ROUTINES_CARD_ELSEWHERE: &str = "routines.card.elsewhere";
+/// Key: the answer to Confirm when its owner already has the most active
+/// routines. `{0}` = how many are active.
+pub const KEY_ROUTINES_CARD_LIMIT: &str = "routines.card.limit";
+/// Key: the answer to Confirm on a change to a routine that no longer exists.
+/// No placeholders.
+pub const KEY_ROUTINES_CARD_ROUTINE_MISSING: &str = "routines.card.routine_missing";
+/// Key: what replaces the card when the drafted hour cannot be one. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_HOUR: &str = "routines.card.refused_hour";
+/// Key: what replaces the card when the draft names no readable day. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_DAYS: &str = "routines.card.refused_days";
+/// Key: what replaces the card when the drafted instruction cannot be one.
+/// `{0}`, `{1}` = the fewest and the most characters it may have.
+pub const KEY_ROUTINES_CARD_REFUSED_INSTRUCTION: &str = "routines.card.refused_instruction";
+/// Key: what replaces the card when the draft is about someone else. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_SCOPE: &str = "routines.card.refused_scope";
+/// Key: what replaces the card when the drafted title is too long. `{0}` =
+/// the most characters it may have.
+pub const KEY_ROUTINES_CARD_REFUSED_TITLE: &str = "routines.card.refused_title";
+/// Key: what replaces the card when a line of the draft cannot be read, or it
+/// refers to no routine its owner has. No placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_UNREADABLE: &str = "routines.card.refused_unreadable";
+/// Key: what replaces the card on a surface that draws no buttons. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_NO_BUTTONS: &str = "routines.card.no_buttons";
+
+/// Key: the days phrase of a routine that fires every day. No placeholders.
+pub const KEY_ROUTINES_DAYS_EVERY_DAY: &str = "routines.days.every_day";
+/// Key: the days phrase of a routine that fires Monday to Friday. No
+/// placeholders.
+pub const KEY_ROUTINES_DAYS_WEEKDAYS: &str = "routines.days.weekdays";
+/// Key: the days phrase of a routine that fires Saturday and Sunday. No
+/// placeholders.
+pub const KEY_ROUTINES_DAYS_WEEKENDS: &str = "routines.days.weekends";
+/// Key: Monday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_MON: &str = "routines.days.mon";
+/// Key: Tuesday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_TUE: &str = "routines.days.tue";
+/// Key: Wednesday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_WED: &str = "routines.days.wed";
+/// Key: Thursday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_THU: &str = "routines.days.thu";
+/// Key: Friday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_FRI: &str = "routines.days.fri";
+/// Key: Saturday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_SAT: &str = "routines.days.sat";
+/// Key: Sunday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_SUN: &str = "routines.days.sun";
+
 // ── Commitment verdict keys ───────────────────────────────────────────────
 // Emitted by the commitment sweep once a promise's window closes. Composed
 // from counts and the sanitized sport slug only — never from the athlete's or

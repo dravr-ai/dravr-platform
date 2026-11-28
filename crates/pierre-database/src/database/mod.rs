@@ -157,6 +157,8 @@ pub mod repositories;
 pub mod resumable_turns;
 /// Endurance cached GPX `route_summaries` repository (`SQLite`)
 pub mod route_summaries;
+/// What each firing of a routine did (`SQLite`)
+pub mod routine_runs;
 /// Routines and when each fires next (`SQLite`)
 pub mod routines;
 /// Security repository: the RSA signing keypair and the system secrets

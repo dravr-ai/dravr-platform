@@ -25,18 +25,20 @@
 //! Nothing listed, nothing posted: the run is recorded as empty, and the
 //! brief's control in To handle says it ran with nothing to report.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use pierre_chat_pipeline::hooks::ReplyAdmission;
 use pierre_contremaitre::messaging_strings::{
     format_template, KEY_PLATFORM_POST_MORNING_BRIEF_LINKS,
     KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED, KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING,
     KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT, KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
 };
-use pierre_core::errors::AppError;
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    BriefSettings, CarriedRead, LeftOut, PostPurpose, Routine, RoutineKind, TenantId,
+    BriefSettings, CarriedRead, LeftOut, PostPurpose, Routine, RoutineKind, RoutineScope, Schedule,
+    Tenant, TenantId, Weekdays, MORNING_BRIEF_HOUR,
 };
 use pierre_core::transport::Transport;
 use pierre_database::repositories::{CoachReadSurface, ListedItem};
@@ -53,8 +55,10 @@ use crate::routes::coach_roster::{RosterReader, RosterRow, RosterWindow};
 use crate::services::check_in_post::RoutinePoster;
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    linked_dms, post_to_one, IntentFindings, PostAthlete, PostIntent,
+    linked_dms, post_to_one, IntentFindings, PostAthlete, PostEnd, PostIntent,
 };
+use crate::services::routine_day_claim::{ClaimRefusal, DayClaim};
+use crate::services::routine_engine::ReconcileOutcome;
 
 /// What one firing of a coach's brief did.
 #[derive(Debug, PartialEq, Eq)]
@@ -333,7 +337,7 @@ pub(crate) async fn record_acted(
     let marked = resources
         .common
         .repos
-        .routines
+        .routine_runs
         .mark_listed_acted(
             home,
             coach,
@@ -407,15 +411,16 @@ pub(crate) async fn run_morning_brief(
     }
     let day = match DayClaim::take(resources, routine, zone, now).await {
         Ok(day) => day,
-        Err(run) => return run,
+        Err(ClaimRefusal::AlreadyClaimed) => return BriefRun::AlreadyClaimed,
+        Err(ClaimRefusal::Failed) => return BriefRun::Unattempted,
     };
-    let Some((surface, stored)) =
+    let Some((surface, end)) =
         post_brief(resources, poster, routine, &findings, &provenance, now).await
     else {
         day.release().await;
         return BriefRun::Unattempted;
     };
-    if !stored {
+    if end != PostEnd::Stored {
         return BriefRun::Withheld {
             surface,
             left_out: findings.left_out(),
@@ -495,7 +500,7 @@ async fn post_brief(
     findings: &BriefFindings,
     provenance: &Provenance,
     now: Timestamp,
-) -> Option<(PostSurface, bool)> {
+) -> Option<(PostSurface, PostEnd)> {
     let recipient = PostAthlete {
         user_id: routine.owner_user_id,
         tenant_id: routine.tenant_id,
@@ -517,6 +522,7 @@ async fn post_brief(
             provenance,
         }),
         push: true,
+        admission: ReplyAdmission::Grounded,
     };
     post_to_one(
         resources,
@@ -530,103 +536,86 @@ async fn post_brief(
     .await
 }
 
-/// The claim on one coach's brief for one local day: one slot never posts
-/// twice, however many wakes deliver it.
-struct DayClaim<'a> {
-    resources: &'a ServerContext,
-    tenant: TenantId,
-    coach: Uuid,
-    /// The routine's id: one claim per brief per day.
-    subject: String,
-    lease: String,
+/// Give every coach who reads a roster their morning brief, active at
+/// [`MORNING_BRIEF_HOUR`] every day, unless they already have one in whatever
+/// state they left it (Phil, 2026-11-24: on for every coach). The brief lives
+/// in the coach's own home tenant, where their thread and phone are.
+pub(crate) async fn ensure_morning_briefs(
+    resources: &ServerContext,
+    tenants: &[Tenant],
+    now: Timestamp,
+    outcome: &mut ReconcileOutcome,
+) {
+    let Some(schedule) = Schedule::try_new(Weekdays::EVERY_DAY, MORNING_BRIEF_HOUR) else {
+        return;
+    };
+    for coach in roster_coaches(resources, tenants, outcome).await {
+        if let Err(e) = ensure_brief(resources, coach, schedule, now).await {
+            warn!(error = %e, %coach, "Routines: a coach's morning brief was not created");
+            outcome.errors += 1;
+        }
+    }
 }
 
-impl<'a> DayClaim<'a> {
-    /// Claim `routine`'s day on the coach's clock `zone`; the run to report
-    /// when the day is already claimed or the claim failed.
-    async fn take(
-        resources: &'a ServerContext,
-        routine: &Routine,
-        zone: &Zone,
-        now: Timestamp,
-    ) -> Result<DayClaim<'a>, BriefRun> {
-        // The coach's local midnight: a claim taken before it was an earlier day's.
-        let Ok(since) = zone.start_of_day(zone.date_at(now)) else {
-            warn!("Morning brief: the coach's local midnight is out of range");
-            return Err(BriefRun::Unattempted);
-        };
-        let subject = routine.id.to_string();
-        let claimed = resources
-            .common
-            .repos
-            .platform_post_claims
-            .claim_platform_post_since(
-                routine.tenant_id,
-                routine.owner_user_id,
-                PostPurpose::Routine.as_str(),
-                &subject,
-                since,
-                now,
-            )
-            .await;
-        match claimed {
-            Ok(Some(lease)) => Ok(DayClaim {
-                resources,
-                tenant: routine.tenant_id,
-                coach: routine.owner_user_id,
-                subject,
-                lease,
-            }),
-            Ok(None) => Err(BriefRun::AlreadyClaimed),
+/// Every coach of an active group in any of `tenants` whose coach access
+/// holds. A tenant whose groups, or a coach whose access, is unreadable
+/// counts an error.
+async fn roster_coaches(
+    resources: &ServerContext,
+    tenants: &[Tenant],
+    outcome: &mut ReconcileOutcome,
+) -> Vec<Uuid> {
+    let repos = &resources.common.repos;
+    let mut coaches = BTreeSet::new();
+    for tenant in tenants {
+        match repos.groups.list_active_groups_for_tenant(tenant.id).await {
+            Ok(groups) => coaches.extend(groups.iter().filter_map(|group| group.coach_user_id)),
             Err(e) => {
-                warn!(error = %e, "Morning brief: the day's claim failed");
-                Err(BriefRun::Unattempted)
+                warn!(error = %e, tenant_id = %tenant.id, "Routines: a tenant's groups are unreadable; its coaches get no new brief");
+                outcome.errors += 1;
             }
         }
     }
-
-    /// Release the day: nothing could be attempted, so a later wake may try.
-    async fn release(self) {
-        let released = self
-            .resources
-            .common
-            .repos
-            .platform_post_claims
-            .release_platform_post(
-                self.tenant,
-                self.coach,
-                PostPurpose::Routine.as_str(),
-                &self.subject,
-                &self.lease,
-            )
-            .await;
-        if let Err(e) = released {
-            warn!(error = %e, "Morning brief: releasing the claim of an unmade brief failed");
+    let mut granted = Vec::new();
+    for coach in coaches {
+        match roster_access(repos, coach).await {
+            Ok(RosterAccess::Granted(_)) => granted.push(coach),
+            Ok(RosterAccess::NoCoachAccess(_) | RosterAccess::NotACoach) => {}
+            Err(e) => {
+                warn!(error = %e, %coach, "Routines: a coach's access is unreadable; they get no new brief");
+                outcome.errors += 1;
+            }
         }
     }
+    granted
+}
 
-    /// Mark the day posted: the brief landed, and the daily cap counts it.
-    async fn mark_posted(self, now: Timestamp) {
-        let marked = self
-            .resources
-            .common
-            .repos
-            .platform_post_claims
-            .mark_platform_post_posted(
-                self.tenant,
-                self.coach,
-                PostPurpose::Routine.as_str(),
-                &self.subject,
-                &self.lease,
-                now,
-            )
-            .await;
-        match marked {
-            Ok(true) => {}
-            Ok(false) => warn!("Morning brief: the claim no longer held the day's row"),
-            Err(e) => warn!(error = %e, "Morning brief: marking the day posted failed"),
-        }
+/// Create `coach`'s brief in their home tenant unless they have one.
+async fn ensure_brief(
+    resources: &ServerContext,
+    coach: Uuid,
+    schedule: Schedule,
+    now: Timestamp,
+) -> AppResult<()> {
+    let repos = &resources.common.repos;
+    let Some(home) = repos.tenants.first_for_user(coach).await? else {
+        return Ok(());
+    };
+    let created = repos
+        .routines
+        .ensure_builtin_routine(
+            home,
+            coach,
+            RoutineKind::MorningBrief,
+            RoutineScope::Roster,
+            schedule,
+            now,
+        )
+        .await?;
+    if created {
+        info!(%coach, "Routines: a coach's morning brief was created");
     }
+    Ok(())
 }
 
 #[cfg(test)]

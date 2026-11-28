@@ -44,8 +44,8 @@ use std::fmt;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
-use super::quick_replies;
 use super::viz_route::{hydrate_route, RouteTracks};
+use super::{quick_replies, routine_draft};
 use serde_json::Value;
 use tracing::warn;
 
@@ -469,7 +469,11 @@ pub fn extract_viz_blocks(
 /// what a fence looks like is how the two drift apart.
 #[must_use]
 pub fn strip_fences(text: &str) -> Cow<'_, str> {
-    let infos = [FENCE_INFO, quick_replies::FENCE_INFO];
+    let infos = [
+        FENCE_INFO,
+        quick_replies::FENCE_INFO,
+        routine_draft::FENCE_INFO,
+    ];
     if !infos.iter().any(|info| text.contains(info)) {
         return Cow::Borrowed(text);
     }

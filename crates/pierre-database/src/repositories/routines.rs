@@ -21,11 +21,19 @@
 //! A coach's morning brief is created by the engine itself, for every coach
 //! it finds ([`RoutineRepository::ensure_builtin_routine`]), and its owner
 //! changes it from To handle ([`RoutineRepository::update_routine`]). Each
-//! firing that reached an outcome is recorded as a run, with the athletes a
-//! brief listed, so a later Handled or open can count as acted on
-//! ([`RoutineRepository::mark_listed_acted`]).
+//! firing that reached an outcome is recorded as a run
+//! ([`super::routine_runs`]).
 //!
-//! Every statement is keyed by `tenant_id`.
+//! A routine its owner built with the agent (kind `custom`, carnet#1793) is
+//! created active with its first slot
+//! ([`RoutineRepository::create_custom_routine`]), changed and deleted by its
+//! owner alone. An owner holds at most a set number of active ones: the count
+//! and the write that would raise it run in one transaction, behind a lock on
+//! the owner's custom rows, so two activations cannot both pass the count.
+//!
+//! Every statement is keyed by `tenant_id`; the writes of a custom routine
+//! also name its owner and its kind, so a built-in's statement can never be
+//! pointed at a custom row or the reverse.
 //!
 //! A row whose kind, scope or trigger this binary does not know — written by
 //! a newer one, read here after a rollback or during a rolling deploy — is
@@ -40,8 +48,8 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::check_in::CHECK_IN_HOUR;
 use pierre_core::models::{
-    BriefSettings, CheckInCadence, LeftOut, Routine, RoutineKind, RoutineRun, RoutineScope,
-    RoutineState, RoutineTrigger, RunOutcome, Schedule, TenantId, Weekdays,
+    BriefSettings, CheckInCadence, CustomRoutine, CustomSettings, Routine, RoutineKind,
+    RoutineScope, RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays,
 };
 use tracing::warn;
 use uuid::Uuid;
@@ -114,28 +122,98 @@ pub trait RoutineRepository: Send + Sync {
         at: Timestamp,
     ) -> AppResult<bool>;
 
-    /// Record one firing's run, with the items it listed, in one transaction.
-    async fn record_run(&self, run: &NewRoutineRun<'_>) -> AppResult<()>;
+    /// Every routine `owner` has in `tenant_id` that this binary knows, any
+    /// state, oldest first.
+    async fn routines_of(&self, tenant_id: TenantId, owner: Uuid) -> AppResult<Vec<Routine>>;
 
-    /// The routine's latest run, if it ever reached an outcome.
-    async fn last_run(
+    /// How many routines built with the agent `owner` has active in
+    /// `tenant_id`.
+    async fn count_active_custom(&self, tenant_id: TenantId, owner: Uuid) -> AppResult<u32>;
+
+    /// Create the routine active with its first slot, unless its owner
+    /// already has `limit` active ones. Its id when it was created.
+    async fn create_custom_routine(
+        &self,
+        new: &NewCustomRoutine<'_>,
+        limit: u32,
+    ) -> AppResult<Activation<Uuid>>;
+
+    /// Set the days, hour, instruction, settings and state of `owner`'s
+    /// routine `id`. A changed state, day set or hour moves its next firing
+    /// to `change.next`; an unchanged one keeps its pending firing. Making it
+    /// active is refused while its owner already has `limit` active ones.
+    /// `false` when `owner` has no such routine built with the agent.
+    async fn update_custom_routine(
         &self,
         tenant_id: TenantId,
-        routine_id: Uuid,
-    ) -> AppResult<Option<RoutineRun>>;
-
-    /// Mark acted on, by `action`, every item a run of `owner_user_id`'s
-    /// listed for `athlete_user_id` since `since` and not yet acted on. The
-    /// attention reasons of the items it marked: each is acted on once.
-    async fn mark_listed_acted(
-        &self,
-        tenant_id: TenantId,
-        owner_user_id: Uuid,
-        athlete_user_id: Uuid,
-        since: Timestamp,
-        action: &str,
+        owner: Uuid,
+        id: Uuid,
+        change: &CustomChange<'_>,
+        limit: u32,
         at: Timestamp,
-    ) -> AppResult<Vec<String>>;
+    ) -> AppResult<Activation<bool>>;
+
+    /// Delete `owner`'s routine `id`, built with the agent, and its runs.
+    /// `false` when `owner` has no such routine.
+    async fn delete_custom_routine(
+        &self,
+        tenant_id: TenantId,
+        owner: Uuid,
+        id: Uuid,
+    ) -> AppResult<bool>;
+}
+
+/// What a write that may make a routine active did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activation<T> {
+    /// It was written.
+    Done(T),
+    /// Nothing was written: its owner already has this many active routines
+    /// built with the agent, the most they may have.
+    AtLimit {
+        /// How many are active.
+        active: u32,
+    },
+}
+
+/// A routine built with the agent, as it is created.
+#[derive(Debug, Clone, Copy)]
+pub struct NewCustomRoutine<'routine> {
+    /// The owner's tenant.
+    pub tenant_id: TenantId,
+    /// Who it belongs to.
+    pub owner: Uuid,
+    /// Whom it speaks about.
+    pub scope: RoutineScope,
+    /// The athlete an [`RoutineScope::Athlete`] routine is about.
+    pub subject: Option<Uuid>,
+    /// When it fires.
+    pub schedule: Schedule,
+    /// What it runs.
+    pub instruction: &'routine str,
+    /// Its title and flags.
+    pub settings: &'routine CustomSettings,
+    /// The first slot it fires for; `None` leaves it for the engine's
+    /// reconcile to schedule.
+    pub first_slot: Option<Timestamp>,
+    /// When it is created.
+    pub at: Timestamp,
+}
+
+/// What its owner sets on a routine built with the agent.
+#[derive(Debug, Clone, Copy)]
+pub struct CustomChange<'routine> {
+    /// When it fires.
+    pub schedule: Schedule,
+    /// What it runs.
+    pub instruction: &'routine str,
+    /// Its title and flags.
+    pub settings: &'routine CustomSettings,
+    /// Whether it fires.
+    pub state: RoutineState,
+    /// The slot it fires for next when its state, days or hour changed;
+    /// `None` for a paused one.
+    pub next: Option<Timestamp>,
 }
 
 /// What its owner sets on a routine.
@@ -147,32 +225,6 @@ pub struct RoutineChange {
     pub hour: u32,
     /// What a morning brief leaves out.
     pub brief: BriefSettings,
-}
-
-/// One firing's run, as it is recorded.
-#[derive(Debug, Clone, Copy)]
-pub struct NewRoutineRun<'run> {
-    /// The routine that fired.
-    pub routine: &'run Routine,
-    /// The slot it fired for.
-    pub slot: Timestamp,
-    /// When it ran.
-    pub ran_at: Timestamp,
-    /// What it did.
-    pub outcome: RunOutcome,
-    /// The athletes it listed, with the reason it listed each for.
-    pub items: &'run [ListedItem],
-    /// The athletes it could not judge.
-    pub left_out: LeftOut,
-}
-
-/// One athlete a morning brief listed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedItem {
-    /// The athlete.
-    pub athlete_user_id: Uuid,
-    /// The attention reason it listed them for (its stored spelling).
-    pub reason: String,
 }
 
 /// A routine's next firing.
@@ -189,8 +241,9 @@ pub struct NextFiring {
 /// The columns every routine read selects, in the order a row is decoded.
 macro_rules! routine_columns {
     () => {
-        "id, tenant_id, owner_user_id, kind, scope, trigger_kind, days_mask, local_hour, state, \
-         next_slot_ms, next_fire_ms, deferrals, last_fired_at_ms, settings"
+        "id, tenant_id, owner_user_id, kind, scope, scope_ref, trigger_kind, days_mask, \
+         local_hour, prompt, state, next_slot_ms, next_fire_ms, deferrals, last_fired_at_ms, \
+         settings"
     };
 }
 
@@ -267,33 +320,71 @@ pub(crate) const UPDATE_ROUTINE_SQL: &str = r"
             WHERE tenant_id = $1 AND id = $2
             ";
 
-pub(crate) const INSERT_ROUTINE_RUN_SQL: &str = r"
-            INSERT INTO routine_runs (id, tenant_id, routine_id, owner_user_id, kind, slot_ms,
-                                      ran_at_ms, outcome, items, not_sharing, unreadable,
-                                      missed_unreadable, missed_off)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+pub(crate) const ROUTINES_OF_SQL: &str = concat!(
+    "SELECT ",
+    routine_columns!(),
+    " FROM routines WHERE tenant_id = $1 AND owner_user_id = $2 ORDER BY created_at_ms, id"
+);
+
+pub(crate) const COUNT_ACTIVE_CUSTOM_SQL: &str = r"
+            SELECT COUNT(*) FROM routines
+            WHERE tenant_id = $1 AND owner_user_id = $2 AND kind = 'custom' AND state = 'active'
             ";
 
-pub(crate) const INSERT_ROUTINE_RUN_ITEM_SQL: &str = r"
-            INSERT INTO routine_run_items (run_id, tenant_id, owner_user_id, athlete_user_id,
-                                           reason, listed_at_ms)
-            VALUES ($1, $2, $3, $4, $5, $6)
+/// Lock the owner's custom rows for the rest of the transaction, so a second
+/// activation waits for this one's count and write. It changes nothing.
+pub(crate) const LOCK_CUSTOM_ROUTINES_SQL: &str = r"
+            UPDATE routines SET updated_at_ms = updated_at_ms
+            WHERE tenant_id = $1 AND owner_user_id = $2 AND kind = 'custom'
             ";
 
-pub(crate) const LAST_ROUTINE_RUN_SQL: &str = r"
-            SELECT slot_ms, ran_at_ms, outcome, items, not_sharing, unreadable, missed_unreadable,
-                   missed_off FROM routine_runs
-            WHERE tenant_id = $1 AND routine_id = $2
-            ORDER BY ran_at_ms DESC LIMIT 1
+/// `$4` scope, `$5` scope ref, `$6` days mask, `$7` local hour, `$8` the
+/// instruction, `$9` settings, `$10` the first slot, `$11` now.
+pub(crate) const INSERT_CUSTOM_ROUTINE_SQL: &str = r"
+            INSERT INTO routines (id, tenant_id, owner_user_id, kind, scope, scope_ref,
+                                  trigger_kind, days_mask, local_hour, prompt, settings, state,
+                                  next_slot_ms, next_fire_ms, created_at_ms, updated_at_ms)
+            VALUES ($1, $2, $3, 'custom', $4, $5, 'schedule', $6, $7, $8, $9, 'active', $10, $10,
+                    $11, $11)
             ";
 
-/// `$4` the earliest listing that still counts, `$5` the action.
-pub(crate) const MARK_LISTED_ACTED_SQL: &str = r"
-            UPDATE routine_run_items SET acted_at_ms = $6, action = $5
-            WHERE tenant_id = $1 AND owner_user_id = $2 AND athlete_user_id = $3
-              AND listed_at_ms >= $4 AND acted_at_ms IS NULL
-            RETURNING reason
+pub(crate) const CUSTOM_ROUTINE_STATE_SQL: &str = r"
+            SELECT state FROM routines
+            WHERE tenant_id = $1 AND owner_user_id = $2 AND id = $3 AND kind = 'custom'
             ";
+
+/// `$4` state, `$5` days mask, `$6` local hour, `$7` the instruction, `$8`
+/// settings, `$9` the next slot, `$10` now. The SET expressions read the row
+/// as it was, so a changed state, day set or hour moves the next firing to
+/// `$9` and an unchanged one keeps its pending firing.
+pub(crate) const UPDATE_CUSTOM_ROUTINE_SQL: &str = r"
+            UPDATE routines
+            SET next_slot_ms = CASE WHEN state = $4 AND days_mask = $5 AND local_hour = $6
+                                    THEN next_slot_ms ELSE $9 END,
+                next_fire_ms = CASE WHEN state = $4 AND days_mask = $5 AND local_hour = $6
+                                    THEN next_fire_ms ELSE $9 END,
+                deferrals = CASE WHEN state = $4 AND days_mask = $5 AND local_hour = $6
+                                 THEN deferrals ELSE 0 END,
+                state = $4, days_mask = $5, local_hour = $6, prompt = $7, settings = $8,
+                updated_at_ms = $10
+            WHERE tenant_id = $1 AND owner_user_id = $2 AND id = $3 AND kind = 'custom'
+            ";
+
+pub(crate) const DELETE_CUSTOM_ROUTINE_SQL: &str = r"
+            DELETE FROM routines
+            WHERE tenant_id = $1 AND owner_user_id = $2 AND id = $3 AND kind = 'custom'
+            ";
+
+/// The stored `settings` of a routine built with the agent, as JSON.
+pub(crate) fn custom_settings_column(settings: &CustomSettings) -> AppResult<String> {
+    serde_json::to_string(settings)
+        .map_err(|e| AppError::internal(format!("routine settings do not serialise: {e}")))
+}
+
+/// A count a `COUNT(*)` returned, as the limit compares it.
+pub(crate) fn active_count(count: i64) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
 
 /// The stored `settings` of a routine: its brief settings as JSON, or NULL
 /// when it leaves nothing out.
@@ -304,42 +395,6 @@ pub(crate) fn settings_column(brief: &BriefSettings) -> AppResult<Option<String>
     serde_json::to_string(brief)
         .map(Some)
         .map_err(|e| AppError::internal(format!("routine settings do not serialise: {e}")))
-}
-
-/// A recorded run, from its columns.
-pub(crate) fn routine_run(columns: &RunColumns) -> AppResult<RoutineRun> {
-    let bad = |column: &str, value: &dyn fmt::Debug| {
-        AppError::database(format!("routine_runs.{column} {value:?} is not readable"))
-    };
-    let at = |column: &str, ms: i64| Timestamp::from_epoch_millis(ms).map_err(|_| bad(column, &ms));
-    let count = |column: &str, n: i64| u32::try_from(n).map_err(|_| bad(column, &n));
-    Ok(RoutineRun {
-        slot: at("slot_ms", columns.slot_ms)?,
-        ran_at: at("ran_at_ms", columns.ran_at_ms)?,
-        outcome: RunOutcome::parse(&columns.outcome)
-            .ok_or_else(|| bad("outcome", &columns.outcome))?,
-        items: count("items", columns.items)?,
-        left_out: LeftOut {
-            not_sharing: count("not_sharing", columns.not_sharing)?,
-            unreadable: count("unreadable", columns.unreadable)?,
-            missed_unreadable: count("missed_unreadable", columns.missed_unreadable)?,
-            missed_off: count("missed_off", columns.missed_off)?,
-        },
-    })
-}
-
-/// One `routine_runs` row, decoded column by column by the backend that read
-/// it.
-#[derive(Debug)]
-pub(crate) struct RunColumns {
-    pub slot_ms: i64,
-    pub ran_at_ms: i64,
-    pub outcome: String,
-    pub items: i64,
-    pub not_sharing: i64,
-    pub unreadable: i64,
-    pub missed_unreadable: i64,
-    pub missed_off: i64,
 }
 
 /// The check-in routine's stored days mask, local hour and state for
@@ -368,9 +423,11 @@ pub(crate) struct RoutineColumns {
     pub owner_user_id: Uuid,
     pub kind: String,
     pub scope: String,
+    pub scope_ref: Option<String>,
     pub trigger_kind: String,
     pub days_mask: i64,
     pub local_hour: i64,
+    pub prompt: Option<String>,
     pub state_label: String,
     pub next_slot_ms: Option<i64>,
     pub next_fire_ms: Option<i64>,
@@ -384,8 +441,9 @@ pub(crate) struct RoutineColumns {
 pub(crate) enum DecodedRoutine {
     /// A routine this binary reads.
     Known(Routine),
-    /// A row whose kind, scope or trigger this binary does not know: one a
-    /// newer binary wrote.
+    /// A row this binary cannot read as a routine: its kind, scope or trigger
+    /// is one a newer binary wrote, or it is a routine built with the agent
+    /// whose instruction, title or subject is missing or unreadable.
     Unknown(UnknownRoutine),
 }
 
@@ -396,9 +454,12 @@ pub(crate) struct UnknownRoutine {
     pub id: Uuid,
     /// The owner's tenant.
     pub tenant_id: Uuid,
-    /// The column holding the value: `kind`, `scope` or `trigger_kind`.
+    /// The column holding the value: `kind`, `scope`, `trigger_kind`, or a
+    /// custom routine's `prompt`, `settings` or `scope_ref`.
     pub column: &'static str,
-    /// The stored spelling this binary does not know.
+    /// The stored spelling this binary does not know; for a custom routine's
+    /// instruction or settings, only whether the column was `missing` or
+    /// `unreadable`, never its text.
     pub value: String,
 }
 
@@ -429,10 +490,15 @@ impl RoutineColumns {
     /// anything else: the other columns of a row a newer binary wrote mean
     /// what that binary says, so nothing here judges them.
     ///
+    /// A routine built with the agent with no instruction, unreadable
+    /// settings, or an athlete scope naming no athlete is `Unknown` too: one
+    /// such row is left out, never fatal to its tenant's read.
+    ///
     /// # Errors
     ///
     /// A database error naming the column when a known routine's state, days,
-    /// hour or settings is not readable, or a timestamp is out of range.
+    /// hour or a built-in's settings is not readable, or a timestamp is out
+    /// of range.
     pub(crate) fn into_routine(self) -> AppResult<DecodedRoutine> {
         let bad = |column: &str, value: &dyn fmt::Debug| {
             AppError::database(format!("routines.{column} {value:?} is not readable"))
@@ -469,6 +535,40 @@ impl RoutineColumns {
             ms.map(|ms| Timestamp::from_epoch_millis(ms).map_err(|_| bad(column, &ms)))
                 .transpose()
         };
+        let subject = match (scope, self.scope_ref.as_deref().map(Uuid::parse_str)) {
+            (RoutineScope::Athlete, Some(Ok(athlete))) => Some(athlete),
+            (RoutineScope::Athlete, _) => {
+                return unknown("scope_ref", self.scope_ref.unwrap_or_default())
+            }
+            (RoutineScope::Me | RoutineScope::Roster, _) => None,
+        };
+        let (custom, brief) = if kind == RoutineKind::Custom {
+            let Some(instruction) = self.prompt.filter(|prompt| !prompt.trim().is_empty()) else {
+                return unknown("prompt", "missing".to_owned());
+            };
+            let Some(settings) = self.settings.as_deref() else {
+                return unknown("settings", "missing".to_owned());
+            };
+            let Ok(settings) = serde_json::from_str::<CustomSettings>(settings) else {
+                return unknown("settings", "unreadable".to_owned());
+            };
+            let custom = CustomRoutine {
+                instruction,
+                title: settings.title,
+                asks: settings.asks,
+                push: settings.push,
+            };
+            (Some(custom), BriefSettings::default())
+        } else {
+            let brief = self
+                .settings
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| bad("settings", &self.settings))?
+                .unwrap_or_default();
+            (None, brief)
+        };
         Ok(DecodedRoutine::Known(Routine {
             id,
             tenant_id: TenantId::from_uuid(tenant_id),
@@ -482,13 +582,9 @@ impl RoutineColumns {
             deferrals: u32::try_from(self.deferrals)
                 .map_err(|_| bad("deferrals", &self.deferrals))?,
             last_fired_at: at("last_fired_at_ms", self.last_fired_at_ms)?,
-            brief: self
-                .settings
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()
-                .map_err(|_| bad("settings", &self.settings))?
-                .unwrap_or_default(),
+            brief,
+            subject,
+            custom,
         }))
     }
 }
@@ -512,9 +608,11 @@ macro_rules! impl_routine_repository {
                 owner_user_id: $ids::read(row, "owner_user_id")?,
                 kind: column(row, "kind")?,
                 scope: column(row, "scope")?,
+                scope_ref: column(row, "scope_ref")?,
                 trigger_kind: column(row, "trigger_kind")?,
                 days_mask: column(row, "days_mask")?,
                 local_hour: column(row, "local_hour")?,
+                prompt: column(row, "prompt")?,
                 state_label: column(row, "state")?,
                 next_slot_ms: column(row, "next_slot_ms")?,
                 next_fire_ms: column(row, "next_fire_ms")?,
@@ -672,113 +770,168 @@ macro_rules! impl_routine_repository {
                 Ok(result.rows_affected() > 0)
             }
 
-            async fn record_run(&self, run: &NewRoutineRun<'_>) -> AppResult<()> {
-                let failed = |e: sqlx::Error| {
-                    AppError::database(format!("Failed to record a routine run: {e}"))
-                };
-                let routine = run.routine;
-                let run_id = Uuid::new_v4();
-                let mut tx = self.pool().begin().await.map_err(failed)?;
-                sqlx::query(INSERT_ROUTINE_RUN_SQL)
-                    .bind($ids::bind(run_id))
-                    .bind($ids::bind(routine.tenant_id.as_uuid()))
-                    .bind($ids::bind(routine.id))
-                    .bind($ids::bind(routine.owner_user_id))
-                    .bind(routine.kind.as_str())
-                    .bind(run.slot.epoch_millis())
-                    .bind(run.ran_at.epoch_millis())
-                    .bind(run.outcome.as_str())
-                    .bind(i64::try_from(run.items.len()).unwrap_or(i64::MAX))
-                    .bind(i64::from(run.left_out.not_sharing))
-                    .bind(i64::from(run.left_out.unreadable))
-                    .bind(i64::from(run.left_out.missed_unreadable))
-                    .bind(i64::from(run.left_out.missed_off))
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(failed)?;
-                for item in run.items {
-                    sqlx::query(INSERT_ROUTINE_RUN_ITEM_SQL)
-                        .bind($ids::bind(run_id))
-                        .bind($ids::bind(routine.tenant_id.as_uuid()))
-                        .bind($ids::bind(routine.owner_user_id))
-                        .bind($ids::bind(item.athlete_user_id))
-                        .bind(item.reason.as_str())
-                        .bind(run.ran_at.epoch_millis())
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(failed)?;
-                }
-                tx.commit().await.map_err(failed)
-            }
-
-            async fn last_run(
+            async fn routines_of(
                 &self,
                 tenant_id: TenantId,
-                routine_id: Uuid,
-            ) -> AppResult<Option<RoutineRun>> {
-                let row = sqlx::query(LAST_ROUTINE_RUN_SQL)
+                owner: Uuid,
+            ) -> AppResult<Vec<Routine>> {
+                let rows = sqlx::query(ROUTINES_OF_SQL)
                     .bind($ids::bind(tenant_id.as_uuid()))
-                    .bind($ids::bind(routine_id))
-                    .fetch_optional(self.pool())
-                    .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to read a routine's last run: {e}"))
-                    })?;
-                row.map(|row| {
-                    let column = |name: &str| -> AppResult<i64> {
-                        row.try_get(name).map_err(|e| {
-                            AppError::database(format!("Invalid routine_runs.{name} column: {e}"))
-                        })
-                    };
-                    let outcome: String = row.try_get("outcome").map_err(|e| {
-                        AppError::database(format!("Invalid routine_runs.outcome column: {e}"))
-                    })?;
-                    $crate::repositories::routines::routine_run(
-                        &$crate::repositories::routines::RunColumns {
-                            slot_ms: column("slot_ms")?,
-                            ran_at_ms: column("ran_at_ms")?,
-                            outcome,
-                            items: column("items")?,
-                            not_sharing: column("not_sharing")?,
-                            unreadable: column("unreadable")?,
-                            missed_unreadable: column("missed_unreadable")?,
-                            missed_off: column("missed_off")?,
-                        },
-                    )
-                })
-                .transpose()
-            }
-
-            async fn mark_listed_acted(
-                &self,
-                tenant_id: TenantId,
-                owner_user_id: Uuid,
-                athlete_user_id: Uuid,
-                since: Timestamp,
-                action: &str,
-                at: Timestamp,
-            ) -> AppResult<Vec<String>> {
-                let rows = sqlx::query(MARK_LISTED_ACTED_SQL)
-                    .bind($ids::bind(tenant_id.as_uuid()))
-                    .bind($ids::bind(owner_user_id))
-                    .bind($ids::bind(athlete_user_id))
-                    .bind(since.epoch_millis())
-                    .bind(action)
-                    .bind(at.epoch_millis())
+                    .bind($ids::bind(owner))
                     .fetch_all(self.pool())
                     .await
                     .map_err(|e| {
-                        AppError::database(format!("Failed to mark a listed item acted on: {e}"))
+                        AppError::database(format!("Failed to list an owner's routines: {e}"))
                     })?;
-                rows.iter()
-                    .map(|row| {
-                        row.try_get("reason").map_err(|e| {
-                            AppError::database(format!(
-                                "Invalid routine_run_items.reason column: {e}"
-                            ))
-                        })
-                    })
-                    .collect()
+                let mut routines = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    routines.extend(routine_from_row(row)?.known());
+                }
+                Ok(routines)
+            }
+
+            async fn count_active_custom(
+                &self,
+                tenant_id: TenantId,
+                owner: Uuid,
+            ) -> AppResult<u32> {
+                let count: i64 = sqlx::query_scalar(COUNT_ACTIVE_CUSTOM_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(owner))
+                    .fetch_one(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to count active routines: {e}"))
+                    })?;
+                Ok($crate::repositories::routines::active_count(count))
+            }
+
+            async fn create_custom_routine(
+                &self,
+                new: &NewCustomRoutine<'_>,
+                limit: u32,
+            ) -> AppResult<Activation<Uuid>> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to create a custom routine: {e}"))
+                };
+                let settings =
+                    $crate::repositories::routines::custom_settings_column(new.settings)?;
+                let mut tx = self.pool().begin().await.map_err(failed)?;
+                sqlx::query(LOCK_CUSTOM_ROUTINES_SQL)
+                    .bind($ids::bind(new.tenant_id.as_uuid()))
+                    .bind($ids::bind(new.owner))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                let count: i64 = sqlx::query_scalar(COUNT_ACTIVE_CUSTOM_SQL)
+                    .bind($ids::bind(new.tenant_id.as_uuid()))
+                    .bind($ids::bind(new.owner))
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                let active = $crate::repositories::routines::active_count(count);
+                if active >= limit {
+                    return Ok(Activation::AtLimit { active });
+                }
+                let id = Uuid::new_v4();
+                sqlx::query(INSERT_CUSTOM_ROUTINE_SQL)
+                    .bind($ids::bind(id))
+                    .bind($ids::bind(new.tenant_id.as_uuid()))
+                    .bind($ids::bind(new.owner))
+                    .bind(new.scope.as_str())
+                    .bind(new.subject.map(|athlete| athlete.to_string()))
+                    .bind(i64::from(new.schedule.days().bits()))
+                    .bind(i64::from(new.schedule.hour()))
+                    .bind(new.instruction)
+                    .bind(settings)
+                    .bind(new.first_slot.map(Timestamp::epoch_millis))
+                    .bind(new.at.epoch_millis())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                tx.commit().await.map_err(failed)?;
+                Ok(Activation::Done(id))
+            }
+
+            async fn update_custom_routine(
+                &self,
+                tenant_id: TenantId,
+                owner: Uuid,
+                id: Uuid,
+                change: &CustomChange<'_>,
+                limit: u32,
+                at: Timestamp,
+            ) -> AppResult<Activation<bool>> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to update a custom routine: {e}"))
+                };
+                let settings =
+                    $crate::repositories::routines::custom_settings_column(change.settings)?;
+                let mut tx = self.pool().begin().await.map_err(failed)?;
+                sqlx::query(LOCK_CUSTOM_ROUTINES_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(owner))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                let stored: Option<String> = sqlx::query_scalar(CUSTOM_ROUTINE_STATE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(owner))
+                    .bind($ids::bind(id))
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                let Some(stored) = stored else {
+                    return Ok(Activation::Done(false));
+                };
+                let activates =
+                    change.state == RoutineState::Active && stored != RoutineState::Active.as_str();
+                if activates {
+                    let count: i64 = sqlx::query_scalar(COUNT_ACTIVE_CUSTOM_SQL)
+                        .bind($ids::bind(tenant_id.as_uuid()))
+                        .bind($ids::bind(owner))
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(failed)?;
+                    let active = $crate::repositories::routines::active_count(count);
+                    if active >= limit {
+                        return Ok(Activation::AtLimit { active });
+                    }
+                }
+                let result = sqlx::query(UPDATE_CUSTOM_ROUTINE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(owner))
+                    .bind($ids::bind(id))
+                    .bind(change.state.as_str())
+                    .bind(i64::from(change.schedule.days().bits()))
+                    .bind(i64::from(change.schedule.hour()))
+                    .bind(change.instruction)
+                    .bind(settings)
+                    .bind(change.next.map(Timestamp::epoch_millis))
+                    .bind(at.epoch_millis())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                tx.commit().await.map_err(failed)?;
+                Ok(Activation::Done(result.rows_affected() > 0))
+            }
+
+            async fn delete_custom_routine(
+                &self,
+                tenant_id: TenantId,
+                owner: Uuid,
+                id: Uuid,
+            ) -> AppResult<bool> {
+                let result = sqlx::query(DELETE_CUSTOM_ROUTINE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(owner))
+                    .bind($ids::bind(id))
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to delete a custom routine: {e}"))
+                    })?;
+                Ok(result.rows_affected() > 0)
             }
         }
     };
@@ -797,9 +950,11 @@ mod tests {
             owner_user_id: Uuid::new_v4(),
             kind: "check_in".to_owned(),
             scope: "me".to_owned(),
+            scope_ref: None,
             trigger_kind: "schedule".to_owned(),
             days_mask: 127,
             local_hour: 8,
+            prompt: None,
             state_label: "active".to_owned(),
             next_slot_ms: None,
             next_fire_ms: None,
@@ -830,7 +985,7 @@ mod tests {
     fn a_kind_scope_or_trigger_from_a_newer_binary_decodes_as_unknown() {
         type Set = fn(&mut RoutineColumns, String);
         let cases: [(&str, &str, Set); 3] = [
-            ("kind", "custom", |columns, value| columns.kind = value),
+            ("kind", "digest", |columns, value| columns.kind = value),
             ("scope", "group", |columns, value| columns.scope = value),
             ("trigger_kind", "event", |columns, value| {
                 columns.trigger_kind = value;
@@ -853,6 +1008,97 @@ mod tests {
                 "bug: a row with {column} {value:?} is not reported as unknown by that column"
             );
         }
+    }
+
+    /// A daily 08:00 routine built with the agent, as its columns are stored.
+    fn custom_columns() -> RoutineColumns {
+        RoutineColumns {
+            kind: "custom".to_owned(),
+            prompt: Some("Ask me how my legs feel this morning.".to_owned()),
+            settings: Some(r#"{"title":"Legs check","asks":true}"#.to_owned()),
+            ..check_in_columns()
+        }
+    }
+
+    #[test]
+    fn a_custom_row_decodes_to_its_instruction_title_and_flags() {
+        let decoded = custom_columns().into_routine().unwrap();
+        let DecodedRoutine::Known(routine) = decoded else {
+            panic!("bug: a custom row this binary wrote decoded as unknown: {decoded:?}");
+        };
+        assert_eq!(
+            routine.custom,
+            Some(CustomRoutine {
+                instruction: "Ask me how my legs feel this morning.".to_owned(),
+                title: "Legs check".to_owned(),
+                asks: true,
+                push: true,
+            }),
+            "bug: a custom routine does not read back what its row stores"
+        );
+        assert_eq!(
+            routine.brief,
+            BriefSettings::default(),
+            "bug: a custom routine's settings were read as a brief's"
+        );
+    }
+
+    #[test]
+    fn a_custom_row_with_no_instruction_is_left_out_not_fatal() {
+        type Corrupt = fn(&mut RoutineColumns);
+        let cases: [(&str, &str, Corrupt); 4] = [
+            ("prompt", "missing", |columns| columns.prompt = None),
+            ("prompt", "missing", |columns| {
+                columns.prompt = Some("  ".to_owned());
+            }),
+            ("settings", "missing", |columns| columns.settings = None),
+            ("settings", "unreadable", |columns| {
+                columns.settings = Some("not json".to_owned());
+            }),
+        ];
+        for (column, value, corrupt) in cases {
+            let mut columns = custom_columns();
+            corrupt(&mut columns);
+            let (id, tenant_id) = (columns.id, columns.tenant_id);
+            assert_eq!(
+                columns.into_routine().unwrap(),
+                DecodedRoutine::Unknown(UnknownRoutine {
+                    id,
+                    tenant_id,
+                    column,
+                    value: value.to_owned(),
+                }),
+                "bug: a custom row with a {value} {column} is not left out by that column"
+            );
+        }
+    }
+
+    #[test]
+    fn an_athlete_scope_reads_its_athlete_and_one_naming_nobody_is_left_out() {
+        let athlete = Uuid::new_v4();
+        let mut columns = custom_columns();
+        "athlete".clone_into(&mut columns.scope);
+        columns.scope_ref = Some(athlete.to_string());
+        let DecodedRoutine::Known(routine) = columns.into_routine().unwrap() else {
+            panic!("bug: a routine about one athlete decoded as unknown");
+        };
+        assert_eq!(
+            routine.subject,
+            Some(athlete),
+            "bug: an athlete-scoped routine does not name its athlete"
+        );
+        let mut nobody = custom_columns();
+        "athlete".clone_into(&mut nobody.scope);
+        assert!(
+            matches!(
+                nobody.into_routine().unwrap(),
+                DecodedRoutine::Unknown(UnknownRoutine {
+                    column: "scope_ref",
+                    ..
+                })
+            ),
+            "bug: an athlete-scoped routine naming nobody was read as a routine"
+        );
     }
 
     #[test]

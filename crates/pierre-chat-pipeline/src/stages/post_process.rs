@@ -13,7 +13,9 @@ use uuid::Uuid;
 
 use crate::envelope::VerdictChip;
 use crate::hooks::PipelineHooks;
+use crate::next_steps::ModelOffers;
 use crate::recorders::{turn_call_recorder, PERSONA_REWRITE_CALL_TYPE};
+use crate::routine_card::{card_for_reply, CardStage};
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::TurnInput;
 use crate::ChatPipelineContext;
@@ -40,6 +42,7 @@ use super::plan_block::{append_block, plan_block_for_turn};
 use super::prompt_assembly::resolve_user_persona;
 use super::quick_replies::{lift_quick_replies, QuickReplies};
 use super::roster_reads::coach_roster_scope;
+use super::routine_draft::{lift_routine_block, LiftedRoutine};
 #[cfg(feature = "tools-verification")]
 use super::verification::{
     apply_claim_verification, ClaimVerificationOutcome, ClaimVerificationParams,
@@ -86,10 +89,11 @@ pub(crate) struct PostProcessedReply {
     /// surface renders chips, which is exactly when the verification stage left
     /// the caveat banner out of `content`.
     pub verdict_chips: Vec<VerdictChip>,
-    /// The replies the model proposed the athlete might send next, lifted out
-    /// of its `dravr-actions` fences (Stage 15.54, carnet#1486). Empty on a
-    /// reply the platform withheld or wrote itself.
-    pub quick_replies: Vec<String>,
+    /// What the model offered beyond its prose: its quick replies (Stage
+    /// 15.54, carnet#1486) and the card of the routine it proposed (Stage
+    /// 18.5, carnet#1793). Empty on a reply the platform withheld or wrote
+    /// itself.
+    pub offers: ModelOffers,
     /// How the provider stopped generating `content`, when `content` is still
     /// the model's reply. [`ProviderStop::Complete`] whenever it is platform
     /// text instead — a withheld reply, an emptied scrub, a deterministic
@@ -466,7 +470,7 @@ pub(crate) async fn post_process_assistant_reply(
             leak_replaced: true,
             identity_leak: None,
             verdict_chips: Vec::new(),
-            quick_replies: Vec::new(),
+            offers: ModelOffers::default(),
             provider_stop: ProviderStop::Complete,
         };
     }
@@ -494,7 +498,7 @@ pub(crate) async fn post_process_assistant_reply(
             leak_replaced: true,
             identity_leak: leak_report.identity_leak,
             verdict_chips: Vec::new(),
-            quick_replies: Vec::new(),
+            offers: ModelOffers::default(),
             provider_stop: ProviderStop::Complete,
         };
     }
@@ -508,6 +512,15 @@ pub(crate) async fn post_process_assistant_reply(
         text: raw_content,
         candidates: quick_replies,
     } = lift_quick_replies(&raw_content);
+
+    // Stage 15.54b: the routine block. Its fence is stripped like the quick
+    // replies', for every agent, on every surface and every kind of turn, so
+    // a block is never shown, stored or verified as the agent's words.
+    // Whether it becomes a card is decided at Stage 18.5.
+    let LiftedRoutine {
+        text: raw_content,
+        block: routine_block,
+    } = lift_routine_block(&raw_content);
 
     // Stage 15.55: Inline visual blocks.
     let (raw_content, content_blocks, block_count) =
@@ -541,7 +554,7 @@ pub(crate) async fn post_process_assistant_reply(
             leak_replaced: true,
             identity_leak: None,
             verdict_chips: Vec::new(),
-            quick_replies: Vec::new(),
+            offers: ModelOffers::default(),
             provider_stop: ProviderStop::Complete,
         };
     }
@@ -564,6 +577,9 @@ pub(crate) async fn post_process_assistant_reply(
     // A stage that swapped the model's words for platform text, or re-asked
     // for new ones, leaves the provider's stop describing nothing delivered.
     let provider_stop = provider_stop::kept_through(provider_stop, &raw_content, &content);
+    // A reply the guardrails replaced or cut is no longer the one that
+    // proposed the routine: it carries no card.
+    let routine_block = routine_block.filter(|_| content == raw_content);
 
     // Stages 16a-16b: acronym gloss, then per-persona output-format conformance.
     // Cloned for the one comparison below — a few KB once per turn.
@@ -604,6 +620,24 @@ pub(crate) async fn post_process_assistant_reply(
     if let Some(post) = hooks.response_post_process {
         content = post.transform(&content);
     }
+
+    // Stage 18.5: the routine card. The draft is validated and parked, and
+    // its summary ends the reply in the platform's own sentences, after every
+    // stage that reads or rewrites the agent's words. Nothing here makes a
+    // routine: only its owner's Confirm does (`routine_card::answer`).
+    let routine_card = match routine_block {
+        Some(block) => {
+            let stage = CardStage {
+                ctx,
+                input,
+                conv,
+                seat,
+                profile,
+            };
+            card_for_reply(&stage, block, &mut content).await
+        }
+        None => None,
+    };
 
     // Blocks survive only if their markers did. Guardrails, the too-long
     // truncation and the verification fallback each replace the reply wholesale
@@ -652,7 +686,10 @@ pub(crate) async fn post_process_assistant_reply(
         leak_replaced: false,
         identity_leak: None,
         verdict_chips,
-        quick_replies,
+        offers: ModelOffers {
+            quick_replies,
+            routine_card,
+        },
         provider_stop,
     }
 }

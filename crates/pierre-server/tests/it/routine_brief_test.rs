@@ -185,7 +185,7 @@ impl Desk {
             .unwrap()
             .expect("bug: the engine gave the coach no brief");
         repos
-            .routines
+            .routine_runs
             .last_run(self.coach.tenant, brief.id)
             .await
             .unwrap()
@@ -201,7 +201,7 @@ impl Desk {
             .unwrap()
             .expect("bug: the engine gave the coach no brief");
         repos
-            .routines
+            .routine_runs
             .last_run(self.coach.tenant, brief.id)
             .await
             .unwrap()
@@ -216,7 +216,7 @@ impl Desk {
             .res()
             .common
             .repos
-            .routines
+            .routine_runs
             .mark_listed_acted(
                 self.coach.tenant,
                 self.coach.id,

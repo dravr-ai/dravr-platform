@@ -35,6 +35,9 @@
 //! - `ta:<choice>:<pillar>` — a link of the add-to-team offer a pillars
 //!   walk's wrap-up made for `pillar` ([`crate::team_offer`], carnet#1097).
 //!   It resolves to no words: the platform answers it in one line itself.
+//! - `rt:<choice>:<token>` — a button of the card a drafted routine is
+//!   confirmed with ([`crate::routine_card`], carnet#1793). It resolves to
+//!   no words either: the platform confirms or discards the draft itself.
 //!
 //! A value parses only when it is exactly that shape, so a question an athlete
 //! types — and every slash-command button, whose value starts with `/` — is
@@ -61,6 +64,7 @@ use uuid::Uuid;
 
 use crate::agent_welcome::{localized_agent, starter_samples};
 use crate::envelope::TurnAction;
+use crate::routine_card::{self, CardChoice, ROUTINE_CARD_PREFIX};
 use crate::stages::quick_replies::MAX_QUICK_REPLY_BYTES;
 use crate::surface_profile::SurfaceId;
 use crate::team_offer::{self, TeamOfferChoice, TEAM_OFFER_PREFIX};
@@ -90,6 +94,10 @@ pub(crate) const QR_PREFIX: &str = "qr:";
 /// The analytics identity of every quick reply: its words never reach an
 /// event.
 const QUICK_REPLY_USE_CASE: &str = "quick_reply";
+
+/// The analytics identity of a routine card's buttons: a draft's claim token
+/// never reaches an event.
+const ROUTINE_CARD_USE_CASE: &str = "routine_card";
 
 /// Where a suggestion's words came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +172,15 @@ pub(crate) enum Postback {
         /// The newly covered pillar whose agent was offered.
         pillar: Pillar,
     },
+    /// A button of the card a drafted routine is confirmed with.
+    RoutineCard {
+        /// Which button was pressed.
+        choice: CardChoice,
+        /// The parked draft's id, which the button's postback carries to
+        /// claim it. No credential: a claim also takes its owner's own turn
+        /// in the conversation it was drafted in.
+        draft_id: String,
+    },
 }
 
 impl Postback {
@@ -177,6 +194,7 @@ impl Postback {
             Self::QuickReply { position, text } => format!("{QR_PREFIX}{position}:{text}"),
             Self::GettingStarted { position, id } => getting_started_postback(*position, id),
             Self::TeamOffer { choice, pillar } => team_offer::encode(*choice, *pillar),
+            Self::RoutineCard { choice, draft_id } => routine_card::encode(*choice, draft_id),
         }
     }
 
@@ -213,6 +231,10 @@ impl Postback {
             let (choice, pillar) = team_offer::parse(rest)?;
             return Some(Self::TeamOffer { choice, pillar });
         }
+        if let Some(rest) = text.strip_prefix(ROUTINE_CARD_PREFIX) {
+            let (choice, draft_id) = routine_card::parse(rest)?;
+            return Some(Self::RoutineCard { choice, draft_id });
+        }
         let (position, id) = catalogue_slot(text.strip_prefix(USE_CASE_POSTBACK_PREFIX)?)?;
         Some(Self::UseCase { position, id })
     }
@@ -226,6 +248,7 @@ impl Postback {
             Self::Example { index, .. } => format!("{EXAMPLE_PREFIX}{index}"),
             Self::TeamOffer { pillar, .. } => team_offer::exposure_id(*pillar),
             Self::QuickReply { .. } => QUICK_REPLY_USE_CASE.to_owned(),
+            Self::RoutineCard { .. } => ROUTINE_CARD_USE_CASE.to_owned(),
             Self::UseCase { id, .. }
             | Self::NextStep { id, .. }
             | Self::GettingStarted { id, .. } => id.clone(),
@@ -242,6 +265,7 @@ impl Postback {
             | Self::QuickReply { position, .. }
             | Self::GettingStarted { position, .. } => *position,
             Self::TeamOffer { choice, .. } => choice.position(),
+            Self::RoutineCard { choice, .. } => choice.position(),
         }
     }
 
@@ -252,8 +276,11 @@ impl Postback {
             Self::Example { .. } => SuggestionSource::Static,
             // A Getting started row is chosen from the athlete's first run.
             Self::UseCase { .. } | Self::GettingStarted { .. } => SuggestionSource::State,
-            // An offer rides a walk's wrap-up, beside its next steps.
-            Self::NextStep { .. } | Self::TeamOffer { .. } => SuggestionSource::NextStep,
+            // An offer rides a walk's wrap-up, beside its next steps; a
+            // routine card's buttons are the platform's, on the reply's end.
+            Self::NextStep { .. } | Self::TeamOffer { .. } | Self::RoutineCard { .. } => {
+                SuggestionSource::NextStep
+            }
             Self::QuickReply { .. } => SuggestionSource::Model,
         }
     }
@@ -268,9 +295,10 @@ impl Postback {
     pub(crate) const fn surface(&self) -> &'static str {
         match self {
             Self::Example { .. } | Self::UseCase { .. } => SURFACE_AGENT_WELCOME,
-            Self::NextStep { .. } | Self::QuickReply { .. } | Self::TeamOffer { .. } => {
-                SURFACE_NEXT_STEP
-            }
+            Self::NextStep { .. }
+            | Self::QuickReply { .. }
+            | Self::TeamOffer { .. }
+            | Self::RoutineCard { .. } => SURFACE_NEXT_STEP,
             Self::GettingStarted { .. } => SURFACE_GETTING_STARTED,
         }
     }
@@ -282,18 +310,22 @@ impl Postback {
             Self::Example { .. } | Self::UseCase { .. } | Self::GettingStarted { .. } => {
                 InputSource::UseCase
             }
-            Self::NextStep { .. } | Self::QuickReply { .. } | Self::TeamOffer { .. } => {
-                InputSource::NextStep
-            }
+            Self::NextStep { .. }
+            | Self::QuickReply { .. }
+            | Self::TeamOffer { .. }
+            | Self::RoutineCard { .. } => InputSource::NextStep,
         }
     }
 
     /// The catalogue entry the suggestion stands for; `None` for an example,
-    /// a quick reply or an offer's link.
+    /// a quick reply, an offer's link or a routine card's button.
     #[must_use]
     pub(crate) fn catalogue_id(&self) -> Option<&str> {
         match self {
-            Self::Example { .. } | Self::QuickReply { .. } | Self::TeamOffer { .. } => None,
+            Self::Example { .. }
+            | Self::QuickReply { .. }
+            | Self::TeamOffer { .. }
+            | Self::RoutineCard { .. } => None,
             Self::UseCase { id, .. }
             | Self::NextStep { id, .. }
             | Self::GettingStarted { id, .. } => Some(id),
@@ -353,6 +385,17 @@ pub(crate) enum Resolution {
         /// The postback that was tapped.
         postback: Postback,
     },
+    /// A button of a routine card, which the platform answers itself.
+    RoutineCard {
+        /// Which button was pressed.
+        choice: CardChoice,
+        /// The parked draft's id, which the button's postback carries to
+        /// claim it. No credential: a claim also takes its owner's own turn
+        /// in the conversation it was drafted in.
+        draft_id: String,
+        /// The postback that was tapped.
+        postback: Postback,
+    },
 }
 
 /// Who tapped, where, for [`resolve`] and the analytics it emits.
@@ -393,6 +436,13 @@ pub(crate) async fn resolve(
             return Ok(Resolution::TeamOffer {
                 choice: *choice,
                 pillar: *pillar,
+                postback,
+            });
+        }
+        Postback::RoutineCard { choice, draft_id } => {
+            return Ok(Resolution::RoutineCard {
+                choice: *choice,
+                draft_id: draft_id.clone(),
                 postback,
             });
         }
@@ -749,6 +799,75 @@ mod tests {
 
     fn catalogue() -> UseCaseCatalogue {
         UseCaseCatalogue::parse(CATALOGUE).expect("the fixture parses")
+    }
+
+    /// A draft's claim token: a uuid in its simple form.
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn a_routine_postback_fits_in_sixty_four_bytes_and_reads_back() {
+        for choice in [CardChoice::Confirm, CardChoice::NotNow] {
+            let postback = Postback::RoutineCard {
+                choice,
+                draft_id: TOKEN.to_owned(),
+            };
+            let value = postback.encode();
+            assert!(
+                value.len() <= MAX_POSTBACK_BYTES,
+                "bug: {value} does not fit a Telegram callback"
+            );
+            assert_eq!(
+                Postback::parse(&value),
+                Some(postback.clone()),
+                "bug: a card's postback does not read back as it was written"
+            );
+            assert_eq!(
+                (postback.use_case(), postback.catalogue_id()),
+                ("routine_card".to_owned(), None),
+                "bug: a draft's token reached an analytics identity, or a catalogue read"
+            );
+        }
+        assert_eq!(
+            Postback::RoutineCard {
+                choice: CardChoice::Confirm,
+                draft_id: TOKEN.to_owned()
+            }
+            .encode(),
+            format!("rt:ok:{TOKEN}"),
+            "bug: Confirm's postback is not rt:ok:<token>"
+        );
+        assert_eq!(
+            Postback::RoutineCard {
+                choice: CardChoice::NotNow,
+                draft_id: TOKEN.to_owned()
+            }
+            .encode(),
+            format!("rt:no:{TOKEN}"),
+            "bug: Not now's postback is not rt:no:<token>"
+        );
+    }
+
+    #[test]
+    fn a_routine_postback_with_a_short_token_is_not_one() {
+        let short = &TOKEN[..31];
+        let upper = TOKEN.to_uppercase();
+        for text in [
+            format!("rt:ok:{short}"),
+            format!("rt:ok:{TOKEN}0"),
+            format!("rt:ok:{upper}"),
+            format!("rt:yes:{TOKEN}"),
+            format!("rt:ok:{short}g"),
+            format!("rt:ok:{TOKEN} now"),
+            format!("please rt:ok:{TOKEN}"),
+            "rt:ok:".to_owned(),
+            "rt:ok".to_owned(),
+        ] {
+            assert_eq!(
+                Postback::parse(&text),
+                None,
+                "bug: {text:?} was read as a routine card's postback"
+            );
+        }
     }
 
     #[test]

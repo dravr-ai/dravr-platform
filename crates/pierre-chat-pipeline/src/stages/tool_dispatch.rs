@@ -41,6 +41,7 @@ use super::prefetch::{
     inject_startup_context, maybe_refresh_activity_context, turn_history_len,
     ActivityRefreshInputs, PREFETCH_TOOL,
 };
+use super::routine_context::{inject_routines, RoutineContextFor};
 use super::turn_clock::{inject_turn_clock, mark_history_cache_breakpoint};
 
 /// The executor this pipeline dispatches a turn's tool calls through: the
@@ -309,6 +310,18 @@ pub(crate) async fn dispatch_llm_with_tools(
         mark_history_cache_breakpoint(llm_messages);
     }
     inject_turn_clock(llm_messages, turn_clock);
+
+    // Stage 12a.1: The sender's routines, the card that waits and the offer
+    // cue (carnet#1793), placed like the clock and for its reasons. Sent only
+    // once the platform contract teaches the routine block.
+    let routines_for = RoutineContextFor {
+        ctx,
+        input,
+        profile,
+        seat,
+        guided_flow_active,
+    };
+    inject_routines(&routines_for, llm_messages).await;
 
     // Stage 12b: Later-turn activity grounding. On any turn past the first,
     // a plan/analysis/recommendation ask must be answered from the athlete's

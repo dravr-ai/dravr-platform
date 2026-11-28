@@ -4028,6 +4028,7 @@ dependencies = [
  "pierre-services",
  "pierre-test-support",
  "pierre-tool-runtime",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-util",

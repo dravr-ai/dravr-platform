@@ -151,6 +151,14 @@ pub mod check_in_post;
 #[cfg(feature = "client-messaging")]
 pub mod morning_brief;
 
+/// One firing of a routine its owner built with the agent (carnet#1793).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod custom_routine;
+
+/// The claim on one routine for one local day of its owner (ADR-036).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod routine_day_claim;
+
 /// The one engine that decides when the platform speaks first (ADR-036).
 #[cfg(feature = "client-messaging")]
 pub mod routine_engine;

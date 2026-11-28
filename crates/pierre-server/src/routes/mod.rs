@@ -99,6 +99,9 @@ pub mod feedback;
 #[cfg(feature = "client-chat")]
 pub mod getting_started;
 pub mod onboarding;
+/// A person's routines, built in or built with the agent (carnet#1793)
+#[cfg(feature = "client-messaging")]
+pub mod user_routines;
 
 /// API key management routes
 #[cfg(feature = "client-api-keys")]

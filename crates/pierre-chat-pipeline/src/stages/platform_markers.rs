@@ -12,6 +12,7 @@ use pierre_services::conversation_compaction::REPLAYED_SUMMARY_PREFIX;
 use super::capability_recovery::REPAIR_EVIDENCE_FRAME;
 use super::peer_grounding::PEER_GROUNDING_LEAD;
 use super::prefetch::{REFRESH_GROUNDING_LEAD, STARTUP_BRIEF_LEAD, STARTUP_GROUNDING_LEAD};
+use super::routine_context::ROUTINES_CONTEXT_LEAD;
 use super::turn_clock::TURN_CLOCK_LEAD;
 
 /// The literal lead sentences that mark a `User` message as platform-authored.
@@ -27,7 +28,9 @@ use super::turn_clock::TURN_CLOCK_LEAD;
 /// under it was fetched by the platform and is not the athlete speaking.
 /// [`TURN_CLOCK_LEAD`] asserts what today is. [`STARTUP_BRIEF_LEAD`] asserts
 /// that the text under it is the agent's configured brief, not the athlete.
-pub(crate) const PLATFORM_MARKERS: [&str; 7] = [
+/// [`ROUTINES_CONTEXT_LEAD`] asserts which routines the sender has, which
+/// card waits for their answer and whether one may be offered.
+pub(crate) const PLATFORM_MARKERS: [&str; 8] = [
     REPLAYED_SUMMARY_PREFIX,
     REFRESH_GROUNDING_LEAD,
     STARTUP_GROUNDING_LEAD,
@@ -35,6 +38,7 @@ pub(crate) const PLATFORM_MARKERS: [&str; 7] = [
     PEER_GROUNDING_LEAD,
     REPAIR_EVIDENCE_FRAME,
     TURN_CLOCK_LEAD,
+    ROUTINES_CONTEXT_LEAD,
 ];
 
 /// The framing the tool loops put on a tool's output in a `User` message.

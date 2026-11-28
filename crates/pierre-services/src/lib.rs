@@ -542,6 +542,9 @@ pub mod usage_counter;
 /// Background task for periodic pruning of old usage counter records
 pub mod usage_pruning;
 
+/// The routines a person built with the agent: listed, created, changed, deleted (carnet#1793).
+pub mod user_routines;
+
 /// Account-status authorization gate shared by HTTP middleware and messaging ingress.
 pub mod user_status_gate;
 

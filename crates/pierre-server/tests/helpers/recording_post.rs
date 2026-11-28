@@ -1,4 +1,4 @@
-// ABOUTME: A PlatformPost that records each post it is asked for and answers as a grounded or a withheld one
+// ABOUTME: A PlatformPost that records each post it is asked for and answers as a grounded, withheld or silent one
 // ABOUTME: Included via `#[path] mod recording_post;` by the suites that pin where a coach post lands (carnet#831)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -10,11 +10,12 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
+use pierre_chat_pipeline::hooks::ReplyAdmission;
 use pierre_chat_pipeline::{AssistantTurn, ReplyBlock};
 use pierre_core::models::{MessageRecord, TenantId};
 use pierre_core::transport::TransportPolicy;
 use pierre_mcp_server::services::platform_post::{
-    PlatformPost, PlatformPostRequest, PostAccess, PostSurface, PostedReply,
+    PlatformPost, PlatformPostRequest, PostAccess, PostSurface, PostedReply, Unposted,
 };
 use uuid::Uuid;
 
@@ -36,20 +37,37 @@ pub(crate) struct Asked {
     pub access: PostAccess,
     /// The appendix a post carried with the findings the platform supplied.
     pub appendix: Option<String>,
+    /// What the reply had to do to be stored.
+    pub admission: ReplyAdmission,
 }
 
 /// A platform post that records what it was asked to post and answers as a
-/// grounded post (`posts`) or a withheld one. Mocked: whether a real reply is
-/// posted is the pipeline's to decide, and `platform_post_test` pins that.
+/// grounded post, a withheld one, or one whose turn had nothing to report.
+/// Mocked: whether a real reply is posted is the pipeline's to decide, and
+/// `platform_post_test` pins that.
 pub(crate) struct RecordingPost {
-    posts: bool,
+    answers: Result<(), Unposted>,
     asked: Mutex<Vec<Asked>>,
 }
 
 impl RecordingPost {
+    /// A post that is stored (`posts`) or withheld.
     pub(crate) fn posting(posts: bool) -> Self {
+        Self::answering(if posts {
+            Ok(())
+        } else {
+            Err(Unposted::Withheld)
+        })
+    }
+
+    /// A post whose turn answers that there is nothing to report.
+    pub(crate) fn silent() -> Self {
+        Self::answering(Err(Unposted::NothingToReport))
+    }
+
+    fn answering(answers: Result<(), Unposted>) -> Self {
         Self {
-            posts,
+            answers,
             asked: Mutex::new(Vec::new()),
         }
     }
@@ -61,7 +79,7 @@ impl RecordingPost {
 
 #[async_trait]
 impl PlatformPost for RecordingPost {
-    async fn post(&self, request: PlatformPostRequest<'_>) -> Option<PostedReply> {
+    async fn post(&self, request: PlatformPostRequest<'_>) -> Result<PostedReply, Unposted> {
         self.asked.lock().unwrap().push(Asked {
             user_id: request.user_id,
             tenant_id: request.tenant_id,
@@ -72,8 +90,9 @@ impl PlatformPost for RecordingPost {
             appendix: request
                 .findings
                 .map(|findings| findings.appendix.to_owned()),
+            admission: request.admission,
         });
-        self.posts.then(|| PostedReply {
+        self.answers.map(|()| PostedReply {
             answered_by: Some(ANSWERED_BY.to_owned()),
             assistant: AssistantTurn {
                 message: MessageRecord {

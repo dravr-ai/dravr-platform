@@ -1,0 +1,232 @@
+// ABOUTME: A press on a routine card's button, answered by the platform in one line with no model call
+// ABOUTME: Confirm claims the draft, single use, and creates or changes the routine; Not now discards it
+
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+use dravr_tronc::dates::civil_clock::format_civil_day;
+use dravr_tronc::dates::Timestamp;
+use pierre_contremaitre::messaging_strings::{
+    MessagingStringsRegistry, KEY_ROUTINES_CARD_CHANGED, KEY_ROUTINES_CARD_CONFIRMED,
+    KEY_ROUTINES_CARD_DECLINED, KEY_ROUTINES_CARD_ELSEWHERE, KEY_ROUTINES_CARD_EXPIRED,
+    KEY_ROUTINES_CARD_GONE, KEY_ROUTINES_CARD_LIMIT, KEY_ROUTINES_CARD_ROUTINE_MISSING,
+};
+use pierre_core::errors::AppResult;
+use pierre_core::models::{CustomDraft, RoutineScope, TenantId, MAX_ACTIVE_CUSTOM_ROUTINES};
+use pierre_core::usage_log::{self, LimitHit};
+use pierre_database::repositories::{ClaimOutcome, ROUTINE_DRAFT_ACTION};
+use pierre_services::user_routines::{self, Change, Owner, Written};
+use tracing::info;
+use uuid::Uuid;
+
+use super::wording::{clock, days_phrase, refusal_line};
+use super::{parked, report_lapsed, CardChoice, Drafter, Offer, ParkedDraft};
+use crate::ChatPipelineContext;
+
+/// The limit's name in the usage log.
+const LIMIT_TYPE: &str = "max_active_custom_routines";
+
+/// Who pressed a card's button, and where.
+pub(crate) struct CardTap<'a> {
+    /// Who sent the turn.
+    pub user_id: Uuid,
+    /// The tenant they act in, where their drafts are parked.
+    pub tenant_id: TenantId,
+    /// The conversation the press arrived in.
+    pub conversation_id: &'a str,
+    /// Whether they sent the turn themselves: a turn the platform composed
+    /// presses nothing.
+    pub sent_by_user: bool,
+    /// The locale the answer is written in.
+    pub locale: &'a str,
+    /// The chat surface, for the usage log.
+    pub surface: &'a str,
+}
+
+/// The one line answering a press on the `choice` button of the card on
+/// draft `token`.
+///
+/// Confirm creates or changes the routine and queues its wake, once: the
+/// claim is single use, so a second press answers that the card was already
+/// answered. At the limit it answers so and keeps the draft, so the owner
+/// can pause a routine and press again. Not now discards the draft.
+///
+/// # Errors
+///
+/// A database error when the draft, the owner or the routine cannot be read
+/// or written.
+pub(crate) async fn answer(
+    ctx: &ChatPipelineContext,
+    tap: &CardTap<'_>,
+    choice: CardChoice,
+    token: &str,
+) -> AppResult<String> {
+    let repos = &ctx.repos;
+    let strings = &ctx.messaging_strings_registry;
+    let line = |key: &str| strings.get(key, tap.locale);
+    if !tap.sent_by_user {
+        return Ok(line(KEY_ROUTINES_CARD_GONE));
+    }
+    let drafter = Drafter {
+        user_id: tap.user_id,
+        tenant_id: tap.tenant_id,
+        conversation: tap.conversation_id,
+    };
+    let (user_id, tenant_id) = (tap.user_id.to_string(), tap.tenant_id.to_string());
+    let Some(action) = repos
+        .agent_drafts
+        .pending_action(token, &user_id, &tenant_id)
+        .await?
+    else {
+        // No draft waits under this token for this person: one that elapsed
+        // is flipped and reported here, anything else was answered already,
+        // or was never theirs.
+        let stale = repos
+            .agent_drafts
+            .claim_pending_action(token, &user_id, &tenant_id, "denied")
+            .await?;
+        return Ok(match stale {
+            ClaimOutcome::Expired(action) if action.tool_name == ROUTINE_DRAFT_ACTION => {
+                report_lapsed(&drafter, &action);
+                line(KEY_ROUTINES_CARD_EXPIRED)
+            }
+            _ => line(KEY_ROUTINES_CARD_GONE),
+        });
+    };
+    let Some(draft) = parked(&action) else {
+        return Ok(line(KEY_ROUTINES_CARD_GONE));
+    };
+    if draft.conversation_id != tap.conversation_id {
+        info!(user_id = %tap.user_id, "a routine card was answered outside the conversation it was drafted in; nothing spent");
+        return Ok(line(KEY_ROUTINES_CARD_ELSEWHERE));
+    }
+    let owner = Owner::resolve(repos, tap.user_id, tap.tenant_id).await?;
+    if choice == CardChoice::Confirm && draft.routine_id.is_none() {
+        let active = user_routines::active_custom(repos, owner).await?;
+        if active >= MAX_ACTIVE_CUSTOM_ROUTINES {
+            return Ok(at_limit(strings, tap, active));
+        }
+    }
+    let resolution = match choice {
+        CardChoice::Confirm => "confirmed",
+        CardChoice::NotNow => "denied",
+    };
+    let claimed = repos
+        .agent_drafts
+        .claim_pending_action(token, &user_id, &tenant_id, resolution)
+        .await?;
+    if !matches!(claimed, ClaimOutcome::Claimed(_)) {
+        return Ok(line(KEY_ROUTINES_CARD_GONE));
+    }
+    if choice == CardChoice::NotNow {
+        info!(
+            target: "notify",
+            event = "routine.declined",
+            user_id = %tap.user_id,
+            tenant_id = %tap.tenant_id,
+            cue = draft.cue.as_str(),
+            offer = draft.offer().as_str(),
+            how = "not_now",
+            "routine card declined"
+        );
+        return Ok(line(KEY_ROUTINES_CARD_DECLINED));
+    }
+    confirm(ctx, tap, owner, &draft).await
+}
+
+/// The line answering a Confirm at the limit, logged as a limit reached.
+fn at_limit(strings: &MessagingStringsRegistry, tap: &CardTap<'_>, active: u32) -> String {
+    let (user_id, tenant_id) = (tap.user_id.to_string(), tap.tenant_id.to_string());
+    usage_log::limit_reached(&LimitHit {
+        user_id: &user_id,
+        tenant_id: Some(&tenant_id),
+        limit_type: LIMIT_TYPE,
+        current: i64::from(active),
+        limit: i64::from(MAX_ACTIVE_CUSTOM_ROUTINES),
+        surface: tap.surface,
+    });
+    strings.render(KEY_ROUTINES_CARD_LIMIT, tap.locale, &[&active.to_string()])
+}
+
+/// Make the routine a claimed `draft` describes, or apply the change it
+/// describes, and say what happened.
+async fn confirm(
+    ctx: &ChatPipelineContext,
+    tap: &CardTap<'_>,
+    owner: Owner,
+    draft: &ParkedDraft,
+) -> AppResult<String> {
+    let repos = &ctx.repos;
+    let strings = &ctx.messaging_strings_registry;
+    let scheduler = ctx.routine_scheduler.as_deref();
+    let now = Timestamp::now();
+    let written = match draft.routine_id {
+        None => {
+            let validated = CustomDraft::try_new(
+                draft.weekdays(),
+                draft.hour,
+                &draft.instruction,
+                Some(&draft.title),
+                RoutineScope::Me,
+                draft.asks,
+            );
+            match validated {
+                Ok(validated) => {
+                    user_routines::create(repos, scheduler, owner, &validated, now).await?
+                }
+                Err(refusal) => Written::Refused(refusal),
+            }
+        }
+        Some(id) => {
+            let change = Change {
+                days: Some(draft.weekdays()),
+                hour: Some(draft.hour),
+                instruction: Some(draft.instruction.clone()),
+                title: Some(draft.title.clone()),
+                asks: Some(draft.asks),
+                ..Change::default()
+            };
+            user_routines::change(repos, scheduler, owner, id, &change, now).await?
+        }
+    };
+    let routine = match written {
+        Written::Done(routine) => routine,
+        Written::AtLimit { active } => return Ok(at_limit(strings, tap, active)),
+        Written::Refused(refusal) => {
+            return Ok(refusal_line(strings, tap.locale, refusal));
+        }
+        Written::NotFound | Written::Builtin(_) => {
+            return Ok(strings.get(KEY_ROUTINES_CARD_ROUTINE_MISSING, tap.locale));
+        }
+    };
+    info!(
+        target: "notify",
+        event = "routine.accepted",
+        user_id = %tap.user_id,
+        tenant_id = %tap.tenant_id,
+        cue = draft.cue.as_str(),
+        offer = draft.offer().as_str(),
+        kind = routine.kind.as_str(),
+        "routine card confirmed"
+    );
+    let days = days_phrase(strings, tap.locale, draft.weekdays());
+    let hour = clock(draft.hour);
+    Ok(match draft.offer() {
+        Offer::Change => strings.render(
+            KEY_ROUTINES_CARD_CHANGED,
+            tap.locale,
+            &[&draft.title, &days, &hour],
+        ),
+        Offer::Create => {
+            let zone = user_routines::owner_zone(repos, tap.user_id).await?;
+            let next = routine
+                .next_fire
+                .map_or_default(|fire| format_civil_day(zone.date_at(fire), tap.locale));
+            strings.render(
+                KEY_ROUTINES_CARD_CONFIRMED,
+                tap.locale,
+                &[&draft.title, &days, &hour, &next],
+            )
+        }
+    })
+}

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+// ABOUTME: The wire types of `/api/routines` — every routine a user has, built in or built with the agent, and a change to one (carnet#1793)
+// ABOUTME: `controls` says what each row allows, so a client never decides from the kind what it may offer
+
+/** What a routine is: the two built-ins, or one the user built with the agent. */
+export type RoutineKind = 'check_in' | 'morning_brief' | 'custom';
+
+/** Who a routine is about. */
+export type RoutineScope = 'me' | 'athlete' | 'roster';
+
+export type RoutineState = 'active' | 'paused';
+
+export type RoutineDay = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+/**
+ * What a routine's last firing did: it posted; its reply was `withheld` or it
+ * found nothing (`empty`), both "nothing to report"; a gate `held` it; or it
+ * was `skipped` for lack of anything to run on.
+ */
+export type RoutineRunOutcome = 'posted' | 'withheld' | 'empty' | 'held' | 'skipped';
+
+/** A routine's last run. */
+export interface RoutineLastRun {
+  /** RFC 3339. */
+  ran_at: string;
+  outcome: RoutineRunOutcome;
+}
+
+/** What the caller may do to one routine. */
+export interface RoutineControls {
+  pause: boolean;
+  resume: boolean;
+  days: boolean;
+  hour: boolean;
+  instruction: boolean;
+  push: boolean;
+  /** False for a built-in: it can be paused, never removed. */
+  delete: boolean;
+}
+
+/** One routine of the caller's. */
+export interface RoutineItem {
+  id: string;
+  kind: RoutineKind;
+  /** Null for a built-in: the client names it from its kind. */
+  title: string | null;
+  scope: RoutineScope;
+  state: RoutineState;
+  days: RoutineDay[];
+  /** Owner-local hour, 5 to 23. */
+  hour: number;
+  /** IANA zone the hour is read on; "UTC" when the owner has set none. */
+  zone: string;
+  /** What a user-built routine does; null for a built-in. */
+  instruction: string | null;
+  /** It asks its owner a question, so it always posts. */
+  asks: boolean;
+  /** Its post also notifies. */
+  push: boolean;
+  controls: RoutineControls;
+  last_run: RoutineLastRun | null;
+  /** RFC 3339, or null while nothing is due (a paused routine). */
+  next_run: string | null;
+}
+
+/** `GET /api/routines`: every routine, and where the caller stands against the limit. */
+export interface RoutineList {
+  routines: RoutineItem[];
+  /** The caller's active user-built routines. */
+  active_custom: number;
+  /** The most that may be active at once. */
+  max_active_custom: number;
+}
+
+/** `PATCH /api/routines/{id}`: only the fields given move. */
+export interface RoutineUpdate {
+  paused?: boolean;
+  days?: RoutineDay[];
+  hour?: number;
+  instruction?: string;
+  title?: string;
+  push?: boolean;
+}
+
+/**
+ * `DELETE /api/routines/{id}`: `removed` is false for a built-in, which was
+ * paused instead and comes back as `routine`.
+ */
+export interface RoutineRemoval {
+  removed: boolean;
+  routine: RoutineItem | null;
+}

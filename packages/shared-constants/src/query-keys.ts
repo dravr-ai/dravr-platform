@@ -486,6 +486,13 @@ export const QUERY_KEYS = {
     brief: () => ['coach-roster', 'brief'] as const,
   },
 
+  // ==================== ROUTINES (carnet#1793) ====================
+  routines: {
+    all: ['routines'] as const,
+    /** Every routine the caller has, with the limit they stand against. */
+    list: () => ['routines', 'list'] as const,
+  },
+
   // ==================== MESSAGING ====================
   messaging: {
     all: ['messaging'] as const,

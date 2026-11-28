@@ -29,6 +29,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use futures_util::stream;
+use pierre_chat_pipeline::hooks::ReplyAdmission;
 use pierre_chat_pipeline::stages::persistence::persist_assistant_response;
 use pierre_chat_pipeline::{
     InputSource, PipelineHooks, QuotaState, ReplyBlock, SurfaceId, SurfaceProfile, SurfaceRequest,
@@ -273,8 +274,10 @@ async fn post(fx: &Fixture) -> Option<MessageRecord> {
             prompt: INSTRUCTION,
             access: PostAccess::Owner,
             findings: None,
+            admission: ReplyAdmission::Grounded,
         })
         .await
+        .ok()
         .map(|posted| posted.assistant.message)
 }
 
@@ -630,6 +633,7 @@ async fn a_stored_post_ends_on_at_most_three_ranked_use_cases() {
             prompt: INSTRUCTION,
             access: PostAccess::Owner,
             findings: None,
+            admission: ReplyAdmission::Grounded,
         })
         .await
         .expect("a reply grounded in the athlete's recovery is posted");

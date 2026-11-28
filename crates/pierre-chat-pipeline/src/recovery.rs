@@ -33,6 +33,7 @@ use pierre_tool_runtime::tool_progress;
 
 use crate::envelope::ReconnectPrompt;
 use crate::hooks::PipelineHooks;
+use crate::next_steps::ModelOffers;
 use crate::recorders::{
     turn_call_recorder, CAPABILITY_REASK_CALL_TYPE, PEER_CLAIM_VERIFIER_CALL_TYPE,
 };
@@ -181,7 +182,7 @@ pub(crate) async fn run_recovery_and_post_process(
                 leak_replaced: false,
                 identity_leak: None,
                 verdict_chips: Vec::new(),
-                quick_replies: Vec::new(),
+                offers: ModelOffers::default(),
                 provider_stop: ProviderStop::Complete,
             },
             None,
@@ -253,7 +254,7 @@ pub(crate) async fn run_recovery_and_post_process(
                 leak_replaced: false,
                 identity_leak: None,
                 verdict_chips: Vec::new(),
-                quick_replies: Vec::new(),
+                offers: ModelOffers::default(),
                 provider_stop: ProviderStop::Complete,
             },
             recovery.prompt,

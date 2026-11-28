@@ -1,0 +1,695 @@
+// ABOUTME: GET, PATCH and DELETE /api/routines: the built-ins listed beside what the owner built, and what each allows
+// ABOUTME: Pins the limit's 409, another user's 404, a built-in paused in place of deleted, and one set of routines across tenants
+
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+//! carnet#1793: a person's routines as Settings reads and changes them.
+//!
+//! Routines are created the way a confirmed card creates them (there is no
+//! `POST`), then read and changed through the router.
+#![cfg(feature = "client-messaging")]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(missing_docs)]
+
+use std::sync::Arc;
+
+use axum::Router;
+use dravr_tronc::dates::Timestamp;
+use pierre_core::models::{
+    CheckInCadence, CustomDraft, LeftOut, Routine, RoutineKind, RoutineScope, RoutineState,
+    RunOutcome, Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
+};
+use pierre_database::backends::factory::DatabaseBackend;
+use pierre_database::repositories::NewRoutineRun;
+use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_mcp_server::routes::user_routines::UserRoutinesRoutes;
+use pierre_services::user_routines::{self, Owner, Written};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::common;
+use crate::helpers::axum_test::AxumTestRequest;
+use crate::helpers::coach_roster_fixtures::{get, person, Person};
+
+const LEGS: &str = "Ask me how my legs feel before I look at the plan.";
+
+struct Desk {
+    res: Arc<ServerContext>,
+    router: Router,
+    me: Person,
+}
+
+async fn desk(tag: &str) -> Desk {
+    let res = common::create_test_server_resources().await.unwrap();
+    let router = UserRoutinesRoutes::routes(Arc::clone(&res));
+    let me = person(&res, &format!("robin@{tag}.test"), "Robin").await;
+    Desk { res, router, me }
+}
+
+impl Desk {
+    /// Confirm a daily 07:00 routine for `who`, acting in `acting`, as its
+    /// card does.
+    async fn confirm_in(&self, who: &Person, acting: TenantId, title: &str) -> Written {
+        let repos = &self.res.common.repos;
+        let draft = CustomDraft::try_new(
+            Weekdays::EVERY_DAY,
+            7,
+            LEGS,
+            Some(title),
+            RoutineScope::Me,
+            true,
+        )
+        .expect("bug: a valid routine was refused");
+        let owner = Owner::resolve(repos, who.id, acting).await.unwrap();
+        user_routines::create(repos, None, owner, &draft, Timestamp::now())
+            .await
+            .unwrap()
+    }
+
+    /// A routine `self.me` built, titled `title`.
+    async fn built(&self, title: &str) -> Routine {
+        match self.confirm_in(&self.me, self.me.tenant, title).await {
+            Written::Done(routine) => *routine,
+            other => panic!("bug: a routine under the limit was not created: {other:?}"),
+        }
+    }
+
+    /// The caller's check-in, on the daily cadence.
+    async fn check_in(&self) -> Routine {
+        let repos = &self.res.common.repos;
+        repos
+            .check_in_preferences
+            .set_check_in_cadence(
+                self.me.tenant,
+                self.me.id,
+                CheckInCadence::Daily,
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        self.builtin(RoutineKind::CheckIn).await
+    }
+
+    /// The caller's morning brief, as the engine gives a coach theirs.
+    async fn brief(&self) -> Routine {
+        self.res
+            .common
+            .repos
+            .routines
+            .ensure_builtin_routine(
+                self.me.tenant,
+                self.me.id,
+                RoutineKind::MorningBrief,
+                RoutineScope::Roster,
+                Schedule::try_new(Weekdays::EVERY_DAY, MORNING_BRIEF_HOUR).unwrap(),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        self.builtin(RoutineKind::MorningBrief).await
+    }
+
+    async fn builtin(&self, kind: RoutineKind) -> Routine {
+        self.res
+            .common
+            .repos
+            .routines
+            .builtin_routine(self.me.tenant, self.me.id, kind)
+            .await
+            .unwrap()
+            .expect("bug: a built-in just written reads back as none")
+    }
+
+    async fn stored(&self, routine: &Routine) -> Option<Routine> {
+        self.res
+            .common
+            .repos
+            .routines
+            .routine(routine.tenant_id, routine.id)
+            .await
+            .unwrap()
+    }
+
+    async fn list(&self, auth: &str) -> Value {
+        let (status, body) = get(&self.router, "/api/routines", auth).await;
+        assert_eq!(status, 200, "bug: the list was refused: {body}");
+        body
+    }
+
+    async fn patch(&self, id: Uuid, auth: &str, body: &Value) -> (u16, Value) {
+        let response = AxumTestRequest::patch(&format!("/api/routines/{id}"))
+            .header("authorization", auth)
+            .json(body)
+            .send(self.router.clone())
+            .await;
+        (response.status(), parsed(&response.body_text()))
+    }
+
+    async fn delete(&self, id: Uuid, auth: &str) -> (u16, Value) {
+        let response = AxumTestRequest::delete(&format!("/api/routines/{id}"))
+            .header("authorization", auth)
+            .send(self.router.clone())
+            .await;
+        (response.status(), parsed(&response.body_text()))
+    }
+}
+
+fn parsed(body: &str) -> Value {
+    serde_json::from_str(body).unwrap_or_else(|_| Value::String(body.to_owned()))
+}
+
+/// The row of the list for `id`.
+fn row(list: &Value, id: Uuid) -> &Value {
+    list["routines"]
+        .as_array()
+        .expect("bug: the list carries no routines array")
+        .iter()
+        .find(|routine| routine["id"] == id.to_string())
+        .unwrap_or_else(|| panic!("bug: routine {id} is missing from the list: {list}"))
+}
+
+fn kinds(list: &Value) -> Vec<&str> {
+    list["routines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|routine| routine["kind"].as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_list_shows_the_built_ins_beside_what_the_owner_built() {
+    let d = desk("list").await;
+    let built = d.built("Legs check").await;
+    let check_in = d.check_in().await;
+    let brief = d.brief().await;
+    d.res
+        .common
+        .repos
+        .users
+        .set_timezone(d.me.id, "America/Montreal")
+        .await
+        .unwrap();
+
+    let list = d.list(&d.me.auth).await;
+
+    assert_eq!(
+        kinds(&list),
+        ["check_in", "morning_brief", "custom"],
+        "bug: the built-ins are not listed first, beside what the owner built"
+    );
+    assert_eq!(
+        (&list["active_custom"], &list["max_active_custom"]),
+        (&json!(1), &json!(MAX_ACTIVE_CUSTOM_ROUTINES)),
+        "bug: the list does not say where its owner stands against the limit"
+    );
+    let mine = row(&list, built.id);
+    assert_eq!(
+        json!({
+            "title": mine["title"], "instruction": mine["instruction"], "scope": mine["scope"],
+            "state": mine["state"], "days": mine["days"], "hour": mine["hour"],
+            "zone": mine["zone"], "asks": mine["asks"], "push": mine["push"],
+        }),
+        json!({
+            "title": "Legs check", "instruction": LEGS, "scope": "me", "state": "active",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "hour": 7,
+            "zone": "America/Montreal", "asks": true, "push": true,
+        }),
+        "bug: a built routine is not listed as its owner confirmed it"
+    );
+    assert_eq!(
+        mine["controls"],
+        json!({
+            "pause": true, "resume": false, "days": true, "hour": true,
+            "instruction": true, "push": true, "delete": true,
+        }),
+        "bug: an active routine its owner built does not allow what it should"
+    );
+    assert!(
+        mine["next_run"].is_string() && mine["last_run"].is_null(),
+        "bug: a routine just confirmed has no next run, or a run it never made: {mine}"
+    );
+    let check_in = row(&list, check_in.id);
+    assert_eq!(
+        (
+            &check_in["title"],
+            &check_in["instruction"],
+            &check_in["hour"]
+        ),
+        (&Value::Null, &Value::Null, &json!(8)),
+        "bug: a built-in carries a title or an instruction, or the wrong hour"
+    );
+    assert_eq!(
+        check_in["controls"],
+        json!({
+            "pause": true, "resume": false, "days": false, "hour": false,
+            "instruction": false, "push": false, "delete": false,
+        }),
+        "bug: the check-in offers a control its cadence setting owns"
+    );
+    assert_eq!(
+        row(&list, brief.id)["controls"],
+        json!({
+            "pause": true, "resume": false, "days": false, "hour": true,
+            "instruction": false, "push": false, "delete": false,
+        }),
+        "bug: the brief does not offer exactly a pause and an hour"
+    );
+}
+
+#[tokio::test]
+async fn the_list_says_when_each_last_ran_and_how_it_ended() {
+    let d = desk("ran").await;
+    let built = d.built("Legs check").await;
+    let ran_at = Timestamp::from_epoch_millis(Timestamp::now().epoch_millis()).unwrap();
+    d.res
+        .common
+        .repos
+        .routine_runs
+        .record_run(&NewRoutineRun {
+            routine: &built,
+            slot: ran_at,
+            ran_at,
+            outcome: RunOutcome::Empty,
+            items: &[],
+            left_out: LeftOut::default(),
+        })
+        .await
+        .unwrap();
+
+    let list = d.list(&d.me.auth).await;
+
+    let last_run = &row(&list, built.id)["last_run"];
+    assert_eq!(
+        last_run["outcome"], "empty",
+        "bug: a run that found nothing is not listed as empty: {last_run}"
+    );
+    let listed: Timestamp = last_run["ran_at"]
+        .as_str()
+        .expect("bug: the last run carries no time")
+        .parse()
+        .expect("bug: the last run's time is not RFC 3339");
+    assert_eq!(
+        listed, ran_at,
+        "bug: the list names another time than the run's"
+    );
+}
+
+#[tokio::test]
+async fn deleting_the_check_in_pauses_it_and_sets_the_cadence_off() {
+    let d = desk("checkin").await;
+    let check_in = d.check_in().await;
+
+    let (status, body) = d.delete(check_in.id, &d.me.auth).await;
+
+    assert_eq!(status, 200, "bug: pausing the check-in was refused: {body}");
+    assert_eq!(
+        (&body["removed"], &body["routine"]["state"]),
+        (&json!(false), &json!("paused")),
+        "bug: a deleted check-in is not answered as paused in place: {body}"
+    );
+    let cadence = d
+        .res
+        .common
+        .repos
+        .check_in_preferences
+        .check_in_cadence(d.me.tenant, d.me.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        cadence,
+        Some(CheckInCadence::Off),
+        "bug: pausing the check-in from Routines left its cadence on"
+    );
+    assert_eq!(
+        d.stored(&check_in).await.map(|routine| routine.state),
+        Some(RoutineState::Paused),
+        "bug: the check-in's row was deleted, or is still active"
+    );
+}
+
+/// The check-in's days, hour and resume belong to its cadence: asked for
+/// here they are sent there, and nothing changes.
+#[tokio::test]
+async fn resuming_or_moving_the_check_in_is_sent_to_its_cadence() {
+    let d = desk("cadence").await;
+    let check_in = d.check_in().await;
+    for body in [
+        json!({"paused": false}),
+        json!({"hour": 9}),
+        json!({"days": ["mon"]}),
+    ] {
+        let (status, refused) = d.patch(check_in.id, &d.me.auth, &body).await;
+        assert_eq!(
+            (status, &refused["details"]["reason"]),
+            (409, &json!("use_check_in_cadence")),
+            "bug: {body} on the check-in was not sent to its cadence: {refused}"
+        );
+    }
+    assert_eq!(
+        d.stored(&check_in).await,
+        Some(check_in.clone()),
+        "bug: a refused change still touched the check-in"
+    );
+
+    let (status, paused) = d
+        .patch(check_in.id, &d.me.auth, &json!({"paused": true}))
+        .await;
+    assert_eq!(
+        (status, &paused["state"], &paused["controls"]["resume"]),
+        (200, &json!("paused"), &json!(false)),
+        "bug: the check-in could not be paused from Routines: {paused}"
+    );
+}
+
+#[tokio::test]
+async fn deleting_the_brief_pauses_it() {
+    let d = desk("brief").await;
+    let brief = d.brief().await;
+
+    let (status, body) = d.delete(brief.id, &d.me.auth).await;
+
+    assert_eq!(status, 200, "bug: pausing the brief was refused: {body}");
+    assert_eq!(
+        (
+            &body["removed"],
+            &body["routine"]["state"],
+            &body["routine"]["controls"]["resume"]
+        ),
+        (&json!(false), &json!("paused"), &json!(true)),
+        "bug: a deleted brief is not answered as paused in place: {body}"
+    );
+    assert_eq!(
+        d.stored(&brief).await.map(|routine| routine.state),
+        Some(RoutineState::Paused),
+        "bug: the brief's row was deleted, so the engine would create it again"
+    );
+
+    let (status, resumed) = d
+        .patch(brief.id, &d.me.auth, &json!({"paused": false, "hour": 6}))
+        .await;
+    assert_eq!(
+        (status, &resumed["state"], &resumed["hour"]),
+        (200, &json!("active"), &json!(6)),
+        "bug: the brief could not be resumed and moved from Routines: {resumed}"
+    );
+    let (status, refused) = d
+        .patch(brief.id, &d.me.auth, &json!({"instruction": LEGS}))
+        .await;
+    assert_eq!(
+        status, 400,
+        "bug: the brief accepted an instruction it never runs: {refused}"
+    );
+}
+
+#[tokio::test]
+async fn an_hour_before_five_is_a_bad_request() {
+    let d = desk("hour").await;
+    let built = d.built("Legs check").await;
+    let brief = d.brief().await;
+
+    for (routine, hour) in [(&built, 4), (&built, 24), (&brief, 4)] {
+        let (status, body) = d
+            .patch(routine.id, &d.me.auth, &json!({"hour": hour}))
+            .await;
+        assert_eq!(
+            status, 400,
+            "bug: hour {hour} was accepted on a {} routine: {body}",
+            routine.kind
+        );
+    }
+    for body in [
+        json!({"days": []}),
+        json!({"instruction": "too short"}),
+        json!({"title": "t".repeat(61)}),
+    ] {
+        let (status, refused) = d.patch(built.id, &d.me.auth, &body).await;
+        assert_eq!(status, 400, "bug: {body} was accepted: {refused}");
+    }
+    assert_eq!(
+        d.stored(&built).await,
+        Some(built.clone()),
+        "bug: a refused change still touched the routine"
+    );
+
+    let (status, moved) = d
+        .patch(
+            built.id,
+            &d.me.auth,
+            &json!({"hour": 5, "days": ["sat", "sun"]}),
+        )
+        .await;
+    assert_eq!(
+        (status, &moved["hour"], &moved["days"]),
+        (200, &json!(5), &json!(["sat", "sun"])),
+        "bug: the earliest hour and a weekend were not accepted: {moved}"
+    );
+}
+
+#[tokio::test]
+async fn another_users_routine_is_not_found() {
+    let d = desk("other").await;
+    let built = d.built("Legs check").await;
+    let other = person(&d.res, "sam@other.test", "Sam").await;
+
+    let (patched, _) = d
+        .patch(built.id, &other.auth, &json!({"paused": true}))
+        .await;
+    let (deleted, _) = d.delete(built.id, &other.auth).await;
+    let (unknown, _) = d.delete(Uuid::new_v4(), &d.me.auth).await;
+
+    assert_eq!(
+        (patched, deleted, unknown),
+        (404, 404, 404),
+        "bug: someone else's routine answers otherwise than one that does not exist"
+    );
+    assert_eq!(
+        d.stored(&built).await,
+        Some(built.clone()),
+        "bug: another user changed or deleted the routine"
+    );
+    assert!(
+        kinds(&d.list(&other.auth).await).is_empty(),
+        "bug: another user's list shows a routine that is not theirs"
+    );
+}
+
+#[tokio::test]
+async fn resuming_at_the_limit_answers_conflict() {
+    let d = desk("limit").await;
+    let first = d.built("First").await;
+    let (status, paused) = d
+        .patch(first.id, &d.me.auth, &json!({"paused": true}))
+        .await;
+    assert_eq!(
+        (status, &paused["state"], &paused["next_run"]),
+        (200, &json!("paused"), &Value::Null),
+        "bug: a paused routine still has a next run: {paused}"
+    );
+    for n in 0..MAX_ACTIVE_CUSTOM_ROUTINES {
+        d.built(&format!("Routine {n}")).await;
+    }
+    assert!(
+        matches!(
+            d.confirm_in(&d.me, d.me.tenant, "One too many").await,
+            Written::AtLimit { active } if active == MAX_ACTIVE_CUSTOM_ROUTINES
+        ),
+        "bug: a confirmed card created a routine past the limit"
+    );
+
+    let (status, refused) = d
+        .patch(first.id, &d.me.auth, &json!({"paused": false}))
+        .await;
+
+    assert_eq!(
+        status, 409,
+        "bug: a resume past the limit was accepted: {refused}"
+    );
+    assert_eq!(
+        refused["details"],
+        json!({
+            "reason": "routine_limit",
+            "active": MAX_ACTIVE_CUSTOM_ROUTINES,
+            "max": MAX_ACTIVE_CUSTOM_ROUTINES,
+        }),
+        "bug: the refusal does not name the limit"
+    );
+    assert_eq!(
+        d.stored(&first).await.map(|routine| routine.state),
+        Some(RoutineState::Paused),
+        "bug: the refused resume changed the routine"
+    );
+    assert_eq!(
+        d.list(&d.me.auth).await["active_custom"],
+        json!(MAX_ACTIVE_CUSTOM_ROUTINES),
+        "bug: the list counts other than the active routines"
+    );
+}
+
+#[tokio::test]
+async fn a_reword_keeps_the_next_run_and_a_resume_schedules_it_again() {
+    let d = desk("edit").await;
+    let built = d.built("Legs check").await;
+    let before = d.list(&d.me.auth).await;
+    let next_run = row(&before, built.id)["next_run"].clone();
+
+    let reworded = "Ask me how my legs feel today, then stop.";
+    let (status, edited) = d
+        .patch(
+            built.id,
+            &d.me.auth,
+            &json!({"instruction": reworded, "title": "Legs", "push": false}),
+        )
+        .await;
+    assert_eq!(
+        status, 200,
+        "bug: rewording a routine was refused: {edited}"
+    );
+    assert_eq!(
+        json!([
+            edited["instruction"],
+            edited["title"],
+            edited["push"],
+            edited["next_run"]
+        ]),
+        json!([reworded, "Legs", false, next_run]),
+        "bug: a reword did not store, or moved the firing the routine was waiting for"
+    );
+
+    d.patch(built.id, &d.me.auth, &json!({"paused": true}))
+        .await;
+    let (status, resumed) = d
+        .patch(built.id, &d.me.auth, &json!({"paused": false}))
+        .await;
+    assert_eq!(
+        (status, &resumed["state"]),
+        (200, &json!("active")),
+        "bug: a routine under the limit could not be resumed: {resumed}"
+    );
+    assert!(
+        resumed["next_run"].is_string(),
+        "bug: a resumed routine has no next run until the engine reconciles: {resumed}"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_built_routine_removes_it_from_the_list() {
+    let d = desk("delete").await;
+    let built = d.built("Legs check").await;
+
+    let (status, body) = d.delete(built.id, &d.me.auth).await;
+
+    assert_eq!(
+        (status, &body["removed"], &body["routine"]),
+        (200, &json!(true), &Value::Null),
+        "bug: deleting a built routine did not answer that it is gone: {body}"
+    );
+    let list = d.list(&d.me.auth).await;
+    assert!(
+        kinds(&list).is_empty() && list["active_custom"] == json!(0),
+        "bug: a deleted routine is still listed or counted: {list}"
+    );
+    assert_eq!(
+        d.delete(built.id, &d.me.auth).await.0,
+        404,
+        "bug: deleting it a second time did not answer not found"
+    );
+}
+
+/// Make `user_id` a member of `tenant_id`, a tenant someone else owns.
+async fn join(res: &ServerContext, tenant_id: TenantId, user_id: Uuid) {
+    const INSERT: &str = "INSERT INTO tenant_users \
+                          (id, tenant_id, user_id, role, invited_at, joined_at) \
+                          VALUES ($1, $2, $3, 'member', $4, $5)";
+    let row_id = Uuid::new_v4();
+    let now = Timestamp::now();
+    match res.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => {
+            sqlx::query(INSERT)
+                .bind(row_id.to_string())
+                .bind(tenant_id.to_string())
+                .bind(user_id.to_string())
+                .bind(now.to_rfc3339())
+                .bind(now.to_rfc3339())
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => {
+            sqlx::query(INSERT)
+                .bind(row_id)
+                .bind(tenant_id.as_uuid())
+                .bind(user_id)
+                .bind(now)
+                .bind(now)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+    }
+}
+
+/// Someone who belongs to two tenants confirms a card while acting in the
+/// second. The routine is filed at home, so it is listed, counted against
+/// one limit and changed whichever tenant their session acts in.
+#[tokio::test]
+async fn a_routine_confirmed_in_another_tenant_lives_at_home_and_is_listed_from_either() {
+    let d = desk("tenants").await;
+    let host = person(&d.res, "host@elsewhere.test", "Host").await;
+    join(&d.res, host.tenant, d.me.id).await;
+    let user = d
+        .res
+        .common
+        .repos
+        .users
+        .get_global(d.me.id)
+        .await
+        .unwrap()
+        .expect("bug: the caller's account is gone");
+    let acting_elsewhere = format!(
+        "Bearer {}",
+        d.res
+            .auth
+            .auth_manager
+            .generate_token_with_tenant(
+                &user,
+                &d.res.auth.jwks_manager,
+                Some(host.tenant.to_string()),
+            )
+            .unwrap()
+    );
+
+    let Written::Done(built) = d.confirm_in(&d.me, host.tenant, "Away routine").await else {
+        panic!("bug: a routine confirmed while acting in a second tenant was not created");
+    };
+    assert_eq!(
+        built.tenant_id, d.me.tenant,
+        "bug: a routine was filed under the tenant its owner was acting in, not their home"
+    );
+
+    for (session, auth) in [
+        ("home", &d.me.auth),
+        ("the second tenant", &acting_elsewhere),
+    ] {
+        let list = d.list(auth).await;
+        assert_eq!(
+            (kinds(&list), &list["active_custom"]),
+            (vec!["custom"], &json!(1)),
+            "bug: a session acting in {session} does not list and count the routine once"
+        );
+    }
+    let (status, paused) = d
+        .patch(built.id, &acting_elsewhere, &json!({"paused": true}))
+        .await;
+    assert_eq!(
+        (status, &paused["state"]),
+        (200, &json!("paused")),
+        "bug: the routine cannot be changed from a session acting in the second tenant: {paused}"
+    );
+    assert!(
+        kinds(&d.list(&host.auth).await).is_empty(),
+        "bug: the second tenant's owner sees a member's routine"
+    );
+}

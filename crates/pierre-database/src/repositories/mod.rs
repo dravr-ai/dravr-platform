@@ -221,6 +221,8 @@ pub mod recipes;
 pub mod resumable_turns;
 /// `RouteSummaryRepository`: cached GPX terrain + climbs JSON per activity
 pub mod route_summaries;
+/// Repository trait for what each firing of a routine did (ADR-036).
+pub mod routine_runs;
 /// Repository trait for routines and when each fires next (ADR-036).
 pub mod routines;
 /// Repository traits for security/audit/key-version persistence.
@@ -439,7 +441,10 @@ pub use pushed_data::*;
 pub use recipes::*;
 pub use resumable_turns::*;
 pub use route_summaries::*;
-pub use routines::{ListedItem, NewRoutineRun, NextFiring, RoutineChange, RoutineRepository};
+pub use routine_runs::{ListedItem, NewRoutineRun, RoutineRunRepository};
+pub use routines::{
+    Activation, CustomChange, NewCustomRoutine, NextFiring, RoutineChange, RoutineRepository,
+};
 pub use security::*;
 pub use seeder::*;
 pub use short_links::*;

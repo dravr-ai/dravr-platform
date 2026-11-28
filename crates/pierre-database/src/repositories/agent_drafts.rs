@@ -15,6 +15,21 @@ use pierre_core::errors::{AppError, AppResult};
 /// tool call the executor would refuse.
 pub const AGENT_PROPOSAL_ACTION: &str = "coach.create_proposal";
 
+/// `tool_name` a parked routine draft carries (carnet#1793).
+///
+/// The routine an agent drafted in chat, waiting for its owner to press
+/// Confirm on its card. No registered tool either, and never an agent draft:
+/// `/confirm` and `/deny` leave it waiting and answer as for an unknown code.
+pub const ROUTINE_DRAFT_ACTION: &str = "routine.draft";
+
+/// How long an elapsed routine draft that nobody answered is kept, in days.
+///
+/// A park sweeps every elapsed row, whoever parked it. A routine draft that
+/// lapsed is reported once, on its owner's next turn, so it outlives its
+/// expiry until then: for this long at most, after which it is storage like
+/// any other elapsed row.
+pub(crate) const ROUTINE_DRAFT_LAPSE_DAYS: i64 = 30;
+
 /// An action parked pending its owner's answer: the agent draft `/agent create`
 /// proposed.
 ///
@@ -87,10 +102,22 @@ pub trait AgentDraftsRepository: Send + Sync {
         tenant_id: &str,
     ) -> AppResult<Option<PendingAgentDraft>>;
 
+    /// Every row of `tool_name` still `pending` for `user_id` in `tenant_id`,
+    /// elapsed or not, each with its expiry, oldest first: the draft waiting
+    /// in a conversation, and the ones that lapsed unanswered.
+    async fn pending_actions_of(
+        &self,
+        user_id: &str,
+        tenant_id: &str,
+        tool_name: &str,
+    ) -> AppResult<Vec<(PendingAgentDraft, Timestamp)>>;
+
     /// Delete rows whose TTL elapsed, returning how many were removed.
     ///
     /// Claims already filter expired rows, so this is storage hygiene only;
-    /// it is invoked opportunistically when a new action is parked.
+    /// it is invoked opportunistically when a new action is parked. A
+    /// routine draft still `pending` is spared for `ROUTINE_DRAFT_LAPSE_DAYS`
+    /// days past its expiry, so its lapse can be reported.
     async fn delete_expired_pending_actions(&self) -> AppResult<u64>;
 }
 
@@ -142,9 +169,26 @@ pub(crate) const EXPIRE_PENDING_ACTION_SQL: &str = r"
               AND status = 'pending' AND expires_at <= $5
             ";
 
-/// Storage hygiene: drop every elapsed row.
-pub(crate) const SWEEP_PENDING_ACTIONS_SQL: &str =
-    r"DELETE FROM guardian_pending_actions WHERE expires_at <= $1";
+/// An owner's rows of one kind still waiting, elapsed or not, oldest first.
+///
+/// Ordered by `expires_at`, which reads the same on both backends: every
+/// row of one kind is parked with one TTL, so it is the order they were
+/// parked in.
+pub(crate) const PENDING_ACTIONS_OF_SQL: &str = r"
+                SELECT id, tenant_id, user_id, tool_name, arguments, deny_reason, expires_at
+                FROM guardian_pending_actions
+                WHERE user_id = $1 AND tenant_id = $2 AND tool_name = $3
+                  AND status = 'pending'
+                ORDER BY expires_at ASC, id ASC
+                ";
+
+/// Storage hygiene: drop every elapsed row, but a row of kind `$2` that still
+/// waits only once it elapsed before `$3`.
+pub(crate) const SWEEP_PENDING_ACTIONS_SQL: &str = r"
+            DELETE FROM guardian_pending_actions
+            WHERE expires_at <= $1
+              AND (status <> 'pending' OR tool_name <> $2 OR expires_at <= $3)
+            ";
 
 /// Extract the claimed row's payload via `try_get` (never `Row::get`, which
 /// panics on a type/NULL surprise) so a corrupt row surfaces as a recoverable
@@ -293,9 +337,48 @@ macro_rules! impl_agent_drafts_repository {
                 row.map(|row| action_from_row(id, &row)).transpose()
             }
 
+            async fn pending_actions_of(
+                &self,
+                user_id: &str,
+                tenant_id: &str,
+                tool_name: &str,
+            ) -> AppResult<Vec<(PendingAgentDraft, Timestamp)>> {
+                use sqlx::Row as _;
+                let rows = sqlx::query(PENDING_ACTIONS_OF_SQL)
+                    .bind(user_id)
+                    .bind(tenant_id)
+                    .bind(tool_name)
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!(
+                            "Failed to list pending guardian_pending_actions: {e}"
+                        ))
+                    })?;
+                let mut waiting = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let id: String = row.try_get("id").map_err(|e| {
+                        AppError::database(format!("guardian_pending_actions id: {e}"))
+                    })?;
+                    let expires: i64 = row.try_get("expires_at").map_err(|e| {
+                        AppError::database(format!("guardian_pending_actions expires_at: {e}"))
+                    })?;
+                    let expires_at = Timestamp::from_epoch_seconds(expires).map_err(|e| {
+                        AppError::database(format!(
+                            "guardian_pending_actions expires_at {expires}: {e}"
+                        ))
+                    })?;
+                    waiting.push((action_from_row(&id, &row)?, expires_at));
+                }
+                Ok(waiting)
+            }
+
             async fn delete_expired_pending_actions(&self) -> AppResult<u64> {
+                let now = Timestamp::now();
                 let result = sqlx::query(SWEEP_PENDING_ACTIONS_SQL)
-                    .bind(Timestamp::now().epoch_seconds())
+                    .bind(now.epoch_seconds())
+                    .bind(ROUTINE_DRAFT_ACTION)
+                    .bind((now - Elapsed::days(ROUTINE_DRAFT_LAPSE_DAYS)).epoch_seconds())
                     .execute(self.pool())
                     .await
                     .map_err(|e| {

@@ -17,6 +17,8 @@ export const coachesApi = pierreApi.coaches;
 export const coachRosterApi = pierreApi.coachRoster;
 // The human coach's review of the agent's group replies: the page, a flag, a correction, the weekly count.
 export const coachRepliesApi = pierreApi.coachReplies;
+// Every routine the user has: the built-ins and the ones built with the agent.
+export const routinesApi = pierreApi.routines;
 export const apiKeysApi = pierreApi.apiKeys;
 export const oauthApi = pierreApi.oauth;
 export const storeApi = pierreApi.store;

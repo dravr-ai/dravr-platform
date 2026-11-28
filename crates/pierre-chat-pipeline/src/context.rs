@@ -22,6 +22,7 @@ use pierre_llm::health::LlmHealthState;
 use pierre_llm::{ChatProvider, LlmProvider};
 use pierre_runtime_context::{AdminConfigLookup, CommandCtx, DataContext};
 use pierre_services::tenant_chat_provider::TenantChatProviderCache;
+use pierre_services::user_routines::RoutineScheduler;
 use pierre_tool_runtime::registry::ToolRegistry;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use tokio_util::task::TaskTracker;
@@ -139,6 +140,12 @@ pub struct ChatPipelineContext {
     /// (Copilot Headless) exposes for native Dravr tool calling. `None`
     /// disables the bridge (text-based tool calling is used instead).
     pub mcp_bridge: Option<Arc<dyn McpBridgeProvider>>,
+    /// Queues the first wake of a routine a confirmed card just created or
+    /// changed (carnet#1793): the routine engine, shared because the engine
+    /// outlives every turn. `None` in a build without messaging or before the
+    /// engine is installed, where the routine is still written with its next
+    /// firing and the engine's reconcile queues its wake.
+    pub routine_scheduler: Option<Arc<dyn RoutineScheduler>>,
 }
 
 impl fmt::Debug for ChatPipelineContext {
@@ -182,6 +189,7 @@ impl fmt::Debug for ChatPipelineContext {
         debug.field("visual_blocks_prompt", &self.visual_blocks_prompt);
         debug.field("viz_schemas", &self.viz_schemas);
         debug.field("memory_extraction_prompt", &self.memory_extraction_prompt);
+        debug.field("routine_scheduler", &self.routine_scheduler.is_some());
         debug.finish_non_exhaustive()
     }
 }

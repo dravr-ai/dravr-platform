@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+// ABOUTME: Pins the Routines section — every routine drawn from its controls, pause and resume, the limit's refusal said, the edit sheet's one change, and a built-in never offered a delete (carnet#1793)
+// ABOUTME: The check-in keeps its cadence choice here: stored, never read as on for one who never chose, and a refused save said (carnet#831)
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { i18n } from '@pierre/i18n';
+import type {
+  CheckInCadence,
+  CheckInPreference,
+  RoutineItem,
+  RoutineList,
+  RoutineRemoval,
+  RoutineUpdate,
+} from '@pierre/shared-types';
+import { ROUTINE_BUILT_IN_NAME_KEY, ROUTINE_KEYS, routineLastRunWords, routineScheduleWords } from '@pierre/ui-logic';
+import { ToastProvider } from '../../ui';
+import RoutinesSettings from '../RoutinesSettings';
+
+const api = vi.hoisted(() => ({
+  getCheckIn: vi.fn<() => Promise<CheckInPreference>>(),
+  updateCheckIn: vi.fn<(cadence: CheckInCadence) => Promise<CheckInPreference>>(),
+  list: vi.fn<() => Promise<RoutineList>>(),
+  update: vi.fn<(id: string, update: RoutineUpdate) => Promise<RoutineItem>>(),
+  remove: vi.fn<(id: string) => Promise<RoutineRemoval>>(),
+}));
+
+vi.mock('../../../services/api', () => ({
+  athleteApi: { getCheckIn: api.getCheckIn, updateCheckIn: api.updateCheckIn },
+  routinesApi: { list: api.list, update: api.update, remove: api.remove },
+}));
+
+/** The catalogue's words for a key, whatever they are: the key itself until the strings land. */
+const tr = (key: string, params?: Record<string, unknown>) => i18n.t(key, params);
+
+const CUSTOM = { pause: true, resume: true, days: true, hour: true, instruction: true, push: true, delete: true };
+const BUILT_IN = { pause: true, resume: true, days: false, hour: true, instruction: false, push: false, delete: false };
+const CHECK_IN = { pause: true, resume: false, days: false, hour: false, instruction: false, push: false, delete: false };
+
+function routine(over: Partial<RoutineItem> = {}): RoutineItem {
+  return {
+    id: 'r-week',
+    kind: 'custom',
+    title: 'Sunday week review',
+    scope: 'me',
+    state: 'active',
+    days: ['sun'],
+    hour: 18,
+    zone: 'America/Toronto',
+    instruction: 'Review my week and tell me what stood out.',
+    asks: false,
+    push: true,
+    controls: CUSTOM,
+    last_run: null,
+    next_run: null,
+    ...over,
+  };
+}
+
+const checkIn = routine({ id: 'r-check', kind: 'check_in', title: null, instruction: null, days: ['mon', 'wed', 'fri'], hour: 7, controls: CHECK_IN });
+const brief = routine({ id: 'r-brief', kind: 'morning_brief', title: null, instruction: null, days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], hour: 7, controls: BUILT_IN });
+
+function listOf(routines: RoutineItem[]): RoutineList {
+  return {
+    routines,
+    active_custom: routines.filter((r) => r.kind === 'custom' && r.state === 'active').length,
+    max_active_custom: 3,
+  };
+}
+
+function renderSection() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <RoutinesSettings />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.getCheckIn.mockResolvedValue({ cadence: 'three_per_week' });
+  api.list.mockResolvedValue(listOf([checkIn, brief, routine()]));
+});
+
+describe('RoutinesSettings — the list', () => {
+  it('draws the check-in, the brief and a user-built routine, each by its name', async () => {
+    renderSection();
+    const custom = await screen.findByTestId('routine-r-week');
+    expect(within(custom).getByRole('heading', { level: 3 })).toHaveTextContent('Sunday week review');
+    expect(within(screen.getByTestId('routine-r-brief')).getByRole('heading', { level: 3 })).toHaveTextContent(
+      tr(ROUTINE_BUILT_IN_NAME_KEY.morning_brief),
+    );
+    expect(within(screen.getByTestId('check-in-settings')).getByRole('heading', { level: 3 })).toHaveTextContent(
+      tr(ROUTINE_BUILT_IN_NAME_KEY.check_in),
+    );
+    // The check-in is drawn once: as its own row, never again as a generic one.
+    expect(screen.queryByTestId('routine-r-check')).not.toBeInTheDocument();
+  });
+
+  it('shows a user-built routine its instruction, schedule and state', async () => {
+    renderSection();
+    expect(await screen.findByTestId('routine-about-r-week')).toHaveTextContent('Review my week and tell me what stood out.');
+    expect(screen.getByTestId('routine-schedule-r-week')).toHaveTextContent(routineScheduleWords(tr, i18n.language, routine()));
+    expect(screen.getByTestId('routine-state-r-week')).toHaveTextContent(tr(ROUTINE_KEYS.stateActive));
+    expect(screen.getByTestId('routine-last-run-r-week')).toHaveTextContent(tr(ROUTINE_KEYS.lastRunNever));
+  });
+
+  it('words the last run from its outcome, on the routine’s own zone', async () => {
+    const empty = routine({ last_run: { ran_at: '2020-03-02T12:00:00Z', outcome: 'empty' } });
+    const held = routine({ id: 'r-held', last_run: { ran_at: '2020-03-02T12:00:00Z', outcome: 'held' } });
+    api.list.mockResolvedValue(listOf([empty, held]));
+    renderSection();
+    const line = (await screen.findByTestId('routine-last-run-r-week')).textContent;
+    expect(line).toBe(routineLastRunWords(tr, i18n.language, empty, Date.now()));
+    expect(screen.getByTestId('routine-last-run-r-held')).toHaveTextContent(routineLastRunWords(tr, i18n.language, held, Date.now()));
+    expect(screen.getByTestId('routine-last-run-r-held').textContent).not.toBe(line);
+  });
+
+  it('says a routine that asks a question always posts', async () => {
+    api.list.mockResolvedValue(listOf([routine({ asks: true })]));
+    renderSection();
+    expect(await screen.findByTestId('routine-last-run-r-week')).toHaveTextContent(tr(ROUTINE_KEYS.asks));
+  });
+
+  it('says where the user stands against the limit once they have a routine of their own', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, routine(), routine({ id: 'r-2', state: 'paused' })]));
+    renderSection();
+    expect(await screen.findByTestId('routines-active-count')).toHaveTextContent(tr(ROUTINE_KEYS.activeCount, { active: 1, max: 3 }));
+    expect(screen.queryByTestId('routines-empty')).not.toBeInTheDocument();
+  });
+
+  it('tells a user with none of their own how one is made, with a way to the chat and no count', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, brief]));
+    renderSection();
+    const empty = await screen.findByTestId('routines-empty');
+    expect(empty).toHaveTextContent(tr(ROUTINE_KEYS.empty));
+    expect(within(empty).getByRole('link')).toHaveAttribute('href', '#home');
+    expect(screen.queryByTestId('routines-active-count')).not.toBeInTheDocument();
+    // Creation happens in chat: the section offers no form.
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('names the zone the hours are read on', async () => {
+    renderSection();
+    expect(await screen.findByTestId('routines-zone')).toHaveTextContent(tr(ROUTINE_KEYS.zone, { zone: 'America/Toronto' }));
+  });
+
+  it('says so when the list could not be read, keeps the check-in choice, and reads again on demand', async () => {
+    api.list.mockRejectedValueOnce({ response: { status: 404 } });
+    renderSection();
+    expect(await screen.findByTestId('routines-error')).toHaveTextContent(tr(ROUTINE_KEYS.loadFailed));
+    expect(screen.getByTestId('check-in-settings-select')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('routines-retry'));
+    expect(await screen.findByTestId('routine-r-week')).toBeInTheDocument();
+  });
+});
+
+describe('RoutinesSettings — pause and resume', () => {
+  it('pauses an active routine', async () => {
+    api.update.mockResolvedValue(routine({ state: 'paused' }));
+    renderSection();
+    const toggle = await screen.findByTestId('routine-toggle-r-week');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(toggle).toHaveAccessibleName(tr(ROUTINE_KEYS.toggle, { title: 'Sunday week review' }));
+    api.list.mockResolvedValue(listOf([checkIn, brief, routine({ state: 'paused' })]));
+    await userEvent.click(toggle);
+    expect(api.update).toHaveBeenCalledWith('r-week', { paused: true });
+    await waitFor(() => expect(screen.getByTestId('routine-state-r-week')).toHaveTextContent(tr(ROUTINE_KEYS.statePaused)));
+  });
+
+  it('explains the refusal when resuming would pass the limit, and leaves the routine paused', async () => {
+    api.list.mockResolvedValue(listOf([routine({ id: 'a' }), routine({ id: 'b' }), routine({ id: 'c' }), routine({ id: 'd', state: 'paused' })]));
+    api.update.mockRejectedValue({ response: { status: 409, data: { details: { reason: 'routine_limit' } } } });
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-toggle-d'));
+    expect(api.update).toHaveBeenCalledWith('d', { paused: false });
+    expect(await screen.findByTestId('routine-limit-d')).toHaveTextContent(tr(ROUTINE_KEYS.limitReached, { max: 3 }));
+    await waitFor(() => expect(screen.getByTestId('routine-toggle-d')).toHaveAttribute('aria-checked', 'false'));
+  });
+
+  it('says a change could not be saved when it fails for any other reason', async () => {
+    api.update.mockRejectedValue(new Error('offline'));
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-toggle-r-week'));
+    expect(await screen.findByText(tr(ROUTINE_KEYS.saveFailed))).toBeInTheDocument();
+    expect(screen.queryByTestId('routine-limit-r-week')).not.toBeInTheDocument();
+  });
+
+  it('disables the switch a routine’s controls do not allow', async () => {
+    api.list.mockResolvedValue(listOf([routine({ controls: { ...CUSTOM, pause: false } })]));
+    renderSection();
+    expect(await screen.findByTestId('routine-toggle-r-week')).toBeDisabled();
+  });
+});
+
+describe('RoutinesSettings — the edit sheet', () => {
+  it('sends only what moved, in one change', async () => {
+    api.update.mockResolvedValue(routine({ hour: 19, days: ['sat', 'sun'] }));
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-week'));
+    const sheet = await screen.findByTestId('routine-editor');
+    expect(within(sheet).getByTestId('routine-editor-save')).toBeDisabled();
+    await userEvent.click(within(sheet).getByTestId('routine-editor-day-sat'));
+    await userEvent.selectOptions(within(sheet).getByTestId('routine-editor-hour'), '19');
+    await userEvent.click(within(sheet).getByTestId('routine-editor-save'));
+    expect(api.update).toHaveBeenCalledWith('r-week', { days: ['sat', 'sun'], hour: 19 });
+    await waitFor(() => expect(screen.queryByTestId('routine-editor')).not.toBeInTheDocument());
+  });
+
+  it('edits what a user-built routine does, and holds back one that is too short', async () => {
+    api.update.mockResolvedValue(routine({ instruction: 'Tell me how the long ride went.' }));
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-week'));
+    const field = await screen.findByTestId('routine-editor-instruction');
+    await userEvent.clear(field);
+    await userEvent.type(field, 'Too short');
+    await userEvent.click(screen.getByTestId('routine-editor-save'));
+    expect(api.update).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(tr(ROUTINE_KEYS.instructionLength, { min: 10, max: 500 }));
+    await userEvent.clear(field);
+    await userEvent.type(field, 'Tell me how the long ride went.');
+    await userEvent.click(screen.getByTestId('routine-editor-save'));
+    expect(api.update).toHaveBeenCalledWith('r-week', { instruction: 'Tell me how the long ride went.' });
+  });
+
+  it('holds back a routine left with no day', async () => {
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-week'));
+    await userEvent.click(await screen.findByTestId('routine-editor-day-sun'));
+    await userEvent.click(screen.getByTestId('routine-editor-save'));
+    expect(screen.getByTestId('routine-editor-no-day')).toHaveTextContent(tr(ROUTINE_KEYS.noDay));
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps the sheet open and says so when the save is refused', async () => {
+    api.update.mockRejectedValue({ response: { status: 400 } });
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-week'));
+    await userEvent.selectOptions(await screen.findByTestId('routine-editor-hour'), '6');
+    await userEvent.click(screen.getByTestId('routine-editor-save'));
+    expect(await screen.findByTestId('routine-editor-save-failed')).toHaveTextContent(tr(ROUTINE_KEYS.saveFailed));
+    expect(screen.getByTestId('routine-editor')).toBeInTheDocument();
+  });
+
+  it('draws for a built-in only the fields its controls allow, and says it cannot be deleted', async () => {
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-brief'));
+    const sheet = await screen.findByTestId('routine-editor');
+    expect(within(sheet).getByTestId('routine-editor-hour')).toBeInTheDocument();
+    expect(within(sheet).queryByTestId('routine-editor-day-mon')).not.toBeInTheDocument();
+    expect(within(sheet).queryByTestId('routine-editor-instruction')).not.toBeInTheDocument();
+    expect(within(sheet).queryByTestId('routine-editor-name')).not.toBeInTheDocument();
+    expect(within(sheet).queryByTestId('routine-editor-delete')).not.toBeInTheDocument();
+    expect(within(sheet).getByTestId('routine-editor-built-in')).toHaveTextContent(tr(ROUTINE_KEYS.builtIn));
+    expect(within(sheet).getByTestId('routine-editor-brief-more')).toHaveTextContent(tr(ROUTINE_KEYS.briefMore));
+  });
+
+  it('deletes a user-built routine only once confirmed', async () => {
+    api.remove.mockResolvedValue({ removed: true, routine: null });
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-week'));
+    await userEvent.click(await screen.findByTestId('routine-editor-delete'));
+    expect(api.remove).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('heading', { name: tr(ROUTINE_KEYS.deleteTitle, { title: 'Sunday week review' }) });
+    expect(dialog).toBeInTheDocument();
+    api.list.mockResolvedValue(listOf([checkIn, brief]));
+    await userEvent.click(screen.getByRole('button', { name: tr('common.delete') }));
+    expect(api.remove).toHaveBeenCalledWith('r-week');
+    await waitFor(() => expect(screen.queryByTestId('routine-r-week')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('routine-editor')).not.toBeInTheDocument();
+  });
+});
+
+describe('RoutinesSettings — the check-in choice', () => {
+  const select = () => screen.getByRole('combobox', { name: tr('settings.selectCheckIn') });
+
+  it('offers the four cadences and shows the one stored', async () => {
+    renderSection();
+    await waitFor(() => expect(select()).toBeEnabled());
+    expect(select()).toHaveValue('three_per_week');
+    expect(within(select()).getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual([
+      'daily',
+      'three_per_week',
+      'weekly',
+      'off',
+    ]);
+    expect(screen.getByTestId('routine-state-check-in')).toHaveTextContent(tr(ROUTINE_KEYS.stateActive));
+  });
+
+  it('shows an athlete who never chose as off, with no routine behind the row', async () => {
+    api.getCheckIn.mockResolvedValue({ cadence: null });
+    api.list.mockResolvedValue(listOf([]));
+    renderSection();
+    await waitFor(() => expect(select()).toBeEnabled());
+    expect(select()).toHaveValue('off');
+    expect(screen.getByTestId('routine-state-check-in')).toHaveTextContent(tr(ROUTINE_KEYS.stateOff));
+    expect(screen.queryByTestId('routine-last-run-check-in')).not.toBeInTheDocument();
+  });
+
+  it('stores a choice and reads the list again', async () => {
+    api.getCheckIn.mockResolvedValue({ cadence: 'off' });
+    api.updateCheckIn.mockResolvedValue({ cadence: 'daily' });
+    renderSection();
+    await waitFor(() => expect(select()).toBeEnabled());
+    await screen.findByTestId('routine-r-week');
+    await userEvent.selectOptions(select(), 'daily');
+    expect(api.updateCheckIn).toHaveBeenCalledWith('daily');
+    await waitFor(() => expect(select()).toHaveValue('daily'));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+  });
+
+  it('says so when a choice could not be saved, and keeps what the server holds', async () => {
+    api.getCheckIn.mockResolvedValue({ cadence: 'weekly' });
+    api.updateCheckIn.mockRejectedValue(new Error('offline'));
+    renderSection();
+    await waitFor(() => expect(select()).toBeEnabled());
+    await userEvent.selectOptions(select(), 'daily');
+    expect(await screen.findByText(tr('settings.checkInSaveFailed'))).toBeInTheDocument();
+    await waitFor(() => expect(select()).toHaveValue('weekly'));
+  });
+});

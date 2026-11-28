@@ -25,11 +25,12 @@ use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppResult;
 use pierre_core::models::check_in::CHECK_IN_HOUR;
-use pierre_core::models::CheckInCadence;
+use pierre_core::models::{CheckInCadence, TenantId};
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
 use serde::{Deserialize, Serialize};
 use tracing::info;
+use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 #[cfg(feature = "client-messaging")]
@@ -83,24 +84,42 @@ async fn put_check_in(
     Json(update): Json<CheckInUpdate>,
 ) -> AppResult<Json<CheckInBody>> {
     let tenant_id = require_tenant(&resources, &auth).await?;
+    store_cadence(&resources, tenant_id, auth.user_id, update.cadence).await?;
+    Ok(Json(CheckInBody::new(Some(update.cadence))))
+}
+
+/// Store the cadence `user_id` chose in `tenant_id` and schedule their
+/// check-in routine afresh: the one path the cadence is written by from the
+/// app, whether they chose it in Settings or paused the check-in from their
+/// Routines list.
+///
+/// # Errors
+///
+/// The repository error when the cadence cannot be written.
+pub(crate) async fn store_cadence(
+    resources: &ServerContext,
+    tenant_id: TenantId,
+    user_id: Uuid,
+    cadence: CheckInCadence,
+) -> AppResult<()> {
     resources
         .common
         .repos
         .check_in_preferences
-        .set_check_in_cadence(tenant_id, auth.user_id, update.cadence, Timestamp::now())
+        .set_check_in_cadence(tenant_id, user_id, cadence, Timestamp::now())
         .await?;
     #[cfg(feature = "client-messaging")]
-    routine_engine::reschedule_check_in(&resources, tenant_id, auth.user_id).await;
+    routine_engine::reschedule_check_in(resources, tenant_id, user_id).await;
     info!(
         target: "notify",
         event = "coach.check_in_cadence_set",
-        user_id = %auth.user_id,
+        user_id = %user_id,
         tenant_id = %tenant_id,
-        cadence = update.cadence.as_str(),
+        cadence = cadence.as_str(),
         surface = "app",
         "check-in cadence chosen"
     );
-    Ok(Json(CheckInBody::new(Some(update.cadence))))
+    Ok(())
 }
 
 /// Mount-helper for the check-in cadence endpoints.

@@ -109,6 +109,19 @@ impl fmt::Debug for AgUiRun<'_> {
     }
 }
 
+/// What a reply the platform composed must have done to be stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReplyAdmission {
+    /// It grounded in data the turn put in front of the model: the rule of
+    /// every post nobody asked for.
+    #[default]
+    Grounded,
+    /// It may instead ask its owner a question: the turn runs a routine its
+    /// owner built to be asked something ("how did you sleep?"), which reads
+    /// no data to ask it.
+    OwnersQuestion,
+}
+
 /// Bundle of hooks a channel adapter passes to [`super::run`].
 ///
 /// Each hook is optional; when absent, the corresponding stage runs a
@@ -144,6 +157,10 @@ pub struct PipelineHooks<'a> {
     /// construction
     /// ([`crate::stages::platform_grounding::Grounding::findings_supplied`]).
     pub supplied_findings: Option<Provenance>,
+    /// What a platform-composed reply must have done to be stored
+    /// ([`crate::stages::platform_grounding::admits_platform_reply`]). Read
+    /// on no turn its user sent.
+    pub admission: ReplyAdmission,
 }
 
 impl fmt::Debug for PipelineHooks<'_> {
@@ -167,6 +184,7 @@ impl PipelineHooks<'_> {
             scene_publisher: None,
             stop: None,
             supplied_findings: None,
+            admission: ReplyAdmission::Grounded,
         }
     }
 }

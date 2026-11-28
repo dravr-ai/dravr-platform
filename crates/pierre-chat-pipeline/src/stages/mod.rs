@@ -90,6 +90,10 @@ pub mod refresh;
 pub(crate) mod reply_locale;
 /// Whose data a coach reply may show: the roster tools and the coach's roster scope.
 pub(crate) mod roster_reads;
+/// What a turn is told about its sender's routines, and the offer cue (carnet#1793).
+pub(crate) mod routine_context;
+/// The model's routine proposal, lifted out of its reply's `dravr-routine` fence (carnet#1793).
+pub(crate) mod routine_draft;
 /// The note a reply carries once when a science change moved numbers the athlete saw (carnet#1718).
 pub(crate) mod science_note;
 /// Whether a reply owes the Garmin attribution line: the turn's provenance and whether the model answered.

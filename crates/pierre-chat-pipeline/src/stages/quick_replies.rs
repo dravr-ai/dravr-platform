@@ -167,6 +167,19 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_reply_that_reads_as_a_routine_postback_is_dropped() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let lifted = lift_quick_replies(&fenced(&format!(
+            r#"["rt:ok:{token}", "rt:no:{token}", "Yes, set it up"]"#
+        )));
+        assert_eq!(
+            lifted.candidates,
+            vec!["Yes, set it up".to_owned()],
+            "bug: the model offered a button that would confirm or discard a routine card"
+        );
+    }
+
+    #[test]
     fn a_fourth_item_and_a_duplicate_are_dropped() {
         let lifted = lift_quick_replies(&fenced(r#"["One", "one", "Two", "Three", "Four"]"#));
         assert_eq!(

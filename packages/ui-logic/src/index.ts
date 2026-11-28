@@ -641,6 +641,39 @@ export {
   type BriefStatusWords,
 } from './coachBrief';
 export { createCoachBriefHooks, type CoachBriefHooks, type UseCoachBriefResult } from './coachBriefHooks';
+// Every routine a user has: its words, the limit, the edit a sheet sends, and the hooks (carnet#1793).
+export {
+  ROUTINE_BUILT_IN_ABOUT_KEY,
+  ROUTINE_BUILT_IN_NAME_KEY,
+  ROUTINE_DAYS,
+  ROUTINE_HOURS,
+  ROUTINE_INSTRUCTION_MAX,
+  ROUTINE_INSTRUCTION_MIN,
+  ROUTINE_KEYS,
+  ROUTINE_TITLE_MAX,
+  applyRoutineUpdate,
+  collapseInstruction,
+  customRoutines,
+  isRoutineItem,
+  isRoutineLimitRefusal,
+  parseRoutineList,
+  routineAbout,
+  routineActiveCountWords,
+  routineDayName,
+  routineDraft,
+  routineDraftProblems,
+  routineDraftUpdate,
+  routineLastRunWords,
+  routineScheduleWords,
+  routineTitle,
+  routineZones,
+  withDay,
+  withRoutine,
+  withoutRoutine,
+  type RoutineDraft,
+  type RoutineDraftProblems,
+} from './routines';
+export { createRoutinesHooks, type RoutinesHooks, type UseRoutinesResult } from './routinesHooks';
 // A coach-access grant picked up without signing out, and the list's coach-seat line (carnet#1521).
 export {
   createCoachAccessHooks,

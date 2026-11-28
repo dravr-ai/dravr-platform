@@ -27,7 +27,7 @@ use pierre_core::models::{AddMessageParams, ConnectionType, MessageRecord};
 use pierre_database::RepositoryRegistry;
 use pierre_mcp_server::services::backfill_notifier::ServerBackfillNotifier;
 use pierre_mcp_server::services::platform_post::{
-    PlatformPost, PlatformPostRequest, PostSurface, PostedReply,
+    PlatformPost, PlatformPostRequest, PostSurface, PostedReply, Unposted,
 };
 use pierre_middleware::provider_link_token::{verify_link_token, HOSTED_SIGNIN_PATH};
 use pierre_tool_runtime::runtime::{BackfillCompletion, BackfillNotifier};
@@ -538,17 +538,17 @@ impl FakePost {
 
 #[async_trait]
 impl PlatformPost for FakePost {
-    async fn post(&self, req: PlatformPostRequest<'_>) -> Option<PostedReply> {
+    async fn post(&self, req: PlatformPostRequest<'_>) -> Result<PostedReply, Unposted> {
         *self.seen_prompt.lock().unwrap() = Some(req.prompt.to_owned());
         *self.seen_surface.lock().unwrap() = Some(req.surface);
         if !self.posted {
-            return None;
+            return Err(Unposted::Withheld);
         }
         let mut blocks = vec![ReplyBlock::Prose {
             text: self.body.clone(),
         }];
         blocks.extend(self.charts.iter().cloned());
-        Some(PostedReply {
+        Ok(PostedReply {
             answered_by: None,
             assistant: AssistantTurn {
                 message: MessageRecord {
