@@ -40,11 +40,13 @@ use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_CARD_HEADING_CREATE, KEY_ROUTINES_CARD_LIMIT, KEY_ROUTINES_CARD_NOT_NOW,
     KEY_ROUTINES_CARD_NO_BUTTONS, KEY_ROUTINES_CARD_PENDING, KEY_ROUTINES_CARD_REFUSED_DAYS,
     KEY_ROUTINES_CARD_REFUSED_HOUR, KEY_ROUTINES_CARD_REFUSED_INSTRUCTION,
-    KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_ROUTINE_MISSING, KEY_ROUTINES_CARD_WHAT,
-    KEY_ROUTINES_CARD_WHEN, KEY_ROUTINES_CARD_WHERE, KEY_ROUTINES_CARD_WHO_ME,
-    KEY_ROUTINES_DAYS_EVERY_DAY, KEY_ROUTINES_DAYS_FRI, KEY_ROUTINES_DAYS_MON,
-    KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN, KEY_ROUTINES_DAYS_THU, KEY_ROUTINES_DAYS_TUE,
-    KEY_ROUTINES_DAYS_WED, KEY_ROUTINES_DAYS_WEEKDAYS, KEY_ROUTINES_DAYS_WEEKENDS,
+    KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_REFUSED_TITLE,
+    KEY_ROUTINES_CARD_REFUSED_UNREADABLE, KEY_ROUTINES_CARD_ROUTINE_MISSING,
+    KEY_ROUTINES_CARD_WHAT, KEY_ROUTINES_CARD_WHEN, KEY_ROUTINES_CARD_WHERE,
+    KEY_ROUTINES_CARD_WHO_ME, KEY_ROUTINES_DAYS_EVERY_DAY, KEY_ROUTINES_DAYS_FRI,
+    KEY_ROUTINES_DAYS_MON, KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN, KEY_ROUTINES_DAYS_THU,
+    KEY_ROUTINES_DAYS_TUE, KEY_ROUTINES_DAYS_WED, KEY_ROUTINES_DAYS_WEEKDAYS,
+    KEY_ROUTINES_DAYS_WEEKENDS,
 };
 use pierre_core::models::messaging::{ChannelType, MessageContent};
 use pierre_core::models::{
@@ -99,7 +101,7 @@ fn block(body: &str) -> String {
 }
 
 /// Every string a card renders, with how many placeholders it takes.
-const CARD_STRINGS: [(&str, usize); 33] = [
+const CARD_STRINGS: [(&str, usize); 35] = [
     (KEY_ROUTINES_CARD_HEADING_CREATE, 1),
     (KEY_ROUTINES_CARD_HEADING_CHANGE, 1),
     (KEY_ROUTINES_CARD_WHEN, 3),
@@ -122,6 +124,8 @@ const CARD_STRINGS: [(&str, usize); 33] = [
     (KEY_ROUTINES_CARD_REFUSED_DAYS, 0),
     (KEY_ROUTINES_CARD_REFUSED_INSTRUCTION, 2),
     (KEY_ROUTINES_CARD_REFUSED_SCOPE, 0),
+    (KEY_ROUTINES_CARD_REFUSED_TITLE, 1),
+    (KEY_ROUTINES_CARD_REFUSED_UNREADABLE, 0),
     (KEY_ROUTINES_CARD_NO_BUTTONS, 0),
     (KEY_ROUTINES_DAYS_EVERY_DAY, 0),
     (KEY_ROUTINES_DAYS_WEEKDAYS, 0),
@@ -1104,7 +1108,7 @@ async fn confirming_a_change_to_a_deleted_routine_says_it_is_gone() {
 }
 
 #[tokio::test]
-async fn a_reference_to_a_routine_that_is_not_theirs_makes_no_card() {
+async fn a_reference_to_a_routine_that_is_not_theirs_is_answered_as_unreadable() {
     let desk = desk().await;
     let owner = desk.owner.clone();
     let stranger = person(&desk.res).await;
@@ -1118,8 +1122,13 @@ async fn a_reference_to_a_routine_that_is_not_theirs_makes_no_card() {
         reply.actions
     );
     assert_eq!(
-        reply.content, PROSE,
-        "bug: a block that names nothing left more than the model's sentence"
+        reply.content,
+        format!(
+            "{PROSE}\n\n{}",
+            rendered(KEY_ROUTINES_CARD_REFUSED_UNREADABLE, &[])
+        ),
+        "bug: a block that names no routine of its owner's was not answered as one that could \
+         not be read"
     );
     assert_eq!(
         drafts_waiting(&desk, &owner).await,
@@ -1288,6 +1297,25 @@ async fn a_block_about_someone_else_or_with_a_half_hour_is_refused_in_a_line() {
         (
             "days: sun\nhour: 18".to_owned(),
             rendered(KEY_ROUTINES_CARD_REFUSED_INSTRUCTION, &["10", "500"]),
+        ),
+        (
+            format!(
+                "title: {}\ndays: sun\nhour: 18\ndo: {INSTRUCTION}",
+                "t".repeat(61)
+            ),
+            rendered(KEY_ROUTINES_CARD_REFUSED_TITLE, &["60"]),
+        ),
+        (
+            format!("days: sun\nhour: 18\ndo: {INSTRUCTION}\nask: maybe"),
+            rendered(KEY_ROUTINES_CARD_REFUSED_UNREADABLE, &[]),
+        ),
+        (
+            "ref: the legs one\nhour: 6".to_owned(),
+            rendered(KEY_ROUTINES_CARD_REFUSED_UNREADABLE, &[]),
+        ),
+        (
+            "ref: r4\nhour: 6".to_owned(),
+            rendered(KEY_ROUTINES_CARD_REFUSED_UNREADABLE, &[]),
         ),
     ];
     for (body, refusal) in cases {
@@ -1539,6 +1567,29 @@ async fn each_offer_is_logged_once_with_its_cue() {
         only(&events, "routine.modified").field("field"),
         "hour",
         "bug: a confirmed change of hour is not reported as the setting that moved"
+    );
+
+    // A change that only makes the routine one that asks a question.
+    let asks = say(&desk, Sent::by(&owner, PLAIN), &block("ref: r1\nask: yes")).await;
+    press(&desk, &owner, &asks.confirm()).await;
+    let fields: Vec<String> = named(&events, "routine.modified")
+        .iter()
+        .map(|event| event.field("field").to_owned())
+        .collect();
+    assert_eq!(
+        fields,
+        ["hour", "asks"],
+        "bug: a confirmed change of the question flag is not reported as the setting that moved"
+    );
+    assert_eq!(
+        named(&events, "routine.accepted").len(),
+        3,
+        "bug: the confirmed change of the question flag was not logged as accepted"
+    );
+    let after = routines(&desk, &owner).await;
+    assert!(
+        after[0].custom.as_ref().is_some_and(|custom| custom.asks),
+        "bug: the confirmed change did not make the routine one that asks"
     );
 }
 

@@ -193,7 +193,7 @@ async fn confirm(
         Written::Done(routine) => routine,
         Written::AtLimit { active } => return Ok(at_limit(strings, tap, active)),
         Written::Refused(refusal) => {
-            return Ok(refusal_line(strings, tap.locale, refusal).unwrap_or_default());
+            return Ok(refusal_line(strings, tap.locale, refusal));
         }
         Written::NotFound | Written::Builtin(_) => {
             return Ok(strings.get(KEY_ROUTINES_CARD_ROUTINE_MISSING, tap.locale));

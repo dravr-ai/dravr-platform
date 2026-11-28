@@ -625,6 +625,12 @@ pub const KEY_ROUTINES_CARD_REFUSED_INSTRUCTION: &str = "routines.card.refused_i
 /// Key: what replaces the card when the draft is about someone else. No
 /// placeholders.
 pub const KEY_ROUTINES_CARD_REFUSED_SCOPE: &str = "routines.card.refused_scope";
+/// Key: what replaces the card when the drafted title is too long. `{0}` =
+/// the most characters it may have.
+pub const KEY_ROUTINES_CARD_REFUSED_TITLE: &str = "routines.card.refused_title";
+/// Key: what replaces the card when a line of the draft cannot be read, or it
+/// refers to no routine its owner has. No placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_UNREADABLE: &str = "routines.card.refused_unreadable";
 /// Key: what replaces the card on a surface that draws no buttons. No
 /// placeholders.
 pub const KEY_ROUTINES_CARD_NO_BUTTONS: &str = "routines.card.no_buttons";

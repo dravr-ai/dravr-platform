@@ -38,7 +38,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_ROUTINES_CARD_CONFIRM, KEY_ROUTINES_CARD_NOT_NOW,
     KEY_ROUTINES_CARD_NO_BUTTONS, KEY_ROUTINES_CARD_REFUSED_DAYS, KEY_ROUTINES_CARD_REFUSED_HOUR,
-    KEY_ROUTINES_CARD_REFUSED_SCOPE,
+    KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_REFUSED_UNREADABLE,
 };
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
@@ -392,7 +392,8 @@ enum Proposal {
     Card(String, RoutineCard),
     /// No card, and the one line saying why.
     Refused(String),
-    /// No card and nothing to say: the block names nothing the owner has.
+    /// No card and nothing to say: the card's buttons have no words in the
+    /// owner's language.
     Nothing,
 }
 
@@ -511,13 +512,7 @@ fn readable(
         Err(Unreadable::Days) => KEY_ROUTINES_CARD_REFUSED_DAYS,
         Err(Unreadable::Hour) => KEY_ROUTINES_CARD_REFUSED_HOUR,
         Err(Unreadable::Scope) => KEY_ROUTINES_CARD_REFUSED_SCOPE,
-        Err(unreadable @ (Unreadable::Ask | Unreadable::Reference)) => {
-            info!(
-                ?unreadable,
-                "a routine block with an unreadable line makes no card"
-            );
-            return Err(Proposal::Nothing);
-        }
+        Err(Unreadable::Ask | Unreadable::Reference) => KEY_ROUTINES_CARD_REFUSED_UNREADABLE,
     };
     Err(refused(key))
 }
@@ -585,9 +580,7 @@ fn completed(
         RoutineScope::Me,
         block.asks.unwrap_or(base.asks),
     )
-    .map_err(|refusal| {
-        refusal_line(strings, locale, refusal).map_or(Proposal::Nothing, Proposal::Refused)
-    })
+    .map_err(|refusal| Proposal::Refused(refusal_line(strings, locale, refusal)))
 }
 
 /// Why a card with no card before it is offered on `message`.
@@ -627,7 +620,9 @@ async fn propose(
     let waiting = waiting_draft(repos, &drafter).await?;
     let Some(base) = base_of(repos, owner, &block, waiting.as_ref()).await? else {
         info!("a routine block refers to no routine of its owner's; no card");
-        return Ok(Proposal::Nothing);
+        return Ok(Proposal::Refused(
+            strings.get(KEY_ROUTINES_CARD_REFUSED_UNREADABLE, locale),
+        ));
     };
     let routine_id = base.routine_id;
     let draft = match completed(block, base, strings, locale) {

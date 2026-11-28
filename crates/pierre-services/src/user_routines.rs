@@ -433,6 +433,10 @@ fn changed_fields(before: &Routine, after: &Routine) -> Vec<&'static str> {
             "push",
             custom(before).map(|custom| custom.push) != custom(after).map(|custom| custom.push),
         ),
+        (
+            "asks",
+            custom(before).map(|custom| custom.asks) != custom(after).map(|custom| custom.asks),
+        ),
     ];
     checks
         .into_iter()
@@ -488,13 +492,13 @@ mod tests {
             CustomRoutine {
                 instruction: "Ask me how my legs feel before the plan.".to_owned(),
                 title: "Morning legs".to_owned(),
-                asks: true,
+                asks: false,
                 push: false,
             },
         );
         assert_eq!(
             changed_fields(&before, &after),
-            ["hour", "days", "instruction", "title", "push"],
+            ["hour", "days", "instruction", "title", "push", "asks"],
             "bug: a changed setting was not reported, or one was reported twice"
         );
         let reworded = routine(

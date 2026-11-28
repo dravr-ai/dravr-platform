@@ -9,26 +9,25 @@ use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_ROUTINES_CARD_ASKS, KEY_ROUTINES_CARD_HEADING_CHANGE,
     KEY_ROUTINES_CARD_HEADING_CREATE, KEY_ROUTINES_CARD_PENDING, KEY_ROUTINES_CARD_REFUSED_DAYS,
     KEY_ROUTINES_CARD_REFUSED_HOUR, KEY_ROUTINES_CARD_REFUSED_INSTRUCTION,
-    KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_WHAT, KEY_ROUTINES_CARD_WHEN,
-    KEY_ROUTINES_CARD_WHERE, KEY_ROUTINES_CARD_WHO_ME, KEY_ROUTINES_DAYS_EVERY_DAY,
-    KEY_ROUTINES_DAYS_FRI, KEY_ROUTINES_DAYS_MON, KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN,
-    KEY_ROUTINES_DAYS_THU, KEY_ROUTINES_DAYS_TUE, KEY_ROUTINES_DAYS_WED,
-    KEY_ROUTINES_DAYS_WEEKDAYS, KEY_ROUTINES_DAYS_WEEKENDS,
+    KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_REFUSED_TITLE, KEY_ROUTINES_CARD_WHAT,
+    KEY_ROUTINES_CARD_WHEN, KEY_ROUTINES_CARD_WHERE, KEY_ROUTINES_CARD_WHO_ME,
+    KEY_ROUTINES_DAYS_EVERY_DAY, KEY_ROUTINES_DAYS_FRI, KEY_ROUTINES_DAYS_MON,
+    KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN, KEY_ROUTINES_DAYS_THU, KEY_ROUTINES_DAYS_TUE,
+    KEY_ROUTINES_DAYS_WED, KEY_ROUTINES_DAYS_WEEKDAYS, KEY_ROUTINES_DAYS_WEEKENDS,
 };
-use pierre_core::models::{DraftRefusal, Weekdays, INSTRUCTION_CHARS};
-use tracing::info;
+use pierre_core::models::{DraftRefusal, Weekdays, INSTRUCTION_CHARS, TITLE_MAX_CHARS};
 
 use super::{Offer, ParkedDraft};
 use crate::stages::routine_draft::{WEEKDAYS, WEEKEND};
 
-/// The line that replaces a card `refusal` denies; `None` for a title that
-/// is too long, which no line of the catalogue says.
+/// The line that replaces a card `refusal` denies, quoting the bound the
+/// draft enforces where it has one.
 pub(super) fn refusal_line(
     strings: &MessagingStringsRegistry,
     locale: &str,
     refusal: DraftRefusal,
-) -> Option<String> {
-    Some(match refusal {
+) -> String {
+    match refusal {
         DraftRefusal::NoDay => strings.get(KEY_ROUTINES_CARD_REFUSED_DAYS, locale),
         DraftRefusal::HourOutOfRange => strings.get(KEY_ROUTINES_CARD_REFUSED_HOUR, locale),
         DraftRefusal::InstructionTooShort
@@ -42,11 +41,12 @@ pub(super) fn refusal_line(
             ],
         ),
         DraftRefusal::ScopeUnavailable => strings.get(KEY_ROUTINES_CARD_REFUSED_SCOPE, locale),
-        DraftRefusal::TitleTooLong => {
-            info!("a routine block's title is too long; no card");
-            return None;
-        }
-    })
+        DraftRefusal::TitleTooLong => strings.render(
+            KEY_ROUTINES_CARD_REFUSED_TITLE,
+            locale,
+            &[&TITLE_MAX_CHARS.to_string()],
+        ),
+    }
 }
 
 /// How `days` read in a sentence: every day, on weekdays, on weekends, or
@@ -152,6 +152,7 @@ mod tests {
             (KEY_ROUTINES_DAYS_WED, "Wed"),
             (KEY_ROUTINES_DAYS_SUN, "Sun"),
             (KEY_ROUTINES_CARD_REFUSED_INSTRUCTION, "between {0} and {1}"),
+            (KEY_ROUTINES_CARD_REFUSED_TITLE, "title at most {0}"),
         ];
         for locale in SUPPORTED_LOCALES {
             for (key, words) in keyed {
@@ -228,17 +229,17 @@ mod tests {
     }
 
     #[test]
-    fn an_instruction_refusal_quotes_its_bounds_and_a_long_title_has_no_line() {
+    fn an_instruction_refusal_and_a_title_refusal_each_quote_their_own_bounds() {
         let strings = strings();
         assert_eq!(
-            refusal_line(&strings, "en", DraftRefusal::InstructionTooShort).as_deref(),
-            Some("between 10 and 500"),
+            refusal_line(&strings, "en", DraftRefusal::InstructionTooShort),
+            "between 10 and 500",
             "bug: the refusal does not quote the bounds the draft enforces"
         );
         assert_eq!(
             refusal_line(&strings, "en", DraftRefusal::TitleTooLong),
-            None,
-            "bug: a title that is too long was answered with another refusal's words"
+            "title at most 60",
+            "bug: a title that is too long is not answered with its own line and bound"
         );
     }
 }
