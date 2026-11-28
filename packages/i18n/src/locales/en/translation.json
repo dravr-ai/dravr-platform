@@ -3462,7 +3462,9 @@
         "connectFailed": "The code couldn’t be made. Try again.",
         "disconnectFailed": "The chat couldn’t be disconnected. Try again."
       }
-    }
+    },
+    "threadHeader": "{{coach}}, coach · {{agent}}, agent",
+    "threadByline": "coach"
   },
   "messaging": {
     "account": {
@@ -5673,7 +5675,11 @@
       "pendingCheckAgain": "Check again",
       "expiredAction": "Sign in again",
       "offlineBanner": "Offline · your plan stays readable",
-      "signOutConfirm": "Sign out of this device?"
+      "signOutConfirm": "Sign out of this device?",
+      "deviceNotVerified": "Dravr couldn't verify this iPhone, so sign-in stopped. Update iOS and Dravr, then try again.",
+      "storageUnavailable": "Your sign-in couldn't be read on this iPhone. Unlock it, then open Dravr again.",
+      "stillPending": "Still waiting. Your thread opens here as soon as your account is active.",
+      "signIn": "Sign in"
     },
     "rooms": {
       "title": "Threads",
@@ -5683,7 +5689,8 @@
       "previewOther": "{{name}}: {{preview}}",
       "unread_one": "{{count}} unread",
       "unread_other": "{{count}} unread",
-      "openProfile": "Profile and settings"
+      "openProfile": "Profile and settings",
+      "noResults": "No threads match “{{query}}”."
     },
     "thread": {
       "agentByline": "agent",
@@ -5709,7 +5716,13 @@
       "replyFailed": "The reply didn't arrive. Try again.",
       "loadEarlier": "Earlier messages",
       "loadFailed": "This thread couldn't be loaded.",
-      "empty": "Nothing here yet. Write the first message."
+      "empty": "Nothing here yet. Write the first message.",
+      "headerAgent": "{{agent}}, agent",
+      "headerMembers_one": "{{count}} member",
+      "headerMembers_other": "{{count}} members",
+      "jumpToLatest": "Latest messages",
+      "stepFailed": "didn't work",
+      "replyInterrupted": "The connection dropped while the reply was coming. It may still arrive here."
     },
     "today": {
       "tabToday": "Today",
@@ -5739,7 +5752,9 @@
         "title": "This week · {{range}}",
         "empty": "The plan says nothing for these days."
       },
-      "loadFailed": "Your plan couldn't be loaded."
+      "loadFailed": "Your plan couldn't be loaded.",
+      "structure": "Structure",
+      "askChangeDraft": "Can we change my session on {{date}}: {{workout}}?"
     },
     "sources": {
       "title": "Where do your sessions come from?",
@@ -5758,14 +5773,73 @@
       "appleHealthName": "Health (Apple)",
       "appleHealthDescription": "sleep and workouts from your watch",
       "later": "Later",
-      "loadFailed": "Your sources couldn't be loaded."
+      "loadFailed": "Your sources couldn't be loaded.",
+      "planChanged": "How {{provider}} connects has changed. Tap Connect again."
     },
     "settings": {
       "signedInAs": "Signed in as {{email}}",
-      "version": "Version {{version}}"
+      "version": "Version {{version}}",
+      "briefWithheld": "Held back {{when}}: a check found something it couldn't confirm",
+      "languageHint": "Dravr follows your iPhone's language. Your agent replies in it too."
     },
     "errors": {
-      "rateLimited": "Too many requests at once. Try again in a moment."
+      "rateLimited": "Too many requests at once. Try again in a moment.",
+      "notInApp": "This isn't available in the app. Open Dravr on the web to use it."
+    },
+    "channels": {
+      "telegram": "Telegram",
+      "whatsapp": "WhatsApp",
+      "slack": "Slack",
+      "discord": "Discord",
+      "messenger": "Messenger",
+      "imessage": "iMessage",
+      "sms": "SMS"
+    },
+    "deletion": {
+      "blockerOther": "Something else still relies on your account: {{detail}}",
+      "doneTitle": "Your account is deleted",
+      "doneBody": "Everything in it was erased, your providers were disconnected, and this iPhone is signed out.",
+      "receipt": "Deletion receipt {{id}}"
+    },
+    "widget": {
+      "todayDescription": "Your session today, from your plan.",
+      "signedOut": "Open Dravr to sign in."
+    },
+    "plan": {
+      "evidence": {
+        "convention": "Coaching convention",
+        "transposed": "Transposed from another sport",
+        "acute_only": "Short-term data only",
+        "uncontrolled_only": "Uncontrolled trials only",
+        "acute_uncontrolled": "Single-session, uncontrolled studies only",
+        "counts_as": "Counts as {{purpose}}",
+        "outside": "Outside the evidence",
+        "no_basis_convention": "No trial covers this session; it follows coaching practice.",
+        "no_basis_transposed": "Its trials ran in another sport; it reaches this one through the transposition rules."
+      },
+      "purpose": {
+        "anaerobic_capacity": "anaerobic-capacity work",
+        "brick": "a brick session",
+        "downhill": "downhill work",
+        "endurance": "endurance work",
+        "endurance_long": "long endurance work",
+        "mobility": "mobility work",
+        "neuromuscular": "neuromuscular work",
+        "plyometric": "plyometric work",
+        "race_prep": "race preparation",
+        "race_specific": "race-specific work",
+        "recovery": "recovery work",
+        "sprint": "sprint work",
+        "strength_aa": "anatomical-adaptation strength work",
+        "strength_maint": "strength maintenance work",
+        "strength_max": "maximal strength work",
+        "sweet_spot": "sweet-spot work",
+        "tempo": "tempo work",
+        "threshold": "threshold work",
+        "uphill": "uphill work",
+        "vo2max_long": "long-interval VO2max work",
+        "vo2max_short": "short-interval VO2max work"
+      }
     }
   }
 }

@@ -3462,7 +3462,9 @@
         "connectFailed": "Der Code konnte nicht erstellt werden. Versuch es noch einmal.",
         "disconnectFailed": "Der Chat konnte nicht getrennt werden. Versuch es noch einmal."
       }
-    }
+    },
+    "threadHeader": "{{coach}}, Coach · {{agent}}, Agent",
+    "threadByline": "Coach"
   },
   "messaging": {
     "account": {
@@ -5673,7 +5675,11 @@
       "pendingCheckAgain": "Erneut prüfen",
       "expiredAction": "Erneut anmelden",
       "offlineBanner": "Offline · dein Plan bleibt lesbar",
-      "signOutConfirm": "Von diesem Gerät abmelden?"
+      "signOutConfirm": "Von diesem Gerät abmelden?",
+      "deviceNotVerified": "Dravr konnte dieses iPhone nicht überprüfen, deshalb wurde die Anmeldung abgebrochen. Aktualisiere iOS und Dravr und versuche es dann erneut.",
+      "storageUnavailable": "Deine Anmeldung konnte auf diesem iPhone nicht gelesen werden. Entsperre es und öffne Dravr dann erneut.",
+      "stillPending": "Noch nicht so weit. Dein Verlauf öffnet sich hier, sobald dein Konto aktiv ist.",
+      "signIn": "Anmelden"
     },
     "rooms": {
       "title": "Verläufe",
@@ -5683,7 +5689,8 @@
       "previewOther": "{{name}}: {{preview}}",
       "unread_one": "{{count}} ungelesen",
       "unread_other": "{{count}} ungelesen",
-      "openProfile": "Profil und Einstellungen"
+      "openProfile": "Profil und Einstellungen",
+      "noResults": "Keine Verläufe passen zu „{{query}}“."
     },
     "thread": {
       "agentByline": "Agent",
@@ -5709,7 +5716,13 @@
       "replyFailed": "Die Antwort ist nicht angekommen. Versuche es erneut.",
       "loadEarlier": "Frühere Nachrichten",
       "loadFailed": "Dieser Verlauf konnte nicht geladen werden.",
-      "empty": "Noch nichts hier. Schreib die erste Nachricht."
+      "empty": "Noch nichts hier. Schreib die erste Nachricht.",
+      "headerAgent": "{{agent}}, Agent",
+      "headerMembers_one": "{{count}} Mitglied",
+      "headerMembers_other": "{{count}} Mitglieder",
+      "jumpToLatest": "Neueste Nachrichten",
+      "stepFailed": "hat nicht geklappt",
+      "replyInterrupted": "Die Verbindung ist abgebrochen, während die Antwort kam. Sie kann trotzdem noch hier ankommen."
     },
     "today": {
       "tabToday": "Heute",
@@ -5739,7 +5752,9 @@
         "title": "Diese Woche · {{range}}",
         "empty": "Der Plan sagt nichts zu diesen Tagen."
       },
-      "loadFailed": "Dein Plan konnte nicht geladen werden."
+      "loadFailed": "Dein Plan konnte nicht geladen werden.",
+      "structure": "Aufbau",
+      "askChangeDraft": "Können wir meine Einheit am {{date}} ändern: {{workout}}?"
     },
     "sources": {
       "title": "Woher kommen deine Einheiten?",
@@ -5758,14 +5773,73 @@
       "appleHealthName": "Health (Apple)",
       "appleHealthDescription": "Schlaf und Trainings von deiner Uhr",
       "later": "Später",
-      "loadFailed": "Deine Quellen konnten nicht geladen werden."
+      "loadFailed": "Deine Quellen konnten nicht geladen werden.",
+      "planChanged": "Die Verbindung zu {{provider}} läuft jetzt anders. Tippe noch einmal auf Verbinden."
     },
     "settings": {
       "signedInAs": "Angemeldet als {{email}}",
-      "version": "Version {{version}}"
+      "version": "Version {{version}}",
+      "briefWithheld": "Zurückgehalten {{when}}: Eine Prüfung hat etwas gefunden, das sie nicht bestätigen konnte",
+      "languageHint": "Dravr folgt der Sprache deines iPhones. Dein Agent antwortet dir auch darin."
     },
     "errors": {
-      "rateLimited": "Zu viele Anfragen auf einmal. Versuche es gleich noch einmal."
+      "rateLimited": "Zu viele Anfragen auf einmal. Versuche es gleich noch einmal.",
+      "notInApp": "Das ist in der App nicht verfügbar. Öffne Dravr im Web, um es zu nutzen."
+    },
+    "channels": {
+      "telegram": "Telegram",
+      "whatsapp": "WhatsApp",
+      "slack": "Slack",
+      "discord": "Discord",
+      "messenger": "Messenger",
+      "imessage": "iMessage",
+      "sms": "SMS"
+    },
+    "deletion": {
+      "blockerOther": "Etwas anderes hängt noch an deinem Konto: {{detail}}",
+      "doneTitle": "Dein Konto ist gelöscht",
+      "doneBody": "Alles darin wurde gelöscht, deine Anbieter wurden getrennt und dieses iPhone ist abgemeldet.",
+      "receipt": "Löschbestätigung {{id}}"
+    },
+    "widget": {
+      "todayDescription": "Deine Einheit heute, aus deinem Plan.",
+      "signedOut": "Öffne Dravr, um dich anzumelden."
+    },
+    "plan": {
+      "evidence": {
+        "convention": "Trainingskonvention",
+        "transposed": "Aus einer anderen Sportart übertragen",
+        "acute_only": "Nur Kurzzeitdaten",
+        "uncontrolled_only": "Nur Studien ohne Kontrollgruppe",
+        "acute_uncontrolled": "Nur Einzeleinheit-Studien ohne Kontrollgruppe",
+        "counts_as": "Zählt als {{purpose}}",
+        "outside": "Außerhalb der Evidenz",
+        "no_basis_convention": "Keine Studie deckt diese Einheit ab; sie folgt der üblichen Trainingspraxis.",
+        "no_basis_transposed": "Ihre Studien liefen in einer anderen Sportart; in diese gelangt sie über die Übertragungsregeln."
+      },
+      "purpose": {
+        "anaerobic_capacity": "Einheit für anaerobe Kapazität",
+        "brick": "Koppeleinheit",
+        "downhill": "Bergab-Einheit",
+        "endurance": "Ausdauereinheit",
+        "endurance_long": "lange Ausdauereinheit",
+        "mobility": "Mobilitätseinheit",
+        "neuromuscular": "neuromuskuläre Einheit",
+        "plyometric": "Plyometrie-Einheit",
+        "race_prep": "Wettkampfvorbereitung",
+        "race_specific": "wettkampfspezifische Einheit",
+        "recovery": "Regenerationseinheit",
+        "sprint": "Sprinteinheit",
+        "strength_aa": "Krafteinheit zur anatomischen Anpassung",
+        "strength_maint": "Krafterhaltungseinheit",
+        "strength_max": "Maximalkrafteinheit",
+        "sweet_spot": "Sweet-Spot-Einheit",
+        "tempo": "Tempoeinheit",
+        "threshold": "Schwelleneinheit",
+        "uphill": "Bergeinheit",
+        "vo2max_long": "VO2max-Einheit mit langen Intervallen",
+        "vo2max_short": "VO2max-Einheit mit kurzen Intervallen"
+      }
     }
   }
 }

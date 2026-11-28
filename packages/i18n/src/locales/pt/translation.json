@@ -3462,7 +3462,9 @@
         "connectFailed": "Não foi possível criar o código. Tenta outra vez.",
         "disconnectFailed": "Não foi possível desligar a conversa. Tenta outra vez."
       }
-    }
+    },
+    "threadHeader": "{{coach}}, treinador · {{agent}}, agente",
+    "threadByline": "treinador"
   },
   "messaging": {
     "account": {
@@ -5673,7 +5675,11 @@
       "pendingCheckAgain": "Verificar de novo",
       "expiredAction": "Entrar de novo",
       "offlineBanner": "Offline · o teu plano continua legível",
-      "signOutConfirm": "Terminar sessão neste dispositivo?"
+      "signOutConfirm": "Terminar sessão neste dispositivo?",
+      "deviceNotVerified": "O Dravr não conseguiu verificar este iPhone, por isso a entrada parou. Atualiza o iOS e o Dravr e tenta de novo.",
+      "storageUnavailable": "Não foi possível ler a tua sessão neste iPhone. Desbloqueia-o e abre o Dravr de novo.",
+      "stillPending": "Ainda à espera. A tua conversa abre aqui assim que a tua conta estiver ativa.",
+      "signIn": "Entrar"
     },
     "rooms": {
       "title": "Conversas",
@@ -5683,7 +5689,8 @@
       "previewOther": "{{name}}: {{preview}}",
       "unread_one": "{{count}} não lida",
       "unread_other": "{{count}} não lidas",
-      "openProfile": "Perfil e definições"
+      "openProfile": "Perfil e definições",
+      "noResults": "Nenhuma conversa corresponde a “{{query}}”."
     },
     "thread": {
       "agentByline": "agente",
@@ -5709,7 +5716,13 @@
       "replyFailed": "A resposta não chegou. Tenta de novo.",
       "loadEarlier": "Mensagens anteriores",
       "loadFailed": "Não foi possível carregar esta conversa.",
-      "empty": "Ainda não há nada aqui. Escreve a primeira mensagem."
+      "empty": "Ainda não há nada aqui. Escreve a primeira mensagem.",
+      "headerAgent": "{{agent}}, agente",
+      "headerMembers_one": "{{count}} membro",
+      "headerMembers_other": "{{count}} membros",
+      "jumpToLatest": "Mensagens mais recentes",
+      "stepFailed": "não resultou",
+      "replyInterrupted": "A ligação caiu enquanto a resposta chegava. Ainda pode chegar aqui."
     },
     "today": {
       "tabToday": "Hoje",
@@ -5739,7 +5752,9 @@
         "title": "Esta semana · {{range}}",
         "empty": "O plano não diz nada para estes dias."
       },
-      "loadFailed": "Não foi possível carregar o teu plano."
+      "loadFailed": "Não foi possível carregar o teu plano.",
+      "structure": "Estrutura",
+      "askChangeDraft": "Podemos mudar o meu treino de {{date}}: {{workout}}?"
     },
     "sources": {
       "title": "De onde vêm os teus treinos?",
@@ -5758,14 +5773,73 @@
       "appleHealthName": "Saúde (Apple)",
       "appleHealthDescription": "sono e treinos do teu relógio",
       "later": "Mais tarde",
-      "loadFailed": "Não foi possível carregar as tuas fontes."
+      "loadFailed": "Não foi possível carregar as tuas fontes.",
+      "planChanged": "A forma de ligar {{provider}} mudou. Toca em Ligar de novo."
     },
     "settings": {
       "signedInAs": "Sessão iniciada como {{email}}",
-      "version": "Versão {{version}}"
+      "version": "Versão {{version}}",
+      "briefWithheld": "Retida {{when}}: uma verificação encontrou algo que não conseguiu confirmar",
+      "languageHint": "O Dravr segue a língua do teu iPhone. O teu agente também te responde nela."
     },
     "errors": {
-      "rateLimited": "Demasiados pedidos de uma vez. Tenta daqui a pouco."
+      "rateLimited": "Demasiados pedidos de uma vez. Tenta daqui a pouco.",
+      "notInApp": "Isto não está disponível na app. Abre o Dravr na web para o usar."
+    },
+    "channels": {
+      "telegram": "Telegram",
+      "whatsapp": "WhatsApp",
+      "slack": "Slack",
+      "discord": "Discord",
+      "messenger": "Messenger",
+      "imessage": "iMessage",
+      "sms": "SMS"
+    },
+    "deletion": {
+      "blockerOther": "Há outra coisa que ainda depende da tua conta: {{detail}}",
+      "doneTitle": "A tua conta foi eliminada",
+      "doneBody": "Tudo o que continha foi apagado, os teus fornecedores foram desligados e este iPhone terminou a sessão.",
+      "receipt": "Comprovativo de eliminação {{id}}"
+    },
+    "widget": {
+      "todayDescription": "O teu treino de hoje, do teu plano.",
+      "signedOut": "Abre o Dravr para entrares."
+    },
+    "plan": {
+      "evidence": {
+        "convention": "Convenção de treino",
+        "transposed": "Transposto de outro desporto",
+        "acute_only": "Apenas dados de curto prazo",
+        "uncontrolled_only": "Apenas ensaios sem grupo de controlo",
+        "acute_uncontrolled": "Apenas estudos de uma sessão, sem grupo de controlo",
+        "counts_as": "Conta como {{purpose}}",
+        "outside": "Fora da evidência",
+        "no_basis_convention": "Nenhum ensaio cobre esta sessão; segue a prática habitual do treino.",
+        "no_basis_transposed": "Os seus ensaios decorreram noutro desporto; chega a este através das regras de transposição."
+      },
+      "purpose": {
+        "anaerobic_capacity": "uma sessão de capacidade anaeróbia",
+        "brick": "um treino combinado (brick)",
+        "downhill": "uma sessão de descidas",
+        "endurance": "uma sessão de resistência",
+        "endurance_long": "uma sessão longa de resistência",
+        "mobility": "uma sessão de mobilidade",
+        "neuromuscular": "uma sessão neuromuscular",
+        "plyometric": "uma sessão de pliometria",
+        "race_prep": "uma preparação de prova",
+        "race_specific": "uma sessão específica de prova",
+        "recovery": "uma sessão de recuperação",
+        "sprint": "uma sessão de sprint",
+        "strength_aa": "uma sessão de força de adaptação anatómica",
+        "strength_maint": "uma sessão de manutenção de força",
+        "strength_max": "uma sessão de força máxima",
+        "sweet_spot": "uma sessão de sweet spot",
+        "tempo": "uma sessão de tempo",
+        "threshold": "uma sessão de limiar",
+        "uphill": "uma sessão de subidas",
+        "vo2max_long": "uma sessão de VO2máx em intervalos longos",
+        "vo2max_short": "uma sessão de VO2máx em intervalos curtos"
+      }
     }
   }
 }

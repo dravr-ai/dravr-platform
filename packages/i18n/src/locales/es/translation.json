@@ -3462,7 +3462,9 @@
         "connectFailed": "No se pudo crear el código. Vuelve a intentarlo.",
         "disconnectFailed": "No se pudo desconectar el chat. Vuelve a intentarlo."
       }
-    }
+    },
+    "threadHeader": "{{coach}}, coach · {{agent}}, agente",
+    "threadByline": "coach"
   },
   "messaging": {
     "account": {
@@ -5673,7 +5675,11 @@
       "pendingCheckAgain": "Comprobar de nuevo",
       "expiredAction": "Volver a iniciar sesión",
       "offlineBanner": "Sin conexión · tu plan sigue legible",
-      "signOutConfirm": "¿Cerrar sesión en este dispositivo?"
+      "signOutConfirm": "¿Cerrar sesión en este dispositivo?",
+      "deviceNotVerified": "Dravr no pudo verificar este iPhone, así que el inicio de sesión se detuvo. Actualiza iOS y Dravr y vuelve a intentarlo.",
+      "storageUnavailable": "No se pudo leer tu sesión en este iPhone. Desbloquéalo y vuelve a abrir Dravr.",
+      "stillPending": "Todavía en espera. Tu hilo se abrirá aquí en cuanto tu cuenta esté activa.",
+      "signIn": "Iniciar sesión"
     },
     "rooms": {
       "title": "Hilos",
@@ -5683,7 +5689,8 @@
       "previewOther": "{{name}}: {{preview}}",
       "unread_one": "{{count}} sin leer",
       "unread_other": "{{count}} sin leer",
-      "openProfile": "Perfil y ajustes"
+      "openProfile": "Perfil y ajustes",
+      "noResults": "Ningún hilo coincide con «{{query}}»."
     },
     "thread": {
       "agentByline": "agente",
@@ -5709,7 +5716,13 @@
       "replyFailed": "La respuesta no llegó. Inténtalo de nuevo.",
       "loadEarlier": "Mensajes anteriores",
       "loadFailed": "No se pudo cargar este hilo.",
-      "empty": "Aún no hay nada aquí. Escribe el primer mensaje."
+      "empty": "Aún no hay nada aquí. Escribe el primer mensaje.",
+      "headerAgent": "{{agent}}, agente",
+      "headerMembers_one": "{{count}} miembro",
+      "headerMembers_other": "{{count}} miembros",
+      "jumpToLatest": "Últimos mensajes",
+      "stepFailed": "no funcionó",
+      "replyInterrupted": "La conexión se cortó mientras llegaba la respuesta. Puede que aún llegue aquí."
     },
     "today": {
       "tabToday": "Hoy",
@@ -5739,7 +5752,9 @@
         "title": "Esta semana · {{range}}",
         "empty": "El plan no dice nada para estos días."
       },
-      "loadFailed": "No se pudo cargar tu plan."
+      "loadFailed": "No se pudo cargar tu plan.",
+      "structure": "Estructura",
+      "askChangeDraft": "¿Podemos cambiar mi sesión del {{date}}: {{workout}}?"
     },
     "sources": {
       "title": "¿De dónde vienen tus sesiones?",
@@ -5758,14 +5773,73 @@
       "appleHealthName": "Salud (Apple)",
       "appleHealthDescription": "sueño y entrenamientos de tu reloj",
       "later": "Más tarde",
-      "loadFailed": "No se pudieron cargar tus fuentes."
+      "loadFailed": "No se pudieron cargar tus fuentes.",
+      "planChanged": "La forma de conectar {{provider}} ha cambiado. Toca Conectar de nuevo."
     },
     "settings": {
       "signedInAs": "Sesión iniciada como {{email}}",
-      "version": "Versión {{version}}"
+      "version": "Versión {{version}}",
+      "briefWithheld": "Retenida {{when}}: una comprobación encontró algo que no pudo confirmar",
+      "languageHint": "Dravr usa el idioma de tu iPhone. Tu agente también te responde en él."
     },
     "errors": {
-      "rateLimited": "Demasiadas solicitudes a la vez. Inténtalo en un momento."
+      "rateLimited": "Demasiadas solicitudes a la vez. Inténtalo en un momento.",
+      "notInApp": "Esto no está disponible en la app. Abre Dravr en la web para usarlo."
+    },
+    "channels": {
+      "telegram": "Telegram",
+      "whatsapp": "WhatsApp",
+      "slack": "Slack",
+      "discord": "Discord",
+      "messenger": "Messenger",
+      "imessage": "iMessage",
+      "sms": "SMS"
+    },
+    "deletion": {
+      "blockerOther": "Hay algo más que todavía depende de tu cuenta: {{detail}}",
+      "doneTitle": "Tu cuenta se ha eliminado",
+      "doneBody": "Todo lo que contenía se ha borrado, tus proveedores se han desconectado y este iPhone ya no tiene la sesión iniciada.",
+      "receipt": "Comprobante de eliminación {{id}}"
+    },
+    "widget": {
+      "todayDescription": "Tu sesión de hoy, según tu plan.",
+      "signedOut": "Abre Dravr para iniciar sesión."
+    },
+    "plan": {
+      "evidence": {
+        "convention": "Convención de entrenamiento",
+        "transposed": "Trasladado de otro deporte",
+        "acute_only": "Solo datos a corto plazo",
+        "uncontrolled_only": "Solo ensayos sin grupo de control",
+        "acute_uncontrolled": "Solo estudios de una sesión, sin grupo de control",
+        "counts_as": "Cuenta como {{purpose}}",
+        "outside": "Fuera de la evidencia",
+        "no_basis_convention": "Ningún ensayo cubre esta sesión; sigue la práctica habitual del entrenamiento.",
+        "no_basis_transposed": "Sus ensayos se hicieron en otro deporte; llega a este mediante las reglas de transposición."
+      },
+      "purpose": {
+        "anaerobic_capacity": "una sesión de capacidad anaeróbica",
+        "brick": "una sesión de transición (brick)",
+        "downhill": "una sesión de bajadas",
+        "endurance": "una sesión de resistencia",
+        "endurance_long": "una sesión larga de resistencia",
+        "mobility": "una sesión de movilidad",
+        "neuromuscular": "una sesión neuromuscular",
+        "plyometric": "una sesión de pliometría",
+        "race_prep": "una preparación de carrera",
+        "race_specific": "una sesión específica de carrera",
+        "recovery": "una sesión de recuperación",
+        "sprint": "una sesión de sprint",
+        "strength_aa": "una sesión de fuerza de adaptación anatómica",
+        "strength_maint": "una sesión de mantenimiento de fuerza",
+        "strength_max": "una sesión de fuerza máxima",
+        "sweet_spot": "una sesión de sweet spot",
+        "tempo": "una sesión de tempo",
+        "threshold": "una sesión de umbral",
+        "uphill": "una sesión de cuestas",
+        "vo2max_long": "una sesión de VO2máx en intervalos largos",
+        "vo2max_short": "una sesión de VO2máx en intervalos cortos"
+      }
     }
   }
 }
