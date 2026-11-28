@@ -823,6 +823,7 @@ mod routes_test;
 mod routine_brief_test;
 mod routine_detection_consent_test;
 mod routine_engine_test;
+mod routine_unknown_rows_test;
 mod rs256_integration_test;
 mod rsa_key_persistence_test;
 mod schema_completeness_test;
