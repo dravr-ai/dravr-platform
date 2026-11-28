@@ -815,13 +815,18 @@ if [[ -n "$BASE_REF" ]]; then
     echo ""
     echo -e "${BLUE}---- New phantom surfaces in this change (vs ${BASE_REF}) ----${NC}"
 
-    ADDED="$(git diff -U0 "${BASE_REF}...HEAD" -- 'crates/*/src/*.rs' "$DOMAINS" 2>/dev/null \
-        | grep '^+' | grep -v '^+++' || true)"
-
     NEW_FOUND=false
+    # A diff that cannot be read is a failure, never an empty change: an empty
+    # ADDED would pass every check below without looking at anything.
+    if ! CHANGE_DIFF="$(git diff -U0 "${BASE_REF}...HEAD" -- 'crates/*/src/*.rs' "$DOMAINS")"; then
+        echo -e "${RED}❌ Could not diff ${BASE_REF}...HEAD — cannot tell what this change adds.${NC}"
+        NEW_FOUND=true
+    fi
+    ADDED="$(grep '^+' <<< "$CHANGE_DIFF" | grep -v '^+++' || true)"
+
     while read -r t; do
         [[ -z "$t" ]] && continue
-        if printf '%s\n' "$ADDED" | grep -qE "trait[[:space:]]+${t}\b"; then
+        if grep -qE "trait[[:space:]]+${t}\b" <<< "$ADDED"; then
             echo -e "${RED}❌ New trait with no implementor: ${t}${NC}"
             NEW_FOUND=true
         fi
@@ -830,7 +835,7 @@ if [[ -n "$BASE_REF" ]]; then
     if [[ -f "$TMP/orphan_methods.txt" ]]; then
         while read -r m; do
             [[ -z "$m" ]] && continue
-            if printf '%s\n' "$ADDED" | grep -qE "async ${m}\("; then
+            if grep -qE "async ${m}\(" <<< "$ADDED"; then
                 echo -e "${RED}❌ New api-client method with no production caller: ${m}${NC}"
                 NEW_FOUND=true
             fi
@@ -840,7 +845,7 @@ if [[ -n "$BASE_REF" ]]; then
     if [[ -f "$TMP/orphan_config_fields.txt" ]]; then
         while IFS=$'\t' read -r fld _file; do
             [[ -z "$fld" ]] && continue
-            if printf '%s\n' "$ADDED" | grep -qE "pub ${fld}:"; then
+            if grep -qE "pub ${fld}:" <<< "$ADDED"; then
                 echo -e "${RED}❌ New deserialized config field with no read site: ${fld}${NC}"
                 NEW_FOUND=true
             fi

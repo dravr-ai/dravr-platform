@@ -364,6 +364,47 @@ expect "a method only a shared ui-logic hook calls passes" "$root" 0 HEAD~1
 expect_output "the scan counts it as called" "api-client: all 2 domain methods have a production caller."
 
 # ---------------------------------------------------------------------------
+# 9b. A new trait, config field and method nobody uses, early in a diff larger
+#     than a pipe buffer
+# ---------------------------------------------------------------------------
+# The three added-lines checks used to pipe the whole diff into `grep -q` under
+# pipefail: grep exits at the first match, the writer takes a SIGPIPE (141),
+# and the surface read as not added. It missed whichever methods matched early
+# in a large diff (carnet#1841's client: 2 of 15). Each check is pinned here,
+# since each read the diff through its own pipe.
+root="$(tree pipebuffer)"
+commit "$root" base
+cat >> "$root/crates/demo/src/lib.rs" <<'RS'
+
+pub trait Muffled {
+    fn hush(&self);
+}
+
+#[derive(Deserialize)]
+pub struct QuietConfig {
+    pub volume: u8,
+}
+RS
+cat > "$root/packages/api-client/src/domains/demo.ts" <<'TS'
+export const createDemoApi = (axios: { get: (url: string) => unknown }) => ({
+    async listThings() {
+      return axios.get('/api/things');
+    },
+    async forgetThings() {
+      return axios.get('/api/things');
+    },
+});
+TS
+for i in $(seq 1 8000); do
+    printf '// filler line %05d keeps the added text past the pipe buffer\n' "$i"
+done > "$root/packages/api-client/src/domains/zz-filler.ts"
+commit "$root" "add a trait, a config field and a method nobody uses, then a large diff"
+expect "a new method nobody calls fails even early in a large diff" "$root" 1 HEAD~1
+expect_output "the refusal names the method" "New api-client method with no production caller: forgetThings"
+expect_output "the refusal names the trait" "New trait with no implementor: Muffled"
+expect_output "the refusal names the config field" "New deserialized config field with no read site: volume"
+
+# ---------------------------------------------------------------------------
 # 10. --all-routes: every registered route, whatever the diff
 # ---------------------------------------------------------------------------
 # The diff gate above cannot see a route that loses its last caller, and reads
