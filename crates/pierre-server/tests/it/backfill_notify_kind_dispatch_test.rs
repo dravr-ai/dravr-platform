@@ -26,7 +26,9 @@ use pierre_core::transport::TransportPolicy;
 use pierre_database::repositories::BackfillJobKind;
 use pierre_database::RepositoryRegistry;
 use pierre_mcp_server::services::backfill_notifier::ServerBackfillNotifier;
-use pierre_mcp_server::services::platform_post::{PlatformPost, PlatformPostRequest, PostedReply};
+use pierre_mcp_server::services::platform_post::{
+    PlatformPost, PlatformPostRequest, PostedReply, Unposted,
+};
 use pierre_tool_runtime::runtime::{
     BackfillCompletion, BackfillNotifier, DetailWalkCompletion, HistoryWalkCompletion,
 };
@@ -51,9 +53,9 @@ struct RecordingPost {
 
 #[async_trait]
 impl PlatformPost for RecordingPost {
-    async fn post(&self, req: PlatformPostRequest<'_>) -> Option<PostedReply> {
+    async fn post(&self, req: PlatformPostRequest<'_>) -> Result<PostedReply, Unposted> {
         self.asked.lock().unwrap().push(req.prompt.to_owned());
-        None
+        Err(Unposted::Withheld)
     }
 }
 
@@ -557,12 +559,12 @@ mod in_app {
 
     #[async_trait]
     impl PlatformPost for AgentPost {
-        async fn post(&self, req: PlatformPostRequest<'_>) -> Option<PostedReply> {
+        async fn post(&self, req: PlatformPostRequest<'_>) -> Result<PostedReply, Unposted> {
             self.asked.lock().unwrap().push(req.prompt.to_owned());
             if !self.posted {
-                return None;
+                return Err(Unposted::Withheld);
             }
-            Some(PostedReply {
+            Ok(PostedReply {
                 answered_by: None,
                 assistant: AssistantTurn {
                     message: MessageRecord {

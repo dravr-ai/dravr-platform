@@ -45,6 +45,8 @@ use crate::routes::request_support::declare_support_session;
 use crate::routes::request_transport::declare_request_transport;
 #[cfg(feature = "client-messaging")]
 use crate::routes::routines;
+#[cfg(feature = "client-messaging")]
+use crate::routes::user_routines::UserRoutinesRoutes;
 #[cfg(feature = "client-settings")]
 use crate::routes::{
     athlete_gear, athlete_home, device_health, health_records, imports,
@@ -726,6 +728,9 @@ impl ProviderToolRouter {
         // The coach's morning brief: its settings, and athletes opened from it.
         #[cfg(feature = "client-messaging")]
         let app = app.merge(CoachBriefRoutes::routes(Arc::clone(resources)));
+        // A person's routines: the built-ins beside what they built with the agent.
+        #[cfg(feature = "client-messaging")]
+        let app = app.merge(UserRoutinesRoutes::routes(Arc::clone(resources)));
         let app = app.merge(VizRoutes::routes(Arc::clone(resources)));
 
         #[cfg(feature = "client-agents")]

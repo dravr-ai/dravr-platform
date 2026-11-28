@@ -160,8 +160,26 @@ pub async fn handle_put(
     Json(change): Json<BriefChange>,
 ) -> Result<Response, AppError> {
     let coach = auth.into_inner().user_id;
-    let repos = &resources.common.repos;
-    roster_groups(repos, coach).await?;
+    roster_groups(&resources.common.repos, coach).await?;
+    let routine = coach_brief(&resources, coach).await?;
+    let updated = change_brief(&resources, &routine, &change).await?;
+    let body = respond(&resources, &updated).await?;
+    Ok((StatusCode::OK, Json(body)).into_response())
+}
+
+/// Apply `change` to the brief `routine` and schedule it afresh when its
+/// state or hour moved: the one path a brief is changed by, from To handle
+/// and from the Routines list alike. The brief as it now stands.
+///
+/// # Errors
+///
+/// Invalid input for an hour before 05:00 or past 23; the repository error
+/// otherwise.
+pub(crate) async fn change_brief(
+    resources: &ServerContext,
+    routine: &Routine,
+    change: &BriefChange,
+) -> AppResult<Routine> {
     if let Some(hour) = change.hour {
         if !(NO_WAKE_BEFORE_HOUR..24).contains(&hour) {
             return Err(AppError::invalid_input(format!(
@@ -169,9 +187,9 @@ pub async fn handle_put(
             )));
         }
     }
-    let routine = coach_brief(&resources, coach).await?;
-    let before = Current::of(&routine);
-    let after = before.changed_by(&change);
+    let repos = &resources.common.repos;
+    let before = Current::of(routine);
+    let after = before.changed_by(change);
     let now = Timestamp::now();
     let applied = RoutineChange {
         state: after.state,
@@ -182,21 +200,24 @@ pub async fn handle_put(
         .routines
         .update_routine(routine.tenant_id, routine.id, &applied, now)
         .await?;
-    report_changes(&routine, &before, &after);
+    report_changes(routine, &before, &after);
     if (after.state, after.hour) != (before.state, before.hour) {
         if let Some(engine) = resources.mcp.routines.get() {
             engine
-                .reschedule(routine.tenant_id, coach, RoutineKind::MorningBrief, now)
+                .reschedule(
+                    routine.tenant_id,
+                    routine.owner_user_id,
+                    RoutineKind::MorningBrief,
+                    now,
+                )
                 .await;
         }
     }
-    let updated = repos
+    repos
         .routines
         .routine(routine.tenant_id, routine.id)
         .await?
-        .ok_or_else(|| AppError::not_found("Morning brief"))?;
-    let body = respond(&resources, &updated).await?;
-    Ok((StatusCode::OK, Json(body)).into_response())
+        .ok_or_else(|| AppError::not_found("Morning brief"))
 }
 
 /// `POST /api/coach/brief/opened` — 204 whether or not a brief listed them.
@@ -318,7 +339,7 @@ async fn respond(resources: &ServerContext, routine: &Routine) -> AppResult<Brie
     let last_run = resources
         .common
         .repos
-        .routines
+        .routine_runs
         .last_run(routine.tenant_id, routine.id)
         .await?;
     Ok(BriefResponse {

@@ -30,6 +30,7 @@
 use std::fmt;
 
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use pierre_chat_pipeline::hooks::ReplyAdmission;
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{PostPurpose, TenantId};
 #[cfg(feature = "client-notifications")]
@@ -52,7 +53,7 @@ use crate::services::conversation_title::fresh_title_fallback;
 use crate::services::messaging_ingress::block_render::render_reply;
 use crate::services::messaging_ingress::surface::messaging_render_profile;
 use crate::services::platform_post::{
-    PlatformPost, PlatformPostRequest, PostAccess, PostFindings, PostSurface, PostedReply,
+    PlatformPost, PlatformPostRequest, PostAccess, PostFindings, PostSurface, PostedReply, Unposted,
 };
 
 /// How long an unposted, unreleased once-claim is a post under way.
@@ -89,6 +90,35 @@ pub(crate) struct PostIntent<'a> {
     /// in the thread to see a post made on the platform's own clock (a
     /// coach's morning brief). A DM needs none: the channel notifies.
     pub push: bool,
+    /// What the reply must have done to be stored.
+    pub admission: ReplyAdmission,
+}
+
+/// How a post whose turn was attempted ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PostEnd {
+    /// The reply was stored in its conversation.
+    Stored,
+    /// The reply was withheld, or the turn could not run.
+    Withheld,
+    /// The turn answered that it has nothing to report; nothing was stored.
+    Silent,
+}
+
+impl PostEnd {
+    /// How a post that answered `posted` ended.
+    const fn of<T>(posted: &Result<T, Unposted>) -> Self {
+        match posted {
+            Ok(_) => Self::Stored,
+            Err(Unposted::Withheld) => Self::Withheld,
+            Err(Unposted::NothingToReport) => Self::Silent,
+        }
+    }
+
+    /// Whether the reply was stored.
+    pub(crate) const fn stored(self) -> bool {
+        matches!(self, Self::Stored)
+    }
 }
 
 /// Findings the platform computed for a post: what to append in each locale,
@@ -108,6 +138,7 @@ impl fmt::Debug for PostIntent<'_> {
             .field("access", &self.access)
             .field("findings", &self.findings.is_some())
             .field("push", &self.push)
+            .field("admission", &self.admission)
             .finish()
     }
 }
@@ -183,14 +214,14 @@ struct InAppThread {
 /// gives for their locale.
 ///
 /// `None` when nothing was attempted — no instruction in that locale, or no
-/// thread could be read or forged; otherwise whether the reply was stored.
+/// thread could be read or forged; otherwise how the post ended.
 pub(crate) async fn post_in_app(
     resources: &ServerContext,
     post: &dyn PlatformPost,
     athlete: PostAthlete,
     prompt: &(dyn Fn(&str) -> Option<String> + Sync),
     intent: PostIntent<'_>,
-) -> Option<bool> {
+) -> Option<PostEnd> {
     let locale = resolve_user_locale(resources.common.repos.users.as_ref(), athlete.user_id).await;
     let prompt = prompt(&locale)?;
     let appendix = intent.findings.map(|findings| (findings.appendix)(&locale));
@@ -211,16 +242,17 @@ pub(crate) async fn post_in_app(
                     appendix,
                     provenance: findings.provenance,
                 }),
+            admission: intent.admission,
         })
         .await;
-    if let (true, Some(reply)) = (intent.push, &reply) {
+    if let (true, Ok(reply)) = (intent.push, &reply) {
         push_landed_post(resources, athlete, &thread.id, reply);
     }
-    let posted = reply.is_some();
-    if !posted && thread.forged {
+    let end = PostEnd::of(&reply);
+    if !end.stored() && thread.forged {
         remove_unused_forge(resources, athlete, &thread.id).await;
     }
-    Some(posted)
+    Some(end)
 }
 
 /// Push the recipient that `reply` landed in their app thread `thread_id`,
@@ -287,7 +319,7 @@ async fn remove_unused_forge(resources: &ServerContext, athlete: PostAthlete, th
 /// gives for the DM's locale.
 ///
 /// `None` when nothing was attempted — no instruction in that locale;
-/// otherwise whether the reply was stored in the DM's conversation. A stored
+/// otherwise how the post ended in the DM's conversation. A stored
 /// reply whose send failed is queued for the outbound retry worker; one the
 /// channel takes and fails afterwards is found again as `purpose`'s notice.
 pub(crate) async fn post_to_dm(
@@ -298,7 +330,7 @@ pub(crate) async fn post_to_dm(
     dm: OpenDm,
     prompt: &(dyn Fn(&str) -> Option<String> + Sync),
     intent: PostIntent<'_>,
-) -> Option<bool> {
+) -> Option<PostEnd> {
     let channel_str = dm.channel_type.to_string();
     let locale = resolve_channel_locale(
         resources.common.repos.messaging.as_ref(),
@@ -311,7 +343,7 @@ pub(crate) async fn post_to_dm(
     .await;
     let prompt = prompt(&locale)?;
     let appendix = intent.findings.map(|findings| (findings.appendix)(&locale));
-    let Some(reply) = post
+    let posted = post
         .post(PlatformPostRequest {
             user_id: athlete.user_id,
             tenant_id: athlete.tenant_id,
@@ -327,10 +359,11 @@ pub(crate) async fn post_to_dm(
                     appendix,
                     provenance: findings.provenance,
                 }),
+            admission: intent.admission,
         })
-        .await
-    else {
-        return Some(false);
+        .await;
+    let Ok(reply) = posted else {
+        return Some(PostEnd::of(&posted));
     };
     // The same layout a live reply takes: the prose as the channel shows typed
     // text, then each chart as its own message.
@@ -365,7 +398,7 @@ pub(crate) async fn post_to_dm(
     {
         info!(channel = %channel_str, "Platform post sent on the athlete's DM");
     }
-    Some(true)
+    Some(PostEnd::Stored)
 }
 
 /// The in-app thread a post lands in: the athlete's personal thread
@@ -463,7 +496,7 @@ pub(crate) async fn linked_dms(
 /// last wrote from while its window is open, otherwise their in-app thread. A
 /// DM whose window closed is reported held for `purpose` and gets no turn.
 ///
-/// Answers the destination and whether the reply was stored, or `None` when
+/// Answers the destination and how the post ended there, or `None` when
 /// nothing could be attempted anywhere.
 pub(crate) async fn post_to_one(
     resources: &ServerContext,
@@ -473,7 +506,7 @@ pub(crate) async fn post_to_one(
     dms: LinkedDms,
     prompt: &(dyn Fn(&str) -> Option<String> + Sync),
     intent: PostIntent<'_>,
-) -> Option<(PostSurface, bool)> {
+) -> Option<(PostSurface, PostEnd)> {
     if let Some(dm) = dms.open {
         let surface = PostSurface::Channel(dm.channel_type);
         if let Some(posted) =

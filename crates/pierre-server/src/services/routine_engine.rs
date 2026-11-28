@@ -44,21 +44,19 @@
 //! the 3-hourly capture cron. Wakes are named by what they fire and when, so
 //! re-queuing a pending one queues nothing new.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, Weak};
 
+use async_trait::async_trait;
 use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{
-    LeftOut, Routine, RoutineKind, RoutineScope, RunOutcome, Schedule, Tenant, TenantId,
-    UserStatus, Weekdays, MORNING_BRIEF_HOUR,
-};
+use pierre_core::models::{LeftOut, Routine, RoutineKind, RunOutcome, TenantId, UserStatus};
 use pierre_database::repositories::{ListedItem, NewRoutineRun, NextFiring};
-use pierre_services::coach_roster::{roster_access, RosterAccess};
 #[cfg(feature = "client-notifications")]
 use pierre_services::notification_digest_scheduler;
+use pierre_services::user_routines::RoutineScheduler;
 use tokio::sync::mpsc;
 use tokio::time;
 use tracing::{debug, error, info, warn};
@@ -67,7 +65,8 @@ use uuid::Uuid;
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
 use crate::services::check_in_post::{run_check_in, CheckInRun, RoutinePoster};
-use crate::services::morning_brief::{run_morning_brief, BriefRun};
+use crate::services::custom_routine::{run_custom_routine, CustomRun};
+use crate::services::morning_brief::{ensure_morning_briefs, run_morning_brief, BriefRun};
 use crate::services::platform_post::{PlatformPost, PostSurface};
 use crate::services::post_delivery::{coach_quiet_hours, PostAthlete};
 use crate::services::routine_waker::{
@@ -130,7 +129,8 @@ pub enum WakeOutcome {
     /// Nothing was posted for the slot, for that reason.
     Held(HoldReason),
     /// A detector routine found nothing to report, so posted nothing (a
-    /// coach's brief with nobody to list). It moved on to its next slot.
+    /// coach's brief with nobody to list, a routine built with the agent
+    /// whose condition was not met). It moved on to its next slot.
     Empty,
     /// The routine had nothing to say this slot: no data, its slot already
     /// claimed, an account no longer active. It moved on to its next slot.
@@ -506,12 +506,12 @@ impl RoutineEngine {
         let routine = firing.routine;
         let mut listed = Vec::new();
         let mut left_out = LeftOut::default();
+        let poster = RoutinePoster {
+            post: self.post.as_ref(),
+            resolver: self.resolver.as_ref(),
+        };
         let outcome = match routine.kind {
             RoutineKind::CheckIn => {
-                let poster = RoutinePoster {
-                    post: self.post.as_ref(),
-                    resolver: self.resolver.as_ref(),
-                };
                 let athlete = PostAthlete {
                     user_id: routine.owner_user_id,
                     tenant_id: routine.tenant_id,
@@ -530,10 +530,6 @@ impl RoutineEngine {
                 }
             }
             RoutineKind::MorningBrief => {
-                let poster = RoutinePoster {
-                    post: self.post.as_ref(),
-                    resolver: self.resolver.as_ref(),
-                };
                 // Boxed: the roster read behind it would otherwise size every wake's
                 // future past what a caller should hold on its stack.
                 let brief = Box::pin(run_morning_brief(
@@ -570,6 +566,21 @@ impl RoutineEngine {
                             .await;
                     }
                     BriefRun::NotACoach | BriefRun::AlreadyClaimed => WakeOutcome::Skipped,
+                }
+            }
+            RoutineKind::Custom => {
+                match run_custom_routine(resources, poster, routine, &firing.zone, now).await {
+                    CustomRun::Posted(surface) => WakeOutcome::Posted(surface),
+                    CustomRun::Withheld(surface) => WakeOutcome::Withheld(surface),
+                    CustomRun::Silent => WakeOutcome::Empty,
+                    CustomRun::Unattempted => {
+                        return self
+                            .defer(resources, firing, now, HoldReason::Unattempted)
+                            .await;
+                    }
+                    CustomRun::NoData | CustomRun::AlreadyClaimed | CustomRun::ScopeNotRun => {
+                        WakeOutcome::Skipped
+                    }
                 }
             }
         };
@@ -737,86 +748,14 @@ impl RoutineEngine {
     }
 }
 
-/// Give every coach who reads a roster their morning brief, active at
-/// [`MORNING_BRIEF_HOUR`] every day, unless they already have one in whatever
-/// state they left it (Phil, 2026-11-24: on for every coach). The brief lives
-/// in the coach's own home tenant, where their thread and phone are.
-async fn ensure_morning_briefs(
-    resources: &ServerContext,
-    tenants: &[Tenant],
-    now: Timestamp,
-    outcome: &mut ReconcileOutcome,
-) {
-    let Some(schedule) = Schedule::try_new(Weekdays::EVERY_DAY, MORNING_BRIEF_HOUR) else {
-        return;
-    };
-    for coach in roster_coaches(resources, tenants, outcome).await {
-        if let Err(e) = ensure_brief(resources, coach, schedule, now).await {
-            warn!(error = %e, %coach, "Routines: a coach's morning brief was not created");
-            outcome.errors += 1;
-        }
+/// The engine queues the wake of a routine whose owner just created or
+/// changed it, so its first firing does not wait for the next reconcile.
+#[async_trait]
+impl RoutineScheduler for RoutineEngine {
+    async fn wake_at(&self, tenant_id: TenantId, routine_id: Uuid, fire: Timestamp) {
+        self.queue_logged(Wake::routine(tenant_id.as_uuid(), routine_id, fire))
+            .await;
     }
-}
-
-/// Every coach of an active group in any of `tenants` whose coach access
-/// holds. A tenant whose groups, or a coach whose access, is unreadable
-/// counts an error.
-async fn roster_coaches(
-    resources: &ServerContext,
-    tenants: &[Tenant],
-    outcome: &mut ReconcileOutcome,
-) -> Vec<Uuid> {
-    let repos = &resources.common.repos;
-    let mut coaches = BTreeSet::new();
-    for tenant in tenants {
-        match repos.groups.list_active_groups_for_tenant(tenant.id).await {
-            Ok(groups) => coaches.extend(groups.iter().filter_map(|group| group.coach_user_id)),
-            Err(e) => {
-                warn!(error = %e, tenant_id = %tenant.id, "Routines: a tenant's groups are unreadable; its coaches get no new brief");
-                outcome.errors += 1;
-            }
-        }
-    }
-    let mut granted = Vec::new();
-    for coach in coaches {
-        match roster_access(repos, coach).await {
-            Ok(RosterAccess::Granted(_)) => granted.push(coach),
-            Ok(RosterAccess::NoCoachAccess(_) | RosterAccess::NotACoach) => {}
-            Err(e) => {
-                warn!(error = %e, %coach, "Routines: a coach's access is unreadable; they get no new brief");
-                outcome.errors += 1;
-            }
-        }
-    }
-    granted
-}
-
-/// Create `coach`'s brief in their home tenant unless they have one.
-async fn ensure_brief(
-    resources: &ServerContext,
-    coach: Uuid,
-    schedule: Schedule,
-    now: Timestamp,
-) -> AppResult<()> {
-    let repos = &resources.common.repos;
-    let Some(home) = repos.tenants.first_for_user(coach).await? else {
-        return Ok(());
-    };
-    let created = repos
-        .routines
-        .ensure_builtin_routine(
-            home,
-            coach,
-            RoutineKind::MorningBrief,
-            RoutineScope::Roster,
-            schedule,
-            now,
-        )
-        .await?;
-    if created {
-        info!(%coach, "Routines: a coach's morning brief was created");
-    }
-    Ok(())
 }
 
 /// The recipient's own zone, from their user row; UTC when they have none.
@@ -901,7 +840,7 @@ async fn record_run(
         items,
         left_out,
     };
-    if let Err(e) = resources.common.repos.routines.record_run(&run).await {
+    if let Err(e) = resources.common.repos.routine_runs.record_run(&run).await {
         warn!(routine_id = %firing.routine.id, error = %e, "routine run not recorded");
     }
 }

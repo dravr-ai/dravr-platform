@@ -42,6 +42,7 @@ use std::sync::{Arc, Weak};
 use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use pierre_chat_pipeline::hooks::ReplyAdmission;
 use pierre_config::activity_landed::{LandingDigest, LandingFrequency, DIGEST_KEY, FREQUENCY_KEY};
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT;
 use pierre_core::models::{CheckInCadence, PostPurpose, TenantId, UserStatus};
@@ -357,10 +358,11 @@ impl ActivityLandedPoster {
                 access: PostAccess::Owner,
                 findings: None,
                 push: false,
+                admission: ReplyAdmission::Grounded,
             },
         )
         .await;
-        match posted {
+        match posted.map(|(surface, end)| (surface, end.stored())) {
             Some((surface, true)) => {
                 report_landed(athlete, surface, true);
                 mark_posted(&resources, athlete, &claim, now).await;

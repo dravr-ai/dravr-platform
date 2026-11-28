@@ -85,6 +85,9 @@ pub mod coach_attention;
 /// The coach's morning brief as To handle controls it (carnet#1791)
 #[cfg(feature = "client-messaging")]
 pub mod coach_brief;
+/// A person's routines, built in or built with the agent (carnet#1793)
+#[cfg(feature = "client-messaging")]
+pub mod user_routines;
 /// A coach's after-the-fact review of the agent's group replies (carnet#847)
 pub mod coach_replies;
 /// The human coach's roster read for Coach Home (carnet#1251)

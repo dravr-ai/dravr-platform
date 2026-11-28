@@ -57,6 +57,7 @@
 //! calendar pushed, nobody else messaged.
 
 use dravr_tronc::dates::{Timestamp, Zone};
+use pierre_chat_pipeline::hooks::ReplyAdmission;
 use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_CHECK_IN_DAILY_PROMPT, KEY_PLATFORM_POST_CHECK_IN_THREE_PER_WEEK_PROMPT,
     KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT,
@@ -170,8 +171,9 @@ async fn post_claimed(
         access: PostAccess::SuggestOnly,
         findings: None,
         push: false,
+        admission: ReplyAdmission::Grounded,
     };
-    let Some((surface, stored)) = post_to_one(
+    let Some((surface, end)) = post_to_one(
         resources,
         poster.post,
         poster.resolver,
@@ -185,6 +187,7 @@ async fn post_claimed(
         release_check_in(resources, user_id, tenant_id, lease).await;
         return CheckInRun::Unattempted;
     };
+    let stored = end.stored();
     report_check_in(user_id, tenant_id, cadence, surface, stored);
     if stored {
         mark_check_in_posted(resources, user_id, tenant_id, lease, now).await;
@@ -200,7 +203,7 @@ async fn post_claimed(
 /// `has_activities` and `has_recovery_source`, read as the starters read
 /// them. An unreadable state reads as none (logged): no model call is spent
 /// on a post that cannot ground.
-async fn has_data(
+pub(crate) async fn has_data(
     resources: &ServerContext,
     user_id: Uuid,
     tenant_id: TenantId,
