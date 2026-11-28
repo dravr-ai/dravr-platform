@@ -943,7 +943,9 @@ describe('GroupInfoPanel', () => {
     const row = screen.getByTestId('coach-missed-session-check-row');
     expect(screen.getByTestId('coach-assistant-read-row').nextElementSibling).toBe(row);
     expect(row).toHaveTextContent('Tell Casey Coach when planned sessions are missed');
-    expect(row).toHaveTextContent('Turn this off and Casey Coach sees nothing about missed sessions.');
+    const hint = i18n.t('humanCoach.missedSessionCheck.hint', { coach: 'Casey Coach' });
+    expect(hint, 'bug: the switch hint did not resolve in the catalogue').toContain('Casey Coach');
+    expect(row).toHaveTextContent(hint);
     fireEvent.click(toggle);
 
     await waitFor(() => {
