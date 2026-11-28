@@ -550,6 +550,18 @@ pub const KEY_PLATFORM_POST_MORNING_BRIEF_LINKS: &str = "platform_post.morning_b
 /// (`YYYY-MM-DD HH:MM`), `{1}` = its activity id, `{2}` = its provider key.
 pub const KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT: &str = "platform_post.activity_landed.prompt";
 
+/// Key: the instruction a routine built with the agent runs on
+/// (carnet#1793). `{0}` = the instruction its owner agreed with the agent.
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word as
+/// the answer to give when there is nothing to say.
+pub const KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT: &str = "platform_post.routine.custom_prompt";
+
+/// Key: the canonical sentence a routine answers with when it has nothing to
+/// report. A reply that is this sentence is withheld, and the run is recorded
+/// as having found nothing. No placeholders.
+pub const KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT: &str =
+    "platform_post.routine.nothing_to_report";
+
 // ── Commitment verdict keys ───────────────────────────────────────────────
 // Emitted by the commitment sweep once a promise's window closes. Composed
 // from counts and the sanitized sport slug only — never from the athlete's or

@@ -17,6 +17,14 @@
 //! written at all: the caller falls back to what it would have sent without a
 //! model, or sends nothing.
 //!
+//! Two routines its owner built with the agent bend the rule, each one way
+//! (carnet#1793). A routine built to ask its owner a question posts a reply
+//! that asks one though it read nothing
+//! ([`ReplyAdmission::OwnersQuestion`]). And a routine that watches for
+//! something stays silent when there is nothing to say: its instruction
+//! teaches one canonical sentence, and a reply that is that sentence is
+//! withheld whatever the turn read ([`reports_nothing`]).
+//!
 //! A post that is stored ends on what the athlete could do next: at most
 //! three use cases from the catalogue, ranked from the athlete's state the
 //! way a welcome's starters are ([`closing_steps`]), so the coach speaking
@@ -24,7 +32,8 @@
 
 use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::messaging_strings::{
-    MessagingStringsRegistry, KEY_CAPABILITY_REFUSAL, KEY_SCOPE_REFUSAL,
+    MessagingStringsRegistry, KEY_CAPABILITY_REFUSAL, KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT,
+    KEY_SCOPE_REFUSAL,
 };
 use pierre_core::narration::IdentityLeakMatch;
 use pierre_core::uuid_utils::parse_uuid;
@@ -37,6 +46,7 @@ use uuid::Uuid;
 
 use crate::agent_welcome::guided_walk_owns;
 use crate::envelope::{build_envelope, TurnEnvelope, TurnState, TurnTelemetry};
+use crate::hooks::{PipelineHooks, ReplyAdmission};
 use crate::next_steps::NextSteps;
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::TurnInput;
@@ -60,18 +70,29 @@ pub struct Grounding {
     /// findings, such as the athletes a coach's morning brief lists — and the
     /// reply is written from them.
     pub findings_supplied: bool,
+    /// The turn runs a routine its owner built to be asked a question
+    /// ([`ReplyAdmission::OwnersQuestion`]), and the reply asks one.
+    pub owner_question_asked: bool,
+}
+
+/// Whether `reply` asks a question, as a routine built to ask one must: it
+/// carries a question mark, in either width.
+#[must_use]
+pub fn asks_a_question(reply: &str) -> bool {
+    reply.contains(['?', '？'])
 }
 
 /// Whether a platform-composed reply may be posted.
 ///
-/// Grounded four ways. A list the tool loop captured is trusted whatever the
+/// Grounded five ways. A list the tool loop captured is trusted whatever the
 /// prose: the list is folded into what a channel shows, so the athlete
 /// receives their data even when the analysis around it is thin. A prefetched
 /// window, a provider read and findings the platform supplied put the data in
 /// front of the model without making it use the data, so a reply grounded
 /// only that way is posted unless it is a refusal — the model had the data and
 /// declined, and a refusal sent unprompted reads as the coach volunteering
-/// that it cannot help.
+/// that it cannot help. A question its owner built the routine to be asked is
+/// held to the same rule: it posts with nothing read, unless it refuses.
 ///
 /// Refusals are canonical: the system prompt interpolates the exact sentence
 /// per locale, so a reply carrying one is recognised rather than guessed at.
@@ -90,8 +111,29 @@ pub fn admits_platform_reply(
     }
     (grounding.activities_prefetched
         || grounding.provider_data_served
-        || grounding.findings_supplied)
+        || grounding.findings_supplied
+        || grounding.owner_question_asked)
         && !carries_canonical_refusal(reply, canonical_refusals)
+}
+
+/// Whether `reply` is the canonical sentence a routine answers with when it
+/// has nothing to say, in `locale`: the whole reply, give or take its case,
+/// its spacing and the punctuation or quotes around it.
+///
+/// The whole reply, never a part of one: "nothing to report on the sleep
+/// side, but…" is a report. A locale the catalogue carries no sentence for
+/// has no silent reply.
+#[must_use]
+pub fn reports_nothing(registry: &MessagingStringsRegistry, locale: &str, reply: &str) -> bool {
+    let bare = |text: &str| {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let sentence = bare(&registry.get(KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT, locale));
+    !sentence.is_empty() && bare(reply) == sentence
 }
 
 /// The platform's canonical refusal sentences in `locale`.
@@ -135,9 +177,10 @@ pub(crate) struct PlatformReplyDraft<'a> {
     pub(crate) active_model: &'a str,
     pub(crate) provider_name: &'a str,
     pub(crate) activities_prefetched: bool,
-    /// The platform supplied the facts the prompt carries
-    /// ([`crate::PipelineHooks::supplied_findings`]).
-    pub(crate) findings_supplied: bool,
+    /// What the turn's caller set: the facts the platform supplied
+    /// ([`PipelineHooks::supplied_findings`]) and what the reply must have
+    /// done to be stored ([`PipelineHooks::admission`]).
+    pub(crate) hooks: &'a PipelineHooks<'a>,
     pub(crate) identity_leak: Option<IdentityLeakMatch>,
     pub(crate) answered_by: Option<String>,
 }
@@ -145,7 +188,8 @@ pub(crate) struct PlatformReplyDraft<'a> {
 /// The envelope of a platform-composed reply that is withheld, or `None` when
 /// the reply may be stored — always `None` on a turn the athlete sent.
 ///
-/// The rule is [`admits_platform_reply`]. A
+/// The rule is [`admits_platform_reply`], after [`reports_nothing`]: a reply
+/// that only says there is nothing to report is withheld first. A
 /// withheld reply stores nothing at all: no assistant row, no tool rounds (the
 /// turn held them for this decision), no verdicts, no memory pass, no session
 /// finalize, because the athlete was told nothing. The
@@ -164,10 +208,14 @@ pub(crate) fn withheld_platform_reply(
         activities_prefetched: draft.activities_prefetched,
         provider_data_served: ai_scope::current_provenance()
             .is_some_and(|provenance| provenance.served_provider_data()),
-        findings_supplied: draft.findings_supplied,
+        findings_supplied: draft.hooks.supplied_findings.is_some(),
+        owner_question_asked: draft.hooks.admission == ReplyAdmission::OwnersQuestion
+            && asks_a_question(draft.content),
     };
-    let refusals = canonical_refusals(&ctx.messaging_strings_registry, &profile.locale);
-    if admits_platform_reply(&grounding, draft.content, &refusals) {
+    let strings = &ctx.messaging_strings_registry;
+    let silent = reports_nothing(strings, &profile.locale, draft.content);
+    let refusals = canonical_refusals(strings, &profile.locale);
+    if !silent && admits_platform_reply(&grounding, draft.content, &refusals) {
         return None;
     }
     info!(
@@ -176,7 +224,9 @@ pub(crate) fn withheld_platform_reply(
         activities_prefetched = grounding.activities_prefetched,
         provider_data_served = grounding.provider_data_served,
         findings_supplied = grounding.findings_supplied,
-        "platform-composed reply withheld: not grounded in the athlete's data, or a refusal"
+        owner_question_asked = grounding.owner_question_asked,
+        nothing_to_report = silent,
+        "platform-composed reply withheld: nothing to report, not grounded, or a refusal"
     );
     let unstored = MessageRecord {
         id: Uuid::new_v4().to_string(),
@@ -307,6 +357,139 @@ mod tests {
             activities_prefetched: prefetched,
             provider_data_served: served,
             findings_supplied: false,
+            owner_question_asked: false,
+        }
+    }
+
+    /// What `withheld_platform_reply` reads off a turn that fetched nothing,
+    /// run under `admission`, for `reply`.
+    fn nothing_fetched(admission: ReplyAdmission, reply: &str) -> Grounding {
+        Grounding {
+            owner_question_asked: admission == ReplyAdmission::OwnersQuestion
+                && asks_a_question(reply),
+            ..grounding(false, false, false)
+        }
+    }
+
+    const SLEEP_QUESTION: &str = "Bonjour! À quelle heure comptes-tu te coucher ce soir ?";
+
+    /// "How did you sleep?" calls no tool; on an agent that prefetches no
+    /// activities nothing grounds it. A routine its owner built to be asked
+    /// that still posts it.
+    #[test]
+    fn a_question_from_a_question_routine_is_posted_with_nothing_fetched() {
+        for question in [SLEEP_QUESTION, "今晩は何時に寝ますか？"] {
+            assert!(
+                admits_platform_reply(
+                    &nothing_fetched(ReplyAdmission::OwnersQuestion, question),
+                    question,
+                    &french_refusals(),
+                ),
+                "bug: a routine built to ask a question had its question withheld: {question}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_same_reply_without_the_routines_flag_is_withheld() {
+        assert!(
+            !admits_platform_reply(
+                &nothing_fetched(ReplyAdmission::Grounded, SLEEP_QUESTION),
+                SLEEP_QUESTION,
+                &french_refusals(),
+            ),
+            "bug: an ungrounded question was posted for a turn nobody built to ask one"
+        );
+    }
+
+    /// The flag alone posts nothing: a routine whose wording was edited to
+    /// stop asking falls back to the ordinary rule.
+    #[test]
+    fn a_flagged_routine_that_asks_nothing_is_withheld() {
+        let statement = "Tu as bien dormi cette semaine, continue comme ça.";
+        assert!(
+            !admits_platform_reply(
+                &nothing_fetched(ReplyAdmission::OwnersQuestion, statement),
+                statement,
+                &french_refusals(),
+            ),
+            "bug: an ungrounded statement was posted because its routine is flagged as asking"
+        );
+    }
+
+    #[test]
+    fn a_flagged_routine_that_refuses_is_still_withheld() {
+        let refusals = french_refusals();
+        let refusal = refusals.first().cloned().unwrap_or_default();
+        assert!(
+            !refusal.trim().is_empty(),
+            "the catalogue must carry the French refusal this test stands on"
+        );
+        let reply = format!("{refusal} Veux-tu autre chose ?");
+        assert!(
+            !admits_platform_reply(
+                &nothing_fetched(ReplyAdmission::OwnersQuestion, &reply),
+                &reply,
+                &refusals,
+            ),
+            "bug: a refusal was posted unprompted because it ends on a question"
+        );
+    }
+
+    /// A registry that carries `sentence` as the nothing-to-report sentence,
+    /// so the rule is tested on its behaviour whatever the catalogue words.
+    fn silent_on(sentence: &str) -> MessagingStringsRegistry {
+        let registry = MessagingStringsRegistry::new();
+        registry.update(
+            KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT,
+            "en",
+            sentence.to_owned(),
+            String::new(),
+        );
+        registry
+    }
+
+    #[test]
+    fn a_reply_that_is_only_the_nothing_to_report_sentence_is_silent() {
+        let registry = silent_on("Nothing to report.");
+        for reply in [
+            "Nothing to report.",
+            "  nothing to   report\n",
+            "«Nothing to report.»",
+            "**Nothing to report!**",
+        ] {
+            assert!(
+                reports_nothing(&registry, "en", reply),
+                "bug: the canonical sentence, re-cased or re-wrapped, was read as a report: {reply:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reply_that_says_more_than_the_sentence_is_a_report() {
+        let registry = silent_on("Nothing to report.");
+        for reply in [
+            "Nothing to report on the sleep side, but your HRV dropped 12 ms.",
+            "Your HRV is steady. Nothing to report.",
+            "",
+        ] {
+            assert!(
+                !reports_nothing(&registry, "en", reply),
+                "bug: a reply that says more than the sentence was silenced: {reply:?}"
+            );
+        }
+    }
+
+    /// A locale with no sentence must not silence every empty-ish reply, nor
+    /// any other.
+    #[test]
+    fn a_catalogue_without_the_sentence_silences_nothing() {
+        let registry = silent_on("  ");
+        for reply in ["", "...", "Nothing to report."] {
+            assert!(
+                !reports_nothing(&registry, "en", reply),
+                "bug: a reply was silenced with no canonical sentence to match: {reply:?}"
+            );
         }
     }
 
