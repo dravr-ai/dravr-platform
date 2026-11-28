@@ -9,6 +9,11 @@ import { createElement, type ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { RoutineItem, RoutineList, RoutineRemoval, RoutineUpdate } from '@pierre/shared-types';
+import en from '../../i18n/src/locales/en/translation.json';
+import fr from '../../i18n/src/locales/fr/translation.json';
+import de from '../../i18n/src/locales/de/translation.json';
+import es from '../../i18n/src/locales/es/translation.json';
+import pt from '../../i18n/src/locales/pt/translation.json';
 import {
   ROUTINE_BUILT_IN_ABOUT_KEY,
   ROUTINE_BUILT_IN_NAME_KEY,
@@ -187,6 +192,16 @@ describe('routineLastRunWords', () => {
       words({ last_run: { ran_at: RAN_AT, outcome } }, '2026-11-24T15:00:00Z').split('{')[0];
     expect(line('withheld')).toBe(line('empty'));
     expect(new Set([line('posted'), line('empty'), line('held'), line('skipped')]).size).toBe(4);
+  });
+
+  it('says when a run was held and never why, with its date once the day has passed', () => {
+    const held = { ran_at: RAN_AT, outcome: 'held' as const };
+    expect(words({ last_run: held }, '2026-11-24T15:00:00Z')).toBe(when(ROUTINE_LAST_RUN_KEY.held, { time: '07:04' }));
+    const later = words({ last_run: held }, '2026-11-27T15:00:00Z');
+    expect(later.startsWith(`${ROUTINE_LAST_RUN_KEY.held}{"time":"07:04, `)).toBe(true);
+    expect(later).toContain('24');
+    // The list is not told which gate held a run, so the line is not the one that names a reason.
+    expect(ROUTINE_LAST_RUN_KEY.held).not.toBe('routines.settings.lastRun.held');
   });
 
   it('falls back to the device’s zone for a zone the runtime does not know', () => {
@@ -434,4 +449,23 @@ describe('createRoutinesHooks', () => {
     await waitFor(() => expect(result.current.read.list?.routines[0].state).toBe('paused'));
     expect(result.current.read.list?.routines).toHaveLength(1);
   });
+});
+
+describe('the catalogue behind the Routines section', () => {
+  const CATALOGUES = { en, fr, de, es, pt } as const;
+  const lookup = (catalogue: unknown, key: string): unknown =>
+    key.split('.').reduce<unknown>((node, part) => (node !== null && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined), catalogue);
+
+  const keys = [
+    ...Object.values(ROUTINE_KEYS),
+    ...Object.values(ROUTINE_BUILT_IN_NAME_KEY),
+    ...Object.values(ROUTINE_BUILT_IN_ABOUT_KEY),
+    ...Object.values(ROUTINE_LAST_RUN_KEY),
+  ];
+
+  for (const [locale, catalogue] of Object.entries(CATALOGUES)) {
+    it(`${locale} names every key the Routines section reads`, () => {
+      expect(keys.filter((key) => typeof lookup(catalogue, key) !== 'string')).toEqual([]);
+    });
+  }
 });

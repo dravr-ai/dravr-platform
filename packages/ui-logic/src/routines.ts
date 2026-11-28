@@ -92,12 +92,17 @@ export const ROUTINE_BUILT_IN_ABOUT_KEY: Record<Exclude<RoutineKind, 'custom'>, 
 /**
  * The line each run outcome reads under. A withheld reply and an empty run
  * are one thing to the owner: it ran and had nothing to report.
+ *
+ * A held run reads under the brief's own "Held back at {{time}}", which gives
+ * no reason: the list is not told why a gate held a run (quiet hours, a
+ * conversation under way, the day's cap on unprompted posts, a window that
+ * closed), so a line naming one of them would be false for the others.
  */
 export const ROUTINE_LAST_RUN_KEY: Record<RoutineRunOutcome, string> = {
   posted: 'routines.settings.lastRun.posted',
   empty: 'routines.settings.lastRun.empty',
   withheld: 'routines.settings.lastRun.empty',
-  held: 'routines.settings.lastRun.held',
+  held: 'coachHome.brief.status_held',
   skipped: 'routines.settings.lastRun.skipped',
 };
 
@@ -229,7 +234,9 @@ const RUN_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
 /**
  * A routine's last run in words, on the routine's own zone: "Sent today at
  * 07:00", "Ran yesterday at 07:00: nothing to report", or that it has not run
- * yet. `now` is the reader's clock, in milliseconds.
+ * yet. A held run says when and nothing more: "Held back at 07:00" today,
+ * with its date after it on any other day. `now` is the reader's clock, in
+ * milliseconds.
  */
 export function routineLastRunWords(
   t: Translate,
@@ -243,6 +250,10 @@ export function routineLastRunWords(
   if (Number.isNaN(ms)) return t(ROUTINE_KEYS.lastRunNever);
   const time = zoned(language, routine.zone, RUN_TIME).format(new Date(ms));
   const daysAgo = civilDayNumber(now, routine.zone) - civilDayNumber(ms, routine.zone);
+  if (run.outcome === 'held') {
+    const date = zoned(language, routine.zone, RUN_DATE).format(new Date(ms));
+    return t(ROUTINE_LAST_RUN_KEY.held, { time: daysAgo === 0 ? time : `${time}, ${date}` });
+  }
   const when =
     daysAgo === 0
       ? t(ROUTINE_KEYS.whenToday, { time })

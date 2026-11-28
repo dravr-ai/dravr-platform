@@ -11,6 +11,12 @@ const CUSTOM: RoutineControls = { pause: true, resume: true, days: true, hour: t
 const BRIEF: RoutineControls = { pause: true, resume: true, days: false, hour: true, instruction: false, push: false, delete: false };
 const CHECK_IN: RoutineControls = { pause: true, resume: false, days: false, hour: false, instruction: false, push: false, delete: false };
 
+/** A routine with the pause and resume its state allows, as the server answers them: one or the other, never both. */
+function inState(routine: RoutineItem): RoutineItem {
+  const active = routine.state === 'active';
+  return { ...routine, controls: { ...routine.controls, pause: active, resume: !active && routine.controls.resume } };
+}
+
 const EVERY_DAY: RoutineItem['days'] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const MAX_ACTIVE = 3;
 
@@ -20,7 +26,7 @@ function ago(hours: number): string {
 }
 
 function item(over: Partial<RoutineItem> & Pick<RoutineItem, 'id' | 'kind'>): RoutineItem {
-  return {
+  return inState({
     title: null,
     scope: 'me',
     state: 'active',
@@ -34,7 +40,7 @@ function item(over: Partial<RoutineItem> & Pick<RoutineItem, 'id' | 'kind'>): Ro
     last_run: null,
     next_run: null,
     ...over,
-  };
+  });
 }
 
 /** A coach's list: the check-in, the brief, and two routines of their own, one of them paused. */
@@ -108,17 +114,22 @@ export async function mockRoutines(page: Page, start: RoutineItem[], cadence: st
     const body = request.postDataJSON() as RoutineUpdate;
     calls.patched.push({ id, body });
     if (body.paused === false && current.kind === 'custom' && listOf(routines).active_custom >= MAX_ACTIVE) {
-      return route.fulfill(json(409, { code: 'ResourceAlreadyExists', message: 'routine limit', details: { reason: 'routine_limit' } }));
+      const active = listOf(routines).active_custom;
+      return route.fulfill(
+        json(409, { code: 'ResourceLocked', message: 'routine limit', details: { reason: 'routine_limit', active, max: MAX_ACTIVE } }),
+      );
     }
-    const next: RoutineItem = {
+    const kindControls = current.kind === 'custom' ? CUSTOM : current.kind === 'morning_brief' ? BRIEF : CHECK_IN;
+    const next: RoutineItem = inState({
       ...current,
+      controls: kindControls,
       state: body.paused === undefined ? current.state : body.paused ? 'paused' : 'active',
       days: body.days ?? current.days,
       hour: body.hour ?? current.hour,
       instruction: body.instruction ?? current.instruction,
       title: body.title ?? current.title,
       push: body.push ?? current.push,
-    };
+    });
     routines = routines.map((routine) => (routine.id === id ? next : routine));
     return route.fulfill(json(200, next));
   });
