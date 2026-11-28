@@ -52,6 +52,8 @@ pub mod next_steps;
 pub mod quota_policy;
 pub mod recorders;
 pub(crate) mod recovery;
+/// The card a routine drafted in chat is confirmed with (carnet#1793).
+pub(crate) mod routine_card;
 /// Relaying a web or mobile turn into its group's connected chat (carnet#1683, D2).
 pub mod room_relay;
 pub mod stages;
@@ -858,7 +860,7 @@ async fn answer_stored_turn(
         &conv,
         plan_was_saved,
         leak_replaced,
-        post_processed.quick_replies,
+        post_processed.offers,
     )
     .await;
     let content_blocks = next_steps

@@ -1,12 +1,13 @@
 // ABOUTME: A turn whose text is a tapped suggestion's postback: resolved to its words, or answered in one line
-// ABOUTME: Starters, next steps, Getting started rows and add-to-team offer links all arrive here first
+// ABOUTME: Starters, next steps, Getting started rows, add-to-team links and routine card buttons all arrive here first
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 //! The suggestion-tap step of the turn ladder (carnet#828, carnet#830,
 //! carnet#1099): a postback becomes the words it stands for, or a one-line
-//! platform answer when it no longer resolves or is an add-to-team link.
+//! platform answer when it no longer resolves, is an add-to-team link, or is
+//! a button of a routine card (carnet#1793).
 
 use pierre_contremaitre::messaging_strings::KEY_USE_CASES_UNAVAILABLE;
 use pierre_core::errors::AppResult;
@@ -17,6 +18,7 @@ use tracing::warn;
 
 use super::{CommandTurn, TurnRequest};
 use crate::next_steps::StepsAfter;
+use crate::routine_card::{self, CardTap};
 use crate::suggestions::{self, Resolution, SuggestionEvent, SuggestionSource, TapContext};
 use crate::surface_profile::SurfaceProfile;
 use crate::team_offer::{self, OfferFor};
@@ -32,9 +34,9 @@ pub(super) enum TapOutcome {
         steps_after: Option<StepsAfter>,
     },
     /// A postback the platform answers in one line itself — one that no
-    /// longer resolves, or a link of an add-to-team offer. No model runs and
-    /// no transcript row is written: the athlete's line would be the
-    /// postback, which means nothing to them.
+    /// longer resolves, a link of an add-to-team offer, or a button of a
+    /// routine card. No model runs and no transcript row is written: the
+    /// athlete's line would be the postback, which means nothing to them.
     Answered(Box<CommandTurn>),
 }
 
@@ -161,6 +163,43 @@ pub(super) async fn resolve_suggestion_tap(
                 pillar,
             )
             .await;
+            Ok(TapOutcome::Answered(Box::new(platform_line(text))))
+        }
+        Resolution::RoutineCard {
+            choice,
+            token,
+            postback,
+        } => {
+            let user_id = request.user_id.to_string();
+            suggestions::record_tap(
+                &ctx.repos,
+                &SuggestionEvent {
+                    user_id: &user_id,
+                    tenant_id: request.conversation_tenant_id,
+                    surface: postback.surface(),
+                    channel: profile.surface.as_str(),
+                },
+                &postback,
+                request.tool_tenant_id,
+                request.user_id,
+            )
+            .await;
+            // Answered here, before any model reads the turn: only a press
+            // its owner sent reaches a draft, never text a model wrote.
+            let text = routine_card::answer(
+                ctx,
+                &CardTap {
+                    user_id: request.user_id,
+                    tenant_id: request.tool_tenant_id,
+                    conversation_id: &request.conversation_id,
+                    sent_by_user: request.origin.persists_user_row(),
+                    locale: &profile.locale,
+                    surface: profile.surface.as_str(),
+                },
+                choice,
+                &token,
+            )
+            .await?;
             Ok(TapOutcome::Answered(Box::new(platform_line(text))))
         }
     }

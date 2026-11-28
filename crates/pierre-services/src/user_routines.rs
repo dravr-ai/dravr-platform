@@ -126,6 +126,9 @@ pub struct Change {
     pub title: Option<String>,
     /// Whether a reply landing in the app pushes its owner's phone.
     pub push: Option<bool>,
+    /// Whether its job is to ask its owner a question: set by a confirmed
+    /// card, which shows it, never by the settings.
+    pub asks: Option<bool>,
 }
 
 /// What a create or a change did.
@@ -279,7 +282,7 @@ pub async fn change(
         change.instruction.as_deref().unwrap_or(&custom.instruction),
         Some(change.title.as_deref().unwrap_or(&custom.title)),
         routine.scope,
-        custom.asks,
+        change.asks.unwrap_or(custom.asks),
     );
     let draft = match drafted {
         Ok(draft) => draft.pushing(change.push.unwrap_or(custom.push)),

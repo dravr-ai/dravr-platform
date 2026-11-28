@@ -48,6 +48,7 @@ use uuid::Uuid;
 
 use crate::agent_welcome::guided_walk_owns;
 use crate::envelope::{ActionKind, TurnAction};
+use crate::routine_card::{CardChoice, RoutineCard};
 use crate::stages::command_persistence::actions_block;
 use crate::stages::onboarding::season_laid_out;
 use crate::stages::platform_grounding;
@@ -329,6 +330,28 @@ impl NextSteps {
         }
     }
 
+    /// The two buttons of a routine card, and nothing else: Confirm, then
+    /// Not now ([`crate::routine_card`], carnet#1793).
+    #[must_use]
+    pub(crate) fn routine_card(card: RoutineCard) -> Self {
+        let RoutineCard {
+            token,
+            confirm,
+            not_now,
+        } = card;
+        let button = |choice, token, label| Step {
+            postback: Postback::RoutineCard { choice, token },
+            label,
+        };
+        Self {
+            steps: vec![
+                button(CardChoice::Confirm, token.clone(), confirm),
+                button(CardChoice::NotNow, token, not_now),
+            ],
+            offer: None,
+        }
+    }
+
     /// These steps without the add-to-team offer, for a surface that cannot
     /// draw its links as buttons: a link written as text could not be
     /// tapped, and nothing typed back reaches it.
@@ -384,7 +407,8 @@ impl NextSteps {
                     Postback::Example { .. }
                     | Postback::UseCase { .. }
                     | Postback::GettingStarted { .. }
-                    | Postback::TeamOffer { .. } => {}
+                    | Postback::TeamOffer { .. }
+                    | Postback::RoutineCard { .. } => {}
                 }
                 step
             })
@@ -459,7 +483,23 @@ impl NextSteps {
     }
 }
 
-/// The steps a reply hands over, the model's `quick_replies` first ([`for_reply`]).
+/// What the model's reply offered beyond its prose, lifted out of its fences
+/// by post-processing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ModelOffers {
+    /// The replies the model proposed the athlete might send next, lifted
+    /// out of its `dravr-actions` fences (Stage 15.54, carnet#1486). Empty
+    /// on a reply the platform withheld or wrote itself.
+    pub quick_replies: Vec<String>,
+    /// The card of the routine the reply proposes, once its draft is parked
+    /// ([`crate::routine_card`], carnet#1793).
+    pub routine_card: Option<RoutineCard>,
+}
+
+/// The steps a reply hands over ([`for_reply`]): its routine card's two
+/// buttons alone when it proposes a routine, otherwise the model's quick
+/// replies first.
+///
 /// A reply withheld for a leak is an apology, not the answer the steps would
 /// have followed, so it hands over none.
 pub(crate) async fn handed_over(
@@ -469,12 +509,25 @@ pub(crate) async fn handed_over(
     conv: &ConversationRecord,
     plan_was_saved: bool,
     leak_replaced: bool,
-    quick_replies: Vec<String>,
+    offers: ModelOffers,
 ) -> NextSteps {
     if leak_replaced {
         return NextSteps::default();
     }
-    for_reply(ctx, input, profile, conv, plan_was_saved, quick_replies).await
+    // A card asks one question, confirm or not: nothing else is offered
+    // beside it. The card stage already decided the turn may carry one.
+    if let Some(card) = offers.routine_card {
+        return NextSteps::routine_card(card);
+    }
+    for_reply(
+        ctx,
+        input,
+        profile,
+        conv,
+        plan_was_saved,
+        offers.quick_replies,
+    )
+    .await
 }
 
 /// The next steps the agent's reply to `input` offers.
@@ -521,7 +574,7 @@ pub(crate) async fn for_reply(
 /// Whether the running turn drew on the data of anyone but `sender`: a read
 /// its provenance carries of another member. Outside a tracked turn nothing
 /// was read.
-fn drew_on_another_member(sender: &str) -> bool {
+pub(crate) fn drew_on_another_member(sender: &str) -> bool {
     let sender = parse_uuid(sender).ok();
     ai_scope::current_provenance().is_some_and(|provenance| {
         provenance

@@ -298,6 +298,7 @@ impl RoutineUpdate {
             instruction: self.instruction.clone(),
             title: self.title.clone(),
             push: self.push,
+            asks: None,
         }
     }
 }
