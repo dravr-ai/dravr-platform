@@ -269,7 +269,7 @@ pub(crate) struct Drafter<'a> {
     /// The tenant they act in, where their drafts are parked and claimed.
     pub tenant_id: TenantId,
     /// The conversation of the turn.
-    pub conversation_id: &'a str,
+    pub conversation: &'a str,
 }
 
 /// A draft waiting for its owner's answer.
@@ -349,7 +349,7 @@ pub(crate) async fn waiting_draft(
         let Some(draft) = parked(&action) else {
             continue;
         };
-        if draft.conversation_id == drafter.conversation_id {
+        if draft.conversation_id == drafter.conversation {
             waiting = Some(Waiting {
                 draft_id: action.id,
                 draft,
@@ -617,7 +617,7 @@ async fn propose(
     let drafter = Drafter {
         user_id,
         tenant_id: input.tool_tenant_id,
-        conversation_id: &input.conversation_id,
+        conversation: &input.conversation_id,
     };
     let waiting = waiting_draft(repos, &drafter).await?;
     let Some(base) = base_of(repos, owner, &block, waiting.as_ref()).await? else {

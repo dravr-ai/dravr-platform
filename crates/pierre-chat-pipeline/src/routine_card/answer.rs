@@ -70,7 +70,7 @@ pub(crate) async fn answer(
     let drafter = Drafter {
         user_id: tap.user_id,
         tenant_id: tap.tenant_id,
-        conversation_id: tap.conversation_id,
+        conversation: tap.conversation_id,
     };
     let (user_id, tenant_id) = (tap.user_id.to_string(), tap.tenant_id.to_string());
     let Some(action) = repos

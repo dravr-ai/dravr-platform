@@ -316,13 +316,12 @@ fn weekday(word: &str) -> Option<Weekday> {
 /// hour included.
 fn hour(value: &str) -> Option<u32> {
     let lowered = value.to_lowercase().replace(' ', "");
-    let (clock, half_day) = if let Some(clock) = lowered.strip_suffix("am") {
-        (clock, Some(false))
-    } else if let Some(clock) = lowered.strip_suffix("pm") {
-        (clock, Some(true))
-    } else {
-        (lowered.as_str(), None)
-    };
+    let afternoon = lowered
+        .strip_suffix("pm")
+        .map_or((lowered.as_str(), None), |clock| (clock, Some(true)));
+    let (clock, half_day) = lowered
+        .strip_suffix("am")
+        .map_or(afternoon, |clock| (clock, Some(false)));
     let (hours, minutes) = clock.split_once([':', 'h']).unwrap_or((clock, ""));
     if !(minutes.is_empty() || minutes == "00") {
         return None;

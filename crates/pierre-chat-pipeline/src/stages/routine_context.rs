@@ -360,7 +360,7 @@ async fn turn_routines(target: &RoutineContextFor<'_>) -> AppResult<Option<Strin
     let drafter = Drafter {
         user_id,
         tenant_id: input.tool_tenant_id,
-        conversation_id: &input.conversation_id,
+        conversation: &input.conversation_id,
     };
     let waiting = waiting_draft(repos, &drafter).await?;
     let offer = waiting.is_none()
