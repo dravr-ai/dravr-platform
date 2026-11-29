@@ -18,6 +18,9 @@ use pierre_core::models::{PrescribedWorkout, TenantId};
 use pierre_database::repositories::{PlanChangeKind, PlanChangeSource};
 use pierre_memory::training_plans::{parse_plan_date, PlanWeek};
 use pierre_services::athlete_clock::athlete_today;
+use pierre_services::athlete_notices::{
+    tell_watch_push_failed, watch_push_landed, FailedPush, PushFailure,
+};
 use pierre_services::coach_plan_draft::{draft_state, CoachDraftTarget};
 use pierre_services::coach_plan_notice::{tell_plan_pushed, CoachCalendarPush};
 use pierre_services::own_plan::clear_sent_marks;
@@ -836,6 +839,7 @@ pub(super) async fn push_active_plan_for(
         .await;
         if let Err(error) = &pushed {
             emit_calendar_sync_failed(tenant, user_id, &target, trigger, &error.tool_message());
+            tell_push_failed(context, (tenant, user_id), &target, push_failure(error)).await;
         }
         let mut report = scope.reacting(context, provider.as_ref(), pushed).await?;
         report.calendar_note = calendar_note;
@@ -891,6 +895,13 @@ pub(super) async fn push_active_plan_for(
         if report.failed.is_empty() || landed > 0 {
             emit_calendar_sync_completed(tenant, user_id, &target, trigger, landed);
         }
+        // The athlete is told once when the session did not reach their
+        // watch, and told again only after a push has landed (carnet#1858).
+        if report.provider_refused() {
+            tell_push_failed(context, (tenant, user_id), &target, PushFailure::Refused).await;
+        } else if report.failed.is_empty() && !report.cancelled {
+            watch_push_landed(repos, tenant, user_id, &target).await;
+        }
         scope.record_coach_write(trigger, attempted);
         if scope.athlete_name().is_none() {
             Box::pin(own_send_landed(context, tenant, user_id, &report)).await;
@@ -898,6 +909,45 @@ pub(super) async fn push_active_plan_for(
         Ok(PlanPush::Pushed(report))
     })
     .await
+}
+
+/// Why a push that errored did not reach the watch: the provider asks the
+/// athlete to sign in again, or refused the write.
+fn push_failure(error: &AppError) -> PushFailure {
+    match error.code {
+        ErrorCode::ProviderAuthRequired
+        | ErrorCode::AuthRequired
+        | ErrorCode::AuthInvalid
+        | ErrorCode::AuthExpired
+        | ErrorCode::ExternalAuthFailed => PushFailure::Reconnect,
+        _ => PushFailure::Refused,
+    }
+}
+
+/// Tell the athlete, and their human coaches, that the session did not reach
+/// their watch through `backend`: once, until a push lands again.
+async fn tell_push_failed(
+    context: &ToolExecutionContext,
+    (tenant, athlete): (TenantId, Uuid),
+    backend: &str,
+    cause: PushFailure,
+) {
+    #[cfg(feature = "client-notifications")]
+    let notifications = context.resources.notification_service();
+    #[cfg(not(feature = "client-notifications"))]
+    let notifications = None;
+    tell_watch_push_failed(
+        context.resources.repos(),
+        context.resources.provider_registry(),
+        notifications,
+        &FailedPush {
+            tenant,
+            athlete,
+            backend,
+            cause,
+        },
+    )
+    .await;
 }
 
 /// The `reason` reported for a refusal by the plan scope's coaching gates,

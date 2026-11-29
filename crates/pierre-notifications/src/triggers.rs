@@ -36,8 +36,10 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::events::{
-    NotificationActionSpec, SubjectAthlete, ACTION_OPEN_COACH_HOME, ACTION_RECONNECT, ACTION_REPLY,
-    COACH_ACCESS_DECLINE_REASON_PARAM, SUBJECT_ATHLETE_DATA_KEY,
+    NotificationActionSpec, SubjectAthlete, ACTION_DONE_WITHOUT_WATCH, ACTION_NOT_DONE,
+    ACTION_OPEN_COACH_HOME, ACTION_OPEN_PROVIDER_APP, ACTION_RECONNECT, ACTION_REPLY,
+    COACH_ACCESS_DECLINE_REASON_PARAM, PROPOSAL_SESSION_PARAM, PROPOSAL_WATCH_UPDATED_PARAM,
+    SUBJECT_ATHLETE_DATA_KEY, WATCH_PUSH_CAUSE_PARAM, WATCH_PUSH_CAUSE_RECONNECT,
 };
 use crate::models::{NotificationActionType, NotificationCategory, TenantId};
 use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier, RoomDelivery};
@@ -743,6 +745,223 @@ pub fn trigger_check_in_alert(
         transport_policy: TransportPolicy::AnyTransport,
     };
     spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+}
+
+// ============================================================================
+// Athlete notices of the plan and the watch (carnet#1858)
+// ============================================================================
+//
+// Four things happen to an athlete's plan without the athlete doing anything,
+// and each is told once, without nagging: the human coach approved a proposal,
+// the coach had not answered when the default applied, the session did not
+// reach the watch, and nothing synced after a planned session. Each is one
+// message that names what happened and what to do. They bypass the daily cap
+// — each answers something the athlete is waiting on — and the proposal's two
+// name their room, so the athlete's door for that room decides where they
+// arrive (carnet#1860). The words carry no health detail: the lock screen
+// shows them to whoever holds the phone.
+
+/// An athlete's notice about their plan or their watch, in `category`.
+fn plan_notice(
+    athlete_id: Uuid,
+    tenant_id: TenantId,
+    category: NotificationCategory,
+    event: NotificationEvent,
+    params: Value,
+    route: Value,
+    actions: Option<Vec<NotificationActionSpec>>,
+) -> EventDispatch {
+    EventDispatch {
+        user_id: athlete_id,
+        tenant_id,
+        category,
+        event,
+        params,
+        route,
+        actions,
+        bypass_frequency_cap: true,
+        transport_policy: TransportPolicy::AnyTransport,
+    }
+}
+
+/// Trigger the notice telling an athlete their human coach `coach_name`
+/// approved the proposal on `session` (`3 × 8`, as the proposal wrote it).
+///
+/// `watch_updated` says the watch already holds the validated session, which
+/// the body then says in place of the plan alone. It opens the room's
+/// thread, `conversation_id`, whose proposal card updated in place. P1: the
+/// plan the athlete trains on changed.
+pub fn trigger_plan_proposal_approved(
+    service: &Arc<NotificationService>,
+    athlete_id: Uuid,
+    tenant_id: TenantId,
+    approval: &ProposalApproval<'_>,
+    room: NotificationRoom,
+) {
+    let dispatch = plan_notice(
+        athlete_id,
+        tenant_id,
+        NotificationCategory::Coach,
+        NotificationEvent::PlanProposalApproved,
+        json!({
+            "coach_name": approval.coach_name,
+            PROPOSAL_SESSION_PARAM: approval.session,
+            PROPOSAL_WATCH_UPDATED_PARAM: approval.watch_updated,
+        }),
+        conversation_route(approval.conversation_id),
+        None,
+    );
+    spawn_dispatch_in_room(
+        Arc::clone(service),
+        dispatch,
+        PushTier::P1,
+        RoomDelivery::message_in(room),
+    );
+}
+
+/// What a coach's approval of a proposal tells the athlete.
+#[derive(Debug, Clone, Copy)]
+pub struct ProposalApproval<'a> {
+    /// The coach, as the athlete's roster names them.
+    pub coach_name: &'a str,
+    /// The validated session, as the proposal wrote it.
+    pub session: &'a str,
+    /// The watch already holds the session.
+    pub watch_updated: bool,
+    /// The thread whose proposal card the approval updated.
+    pub conversation_id: &'a str,
+}
+
+/// Trigger the notice telling an athlete their human coach `coach_name` had
+/// not answered a proposal by the default hour, so the plan stays as it was.
+///
+/// Its words invite the athlete to stop the session and say so if it does not
+/// go well. It opens the room's thread, `conversation_id`. P1: the athlete
+/// trains on the plan this decides.
+pub fn trigger_plan_proposal_coach_silent(
+    service: &Arc<NotificationService>,
+    athlete_id: Uuid,
+    tenant_id: TenantId,
+    coach_name: &str,
+    conversation_id: &str,
+    room: NotificationRoom,
+) {
+    let dispatch = plan_notice(
+        athlete_id,
+        tenant_id,
+        NotificationCategory::Coach,
+        NotificationEvent::PlanProposalCoachSilent,
+        json!({ "coach_name": coach_name }),
+        conversation_route(conversation_id),
+        None,
+    );
+    spawn_dispatch_in_room(
+        Arc::clone(service),
+        dispatch,
+        PushTier::P1,
+        RoomDelivery::message_in(room),
+    );
+}
+
+/// Trigger the notice telling an athlete the session did not reach their
+/// watch through `platform`, for `cause` (a `WATCH_PUSH_CAUSE_*` value).
+///
+/// A sign-in the provider asks for carries the reconnect button and opens the
+/// connections on the provider's card; a refusal opens the card alone. P1:
+/// the watch does not hold what the plan says.
+pub fn trigger_watch_push_failed(
+    service: &Arc<NotificationService>,
+    athlete_id: Uuid,
+    tenant_id: TenantId,
+    platform: LinkPlatform<'_>,
+    cause: &str,
+) {
+    let actions = (cause == WATCH_PUSH_CAUSE_RECONNECT).then(|| {
+        vec![NotificationActionSpec {
+            id: ACTION_RECONNECT,
+            action_type: NotificationActionType::OpenScreen,
+        }]
+    });
+    let dispatch = plan_notice(
+        athlete_id,
+        tenant_id,
+        NotificationCategory::System,
+        NotificationEvent::WatchPushFailed,
+        json!({ "provider_name": platform.name, WATCH_PUSH_CAUSE_PARAM: cause }),
+        connections_route(platform.provider),
+        actions,
+    );
+    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+}
+
+/// Trigger the notice telling a human coach, `coach_id`, that a session of
+/// the athlete's plan did not reach the athlete's watch through
+/// `provider_name`.
+///
+/// It names the athlete and the provider and nothing else, and opens the
+/// athlete. P2: the athlete has been told what to do.
+pub fn trigger_watch_push_failed_coach(
+    service: &Arc<NotificationService>,
+    coach_id: Uuid,
+    tenant_id: TenantId,
+    athlete_id: Uuid,
+    athlete_name: &str,
+    provider_name: &str,
+) {
+    let dispatch = plan_notice(
+        coach_id,
+        tenant_id,
+        NotificationCategory::Coach,
+        NotificationEvent::WatchPushFailedCoach,
+        json!({ "athlete_name": athlete_name, "provider_name": provider_name }),
+        about_member(athlete_id, athlete_name),
+        None,
+    );
+    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+}
+
+/// Trigger the one question an athlete is asked when nothing synced after a
+/// planned session.
+///
+/// It names the watch's own app, `platform`, and carries three answers —
+/// open that app, « not tonight », « done without the watch ». It opens
+/// Home, where the session is, and carries the planned day, `planned_on`
+/// (`YYYY-MM-DD`), which the answers are recorded against.
+///
+/// P2: it asks, it does not announce a change.
+pub fn trigger_session_not_synced(
+    service: &Arc<NotificationService>,
+    athlete_id: Uuid,
+    tenant_id: TenantId,
+    platform: LinkPlatform<'_>,
+    planned_on: &str,
+) {
+    let dispatch = plan_notice(
+        athlete_id,
+        tenant_id,
+        NotificationCategory::System,
+        NotificationEvent::SessionNotSynced,
+        json!({ "provider_name": platform.name }),
+        json!({
+            "screen": NotificationScreen::Activities.as_str(),
+            "date": planned_on,
+        }),
+        Some(vec![
+            NotificationActionSpec {
+                id: ACTION_OPEN_PROVIDER_APP,
+                action_type: NotificationActionType::OpenScreen,
+            },
+            NotificationActionSpec {
+                id: ACTION_NOT_DONE,
+                action_type: NotificationActionType::OpenScreen,
+            },
+            NotificationActionSpec {
+                id: ACTION_DONE_WITHOUT_WATCH,
+                action_type: NotificationActionType::OpenScreen,
+            },
+        ]),
+    );
+    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
 }
 
 // ============================================================================

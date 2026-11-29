@@ -44,6 +44,8 @@ pub mod app_attest_keys;
 pub mod archive_erasures;
 /// The athlete's gear ledger (`SQLite`) backing `AthleteGearRepository`.
 pub mod athlete_gear;
+/// The notices an athlete is owed exactly once (`SQLite`)
+pub mod athlete_notice_claims;
 /// The places an athlete trains from (`SQLite`) backing `AthletePlaceRepository`.
 pub mod athlete_places;
 /// The calendar an athlete chose for Dravr's pushes (`SQLite`)

@@ -71,6 +71,10 @@ use pierre_core::models::{
 };
 use pierre_database::repositories::{NewRoutineRun, NextFiring};
 #[cfg(feature = "client-notifications")]
+use pierre_providers::registry::global_registry;
+#[cfg(feature = "client-notifications")]
+use pierre_services::athlete_notices::ask_unsynced_sessions;
+#[cfg(feature = "client-notifications")]
 use pierre_services::notification_digest_scheduler;
 use pierre_services::user_routines::RoutineScheduler;
 use tracing::{debug, info, warn};
@@ -566,8 +570,9 @@ impl RoutineEngine {
         };
         match job {
             SystemJob::PersonaDigest => run_persona_digest(&resources).await,
+            SystemJob::SessionSync => run_session_sync(&resources).await,
         }
-        let next = job.next_after(run.max(now - SystemJob::WINDOW));
+        let next = job.next_after(run.max(now - job.catch_up()));
         self.queue_logged(Wake::system(job, next)).await;
         WakeOutcome::Ran
     }
@@ -615,6 +620,33 @@ async fn run_persona_digest(resources: &ServerContext) {
 #[cfg(not(feature = "client-notifications"))]
 async fn run_persona_digest(_resources: &ServerContext) {
     debug!("Persona digest: push notifications are not compiled in; nothing to return");
+}
+
+/// Run the evening question: ask each athlete once whose planned session of
+/// today left nothing synced by the evening of their own day (carnet#1858).
+/// Best-effort: the claim makes a second pass for the same day send nothing.
+#[cfg(feature = "client-notifications")]
+async fn run_session_sync(resources: &ServerContext) {
+    let sweep = ask_unsynced_sessions(
+        &resources.common.repos,
+        &global_registry(),
+        resources.common.notification_service.as_ref(),
+        Timestamp::now(),
+    )
+    .await;
+    if sweep.asked > 0 {
+        info!(
+            candidates = sweep.candidates,
+            asked = sweep.asked,
+            "Session sync: athletes asked about a session that never synced"
+        );
+    }
+}
+
+/// Without push notifications compiled in there is no question to ask.
+#[cfg(not(feature = "client-notifications"))]
+async fn run_session_sync(_resources: &ServerContext) {
+    debug!("Session sync: push notifications are not compiled in; nothing to ask");
 }
 
 /// Build the engine over the composition root and install it on the

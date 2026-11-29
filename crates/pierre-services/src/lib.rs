@@ -96,6 +96,11 @@ pub mod own_plan;
 
 /// The notices an athlete gets when their human coach publishes or pushes their plan (carnet#1069).
 pub mod coach_plan_notice;
+/// The human coaches an athlete shares their training with (carnet#1858).
+pub mod coach_sharing;
+
+/// The athlete's notices of their plan and their watch, told once (carnet#1858).
+pub mod athlete_notices;
 
 /// The notice an athlete gets when their human coach sets one of their thresholds (carnet#1561).
 pub mod coach_physiology_notice;

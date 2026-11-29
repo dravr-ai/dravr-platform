@@ -58,6 +58,7 @@ use pierre_notifications::triggers::trigger_check_in_alert;
 #[cfg(feature = "client-notifications")]
 use pierre_notifications::TenantId as PushTenantId;
 use pierre_services::athlete_clock::athlete_zone;
+use pierre_services::coach_sharing::{sharing_coaches as read_sharing_coaches, SharingCoach};
 use pierre_services::delegated_connections::person_name;
 use pierre_services::locale::{resolve_user_locale, user_locale};
 use pierre_services::stored_health::{self, SourceFilter};
@@ -72,16 +73,6 @@ use crate::services::post_delivery::{personal_thread_id, PostAthlete};
 /// How far back a night still counts as last night's: a session that ended
 /// longer ago than this is no fact about this morning.
 const LAST_NIGHT_WITHIN: Elapsed = Elapsed::hours(18);
-
-/// A human coach an athlete shares their training with, in one of the
-/// athlete's groups.
-#[derive(Debug, Clone)]
-pub(crate) struct SharingCoach {
-    /// The coach.
-    pub coach: User,
-    /// The group they coach the athlete in.
-    pub group: CoachingGroup,
-}
 
 /// What answering did.
 #[derive(Debug, Clone)]
@@ -405,62 +396,13 @@ fn card_words(registry: &MessagingStringsRegistry, locale: &str, answer: &CheckI
     answer_lines(registry, locale, answer).join("\n")
 }
 
-/// The human coaches `athlete` shares their training with: the coach of each
-/// of their active groups in their tenant whose membership shares with the
-/// coach. Unreadable groups or coaches are logged and leave that coach out.
+/// The human coaches `athlete` shares their training with, as
+/// [`read_sharing_coaches`] reads them.
 pub(crate) async fn sharing_coaches(
     resources: &ServerContext,
     athlete: PostAthlete,
 ) -> Vec<SharingCoach> {
-    let groups = match resources
-        .common
-        .repos
-        .groups
-        .list_member_groups(athlete.user_id, athlete.tenant_id)
-        .await
-    {
-        Ok(groups) => groups,
-        Err(e) => {
-            warn!(error = %e, "Check-in answer: the athlete's groups are unreadable");
-            return Vec::new();
-        }
-    };
-    let mut coaches = Vec::new();
-    for membership in groups {
-        coaches.extend(sharing_coach(resources, athlete, membership.group).await);
-    }
-    coaches
-}
-
-/// The human coach of `group`, when `athlete` shares their training with
-/// them there.
-async fn sharing_coach(
-    resources: &ServerContext,
-    athlete: PostAthlete,
-    group: CoachingGroup,
-) -> Option<SharingCoach> {
-    let repos = &resources.common.repos;
-    let coach_id = group
-        .coach_user_id
-        .filter(|coach| *coach != athlete.user_id)?;
-    let member = repos
-        .groups
-        .get_member(&group.id.to_string(), athlete.user_id)
-        .await
-        .inspect_err(|e| warn!(error = %e, group_id = %group.id, "Check-in answer: the membership is unreadable"))
-        .ok()
-        .flatten()?;
-    if !member.coach_sharing_consent {
-        return None;
-    }
-    let coach = repos
-        .users
-        .get_global(coach_id)
-        .await
-        .inspect_err(|e| warn!(error = %e, "Check-in answer: the group's coach is unreadable"))
-        .ok()
-        .flatten()?;
-    Some(SharingCoach { coach, group })
+    read_sharing_coaches(&resources.common.repos, athlete.user_id, athlete.tenant_id).await
 }
 
 /// Tell `coaches` about `stored` when it reports pain, illness or a pause and

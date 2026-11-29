@@ -52,9 +52,14 @@ use pierre_services::units::resolve_user_units;
 /// existed carries no parameters and keeps the text it was stored with —
 /// nothing else is known about what it said.
 fn localize_item(item: &mut NotificationItem, renderer: NotificationTextRenderer<'_>) {
+    // A label that names the provider reads it from the row's parameters.
+    let no_params = serde_json::Map::new();
+    let label_params = event_params(item.data.as_ref())
+        .cloned()
+        .unwrap_or(no_params);
     if let Some(actions) = item.actions.as_mut() {
         for action in actions.iter_mut() {
-            if let Some(title) = renderer.action_title(&action.id) {
+            if let Some(title) = renderer.action_title(&action.id, &label_params) {
                 action.title = title;
             }
         }

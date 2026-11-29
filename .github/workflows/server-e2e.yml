@@ -353,12 +353,15 @@ jobs:
       # by 2MB: shipped 127, thin 155. On 2026-11-26 carnet#1511 (coach tools
       # over MCP and A2A, the member-read carrier; no new external dependency)
       # measured thin 156 MB against 155 (run 45911700873), and both ceilings
-      # moved by 2MB as before: shipped 129, thin 157. Move both ceilings
-      # together.
+      # moved by 2MB as before: shipped 129, thin 157. On 2026-11-29 carnet#1858 (the athlete's plan and
+      # watch notices, no new external dependency) measured thin 158 MB against
+      # 157 (run 46317304141), main exactly on 157 (run 46310388024); both
+      # ceilings moved by 2MB again: shipped 131, thin 159, for ChefFamille to
+      # confirm. Move both ceilings together.
       - name: Check the server binary size (thin release)
         run: |
           BINARY_SIZE_MB=$(( $(stat -c %s target/release/pierre-mcp-server) / 1024 / 1024 ))
-          MAX_SIZE_MB=157
+          MAX_SIZE_MB=159
           WARN_SIZE_MB=$(( MAX_SIZE_MB * 95 / 100 ))
           echo "Thin release binary: ${BINARY_SIZE_MB}MB (ceiling ${MAX_SIZE_MB}MB)"
           if [ "$BINARY_SIZE_MB" -gt "$MAX_SIZE_MB" ]; then

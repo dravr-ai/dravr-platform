@@ -160,6 +160,7 @@ mod athlete_home_today_test;
 mod athlete_home_training_plan_test;
 mod athlete_home_training_status_test;
 mod athlete_home_training_volume_test;
+mod athlete_notices_test;
 mod athlete_physiology_test;
 mod athlete_snapshot_form_test;
 mod athlete_snapshot_vdot_test;

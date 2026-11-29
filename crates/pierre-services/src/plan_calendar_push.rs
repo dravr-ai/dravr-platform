@@ -429,6 +429,17 @@ pub struct PushReport {
     pub sent_dates: Vec<CivilDate>,
 }
 
+impl PushReport {
+    /// Whether the provider failed a write of this push, as opposed to a
+    /// ledger row failing to save for an entry the calendar holds.
+    #[must_use]
+    pub fn provider_refused(&self) -> bool {
+        self.failed
+            .iter()
+            .any(|failed| failed.cause != FailureCause::Internal)
+    }
+}
+
 /// Inputs of one push.
 #[derive(Debug)]
 pub struct PushPlanParams<'a> {

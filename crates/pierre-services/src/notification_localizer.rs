@@ -85,7 +85,7 @@ impl NotificationLocalizer for UserLocaleNotificationLocalizer {
                     .iter()
                     .map(|spec| {
                         renderer
-                            .action_title(spec.id)
+                            .action_title(spec.id, params)
                             .unwrap_or_else(|| spec.id.to_owned())
                     })
                     .collect()

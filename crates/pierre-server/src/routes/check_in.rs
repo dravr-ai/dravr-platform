@@ -17,6 +17,12 @@
 //!   the hour stays as it was; given, it is 5 to 23 (nothing wakes earlier),
 //!   and the athlete's check-in moves to it (carnet#1855).
 //!
+//! - `POST /api/me/session-sync/{date}/answer` with `{"answer":
+//!   "not_done" | "done_without_watch" | "opened_provider_app"}` — the athlete's
+//!   answer to the one question asked when nothing synced after the planned
+//!   session of `{date}` (carnet#1858); `{"recorded": true}` for the call that
+//!   recorded it, `false` when it was never asked for that day or was answered.
+//!
 //! The athlete answers the check-in itself under `/api/me/check-in/answers`
 //! (`check_in_answers`).
 //!
@@ -25,8 +31,8 @@
 
 use std::sync::Arc;
 
-use axum::extract::State;
-use axum::routing::get;
+use axum::extract::{Path, State};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
@@ -34,6 +40,7 @@ use pierre_core::models::check_in::{is_check_in_hour, CHECK_IN_HOUR};
 use pierre_core::models::{CheckInCadence, TenantId, NO_WAKE_BEFORE_HOUR};
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
+use pierre_services::athlete_notices::record_session_sync_answer;
 use serde::{Deserialize, Serialize};
 use tracing::info;
 use uuid::Uuid;
@@ -111,6 +118,40 @@ async fn put_check_in(
     Ok(Json(CheckInBody::new(Some(update.cadence), hour)))
 }
 
+/// Body of `POST /api/me/session-sync/{date}/answer`.
+#[derive(Debug, Deserialize)]
+struct SessionSyncAnswer {
+    /// One of the answers the question takes.
+    answer: String,
+}
+
+/// Reply of `POST /api/me/session-sync/{date}/answer`.
+#[derive(Debug, Serialize)]
+struct SessionSyncAnswered {
+    /// Whether this call recorded the answer.
+    recorded: bool,
+}
+
+/// `POST /api/me/session-sync/{date}/answer`.
+async fn post_session_sync_answer(
+    State(resources): State<Arc<ServerContext>>,
+    auth: AuthenticatedUser,
+    Path(date): Path<String>,
+    Json(body): Json<SessionSyncAnswer>,
+) -> AppResult<Json<SessionSyncAnswered>> {
+    let tenant_id = require_tenant(&resources, &auth).await?;
+    let recorded = record_session_sync_answer(
+        &resources.common.repos,
+        tenant_id,
+        auth.user_id,
+        &date,
+        &body.answer,
+        Timestamp::now(),
+    )
+    .await?;
+    Ok(Json(SessionSyncAnswered { recorded }))
+}
+
 /// Store `hour` as the local hour `user_id`'s check-in goes out in
 /// `tenant_id`, and schedule their check-in routine afresh. The cadence it
 /// belongs to is stored first.
@@ -180,6 +221,11 @@ impl CheckInRoutes {
     pub fn routes(resources: Arc<ServerContext>) -> Router {
         Router::new()
             .route("/api/me/check-in", get(get_check_in).put(put_check_in))
+            // LIMITATION(registre#1901): /api/me/session-sync/{date}/answer has no client until the native app sends the tapped action
+            .route(
+                "/api/me/session-sync/{date}/answer",
+                post(post_session_sync_answer),
+            )
             .with_state(resources)
     }
 }
