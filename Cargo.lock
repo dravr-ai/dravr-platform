@@ -1599,7 +1599,7 @@ dependencies = [
 [[package]]
 name = "dravr-contremaitre"
 version = "0.1.0"
-source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=5d52a8b04cfea790c9c9abdfa44ce733677df84a#5d52a8b04cfea790c9c9abdfa44ce733677df84a"
+source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=d90de58e294d6a1e8b4ff8d72a4733d45ca30d5e#d90de58e294d6a1e8b4ff8d72a4733d45ca30d5e"
 
 [[package]]
 name = "dravr-enforme"
