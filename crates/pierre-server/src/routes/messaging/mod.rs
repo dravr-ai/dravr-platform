@@ -14,6 +14,8 @@ mod config;
 /// Connecting a web coaching group to a group chat: status, connect code, disconnect (carnet#1683).
 mod group_connect;
 pub(crate) mod linking;
+/// Notification doors: each person's door per room, and the room's sheet (carnet#1860).
+mod notification_doors;
 /// The channels a tenant's people can link — Getting started's chat-app row reads it too.
 pub(crate) use config::connectable_channels;
 /// The OAuth code-for-identity exchange and its endpoint pairing.
@@ -165,6 +167,24 @@ impl MessagingRoutes {
                 get(group_connect::get_chat_connection)
                     .post(group_connect::create_chat_connection)
                     .delete(group_connect::delete_chat_connection),
+            )
+            // Notification doors (carnet#1860): where each person is told
+            // about a room — the app, its chat app, or both.
+            // LIMITATION(registre#1897): /api/notifications/door has no client until the native room sheet lands
+            // LIMITATION(registre#1897): /api/groups/{group_id}/notification-door has no client until the native room sheet lands
+            // LIMITATION(registre#1897): /api/groups/{group_id}/notification-doors has no client until the native room sheet lands
+            .route(
+                "/api/notifications/door",
+                get(notification_doors::get_personal_door)
+                    .put(notification_doors::put_personal_door),
+            )
+            .route(
+                "/api/groups/{group_id}/notification-door",
+                get(notification_doors::get_group_door).put(notification_doors::put_group_door),
+            )
+            .route(
+                "/api/groups/{group_id}/notification-doors",
+                get(notification_doors::get_room_doors),
             )
             .route("/api/messaging/links", get(linking::list_channel_links))
             .route(

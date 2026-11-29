@@ -275,6 +275,8 @@ async fn write_room_entry(
         content: text,
         source_conversation_id: None,
         source_message_id: None,
+        // The platform's own line about the plan: written on no surface.
+        origin: None,
         transport_policy: post.transport_policy,
         // The athlete's own plan, posted at their request: no other
         // member's data.

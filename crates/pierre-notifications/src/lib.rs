@@ -44,6 +44,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pierre_core::errors::AppError;
+use pierre_core::models::{DoorReach, DoorTopic, NotificationRoom};
 use pierre_core::transport::TransportPolicy;
 use serde_json::json;
 use tokio_util::task::TaskTracker;
@@ -52,6 +53,7 @@ use uuid::Uuid;
 
 // Re-export all public modules from dravr-commere
 pub use dravr_commere::constants;
+pub use dravr_commere::expo_push;
 pub use dravr_commere::models;
 
 /// The closed product-event vocabulary a notification row records, and the
@@ -92,6 +94,71 @@ enum ChannelFanOut {
     InAppOnly,
 }
 
+/// Where a notification about one room goes for its recipient: their
+/// notification door (carnet#1860).
+///
+/// Implemented once, by `pierre_services::notification_door::DoorResolver`,
+/// and consumed once, by the delivery step behind every dispatch: an SPI for
+/// the reason [`NotificationChannelSink`] is one, the doors, the chat links
+/// and the groups all live above this crate. The decision itself is
+/// [`pierre_core::models::DoorFacts::reach`].
+#[async_trait]
+pub trait DoorGate: Send + Sync {
+    /// Where a notification about `topic` in `room` reaches `user_id` now.
+    /// A gate that cannot read the door answers both, so no notification is
+    /// lost to a failed read.
+    async fn reach(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        room: NotificationRoom,
+        topic: DoorTopic,
+    ) -> DoorReach;
+}
+
+/// The room a notification is about, and whether the room's chat already
+/// carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoomDelivery {
+    /// The room whose door decides where it goes.
+    pub room: NotificationRoom,
+    /// What it is about, where that changes the door.
+    pub topic: DoorTopic,
+    /// The room's chat already received this notification's content (the
+    /// group's weekly digest posted into its connected chat): the chat door
+    /// is then served by the chat itself, and no direct message repeats it.
+    pub posted_in_chat: bool,
+}
+
+impl RoomDelivery {
+    /// A message in the recipient's personal room: what every notification
+    /// that names no room is about.
+    #[must_use]
+    pub const fn personal() -> Self {
+        Self {
+            room: NotificationRoom::Personal,
+            topic: DoorTopic::Message,
+            posted_in_chat: false,
+        }
+    }
+
+    /// A message in `room` whose content the room's chat does not carry.
+    #[must_use]
+    pub const fn message_in(room: NotificationRoom) -> Self {
+        Self {
+            room,
+            topic: DoorTopic::Message,
+            posted_in_chat: false,
+        }
+    }
+}
+
+/// Both doors: what a dispatch reaches with no door gate attached.
+const EVERY_DOOR: DoorReach = DoorReach {
+    app: true,
+    chat: true,
+};
+
 /// A platform delivery sink for an accepted notification.
 ///
 /// Implemented once, by the messaging sink in `pierre-services`, and consumed
@@ -121,7 +188,8 @@ pub struct Delivery {
     pub outcome: DispatchOutcome,
     /// Linked chat channels the channel sink delivered it to; zero when the
     /// notification was suppressed, persona-gated, dispatched to the app
-    /// alone, or the recipient links no channel.
+    /// alone, kept off the chat by the recipient's door or already carried by
+    /// the room's chat, or the recipient links no channel.
     pub channels: usize,
 }
 
@@ -213,6 +281,10 @@ pub struct NotificationService {
     /// is not wired (bare test services); every dispatch then behaves as if
     /// no policy existed.
     policy_gate: Option<Arc<dyn PersonaPolicyGate>>,
+    /// Resolves each recipient's notification door for the room a dispatch
+    /// is about. `None` on a bare service: every dispatch then reaches both
+    /// the app and the linked chats, as before doors existed.
+    door_gate: Option<Arc<dyn DoorGate>>,
     /// Renders each event as the recipient's own sentence. `None` when no
     /// string catalogue is wired (bare test services); the row then carries
     /// the catalogue keys, which the notification centre resolves anyway.
@@ -267,6 +339,7 @@ impl NotificationService {
             inner: dravr_commere::NotificationService::from_sqlite(pool),
             channel_sink: None,
             policy_gate: None,
+            door_gate: None,
             localizer: None,
             dispatches,
             provenance: None,
@@ -285,6 +358,7 @@ impl NotificationService {
             inner: dravr_commere::NotificationService::from_postgres(pool),
             channel_sink: None,
             policy_gate: None,
+            door_gate: None,
             localizer: None,
             dispatches,
             provenance: None,
@@ -322,6 +396,21 @@ impl NotificationService {
     #[must_use]
     pub fn with_policy_gate(mut self, gate: Arc<dyn PersonaPolicyGate>) -> Self {
         self.policy_gate = Some(gate);
+        self
+    }
+
+    /// Attach the gate that resolves each recipient's notification door.
+    #[must_use]
+    pub fn with_door_gate(mut self, gate: Arc<dyn DoorGate>) -> Self {
+        self.door_gate = Some(gate);
+        self
+    }
+
+    /// Point the device push at another Expo API base: a test's stand-in for
+    /// Expo, so a dispatch that pushes never leaves the machine.
+    #[must_use]
+    pub fn with_expo_push(mut self, expo_push: expo_push::ExpoPushService) -> Self {
+        self.inner = self.inner.with_expo_push(expo_push);
         self
     }
 
@@ -374,7 +463,33 @@ impl NotificationService {
         dispatch: &EventDispatch,
         tier: PushTier,
     ) -> CommereResult<Delivery> {
-        self.dispatch_event_to(dispatch, tier, ChannelFanOut::LinkedChannels)
+        self.dispatch_event_to(
+            dispatch,
+            tier,
+            ChannelFanOut::LinkedChannels,
+            RoomDelivery::personal(),
+        )
+        .await
+    }
+
+    /// Dispatch a product event about `room` at an explicit [`PushTier`]: the
+    /// recipient's notification door for that room decides whether the app
+    /// is pushed and whether their linked chats are told (carnet#1860).
+    ///
+    /// Everything else runs as it does for [`Self::dispatch_event`]: the
+    /// persona gate, the localizer, the user's preferences, and the stored
+    /// row, which the app's notification list holds whatever the door.
+    ///
+    /// # Errors
+    ///
+    /// Returns the upstream [`CommereError`] when the pipeline itself fails.
+    pub async fn dispatch_event_in_room(
+        &self,
+        dispatch: &EventDispatch,
+        tier: PushTier,
+        room: RoomDelivery,
+    ) -> CommereResult<Delivery> {
+        self.dispatch_event_to(dispatch, tier, ChannelFanOut::LinkedChannels, room)
             .await
     }
 
@@ -395,8 +510,13 @@ impl NotificationService {
         dispatch: &EventDispatch,
         tier: PushTier,
     ) -> CommereResult<Delivery> {
-        self.dispatch_event_to(dispatch, tier, ChannelFanOut::InAppOnly)
-            .await
+        self.dispatch_event_to(
+            dispatch,
+            tier,
+            ChannelFanOut::InAppOnly,
+            RoomDelivery::personal(),
+        )
+        .await
     }
 
     /// Render `dispatch` for its recipient and route it, fanning out to the
@@ -406,6 +526,7 @@ impl NotificationService {
         dispatch: &EventDispatch,
         tier: PushTier,
         fan_out: ChannelFanOut,
+        room: RoomDelivery,
     ) -> CommereResult<Delivery> {
         let text = match &self.localizer {
             Some(localizer) => localizer.localize(dispatch).await,
@@ -438,7 +559,7 @@ impl NotificationService {
             bypass_frequency_cap: dispatch.bypass_frequency_cap,
             transport_policy: events::push_policy(dispatch.transport_policy),
         };
-        self.route(&request, tier, fan_out).await
+        self.route(&request, tier, fan_out, room).await
     }
     /// Dispatch a notification at an explicit [`PushTier`] through the persona
     /// gate, the upstream pipeline, and every platform sink.
@@ -474,9 +595,14 @@ impl NotificationService {
         request: &DispatchRequest,
         tier: PushTier,
     ) -> CommereResult<DispatchOutcome> {
-        self.route(request, tier, ChannelFanOut::LinkedChannels)
-            .await
-            .map(|delivery| delivery.outcome)
+        self.route(
+            request,
+            tier,
+            ChannelFanOut::LinkedChannels,
+            RoomDelivery::personal(),
+        )
+        .await
+        .map(|delivery| delivery.outcome)
     }
 
     /// Dispatch a pre-rendered notification at an explicit [`PushTier`] to the
@@ -500,9 +626,14 @@ impl NotificationService {
         request: &DispatchRequest,
         tier: PushTier,
     ) -> CommereResult<DispatchOutcome> {
-        self.route(request, tier, ChannelFanOut::InAppOnly)
-            .await
-            .map(|delivery| delivery.outcome)
+        self.route(
+            request,
+            tier,
+            ChannelFanOut::InAppOnly,
+            RoomDelivery::personal(),
+        )
+        .await
+        .map(|delivery| delivery.outcome)
     }
 
     /// The persona push policy the attached gate resolves for `user_id`, or
@@ -518,14 +649,28 @@ impl NotificationService {
         }
     }
 
-    /// The persona gate, then the pipeline and every sink `fan_out` allows:
-    /// the body of [`Self::dispatch_with_tier`] and of both event dispatches,
-    /// reporting the whole [`Delivery`].
+    /// Where a notification about `room` reaches `request`'s recipient: the
+    /// door gate's answer, or both doors on a service without one.
+    pub async fn door_reach(&self, request: &DispatchRequest, room: RoomDelivery) -> DoorReach {
+        match &self.door_gate {
+            Some(gate) => {
+                gate.reach(request.user_id, request.tenant_id, room.room, room.topic)
+                    .await
+            }
+            None => EVERY_DOOR,
+        }
+    }
+
+    /// The persona gate, the recipient's door, then the pipeline and every
+    /// sink `fan_out` and the door allow: the body of
+    /// [`Self::dispatch_with_tier`] and of every event dispatch, reporting
+    /// the whole [`Delivery`].
     async fn route(
         &self,
         request: &DispatchRequest,
         tier: PushTier,
         fan_out: ChannelFanOut,
+        room: RoomDelivery,
     ) -> CommereResult<Delivery> {
         // The stored row carries the restriction of what it was derived from:
         // the caller's, tightened to the derivation this dispatch runs in. The
@@ -560,7 +705,19 @@ impl NotificationService {
                 );
             }
         }
-        self.deliver(request, fan_out).await
+        let reach = self.door_reach(request, room).await;
+        if reach != EVERY_DOOR {
+            info!(
+                user_id = %request.user_id,
+                notification_type = %request.notification_type,
+                room = %room.room.key(),
+                push = reach.app,
+                chat = reach.chat,
+                "notification door decided where the notification goes"
+            );
+        }
+        self.deliver(request, fan_out, reach, room.posted_in_chat)
+            .await
     }
 
     /// Persist a persona-gated notification without running the pipeline's
@@ -617,14 +774,22 @@ impl NotificationService {
         })
     }
 
-    /// Run the upstream pipeline, then the channel sink when it accepted and
-    /// `fan_out` reaches the linked channels.
+    /// Run the upstream pipeline — pushing the devices only when the door
+    /// `reach` opens the app — then the channel sink when it accepted, the
+    /// door opens the chat, `fan_out` reaches the linked channels, and the
+    /// room's chat does not already carry it (`posted_in_chat`).
     async fn deliver(
         &self,
         request: &DispatchRequest,
         fan_out: ChannelFanOut,
+        reach: DoorReach,
+        posted_in_chat: bool,
     ) -> CommereResult<Delivery> {
-        let outcome = self.inner.dispatch(request).await?;
+        let outcome = if reach.app {
+            self.inner.dispatch(request).await?
+        } else {
+            self.inner.dispatch_without_push(request).await?
+        };
 
         if matches!(outcome, DispatchOutcome::Suppressed(_)) {
             debug!(
@@ -638,9 +803,10 @@ impl NotificationService {
             });
         }
 
-        let channels = match (&self.channel_sink, fan_out) {
-            (Some(sink), ChannelFanOut::LinkedChannels) => sink.deliver(request).await,
-            (None, _) | (Some(_), ChannelFanOut::InAppOnly) => 0,
+        let chat = reach.chat && !posted_in_chat && fan_out == ChannelFanOut::LinkedChannels;
+        let channels = match &self.channel_sink {
+            Some(sink) if chat => sink.deliver(request).await,
+            Some(_) | None => 0,
         };
 
         Ok(Delivery { outcome, channels })

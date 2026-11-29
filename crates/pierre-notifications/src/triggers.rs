@@ -30,7 +30,7 @@ use pierre_core::transport::TransportPolicy;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pierre_core::models::NotificationScreen;
+use pierre_core::models::{NotificationRoom, NotificationScreen};
 use serde_json::{json, Map, Value};
 use tracing::warn;
 use uuid::Uuid;
@@ -40,7 +40,7 @@ use crate::events::{
     COACH_ACCESS_DECLINE_REASON_PARAM, SUBJECT_ATHLETE_DATA_KEY,
 };
 use crate::models::{NotificationActionType, NotificationCategory, TenantId};
-use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier};
+use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier, RoomDelivery};
 
 /// Spawns a fire-and-forget notification dispatch task at the event's tier.
 ///
@@ -53,7 +53,18 @@ use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier};
 /// `tokio::spawn`: the caller does not wait for it, but the server's shutdown
 /// drain does, so a notification fired just before SIGTERM still reaches the
 /// athlete's devices and linked chats.
-fn spawn_dispatch(service: Arc<NotificationService>, mut dispatch: EventDispatch, tier: PushTier) {
+fn spawn_dispatch(service: Arc<NotificationService>, dispatch: EventDispatch, tier: PushTier) {
+    spawn_dispatch_in_room(service, dispatch, tier, RoomDelivery::personal());
+}
+
+/// [`spawn_dispatch`] for an event about `room`, whose door decides where it
+/// goes for the recipient (carnet#1860).
+fn spawn_dispatch_in_room(
+    service: Arc<NotificationService>,
+    mut dispatch: EventDispatch,
+    tier: PushTier,
+    room: RoomDelivery,
+) {
     // Read here, on the caller's task: the spawned task inherits none of the
     // derivation the trigger fired from (carnet#769).
     dispatch.transport_policy = dispatch
@@ -61,7 +72,7 @@ fn spawn_dispatch(service: Arc<NotificationService>, mut dispatch: EventDispatch
         .strictest(service.derived_policy());
     let dispatches = service.dispatches.clone();
     dispatches.spawn(async move {
-        if let Err(e) = service.dispatch_event(&dispatch, tier).await {
+        if let Err(e) = service.dispatch_event_in_room(&dispatch, tier, room).await {
             warn!(
                 user_id = %dispatch.user_id,
                 notification_type = %dispatch.event.wire(),
@@ -247,6 +258,27 @@ pub fn trigger_agent_message(
     conversation_id: &str,
     agent_name: &str,
 ) {
+    trigger_agent_message_in_room(
+        service,
+        athlete_id,
+        tenant_id,
+        conversation_id,
+        agent_name,
+        NotificationRoom::Personal,
+    );
+}
+
+/// Trigger notification when an agent sends a message to an athlete in
+/// `room`: the athlete's door for that room decides whether their phone is
+/// pushed and whether their linked chats are told (carnet#1860).
+pub fn trigger_agent_message_in_room(
+    service: &Arc<NotificationService>,
+    athlete_id: Uuid,
+    tenant_id: TenantId,
+    conversation_id: &str,
+    agent_name: &str,
+    room: NotificationRoom,
+) {
     let dispatch = EventDispatch {
         user_id: athlete_id,
         tenant_id,
@@ -261,7 +293,12 @@ pub fn trigger_agent_message(
         bypass_frequency_cap: true,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+    spawn_dispatch_in_room(
+        Arc::clone(service),
+        dispatch,
+        PushTier::P1,
+        RoomDelivery::message_in(room),
+    );
 }
 
 // ============================================================================

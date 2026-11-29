@@ -271,6 +271,7 @@ account_reset_tables!(
     "user_home_preferences",
     "user_check_in_preferences",
     "check_in_answers",
+    "notification_doors",
     "routine_run_items" where "CAST(owner_user_id AS TEXT) = $1 OR CAST(athlete_user_id AS TEXT) = $1",
     "routine_runs" where "CAST(owner_user_id AS TEXT) = $1",
     "routines" where "CAST(owner_user_id AS TEXT) = $1",

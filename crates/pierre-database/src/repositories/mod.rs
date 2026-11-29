@@ -185,6 +185,8 @@ pub mod messaging_reactions;
 pub mod messaging_session_chat;
 /// Repository traits for mobility (yoga and stretching) persistence.
 pub mod mobility;
+/// Repository trait for each person's notification door per room (carnet#1860).
+pub mod notification_doors;
 /// Repository traits for `OAuth` and system notification persistence.
 pub mod notifications;
 /// Repository traits for `OAuth` tokens, `OAuth2` server state, `OAuth` client state, provider connections.
@@ -427,6 +429,7 @@ pub use memory_extraction_jobs::*;
 pub use messaging::*;
 pub use messaging_proactive::{ProactiveNotice, ProactiveNoticePart};
 pub use mobility::*;
+pub use notification_doors::NotificationDoorRepository;
 pub use notifications::*;
 pub use oauth::*;
 pub use peer_data_reads::{NewPeerDataRead, PeerDataRead, PeerDataReadRepository};

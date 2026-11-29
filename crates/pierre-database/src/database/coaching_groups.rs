@@ -11,7 +11,8 @@ use pierre_core::models::groups::{
     GroupChatConnectOutcome, GroupChatConnection, GroupDigestMode, GroupInvite, GroupInviteKind,
     GroupMember, GroupRespondMode, GroupRole, GroupSetupTimeline, GroupSummary,
     GroupTranscriptEntry, MemberGroup, NewGroupTranscriptEntry, ReleasedGroupChat, RoomCorrector,
-    RoomEntryBody, RoomTranscriptEntry, SharedRoomEntry, TranscriptSpeaker, UpdateGroupRequest,
+    RoomEntryBody, RoomTranscriptEntry, SharedRoomEntry, TranscriptOrigin, TranscriptSpeaker,
+    UpdateGroupRequest,
 };
 use pierre_core::models::{CarriedRead, TenantId};
 use pierre_core::transport::TransportPolicy;

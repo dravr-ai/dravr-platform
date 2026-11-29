@@ -28,6 +28,7 @@ pub use super::group_chat::{
 };
 pub use super::group_room::{
     CorrectedReply, RoomCorrector, RoomEntryBody, RoomTranscriptEntry, SharedRoomEntry,
+    TranscriptOrigin,
 };
 
 /// Title every group context section in an agent's system prompt opens with
@@ -485,6 +486,10 @@ pub struct NewGroupTranscriptEntry<'a> {
     pub source_conversation_id: Option<&'a str>,
     /// Provenance id of the source row, when any
     pub source_message_id: Option<&'a str>,
+    /// Where the entry was written — the app or a chat app — so a reader can
+    /// show « via Telegram » (carnet#1860); `None` for an entry the platform
+    /// writes on its own.
+    pub origin: Option<TranscriptOrigin>,
     /// The stamp of the message the entry copies (carnet#769).
     pub transport_policy: TransportPolicy,
     /// Every group member other than the author whose data the entry drew

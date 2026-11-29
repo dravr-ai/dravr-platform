@@ -75,12 +75,15 @@ use outbound_send::{
 };
 /// The text and type of a channel message's content, as the ledgers read them.
 mod content;
+/// What a person's notification door reads from the chat: a message or a tap,
+/// and a check-in answered there (carnet#1860).
+mod door_activity;
 /// The tapped button's label, echoed where a Telegram inline tap posts nothing.
 mod tap_echo;
 use content::{content_body_text, content_type_label, is_ignorable_placeholder};
 /// The group respond-mode gate: ambient room chatter the agent stays out of.
 mod respond_mode;
-use respond_mode::is_ambient_group_message;
+use respond_mode::{handle_ambient_group_message, is_ambient_group_message};
 /// The "text only for now" reply to a voice note or a photo without a caption.
 mod text_only_reply;
 /// Ambient room-chatter capture into the shared group transcript read model.
@@ -923,91 +926,6 @@ async fn persist_single_message(
     )))
 }
 
-/// Silently capture an ambient group message for the room transcript.
-///
-/// Mirrors the normal path's session resolution (auto-enrolling the sender
-/// in the bound group) and inbound store, but sends NOTHING outbound and
-/// never dispatches to the LLM. Senders who cannot resolve — unlinked,
-/// pending, suspended, rate-limited, no session — are dropped silently: in
-/// mentions mode the bot must not inject prompts into a busy human room.
-/// The stored row later surfaces in the ambient transcript injected into
-/// addressed group turns.
-async fn handle_ambient_group_message(
-    resources: &Arc<ServerContext>,
-    channel: &str,
-    tenant_id: TenantId,
-    message: &IncomingMessage,
-) -> Result<PersistOutcome, ()> {
-    let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
-
-    let Ok(auth_result) = resources
-        .auth
-        .auth_middleware
-        .authenticate_channel(tenant_id, channel, &message.sender_id)
-        .await
-    else {
-        debug!(
-            sender_id = %message.sender_id,
-            channel = %channel,
-            "ambient group message from unresolvable sender; dropped silently"
-        );
-        return Ok(PersistOutcome::HandledNotStored);
-    };
-
-    let user_tenant_id = auth_result
-        .active_tenant_id
-        .map_or(tenant_id, TenantId::from_uuid);
-    let chat_ref = ChannelChatRef {
-        chat_id: message.conversation_id.as_deref(),
-        chat_title: message.chat_title.as_deref(),
-    };
-    let session = match resolve_linked_session(
-        resources,
-        tenant_id,
-        user_tenant_id,
-        channel,
-        &message.sender_id,
-        chat_ref,
-        message.is_direct_message,
-    )
-    .await
-    {
-        Ok(Some(session)) => session,
-        Ok(None) => return Ok(PersistOutcome::HandledNotStored),
-        Err(e) => {
-            // Warn, not error: no user-visible reply was owed on this turn,
-            // so this is a transcript gap rather than a dropped answer.
-            warn!(
-                error = %e,
-                sender_id = %mask_recipient(&message.sender_id),
-                channel = %channel,
-                "ambient group message: session resolution failed; transcript row lost"
-            );
-            return Ok(PersistOutcome::HandledNotStored);
-        }
-    };
-
-    // Group sessions live under the channel/bot tenant (`tenant_id` here) —
-    // same rule as the dispatching path's `session_tenant_id`.
-    if store_inbound_message(db, tenant_id, &session, channel, message)
-        .await
-        .is_err()
-    {
-        return Ok(PersistOutcome::HandledNotStored);
-    }
-
-    transcript::append_ambient_transcript_entry(resources, tenant_id, &session, message).await;
-
-    emit_message_received(
-        &session.user_id,
-        tenant_id,
-        channel,
-        content_type_label(&message.content),
-    );
-    emit_messaging_intent(&session.user_id, tenant_id, channel, "ambient_group");
-    Ok(PersistOutcome::StoredNoDispatch)
-}
-
 /// Phase C input sanitization wrapper.
 ///
 /// Runs [`pierre_core::safety::scan`] on the inbound text and returns the
@@ -1157,7 +1075,23 @@ async fn resolve_or_prompt(
     )
     .await
     {
-        Ok(Some(session)) => Ok(Some((auth_result, session))),
+        Ok(Some(session)) => {
+            // The person is on the chat: a message or a tap here quiets the
+            // app's notifications for this room on the door « both » (carnet#1860).
+            let session_tenant_id = if message.is_direct_message {
+                user_tenant_id
+            } else {
+                tenant_id
+            };
+            let sender = door_activity::ChatSender {
+                user_id: auth_result.user_id,
+                user_tenant_id,
+                session_tenant_id,
+                conversation: &session.conversation,
+            };
+            door_activity::record(resources, sender, message).await;
+            Ok(Some((auth_result, session)))
+        }
         Ok(None) => {
             // authenticate_channel succeeded but channel link disappeared
             // between calls — race or admin action. Treat as unlinked.

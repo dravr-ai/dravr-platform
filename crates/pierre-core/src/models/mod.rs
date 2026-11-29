@@ -57,6 +57,8 @@ mod health;
 mod invitation;
 /// Measured-vs-estimated provenance carried by a physiological value.
 pub mod measurement;
+/// Where one person is told about one room: the app, its chat app, or both (carnet#1860)
+pub mod notification_door;
 mod nutrition;
 mod oauth;
 /// Guided-flow state + the two next-topic policies (coverage, calibration list).
@@ -170,6 +172,10 @@ pub use check_in::CheckInCadence;
 pub use check_in_answer::{
     CheckInAnswer, CheckInAnswerKind, CheckInCard, CheckInDetail, CheckInPause, Energy, Legs,
     PainLevel, CHECK_IN_ANSWER_BLOCK_TYPE,
+};
+pub use notification_door::{
+    DoorFacts, DoorReach, DoorRecord, DoorTopic, NotificationDoor, NotificationRoom,
+    CHAT_ACTIVITY_QUIETS_APP,
 };
 
 // Physiology provenance domain

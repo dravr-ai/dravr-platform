@@ -217,6 +217,7 @@ macro_rules! impl_coaching_group_repository {
                     None => None,
                 };
                 let corrected_content: Option<String> = column(r, "corrects_content")?;
+                let origin: Option<String> = column(r, "origin")?;
                 let corrects = match ($ids::read_opt(r, "corrects_entry_id")?, corrected_content) {
                     (Some(entry_id), Some(content)) => Some(CorrectedReply {
                         entry_id,
@@ -231,6 +232,7 @@ macro_rules! impl_coaching_group_repository {
                     content: column(r, "content")?,
                     source_conversation_id: column(r, "source_conversation_id")?,
                     source_message_id: column(r, "source_message_id")?,
+                    origin: origin.as_deref().and_then(TranscriptOrigin::from_stored),
                     corrects,
                     corrected_by,
                 }))
@@ -998,6 +1000,7 @@ macro_rules! impl_coaching_group_repository {
                     .bind(entry.source_message_id)
                     .bind(Timestamp::now())
                     .bind(entry.transport_policy.is_first_party_only())
+                    .bind(entry.origin.map(TranscriptOrigin::as_stored))
                     .execute(&mut *tx)
                     .await
                     .map_err(|e| {

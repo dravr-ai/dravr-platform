@@ -427,6 +427,7 @@ user_export_tables_sql!(
     "user_unit_preferences" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },
     "user_check_in_preferences" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 5, key: [uuid "tenant_id", uuid "user_id"] },
     "check_in_answers" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "id"] },
+    "notification_doors" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 50, key: [uuid "tenant_id", uuid "user_id", text "room_key"] },
     "routines" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: [], page: 50, key: [uuid "id"] },
     "routine_runs" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: ["missed_unreadable", "missed_off"], page: 100, key: [uuid "id"] },
     "user_onboarding" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 50, key: [text "user_id", text "step_id"] },
@@ -754,6 +755,8 @@ pub const NOT_CREDENTIAL_COLUMNS: &[&str] = &[
     "summary_tokens",
     "original_tokens",
     "counter_key",
+    // The room a notification door is chosen for: `personal` or a group id.
+    "room_key",
     "credential_id",
     // The kind of credential a call came through (`oauth_grant`, `api_key`),
     // a label from a closed list, never the credential itself.

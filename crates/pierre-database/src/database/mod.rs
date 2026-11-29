@@ -123,6 +123,8 @@ pub mod messaging_reactions;
 mod migrations;
 /// Mobility features (stretching exercises and yoga poses)
 pub mod mobility;
+/// Each person's notification door per room (`SQLite`)
+pub mod notification_doors;
 /// OAuth client-state persistence (CSRF `state` + PKCE verifier)
 mod oauth_client_state;
 /// OAuth callback notification handling

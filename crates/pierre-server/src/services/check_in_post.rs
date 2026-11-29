@@ -54,6 +54,10 @@
 //! is sent on it, `messaging.proactive_held` says so, and the check-in lands
 //! in the app.
 //!
+//! The athlete's notification door for their own room decides first
+//! (carnet#1860): with the door « app », no DM is a destination and the
+//! check-in lands in the app.
+//!
 //! ## What the turn may do
 //!
 //! Suggest, never act ([`PostAccess::SuggestOnly`]): the athlete did not type
@@ -67,8 +71,10 @@ use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT,
 };
 use pierre_contremaitre::use_case_catalogue::Predicate;
-use pierre_core::models::{CheckInCadence, PostPurpose, TenantId};
+use pierre_core::models::{CheckInCadence, DoorTopic, NotificationRoom, PostPurpose, TenantId};
 use pierre_services::athlete_state::AthleteState;
+use pierre_services::notification_door::DoorResolver;
+use std::sync::Arc;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -76,7 +82,7 @@ use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
 use crate::services::check_in_answer::answered_on;
 use crate::services::platform_post::{PlatformPost, PostAccess, PostSurface};
-use crate::services::post_delivery::{linked_dms, post_to_one, PostAthlete, PostIntent};
+use crate::services::post_delivery::{linked_dms, post_to_one, LinkedDms, PostAthlete, PostIntent};
 
 /// What one check-in did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,7 +200,13 @@ async fn post_claimed(
 ) -> CheckInRun {
     let PostAthlete { user_id, tenant_id } = athlete;
     let prompt = |locale: &str| check_in_prompt(resources, cadence, locale);
-    let dms = linked_dms(resources, athlete, now).await;
+    let dms = through_the_door(
+        resources,
+        athlete,
+        linked_dms(resources, athlete, now).await,
+        now,
+    )
+    .await;
     let intent = PostIntent {
         purpose: PostPurpose::CheckIn,
         access: PostAccess::SuggestOnly,
@@ -223,6 +235,39 @@ async fn post_claimed(
         CheckInRun::Posted(surface)
     } else {
         CheckInRun::Withheld(surface)
+    }
+}
+
+/// The DMs a check-in may take, as the athlete's notification door for their
+/// own room allows (carnet#1860): none when the door is the app, every one
+/// otherwise. An unreadable door keeps them all: the check-in still lands.
+async fn through_the_door(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+    dms: LinkedDms,
+    now: Timestamp,
+) -> LinkedDms {
+    let doors = DoorResolver::new(Arc::clone(&resources.common.repos));
+    let room = NotificationRoom::Personal;
+    match doors
+        .reach_at(
+            athlete.user_id,
+            athlete.tenant_id,
+            room,
+            DoorTopic::CheckIn,
+            now,
+        )
+        .await
+    {
+        Ok(reach) if !reach.chat => LinkedDms {
+            open: None,
+            held: Vec::new(),
+        },
+        Ok(_) => dms,
+        Err(e) => {
+            warn!(error = %e, "Check-in: the athlete's notification door is unreadable; every DM stays a destination");
+            dms
+        }
     }
 }
 

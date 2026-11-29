@@ -125,6 +125,8 @@ pub mod messaging_link_states;
 pub mod messaging_reactions;
 /// Mobility repository implementation (stretching exercises and yoga poses)
 pub mod mobility;
+/// Each person's notification door per room (`PostgreSQL`)
+pub mod notification_doors;
 /// OAuth client-state repository implementation (CSRF `state` + PKCE verifier)
 mod oauth_client_state;
 /// OAuth completion notification repository implementation

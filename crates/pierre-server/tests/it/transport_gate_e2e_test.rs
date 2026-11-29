@@ -1611,6 +1611,7 @@ async fn a_room_entry_copied_from_a_stamped_reply_keeps_its_place_withheld_over_
                 content,
                 source_conversation_id: None,
                 source_message_id: None,
+                origin: None,
                 transport_policy,
                 carried: &[],
             })

@@ -9,11 +9,14 @@
 //! - `GET /api/me/check-in/today` — the athlete's local day, its answer
 //!   (`null` until given), the pause standing from their latest answer, and
 //!   last night as their sources measured it, shown as a fact rather than
-//!   asked:
+//!   asked. `answered_on_chat` names the chat app the day's check-in was
+//!   already answered on, so the app does not ask it again (carnet#1860);
+//!   `null` when it was not:
 //!
 //!   ```json
 //!   {"date": "2026-11-29",
 //!    "answer": null,
+//!    "answered_on_chat": {"channel": "telegram", "at": "2026-11-29T12:41:00Z"},
 //!    "pause": {"reason": "travel", "since": "2026-11-28"},
 //!    "last_night": {"minutes": 432, "ended_at": "2026-11-29T11:02:00Z", "source": "garmin",
 //!                   "attribution": "Garmin Forerunner 965"}}
@@ -51,10 +54,12 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use dravr_tronc::dates::{CivilDate, Timestamp};
 use pierre_core::errors::AppResult;
+use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{CheckInAnswer, CheckInPause};
 use pierre_database::repositories::StoredCheckInAnswer;
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
+use pierre_services::notification_door::DoorResolver;
 use serde::Serialize;
 use tracing::warn;
 use uuid::Uuid;
@@ -112,6 +117,15 @@ struct PauseBody {
     since: CivilDate,
 }
 
+/// The day's check-in answered on a chat app rather than in the app.
+#[derive(Debug, Clone, Copy, Serialize)]
+struct ChatAnswerBody {
+    /// The chat app it was answered on (`telegram`).
+    channel: ChannelType,
+    /// When.
+    at: Timestamp,
+}
+
 /// Body of `GET /api/me/check-in/today`.
 #[derive(Debug, Clone, Serialize)]
 struct TodayBody {
@@ -119,6 +133,9 @@ struct TodayBody {
     date: CivilDate,
     /// The day's answer, `null` until given.
     answer: Option<AnswerBody>,
+    /// The day's check-in answered on a chat app, `null` when it was not:
+    /// the app does not ask it again (carnet#1860).
+    answered_on_chat: Option<ChatAnswerBody>,
     /// The pause standing, `null` when none.
     pause: Option<PauseBody>,
     /// Last night as the athlete's sources measured it, `null` when none did.
@@ -158,9 +175,14 @@ async fn get_today(
             since: latest.date,
         })
     });
+    let answered_on_chat = DoorResolver::new(Arc::clone(&resources.common.repos))
+        .check_in_answered_on_chat(athlete.user_id, athlete.tenant_id, now)
+        .await?
+        .map(|(channel, at)| ChatAnswerBody { channel, at });
     Ok(Json(TodayBody {
         date,
         answer: answer.map(AnswerBody::from),
+        answered_on_chat,
         pause,
         last_night: last_night(&resources, athlete, now).await,
     }))

@@ -290,6 +290,7 @@ async fn agent_reply_drawn_from(
             content,
             source_conversation_id: Some(&conversation.id),
             source_message_id: Some(&message.id),
+            origin: None,
             transport_policy: TransportPolicy::AnyTransport,
             carried: &[],
         })

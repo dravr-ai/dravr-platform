@@ -470,6 +470,10 @@ pub mod notification_channel_sink;
 /// recipient's tier floor, digest cadence, and arming flag.
 pub mod persona_notification_policy_gate;
 
+/// Notification doors: where one person is told about one room — the app,
+/// the room's chat app, or both (carnet#1860).
+pub mod notification_door;
+
 /// The exposure-notice version an account must accept before a provider login.
 pub mod provider_notice;
 

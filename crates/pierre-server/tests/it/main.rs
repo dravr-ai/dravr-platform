@@ -621,6 +621,7 @@ mod new_user_cohort_test;
 mod no_provider_connected_locale_test;
 mod notification_collapse_test;
 mod notification_dispatch_test;
+mod notification_door_test;
 mod notification_event_locale_test;
 mod notification_messaging_sink_test;
 mod notification_migration_cutover_sqlite_test;

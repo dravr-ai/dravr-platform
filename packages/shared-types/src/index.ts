@@ -551,6 +551,12 @@ export type {
   UnreadCountResponse,
   MarkAllReadResponse,
   ListNotificationsParams,
+  NotificationDoor,
+  NotificationDoorReach,
+  MyNotificationDoor,
+  ChooseNotificationDoorRequest,
+  RoomMemberDoor,
+  RoomNotificationDoors,
 } from './notifications.js';
 
 // Admin types (admin tokens, A2A protocol)

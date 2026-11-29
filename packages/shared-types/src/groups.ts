@@ -638,6 +638,13 @@ export interface GroupTranscriptEntry {
    * ambient room chatter and for a withheld entry.
    */
   message_id: string | null;
+  /**
+   * Where the entry was written: `app`, or the chat app the room is connected
+   * to (`telegram`), so a client shows « via Telegram » (carnet#1860). `null`
+   * for a withheld entry, one the platform wrote on its own, and one written
+   * before origins were recorded.
+   */
+  origin?: string | null;
   /** The reply a `correction` entry corrects; `null` or absent on every other entry and on a withheld one. */
   corrects?: CorrectedReply | null;
   /**

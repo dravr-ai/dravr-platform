@@ -51,7 +51,7 @@ use crate::turn::{TurnInput, UserMessageResult};
 use crate::turn_stop::question_blocks;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::groups::{NewGroupTranscriptEntry, TranscriptSpeaker};
+use pierre_core::models::groups::{NewGroupTranscriptEntry, TranscriptOrigin, TranscriptSpeaker};
 use pierre_core::models::{CarriedRead, RoomQuote, TenantId, TurnOrigin};
 use pierre_core::uuid_utils::parse_uuid;
 use tracing::warn;
@@ -137,6 +137,7 @@ pub(crate) async fn fan_out_to_group_transcript(
         content: &message.content,
         source_conversation_id: Some(&conversation.id),
         source_message_id: Some(&message.id),
+        origin: TranscriptOrigin::of_thread_channel(&conversation.channel_type),
         transport_policy: message.transport_policy,
         carried,
     };

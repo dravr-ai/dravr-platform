@@ -130,6 +130,8 @@ use pierre_services::health_sync::{PierreSyncStorage, WellnessOrigins};
 #[cfg(all(feature = "client-notifications", feature = "client-messaging"))]
 use pierre_services::notification_channel_sink::MessagingChannelSink;
 #[cfg(feature = "client-notifications")]
+use pierre_services::notification_door::DoorResolver;
+#[cfg(feature = "client-notifications")]
 use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
 #[cfg(feature = "client-notifications")]
 use pierre_services::persona_notification_policy_gate::PersonaNotificationPolicyGate;
@@ -929,6 +931,10 @@ impl ServerContext {
             Arc::clone(repos),
             Arc::clone(persona_contracts),
         )));
+        // Every dispatch asks the recipient's notification door for the room
+        // it is about, so nobody is told twice through the app and the chat
+        // app reading the same room (carnet#1860).
+        let service = service.with_door_gate(Arc::new(DoorResolver::new(Arc::clone(repos))));
         // Unconditionally, unlike the messaging sink: an Expo push is read
         // once and cannot be re-rendered, so every deployment needs the
         // recipient's own language on it the first time.
