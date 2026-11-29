@@ -3467,6 +3467,12 @@
     "threadByline": "treinador",
     "ownPlan": {
       "coachManaged": "É o teu treinador quem envia as sessões para o teu calendário."
+    },
+    "check_in": {
+      "note": "Nota para o meu treinador: {0}",
+      "alert_notice": "Acompanhamento de hoje de {0}: {1}",
+      "alert_title": "Acompanhamento de {0}",
+      "alert_body": "{0} assinalou algo no acompanhamento de hoje. Abre o Dravr para o ler."
     }
   },
   "messaging": {
@@ -4823,6 +4829,10 @@
       "custom_prompt": "Esta é uma rotina que configurei contigo. Faz agora o que ela diz, para mim: «{0}». Lê o que precisares dos meus serviços ligados e cita só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Se ela te disser para me perguntares alguma coisa, pergunta-o de forma simples e fica por aí. Se ela só pedir que me avises caso algo se verifique, confirma, e quando não se verificar, responde exatamente com esta frase e nada mais: «Nada a assinalar.» Sê breve.",
       "nothing_to_report": "Nada a assinalar.",
       "event_prompt": "Esta é uma rotina que configurei contigo, para quando um treino sincroniza. Acabou de chegar um: começou em {1}; o identificador é {2} em {3}. Faz o que a rotina diz, para esse treino: «{0}». Lê o que precisares dos meus serviços ligados e cita só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Se ela te disser para me perguntares alguma coisa, pergunta-o de forma simples e fica por aí. Se ela só pedir que me avises caso algo se verifique, confirma, e quando não se verificar, responde exatamente com esta frase e nada mais: «Nada a assinalar.» Sê breve."
+    },
+    "check_in_answer": {
+      "prompt": "A minha resposta ao acompanhamento de hoje: {0}. Lê a minha sessão prevista para hoje, se tiver uma, e o que os meus serviços ligados registaram recentemente (treinos, sono, recuperação), e depois propõe em duas ou três frases o que faço hoje: manter a sessão, aliviá-la ou descansar, citando só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Se assinalei dor ou doença, não faças diagnósticos: propõe descanso ou movimento leve, e consultar um profissional de saúde se persistir. Se disse que estou em viagem, adapta o dia ao que posso fazer longe de casa. Sem títulos, menos de 90 palavras.",
+      "coached_prompt": "A minha resposta ao acompanhamento de hoje: {0}. Lê a sessão que o meu treinador humano previu para hoje e o que os meus serviços ligados registaram recentemente (treinos, sono, recuperação), e depois propõe em duas ou três frases o que faço hoje: manter a sessão, aliviá-la ou descansar, citando só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Diz claramente que é uma proposta que o meu treinador humano decide, e que o plano dele se mantém enquanto não responder. Se assinalei dor, doença ou uma pausa, o meu treinador humano já foi avisado: não faças diagnósticos, propõe descanso ou movimento leve até ele responder. Sem títulos, menos de 90 palavras."
     }
   },
   "profile": {
@@ -5926,7 +5936,18 @@
       "headerMembers_other": "{{count}} membros",
       "jumpToLatest": "Mensagens mais recentes",
       "stepFailed": "não resultou",
-      "replyInterrupted": "A ligação caiu enquanto a resposta chegava. Ainda pode chegar aqui."
+      "replyInterrupted": "A ligação caiu enquanto a resposta chegava. Ainda pode chegar aqui.",
+      "route": {
+        "privacy": "O Apple Maps desenha este mapa e recebe a área mostrada. O Dravr nunca te pede a localização.",
+        "open": "Abre o percurso num mapa em ecrã inteiro",
+        "profile": "Perfil de altitude",
+        "distance": "Distância: {{distance}}",
+        "climbs_one": "{{count}} subida",
+        "climbs_other": "{{count}} subidas",
+        "elevation": "Altitude de {{low}} a {{high}}",
+        "climb": "Subida {{number}}",
+        "climbGradient": "Declive médio: {{gradient}}"
+      }
     },
     "today": {
       "tabToday": "Hoje",
@@ -6044,6 +6065,38 @@
         "vo2max_long": "uma sessão de VO2máx em intervalos longos",
         "vo2max_short": "uma sessão de VO2máx em intervalos curtos"
       }
+    }
+  },
+  "check_in": {
+    "answer": {
+      "plan_ok": "O plano serve-me",
+      "fatigue": "Cansaço: alivia um pouco",
+      "pain_or_ill": "Dor ou doença",
+      "detailed": "Vou explicar…"
+    },
+    "legs": {
+      "label": "Pernas: {0}",
+      "fresh": "frescas",
+      "normal": "normais",
+      "heavy": "pesadas"
+    },
+    "energy": {
+      "label": "Energia: {0}",
+      "high": "alta",
+      "normal": "normal",
+      "low": "baixa"
+    },
+    "pain": {
+      "label": "Dor: {0}",
+      "none": "nenhuma",
+      "light": "ligeira",
+      "strong": "forte"
+    },
+    "pause": {
+      "label": "Pausa: {0}",
+      "illness": "doença",
+      "injury": "lesão",
+      "travel": "viagem"
     }
   }
 }

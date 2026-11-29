@@ -3467,6 +3467,12 @@
     "threadByline": "coach",
     "ownPlan": {
       "coachManaged": "Your coach sends the sessions to your calendar."
+    },
+    "check_in": {
+      "note": "Note for my coach: {0}",
+      "alert_notice": "{0}'s check-in today: {1}",
+      "alert_title": "{0}'s check-in",
+      "alert_body": "{0} flagged something in today's check-in. Open Dravr to read it."
     }
   },
   "messaging": {
@@ -4823,6 +4829,10 @@
       "custom_prompt": "This is a routine I set up with you. Do what it says now, for me: «{0}». Read what you need from my connected services and quote only figures you actually fetched. Describe load against my usual level, never as a risk. If it tells you to ask me something, ask it plainly and stop there. If it only asks you to tell me if something is the case, check, and when it is not the case, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
       "nothing_to_report": "Nothing to report.",
       "event_prompt": "This is a routine I set up with you, for when a workout syncs. One just did: it started {1}; its id is {2} on {3}. Do what the routine says, for that workout: «{0}». Read what you need from my connected services and quote only figures you actually fetched. Describe load against my usual level, never as a risk. If it tells you to ask me something, ask it plainly and stop there. If it only asks you to tell me if something is the case, check, and when it is not the case, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short."
+    },
+    "check_in_answer": {
+      "prompt": "My answer to today's check-in: {0}. Read today's planned session, if I have one, and what my connected services recorded recently (workouts, sleep, recovery), then propose what I do today in two or three sentences: keep the session, ease it, or rest, quoting only figures you actually fetched. Describe load against my usual level, never as a risk. If I reported pain or illness, don't diagnose: suggest rest or easy movement, and seeing a health professional if it persists. If I said I'm travelling, fit the day to what I can do away from home. No headings, under 90 words.",
+      "coached_prompt": "My answer to today's check-in: {0}. Read the session my human coach planned for today and what my connected services recorded recently (workouts, sleep, recovery), then propose what I do today in two or three sentences: keep the session, ease it, or rest, quoting only figures you actually fetched. Describe load against my usual level, never as a risk. Say plainly that this is a proposal for my human coach to decide, and that their plan stands until they answer. If I reported pain, illness or a pause, my human coach has already been told: don't diagnose, suggest rest or easy movement until they answer. No headings, under 90 words."
     }
   },
   "profile": {
@@ -5926,7 +5936,18 @@
       "headerMembers_other": "{{count}} members",
       "jumpToLatest": "Latest messages",
       "stepFailed": "didn't work",
-      "replyInterrupted": "The connection dropped while the reply was coming. It may still arrive here."
+      "replyInterrupted": "The connection dropped while the reply was coming. It may still arrive here.",
+      "route": {
+        "privacy": "Apple Maps draws this map and receives the area shown. Dravr never asks for your location.",
+        "open": "Opens the route on a full-screen map",
+        "profile": "Elevation profile",
+        "distance": "Distance: {{distance}}",
+        "climbs_one": "{{count}} climb",
+        "climbs_other": "{{count}} climbs",
+        "elevation": "Elevation from {{low}} to {{high}}",
+        "climb": "Climb {{number}}",
+        "climbGradient": "Average gradient: {{gradient}}"
+      }
     },
     "today": {
       "tabToday": "Today",
@@ -6044,6 +6065,38 @@
         "vo2max_long": "long-interval VO2max work",
         "vo2max_short": "short-interval VO2max work"
       }
+    }
+  },
+  "check_in": {
+    "answer": {
+      "plan_ok": "The plan works for me",
+      "fatigue": "Tired: ease off a little",
+      "pain_or_ill": "Pain or ill",
+      "detailed": "Let me explain…"
+    },
+    "legs": {
+      "label": "Legs: {0}",
+      "fresh": "fresh",
+      "normal": "normal",
+      "heavy": "heavy"
+    },
+    "energy": {
+      "label": "Energy: {0}",
+      "high": "high",
+      "normal": "normal",
+      "low": "low"
+    },
+    "pain": {
+      "label": "Pain: {0}",
+      "none": "none",
+      "light": "light",
+      "strong": "strong"
+    },
+    "pause": {
+      "label": "Pause: {0}",
+      "illness": "illness",
+      "injury": "injury",
+      "travel": "travel"
     }
   }
 }

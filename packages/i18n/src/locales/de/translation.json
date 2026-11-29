@@ -3467,6 +3467,12 @@
     "threadByline": "Coach",
     "ownPlan": {
       "coachManaged": "Dein Coach schickt die Einheiten in deinen Kalender."
+    },
+    "check_in": {
+      "note": "Notiz für meinen Coach: {0}",
+      "alert_notice": "Check-in von {0} heute: {1}",
+      "alert_title": "Check-in von {0}",
+      "alert_body": "{0} hat im heutigen Check-in etwas gemeldet. Öffne Dravr, um es zu lesen."
     }
   },
   "messaging": {
@@ -4823,6 +4829,10 @@
       "custom_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
       "nothing_to_report": "Nichts zu melden.",
       "event_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe, für den Moment, in dem eine Einheit synchronisiert wird. Gerade ist eine angekommen: Sie hat am {1} begonnen; ihre ID ist {2} auf {3}. Tu für diese Einheit, was die Routine sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz."
+    },
+    "check_in_answer": {
+      "prompt": "Meine Antwort auf den heutigen Check-in: {0}. Lies meine für heute geplante Einheit, falls ich eine habe, und was meine verbundenen Dienste zuletzt aufgezeichnet haben (Einheiten, Schlaf, Erholung), und schlag mir dann in zwei oder drei Sätzen vor, was ich heute mache: die Einheit beibehalten, sie erleichtern oder ruhen, nur mit Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn ich Schmerzen oder Krankheit gemeldet habe, stell keine Diagnose: schlag Ruhe oder leichte Bewegung vor und, falls es anhält, eine medizinische Fachperson. Wenn ich auf Reisen bin, pass den Tag an das an, was ich unterwegs machen kann. Keine Überschriften, unter 90 Wörtern.",
+      "coached_prompt": "Meine Antwort auf den heutigen Check-in: {0}. Lies die Einheit, die mein menschlicher Coach für heute geplant hat, und was meine verbundenen Dienste zuletzt aufgezeichnet haben (Einheiten, Schlaf, Erholung), und schlag mir dann in zwei oder drei Sätzen vor, was ich heute mache: die Einheit beibehalten, sie erleichtern oder ruhen, nur mit Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Sag klar, dass das ein Vorschlag ist, über den mein menschlicher Coach entscheidet, und dass sein Plan gilt, bis er antwortet. Wenn ich Schmerzen, Krankheit oder eine Pause gemeldet habe, weiß mein menschlicher Coach schon Bescheid: stell keine Diagnose, schlag Ruhe oder leichte Bewegung vor, bis er antwortet. Keine Überschriften, unter 90 Wörtern."
     }
   },
   "profile": {
@@ -5926,7 +5936,18 @@
       "headerMembers_other": "{{count}} Mitglieder",
       "jumpToLatest": "Neueste Nachrichten",
       "stepFailed": "hat nicht geklappt",
-      "replyInterrupted": "Die Verbindung ist abgebrochen, während die Antwort kam. Sie kann trotzdem noch hier ankommen."
+      "replyInterrupted": "Die Verbindung ist abgebrochen, während die Antwort kam. Sie kann trotzdem noch hier ankommen.",
+      "route": {
+        "privacy": "Apple Maps zeichnet diese Karte und erhält den angezeigten Bereich. Dravr fragt nie nach deinem Standort.",
+        "open": "Öffnet die Strecke auf einer Vollbildkarte",
+        "profile": "Höhenprofil",
+        "distance": "Distanz: {{distance}}",
+        "climbs_one": "{{count}} Anstieg",
+        "climbs_other": "{{count}} Anstiege",
+        "elevation": "Höhe von {{low}} bis {{high}}",
+        "climb": "Anstieg {{number}}",
+        "climbGradient": "Durchschnittliche Steigung: {{gradient}}"
+      }
     },
     "today": {
       "tabToday": "Heute",
@@ -6044,6 +6065,38 @@
         "vo2max_long": "VO2max-Einheit mit langen Intervallen",
         "vo2max_short": "VO2max-Einheit mit kurzen Intervallen"
       }
+    }
+  },
+  "check_in": {
+    "answer": {
+      "plan_ok": "Der Plan passt",
+      "fatigue": "Müde: etwas leichter",
+      "pain_or_ill": "Schmerzen oder krank",
+      "detailed": "Genauer…"
+    },
+    "legs": {
+      "label": "Beine: {0}",
+      "fresh": "frisch",
+      "normal": "normal",
+      "heavy": "schwer"
+    },
+    "energy": {
+      "label": "Energie: {0}",
+      "high": "hoch",
+      "normal": "normal",
+      "low": "niedrig"
+    },
+    "pain": {
+      "label": "Schmerzen: {0}",
+      "none": "keine",
+      "light": "leicht",
+      "strong": "stark"
+    },
+    "pause": {
+      "label": "Pause: {0}",
+      "illness": "Krankheit",
+      "injury": "Verletzung",
+      "travel": "Reise"
     }
   }
 }

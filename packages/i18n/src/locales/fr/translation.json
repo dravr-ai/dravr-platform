@@ -3467,6 +3467,12 @@
     "threadByline": "coach",
     "ownPlan": {
       "coachManaged": "C'est ton coach qui envoie les séances sur ton calendrier."
+    },
+    "check_in": {
+      "note": "Note pour mon coach : {0}",
+      "alert_notice": "Point du jour de {0} : {1}",
+      "alert_title": "Point du jour de {0}",
+      "alert_body": "{0} a signalé quelque chose dans son point du jour. Ouvre Dravr pour le lire."
     }
   },
   "messaging": {
@@ -4823,6 +4829,10 @@
       "custom_prompt": "C’est une routine que j’ai mise en place avec toi. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Lis ce qu’il te faut dans mes services connectés et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si elle te dit de me demander quelque chose, demande-le simplement et arrête-toi là. Si elle te demande seulement de me prévenir si quelque chose est le cas, vérifie, et quand ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
       "nothing_to_report": "Rien à signaler.",
       "event_prompt": "C’est une routine que j’ai mise en place avec toi, pour quand une séance se synchronise. Une séance vient d’arriver : elle a commencé le {1} ; son identifiant est {2} sur {3}. Fais ce que dit la routine, pour cette séance : « {0} ». Lis ce qu’il te faut dans mes services connectés et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si elle te dit de me demander quelque chose, demande-le simplement et arrête-toi là. Si elle te demande seulement de me prévenir si quelque chose est le cas, vérifie, et quand ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref."
+    },
+    "check_in_answer": {
+      "prompt": "Ma réponse au point du jour : {0}. Lis ma séance prévue aujourd'hui, si j'en ai une, et ce que mes services connectés ont enregistré récemment (séances, sommeil, récupération), puis propose en deux ou trois phrases ce que je fais aujourd'hui : garder la séance, l'alléger ou me reposer, avec uniquement des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si j'ai signalé une douleur ou une maladie, ne pose pas de diagnostic : propose du repos ou du mouvement léger, et de consulter un professionnel de la santé si ça persiste. Si je suis en voyage, adapte la journée à ce que je peux faire loin de chez moi. Sans titres, moins de 90 mots.",
+      "coached_prompt": "Ma réponse au point du jour : {0}. Lis la séance que mon coach humain a prévue aujourd'hui et ce que mes services connectés ont enregistré récemment (séances, sommeil, récupération), puis propose en deux ou trois phrases ce que je fais aujourd'hui : garder la séance, l'alléger ou me reposer, avec uniquement des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Dis clairement que c'est une proposition que mon coach humain décide, et que son plan tient tant qu'il n'a pas répondu. Si j'ai signalé une douleur, une maladie ou une pause, mon coach humain est déjà prévenu : ne pose pas de diagnostic, propose du repos ou du mouvement léger en attendant sa réponse. Sans titres, moins de 90 mots."
     }
   },
   "profile": {
@@ -5926,7 +5936,18 @@
       "headerMembers_other": "{{count}} membres",
       "jumpToLatest": "Derniers messages",
       "stepFailed": "n'a pas marché",
-      "replyInterrupted": "La connexion a coupé pendant que la réponse arrivait. Elle peut encore arriver ici."
+      "replyInterrupted": "La connexion a coupé pendant que la réponse arrivait. Elle peut encore arriver ici.",
+      "route": {
+        "privacy": "Apple Maps dessine cette carte et reçoit la zone affichée. Dravr ne demande jamais ta position.",
+        "open": "Ouvre le parcours sur une carte en plein écran",
+        "profile": "Profil d'altitude",
+        "distance": "Distance : {{distance}}",
+        "climbs_one": "{{count}} montée",
+        "climbs_other": "{{count}} montées",
+        "elevation": "Altitude de {{low}} à {{high}}",
+        "climb": "Montée {{number}}",
+        "climbGradient": "Pente moyenne : {{gradient}}"
+      }
     },
     "today": {
       "tabToday": "Aujourd'hui",
@@ -6044,6 +6065,38 @@
         "vo2max_long": "une séance de VO2max en intervalles longs",
         "vo2max_short": "une séance de VO2max en intervalles courts"
       }
+    }
+  },
+  "check_in": {
+    "answer": {
+      "plan_ok": "Le plan me va",
+      "fatigue": "Fatigue : allège un peu",
+      "pain_or_ill": "Douleur ou malade",
+      "detailed": "Je précise…"
+    },
+    "legs": {
+      "label": "Jambes : {0}",
+      "fresh": "fraîches",
+      "normal": "normales",
+      "heavy": "lourdes"
+    },
+    "energy": {
+      "label": "Énergie : {0}",
+      "high": "haute",
+      "normal": "normale",
+      "low": "basse"
+    },
+    "pain": {
+      "label": "Douleur : {0}",
+      "none": "aucune",
+      "light": "légère",
+      "strong": "forte"
+    },
+    "pause": {
+      "label": "Pause : {0}",
+      "illness": "maladie",
+      "injury": "blessure",
+      "travel": "voyage"
     }
   }
 }
