@@ -16,11 +16,15 @@
 //!   owner's local midnight;
 //! - a routine an activity fires claims that activity
 //!   ([`RoutineClaim::activity`]), keyed by
-//!   `<routine id>:<provider>:<activity id>`, owed once ever.
+//!   `<routine id>:<provider>:<activity id>`, owed once: a claim marked
+//!   posted is never retaken, and one that never posted is retaken only by
+//!   a landing of the same activity after [`POST_CLAIM_LEASE`], when the
+//!   firing holding it is presumed gone.
 //!
 //! A turn that ran keeps the claim even when its reply was withheld, so a
-//! firing costs at most one model call; only one nothing could be attempted
-//! for releases it. A claim marked posted is what the daily cap counts.
+//! wake delivered twice, or an activity landing twice at once, costs one
+//! model call; only a firing nothing could be attempted for releases it. A
+//! claim marked posted is what the daily cap counts.
 //!
 //! The morning brief and the routines people build with the agent claim their
 //! day here. The check-in claims its own, under its own purpose, because an

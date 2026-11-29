@@ -32,6 +32,7 @@ use pierre_core::models::{
     RoutineState, RunOutcome, SportFamily, SportType, TenantId, SUPPORTED_LOCALES,
 };
 use pierre_core::transport::TransportPolicy;
+use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::activity_landed_post::{Landed, SkipReason};
 use pierre_mcp_server::services::platform_post::{
@@ -814,5 +815,109 @@ async fn a_first_landing_creates_the_reactions_routine_and_a_second_creates_no_o
             .iter()
             .all(|listed| listed.routine.kind != RoutineKind::ActivityLanded),
         "bug: the reaction's routine is listed to its owner, who has no control over it"
+    );
+}
+
+/// Pause `routine` in its row. No setting of the athlete's writes this state
+/// on the reaction's routine (it is not listed to them); a row that carries
+/// it was paused by an operator.
+async fn pause_row(desk: &Desk, routine: &Routine) {
+    const PAUSE: &str = "UPDATE routines SET state = 'paused' WHERE tenant_id = $1 AND id = $2";
+    match desk.resources.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => {
+            sqlx::query(PAUSE)
+                .bind(routine.tenant_id.to_string())
+                .bind(routine.id.to_string())
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => {
+            sqlx::query(PAUSE)
+                .bind(routine.tenant_id.as_uuid())
+                .bind(routine.id)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+    }
+}
+
+/// A reaction whose routine is paused runs no turn and claims nothing, the
+/// landing still reaches the per-session digest, and a routine the athlete
+/// built still fires for the same ride.
+#[tokio::test]
+async fn a_paused_reaction_posts_nothing_and_the_athletes_routine_still_fires() {
+    let desk = posting_desk().await;
+    let (user_id, tenant_id, _) = desk.athlete().await;
+    let now = Timestamp::now();
+    // A run fires no routine about rides, so only the reaction is in play.
+    let routine = desk
+        .after(user_id, tenant_id, Some(SportFamily::Cycling), None)
+        .await;
+    let first = desk
+        .engine
+        .land(
+            user_id,
+            tenant_id,
+            landed("n1", SportType::Run, 40, now),
+            now,
+        )
+        .await;
+    assert!(
+        matches!(first.reaction, Landed::Posted(..)),
+        "bug: the reaction did not post before its routine was paused: {:?}",
+        first.reaction
+    );
+    let reaction = desk
+        .reaction_routine(user_id, tenant_id)
+        .await
+        .expect("bug: the landing did not create the reaction's routine");
+    pause_row(&desk, &reaction).await;
+
+    let paused = desk
+        .engine
+        .land(
+            user_id,
+            tenant_id,
+            landed("n2", SportType::Run, 40, now),
+            now,
+        )
+        .await;
+    // Paused is read before the day's claim, which the first landing holds.
+    assert_eq!(
+        paused.reaction,
+        Landed::Skipped(SkipReason::Paused),
+        "bug: a paused reaction ran, or was skipped for another reason"
+    );
+    assert!(
+        paused.reaction.sends_digest(),
+        "bug: a paused reaction held back the per-session digest"
+    );
+    assert_eq!(
+        desk.reaction_turns(user_id).len(),
+        1,
+        "bug: a paused reaction ran a turn"
+    );
+
+    let ride = desk
+        .engine
+        .land(
+            user_id,
+            tenant_id,
+            landed("n3", SportType::Ride, 60, now),
+            now,
+        )
+        .await;
+    assert_eq!(
+        ride.routines,
+        [(routine.id, WakeOutcome::Posted(PostSurface::InApp))],
+        "bug: pausing the reaction stopped a routine the athlete built"
+    );
+    assert_eq!(
+        desk.reaction_turns(user_id).len(),
+        1,
+        "bug: the paused reaction ran once the athlete's routine had fired"
     );
 }

@@ -663,15 +663,7 @@ fn use_check_in_cadence() -> AppError {
 /// `trigger_fixed`.
 fn refused(refusal: DraftRefusal) -> AppError {
     let (min, max) = (INSTRUCTION_CHARS.start(), INSTRUCTION_CHARS.end());
-    if refusal == DraftRefusal::TriggerMixed {
-        let mut error = AppError::invalid_input(
-            "a routine runs on a schedule or after an activity, set when it is created: \
-             days and an hour belong to a scheduled one, a sport and a shortest activity to the other",
-        );
-        error.details = Some(Box::new(json!({ "reason": "trigger_fixed" })));
-        return error;
-    }
-    AppError::invalid_input(match refusal {
+    let mut error = AppError::invalid_input(match refusal {
         DraftRefusal::NoDay => "days must name at least one day of the week".to_owned(),
         DraftRefusal::HourOutOfRange => {
             format!("hour must be {NO_WAKE_BEFORE_HOUR} to 23: nothing fires earlier")
@@ -688,10 +680,19 @@ fn refused(refusal: DraftRefusal) -> AppError {
         DraftRefusal::ScopeUnavailable => {
             "routines about other people are not available".to_owned()
         }
-        DraftRefusal::FilterOutOfRange | DraftRefusal::TriggerMixed => format!(
+        DraftRefusal::FilterOutOfRange => format!(
             "the shortest activity must be {} to {} minutes",
             EVENT_MIN_MINUTES.start(),
             EVENT_MIN_MINUTES.end()
         ),
-    })
+        DraftRefusal::TriggerMixed => {
+            "a routine runs on a schedule or after an activity, set when it is created: \
+             days and an hour belong to a scheduled one, a sport and a shortest activity to the other"
+                .to_owned()
+        }
+    });
+    if refusal == DraftRefusal::TriggerMixed {
+        error.details = Some(Box::new(json!({ "reason": "trigger_fixed" })));
+    }
+    error
 }
