@@ -451,7 +451,8 @@ pub use resumable_turns::*;
 pub use route_summaries::*;
 pub use routine_runs::{ListedItem, NewRoutineRun, RoutineRunRepository};
 pub use routines::{
-    Activation, CustomChange, NewCustomRoutine, NextFiring, RoutineChange, RoutineRepository,
+    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NextFiring, RoutineChange,
+    RoutineRepository,
 };
 pub use security::*;
 pub use seeder::*;

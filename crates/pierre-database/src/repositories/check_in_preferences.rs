@@ -176,8 +176,20 @@ macro_rules! impl_check_in_preference_repository {
                     .map_err(failed)?;
                 let (days_mask, local_hour, state) =
                     $crate::repositories::routines::check_in_routine_columns(cadence, chosen_hour);
-                sqlx::query($crate::repositories::routines::UPSERT_CHECK_IN_ROUTINE_SQL)
+                // Insert, then set: the insert names no unique index, and a
+                // second cadence write racing this one ends on its own values.
+                sqlx::query($crate::repositories::routines::INSERT_CHECK_IN_ROUTINE_SQL)
                     .bind($ids::bind(Uuid::new_v4()))
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(user_id))
+                    .bind(days_mask)
+                    .bind(local_hour)
+                    .bind(state)
+                    .bind(at.epoch_millis())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                sqlx::query($crate::repositories::routines::SET_CHECK_IN_ROUTINE_SQL)
                     .bind($ids::bind(tenant_id.as_uuid()))
                     .bind($ids::bind(user_id))
                     .bind(days_mask)
@@ -232,8 +244,19 @@ macro_rules! impl_check_in_preference_repository {
                 let cadence = cadence_from_column(&cadence)?;
                 let (days_mask, local_hour, state) =
                     $crate::repositories::routines::check_in_routine_columns(cadence, Some(hour));
-                sqlx::query($crate::repositories::routines::UPSERT_CHECK_IN_ROUTINE_SQL)
+                // Insert, then set, as the cadence write does.
+                sqlx::query($crate::repositories::routines::INSERT_CHECK_IN_ROUTINE_SQL)
                     .bind($ids::bind(Uuid::new_v4()))
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(user_id))
+                    .bind(days_mask)
+                    .bind(local_hour)
+                    .bind(state)
+                    .bind(at.epoch_millis())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                sqlx::query($crate::repositories::routines::SET_CHECK_IN_ROUTINE_SQL)
                     .bind($ids::bind(tenant_id.as_uuid()))
                     .bind($ids::bind(user_id))
                     .bind(days_mask)

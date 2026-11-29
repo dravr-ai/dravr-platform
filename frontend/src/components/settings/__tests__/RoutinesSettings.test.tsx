@@ -17,7 +17,7 @@ import type {
   RoutineRemoval,
   RoutineUpdate,
 } from '@pierre/shared-types';
-import { ROUTINE_BUILT_IN_NAME_KEY, ROUTINE_KEYS, routineLastRunWords, routineScheduleWords } from '@pierre/ui-logic';
+import { ROUTINE_BUILT_IN_NAME_KEY, ROUTINE_KEYS, routineLastRunWords, routineWhenWords } from '@pierre/ui-logic';
 import { ToastProvider } from '../../ui';
 import RoutinesSettings from '../RoutinesSettings';
 
@@ -37,9 +37,10 @@ vi.mock('../../../services/api', () => ({
 /** The catalogue's words for a key, whatever they are: the key itself until the strings land. */
 const tr = (key: string, params?: Record<string, unknown>) => i18n.t(key, params);
 
-const CUSTOM = { pause: true, resume: true, days: true, hour: true, instruction: true, push: true, delete: true };
-const BUILT_IN = { pause: true, resume: true, days: false, hour: true, instruction: false, push: false, delete: false };
-const CHECK_IN = { pause: true, resume: false, days: false, hour: false, instruction: false, push: false, delete: false };
+const CUSTOM = { pause: true, resume: true, days: true, hour: true, event: false, instruction: true, push: true, delete: true };
+const AFTER_ACTIVITY = { ...CUSTOM, days: false, hour: false, event: true };
+const BUILT_IN = { pause: true, resume: true, days: false, hour: true, event: false, instruction: false, push: false, delete: false };
+const CHECK_IN = { pause: true, resume: false, days: false, hour: false, event: false, instruction: false, push: false, delete: false };
 
 function routine(over: Partial<RoutineItem> = {}): RoutineItem {
   return {
@@ -48,6 +49,8 @@ function routine(over: Partial<RoutineItem> = {}): RoutineItem {
     title: 'Sunday week review',
     scope: 'me',
     state: 'active',
+    trigger: 'schedule',
+    event: null,
     days: ['sun'],
     hour: 18,
     zone: 'America/Toronto',
@@ -60,6 +63,18 @@ function routine(over: Partial<RoutineItem> = {}): RoutineItem {
     ...over,
   };
 }
+
+/** A routine that runs after rides of ninety minutes or more. */
+const fuelling = routine({
+  id: 'r-fuel',
+  title: 'Fuelling check',
+  trigger: 'activity',
+  event: { sport: 'cycling', min_minutes: 90 },
+  days: [],
+  hour: null,
+  instruction: 'Tell me whether I fuelled enough for this ride.',
+  controls: AFTER_ACTIVITY,
+});
 
 const checkIn = routine({ id: 'r-check', kind: 'check_in', title: null, instruction: null, days: ['mon', 'wed', 'fri'], hour: 7, controls: CHECK_IN });
 const brief = routine({ id: 'r-brief', kind: 'morning_brief', title: null, instruction: null, days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], hour: 7, controls: BUILT_IN });
@@ -107,9 +122,28 @@ describe('RoutinesSettings — the list', () => {
   it('shows a user-built routine its instruction, schedule and state', async () => {
     renderSection();
     expect(await screen.findByTestId('routine-about-r-week')).toHaveTextContent('Review my week and tell me what stood out.');
-    expect(screen.getByTestId('routine-schedule-r-week')).toHaveTextContent(routineScheduleWords(tr, i18n.language, routine()));
+    const when = routineWhenWords(tr, i18n.language, routine());
+    expect(when).not.toBeNull();
+    expect(screen.getByTestId('routine-schedule-r-week')).toHaveTextContent(when ?? '');
     expect(screen.getByTestId('routine-state-r-week')).toHaveTextContent(tr(ROUTINE_KEYS.stateActive));
     expect(screen.getByTestId('routine-last-run-r-week')).toHaveTextContent(tr(ROUTINE_KEYS.lastRunNever));
+  });
+
+  it('says after which activities a routine runs, in place of days and an hour', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, routine(), fuelling]));
+    renderSection();
+    const line = await screen.findByTestId('routine-schedule-r-fuel');
+    expect(line).toHaveAttribute('data-trigger', 'activity');
+    expect(line).toHaveTextContent(routineWhenWords(tr, i18n.language, fuelling) ?? '');
+    expect(screen.getByTestId('routine-schedule-r-week')).toHaveAttribute('data-trigger', 'schedule');
+    expect(screen.getByTestId('routine-about-r-fuel')).toHaveTextContent('Tell me whether I fuelled enough for this ride.');
+  });
+
+  it('names no zone when nothing in the list runs at an hour', async () => {
+    api.list.mockResolvedValue(listOf([fuelling]));
+    renderSection();
+    await screen.findByTestId('routine-r-fuel');
+    expect(screen.queryByTestId('routines-zone')).not.toBeInTheDocument();
   });
 
   it('words the last run from its outcome, on the routine’s own zone', async () => {
@@ -228,6 +262,41 @@ describe('RoutinesSettings — the edit sheet', () => {
     await userEvent.type(field, 'Tell me how the long ride went.');
     await userEvent.click(screen.getByTestId('routine-editor-save'));
     expect(api.update).toHaveBeenCalledWith('r-week', { instruction: 'Tell me how the long ride went.' });
+  });
+
+  it('draws a routine that runs after an activity its sport and shortest time, and no day or hour', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, fuelling]));
+    api.update.mockResolvedValue({ ...fuelling, event: { sport: 'running', min_minutes: 60 } });
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-fuel'));
+    const sheet = await screen.findByTestId('routine-editor');
+    expect(within(sheet).queryByTestId('routine-editor-hour')).not.toBeInTheDocument();
+    expect(within(sheet).queryByTestId('routine-editor-day-mon')).not.toBeInTheDocument();
+    expect(within(sheet).getByTestId('routine-editor-sport')).toHaveValue('cycling');
+    const minutes = within(sheet).getByTestId('routine-editor-min-minutes');
+    expect(minutes).toHaveValue('90');
+    await userEvent.selectOptions(within(sheet).getByTestId('routine-editor-sport'), 'running');
+    await userEvent.clear(minutes);
+    await userEvent.type(minutes, '60');
+    await userEvent.click(within(sheet).getByTestId('routine-editor-save'));
+    expect(api.update).toHaveBeenCalledWith('r-fuel', { event: { sport: 'running', min_minutes: 60 } });
+  });
+
+  it('holds back a shortest activity out of range, and sends any sport and any length as nulls', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, fuelling]));
+    api.update.mockResolvedValue({ ...fuelling, event: { sport: null, min_minutes: null } });
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-fuel'));
+    const minutes = await screen.findByTestId('routine-editor-min-minutes');
+    await userEvent.clear(minutes);
+    await userEvent.type(minutes, '5');
+    await userEvent.click(screen.getByTestId('routine-editor-save'));
+    expect(api.update).not.toHaveBeenCalled();
+    expect(minutes).toHaveAttribute('aria-invalid', 'true');
+    await userEvent.clear(minutes);
+    await userEvent.selectOptions(screen.getByTestId('routine-editor-sport'), 'any');
+    await userEvent.click(screen.getByTestId('routine-editor-save'));
+    expect(api.update).toHaveBeenCalledWith('r-fuel', { event: { sport: null, min_minutes: null } });
   });
 
   it('holds back a routine left with no day', async () => {

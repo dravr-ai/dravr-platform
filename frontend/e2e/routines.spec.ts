@@ -68,6 +68,29 @@ test.describe('Routines in Settings', () => {
     expect(calls.patched).toEqual([{ id: 'r-week', body: { days: ['sat', 'sun'], hour: 19 } }]);
   });
 
+  test('lists a routine that runs after an activity by its activities, and edits its sport and shortest time', async ({ page }) => {
+    const calls = await mockRoutines(page, populatedRoutines());
+    await openRoutines(page);
+    await expect(page.getByTestId('routine-schedule-r-run-pace')).toHaveAttribute('data-trigger', 'activity');
+    await expect(page.getByTestId('routine-schedule-r-week')).toHaveAttribute('data-trigger', 'schedule');
+    await page.getByTestId('routine-edit-r-run-pace').click();
+    const sheet = page.getByTestId('routine-editor');
+    await expect(sheet).toBeVisible();
+    // A routine that runs after an activity has no day and no hour to pick.
+    await expect(sheet.getByTestId('routine-editor-hour')).toHaveCount(0);
+    await expect(sheet.getByTestId('routine-editor-day-mon')).toHaveCount(0);
+    await expect(sheet.getByTestId('routine-editor-sport')).toHaveValue('running');
+    await sheet.getByTestId('routine-editor-sport').selectOption('cycling');
+    await sheet.getByTestId('routine-editor-min-minutes').fill('5');
+    await sheet.getByTestId('routine-editor-save').click();
+    await expect(sheet.getByTestId('routine-editor-min-minutes')).toHaveAttribute('aria-invalid', 'true');
+    expect(calls.patched).toEqual([]);
+    await sheet.getByTestId('routine-editor-min-minutes').fill('90');
+    await sheet.getByTestId('routine-editor-save').click();
+    await expect(sheet).toHaveCount(0);
+    expect(calls.patched).toEqual([{ id: 'r-run-pace', body: { event: { sport: 'cycling', min_minutes: 90 } } }]);
+  });
+
   test('offers a built-in no delete, and deletes a user-built routine once confirmed', async ({ page }) => {
     const calls = await mockRoutines(page, populatedRoutines());
     await openRoutines(page);

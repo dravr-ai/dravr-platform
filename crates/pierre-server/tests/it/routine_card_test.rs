@@ -35,24 +35,30 @@ use pierre_chat_pipeline::{
     SurfaceProfile, SurfaceRequest, TurnOrigin, TurnRequest,
 };
 use pierre_contremaitre::messaging_strings::{
-    KEY_ROUTINES_CARD_ASKS, KEY_ROUTINES_CARD_CHANGED, KEY_ROUTINES_CARD_CONFIRM,
-    KEY_ROUTINES_CARD_CONFIRMED, KEY_ROUTINES_CARD_DECLINED, KEY_ROUTINES_CARD_ELSEWHERE,
+    KEY_ROUTINES_CARD_ASKS, KEY_ROUTINES_CARD_CHANGED, KEY_ROUTINES_CARD_CHANGED_EVENT,
+    KEY_ROUTINES_CARD_CONFIRM, KEY_ROUTINES_CARD_CONFIRMED, KEY_ROUTINES_CARD_CONFIRMED_EVENT,
+    KEY_ROUTINES_CARD_DECLINED, KEY_ROUTINES_CARD_ELSEWHERE, KEY_ROUTINES_CARD_EVENT_NOTE,
     KEY_ROUTINES_CARD_EXPIRED, KEY_ROUTINES_CARD_GONE, KEY_ROUTINES_CARD_HEADING_CHANGE,
     KEY_ROUTINES_CARD_HEADING_CREATE, KEY_ROUTINES_CARD_LIMIT, KEY_ROUTINES_CARD_NOT_NOW,
     KEY_ROUTINES_CARD_NO_BUTTONS, KEY_ROUTINES_CARD_PENDING, KEY_ROUTINES_CARD_REFUSED_DAYS,
-    KEY_ROUTINES_CARD_REFUSED_HOUR, KEY_ROUTINES_CARD_REFUSED_INSTRUCTION,
+    KEY_ROUTINES_CARD_REFUSED_EVENT, KEY_ROUTINES_CARD_REFUSED_HOUR,
+    KEY_ROUTINES_CARD_REFUSED_INSTRUCTION, KEY_ROUTINES_CARD_REFUSED_MIXED,
     KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_REFUSED_TITLE,
     KEY_ROUTINES_CARD_REFUSED_UNREADABLE, KEY_ROUTINES_CARD_ROUTINE_MISSING,
-    KEY_ROUTINES_CARD_WHAT, KEY_ROUTINES_CARD_WHEN, KEY_ROUTINES_CARD_WHERE,
-    KEY_ROUTINES_CARD_WHO_ME, KEY_ROUTINES_DAYS_EVERY_DAY, KEY_ROUTINES_DAYS_FRI,
-    KEY_ROUTINES_DAYS_MON, KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN, KEY_ROUTINES_DAYS_THU,
-    KEY_ROUTINES_DAYS_TUE, KEY_ROUTINES_DAYS_WED, KEY_ROUTINES_DAYS_WEEKDAYS,
-    KEY_ROUTINES_DAYS_WEEKENDS,
+    KEY_ROUTINES_CARD_WHAT, KEY_ROUTINES_CARD_WHEN, KEY_ROUTINES_CARD_WHEN_EVENT,
+    KEY_ROUTINES_CARD_WHERE, KEY_ROUTINES_CARD_WHO_ME, KEY_ROUTINES_DAYS_EVERY_DAY,
+    KEY_ROUTINES_DAYS_FRI, KEY_ROUTINES_DAYS_MON, KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN,
+    KEY_ROUTINES_DAYS_THU, KEY_ROUTINES_DAYS_TUE, KEY_ROUTINES_DAYS_WED,
+    KEY_ROUTINES_DAYS_WEEKDAYS, KEY_ROUTINES_DAYS_WEEKENDS, KEY_ROUTINES_EVENT_ANY,
+    KEY_ROUTINES_EVENT_ANY_MIN, KEY_ROUTINES_EVENT_CYCLING, KEY_ROUTINES_EVENT_CYCLING_MIN,
+    KEY_ROUTINES_EVENT_RUNNING, KEY_ROUTINES_EVENT_RUNNING_MIN, KEY_ROUTINES_EVENT_SWIMMING,
+    KEY_ROUTINES_EVENT_SWIMMING_MIN,
 };
 use pierre_core::models::messaging::{ChannelType, MessageContent};
 use pierre_core::models::{
-    ConversationTurnId, CustomDraft, Routine, RoutineKind, RoutineScope, RoutineState, Schedule,
-    TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
+    ActivityFilter, ConversationTurnId, CustomDraft, Routine, RoutineKind, RoutineScope,
+    RoutineState, RoutineTrigger, Schedule, SportFamily, TenantId, Weekdays,
+    MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
@@ -102,7 +108,7 @@ fn block(body: &str) -> String {
 }
 
 /// Every string a card renders, with how many placeholders it takes.
-const CARD_STRINGS: [(&str, usize); 35] = [
+const CARD_STRINGS: [(&str, usize); 49] = [
     (KEY_ROUTINES_CARD_HEADING_CREATE, 1),
     (KEY_ROUTINES_CARD_HEADING_CHANGE, 1),
     (KEY_ROUTINES_CARD_WHEN, 3),
@@ -138,6 +144,20 @@ const CARD_STRINGS: [(&str, usize); 35] = [
     (KEY_ROUTINES_DAYS_FRI, 0),
     (KEY_ROUTINES_DAYS_SAT, 0),
     (KEY_ROUTINES_DAYS_SUN, 0),
+    (KEY_ROUTINES_CARD_WHEN_EVENT, 1),
+    (KEY_ROUTINES_CARD_EVENT_NOTE, 0),
+    (KEY_ROUTINES_CARD_CONFIRMED_EVENT, 2),
+    (KEY_ROUTINES_CARD_CHANGED_EVENT, 2),
+    (KEY_ROUTINES_CARD_REFUSED_EVENT, 2),
+    (KEY_ROUTINES_CARD_REFUSED_MIXED, 0),
+    (KEY_ROUTINES_EVENT_ANY, 0),
+    (KEY_ROUTINES_EVENT_ANY_MIN, 1),
+    (KEY_ROUTINES_EVENT_RUNNING, 0),
+    (KEY_ROUTINES_EVENT_RUNNING_MIN, 1),
+    (KEY_ROUTINES_EVENT_CYCLING, 0),
+    (KEY_ROUTINES_EVENT_CYCLING_MIN, 1),
+    (KEY_ROUTINES_EVENT_SWIMMING, 0),
+    (KEY_ROUTINES_EVENT_SWIMMING_MIN, 1),
 ];
 
 /// What `key` renders to with `args`, as the tests word every string.
@@ -1702,5 +1722,184 @@ async fn someone_elses_card_does_not_sweep_a_lapsed_one_before_it_is_logged() {
         drafts_waiting(&desk, &owner).await,
         0,
         "bug: a card that lapsed a month ago is kept for ever"
+    );
+}
+
+/// What the owner asks for when a routine should follow each long ride.
+const ASK_AFTER_RIDES: &str = "After each ride of ninety minutes or more, could you please tell                                me whether I fuelled enough for the duration of that ride?";
+const FUELLING: &str = "Tell me whether I fuelled enough for this ride.";
+
+/// The model's reply proposing the fuelling check.
+fn fuelling_block() -> String {
+    block(&format!(
+        "title: Fuelling check\non: activity\nsport: ride\nmin: 90\ndo: {FUELLING}"
+    ))
+}
+
+/// A routine that runs after an activity is confirmed with the same card: it
+/// says after which activities, in place of days and an hour, and Confirm
+/// makes a routine with no slot and no wake.
+#[tokio::test]
+async fn a_confirmed_event_card_creates_a_routine_with_no_wake() {
+    let desk = desk().await;
+    let owner = desk.owner.clone();
+    let after_rides = rendered(KEY_ROUTINES_EVENT_CYCLING_MIN, &["90"]);
+
+    let reply = say(&desk, Sent::by(&owner, ASK_AFTER_RIDES), &fuelling_block()).await;
+
+    assert!(
+        reply
+            .content
+            .contains(&rendered(KEY_ROUTINES_CARD_WHEN_EVENT, &[&after_rides])),
+        "bug: the card does not say after which activities the routine runs: {}",
+        reply.content
+    );
+    assert!(
+        reply
+            .content
+            .contains(&format!("[{KEY_ROUTINES_CARD_EVENT_NOTE}]")),
+        "bug: the card does not say it runs once per activity and stays quiet when its owner is busy"
+    );
+    assert!(
+        !reply
+            .content
+            .contains(&format!("[{KEY_ROUTINES_CARD_WHEN}]")),
+        "bug: a routine an activity fires is shown with days and an hour: {}",
+        reply.content
+    );
+    assert!(
+        routines(&desk, &owner).await.is_empty(),
+        "bug: an event routine existed before its card was confirmed"
+    );
+
+    let answer = press(&desk, &owner, &reply.confirm()).await;
+
+    let made = routines(&desk, &owner).await;
+    assert_eq!(made.len(), 1, "bug: Confirm made other than one routine");
+    let routine = &made[0];
+    assert_eq!(
+        (
+            routine.trigger,
+            routine.next_slot,
+            routine.next_fire,
+            routine.state,
+            routine
+                .custom
+                .as_ref()
+                .map(|custom| custom.instruction.as_str()),
+        ),
+        (
+            Some(RoutineTrigger::ActivityLanded(
+                ActivityFilter::try_new(Some(SportFamily::Cycling), Some(90)).unwrap()
+            )),
+            None,
+            None,
+            RoutineState::Active,
+            Some(FUELLING),
+        ),
+        "bug: the routine is not the one the card showed, or was given a slot"
+    );
+    assert!(
+        desk.scheduler.queued().is_empty(),
+        "bug: a wake was queued for a routine an activity fires: {:?}",
+        desk.scheduler.queued()
+    );
+    assert_eq!(
+        answer,
+        rendered(
+            KEY_ROUTINES_CARD_CONFIRMED_EVENT,
+            &["Fuelling check", &after_rides]
+        ),
+        "bug: the answer does not name the routine and the activities it runs after"
+    );
+}
+
+/// A routine keeps the trigger it was created with: a card may change an
+/// event routine's sport or shortest activity, never give it an hour, and a
+/// block that asks for both a schedule and an activity makes no card.
+#[tokio::test]
+async fn an_event_routine_is_edited_by_its_filter_and_never_given_a_schedule() {
+    let desk = desk().await;
+    teach_the_block(&desk);
+    let owner = desk.owner.clone();
+    let created = say(&desk, Sent::by(&owner, ASK_AFTER_RIDES), &fuelling_block()).await;
+    press(&desk, &owner, &created.confirm()).await;
+    let fuelling = routines(&desk, &owner).await.remove(0);
+    let calls = desk.model.calls_so_far();
+    let shorter = "Could you please make my fuelling check run after rides of an hour or                    more, instead of only after the ninety minute ones?";
+
+    let reply = say(&desk, Sent::by(&owner, shorter), &block("ref: r1\nmin: 1h")).await;
+
+    let told = sent_to_the_model(&desk, calls, shorter);
+    assert!(
+        told.contains("r1 · after each ride ≥ 90 min · on · \"Fuelling check\""),
+        "bug: the model was not told when the event routine it may refer to runs: {told}"
+    );
+    let an_hour = rendered(KEY_ROUTINES_EVENT_CYCLING_MIN, &["60"]);
+    assert!(
+        reply
+            .content
+            .contains(&rendered(KEY_ROUTINES_CARD_WHEN_EVENT, &[&an_hour])),
+        "bug: the change card does not show the new shortest activity on the same sport: {}",
+        reply.content
+    );
+    let answer = press(&desk, &owner, &reply.confirm()).await;
+    assert_eq!(
+        answer,
+        rendered(
+            KEY_ROUTINES_CARD_CHANGED_EVENT,
+            &["Fuelling check", &an_hour]
+        ),
+        "bug: a confirmed change to an event routine was not answered as changed"
+    );
+    let after = routines(&desk, &owner).await;
+    assert_eq!(
+        (after.len(), after[0].id, after[0].trigger, &after[0].custom),
+        (
+            1,
+            fuelling.id,
+            Some(RoutineTrigger::ActivityLanded(
+                ActivityFilter::try_new(Some(SportFamily::Cycling), Some(60)).unwrap()
+            )),
+            &fuelling.custom
+        ),
+        "bug: the change moved more than the shortest activity it was asked to"
+    );
+
+    for (body, key) in [
+        ("ref: r1\nhour: 7", KEY_ROUTINES_CARD_REFUSED_MIXED),
+        (
+            "on: activity\ndays: sat\ndo: Tell me how the long ride went.",
+            KEY_ROUTINES_CARD_REFUSED_MIXED,
+        ),
+        (
+            "on: activity\nmin: 5\ndo: Tell me how that session went.",
+            KEY_ROUTINES_CARD_REFUSED_EVENT,
+        ),
+        (
+            "on: activity\nsport: golf\ndo: Tell me how that round went.",
+            KEY_ROUTINES_CARD_REFUSED_EVENT,
+        ),
+    ] {
+        let refused = say(&desk, Sent::by(&owner, shorter), &block(body)).await;
+        assert!(
+            refused.actions.is_empty(),
+            "bug: a block no routine can be made from still earned a card: {body}"
+        );
+        assert!(
+            refused.content.contains(&format!("[{key}]")),
+            "bug: {body} was not refused with [{key}]: {}",
+            refused.content
+        );
+    }
+    assert_eq!(
+        routines(&desk, &owner).await,
+        after,
+        "bug: a refused block changed the routine"
+    );
+    assert!(
+        desk.scheduler.queued().is_empty(),
+        "bug: an edit of an event routine queued a wake: {:?}",
+        desk.scheduler.queued()
     );
 }

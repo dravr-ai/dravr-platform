@@ -15,6 +15,22 @@ export type RoutineState = 'active' | 'paused';
 export type RoutineDay = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 
 /**
+ * What makes a routine run: days at an hour, or each activity its owner
+ * syncs that its `event` lets through. Fixed when the routine is made.
+ */
+export type RoutineTriggerKind = 'schedule' | 'activity';
+
+/** A sport a routine that runs after an activity may be about. */
+export type RoutineSport = 'running' | 'cycling' | 'swimming';
+
+/** Which activities run an `activity` routine: both null is every one. */
+export interface RoutineEvent {
+  sport: RoutineSport | null;
+  /** The shortest activity, in minutes moved, 10 to 600. */
+  min_minutes: number | null;
+}
+
+/**
  * What a routine's last firing did: it posted; its reply was `withheld` or it
  * found nothing (`empty`), both "nothing to report"; a gate `held` it; or it
  * was `skipped` for lack of anything to run on.
@@ -34,6 +50,8 @@ export interface RoutineControls {
   resume: boolean;
   days: boolean;
   hour: boolean;
+  /** Its sport and shortest activity can be changed: an `activity` routine's. */
+  event: boolean;
   instruction: boolean;
   push: boolean;
   /** False for a built-in: it can be paused, never removed. */
@@ -48,9 +66,13 @@ export interface RoutineItem {
   title: string | null;
   scope: RoutineScope;
   state: RoutineState;
+  trigger: RoutineTriggerKind;
+  /** The activities that run it; null for a `schedule` routine. */
+  event: RoutineEvent | null;
+  /** Empty for an `activity` routine. */
   days: RoutineDay[];
-  /** Owner-local hour, 5 to 23. */
-  hour: number;
+  /** Owner-local hour, 5 to 23; null for an `activity` routine. */
+  hour: number | null;
   /** IANA zone the hour is read on; "UTC" when the owner has set none. */
   zone: string;
   /** What a user-built routine does; null for a built-in. */
@@ -61,7 +83,7 @@ export interface RoutineItem {
   push: boolean;
   controls: RoutineControls;
   last_run: RoutineLastRun | null;
-  /** RFC 3339, or null while nothing is due (a paused routine). */
+  /** RFC 3339, or null while nothing is due (a paused routine, an `activity` one). */
   next_run: string | null;
 }
 
@@ -79,6 +101,8 @@ export interface RoutineUpdate {
   paused?: boolean;
   days?: RoutineDay[];
   hour?: number;
+  /** An `activity` routine's filter, whole; refused on a `schedule` one. */
+  event?: RoutineEvent;
   instruction?: string;
   title?: string;
   push?: boolean;

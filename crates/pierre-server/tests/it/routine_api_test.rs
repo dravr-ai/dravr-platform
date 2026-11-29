@@ -17,11 +17,12 @@ use std::sync::Arc;
 use axum::Router;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::models::{
-    CheckInCadence, CustomDraft, LeftOut, Routine, RoutineKind, RoutineScope, RoutineState,
-    RunOutcome, Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
+    ActivityFilter, CheckInCadence, CustomDraft, LeftOut, Routine, RoutineKind, RoutineScope,
+    RoutineState, RoutineTrigger, RunOutcome, Schedule, SportFamily, TenantId, Weekdays,
+    MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
 };
 use pierre_database::backends::factory::DatabaseBackend;
-use pierre_database::repositories::NewRoutineRun;
+use pierre_database::repositories::{NewBuiltinRoutine, NewRoutineRun};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::user_routines::UserRoutinesRoutes;
 use pierre_services::user_routines::{self, Owner, Written};
@@ -75,6 +76,32 @@ impl Desk {
         }
     }
 
+    /// A routine `self.me` built to run after each ride of ninety minutes or
+    /// more, as its card creates it.
+    async fn built_after_rides(&self) -> Routine {
+        let repos = &self.res.common.repos;
+        let filter = ActivityFilter::try_new(Some(SportFamily::Cycling), Some(90))
+            .expect("bug: a filter in range was refused");
+        let draft = CustomDraft::try_after_activity(
+            filter,
+            "Tell me whether I fuelled enough for this ride.",
+            Some("Fuelling check"),
+            RoutineScope::Me,
+            false,
+        )
+        .expect("bug: a valid routine was refused");
+        let owner = Owner::resolve(repos, self.me.id, self.me.tenant)
+            .await
+            .unwrap();
+        match user_routines::create(repos, None, owner, &draft, Timestamp::now())
+            .await
+            .unwrap()
+        {
+            Written::Done(routine) => *routine,
+            other => panic!("bug: a routine under the limit was not created: {other:?}"),
+        }
+    }
+
     /// The caller's check-in, on the daily cadence.
     async fn check_in(&self) -> Routine {
         let repos = &self.res.common.repos;
@@ -97,14 +124,16 @@ impl Desk {
             .common
             .repos
             .routines
-            .ensure_builtin_routine(
-                self.me.tenant,
-                self.me.id,
-                RoutineKind::MorningBrief,
-                RoutineScope::Roster,
-                Schedule::try_new(Weekdays::EVERY_DAY, MORNING_BRIEF_HOUR).unwrap(),
-                Timestamp::now(),
-            )
+            .ensure_builtin_routine(&NewBuiltinRoutine {
+                tenant_id: self.me.tenant,
+                owner: self.me.id,
+                kind: RoutineKind::MorningBrief,
+                scope: RoutineScope::Roster,
+                trigger: RoutineTrigger::Schedule(
+                    Schedule::try_new(Weekdays::EVERY_DAY, MORNING_BRIEF_HOUR).unwrap(),
+                ),
+                at: Timestamp::now(),
+            })
             .await
             .unwrap();
         self.builtin(RoutineKind::MorningBrief).await
@@ -221,7 +250,7 @@ async fn the_list_shows_the_built_ins_beside_what_the_owner_built() {
     assert_eq!(
         mine["controls"],
         json!({
-            "pause": true, "resume": false, "days": true, "hour": true,
+            "pause": true, "resume": false, "days": true, "hour": true, "event": false,
             "instruction": true, "push": true, "delete": true,
         }),
         "bug: an active routine its owner built does not allow what it should"
@@ -243,7 +272,7 @@ async fn the_list_shows_the_built_ins_beside_what_the_owner_built() {
     assert_eq!(
         check_in["controls"],
         json!({
-            "pause": true, "resume": false, "days": false, "hour": false,
+            "pause": true, "resume": false, "days": false, "hour": false, "event": false,
             "instruction": false, "push": false, "delete": false,
         }),
         "bug: the check-in offers a control its cadence setting owns"
@@ -251,7 +280,7 @@ async fn the_list_shows_the_built_ins_beside_what_the_owner_built() {
     assert_eq!(
         row(&list, brief.id)["controls"],
         json!({
-            "pause": true, "resume": false, "days": false, "hour": true,
+            "pause": true, "resume": false, "days": false, "hour": true, "event": false,
             "instruction": false, "push": false, "delete": false,
         }),
         "bug: the brief does not offer exactly a pause and an hour"
@@ -691,5 +720,159 @@ async fn a_routine_confirmed_in_another_tenant_lives_at_home_and_is_listed_from_
     assert!(
         kinds(&d.list(&host.auth).await).is_empty(),
         "bug: the second tenant's owner sees a member's routine"
+    );
+}
+
+/// The reaction to a synced workout has no control of its own: its routine
+/// is not listed, and cannot be reached to pause, change or delete.
+#[tokio::test]
+async fn the_reactions_own_routine_is_not_in_the_list() {
+    let d = desk("reaction").await;
+    let built = d.built("Legs check").await;
+    d.res
+        .common
+        .repos
+        .routines
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: d.me.tenant,
+            owner: d.me.id,
+            kind: RoutineKind::ActivityLanded,
+            scope: RoutineScope::Me,
+            trigger: RoutineTrigger::ActivityLanded(ActivityFilter::default()),
+            at: Timestamp::now(),
+        })
+        .await
+        .unwrap();
+    let reaction = d.builtin(RoutineKind::ActivityLanded).await;
+
+    let list = d.list(&d.me.auth).await;
+
+    assert_eq!(
+        kinds(&list),
+        ["custom"],
+        "bug: the reaction's routine is listed to its owner"
+    );
+    assert_eq!(
+        row(&list, built.id)["id"],
+        json!(built.id.to_string()),
+        "bug: hiding the reaction hid what the owner built"
+    );
+    let (paused, body) = d
+        .patch(reaction.id, &d.me.auth, &json!({"paused": true}))
+        .await;
+    assert_eq!(
+        paused, 404,
+        "bug: the reaction's routine could be reached to pause it: {body}"
+    );
+    let (deleted, body) = d.delete(reaction.id, &d.me.auth).await;
+    assert_eq!(
+        deleted, 404,
+        "bug: the reaction's routine could be reached to delete it: {body}"
+    );
+    assert_eq!(
+        d.stored(&reaction).await,
+        Some(reaction),
+        "bug: a refused change still touched the reaction's routine"
+    );
+}
+
+/// A routine that runs after an activity is listed with its filter and no
+/// day, hour or next run; its filter can be changed, and what makes it fire
+/// cannot.
+#[tokio::test]
+async fn an_event_routine_lists_its_filter_and_refuses_an_hour() {
+    let d = desk("event").await;
+    let scheduled = d.built("Legs check").await;
+    let fuelling = d.built_after_rides().await;
+
+    let list = d.list(&d.me.auth).await;
+
+    let mine = row(&list, fuelling.id);
+    assert_eq!(
+        json!({
+            "kind": mine["kind"], "trigger": mine["trigger"], "event": mine["event"],
+            "days": mine["days"], "hour": mine["hour"], "next_run": mine["next_run"],
+            "state": mine["state"],
+        }),
+        json!({
+            "kind": "custom", "trigger": "activity",
+            "event": {"sport": "cycling", "min_minutes": 90},
+            "days": [], "hour": null, "next_run": null, "state": "active",
+        }),
+        "bug: a routine that runs after an activity is not listed by its filter alone"
+    );
+    assert_eq!(
+        mine["controls"],
+        json!({
+            "pause": true, "resume": false, "days": false, "hour": false, "event": true,
+            "instruction": true, "push": true, "delete": true,
+        }),
+        "bug: an event routine offers a day or an hour, or no way to change its filter"
+    );
+    let other = row(&list, scheduled.id);
+    assert_eq!(
+        (
+            &other["trigger"],
+            &other["event"],
+            &other["controls"]["event"]
+        ),
+        (&json!("schedule"), &Value::Null, &json!(false)),
+        "bug: a scheduled routine is listed as fired by an activity"
+    );
+    assert_eq!(
+        list["active_custom"],
+        json!(2),
+        "bug: an event routine does not count toward the limit on active ones"
+    );
+
+    for body in [json!({"hour": 7}), json!({"days": ["mon"]})] {
+        let (status, refused) = d.patch(fuelling.id, &d.me.auth, &body).await;
+        assert_eq!(
+            (status, &refused["details"]["reason"]),
+            (400, &json!("trigger_fixed")),
+            "bug: {body} was not refused on a routine an activity fires: {refused}"
+        );
+    }
+    let on_a_schedule = json!({"event": {"sport": "running", "min_minutes": null}});
+    let (status, refused) = d.patch(scheduled.id, &d.me.auth, &on_a_schedule).await;
+    assert_eq!(
+        (status, &refused["details"]["reason"]),
+        (400, &json!("trigger_fixed")),
+        "bug: an activity filter was accepted on a scheduled routine: {refused}"
+    );
+    let too_short = json!({"event": {"sport": null, "min_minutes": 5}});
+    let (status, refused) = d.patch(fuelling.id, &d.me.auth, &too_short).await;
+    assert_eq!(
+        status, 400,
+        "bug: a shortest activity of five minutes was accepted: {refused}"
+    );
+    assert_eq!(
+        d.stored(&fuelling).await,
+        Some(fuelling.clone()),
+        "bug: a refused change still touched the routine"
+    );
+
+    let runs = json!({"event": {"sport": "running", "min_minutes": null}, "title": "Run check"});
+    let (status, moved) = d.patch(fuelling.id, &d.me.auth, &runs).await;
+    assert_eq!(
+        (status, &moved["event"], &moved["title"], &moved["trigger"]),
+        (
+            200,
+            &json!({"sport": "running", "min_minutes": null}),
+            &json!("Run check"),
+            &json!("activity")
+        ),
+        "bug: an event routine's filter and name were not changed: {moved}"
+    );
+    let stored = d.stored(&fuelling).await.expect("bug: the routine is gone");
+    assert_eq!(
+        (stored.trigger, stored.next_fire),
+        (
+            Some(RoutineTrigger::ActivityLanded(
+                ActivityFilter::try_new(Some(SportFamily::Running), None).unwrap()
+            )),
+            None
+        ),
+        "bug: the stored routine did not take the filter, or was given a firing"
     );
 }

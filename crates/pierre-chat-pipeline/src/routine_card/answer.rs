@@ -7,19 +7,20 @@
 use dravr_tronc::dates::civil_clock::format_civil_day;
 use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::messaging_strings::{
-    MessagingStringsRegistry, KEY_ROUTINES_CARD_CHANGED, KEY_ROUTINES_CARD_CONFIRMED,
-    KEY_ROUTINES_CARD_DECLINED, KEY_ROUTINES_CARD_ELSEWHERE, KEY_ROUTINES_CARD_EXPIRED,
-    KEY_ROUTINES_CARD_GONE, KEY_ROUTINES_CARD_LIMIT, KEY_ROUTINES_CARD_ROUTINE_MISSING,
+    MessagingStringsRegistry, KEY_ROUTINES_CARD_CHANGED, KEY_ROUTINES_CARD_CHANGED_EVENT,
+    KEY_ROUTINES_CARD_CONFIRMED, KEY_ROUTINES_CARD_CONFIRMED_EVENT, KEY_ROUTINES_CARD_DECLINED,
+    KEY_ROUTINES_CARD_ELSEWHERE, KEY_ROUTINES_CARD_EXPIRED, KEY_ROUTINES_CARD_GONE,
+    KEY_ROUTINES_CARD_LIMIT, KEY_ROUTINES_CARD_ROUTINE_MISSING,
 };
 use pierre_core::errors::AppResult;
-use pierre_core::models::{CustomDraft, RoutineScope, TenantId, MAX_ACTIVE_CUSTOM_ROUTINES};
+use pierre_core::models::{TenantId, MAX_ACTIVE_CUSTOM_ROUTINES};
 use pierre_core::usage_log::{self, LimitHit};
 use pierre_database::repositories::{ClaimOutcome, ROUTINE_DRAFT_ACTION};
 use pierre_services::user_routines::{self, Change, Owner, Written};
 use tracing::info;
 use uuid::Uuid;
 
-use super::wording::{clock, days_phrase, refusal_line};
+use super::wording::{clock, days_phrase, event_phrase, refusal_line};
 use super::{parked, report_lapsed, CardChoice, Drafter, Offer, ParkedDraft};
 use crate::ChatPipelineContext;
 
@@ -46,7 +47,8 @@ pub(crate) struct CardTap<'a> {
 /// The one line answering a press on the `choice` button of the card on
 /// draft `token`.
 ///
-/// Confirm creates or changes the routine and queues its wake, once: the
+/// Confirm creates or changes the routine and, for a scheduled one, queues
+/// its wake, once: the
 /// claim is single use, so a second press answers that the card was already
 /// answered. At the limit it answers so and keeps the draft, so the owner
 /// can pause a routine and press again. Not now discards the draft.
@@ -161,26 +163,21 @@ async fn confirm(
     let scheduler = ctx.routine_scheduler.as_deref();
     let now = Timestamp::now();
     let written = match draft.routine_id {
-        None => {
-            let validated = CustomDraft::try_new(
-                draft.weekdays(),
-                draft.hour,
-                &draft.instruction,
-                Some(&draft.title),
-                RoutineScope::Me,
-                draft.asks,
-            );
-            match validated {
-                Ok(validated) => {
-                    user_routines::create(repos, scheduler, owner, &validated, now).await?
-                }
-                Err(refusal) => Written::Refused(refusal),
+        None => match draft.validated() {
+            Ok(validated) => {
+                user_routines::create(repos, scheduler, owner, &validated, now).await?
             }
-        }
+            Err(refusal) => Written::Refused(refusal),
+        },
         Some(id) => {
+            // A routine keeps the trigger it was created with: the card
+            // changes the days and hour of a scheduled one, the filter of one
+            // an activity fires.
+            let timed = draft.event.is_none();
             let change = Change {
-                days: Some(draft.weekdays()),
-                hour: Some(draft.hour),
+                days: timed.then(|| draft.weekdays()),
+                hour: timed.then_some(draft.hour),
+                filter: draft.event,
                 instruction: Some(draft.instruction.clone()),
                 title: Some(draft.title.clone()),
                 asks: Some(draft.asks),
@@ -209,6 +206,14 @@ async fn confirm(
         kind = routine.kind.as_str(),
         "routine card confirmed"
     );
+    if let Some(filter) = draft.event {
+        let after = event_phrase(strings, tap.locale, filter);
+        let key = match draft.offer() {
+            Offer::Change => KEY_ROUTINES_CARD_CHANGED_EVENT,
+            Offer::Create => KEY_ROUTINES_CARD_CONFIRMED_EVENT,
+        };
+        return Ok(strings.render(key, tap.locale, &[&draft.title, &after]));
+    }
     let days = days_phrase(strings, tap.locale, draft.weekdays());
     let hour = clock(draft.hour);
     Ok(match draft.offer() {

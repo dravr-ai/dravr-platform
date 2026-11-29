@@ -7,11 +7,14 @@
 import { instantMs } from '@pierre/shared-types';
 import type {
   RoutineDay,
+  RoutineEvent,
   RoutineItem,
   RoutineKind,
   RoutineList,
   RoutineRunOutcome,
+  RoutineSport,
   RoutineState,
+  RoutineTriggerKind,
   RoutineUpdate,
 } from '@pierre/shared-types';
 import { apiErrorStatus, refusalCode, refusalReason } from './apiError';
@@ -30,6 +33,13 @@ export const ROUTINE_INSTRUCTION_MAX = 500;
 
 /** The longest name a user-built routine may carry. */
 export const ROUTINE_TITLE_MAX = 60;
+
+/** The shortest activity a routine that runs after one may ask for, in minutes. */
+export const ROUTINE_EVENT_MINUTES_MIN = 10;
+export const ROUTINE_EVENT_MINUTES_MAX = 600;
+
+/** The sports a routine that runs after an activity may be about, as its sheet lists them. */
+export const ROUTINE_SPORTS: readonly RoutineSport[] = ['running', 'cycling', 'swimming'];
 
 /** The catalogue keys the Routines section reads, in one table for web and mobile. */
 export const ROUTINE_KEYS = {
@@ -68,6 +78,10 @@ export const ROUTINE_KEYS = {
   pushLabel: 'routines.settings.editor.pushLabel',
   noDay: 'routines.settings.editor.noDay',
   instructionLength: 'routines.settings.editor.instructionLength',
+  sportLabel: 'routines.settings.editor.sportLabel',
+  minLabel: 'routines.settings.editor.minLabel',
+  anySport: 'routines.settings.editor.anySport',
+  minRange: 'routines.settings.editor.minRange',
   briefMore: 'routines.settings.editor.briefMore',
   builtIn: 'routines.settings.editor.builtIn',
   delete: 'routines.settings.editor.delete',
@@ -76,6 +90,25 @@ export const ROUTINE_KEYS = {
   deleteFailed: 'routines.settings.deleteFailed',
   deleted: 'routines.settings.deleted',
 } as const;
+
+/** What each sport is called in the sheet's picker. */
+export const ROUTINE_SPORT_NAME_KEY: Record<RoutineSport, string> = {
+  running: 'routines.settings.editor.sportRunning',
+  cycling: 'routines.settings.editor.sportCycling',
+  swimming: 'routines.settings.editor.sportSwimming',
+};
+
+/**
+ * When a routine that runs after an activity runs: one whole sentence per
+ * sport, with and without a shortest activity, so no language has to agree
+ * an article with a sport's name.
+ */
+export const ROUTINE_EVENT_KEY: Record<RoutineSport | 'any', { plain: string; timed: string }> = {
+  any: { plain: 'routines.settings.event.any', timed: 'routines.settings.event.anyMin' },
+  running: { plain: 'routines.settings.event.running', timed: 'routines.settings.event.runningMin' },
+  cycling: { plain: 'routines.settings.event.cycling', timed: 'routines.settings.event.cyclingMin' },
+  swimming: { plain: 'routines.settings.event.swimming', timed: 'routines.settings.event.swimmingMin' },
+};
 
 /** What each built-in is called; a user-built routine carries its own title. */
 export const ROUTINE_BUILT_IN_NAME_KEY: Record<Exclude<RoutineKind, 'custom'>, string> = {
@@ -107,6 +140,7 @@ export const ROUTINE_LAST_RUN_KEY: Record<RoutineRunOutcome, string> = {
 };
 
 const KINDS: readonly RoutineKind[] = ['check_in', 'morning_brief', 'custom'];
+const TRIGGERS: readonly RoutineTriggerKind[] = ['schedule', 'activity'];
 const STATES: readonly RoutineState[] = ['active', 'paused'];
 const OUTCOMES = Object.keys(ROUTINE_LAST_RUN_KEY) as readonly RoutineRunOutcome[];
 const CONTROLS = ['pause', 'resume', 'days', 'hour', 'instruction', 'push', 'delete'] as const;
@@ -115,12 +149,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
 
+/** Whether a value is the filter of a routine that runs after an activity. */
+function isRoutineEvent(value: unknown): value is RoutineEvent {
+  return (
+    isRecord(value) &&
+    (value.sport === null || ROUTINE_SPORTS.includes(value.sport as RoutineSport)) &&
+    (value.min_minutes === null || typeof value.min_minutes === 'number')
+  );
+}
+
 /**
  * Whether one row is a routine this client can draw: a kind, state and
- * outcome it has words for, days it knows, and every control answered.
+ * outcome it has words for, days it knows, and every control answered. A
+ * row that says what makes it run must say one this client knows: a
+ * schedule with its hour, or an activity with its filter.
  */
 export function isRoutineItem(value: unknown): value is RoutineItem {
   if (!isRecord(value)) return false;
+  const trigger = value.trigger ?? 'schedule';
+  if (!TRIGGERS.includes(trigger as RoutineTriggerKind)) return false;
+  const whenOk = trigger === 'activity' ? isRoutineEvent(value.event) : typeof value.hour === 'number';
   const run = value.last_run;
   const runOk =
     run === null ||
@@ -133,7 +181,7 @@ export function isRoutineItem(value: unknown): value is RoutineItem {
     (value.title === null || typeof value.title === 'string') &&
     Array.isArray(value.days) &&
     value.days.every((day) => ROUTINE_DAYS.includes(day as RoutineDay)) &&
-    typeof value.hour === 'number' &&
+    whenOk &&
     typeof value.zone === 'string' &&
     (value.instruction === null || typeof value.instruction === 'string') &&
     isRecord(controls) &&
@@ -147,12 +195,19 @@ export function isRoutineItem(value: unknown): value is RoutineItem {
  * proxy answers an unknown route with, a server that predates the route).
  * A row this build cannot draw — a kind a newer server added — is left out
  * and the rest stands, as the server itself skips a row it does not know.
+ * A row from a server that predates activity routines says nothing of what
+ * makes it run: it is a scheduled one, and is read as such.
  */
 export function parseRoutineList(value: unknown): RoutineList | null {
   if (!isRecord(value) || !Array.isArray(value.routines)) return null;
   if (typeof value.active_custom !== 'number' || typeof value.max_active_custom !== 'number') return null;
   return {
-    routines: value.routines.filter(isRoutineItem),
+    routines: value.routines.filter(isRoutineItem).map((routine) => ({
+      ...routine,
+      trigger: routine.trigger ?? 'schedule',
+      event: routine.event ?? null,
+      controls: { ...routine.controls, event: routine.controls.event ?? false },
+    })),
     active_custom: value.active_custom,
     max_active_custom: value.max_active_custom,
   };
@@ -199,12 +254,36 @@ export function routineDaysWords(t: Translate, language: string, days: readonly 
   return set.map((day) => routineDayName(day, language, 'short')).join(', ');
 }
 
-/** When a routine runs: its days and its hour, as `HH:00`. */
-export function routineScheduleWords(t: Translate, language: string, routine: Pick<RoutineItem, 'days' | 'hour'>): string {
+/** When a scheduled routine runs: its days and its hour, as `HH:00`. */
+export function routineScheduleWords(
+  t: Translate,
+  language: string,
+  routine: { days: readonly RoutineDay[]; hour: number },
+): string {
   return t(ROUTINE_KEYS.schedule, {
     days: routineDaysWords(t, language, routine.days),
     time: briefHourLabel(routine.hour),
   });
+}
+
+/** When a routine that runs after an activity runs: "After every ride of 90 min or more". */
+export function routineEventWords(t: Translate, event: RoutineEvent): string {
+  const keys = ROUTINE_EVENT_KEY[event.sport ?? 'any'];
+  return event.min_minutes === null ? t(keys.plain) : t(keys.timed, { minutes: event.min_minutes });
+}
+
+/**
+ * When a routine runs, whatever makes it run: after which activities, or on
+ * which days at which hour. Null for a row that says neither, which the list
+ * then draws without the line.
+ */
+export function routineWhenWords(
+  t: Translate,
+  language: string,
+  routine: Pick<RoutineItem, 'trigger' | 'event' | 'days' | 'hour'>,
+): string | null {
+  if (routine.trigger === 'activity') return routine.event === null ? null : routineEventWords(t, routine.event);
+  return routine.hour === null ? null : routineScheduleWords(t, language, { days: routine.days, hour: routine.hour });
 }
 
 /**
@@ -289,6 +368,7 @@ export function applyRoutineUpdate(routine: RoutineItem, update: RoutineUpdate):
     state: update.paused === undefined ? routine.state : update.paused ? 'paused' : 'active',
     days: update.days ?? routine.days,
     hour: update.hour ?? routine.hour,
+    event: update.event ?? routine.event,
     instruction: update.instruction ?? routine.instruction,
     title: update.title ?? routine.title,
     push: update.push ?? routine.push,
@@ -328,6 +408,10 @@ export interface RoutineDraft {
   title: string;
   days: RoutineDay[];
   hour: number;
+  /** The sport of the activities that run it; null for any. */
+  sport: RoutineSport | null;
+  /** The shortest activity as its field holds it: digits, or empty for any. */
+  minMinutes: string;
   instruction: string;
   push: boolean;
 }
@@ -337,7 +421,10 @@ export function routineDraft(routine: RoutineItem): RoutineDraft {
   return {
     title: routine.title ?? '',
     days: orderedDays(routine.days),
-    hour: routine.hour,
+    // An activity routine has no hour; the sheet never draws this one for it.
+    hour: routine.hour ?? ROUTINE_HOURS[0],
+    sport: routine.event?.sport ?? null,
+    minMinutes: routine.event?.min_minutes?.toString() ?? '',
     instruction: routine.instruction ?? '',
     push: routine.push,
   };
@@ -356,13 +443,28 @@ export function collapseInstruction(instruction: string): string {
 /** What keeps a draft from being saved; only the fields the routine lets its owner change are judged. */
 export interface RoutineDraftProblems {
   noDay: boolean;
+  /** The shortest activity is neither empty nor whole minutes in range. */
+  minRange: boolean;
   instructionLength: boolean;
+}
+
+/**
+ * The shortest activity a draft's field asks for: null for an empty field
+ * (any length), `undefined` for anything that is not whole minutes in range.
+ */
+export function draftMinMinutes(text: string): number | null | undefined {
+  const trimmed = text.trim();
+  if (trimmed === '') return null;
+  if (!/^\d{1,4}$/.test(trimmed)) return undefined;
+  const minutes = Number(trimmed);
+  return minutes >= ROUTINE_EVENT_MINUTES_MIN && minutes <= ROUTINE_EVENT_MINUTES_MAX ? minutes : undefined;
 }
 
 export function routineDraftProblems(routine: RoutineItem, draft: RoutineDraft): RoutineDraftProblems {
   const length = [...collapseInstruction(draft.instruction)].length;
   return {
     noDay: routine.controls.days && draft.days.length === 0,
+    minRange: routine.controls.event && draftMinMinutes(draft.minMinutes) === undefined,
     instructionLength:
       routine.controls.instruction && (length < ROUTINE_INSTRUCTION_MIN || length > ROUTINE_INSTRUCTION_MAX),
   };
@@ -370,7 +472,8 @@ export function routineDraftProblems(routine: RoutineItem, draft: RoutineDraft):
 
 /**
  * The change a draft asks for: only the fields that moved, and only those
- * the routine's controls allow. Empty when nothing changed. A name is the
+ * the routine's controls allow. An activity routine's filter is sent whole,
+ * as the server replaces it whole. Empty when nothing changed. A name is the
  * owner's to change wherever the instruction is, and an emptied one is not
  * sent: the routine keeps the name it has.
  */
@@ -379,6 +482,14 @@ export function routineDraftUpdate(routine: RoutineItem, draft: RoutineDraft): R
   const { controls } = routine;
   if (controls.days && draft.days.join(' ') !== orderedDays(routine.days).join(' ')) update.days = draft.days;
   if (controls.hour && draft.hour !== routine.hour) update.hour = draft.hour;
+  if (controls.event) {
+    const minutes = draftMinMinutes(draft.minMinutes);
+    const held = routine.event ?? { sport: null, min_minutes: null };
+    // A field that does not read is a problem the sheet shows; it is never sent.
+    if (minutes !== undefined && (draft.sport !== held.sport || minutes !== held.min_minutes)) {
+      update.event = { sport: draft.sport, min_minutes: minutes };
+    }
+  }
   if (controls.instruction) {
     const instruction = collapseInstruction(draft.instruction);
     if (instruction !== collapseInstruction(routine.instruction ?? '')) update.instruction = instruction;

@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The sheet that edits one routine — its days, its hour, and for one built with the agent its name, what it does and whether it notifies (carnet#1793)
+// ABOUTME: The sheet that edits one routine — its days and hour or the activities it runs after, and for one built with the agent its name, what it does and whether it notifies (carnet#1793)
 // ABOUTME: Only the fields the routine's controls allow are drawn; a built-in says it can be paused, never deleted, in place of a delete that would do something else
 
 import { useId, useState } from 'react';
 import { useTranslation } from '@pierre/i18n';
-import type { RoutineItem } from '@pierre/shared-types';
+import type { RoutineItem, RoutineSport } from '@pierre/shared-types';
 import {
   ROUTINE_DAYS,
+  ROUTINE_EVENT_MINUTES_MAX,
+  ROUTINE_EVENT_MINUTES_MIN,
   ROUTINE_HOURS,
   ROUTINE_INSTRUCTION_MAX,
   ROUTINE_INSTRUCTION_MIN,
   ROUTINE_KEYS,
+  ROUTINE_SPORTS,
+  ROUTINE_SPORT_NAME_KEY,
   ROUTINE_TITLE_MAX,
   briefHourLabel,
   collapseInstruction,
@@ -28,6 +32,9 @@ import { useIsMobile } from '../../hooks/useBreakpoint';
 import { useRemoveRoutine, useUpdateRoutine } from '../../hooks/useRoutines';
 import { Button, Chip, ConfirmDialog, Input, Select, Switch, Textarea, useErrorToast, useSuccessToast } from '../ui';
 import { Sheet } from '../ui/Sheet';
+
+/** The sport picker's value for "any sport": no sport is named so. */
+const ANY_SPORT = 'any';
 
 /** The hour picker's choices, 05:00 to 23:00. */
 const HOUR_OPTIONS = ROUTINE_HOURS.map((hour) => ({ value: String(hour), label: briefHourLabel(hour) }));
@@ -59,10 +66,17 @@ export default function RoutineEditor({ routine, onClose }: { routine: RoutineIt
   const title = routineTitle(t, routine);
   const problems = routineDraftProblems(routine, draft);
   const change = routineDraftUpdate(routine, draft);
-  const dirty = Object.keys(change).length > 0;
+  // A shortest activity that does not read is an edit too, though it is never sent: Save must stay
+  // reachable so the sheet can say what is wrong with it.
+  const dirty = Object.keys(change).length > 0 || problems.minRange;
   const length = [...collapseInstruction(draft.instruction)].length;
   const bounds = { min: ROUTINE_INSTRUCTION_MIN, max: ROUTINE_INSTRUCTION_MAX };
   const instructionRefused = checked && problems.instructionLength;
+  const minutesBounds = { min: ROUTINE_EVENT_MINUTES_MIN, max: ROUTINE_EVENT_MINUTES_MAX };
+  const sportOptions = [
+    { value: ANY_SPORT, label: t(ROUTINE_KEYS.anySport) },
+    ...ROUTINE_SPORTS.map((sport) => ({ value: sport, label: t(ROUTINE_SPORT_NAME_KEY[sport]) })),
+  ];
 
   const edit = (patch: Partial<RoutineDraft>) => {
     setFailed(false);
@@ -71,7 +85,7 @@ export default function RoutineEditor({ routine, onClose }: { routine: RoutineIt
 
   const save = () => {
     setChecked(true);
-    if (problems.noDay || problems.instructionLength) return;
+    if (problems.noDay || problems.minRange || problems.instructionLength) return;
     if (!dirty) return onClose();
     setFailed(false);
     update(routine.id, change).then(onClose, () => setFailed(true));
@@ -156,6 +170,31 @@ export default function RoutineEditor({ routine, onClose }: { routine: RoutineIt
             onChange={(event) => edit({ hour: Number(event.target.value) })}
             options={HOUR_OPTIONS}
           />
+        )}
+
+        {controls.event && (
+          <>
+            <Select
+              size="sm"
+              label={t(ROUTINE_KEYS.sportLabel)}
+              data-testid="routine-editor-sport"
+              value={draft.sport ?? ANY_SPORT}
+              onChange={(event) => {
+                const sport = ROUTINE_SPORTS.find((known: RoutineSport) => known === event.target.value);
+                edit({ sport: sport ?? null });
+              }}
+              options={sportOptions}
+            />
+            <Input
+              label={t(ROUTINE_KEYS.minLabel)}
+              inputMode="numeric"
+              value={draft.minMinutes}
+              maxLength={4}
+              onChange={(event) => edit({ minMinutes: event.target.value })}
+              error={checked && problems.minRange ? t(ROUTINE_KEYS.minRange, minutesBounds) : undefined}
+              data-testid="routine-editor-min-minutes"
+            />
+          </>
         )}
 
         {controls.instruction && (

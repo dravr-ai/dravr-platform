@@ -712,8 +712,8 @@ impl ServerContext {
 
         // Where a live write's landing goes. Built here, in every build and
         // every test resource, so a landing always reaches the per-session
-        // digest; the landing post is layered on post-`Arc` by
-        // `install_activity_landed`.
+        // digest; the routine engine, which runs the landing post, is
+        // layered on post-`Arc` by `install_routine_engine`.
         #[cfg(feature = "client-notifications")]
         let session_landed = Arc::new(SessionLandedRouter::with_digest(SessionDigest {
             repos: common.repos.clone(),

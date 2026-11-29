@@ -7,9 +7,10 @@
 import type { Page } from '@playwright/test';
 import type { RoutineControls, RoutineItem, RoutineList, RoutineUpdate } from '@pierre/shared-types';
 
-const CUSTOM: RoutineControls = { pause: true, resume: true, days: true, hour: true, instruction: true, push: true, delete: true };
-const BRIEF: RoutineControls = { pause: true, resume: true, days: false, hour: true, instruction: false, push: false, delete: false };
-const CHECK_IN: RoutineControls = { pause: true, resume: false, days: false, hour: false, instruction: false, push: false, delete: false };
+const CUSTOM: RoutineControls = { pause: true, resume: true, days: true, hour: true, event: false, instruction: true, push: true, delete: true };
+const AFTER_ACTIVITY: RoutineControls = { ...CUSTOM, days: false, hour: false, event: true };
+const BRIEF: RoutineControls = { pause: true, resume: true, days: false, hour: true, event: false, instruction: false, push: false, delete: false };
+const CHECK_IN: RoutineControls = { pause: true, resume: false, days: false, hour: false, event: false, instruction: false, push: false, delete: false };
 
 /** A routine with the pause and resume its state allows, as the server answers them: one or the other, never both. */
 function inState(routine: RoutineItem): RoutineItem {
@@ -30,6 +31,8 @@ function item(over: Partial<RoutineItem> & Pick<RoutineItem, 'id' | 'kind'>): Ro
     title: null,
     scope: 'me',
     state: 'active',
+    trigger: 'schedule',
+    event: null,
     days: EVERY_DAY,
     hour: 7,
     zone: 'America/Toronto',
@@ -43,7 +46,7 @@ function item(over: Partial<RoutineItem> & Pick<RoutineItem, 'id' | 'kind'>): Ro
   });
 }
 
-/** A coach's list: the check-in, the brief, and two routines of their own, one of them paused. */
+/** A coach's list: the check-in, the brief, and three routines of their own, one paused and one that runs after an activity. */
 export function populatedRoutines(): RoutineItem[] {
   return [
     item({ id: 'r-check-in', kind: 'check_in', days: ['mon', 'wed', 'fri'], controls: CHECK_IN, last_run: { ran_at: ago(3), outcome: 'posted' } }),
@@ -67,6 +70,18 @@ export function populatedRoutines(): RoutineItem[] {
       hour: 16,
       instruction: 'After my Saturday long ride, tell me whether I ate enough for its duration.',
       last_run: { ran_at: ago(24 * 9), outcome: 'held' },
+    }),
+    item({
+      id: 'r-run-pace',
+      kind: 'custom',
+      title: 'Easy run check',
+      trigger: 'activity',
+      event: { sport: 'running', min_minutes: 30 },
+      days: [],
+      hour: null,
+      instruction: 'Tell me whether I kept this run easy enough, from my heart rate.',
+      controls: AFTER_ACTIVITY,
+      last_run: { ran_at: ago(5), outcome: 'empty' },
     }),
   ];
 }
@@ -119,13 +134,15 @@ export async function mockRoutines(page: Page, start: RoutineItem[], cadence: st
         json(409, { code: 'ResourceLocked', message: 'routine limit', details: { reason: 'routine_limit', active, max: MAX_ACTIVE } }),
       );
     }
-    const kindControls = current.kind === 'custom' ? CUSTOM : current.kind === 'morning_brief' ? BRIEF : CHECK_IN;
+    const customControls = current.trigger === 'activity' ? AFTER_ACTIVITY : CUSTOM;
+    const kindControls = current.kind === 'custom' ? customControls : current.kind === 'morning_brief' ? BRIEF : CHECK_IN;
     const next: RoutineItem = inState({
       ...current,
       controls: kindControls,
       state: body.paused === undefined ? current.state : body.paused ? 'paused' : 'active',
       days: body.days ?? current.days,
       hour: body.hour ?? current.hour,
+      event: body.event ?? current.event,
       instruction: body.instruction ?? current.instruction,
       title: body.title ?? current.title,
       push: body.push ?? current.push,

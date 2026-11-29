@@ -7,10 +7,14 @@
 //! The routine engine (ADR-036, carnet#1790).
 //!
 //! Every post nobody asked for goes through here: the engine decides *when*,
-//! and `PlatformPost` keeps deciding *how*. A routine's next firing is queued
-//! as a wake ([`crate::services::routine_waker`]); when the wake is delivered
-//! the engine runs the gates below, in this order, and only then the
-//! routine's action:
+//! and `PlatformPost` keeps deciding *how*. A routine fires on a schedule or
+//! when an activity lands for its owner.
+//!
+//! ## A scheduled routine
+//!
+//! Its next firing is queued as a wake ([`crate::services::routine_waker`]);
+//! when the wake is delivered the engine runs the gates below, in this order,
+//! and only then the routine's action:
 //!
 //! 1. **The routine itself.** A wake acts only while it still names the
 //!    routine's next firing: a schedule changed or paused since it was queued
@@ -26,6 +30,17 @@
 //! 4. **The daily cap.** An athlete receives at most [`ATHLETE_DAILY_CAP`]
 //!    unprompted posts a local day, counted across every sender that posts
 //!    through `PlatformPost`. Over it, the firing is held.
+//!
+//! The gates themselves live in [`crate::services::routine_gates`], and what
+//! each does to a firing is the kind's policy
+//! ([`RoutineKind::gates`]).
+//!
+//! ## A routine an activity fires
+//!
+//! The reaction to a landed workout and the routines people build to run
+//! after an activity fire at the landing ([`RoutineEngine::land`], in the
+//! `events` child module). Nothing is queued for them: a gate that catches
+//! one skips it.
 //!
 //! The channel's own window — `WhatsApp`'s and Messenger's 24 hours — is the
 //! last gate, applied where the post is delivered: a closed DM is held and
@@ -44,37 +59,54 @@
 //! the 3-hourly capture cron. Wakes are named by what they fire and when, so
 //! re-queuing a pending one queues nothing new.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
-use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{LeftOut, Routine, RoutineKind, RunOutcome, TenantId, UserStatus};
-use pierre_database::repositories::{ListedItem, NewRoutineRun, NextFiring};
+use pierre_core::errors::AppResult;
+use pierre_core::models::{
+    LeftOut, Routine, RoutineKind, RunOutcome, TenantId, TriggerKind, UserStatus, WhenCaught,
+};
+use pierre_database::repositories::{NewRoutineRun, NextFiring};
 #[cfg(feature = "client-notifications")]
 use pierre_services::notification_digest_scheduler;
 use pierre_services::user_routines::RoutineScheduler;
-use tokio::sync::mpsc;
-use tokio::time;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
 use crate::services::check_in_post::{run_check_in, CheckInRun, RoutinePoster};
 use crate::services::custom_routine::{run_custom_routine, CustomRun};
-use crate::services::morning_brief::{ensure_morning_briefs, run_morning_brief, BriefRun};
+use crate::services::morning_brief::{run_morning_brief, BriefRun};
 use crate::services::platform_post::{PlatformPost, PostSurface};
-use crate::services::post_delivery::{coach_quiet_hours, PostAthlete};
+use crate::services::post_delivery::PostAthlete;
+use crate::services::routine_gates::{gate, Gate, Recipient};
 use crate::services::routine_waker::{
     CloudTasksWaker, InProcessWaker, RoutineWaker, SystemJob, Wake,
 };
 
+/// A landing: the routines an activity fires, and the reaction to it.
+mod events;
+/// The in-process waker's loop.
+mod in_process;
+/// Queuing every pending wake again.
+mod reconcile;
+/// The events and the run a firing reports.
+mod report;
+
+pub use events::LandingReport;
+pub use in_process::run_in_process_wakes;
+pub use reconcile::reschedule_check_in;
+use report::{record_run, report_empty, report_fired, report_held};
+
 /// How long after the recipient's last message a routine waits before it
 /// speaks: a post never lands in a conversation the recipient is in.
+///
+/// It is also how recently they must have written for a landing to count as
+/// mid-conversation.
 pub const CONVERSATION_QUIET: Elapsed = Elapsed::minutes(30);
 
 /// How long a held-back firing waits before it tries again.
@@ -228,174 +260,6 @@ impl RoutineEngine {
         }
     }
 
-    /// Queue every pending wake again: each active routine's next firing —
-    /// scheduled afresh when it has none, or when its slot passed or belongs
-    /// to a zone the recipient left — and each system job's next run.
-    ///
-    /// # Errors
-    ///
-    /// Returns a database error only when the tenant list cannot be read.
-    pub async fn reconcile(&self, now: Timestamp) -> AppResult<ReconcileOutcome> {
-        let Some(resources) = self.ctx.upgrade() else {
-            return Ok(ReconcileOutcome::default());
-        };
-        let mut outcome = ReconcileOutcome::default();
-        let tenants = resources.common.repos.tenants.get_all().await?;
-        // Boxed for the same reason as the brief's firing: it reads every
-        // coach's groups.
-        Box::pin(ensure_morning_briefs(
-            &resources,
-            &tenants,
-            now,
-            &mut outcome,
-        ))
-        .await;
-        for tenant in tenants {
-            self.reconcile_tenant(&resources, tenant.id, now, &mut outcome)
-                .await;
-        }
-        self.queue_system_jobs(now, &mut outcome).await;
-        info!(
-            routines = outcome.routines,
-            queued = outcome.queued,
-            errors = outcome.errors,
-            "routines reconciled"
-        );
-        Ok(outcome)
-    }
-
-    /// Queue every active routine of `tenant_id` again, counting into `outcome`.
-    async fn reconcile_tenant(
-        &self,
-        resources: &ServerContext,
-        tenant_id: TenantId,
-        now: Timestamp,
-        outcome: &mut ReconcileOutcome,
-    ) {
-        let routines = match resources
-            .common
-            .repos
-            .routines
-            .active_routines(tenant_id)
-            .await
-        {
-            Ok(routines) => routines,
-            Err(e) => {
-                warn!(error = %e, tenant_id = %tenant_id, "Routines: a tenant's routines are unreadable");
-                outcome.errors += 1;
-                return;
-            }
-        };
-        for routine in routines {
-            outcome.routines += 1;
-            match self.reconcile_one(resources, &routine, now).await {
-                Ok(true) => outcome.queued += 1,
-                Ok(false) => {}
-                Err(e) => {
-                    warn!(error = %e, routine_id = %routine.id, "Routines: reconciling a routine failed");
-                    outcome.errors += 1;
-                }
-            }
-        }
-    }
-
-    /// Queue each system job's current or next run, counting into `outcome`.
-    async fn queue_system_jobs(&self, now: Timestamp, outcome: &mut ReconcileOutcome) {
-        for job in SystemJob::ALL {
-            match self
-                .waker
-                .queue(Wake::system(job, job.current_or_next(now)))
-                .await
-            {
-                Ok(()) => outcome.queued += 1,
-                Err(e) => {
-                    warn!(error = %e, job = job.as_str(), "Routines: a system job's wake was not queued");
-                    outcome.errors += 1;
-                }
-            }
-        }
-    }
-
-    /// Schedule the built-in routine of `kind` that `owner` has, at `now`,
-    /// once its preference changed. Logged when it fails: the next reconcile
-    /// schedules it.
-    pub async fn reschedule(
-        &self,
-        tenant_id: TenantId,
-        owner: Uuid,
-        kind: RoutineKind,
-        now: Timestamp,
-    ) {
-        let Some(resources) = self.ctx.upgrade() else {
-            return;
-        };
-        match resources
-            .common
-            .repos
-            .routines
-            .builtin_routine(tenant_id, owner, kind)
-            .await
-        {
-            Ok(Some(routine)) if routine.schedule().is_some() => {
-                if let Err(e) = self.reconcile_one(&resources, &routine, now).await {
-                    warn!(error = %e, kind = kind.as_str(), "Routines: rescheduling failed; the next reconcile retries");
-                }
-            }
-            Ok(_) => {}
-            Err(e) => {
-                warn!(error = %e, kind = kind.as_str(), "Routines: the routine to reschedule is unreadable");
-            }
-        }
-    }
-
-    /// Queue `routine`'s next firing, scheduling it afresh when it has none
-    /// still open. `true` when a wake was queued.
-    async fn reconcile_one(
-        &self,
-        resources: &ServerContext,
-        routine: &Routine,
-        now: Timestamp,
-    ) -> AppResult<bool> {
-        let Some(schedule) = routine.schedule() else {
-            return Ok(false);
-        };
-        let zone = recipient_zone(resources, routine.owner_user_id).await?;
-        let window = routine.kind.window();
-        let pending = match (routine.next_slot, routine.next_fire) {
-            (Some(slot), Some(fire)) if schedule.holds_slot(&zone, slot) && now < slot + window => {
-                Some(fire)
-            }
-            _ => None,
-        };
-        let fire = if let Some(fire) = pending {
-            fire
-        } else {
-            let Some(slot) = schedule.current_or_next(&zone, now, window) else {
-                return Ok(false);
-            };
-            let next = NextFiring {
-                slot: Some(slot),
-                fire: Some(slot),
-                deferrals: 0,
-            };
-            let moved = resources
-                .common
-                .repos
-                .routines
-                .schedule_routine(routine.tenant_id, routine.id, routine.next_fire, next, now)
-                .await?;
-            if !moved {
-                // A delivery or a preference change moved it first.
-                return Ok(false);
-            }
-            slot
-        };
-        self.waker
-            .queue(Wake::routine(routine.tenant_id.as_uuid(), routine.id, fire))
-            .await?;
-        Ok(true)
-    }
-
     /// Fire `routine_id` for the firing at `fire_at`, at `now`.
     async fn fire(
         &self,
@@ -443,56 +307,24 @@ impl RoutineEngine {
                 .hold(&resources, &firing, now, HoldReason::WindowPassed)
                 .await;
         }
-        if let Some(outcome) = self.gate(&resources, &firing, now).await? {
-            return Ok(outcome);
+        let who = Recipient {
+            tenant_id: routine.tenant_id,
+            user_id: routine.owner_user_id,
+            zone: &firing.zone,
+            destinations: &[],
+        };
+        let policy = routine.kind.gates(TriggerKind::Schedule);
+        match gate(&resources, who, policy, now).await? {
+            Gate::Open => self.act(&resources, &firing, now).await,
+            Gate::Caught {
+                reason,
+                then: WhenCaught::Defer,
+            } => self.defer(&resources, &firing, now, reason).await,
+            Gate::Caught {
+                reason,
+                then: WhenCaught::Skip,
+            } => self.hold(&resources, &firing, now, reason).await,
         }
-        self.act(&resources, &firing, now).await
-    }
-
-    /// Run the gates. `Some` when one deferred or held the firing.
-    async fn gate(
-        &self,
-        resources: &ServerContext,
-        firing: &Firing<'_>,
-        now: Timestamp,
-    ) -> AppResult<Option<WakeOutcome>> {
-        let routine = firing.routine;
-        let (tenant_id, recipient) = (routine.tenant_id, routine.owner_user_id);
-        if coach_quiet_hours(resources, recipient, tenant_id, now, &firing.zone).await {
-            return self
-                .defer(resources, firing, now, HoldReason::QuietHours)
-                .await
-                .map(Some);
-        }
-        if resources
-            .common
-            .repos
-            .chat
-            .user_wrote_since(tenant_id, recipient, now - CONVERSATION_QUIET)
-            .await?
-        {
-            return self
-                .defer(resources, firing, now, HoldReason::MidConversation)
-                .await
-                .map(Some);
-        }
-        let midnight = firing
-            .zone
-            .start_of_day(firing.zone.date_at(now))
-            .map_err(|e| AppError::internal(format!("the recipient's local midnight: {e}")))?;
-        let landed = resources
-            .common
-            .repos
-            .platform_post_claims
-            .platform_posts_landed_since(tenant_id, recipient, midnight)
-            .await?;
-        if landed >= ATHLETE_DAILY_CAP {
-            return self
-                .hold(resources, firing, now, HoldReason::DailyCap)
-                .await
-                .map(Some);
-        }
-        Ok(None)
     }
 
     /// Run the routine's action, record its run, then move it to its next
@@ -570,7 +402,9 @@ impl RoutineEngine {
                 }
             }
             RoutineKind::Custom => {
-                match run_custom_routine(resources, poster, routine, &firing.zone, now).await {
+                let run =
+                    run_custom_routine(resources, poster, routine, &firing.zone, now, None).await;
+                match run {
                     CustomRun::Posted(surface) => WakeOutcome::Posted(surface),
                     CustomRun::Withheld(surface) => WakeOutcome::Withheld(surface),
                     CustomRun::Silent => WakeOutcome::Empty,
@@ -584,6 +418,9 @@ impl RoutineEngine {
                     }
                 }
             }
+            // The reaction to a landed workout fires at the landing; it has
+            // no schedule, so no wake names it.
+            RoutineKind::ActivityLanded => return Ok(WakeOutcome::Stale),
         };
         let fired = matches!(outcome, WakeOutcome::Posted(_) | WakeOutcome::Withheld(_));
         match outcome {
@@ -600,7 +437,15 @@ impl RoutineEngine {
             WakeOutcome::Empty => RunOutcome::Empty,
             _ => RunOutcome::Skipped,
         };
-        record_run(resources, firing, now, run, &listed, left_out).await;
+        let ran = NewRoutineRun {
+            routine,
+            slot: firing.slot,
+            ran_at: now,
+            outcome: run,
+            items: &listed,
+            left_out,
+        };
+        record_run(resources, &ran).await;
         self.advance(resources, firing, now, fired).await?;
         Ok(outcome)
     }
@@ -666,15 +511,15 @@ impl RoutineEngine {
         reason: HoldReason,
     ) -> AppResult<WakeOutcome> {
         report_held(firing.routine, reason);
-        record_run(
-            resources,
-            firing,
-            now,
-            RunOutcome::Held,
-            &[],
-            LeftOut::default(),
-        )
-        .await;
+        let held = NewRoutineRun {
+            routine: firing.routine,
+            slot: firing.slot,
+            ran_at: now,
+            outcome: RunOutcome::Held,
+            items: &[],
+            left_out: LeftOut::default(),
+        };
+        record_run(resources, &held).await;
         self.advance(resources, firing, now, false).await?;
         Ok(WakeOutcome::Held(reason))
     }
@@ -714,20 +559,6 @@ impl RoutineEngine {
         Ok(())
     }
 
-    /// Schedule `routine` from its current slot, ignoring the one it holds.
-    async fn reconcile_with_fresh_slot(
-        &self,
-        resources: &ServerContext,
-        routine: &Routine,
-        now: Timestamp,
-    ) -> AppResult<bool> {
-        let unscheduled = Routine {
-            next_slot: None,
-            ..routine.clone()
-        };
-        self.reconcile_one(resources, &unscheduled, now).await
-    }
-
     /// Run `job` for its run at `run`, then queue its next run.
     async fn run_system(&self, job: SystemJob, run: Timestamp, now: Timestamp) -> WakeOutcome {
         let Some(resources) = self.ctx.upgrade() else {
@@ -759,14 +590,6 @@ impl RoutineScheduler for RoutineEngine {
     }
 }
 
-/// The recipient's own zone, from their user row; UTC when they have none.
-async fn recipient_zone(resources: &ServerContext, user_id: Uuid) -> AppResult<Zone> {
-    let user = resources.common.repos.users.get_global(user_id).await?;
-    Ok(resolve_zone(
-        user.as_ref().and_then(|user| user.timezone.as_deref()),
-    ))
-}
-
 /// Run the persona digest: the notifications an armed persona policy held
 /// back, returned on each athlete's cadence. Inert while the policy is in
 /// shadow mode — nothing is held, so nothing is returned.
@@ -794,86 +617,12 @@ async fn run_persona_digest(_resources: &ServerContext) {
     debug!("Persona digest: push notifications are not compiled in; nothing to return");
 }
 
-/// Report a routine whose turn ran: where, whether its reply grounded, and
-/// how many athletes it listed (a brief's; 0 for any other kind).
-fn report_fired(routine: &Routine, surface: PostSurface, grounded: bool, items: usize) {
-    info!(
-        target: "notify",
-        event = "routine.fired",
-        user_id = %routine.owner_user_id,
-        tenant_id = %routine.tenant_id,
-        kind = routine.kind.as_str(),
-        destination = %surface.destination(),
-        grounded,
-        items,
-        "routine fired"
-    );
-}
-
-/// Report a detector routine that ran and found nothing to report.
-fn report_empty(routine: &Routine) {
-    info!(
-        target: "notify",
-        event = "routine.empty",
-        user_id = %routine.owner_user_id,
-        tenant_id = %routine.tenant_id,
-        kind = routine.kind.as_str(),
-        "routine found nothing to report"
-    );
-}
-
-/// Record the firing's run — what it did and whom it listed — so the
-/// Routines screen can say it ran and a later Handled counts as acted on.
-/// Logged when it fails: the firing itself already happened.
-async fn record_run(
-    resources: &ServerContext,
-    firing: &Firing<'_>,
-    now: Timestamp,
-    outcome: RunOutcome,
-    items: &[ListedItem],
-    left_out: LeftOut,
-) {
-    let run = NewRoutineRun {
-        routine: firing.routine,
-        slot: firing.slot,
-        ran_at: now,
-        outcome,
-        items,
-        left_out,
-    };
-    if let Err(e) = resources.common.repos.routine_runs.record_run(&run).await {
-        warn!(routine_id = %firing.routine.id, error = %e, "routine run not recorded");
-    }
-}
-
-/// Report a slot that posted nothing, and why.
-fn report_held(routine: &Routine, reason: HoldReason) {
-    info!(
-        target: "notify",
-        event = "routine.held",
-        user_id = %routine.owner_user_id,
-        tenant_id = %routine.tenant_id,
-        kind = routine.kind.as_str(),
-        reason = reason.as_str(),
-        "routine held"
-    );
-}
-
-/// Schedule `owner`'s check-in afresh now that their cadence changed.
-///
-/// The cadence write unscheduled the routine, so a wake queued for the old
-/// cadence finds nothing to fire. Before the engine is installed this does
-/// nothing, and the start-up reconcile schedules it.
-pub async fn reschedule_check_in(resources: &ServerContext, tenant_id: TenantId, owner: Uuid) {
-    if let Some(engine) = resources.mcp.routines.get() {
-        engine
-            .reschedule(tenant_id, owner, RoutineKind::CheckIn, Timestamp::now())
-            .await;
-    }
-}
-
 /// Build the engine over the composition root and install it on the
 /// context's slot, beside the platform post it fires through.
+///
+/// It is installed on the landing sink every live write reports to as well,
+/// so the routines an activity fires and the reaction to a synced workout
+/// (carnet#1486) run on it.
 ///
 /// Where turns run on Cloud Tasks, wakes are Cloud Tasks tasks on the same
 /// queue; elsewhere the process holds them as timers. Either way the engine
@@ -911,6 +660,9 @@ pub fn install_routine_engine(
     if resources.mcp.routines.set(Arc::clone(&engine)).is_err() {
         warn!("Routine engine already installed; skipping");
     }
+    if !resources.mcp.session_landed.install(Arc::clone(&engine)) {
+        warn!("Routine engine already installed on the landing sink; skipping");
+    }
     let reconciling = Arc::clone(&engine);
     tokio::spawn(async move {
         if let Err(e) = reconciling.reconcile(Timestamp::now()).await {
@@ -918,53 +670,4 @@ pub fn install_routine_engine(
         }
     });
     engine
-}
-
-/// Run every wake the in-process waker hands over, each at its time, in
-/// this process. Used wherever turns run in-process (locally): no queue, the
-/// process is the waker.
-pub fn run_in_process_wakes(engine: Arc<RoutineEngine>, mut wakes: mpsc::UnboundedReceiver<Wake>) {
-    tokio::spawn(async move {
-        let mut pending: HashSet<String> = HashSet::new();
-        let (done_tx, mut done_rx) = mpsc::unbounded_channel::<String>();
-        loop {
-            tokio::select! {
-                Some(task) = done_rx.recv() => {
-                    pending.remove(&task);
-                }
-                wake = wakes.recv() => {
-                    let Some(wake) = wake else { break };
-                    let task = wake.task_id();
-                    if !pending.insert(task.clone()) {
-                        continue;
-                    }
-                    let engine = Arc::clone(&engine);
-                    let done = done_tx.clone();
-                    tokio::spawn(async move {
-                        // Joined, so a panicking firing is logged and its task
-                        // leaves `pending`: the same wake can be queued again.
-                        let fired = tokio::spawn(async move {
-                            if let Some(at) = wake.fire_at() {
-                                let wait = (at - Timestamp::now()).to_std().unwrap_or_default();
-                                time::sleep(wait).await;
-                            }
-                            engine.handle(wake, Timestamp::now()).await
-                        });
-                        match fired.await {
-                            Ok(Ok(_)) => {}
-                            Ok(Err(e)) => {
-                                warn!(error = %e, task = %task, "Routines: an in-process wake failed");
-                            }
-                            Err(e) => {
-                                error!(error = %e, task = %task, "Routines: an in-process wake panicked");
-                            }
-                        }
-                        if done.send(task).is_err() {
-                            debug!("Routines: the in-process loop stopped before a wake finished");
-                        }
-                    });
-                }
-            }
-        }
-    });
 }

@@ -159,9 +159,15 @@ pub mod morning_brief;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod custom_routine;
 
-/// The claim on one routine for one local day of its owner (ADR-036).
+/// The claim on one firing of a routine: its day, or one landed activity
+/// (ADR-036).
 #[cfg(feature = "client-messaging")]
-pub(crate) mod routine_day_claim;
+pub(crate) mod routine_claim;
+
+/// The gates every unprompted post passes, read per kind and trigger
+/// (ADR-036).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod routine_gates;
 
 /// The one engine that decides when the platform speaks first (ADR-036).
 #[cfg(feature = "client-messaging")]

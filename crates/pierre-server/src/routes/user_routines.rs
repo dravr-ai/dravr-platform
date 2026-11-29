@@ -10,7 +10,8 @@
 //!   the morning brief beside the routines they built with the agent, each
 //!   with when it last ran and how that ended, and where they stand against
 //!   the limit on active ones.
-//! - `PATCH /api/routines/{id}` — pause or resume it, move its days or hour,
+//! - `PATCH /api/routines/{id}` — pause or resume it, move its days or hour
+//!   (or, for a routine an activity fires, its sport and shortest activity),
 //!   reword it, rename it, switch its push. Only the fields given move.
 //! - `DELETE /api/routines/{id}` — delete a routine built with the agent,
 //!   with its runs. A built-in is paused instead and answers `removed: false`.
@@ -28,6 +29,15 @@
 //! - **The check-in** takes a pause, which sets its cadence to `off`. Its
 //!   days, its hour and resuming it belong to the cadence setting: asked for
 //!   here they answer `409` with the reason `use_check_in_cadence`.
+//!
+//! ## What makes a routine fire
+//!
+//! `trigger` says it per row: `schedule` (days and an hour) or `activity`
+//! (after each activity the caller syncs that `event` lets through). It is
+//! fixed when the routine is created: days or an hour on an `activity`
+//! routine, or `event` on a `schedule` one, answer `400` with the reason
+//! `trigger_fixed`. The reaction to a synced workout is not listed: it has no
+//! control of its own.
 //!
 //! ## Refusals
 //!
@@ -50,9 +60,10 @@ use dravr_tronc::dates::{Timestamp, Weekday, Zone};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::check_in::CHECK_IN_HOUR;
 use pierre_core::models::{
-    CheckInCadence, DraftRefusal, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
-    RunOutcome, Schedule, Weekdays, INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES,
-    MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR, TITLE_MAX_CHARS,
+    ActivityFilter, CheckInCadence, DraftRefusal, Routine, RoutineKind, RoutineScope, RoutineState,
+    RoutineTrigger, RunOutcome, Schedule, SportFamily, Weekdays, EVENT_MIN_MINUTES,
+    INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR,
+    TITLE_MAX_CHARS,
 };
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
@@ -114,6 +125,79 @@ impl RoutineDay {
     }
 }
 
+/// What makes a routine fire, as the wire spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineTriggerKind {
+    /// Days of the week at an hour of its owner's clock.
+    Schedule,
+    /// Each activity its owner syncs that its filter lets through.
+    Activity,
+}
+
+/// A sport a routine an activity fires may be about, as the wire spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineSport {
+    /// Running, on any surface.
+    Running,
+    /// Cycling, on any bike.
+    Cycling,
+    /// Swimming.
+    Swimming,
+}
+
+impl RoutineSport {
+    /// The family the filter reads activities by.
+    const fn family(self) -> SportFamily {
+        match self {
+            Self::Running => SportFamily::Running,
+            Self::Cycling => SportFamily::Cycling,
+            Self::Swimming => SportFamily::Swimming,
+        }
+    }
+
+    /// The sport a stored filter names; `None` for a family no filter holds.
+    const fn of(family: SportFamily) -> Option<Self> {
+        match family {
+            SportFamily::Running => Some(Self::Running),
+            SportFamily::Cycling => Some(Self::Cycling),
+            SportFamily::Swimming => Some(Self::Swimming),
+            SportFamily::Other => None,
+        }
+    }
+}
+
+/// Which activities fire a routine an activity fires: both `null` is every
+/// one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoutineEvent {
+    /// The sport; `null` for any.
+    pub sport: Option<RoutineSport>,
+    /// The shortest activity, in minutes the athlete moved; `null` for any.
+    pub min_minutes: Option<u32>,
+}
+
+impl RoutineEvent {
+    /// The filter as the wire shows it.
+    fn of(filter: ActivityFilter) -> Self {
+        Self {
+            sport: filter.sport().and_then(RoutineSport::of),
+            min_minutes: filter.min_minutes(),
+        }
+    }
+
+    /// The filter it asks for.
+    ///
+    /// # Errors
+    ///
+    /// [`DraftRefusal::FilterOutOfRange`] for minutes outside
+    /// [`EVENT_MIN_MINUTES`].
+    fn filter(self) -> Result<ActivityFilter, DraftRefusal> {
+        ActivityFilter::try_new(self.sport.map(RoutineSport::family), self.min_minutes)
+    }
+}
+
 /// A routine's last run.
 #[derive(Debug, Serialize)]
 pub struct RoutineLastRun {
@@ -135,6 +219,8 @@ pub struct RoutineControls {
     pub days: bool,
     /// Its hour can be changed.
     pub hour: bool,
+    /// Its sport and shortest activity can be changed.
+    pub event: bool,
     /// Its instruction and title can be changed.
     pub instruction: bool,
     /// Its push can be switched.
@@ -151,11 +237,15 @@ impl RoutineControls {
             routine.kind == RoutineKind::Custom,
             routine.kind == RoutineKind::MorningBrief,
         );
+        let on_activity = routine
+            .trigger
+            .is_some_and(|trigger| trigger.filter().is_some());
         Self {
             pause: active,
             resume: !active && (custom || brief),
-            days: custom,
-            hour: custom || brief,
+            days: custom && !on_activity,
+            hour: (custom && !on_activity) || brief,
+            event: custom && on_activity,
             instruction: custom,
             push: custom,
             delete: custom,
@@ -176,10 +266,16 @@ pub struct RoutineItem {
     pub scope: RoutineScope,
     /// `active` or `paused`.
     pub state: RoutineState,
-    /// The days it fires on, Monday first; none for a check-in set to `off`.
+    /// What makes it fire.
+    pub trigger: RoutineTriggerKind,
+    /// The activities that fire it; `null` for a scheduled routine.
+    pub event: Option<RoutineEvent>,
+    /// The days it fires on, Monday first; none for a check-in set to `off`
+    /// and for a routine an activity fires.
     pub days: Vec<RoutineDay>,
-    /// The hour of its owner's clock it fires at.
-    pub hour: u32,
+    /// The hour of its owner's clock it fires at; `null` for a routine an
+    /// activity fires.
+    pub hour: Option<u32>,
     /// The IANA zone that hour is read on; `UTC` when its owner has set none.
     pub zone: String,
     /// What a routine built with the agent runs; `null` for a built-in.
@@ -192,7 +288,8 @@ pub struct RoutineItem {
     pub controls: RoutineControls,
     /// Its latest run; `null` before it first ran.
     pub last_run: Option<RoutineLastRun>,
-    /// When it fires next; `null` while paused or not yet scheduled.
+    /// When it fires next; `null` while paused or not yet scheduled, and for
+    /// a routine an activity fires.
     pub next_run: Option<Timestamp>,
 }
 
@@ -200,14 +297,15 @@ impl RoutineItem {
     /// `listed` as its owner, whose clock is `zone`, sees it.
     fn of(listed: Listed, zone: &Zone) -> Self {
         let Listed { routine, last_run } = listed;
-        let schedule = routine.trigger.map(|trigger| match trigger {
-            RoutineTrigger::Schedule(schedule) => schedule,
-        });
+        let schedule = routine.trigger.and_then(RoutineTrigger::schedule);
+        let filter = routine.trigger.and_then(RoutineTrigger::filter);
         // A built-in with no schedule on its row (a check-in set to `off`)
         // still has the hour it would fire at.
         let default_hour = match routine.kind {
             RoutineKind::MorningBrief => MORNING_BRIEF_HOUR,
-            RoutineKind::CheckIn | RoutineKind::Custom => CHECK_IN_HOUR,
+            RoutineKind::CheckIn | RoutineKind::Custom | RoutineKind::ActivityLanded => {
+                CHECK_IN_HOUR
+            }
         };
         let days = schedule.map_or(Weekdays::NONE, Schedule::days);
         Self {
@@ -216,11 +314,19 @@ impl RoutineItem {
             title: routine.custom.as_ref().map(|custom| custom.title.clone()),
             scope: routine.scope,
             state: routine.state,
+            trigger: if filter.is_some() {
+                RoutineTriggerKind::Activity
+            } else {
+                RoutineTriggerKind::Schedule
+            },
+            event: filter.map(RoutineEvent::of),
             days: RoutineDay::WEEK
                 .into_iter()
                 .filter(|day| days.contains(day.weekday()))
                 .collect(),
-            hour: schedule.map_or(default_hour, Schedule::hour),
+            hour: filter
+                .is_none()
+                .then(|| schedule.map_or(default_hour, Schedule::hour)),
             zone: zone.name().to_owned(),
             instruction: routine
                 .custom
@@ -268,6 +374,8 @@ pub struct RoutineUpdate {
     pub days: Option<Vec<RoutineDay>>,
     /// The hour of its owner's clock it fires at, 5 to 23.
     pub hour: Option<u32>,
+    /// The activities that fire it, whole: for a routine an activity fires.
+    pub event: Option<RoutineEvent>,
     /// What it runs.
     pub instruction: Option<String>,
     /// What its owner calls it.
@@ -283,23 +391,30 @@ impl RoutineUpdate {
         self.instruction.is_some()
             || self.title.is_some()
             || self.push.is_some()
+            || self.event.is_some()
             || (days && self.days.is_some())
     }
 
     /// The change as the routines service applies it.
-    fn change(&self) -> Change {
-        Change {
+    ///
+    /// # Errors
+    ///
+    /// [`DraftRefusal::FilterOutOfRange`] when `event` asks for a shortest
+    /// activity outside [`EVENT_MIN_MINUTES`].
+    fn change(&self) -> Result<Change, DraftRefusal> {
+        Ok(Change {
             paused: self.paused,
             days: self.days.as_ref().map(|days| {
                 let weekdays: Vec<Weekday> = days.iter().map(|day| day.weekday()).collect();
                 Weekdays::of(&weekdays)
             }),
             hour: self.hour,
+            filter: self.event.map(RoutineEvent::filter).transpose()?,
             instruction: self.instruction.clone(),
             title: self.title.clone(),
             push: self.push,
             asks: None,
-        }
+        })
     }
 }
 
@@ -376,12 +491,13 @@ async fn handle_update(
 ) -> AppResult<Json<RoutineItem>> {
     let repos = &resources.common.repos;
     let owner = owner_of(&resources, &auth).await?;
+    let change = update.change().map_err(refused)?;
     let written = user_routines::change(
         repos,
         scheduler(&resources),
         owner,
         id,
-        &update.change(),
+        &change,
         Timestamp::now(),
     )
     .await?;
@@ -440,7 +556,7 @@ async fn change_builtin(
         RoutineKind::MorningBrief => {
             if update.names_custom_setting(true) {
                 return Err(AppError::invalid_input(
-                    "the morning brief takes a pause and an hour; it runs every day",
+                    "the morning brief takes a pause and an hour; it runs every day, on a schedule",
                 ));
             }
             let change = BriefChange {
@@ -454,7 +570,7 @@ async fn change_builtin(
         RoutineKind::CheckIn => {
             if update.names_custom_setting(false) {
                 return Err(AppError::invalid_input(
-                    "the check-in has no instruction, title or push to change",
+                    "the check-in has no instruction, title, push or activity trigger to change",
                 ));
             }
             if update.paused == Some(false) || update.days.is_some() || update.hour.is_some() {
@@ -465,7 +581,9 @@ async fn change_builtin(
             }
             Ok(routine.clone())
         }
-        RoutineKind::Custom => Err(AppError::not_found("Routine")),
+        // Neither is handed here: a custom routine is changed by the service,
+        // and the reaction to a synced workout is never found for its owner.
+        RoutineKind::Custom | RoutineKind::ActivityLanded => Err(AppError::not_found("Routine")),
     }
 }
 
@@ -510,7 +628,7 @@ async fn pause_builtin(resources: &ServerContext, routine: &Routine) -> AppResul
                 .await?
                 .ok_or_else(|| AppError::not_found("Routine"))
         }
-        RoutineKind::Custom => Err(AppError::not_found("Routine")),
+        RoutineKind::Custom | RoutineKind::ActivityLanded => Err(AppError::not_found("Routine")),
     }
 }
 
@@ -540,10 +658,12 @@ fn use_check_in_cadence() -> AppError {
     error
 }
 
-/// 400: what was asked for is not a routine, and which rule it breaks.
+/// 400: what was asked for is not a routine, and which rule it breaks. A
+/// setting of the trigger the routine does not have carries the reason
+/// `trigger_fixed`.
 fn refused(refusal: DraftRefusal) -> AppError {
     let (min, max) = (INSTRUCTION_CHARS.start(), INSTRUCTION_CHARS.end());
-    AppError::invalid_input(match refusal {
+    let mut error = AppError::invalid_input(match refusal {
         DraftRefusal::NoDay => "days must name at least one day of the week".to_owned(),
         DraftRefusal::HourOutOfRange => {
             format!("hour must be {NO_WAKE_BEFORE_HOUR} to 23: nothing fires earlier")
@@ -560,5 +680,19 @@ fn refused(refusal: DraftRefusal) -> AppError {
         DraftRefusal::ScopeUnavailable => {
             "routines about other people are not available".to_owned()
         }
-    })
+        DraftRefusal::FilterOutOfRange => format!(
+            "the shortest activity must be {} to {} minutes",
+            EVENT_MIN_MINUTES.start(),
+            EVENT_MIN_MINUTES.end()
+        ),
+        DraftRefusal::TriggerMixed => {
+            "a routine runs on a schedule or after an activity, set when it is created: \
+             days and an hour belong to a scheduled one, a sport and a shortest activity to the other"
+                .to_owned()
+        }
+    });
+    if refusal == DraftRefusal::TriggerMixed {
+        error.details = Some(Box::new(json!({ "reason": "trigger_fixed" })));
+    }
+    error
 }

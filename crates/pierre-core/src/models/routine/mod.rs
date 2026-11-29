@@ -12,6 +12,10 @@
 //! the agent are the same object, so one engine decides *when* every one of
 //! them fires and `PlatformPost` keeps deciding *how*.
 //!
+//! A routine fires on a schedule or when an activity lands for its owner
+//! ([`RoutineTrigger`]); which gates hold a firing, and how, depends on both
+//! its kind and its trigger ([`RoutineKind::gates`]).
+//!
 //! A scheduled routine fires on chosen weekdays at one hour of the
 //! recipient's own wall clock. Nothing fires between midnight and
 //! [`NO_WAKE_BEFORE_HOUR`]: a routine set for 02:00 fires at 05:00. Hours,
@@ -27,6 +31,17 @@ use uuid::Uuid;
 
 use super::check_in::{CheckInCadence, CHECK_IN_HOUR, CHECK_IN_WINDOW_HOURS};
 use super::TenantId;
+
+/// A routine its owner built with the agent, and the draft that validates one.
+mod custom;
+/// Which landed activities fire a routine.
+mod event;
+/// What the gates do to each kind's firing.
+mod policy;
+
+pub use custom::{CustomDraft, CustomRoutine, CustomSettings, DraftRefusal};
+pub use event::{ActivityFilter, EVENT_MIN_MINUTES};
+pub use policy::{ConversationReach, DailyCap, GatePolicy, TriggerKind, WhenCaught};
 
 /// The first local hour a routine may fire at. A schedule set earlier fires
 /// at this hour instead: nobody is woken by a coach between midnight and 05:00.
@@ -75,11 +90,19 @@ pub enum RoutineKind {
     /// A routine its owner built with the agent: a stored instruction run as
     /// a read-only turn (carnet#1793).
     Custom,
+    /// The reaction to a workout a live sync just landed, one per athlete
+    /// (carnet#1486): fired by the landing, never on a schedule.
+    ActivityLanded,
 }
 
 impl RoutineKind {
     /// Every kind.
-    pub const ALL: [Self; 3] = [Self::CheckIn, Self::MorningBrief, Self::Custom];
+    pub const ALL: [Self; 4] = [
+        Self::CheckIn,
+        Self::MorningBrief,
+        Self::Custom,
+        Self::ActivityLanded,
+    ];
 
     /// The stored spelling. Persisted: rows carry it, so it never changes.
     #[must_use]
@@ -88,6 +111,7 @@ impl RoutineKind {
             Self::CheckIn => "check_in",
             Self::MorningBrief => "morning_brief",
             Self::Custom => "custom",
+            Self::ActivityLanded => "activity_landed",
         }
     }
 
@@ -99,12 +123,26 @@ impl RoutineKind {
 
     /// How long after its slot a firing may still go out. Past it the slot is
     /// skipped rather than sent late: a morning check-in is never an evening one.
+    /// The landing reaction has no slot and so no time after one: it fires at
+    /// the landing or not at all.
     #[must_use]
     pub fn window(self) -> Elapsed {
         match self {
             Self::CheckIn => Elapsed::hours(i64::from(CHECK_IN_WINDOW_HOURS)),
             Self::MorningBrief => Elapsed::hours(i64::from(MORNING_BRIEF_WINDOW_HOURS)),
             Self::Custom => Elapsed::hours(i64::from(CUSTOM_WINDOW_HOURS)),
+            Self::ActivityLanded => Elapsed::ZERO,
+        }
+    }
+
+    /// Whether its owner sees it among their routines. The landing reaction
+    /// is not listed: it has no control of its own, the check-in cadence and
+    /// the admin setting decide it.
+    #[must_use]
+    pub const fn listed_to_owner(self) -> bool {
+        match self {
+            Self::CheckIn | Self::MorningBrief | Self::Custom => true,
+            Self::ActivityLanded => false,
         }
     }
 }
@@ -349,6 +387,37 @@ impl Schedule {
 pub enum RoutineTrigger {
     /// Weekdays at an hour of the recipient's clock.
     Schedule(Schedule),
+    /// An activity landing for the recipient that the filter lets through.
+    ActivityLanded(ActivityFilter),
+}
+
+impl RoutineTrigger {
+    /// Which kind of trigger it is.
+    #[must_use]
+    pub const fn kind(self) -> TriggerKind {
+        match self {
+            Self::Schedule(_) => TriggerKind::Schedule,
+            Self::ActivityLanded(_) => TriggerKind::ActivityLanded,
+        }
+    }
+
+    /// The schedule it fires on; `None` for a routine an activity fires.
+    #[must_use]
+    pub const fn schedule(self) -> Option<Schedule> {
+        match self {
+            Self::Schedule(schedule) => Some(schedule),
+            Self::ActivityLanded(_) => None,
+        }
+    }
+
+    /// The landed activities that fire it; `None` for a scheduled routine.
+    #[must_use]
+    pub const fn filter(self) -> Option<ActivityFilter> {
+        match self {
+            Self::Schedule(_) => None,
+            Self::ActivityLanded(filter) => Some(filter),
+        }
+    }
 }
 
 /// One routine, as the engine reads it.
@@ -365,7 +434,8 @@ pub struct Routine {
     /// Whom it speaks about.
     pub scope: RoutineScope,
     /// What makes it fire; `None` for a paused routine that has no schedule
-    /// (a check-in set to `off`).
+    /// (a check-in set to `off`). A routine an activity fires never has a
+    /// next slot or a next firing.
     pub trigger: Option<RoutineTrigger>,
     /// Whether it fires.
     pub state: RoutineState,
@@ -385,186 +455,6 @@ pub struct Routine {
     pub subject: Option<Uuid>,
     /// What a routine built with the agent runs; `None` for a built-in kind.
     pub custom: Option<CustomRoutine>,
-}
-
-/// What a routine built with the agent runs when it fires.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CustomRoutine {
-    /// The instruction its owner agreed with the agent, run as written.
-    pub instruction: String,
-    /// What its owner calls it.
-    pub title: String,
-    /// Its job is to ask its owner a question: a reply that asks one is
-    /// posted whether or not the turn read any data.
-    pub asks: bool,
-    /// Push its owner's phone when the reply lands in the app.
-    pub push: bool,
-}
-
-/// The stored `settings` of a routine built with the agent, as JSON. `asks`
-/// and `push` are left out at their defaults (no, yes).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CustomSettings {
-    /// What its owner calls it.
-    pub title: String,
-    /// Whether its job is to ask its owner a question.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub asks: bool,
-    /// Whether a reply landing in the app pushes its owner's phone.
-    #[serde(default = "yes", skip_serializing_if = "is_true")]
-    pub push: bool,
-}
-
-// serde hands `skip_serializing_if` a reference.
-#[allow(clippy::trivially_copy_pass_by_ref)]
-const fn is_false(flag: &bool) -> bool {
-    !*flag
-}
-
-// serde hands `skip_serializing_if` a reference.
-#[allow(clippy::trivially_copy_pass_by_ref)]
-const fn is_true(flag: &bool) -> bool {
-    *flag
-}
-
-const fn yes() -> bool {
-    true
-}
-
-/// Why a routine its owner asked for cannot be one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DraftRefusal {
-    /// It names no day of the week.
-    NoDay,
-    /// Its hour is before [`NO_WAKE_BEFORE_HOUR`] or past 23.
-    HourOutOfRange,
-    /// Its instruction is shorter than [`INSTRUCTION_CHARS`] allows.
-    InstructionTooShort,
-    /// Its instruction is longer than [`INSTRUCTION_CHARS`] allows.
-    InstructionTooLong,
-    /// Its instruction or title carries a control character or a code fence:
-    /// neither is something a person asks for, and a fence could close the
-    /// block a model wrote the routine in.
-    NotPlainText,
-    /// Its title is longer than [`TITLE_MAX_CHARS`].
-    TitleTooLong,
-    /// It is about someone else: only [`RoutineScope::Me`] is built.
-    ScopeUnavailable,
-}
-
-/// A routine as its owner may ask for one: validated once, used by the card
-/// that confirms it and by the settings that change it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CustomDraft {
-    schedule: Schedule,
-    instruction: String,
-    title: String,
-    scope: RoutineScope,
-    asks: bool,
-    push: bool,
-}
-
-impl CustomDraft {
-    /// The routine that runs `instruction` on `days` at `hour` of its owner's
-    /// clock, titled `title` or, with none, by the start of its instruction.
-    /// It pushes its owner's phone until [`Self::pushing`] says otherwise.
-    ///
-    /// # Errors
-    ///
-    /// The first rule the request breaks: an hour outside
-    /// [`NO_WAKE_BEFORE_HOUR`] to 23, no day, an instruction outside
-    /// [`INSTRUCTION_CHARS`] once its whitespace is collapsed, text carrying a
-    /// control character or a code fence, a title past [`TITLE_MAX_CHARS`],
-    /// or a scope other than [`RoutineScope::Me`].
-    pub fn try_new(
-        days: Weekdays,
-        hour: u32,
-        instruction: &str,
-        title: Option<&str>,
-        scope: RoutineScope,
-        asks: bool,
-    ) -> Result<Self, DraftRefusal> {
-        if !(NO_WAKE_BEFORE_HOUR..24).contains(&hour) {
-            return Err(DraftRefusal::HourOutOfRange);
-        }
-        let schedule = Schedule::try_new(days, hour).ok_or(DraftRefusal::NoDay)?;
-        let instruction = plain_text(instruction)?;
-        let length = instruction.chars().count();
-        if length < *INSTRUCTION_CHARS.start() {
-            return Err(DraftRefusal::InstructionTooShort);
-        }
-        if length > *INSTRUCTION_CHARS.end() {
-            return Err(DraftRefusal::InstructionTooLong);
-        }
-        let title = match title.map(plain_text).transpose()? {
-            Some(title) if !title.is_empty() => title,
-            _ => instruction.chars().take(DEFAULT_TITLE_CHARS).collect(),
-        };
-        if title.chars().count() > TITLE_MAX_CHARS {
-            return Err(DraftRefusal::TitleTooLong);
-        }
-        if scope != RoutineScope::Me {
-            return Err(DraftRefusal::ScopeUnavailable);
-        }
-        Ok(Self {
-            schedule,
-            instruction,
-            title,
-            scope,
-            asks,
-            push: true,
-        })
-    }
-
-    /// The same routine, pushing its owner's phone or not.
-    #[must_use]
-    pub const fn pushing(mut self, push: bool) -> Self {
-        self.push = push;
-        self
-    }
-
-    /// When it fires.
-    #[must_use]
-    pub const fn schedule(&self) -> Schedule {
-        self.schedule
-    }
-
-    /// What it runs, with its whitespace collapsed.
-    #[must_use]
-    pub fn instruction(&self) -> &str {
-        &self.instruction
-    }
-
-    /// Whom it speaks about.
-    #[must_use]
-    pub const fn scope(&self) -> RoutineScope {
-        self.scope
-    }
-
-    /// Its title, whether it asks a question and whether it pushes, as the
-    /// routine's row stores them.
-    #[must_use]
-    pub fn settings(&self) -> CustomSettings {
-        CustomSettings {
-            title: self.title.clone(),
-            asks: self.asks,
-            push: self.push,
-        }
-    }
-}
-
-/// `text` on one line, its runs of whitespace collapsed to single spaces.
-///
-/// # Errors
-///
-/// [`DraftRefusal::NotPlainText`] when it carries a control character other
-/// than whitespace, or three backticks in a row.
-fn plain_text(text: &str) -> Result<String, DraftRefusal> {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().any(char::is_control) || collapsed.contains("```") {
-        return Err(DraftRefusal::NotPlainText);
-    }
-    Ok(collapsed)
 }
 
 /// What a coach's morning brief leaves out: the attention reasons it does not
@@ -687,7 +577,7 @@ impl Routine {
     #[must_use]
     pub fn schedule(&self) -> Option<Schedule> {
         match (self.state, self.trigger) {
-            (RoutineState::Active, Some(RoutineTrigger::Schedule(schedule))) => Some(schedule),
+            (RoutineState::Active, Some(trigger)) => trigger.schedule(),
             _ => None,
         }
     }
@@ -780,157 +670,6 @@ mod tests {
             ("custom", "athlete"),
             "bug: a stored spelling changed under rows that carry it"
         );
-    }
-
-    fn draft(hour: u32, days: Weekdays, instruction: &str) -> Result<CustomDraft, DraftRefusal> {
-        CustomDraft::try_new(days, hour, instruction, None, RoutineScope::Me, false)
-    }
-
-    const INSTRUCTION: &str = "Ask me how my legs feel this morning.";
-
-    #[test]
-    fn a_draft_outside_five_to_twenty_three_or_with_no_day_is_refused() {
-        for hour in [4, 24] {
-            assert_eq!(
-                draft(hour, Weekdays::EVERY_DAY, INSTRUCTION),
-                Err(DraftRefusal::HourOutOfRange),
-                "bug: a routine was accepted at {hour}:00"
-            );
-        }
-        for hour in [5, 23] {
-            let accepted = draft(hour, Weekdays::EVERY_DAY, INSTRUCTION);
-            assert_eq!(
-                accepted.map(|draft| draft.schedule().hour()),
-                Ok(hour),
-                "bug: a routine at {hour}:00 was refused or moved"
-            );
-        }
-        assert_eq!(
-            draft(7, Weekdays::NONE, INSTRUCTION),
-            Err(DraftRefusal::NoDay),
-            "bug: a routine with no day was accepted"
-        );
-    }
-
-    #[test]
-    fn an_instruction_is_kept_at_its_bounds_and_refused_past_them() {
-        let of = |chars: usize| "é".repeat(chars);
-        assert_eq!(
-            draft(7, Weekdays::EVERY_DAY, &of(9)),
-            Err(DraftRefusal::InstructionTooShort),
-            "bug: a 9-character instruction was accepted"
-        );
-        assert_eq!(
-            draft(7, Weekdays::EVERY_DAY, &of(501)),
-            Err(DraftRefusal::InstructionTooLong),
-            "bug: a 501-character instruction was accepted"
-        );
-        for chars in [10, 500] {
-            let kept = draft(7, Weekdays::EVERY_DAY, &of(chars));
-            assert_eq!(
-                kept.map(|draft| draft.instruction().chars().count()),
-                Ok(chars),
-                "bug: a {chars}-character instruction was refused or cut"
-            );
-        }
-        // Counted once whitespace is collapsed: padding buys no length.
-        assert_eq!(
-            draft(7, Weekdays::EVERY_DAY, "  a  b \n c   d  "),
-            Err(DraftRefusal::InstructionTooShort),
-            "bug: whitespace counted toward an instruction's length"
-        );
-    }
-
-    #[test]
-    fn an_instruction_that_is_not_plain_text_is_refused() {
-        for text in [
-            "Ask me how I slept ``` and stop.",
-            "Ask me how I slept\u{1b}[2J tonight.",
-        ] {
-            assert_eq!(
-                draft(7, Weekdays::EVERY_DAY, text),
-                Err(DraftRefusal::NotPlainText),
-                "bug: an instruction carrying a fence or a control character was accepted"
-            );
-        }
-        let lines = draft(7, Weekdays::EVERY_DAY, "Ask me how I slept,\nthen stop.");
-        assert_eq!(
-            lines.as_ref().map(CustomDraft::instruction),
-            Ok("Ask me how I slept, then stop."),
-            "bug: a line break was not collapsed to a space"
-        );
-    }
-
-    #[test]
-    fn a_draft_is_titled_by_its_owner_or_by_the_start_of_its_instruction() {
-        let long = "Review my last seven days and tell me the one thing to focus on.";
-        let untitled = draft(18, Weekdays::EVERY_DAY, long).map(|draft| draft.settings());
-        assert_eq!(
-            untitled.map(|settings| settings.title),
-            Ok("Review my last seven days and tell me th".to_owned()),
-            "bug: an untitled routine is not named by its first 40 characters"
-        );
-        let titled = |title: &str| {
-            CustomDraft::try_new(
-                Weekdays::EVERY_DAY,
-                18,
-                long,
-                Some(title),
-                RoutineScope::Me,
-                true,
-            )
-            .map(|draft| draft.settings())
-        };
-        assert_eq!(
-            titled(&"t".repeat(60)).map(|settings| settings.title.chars().count()),
-            Ok(60),
-            "bug: a 60-character title was refused or cut"
-        );
-        assert_eq!(
-            titled(&"t".repeat(61)),
-            Err(DraftRefusal::TitleTooLong),
-            "bug: a 61-character title was accepted"
-        );
-    }
-
-    #[test]
-    fn a_draft_about_someone_else_is_refused_until_coach_routines_exist() {
-        for scope in [RoutineScope::Athlete, RoutineScope::Roster] {
-            assert_eq!(
-                CustomDraft::try_new(Weekdays::EVERY_DAY, 7, INSTRUCTION, None, scope, false),
-                Err(DraftRefusal::ScopeUnavailable),
-                "bug: a routine about someone else was accepted: {scope:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn stored_settings_leave_out_the_defaults_and_read_them_back() -> TestResult {
-        let quiet = draft(7, Weekdays::EVERY_DAY, INSTRUCTION)
-            .map_err(|refusal| format!("{refusal:?}"))?
-            .settings();
-        let stored = serde_json::to_string(&quiet)?;
-        assert!(
-            !stored.contains("asks") && !stored.contains("push"),
-            "bug: a default was written to the row: {stored}"
-        );
-        let read: CustomSettings = serde_json::from_str(&stored)?;
-        assert_eq!(
-            (read.asks, read.push),
-            (false, true),
-            "bug: an absent flag does not read back as its default"
-        );
-        let silent = CustomSettings {
-            asks: true,
-            push: false,
-            ..quiet
-        };
-        let read: CustomSettings = serde_json::from_str(&serde_json::to_string(&silent)?)?;
-        assert_eq!(
-            read, silent,
-            "bug: a routine that asks and does not push reads back otherwise"
-        );
-        Ok(())
     }
 
     #[test]

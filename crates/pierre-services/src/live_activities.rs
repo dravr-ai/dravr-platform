@@ -16,9 +16,9 @@
 use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::errors::AppResult;
-use pierre_core::models::{Activity, TenantId};
+use pierre_core::models::{Activity, SportType, TenantId};
 use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
 use uuid::Uuid;
 /// Which side of the live/walk line a write is on (carnet#1486).
@@ -49,6 +49,11 @@ pub struct LandedSession {
     pub activity_id: String,
     /// When the workout started.
     pub start: Timestamp,
+    /// The workout's sport, as its source names it.
+    pub sport: SportType,
+    /// How long the athlete moved: the moving time its source reports, or
+    /// the workout's whole duration when it reports none.
+    pub moving: Elapsed,
     /// The store held nothing before this write: the athlete's first data.
     pub first_in_store: bool,
 }
@@ -377,10 +382,15 @@ pub fn landed_session(
             .find(|group| group.fragment_ids.iter().any(|id| id == candidate.id()))
             .is_none_or(|group| !group.fragment_ids.iter().any(|id| member_held(id)))
     })?;
+    let moving_seconds = landed
+        .moving_time_seconds()
+        .unwrap_or_else(|| landed.duration_seconds());
     Some(LandedSession {
         provider: provider.to_owned(),
         activity_id: landed.id().to_owned(),
         start: landed.start_date(),
+        sport: landed.sport_type().clone(),
+        moving: Elapsed::seconds(i64::try_from(moving_seconds).unwrap_or(i64::MAX)),
         first_in_store: held_before.is_none(),
     })
 }
@@ -390,8 +400,7 @@ mod tests {
     use std::slice;
 
     use super::*;
-    use dravr_tronc::dates::Elapsed;
-    use pierre_core::models::{ActivityBuilder, SportType};
+    use pierre_core::models::ActivityBuilder;
 
     fn noon() -> Timestamp {
         Timestamp::parse_from_rfc3339("2026-11-18T12:00:00Z").unwrap()
@@ -551,6 +560,8 @@ mod tests {
                 provider: "strava".to_owned(),
                 activity_id: "s2".to_owned(),
                 start: next.start_date(),
+                sport: SportType::Ride,
+                moving: Elapsed::hours(1),
                 first_in_store: false,
             }),
             "bug: a distinct ride after the newest held must land, named with its source"

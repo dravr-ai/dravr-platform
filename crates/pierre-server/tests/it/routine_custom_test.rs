@@ -18,8 +18,8 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_chat_pipeline::hooks::ReplyAdmission;
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT;
 use pierre_core::models::{
-    CustomDraft, CustomSettings, PostPurpose, Routine, RoutineScope, RunOutcome, Schedule,
-    TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
+    CustomDraft, CustomSettings, PostPurpose, Routine, RoutineScope, RoutineTrigger, RunOutcome,
+    Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
 };
 use pierre_database::repositories::{Activation, NewCustomRoutine};
 use pierre_mcp_server::services::platform_post::{PostAccess, PostSurface};
@@ -387,6 +387,7 @@ async fn a_routine_about_someone_else_runs_nothing() {
         title: "About someone".to_owned(),
         asks: false,
         push: true,
+        on: None,
     };
     let created = fx
         .resources
@@ -399,7 +400,9 @@ async fn a_routine_about_someone_else_runs_nothing() {
                 owner: coach,
                 scope: RoutineScope::Athlete,
                 subject: Some(other),
-                schedule: Schedule::try_new(Weekdays::EVERY_DAY, 7).unwrap(),
+                trigger: RoutineTrigger::Schedule(
+                    Schedule::try_new(Weekdays::EVERY_DAY, 7).unwrap(),
+                ),
                 instruction: "Tell me how their week went.",
                 settings: &settings,
                 first_slot: Some(at(0, 7, 0)),
