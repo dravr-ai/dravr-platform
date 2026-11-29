@@ -1759,7 +1759,8 @@
       "reads_source_group_health": "las alertas de salud del grupo",
       "reads_source_weekly_digest": "su resumen semanal del grupo",
       "reads_source_physiology_view": "tus umbrales, desde Info del grupo",
-      "reads_source_morning_brief": "su resumen de la mañana"
+      "reads_source_morning_brief": "su resumen de la mañana",
+      "reads_source_routine": "una rutina que configuró"
     },
     "group-agent": {
       "description": "Elegir el agente Dravr de este grupo, o desvincular a su coach humano"
@@ -3208,7 +3209,8 @@
       "dayReads_other": "{{count}} lecturas en {{group}}",
       "dayViews_one": "{{count}} vista en {{group}}",
       "dayViews_other": "{{count}} vistas en {{group}}",
-      "unknownGroup": "un grupo que ya no existe"
+      "unknownGroup": "un grupo que ya no existe",
+      "sourceRoutine": "Una rutina que configuró"
     },
     "shareTraining": "Compartir mi entrenamiento con mi coach",
     "shareTrainingHint": "Tu coach ve tu entrenamiento, tu plan y tus mensajes en el chat de este grupo. Las herramientas de IA que tu coach conecta a Dravr, como Claude, también pueden leer tu entrenamiento y tu plan. Al desactivarlo se detienen ambas cosas. Solo afecta a este grupo.",
@@ -4869,7 +4871,11 @@
     "routine": {
       "custom_prompt": "Esta es una rutina que configuré contigo. Haz ahora lo que dice, para mí: «{0}». Lee lo que necesites de mis servicios conectados y cita solo cifras que hayas obtenido de verdad. Describe la carga frente a mi nivel habitual, nunca como un riesgo. Si te dice que me preguntes algo, pregúntalo sin rodeos y detente ahí. Si solo te pide que me avises si se da algo, compruébalo, y cuando no se dé, responde exactamente con esta frase y nada más: «Sin novedades.» Sé breve.",
       "nothing_to_report": "Sin novedades.",
-      "event_prompt": "Esta es una rutina que configuré contigo, para cuando se sincroniza un entrenamiento. Acaba de llegar uno: empezó el {1}; su identificador es {2} en {3}. Haz lo que dice la rutina, para ese entrenamiento: «{0}». Lee lo que necesites de mis servicios conectados y cita solo cifras que hayas obtenido de verdad. Describe la carga frente a mi nivel habitual, nunca como un riesgo. Si te dice que me preguntes algo, pregúntalo sin rodeos y detente ahí. Si solo te pide que me avises si se da algo, compruébalo, y cuando no se dé, responde exactamente con esta frase y nada más: «Sin novedades.» Sé breve."
+      "event_prompt": "Esta es una rutina que configuré contigo, para cuando se sincroniza un entrenamiento. Acaba de llegar uno: empezó el {1}; su identificador es {2} en {3}. Haz lo que dice la rutina, para ese entrenamiento: «{0}». Lee lo que necesites de mis servicios conectados y cita solo cifras que hayas obtenido de verdad. Describe la carga frente a mi nivel habitual, nunca como un riesgo. Si te dice que me preguntes algo, pregúntalo sin rodeos y detente ahí. Si solo te pide que me avises si se da algo, compruébalo, y cuando no se dé, responde exactamente con esta frase y nada más: «Sin novedades.» Sé breve.",
+      "athlete_prompt": "Esta es una rutina que configuré contigo, sobre {1}, uno de mis atletas. Haz ahora lo que dice, para mí: «{0}». Lee lo que necesites de los datos de {1} y cita solo cifras que hayas obtenido de verdad. Describe la carga frente a su nivel habitual, nunca como un riesgo. Si no pudiste leer lo que necesita, o si solo te pide que me avises si se da algo y no se da, responde exactamente con esta frase y nada más: «Sin novedades.» Sé breve.",
+      "roster_prompt": "Esta es una rutina que configuré contigo, sobre mis atletas. Haz ahora lo que dice, para mí: «{0}». Esto es lo que Dravr acaba de leer de cada atleta que pudo leer:\n{1}\nUsa solo estas líneas: no cites ninguna cifra que no esté en ellas ni nombres a ningún atleta que no esté en ellas. Describe la carga frente al nivel habitual de cada atleta, nunca como un riesgo. Si nada en ellas corresponde a lo que pide la rutina, responde exactamente con esta frase y nada más: «Sin novedades.» Sé breve.",
+      "roster_not_included": "{0} de tus atletas sin incluir.",
+      "roster_cut": "Esto cubre {0} de tus {1} atletas: van primero quienes llevan más tiempo sin una sesión."
     },
     "check_in_answer": {
       "prompt": "Mi respuesta al seguimiento de hoy: {0}. Lee mi sesión prevista para hoy, si tengo una, y lo que mis servicios conectados registraron recientemente (entrenamientos, sueño, recuperación), y luego propón en dos o tres frases qué hago hoy: mantener la sesión, aligerarla o descansar, citando solo cifras que hayas obtenido de verdad. Describe la carga frente a mi nivel habitual, nunca como un riesgo. Si señalé dolor o enfermedad, no hagas diagnósticos: propón descanso o movimiento suave, y consultar a un profesional de la salud si persiste. Si dije que estoy de viaje, adapta el día a lo que puedo hacer lejos de casa. Sin títulos, menos de 90 palabras.",
@@ -5276,7 +5282,20 @@
       "confirmed_event": "Hecho. {0} se ejecuta {1}. Puedes pausarla o cambiarla en Ajustes, en Rutinas.",
       "changed_event": "Hecho. {0} ahora se ejecuta {1}.",
       "refused_event": "No puedo configurar esa: una rutina tras una actividad admite un deporte (carrera, ciclismo o natación) y una duración mínima de {0} a {1} minutos.",
-      "refused_mixed": "No puedo configurar esa: una rutina se ejecuta según un horario o tras una actividad, no ambas cosas."
+      "refused_mixed": "No puedo configurar esa: una rutina se ejecuta según un horario o tras una actividad, no ambas cosas.",
+      "who_athlete": "Quién: {0}, uno de tus atletas",
+      "who_roster": "Quién: tus atletas, hasta {0} cada vez",
+      "where_athlete": "Dónde: tu hilo sobre {0} en la app, y el chat desde el que escribiste a Dravr por última vez",
+      "reads_note": "Solo lee lo que cada atleta comparte contigo en el momento en que se ejecuta. Un atleta que no puede leer se queda fuera.",
+      "refused_athlete_unknown": "No encuentro a «{0}» entre tus atletas, así que no puedo configurar esa.",
+      "refused_athlete_ambiguous": "Más de uno de tus atletas coincide con «{0}»: {1}. Dime cuál.",
+      "refused_athlete_self": "Ese nombre es el tuyo. Para una rutina sobre ti, pídela sin nombrar a un atleta.",
+      "refused_athlete_missing": "Dime sobre qué atleta es y la preparo.",
+      "refused_thread_scope": "Desde este hilo solo puedo configurar una rutina sobre {0}. Para cualquier otra cosa, pídela desde tu propia conversación con Dravr.",
+      "refused_coach_ask": "Una rutina sobre tus atletas te informa; no puede ser una que te haga una pregunta.",
+      "refused_coach_event": "Una rutina sobre tus atletas se ejecuta según un horario, no tras una actividad.",
+      "refused_scope_fixed": "Una rutina mantiene sobre quién trata. Elimínala en Ajustes, en Rutinas, y pídeme una nueva.",
+      "athlete_gone": "Ese atleta ya no está en tu lista de atletas, así que no se configuró nada."
     },
     "days": {
       "every_day": "todos los días",
@@ -5307,7 +5326,10 @@
       },
       "about": {
         "checkIn": "Una nota corta sobre tu entrenamiento reciente, en tu propio hilo.",
-        "morningBrief": "Quién necesita tu atención hoy, según tu cola Por atender."
+        "morningBrief": "Quién necesita tu atención hoy, según tu cola Por atender.",
+        "athlete": "Sobre {{name}}",
+        "roster": "Sobre tus atletas",
+        "formerAthlete": "Sobre un atleta que ya no está en tu lista"
       },
       "state": {
         "active": "Activa",
@@ -5356,7 +5378,9 @@
         "sportRunning": "Carrera",
         "sportCycling": "Ciclismo",
         "sportSwimming": "Natación",
-        "minRange": "Indica de {{min}} a {{max}} minutos, o déjalo vacío."
+        "minRange": "Indica de {{min}} a {{max}} minutos, o déjalo vacío.",
+        "aboutLabel": "Sobre",
+        "coachInstructionHint": "Entre {{min}} y {{max}} caracteres. Lee lo que tus atletas comparten contigo, y nunca cambia nada."
       },
       "delete": {
         "title": "¿Eliminar {{title}}?",
@@ -5373,7 +5397,8 @@
         "cyclingMin": "Después de cada salida en bici de {{minutes}} min o más",
         "swimming": "Después de cada sesión de natación",
         "swimmingMin": "Después de cada sesión de natación de {{minutes}} min o más"
-      }
+      },
+      "emptyCoach": "También puedes pedir una sobre tus atletas, por ejemplo: «Cada lunes por la mañana, dime quién entrenó menos de lo habitual»."
     },
     "event": {
       "any": "después de cada actividad que sincronices",

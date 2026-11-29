@@ -1759,7 +1759,8 @@
       "reads_source_group_health": "the group's health flags",
       "reads_source_weekly_digest": "their weekly digest of the group",
       "reads_source_physiology_view": "your thresholds, from Group info",
-      "reads_source_morning_brief": "their morning brief"
+      "reads_source_morning_brief": "their morning brief",
+      "reads_source_routine": "a routine they set up"
     },
     "group-agent": {
       "description": "Set this group's Dravr agent, or detach its human coach"
@@ -3208,7 +3209,8 @@
       "dayReads_other": "{{count}} reads in {{group}}",
       "dayViews_one": "{{count}} view in {{group}}",
       "dayViews_other": "{{count}} views in {{group}}",
-      "unknownGroup": "a group that no longer exists"
+      "unknownGroup": "a group that no longer exists",
+      "sourceRoutine": "A routine they set up"
     },
     "shareTraining": "Share my training with my coach",
     "shareTrainingHint": "Your coach sees your training, your plan and your messages in this group's chat. AI tools your coach connects to Dravr, such as Claude, can read your training and your plan too. Turning this off stops both. Applies to this group only.",
@@ -4869,7 +4871,11 @@
     "routine": {
       "custom_prompt": "This is a routine I set up with you. Do what it says now, for me: «{0}». Read what you need from my connected services and quote only figures you actually fetched. Describe load against my usual level, never as a risk. If it tells you to ask me something, ask it plainly and stop there. If it only asks you to tell me if something is the case, check, and when it is not the case, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
       "nothing_to_report": "Nothing to report.",
-      "event_prompt": "This is a routine I set up with you, for when a workout syncs. One just did: it started {1}; its id is {2} on {3}. Do what the routine says, for that workout: «{0}». Read what you need from my connected services and quote only figures you actually fetched. Describe load against my usual level, never as a risk. If it tells you to ask me something, ask it plainly and stop there. If it only asks you to tell me if something is the case, check, and when it is not the case, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short."
+      "event_prompt": "This is a routine I set up with you, for when a workout syncs. One just did: it started {1}; its id is {2} on {3}. Do what the routine says, for that workout: «{0}». Read what you need from my connected services and quote only figures you actually fetched. Describe load against my usual level, never as a risk. If it tells you to ask me something, ask it plainly and stop there. If it only asks you to tell me if something is the case, check, and when it is not the case, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
+      "athlete_prompt": "This is a routine I set up with you, about {1}, one of my athletes. Do what it says now, for me: «{0}». Read what you need of {1}’s data and quote only figures you actually fetched. Describe load against their usual level, never as a risk. If you could not read what it needs, or it only asks you to tell me if something is the case and it is not, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
+      "roster_prompt": "This is a routine I set up with you, about my athletes. Do what it says now, for me: «{0}». Here is what Dravr just read for each athlete it could read:\n{1}\nUse only these lines: quote no figure that is not in them and name no athlete who is not in them. Describe load against each athlete’s usual level, never as a risk. If nothing in them matches what the routine asks, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
+      "roster_not_included": "{0} of your athletes not included.",
+      "roster_cut": "This covers {0} of your {1} athletes: those longest without a session come first."
     },
     "check_in_answer": {
       "prompt": "My answer to today's check-in: {0}. Read today's planned session, if I have one, and what my connected services recorded recently (workouts, sleep, recovery), then propose what I do today in two or three sentences: keep the session, ease it, or rest, quoting only figures you actually fetched. Describe load against my usual level, never as a risk. If I reported pain or illness, don't diagnose: suggest rest or easy movement, and seeing a health professional if it persists. If I said I'm travelling, fit the day to what I can do away from home. No headings, under 90 words.",
@@ -5276,7 +5282,20 @@
       "confirmed_event": "Done. {0} runs {1}. You can pause or change it in Settings, under Routines.",
       "changed_event": "Done. {0} now runs {1}.",
       "refused_event": "I can’t set that one up: an after-activity routine takes a sport (run, ride or swim) and a shortest activity of {0} to {1} minutes.",
-      "refused_mixed": "I can’t set that one up: a routine runs either on a schedule or after an activity, not both."
+      "refused_mixed": "I can’t set that one up: a routine runs either on a schedule or after an activity, not both.",
+      "who_athlete": "Who: {0}, one of your athletes",
+      "who_roster": "Who: your athletes, up to {0} each time",
+      "where_athlete": "Where: your thread about {0} in the app, and the chat you last wrote to Dravr from",
+      "reads_note": "It reads only what each athlete shares with you at the moment it runs. An athlete it can’t read is left out.",
+      "refused_athlete_unknown": "I can’t find «{0}» among your athletes, so I can’t set that one up.",
+      "refused_athlete_ambiguous": "More than one of your athletes matches «{0}»: {1}. Tell me which one.",
+      "refused_athlete_self": "That name is yours. For a routine about you, ask without naming an athlete.",
+      "refused_athlete_missing": "Tell me which athlete it is about and I’ll draft it.",
+      "refused_thread_scope": "From this thread I can only set up a routine about {0}. Ask from your own conversation with Dravr for anything else.",
+      "refused_coach_ask": "A routine about your athletes reports to you; it can’t be one that asks you a question.",
+      "refused_coach_event": "A routine about your athletes runs on a schedule, not after an activity.",
+      "refused_scope_fixed": "A routine keeps who it is about. Delete it in Settings, under Routines, and ask me for a new one.",
+      "athlete_gone": "That athlete is no longer on your roster, so nothing was set up."
     },
     "days": {
       "every_day": "every day",
@@ -5307,7 +5326,10 @@
       },
       "about": {
         "checkIn": "A short note on your recent training, in your own thread.",
-        "morningBrief": "Who needs your attention today, from your To handle queue."
+        "morningBrief": "Who needs your attention today, from your To handle queue.",
+        "athlete": "About {{name}}",
+        "roster": "About your athletes",
+        "formerAthlete": "About an athlete no longer on your roster"
       },
       "state": {
         "active": "Active",
@@ -5356,7 +5378,9 @@
         "sportRunning": "Run",
         "sportCycling": "Ride",
         "sportSwimming": "Swim",
-        "minRange": "Enter {{min}} to {{max}} minutes, or leave it empty."
+        "minRange": "Enter {{min}} to {{max}} minutes, or leave it empty.",
+        "aboutLabel": "About",
+        "coachInstructionHint": "Between {{min}} and {{max}} characters. It reads what your athletes share with you, and never changes anything."
       },
       "delete": {
         "title": "Delete {{title}}?",
@@ -5373,7 +5397,8 @@
         "cyclingMin": "After every ride of {{minutes}} min or more",
         "swimming": "After every swim",
         "swimmingMin": "After every swim of {{minutes}} min or more"
-      }
+      },
+      "emptyCoach": "You can also ask for one about your athletes, for example: “Every Monday morning, tell me who trained less than usual.”"
     },
     "event": {
       "any": "after every activity you sync",

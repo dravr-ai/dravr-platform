@@ -1759,7 +1759,8 @@
       "reads_source_group_health": "die Gesundheitshinweise der Gruppe",
       "reads_source_weekly_digest": "die Wochenzusammenfassung der Gruppe",
       "reads_source_physiology_view": "deine Schwellen, aus den Gruppeninfos",
-      "reads_source_morning_brief": "das Morgen-Briefing"
+      "reads_source_morning_brief": "das Morgen-Briefing",
+      "reads_source_routine": "eine eingerichtete Routine"
     },
     "group-agent": {
       "description": "Den Dravr-Agenten dieser Gruppe festlegen oder ihren menschlichen Coach lösen"
@@ -3208,7 +3209,8 @@
       "dayReads_other": "{{count}} Lesezugriffe in {{group}}",
       "dayViews_one": "{{count}} Ansicht in {{group}}",
       "dayViews_other": "{{count}} Ansichten in {{group}}",
-      "unknownGroup": "einer Gruppe, die es nicht mehr gibt"
+      "unknownGroup": "einer Gruppe, die es nicht mehr gibt",
+      "sourceRoutine": "Eine eingerichtete Routine"
     },
     "shareTraining": "Mein Training mit meinem Coach teilen",
     "shareTrainingHint": "Dein Coach sieht dein Training, deinen Plan und deine Nachrichten im Chat dieser Gruppe. KI-Tools, die dein Coach mit Dravr verbindet, etwa Claude, können dein Training und deinen Plan ebenfalls lesen. Schaltest du dies aus, endet beides. Gilt nur für diese Gruppe.",
@@ -4869,7 +4871,11 @@
     "routine": {
       "custom_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
       "nothing_to_report": "Nichts zu melden.",
-      "event_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe, für den Moment, in dem eine Einheit synchronisiert wird. Gerade ist eine angekommen: Sie hat am {1} begonnen; ihre ID ist {2} auf {3}. Tu für diese Einheit, was die Routine sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz."
+      "event_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe, für den Moment, in dem eine Einheit synchronisiert wird. Gerade ist eine angekommen: Sie hat am {1} begonnen; ihre ID ist {2} auf {3}. Tu für diese Einheit, was die Routine sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
+      "athlete_prompt": "Das ist eine Routine über {1} aus meiner Athletenliste, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Lies, was du brauchst, aus den Daten von {1} und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zum üblichen Niveau von {1}, nie als Risiko. Wenn du nicht lesen konntest, was sie braucht, oder wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, und es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
+      "roster_prompt": "Das ist eine Routine über meine Athleten, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Das hat Dravr gerade für jeden Athleten gelesen, den es lesen konnte:\n{1}\nNutze nur diese Zeilen: Nenne keine Zahl, die nicht darin steht, und keinen Athleten, der nicht darin steht. Beschreibe die Belastung im Vergleich zum üblichen Niveau des jeweiligen Athleten, nie als Risiko. Wenn nichts darin zu dem passt, was die Routine verlangt, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
+      "roster_not_included": "{0} deiner Athleten nicht enthalten.",
+      "roster_cut": "Das umfasst {0} deiner {1} Athleten: Wer am längsten keine Einheit hatte, kommt zuerst."
     },
     "check_in_answer": {
       "prompt": "Meine Antwort auf den heutigen Check-in: {0}. Lies meine für heute geplante Einheit, falls ich eine habe, und was meine verbundenen Dienste zuletzt aufgezeichnet haben (Einheiten, Schlaf, Erholung), und schlag mir dann in zwei oder drei Sätzen vor, was ich heute mache: die Einheit beibehalten, sie erleichtern oder ruhen, nur mit Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn ich Schmerzen oder Krankheit gemeldet habe, stell keine Diagnose: schlag Ruhe oder leichte Bewegung vor und, falls es anhält, eine medizinische Fachperson. Wenn ich auf Reisen bin, pass den Tag an das an, was ich unterwegs machen kann. Keine Überschriften, unter 90 Wörtern.",
@@ -5276,7 +5282,20 @@
       "confirmed_event": "Erledigt. {0} läuft {1}. Du kannst sie in den Einstellungen unter Routinen pausieren oder ändern.",
       "changed_event": "Erledigt. {0} läuft jetzt {1}.",
       "refused_event": "Die kann ich nicht einrichten: Eine Routine nach einer Aktivität braucht eine Sportart (Laufen, Radfahren oder Schwimmen) und eine Mindestdauer von {0} bis {1} Minuten.",
-      "refused_mixed": "Die kann ich nicht einrichten: Eine Routine läuft entweder nach einem Zeitplan oder nach einer Aktivität, nicht beides."
+      "refused_mixed": "Die kann ich nicht einrichten: Eine Routine läuft entweder nach einem Zeitplan oder nach einer Aktivität, nicht beides.",
+      "who_athlete": "Wer: {0} aus deiner Athletenliste",
+      "who_roster": "Wer: deine Athleten, bis zu {0} pro Lauf",
+      "where_athlete": "Wo: in deiner Unterhaltung über {0} in der App und im Chat, aus dem du Dravr zuletzt geschrieben hast",
+      "reads_note": "Sie liest nur, was jeder Athlet in dem Moment mit dir teilt, in dem sie läuft. Ein Athlet, den sie nicht lesen kann, wird ausgelassen.",
+      "refused_athlete_unknown": "Ich finde „{0}“ nicht unter deinen Athleten, also kann ich die nicht einrichten.",
+      "refused_athlete_ambiguous": "Mehr als einer deiner Athleten passt zu „{0}“: {1}. Sag mir, wen du meinst.",
+      "refused_athlete_self": "Das ist dein eigener Name. Für eine Routine über dich frag, ohne einen Athleten zu nennen.",
+      "refused_athlete_missing": "Sag mir, um welchen Athleten es geht, dann bereite ich sie vor.",
+      "refused_thread_scope": "Aus dieser Unterhaltung kann ich nur eine Routine über {0} einrichten. Für alles andere frag in deiner eigenen Unterhaltung mit Dravr.",
+      "refused_coach_ask": "Eine Routine über deine Athleten berichtet dir; sie kann dir keine Frage stellen.",
+      "refused_coach_event": "Eine Routine über deine Athleten läuft nach einem Zeitplan, nicht nach einer Aktivität.",
+      "refused_scope_fixed": "Eine Routine behält, um wen es geht. Lösche sie in den Einstellungen unter Routinen und bitte mich um eine neue.",
+      "athlete_gone": "Dieser Athlet ist nicht mehr auf deiner Athletenliste, also wurde nichts eingerichtet."
     },
     "days": {
       "every_day": "jeden Tag",
@@ -5307,7 +5326,10 @@
       },
       "about": {
         "checkIn": "Eine kurze Notiz zu deinem letzten Training, in deiner eigenen Unterhaltung.",
-        "morningBrief": "Wer heute deine Aufmerksamkeit braucht, aus deiner Liste „Zu erledigen“."
+        "morningBrief": "Wer heute deine Aufmerksamkeit braucht, aus deiner Liste „Zu erledigen“.",
+        "athlete": "Über {{name}}",
+        "roster": "Über deine Athleten",
+        "formerAthlete": "Über einen Athleten, der nicht mehr auf deiner Liste ist"
       },
       "state": {
         "active": "Aktiv",
@@ -5356,7 +5378,9 @@
         "sportRunning": "Laufen",
         "sportCycling": "Radfahren",
         "sportSwimming": "Schwimmen",
-        "minRange": "Gib {{min}} bis {{max}} Minuten ein oder lass das Feld leer."
+        "minRange": "Gib {{min}} bis {{max}} Minuten ein oder lass das Feld leer.",
+        "aboutLabel": "Über",
+        "coachInstructionHint": "Zwischen {{min}} und {{max}} Zeichen. Sie liest, was deine Athleten mit dir teilen, und ändert nie etwas."
       },
       "delete": {
         "title": "{{title}} löschen?",
@@ -5373,7 +5397,8 @@
         "cyclingMin": "Nach jeder Radfahrt von {{minutes}} Min. oder mehr",
         "swimming": "Nach jeder Schwimmeinheit",
         "swimmingMin": "Nach jeder Schwimmeinheit von {{minutes}} Min. oder mehr"
-      }
+      },
+      "emptyCoach": "Du kannst auch um eine über deine Athleten bitten, zum Beispiel: „Sag mir jeden Montagmorgen, wer weniger als sonst trainiert hat.“"
     },
     "event": {
       "any": "nach jeder Aktivität, die du synchronisierst",
