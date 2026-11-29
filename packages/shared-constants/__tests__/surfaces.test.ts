@@ -65,6 +65,7 @@ describe('settings destinations', () => {
     // clients navigated through both.
     expect(USER_SURFACES.map((surface) => surface.id)).toEqual([
       'home',
+      'plan',
       'chat',
       'discover',
       'notification-center',
@@ -91,6 +92,7 @@ describe('settings destinations', () => {
   it('resolves a top-level surface through the same lookup', () => {
     expect(destinationRoutes('chat')).toEqual({ web: 'chat', mobile: '/(app)/(tabs)/(chat)' });
     expect(destinationRoutes('usage')).toEqual({ web: 'usage', mobile: null });
+    expect(destinationRoutes('plan')).toEqual({ web: 'plan', mobile: null });
     expect(destinationRoutes('nowhere')).toBeNull();
   });
 

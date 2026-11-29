@@ -456,10 +456,11 @@ pub(super) struct SubjectPlanHistoryResponse {
 #[derive(Debug, Serialize)]
 pub(super) struct PlanChangeEventResponse {
     /// What kind of change: `day_edit`, `day_add`, `day_remove`,
-    /// `day_restore`, `date_revert`, `coach_call`, `agent_draft`, `publish`
-    /// or `discard`.
+    /// `day_restore`, `day_move`, `date_revert`, `coach_call`,
+    /// `agent_draft`, `publish`, `discard`, and on the athlete's own plan
+    /// `proposal_accept`, `agent_save` and `send`.
     pub kind: &'static str,
-    /// Who made it: `coach` or `agent`.
+    /// Who made it: `coach`, `agent`, or `athlete` on their own plan.
     pub source: &'static str,
     /// The dates it touched, `YYYY-MM-DD`, ascending; empty for a change
     /// that names none (a discard, an outline re-laid alone).
@@ -550,10 +551,12 @@ pub(super) struct SessionExpectRequest {
     pub expect: SessionExpect,
 }
 
-/// `PUT …/subject-plan/draft/days/{date}/{n}/coach-call` body: the coach's
-/// call on session n made or taken off (carnet#1814).
+/// The call on session n made or taken off, « C'est mon choix »: the body
+/// of the coach's `PUT …/subject-plan/draft/days/{date}/{n}/coach-call`
+/// (carnet#1814), and of the athlete's own
+/// `PUT /api/me/plan/days/{date}/{n}/call` (carnet#1841).
 #[derive(Debug, Deserialize)]
-pub(super) struct CoachCallRequest {
+pub(super) struct CallRequest {
     /// `true` makes the call, « C'est mon choix »; `false` takes it off.
     pub on: bool,
     /// Session n as the card showed it.
@@ -650,6 +653,10 @@ pub struct ConversationSummaryResponse {
     /// Home opens. It is bound to no group, so it is never a Groups row.
     #[serde(default)]
     pub personal: bool,
+    /// Whether this is the caller's own plan thread (carnet#1841), their Plan
+    /// tab's Dravr tab: never the personal thread, listed apart from it.
+    #[serde(default)]
+    pub plan_thread: bool,
     /// The athlete a human coach's thread works on (carnet#1070). The three
     /// `subject_*` fields are set together or not at all.
     #[serde(default)]

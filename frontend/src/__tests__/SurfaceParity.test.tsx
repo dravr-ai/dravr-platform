@@ -36,6 +36,7 @@ const auth = vi.hoisted(() => ({ role: 'user' }));
  */
 const SERVED_BY: Record<string, string> = {
   home: 'surface-home',
+  plan: 'surface-plan',
   chat: 'surface-chat',
   discover: 'surface-discover',
   notifications: 'surface-notifications',
@@ -48,6 +49,8 @@ vi.mock('../components/home/Home', () => ({ HomeBriefing: () => null }));
 vi.mock('../components/home/TodayPeek', () => ({ TodayPeek: () => null }));
 vi.mock('../components/home/PersonalChat', () => ({ default: () => <div data-testid="surface-home" /> }));
 vi.mock('../components/ChatTab', () => ({ default: () => <div data-testid="surface-chat" /> }));
+// The athlete's own plan (carnet#1843), loaded with its strings.
+vi.mock('../components/plan/PlanPage', () => ({ default: () => <div data-testid="surface-plan" /> }));
 // Home opens on the latest personal thread; these specs assert nothing about
 // which one, and no #chat link here names a thread the list knows.
 vi.mock('../hooks/useConversationList', () => ({
@@ -338,9 +341,9 @@ describe('surface parity — web', () => {
     // rendered in English, as the sweep sees it, and each registry label is
     // pressed: it must be there, and it must lead to the surface it names.
     const labelled = USER_SURFACES.filter((s) => s.webNav !== null);
-    // Home, Groups, Discover and Usage; Notifications is the header bell's
-    // sheet, not a rail destination (carnet#820).
-    expect(labelled.length).toBeGreaterThanOrEqual(4);
+    // Home, Plan, Groups, Discover and Usage; Notifications is the header
+    // bell's sheet, not a rail destination (carnet#820).
+    expect(labelled.length).toBeGreaterThanOrEqual(5);
 
     await renderDashboardAt('', 'user');
     const rail = screen.getByRole('list');

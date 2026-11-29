@@ -29,7 +29,7 @@ import {
   selectPreset,
   setParam,
 } from '@pierre/ui-logic';
-import { useSessionPreview } from '../../hooks/useSessionEditor';
+import { useEditorPreview, type EditorTarget } from './sessionEditorBackend';
 import { ALERT_TONE, Badge, Input, Select } from '../ui';
 import { EvidenceChip } from './EvidenceChip';
 import { PlanStepList } from './WorkoutPlanCard';
@@ -38,12 +38,13 @@ import { PlanStepList } from './WorkoutPlanCard';
 const PART_HEADING = 'mb-1.5 text-xs font-semibold text-on-surface-variant';
 
 interface SessionEditorFamilyProps {
-  conversationId: string;
+  /** Whose plan the session is built for: the preview is measured against that athlete's anchors. */
+  target: EditorTarget;
   /** The day the session is built for. */
   date: string;
-  /** The athlete's name, as the empty catalogue says it. */
-  athleteName: string;
-  /** The thread's family catalogue, once it answered. */
+  /** What the mode says when the catalogue holds no family: it names the athlete in a coach's draft. */
+  noFamiliesLine: string;
+  /** The family catalogue, once it answered. */
   catalogue: FamilyCatalogueResponse | undefined;
   /** Whether the catalogue read failed. */
   catalogueFailed: boolean;
@@ -59,9 +60,9 @@ interface SessionEditorFamilyProps {
  * sport is the chips' above the mode control; this mode never asks it again.
  */
 export function SessionEditorFamily({
-  conversationId,
+  target,
   date,
-  athleteName,
+  noFamiliesLine,
   catalogue,
   catalogueFailed,
   build,
@@ -86,15 +87,15 @@ export function SessionEditorFamily({
   if (!build) {
     return (
       <p className="py-2 text-sm text-on-surface-variant" data-testid="session-editor-no-families">
-        {t(SESSION_EDITOR_KEYS.noFamilies, { name: athleteName })}
+        {noFamiliesLine}
       </p>
     );
   }
-  return <FamilyBuildForm conversationId={conversationId} date={date} catalogue={catalogue} build={build} onChange={onChange} />;
+  return <FamilyBuildForm target={target} date={date} catalogue={catalogue} build={build} onChange={onChange} />;
 }
 
 interface FamilyBuildFormProps {
-  conversationId: string;
+  target: EditorTarget;
   date: string;
   catalogue: FamilyCatalogueResponse;
   build: SessionBuild;
@@ -107,7 +108,7 @@ interface FamilyBuildFormProps {
  * session outside its family's evidence is saved as built, and the card
  * marks it (D3).
  */
-function FamilyBuildForm({ conversationId, date, catalogue, build, onChange }: FamilyBuildFormProps) {
+function FamilyBuildForm({ target, date, catalogue, build, onChange }: FamilyBuildFormProps) {
   const { t, language } = useTranslation();
   // The families written for the build's sport. A format with no sport list
   // can leave the build in a sport no family names; the select then offers
@@ -119,7 +120,7 @@ function FamilyBuildForm({ conversationId, date, catalogue, build, onChange }: F
   const params = editableParams(preset, build.sport);
   // Mounted with its build, so the first measure goes out at once; the
   // sheet's head reads the same measure from the cache for its minutes.
-  const preview = useSessionPreview(conversationId, date, build, language);
+  const preview = useEditorPreview(target, date, build, language);
   // The fields the kernel found outside their range, from the preview it measured.
   const flagged = flaggedParams(preview.data);
 

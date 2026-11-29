@@ -137,6 +137,7 @@ use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use photograveur::{RouteBounds as ViewBounds, RouteView};
 use pierre_core::constants::oauth_providers::{garmin_recorded, workout_attribution};
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::periodization::SportFamily;
 use pierre_core::models::{
     Activity, ConnectionStatus, DataFreshness, ProviderConnection, TenantId,
 };
@@ -277,6 +278,12 @@ pub struct HomeActivity {
     /// `attribution` already says it for the row itself.
     #[serde(skip)]
     garmin_recorded: bool,
+    /// The family a planned session pairs the workout with — a virtual ride
+    /// is a ride, a trail run a run — or `None` for a sport outside the
+    /// three. Not on Home's list: the calendar carries it beside the workout
+    /// (`CalendarActivity::family_sport`).
+    #[serde(skip)]
+    family_sport: Option<SportFamily>,
 }
 
 impl HomeActivity {
@@ -320,6 +327,7 @@ impl HomeActivity {
             ]),
             garmin_recorded: garmin_recorded(activity.source(), activity.device_name())
                 || garmin_recorded(row.activity.source(), row.activity.device_name()),
+            family_sport: SportFamily::of(activity.sport_type()),
         }
     }
 }

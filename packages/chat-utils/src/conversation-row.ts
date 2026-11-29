@@ -170,6 +170,21 @@ export function scopeOfKind(kind: ConversationKind): ConversationScope {
   return kind === 'group' || kind === 'subject' ? 'groups' : 'personal';
 }
 
+/**
+ * Whether a conversation is drawn as a row of a conversation list, or counted
+ * in a list's unread badge.
+ *
+ * The athlete's own plan thread is not (carnet#1843): it is the Plan tab's
+ * conversation with Dravr, opened only from there. Bound to the personal
+ * agent, it would otherwise derive as a `coach` row and land in Home's
+ * history beside the personal thread, as a second conversation with the
+ * same agent. It stays in the loaded list itself, which the open thread
+ * reads its header from.
+ */
+export function listsConversation(conversation: Pick<Conversation, 'plan_thread'>): boolean {
+  return conversation.plan_thread !== true;
+}
+
 // Punctuation a title may open a word with (`«Plan»`, `"Tempo"`, `@coach`),
 // or a word that is punctuation alone (the dash in `Tri — longue distance`),
 // that must not become an initial: ASCII and Latin-1 punctuation and symbols,

@@ -94,6 +94,27 @@ describe('ConversationList', () => {
     expect(await screen.findByTestId('conversation-list-empty')).toHaveTextContent('No groups yet');
   });
 
+  it("leaves the athlete's own plan thread out of Home's history and the Groups list", async () => {
+    // The Plan tab's conversation with Dravr runs on the personal agent; only the Plan tab opens it (carnet#1843).
+    getConversations.mockResolvedValue(
+      page([
+        conversation({ id: 'c-plan', title: 'My plan', plan_thread: true, unread_count: 4 }),
+        conversation({ id: 'c-personal', title: 'Dravr', personal: true }),
+      ]),
+    );
+    const { unmount } = renderList({ scope: 'personal' });
+
+    const list = await screen.findByRole('list', { name: 'Conversations' });
+    const rows = within(list).getAllByTestId('conversation-row');
+    expect(rows.map((row) => row.getAttribute('data-conversation-id'))).toEqual(['c-personal']);
+    expect(screen.queryByText('My plan')).toBeNull();
+    unmount();
+
+    renderList({ scope: 'groups' });
+    expect(await screen.findByTestId('conversation-list-empty')).toBeInTheDocument();
+    expect(screen.queryByText('My plan')).toBeNull();
+  });
+
   it('keeps one side of the app, newest activity first, with preview and unread count', async () => {
     getConversations.mockResolvedValue(
       page([

@@ -196,7 +196,8 @@ export interface SubjectPlanHistoryQuery {
 
 const CIVIL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-const PLAN_CHANGE_KINDS: readonly PlanChangeKind[] = [
+/** Every {@link PlanChangeKind}: the kinds the coach's history carries. */
+export const PLAN_CHANGE_KINDS: readonly PlanChangeKind[] = [
   'day_edit',
   'day_add',
   'day_remove',
@@ -410,13 +411,23 @@ export function parsePlanPublishConflict(body: unknown): PlanPublishConflict | n
   return { error_code: PLAN_PUBLISH_CONFLICT, conflicts, season_relaid: body.season_relaid };
 }
 
-/** One change of the history, or `null` when it breaks its contract. */
-function parsePlanChangeEvent(value: unknown): PlanChangeEvent | null {
+/** A change of a history whose kinds are `K` and sources `S`: the coach's event shape, the server's one. */
+export type ChangeEventOf<K extends string, S extends string> = Omit<PlanChangeEvent, 'kind' | 'source'> & {
+  kind: K;
+  source: S;
+};
+
+/** One change of a history, or `null` when it breaks its contract. */
+function parseChangeEvent<K extends string, S extends string>(
+  value: unknown,
+  kinds: readonly K[],
+  sources: readonly S[],
+): ChangeEventOf<K, S> | null {
   if (!isRecord(value) || typeof value.created_at !== 'string' || Number.isNaN(instantMs(value.created_at))) {
     return null;
   }
-  const kind = PLAN_CHANGE_KINDS.find((known) => known === value.kind);
-  const source = PLAN_CHANGE_SOURCES.find((known) => known === value.source);
+  const kind = kinds.find((known) => known === value.kind);
+  const source = sources.find((known) => known === value.source);
   const { dates } = value;
   if (
     kind === undefined ||
@@ -429,14 +440,28 @@ function parsePlanChangeEvent(value: unknown): PlanChangeEvent | null {
   return { kind, source, dates: [...dates], created_at: value.created_at };
 }
 
-/** The subject plan's change history, or `null` when the body breaks its contract. */
-export function parseSubjectPlanHistory(body: unknown): SubjectPlanHistory | null {
+/**
+ * A change history whose events are each one of `kinds` by one of
+ * `sources`, or `null` when the body breaks its contract. The coach's
+ * history and the athlete's own (`parseOwnPlanHistory`) are one server
+ * shape that differs only in the kinds and sources each carries.
+ */
+export function parseChangeHistory<K extends string, S extends string>(
+  body: unknown,
+  kinds: readonly K[],
+  sources: readonly S[],
+): { events: ChangeEventOf<K, S>[] } | null {
   if (!isRecord(body) || !Array.isArray(body.events)) return null;
-  const events: PlanChangeEvent[] = [];
+  const events: ChangeEventOf<K, S>[] = [];
   for (const entry of body.events) {
-    const event = parsePlanChangeEvent(entry);
+    const event = parseChangeEvent(entry, kinds, sources);
     if (event === null) return null;
     events.push(event);
   }
   return { events };
+}
+
+/** The subject plan's change history, or `null` when the body breaks its contract. */
+export function parseSubjectPlanHistory(body: unknown): SubjectPlanHistory | null {
+  return parseChangeHistory(body, PLAN_CHANGE_KINDS, PLAN_CHANGE_SOURCES);
 }

@@ -94,9 +94,9 @@ describe('calendarDay', () => {
     to: '2026-09-27',
     history_start: '2026-09-22',
     activities: [
-      { date: '2026-09-22', activity: activity('a', 1_800) },
-      { date: '2026-09-22', activity: activity('b', 1_230) },
-      { date: '2026-09-23', activity: activity('c', 600) },
+      { date: '2026-09-22', family_sport: 'run', activity: activity('a', 1_800) },
+      { date: '2026-09-22', family_sport: 'run', activity: activity('b', 1_230) },
+      { date: '2026-09-23', family_sport: 'run', activity: activity('c', 600) },
     ],
     plan_weeks: [
       {

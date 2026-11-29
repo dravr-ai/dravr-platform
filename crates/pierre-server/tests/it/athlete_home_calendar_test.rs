@@ -265,7 +265,7 @@ async fn seed_plan_with(
             goal_fact_id: None,
             replace_season: false,
             outline: Some(PlanOutlineInput {
-                goal_race: &goal,
+                goal_race: Some(&goal),
                 races: Some(&[]),
                 strategy: "rebuild volume then sharpen",
                 phases: &phases,
@@ -328,6 +328,71 @@ async fn workouts_land_on_the_athletes_own_day_oldest_first() {
     assert_eq!(row["provider"], "strava");
     assert_eq!(row["name"], "Run evening");
     assert_eq!(row["duration_seconds"], 2_400);
+}
+
+/// Each workout carries the family a planned session pairs it with, read
+/// from its sport as a plan day's `family_sport` is: a virtual ride is a
+/// ride and a trail run a run, so the Plan tab pairs them with a planned
+/// ride and run on the server's word; a sport outside the three reads `null`.
+#[tokio::test]
+async fn each_workout_carries_the_family_a_planned_session_pairs_it_with() {
+    let resources = common::create_test_server_resources().await.unwrap();
+    let athlete = seed_athlete(&resources, "calendar-family").await;
+    let monday = monday_of(toronto_today()) - Elapsed::days(7);
+    let workout = |id: &str, sport: SportType, day: i64| {
+        ActivityBuilder::new(
+            id,
+            format!("Workout {id}"),
+            sport,
+            toronto_at(monday + Elapsed::days(day), 8),
+            3_600,
+            "strava",
+        )
+        .build()
+    };
+    let rows = [
+        workout("zwift", SportType::VirtualRide, 0),
+        workout("trail", SportType::TrailRunning, 1),
+        workout("pool", SportType::Swim, 2),
+        workout("walk", SportType::Walk, 3),
+    ];
+    cache(&resources, athlete.user_id, athlete.tenant, "strava", &rows).await;
+
+    let body = calendar(
+        &resources,
+        &athlete.token,
+        monday,
+        monday + Elapsed::days(6),
+    )
+    .await;
+    let families: Vec<(String, Value)> = body["activities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["activity"]["id"].as_str().unwrap().to_owned(),
+                row["family_sport"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        families,
+        [
+            ("zwift".to_owned(), json!("ride")),
+            ("trail".to_owned(), json!("run")),
+            ("pool".to_owned(), json!("swim")),
+            ("walk".to_owned(), Value::Null),
+        ],
+        "bug: each workout carries its plan family, a sport outside the three none: {body}"
+    );
+    assert!(
+        body["activities"][3]
+            .as_object()
+            .unwrap()
+            .contains_key("family_sport"),
+        "bug: a workout outside the three families names none as null, never an omitted key: {body}"
+    );
 }
 
 #[tokio::test]

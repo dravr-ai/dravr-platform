@@ -43,6 +43,10 @@ export const billingApi = pierreApi.billing;
 // activity's route, and the plan for today.
 export const athleteApi = pierreApi.athlete;
 
+// The athlete's own plan as their Plan tab reads and edits it: the day writes, their
+// agent's proposals, « Envoyer », the history and the plan thread (carnet#1841).
+export const ownPlanApi = pierreApi.ownPlan;
+
 // The athlete's shoes, their distance, and the pair each activity was run in.
 export const gearApi = pierreApi.gear;
 

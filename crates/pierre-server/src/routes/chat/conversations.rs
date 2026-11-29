@@ -234,6 +234,7 @@ pub(super) async fn create_for(
         model: &model,
         agent_id: agent_id.as_deref(),
         group_id: request.group_id.as_deref(),
+        plan_thread: false,
     };
     let (conv, origin) = match (slot, request.group_id.is_some()) {
         (RoomSlot::CallersRoom, true) => {
@@ -373,6 +374,7 @@ pub(super) async fn list_conversations(
                 channel_type: c.channel_type,
                 archived_at: c.archived_at,
                 personal: c.personal,
+                plan_thread: c.plan_thread,
                 subject_user_id: c.subject_user_id.map(|id| id.to_string()),
                 subject_group_id: c.subject_group_id.map(|id| id.to_string()),
                 subject_display_name: c.subject_display_name,

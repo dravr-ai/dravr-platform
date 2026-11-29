@@ -255,6 +255,39 @@ export {
   parseSessionPreview,
 } from './session-editor.js';
 
+// The athlete's own plan: the read, their agent's proposals, what « Envoyer » sends, the history, the plan thread (carnet#1841)
+export type {
+  SendBlockedReason,
+  PendingSendChange,
+  PendingSendEntryKind,
+  CalendarSport,
+  PlannedCalendarEntry,
+  PendingSendEntry,
+  PendingSend,
+  OwnPlanResponse,
+  SendReviewResponse,
+  SendRequest,
+  SendCounts,
+  SendSkipReason,
+  SendSkipped,
+  SendFailureReason,
+  SendFailed,
+  SendResponse,
+  MoveSessionRequest,
+  OwnCallRequest,
+  PlanThreadResponse,
+  OwnPlanChangeKind,
+  OwnPlanChangeSource,
+  OwnPlanChangeEvent,
+  OwnPlanHistory,
+} from './own-plan.js';
+export {
+  parseOwnPlanResponse,
+  parseSendReviewResponse,
+  parseSendResponse,
+  parseOwnPlanHistory,
+} from './own-plan.js';
+
 // Civil-date reads over a plan card: session, rest day, or a date the plan does not cover
 export type { PlanDayLookup } from './plan-calendar.js';
 export {

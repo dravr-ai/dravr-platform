@@ -14,6 +14,9 @@
 //! - [`chat::subject_thread`] — a group's coach's thread about one athlete, opened or reopened
 //! - [`chat::subject_plan`] — in that thread, the coach's draft of the athlete's plan: read, publish, discard, and the history of its changes
 //! - [`chat::subject_session`] — in that thread, a session of the draft: built from a workout family (families, preview, save), written by hand, put back, removed or added; a date put back to the live plan
+//! - [`chat::own_plan`] — the athlete's own plan, as their Plan tab reads it: the live plan, their agent's proposals over it, what « Envoyer » sends, the families, a session's preview and the history
+//! - [`chat::own_plan_days`] — the athlete's own day writes on their live plan: add, family build, hand edit, restore, remove and move of one session
+//! - [`chat::own_plan_send`] — the athlete's answers to their agent's proposals (accept, refuse) and « Envoyer »: its review against the provider, and the send
 //! - [`chat::athlete_physiology`] — the same coach reads and sets the athlete's thresholds from Group info
 //! - [`chat::read_marker`] — the caller's read marker: mark read / mark unread
 //! - [`chat::starters`] — the use-case starters an empty thread offers
@@ -24,6 +27,7 @@
 //! - [`chat::room_quote`] — the room entry a coach's message quotes into their athlete thread, verified
 //! - [`chat::turn_response`] — the wire shape of one turn's envelope
 //! - [`chat::dto`] — request/response shapes shared across the handlers
+//! - [`chat::own_plan_dto`] — the request/response shapes of the athlete's own plan routes
 //! - [`chat::common`] — auth / tenant resolution shared by every handler
 
 mod athlete_physiology;
@@ -36,6 +40,10 @@ mod group_room;
 mod group_transcript;
 mod held_invite;
 mod messages;
+mod own_plan;
+mod own_plan_days;
+mod own_plan_dto;
+mod own_plan_send;
 mod participants;
 mod personal;
 mod read_marker;
@@ -207,6 +215,71 @@ impl ChatRoutes {
                 "/api/chat/conversations/{conversation_id}/subject-plan/history",
                 get(subject_plan::get_subject_plan_history),
             )
+            // The athlete's own plan, as their Plan tab reads it: the live
+            // plan, their agent's proposals over it and what « Envoyer »
+            // would send; the families « Idées » offers, a session's preview
+            // on their own anchors, and the history (carnet#1841). The web
+            // Plan tab is their client.
+            .route("/api/me/plan", get(own_plan::get_own_plan))
+            .route("/api/me/plan/families", get(own_plan::get_own_families))
+            .route(
+                "/api/me/plan/session-preview",
+                post(own_plan::preview_own_session),
+            )
+            .route("/api/me/plan/history", get(own_plan::get_own_plan_history))
+            // The athlete's own day writes, live at once: one session of a
+            // date added, built from a family, written by hand, put back,
+            // removed or moved; the first add starts the season
+            // (carnet#1841)
+            .route(
+                "/api/me/plan/days/{date}/sessions",
+                post(own_plan_days::add_own_day_session),
+            )
+            .route(
+                "/api/me/plan/days/{date}/{position}",
+                put(own_plan_days::put_own_day_session),
+            )
+            .route(
+                "/api/me/plan/days/{date}/{position}/session",
+                put(own_plan_days::put_own_day_hand_session),
+            )
+            .route(
+                "/api/me/plan/days/{date}/{position}/restore",
+                post(own_plan_days::restore_own_day_session),
+            )
+            .route(
+                "/api/me/plan/days/{date}/{position}/remove",
+                post(own_plan_days::remove_own_day_session),
+            )
+            .route(
+                "/api/me/plan/days/{date}/{position}/move",
+                post(own_plan_days::move_own_day_session),
+            )
+            // The athlete's call on one session, « C'est mon choix », made or
+            // taken off; no edit of the session (carnet#1841)
+            .route(
+                "/api/me/plan/days/{date}/{position}/call",
+                put(own_plan_days::put_own_day_call),
+            )
+            // The athlete's answer to what their agent proposed unasked, and
+            // « Envoyer »: reviewed against the provider, then sent
+            // (carnet#1841)
+            .route(
+                "/api/me/plan/proposals/dates/{date}/accept",
+                post(own_plan_send::accept_own_proposal),
+            )
+            .route(
+                "/api/me/plan/proposals/dates/{date}/refuse",
+                post(own_plan_send::refuse_own_proposal),
+            )
+            .route(
+                "/api/me/plan/send/review",
+                post(own_plan_send::review_own_plan_send),
+            )
+            .route("/api/me/plan/send", post(own_plan_send::send_own_plan_route))
+            // The athlete's own plan thread, their Plan tab's Dravr tab: found
+            // or opened, never their personal thread (carnet#1841)
+            .route("/api/me/plan/thread", post(own_plan::open_own_plan_thread))
             // The use-case starters an empty thread offers, ranked from the
             // athlete's state (carnet#829)
             .route("/api/chat/starters", get(starters::list_starters))

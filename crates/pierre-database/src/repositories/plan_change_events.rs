@@ -33,13 +33,16 @@ use uuid::Uuid;
 pub enum PlanChangeSource {
     /// The coach, from their own day editor or buttons.
     Coach,
-    /// The thread's agent, on the coach's word.
+    /// The thread's agent, on the coach's word; on the athlete's own plan,
+    /// their agent.
     Agent,
+    /// The athlete, from their own Plan tab (carnet#1841).
+    Athlete,
 }
 
 impl PlanChangeSource {
     /// Every source, for a caller that maps each to its words.
-    pub const ALL: [Self; 2] = [Self::Coach, Self::Agent];
+    pub const ALL: [Self; 3] = [Self::Coach, Self::Agent, Self::Athlete];
 
     /// The value the `source` column stores, and the wire carries.
     #[must_use]
@@ -47,6 +50,7 @@ impl PlanChangeSource {
         match self {
             Self::Coach => "coach",
             Self::Agent => "agent",
+            Self::Athlete => "athlete",
         }
     }
 
@@ -82,7 +86,8 @@ pub enum PlanChangeKind {
     DayRestore,
     /// Every entry on a date of the draft replaced by the live plan's.
     DateRevert,
-    /// The coach's call on a session made or taken off.
+    /// The coach's call on a session made or taken off; on the athlete's own
+    /// plan, the athlete's own call (carnet#1841).
     CoachCall,
     /// Weeks or an outline the agent saved into the draft.
     AgentDraft,
@@ -90,11 +95,22 @@ pub enum PlanChangeKind {
     Publish,
     /// The draft thrown away.
     Discard,
+    /// A session moved from one date to another (carnet#1841).
+    DayMove,
+    /// A proposal on the athlete's own plan accepted: its dates moved from
+    /// their overlay onto their live plan (carnet#1841).
+    ProposalAccept,
+    /// Weeks or an outline the athlete's agent saved onto their live plan,
+    /// as the athlete asked (carnet#1841).
+    AgentSave,
+    /// The athlete's live plan sent to their provider calendar with
+    /// « Envoyer » (carnet#1841).
+    Send,
 }
 
 impl PlanChangeKind {
     /// Every kind, for a caller that maps each to its words.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 13] = [
         Self::DayEdit,
         Self::DayAdd,
         Self::DayRemove,
@@ -104,6 +120,10 @@ impl PlanChangeKind {
         Self::AgentDraft,
         Self::Publish,
         Self::Discard,
+        Self::DayMove,
+        Self::ProposalAccept,
+        Self::AgentSave,
+        Self::Send,
     ];
 
     /// The value the `kind` column stores, and the wire carries.
@@ -119,6 +139,10 @@ impl PlanChangeKind {
             Self::AgentDraft => "agent_draft",
             Self::Publish => "publish",
             Self::Discard => "discard",
+            Self::DayMove => "day_move",
+            Self::ProposalAccept => "proposal_accept",
+            Self::AgentSave => "agent_save",
+            Self::Send => "send",
         }
     }
 
@@ -414,7 +438,7 @@ mod tests {
             );
         }
         assert!(
-            PlanChangeSource::parse("athlete").is_err(),
+            PlanChangeSource::parse("system").is_err(),
             "bug: a source the server never writes is a corrupt row"
         );
         assert!(

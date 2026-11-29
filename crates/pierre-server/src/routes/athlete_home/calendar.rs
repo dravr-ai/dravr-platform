@@ -13,7 +13,10 @@
 //!   on one of the days, on the athlete's own calendar (`local_date`, so a
 //!   21:00 Toronto run is the day it was run and a date-only row keeps its
 //!   day), merged one row per workout exactly as the recent list merges
-//!   them, oldest first;
+//!   them, oldest first, each with the sport family a planned session pairs
+//!   it with, read as a plan day's `family_sport` is (dravr-cageux), so the
+//!   Plan tab pairs a planned ride with a virtual ride without a copy of the
+//!   families of its own;
 //! - **plan weeks** — every week of the athlete's active plan that overlaps
 //!   the span, projected as the plan card projects a week, or `null` when
 //!   there is no active plan, so a client can tell "no plan" from "the plan
@@ -37,6 +40,7 @@ use dravr_tronc::dates::civil_clock::{clock_date, local_date, resolve_zone};
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp, Zone};
 use pierre_core::constants::oauth_providers::{self, GarminContribution};
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::periodization::SportFamily;
 use pierre_database::repositories::CachedRowsQuery;
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_services::locale::user_locale;
@@ -80,6 +84,11 @@ pub struct CalendarQuery {
 pub struct CalendarActivity {
     /// The athlete's civil date of the workout's start, `YYYY-MM-DD`.
     pub date: CivilDate,
+    /// The family a planned session of that family pairs the workout with —
+    /// a virtual ride is a ride, a trail run a run — read from its sport as
+    /// a plan day's `family_sport` is (dravr-cageux's `SportFamily::of`);
+    /// `null` for a sport outside the three.
+    pub family_sport: Option<SportFamily>,
     /// The workout exactly as its Home row projects it.
     pub activity: HomeActivity,
 }
@@ -239,9 +248,11 @@ pub(super) fn on_days(
         .into_iter()
         .filter_map(|activity| {
             let date = local_date(activity.start_date, zone);
-            (from..=to)
-                .contains(&date)
-                .then_some(CalendarActivity { date, activity })
+            (from..=to).contains(&date).then_some(CalendarActivity {
+                date,
+                family_sport: activity.family_sport,
+                activity,
+            })
         })
         .collect();
     days.sort_by_key(|day| day.activity.start_date);
@@ -270,6 +281,7 @@ mod tests {
             summary_polyline: None,
             attribution: None,
             garmin_recorded: false,
+            family_sport: Some(SportFamily::Run),
         }
     }
 

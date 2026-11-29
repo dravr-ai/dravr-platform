@@ -78,6 +78,7 @@ const DRAWN_TABS: ReadonlySet<string> = new Set([
   "agents",
   "agent-store",
   "home",
+  "plan",
   "chat",
   "discover",
   "settings",
@@ -111,11 +112,21 @@ const GATED_TABS: ReadonlySet<string> = new Set(
   BILLING_ENABLED ? [] : ["billing", "usage"],
 );
 
-/** Whether `tab` is nothing the switch draws, outside the caller's role, or gated off. */
-function isUnservedTab(tab: string, isAdminUser: boolean): boolean {
+/**
+ * Whether `tab` is nothing the switch draws, outside the caller's role, or
+ * gated off. `servesPlan` is whether the caller has an own plan: the « Plan »
+ * tab is the athlete's, so a coach who does not train and the admin console
+ * have none, and `#plan` takes them to their default.
+ */
+function isUnservedTab(
+  tab: string,
+  isAdminUser: boolean,
+  servesPlan: boolean,
+): boolean {
   return (
     !DRAWN_TABS.has(tab) ||
     (!isAdminUser && ADMIN_ONLY_TABS.has(tab)) ||
+    (tab === "plan" && !servesPlan) ||
     GATED_TABS.has(tab)
   );
 }
@@ -185,10 +196,19 @@ const CoachReplies = lazy(() => import("./coach/CoachReplies"));
 const CoachHome = lazy(() => import("./coach-home/CoachHome"));
 // A coach's Home while their coach access is pending: « Préparer ton coaching » (carnet#1529).
 const PendingCoachHome = lazy(() => import("./coach-home/PendingCoachHome"));
+// The athlete's own plan, with its strings: French ships them in a chunk of
+// their own, so the page renders only once they have landed (carnet#1843).
+const PlanPage = lazy(() =>
+  Promise.all([import("./plan/PlanPage"), loadLazyStrings("plan")]).then(
+    ([page]) => page,
+  ),
+);
 import { BILLING_ENABLED } from "../constants/features";
 import { ADMIN_ONLY_TABS } from "../constants/adminTabs";
 import { PAGE_GUTTER_CLASS, layoutForRoute } from "../constants/surfaceLayout";
 import { groupBySection } from "../utils/sidebarSections";
+import { loadLazyStrings } from "../i18n/lazyStrings";
+import ErrorBoundary from "./ErrorBoundary";
 import { useTranslation } from "@pierre/i18n";
 import { track } from "../services/analytics";
 
@@ -305,6 +325,12 @@ export default function Dashboard({
   // reachable from the conversation list (carnet#1529). Until the answer
   // reads, a coach keeps the switch: no nudge is taken on a guess.
   const coachSwitch = coachShaped && coachTrainsToo(onboardingStatus.data?.steps);
+  // The « Plan » tab: the athlete's own plan (carnet#1843). Every athlete has
+  // one, coached or not, and so does a coach who trains; a coach who does not
+  // train has no training to plan, and the admin console is not the athlete
+  // app. While a coach's status reads, the switch above holds, so the tab is
+  // offered rather than taken away on a guess.
+  const servesPlan = !isAdminUser && (!coachShaped || coachSwitch);
   // Initialize from URL hash so deep links (#users, #agents, …) survive
   // page reloads and bookmarks. Falls back to role default.
   // Route = `tab[/subview]` encoded in the URL hash (e.g. #groups/<id>,
@@ -323,7 +349,7 @@ export default function Dashboard({
   // `applyRoute`, so gating only there would leave the very path a user takes
   // wide open.
   const initialFallback = isAdminUser ? "users" : "home";
-  const initialTab = isUnservedTab(initialTabSeg, isAdminUser)
+  const initialTab = isUnservedTab(initialTabSeg, isAdminUser, servesPlan)
     ? initialFallback
     : initialTabSeg || initialFallback;
   const [activeTab, setActiveTab] = useState<string>(initialTab);
@@ -485,8 +511,14 @@ export default function Dashboard({
       setSelectedConversation(null);
       setActiveTab("home");
     }
+    // The athlete's own plan thread is the Plan tab's conversation with
+    // Dravr, never a row of a list: a link to it opens the tab.
+    if (linkedScope === "plan") {
+      setSelectedConversation(null);
+      setActiveTab(servesPlan ? "plan" : "home");
+    }
     setLinkedChatConversation(null);
-  }, [linkedChatConversation, linkedScope]);
+  }, [linkedChatConversation, linkedScope, servesPlan]);
 
   // The open settings section, from `#settings/<section>`; `null` is the
   // menu alone on a narrow screen and the first section on a wide one.
@@ -606,7 +638,7 @@ export default function Dashboard({
       // 403s), so nothing leaked — but the pane still rendered its filter chrome
       // and then retried the 403 on a loop. Resolve an out-of-role tab back to
       // the role's own default instead of mounting a surface it cannot use.
-      const tab = isUnservedTab(requested, isAdminUser)
+      const tab = isUnservedTab(requested, isAdminUser, servesPlan)
         ? fallback
         : requested;
       // A rewritten hash typed while the fallback tab is already active changes
@@ -665,7 +697,7 @@ export default function Dashboard({
       );
       setFeedbackAbout(tab === FEEDBACK_TAB ? parseFeedbackAbout(sub) : null);
     },
-    [isAdminUser],
+    [isAdminUser, servesPlan],
   );
 
   // React to back/forward and external hash edits.
@@ -700,12 +732,17 @@ export default function Dashboard({
   // out-of-role tab to the role's default and replaces the entry, so Back
   // does not walk into it again. The render in between draws nothing (see
   // the guard before the shell's `return`).
+  // The same holds for « Plan »: a pending coach reads as an athlete until
+  // their status answers, and one who does not train has no plan to show.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (!isAdminUser && ADMIN_ONLY_TABS.has(activeTab)) {
+    if (
+      (!isAdminUser && ADMIN_ONLY_TABS.has(activeTab)) ||
+      (activeTab === "plan" && !servesPlan)
+    ) {
       applyRoute(window.location.hash.replace(/^#/, ""));
     }
-  }, [isAdminUser, activeTab, applyRoute]);
+  }, [isAdminUser, servesPlan, activeTab, applyRoute]);
 
   // Close user menu when clicking outside
   useEffect(() => {
@@ -1126,6 +1163,32 @@ export default function Dashboard({
         ),
         badge: unreadPersonalCount > 0 ? unreadPersonalCount : undefined,
       },
+      // Plan: the athlete's own plan, beside Home (carnet#1843). No badge:
+      // one would put the plan's read in the entry bundle.
+      ...(servesPlan
+        ? [
+            {
+              id: "plan",
+              name: t("nav.plan"),
+              icon: (
+                <svg
+                  className="w-5 h-5"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
+                  />
+                </svg>
+              ),
+            },
+          ]
+        : []),
       // Groups: the rooms the athlete shares with other people. The athlete's
       // own conversation with Dravr is Home's (Phil, 2026-10-05); the tab keeps
       // its `chat` id so every `#chat/…` link still resolves.
@@ -1226,7 +1289,7 @@ export default function Dashboard({
           ]
         : []),
     ],
-    [managesRoster, unreadGroupsCount, unreadPersonalCount, t],
+    [managesRoster, servesPlan, unreadGroupsCount, unreadPersonalCount, t],
   );
 
   // For admin users, use sidebar tabs
@@ -1337,13 +1400,17 @@ export default function Dashboard({
   );
   // For regular users, pin Home / Groups / Discover to the bottom bar and
   // route the rest through the drawer; each of the three carries the bell.
+  // An athlete with a plan gets five slots: Accueil · Plan · Groupes ·
+  // Découvrir · Menu (Phil, carnet#1843).
   // For admin users we use the first three tabs (Users / Agents / Agent Store) as the primary slots.
   const primaryTabIds = useMemo<string[]>(() => {
     if (isAdminUser) {
       return ["users", "agents", "agent-store"];
     }
-    return ["home", "chat", "discover"];
-  }, [isAdminUser, t]);
+    return servesPlan
+      ? ["home", "plan", "chat", "discover"]
+      : ["home", "chat", "discover"];
+  }, [isAdminUser, servesPlan]);
   const primaryMobileTabs: MobileNavTab[] = useMemo(() => {
     return primaryTabIds
       .map((id) => tabs.find((t) => t.id === id))
@@ -1796,12 +1863,12 @@ export default function Dashboard({
             pageLayout === "padded" && PAGE_GUTTER_CLASS,
           )}
           style={{
-            // Reserve space for the mobile bottom tab bar (56px) plus the
-            // iOS safe-area home indicator. No-op on >=md where the bar is
-            // hidden.
+            // Reserve space for the mobile bottom tab bar (56px buttons plus
+            // its 1px top border) and the iOS safe-area home indicator.
+            // No-op on >=md where the bar is hidden.
             paddingBottom:
               isMobile && !composing
-                ? "calc(56px + env(safe-area-inset-bottom, 0px))"
+                ? "calc(57px + env(safe-area-inset-bottom, 0px))"
                 : undefined,
           }}
         >
@@ -2087,6 +2154,42 @@ export default function Dashboard({
                 )}
               </Suspense>
             )}
+          {activeTab === "plan" && servesPlan && (
+            // The page and its strings come as one chunk; what shows while it
+            // loads or after it failed names only keys the entry carries.
+            <ErrorBoundary
+              showHomeButton={false}
+              fallback={
+                <p
+                  className="px-4 py-6 text-sm text-on-surface"
+                  data-testid="plan-page-failed"
+                >
+                  {t("shell.errorTitle")}{" "}
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="rounded font-medium text-primary underline-offset-2 hover:underline focus-ring-visible touch-target"
+                  >
+                    {t("common.retry")}
+                  </button>
+                </p>
+              }
+            >
+              <Suspense
+                fallback={
+                  <div
+                    className="flex justify-center py-8"
+                    role="status"
+                    aria-label={t("common.loading")}
+                  >
+                    <div className="pierre-spinner"></div>
+                  </div>
+                }
+              >
+                <PlanPage onNavigate={applyRoute} />
+              </Suspense>
+            </ErrorBoundary>
+          )}
           {activeTab === "chat" && (
             <Suspense
               fallback={

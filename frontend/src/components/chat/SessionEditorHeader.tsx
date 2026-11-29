@@ -87,16 +87,20 @@ function SummaryLine({ parts }: { parts: readonly (string | null)[] }) {
 
 /**
  * The quiet row an edited or added session opens with: that the coach
- * changed it, and "Back to the original", described by what it puts back —
- * or that it takes an added session off. The sheet asks before it does either.
+ * changed it — or the athlete, on their own plan — and "Back to the
+ * original", described by what it puts back, or that it takes an added
+ * session off. The sheet asks before it does either.
  */
 export function EditedRow({
   added,
+  heading,
   note,
   onRestore,
 }: {
   /** Whether the coach added the session, rather than edited one that was there. */
   added: boolean;
+  /** What the row says the change was, when not the coach's draft words: the own plan's « pas encore envoyée ». */
+  heading?: string;
   note: string;
   onRestore: () => void;
 }) {
@@ -109,7 +113,7 @@ export function EditedRow({
     >
       <div className="min-w-0 space-y-0.5">
         <p className="text-sm text-on-surface">
-          {t(added ? SESSION_EDITOR_KEYS.addedNote : SESSION_EDITOR_KEYS.editedNote)}
+          {heading ?? t(added ? SESSION_EDITOR_KEYS.addedNote : SESSION_EDITOR_KEYS.editedNote)}
         </p>
         <p id={noteId} className="text-xs text-on-surface-variant">
           {note}

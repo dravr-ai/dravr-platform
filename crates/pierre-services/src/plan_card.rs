@@ -85,8 +85,9 @@ pub fn turn_shows_the_plan(tools_called: &[String]) -> bool {
 /// The card, serialised as the `plan` of a `workout_plan` block.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlanCard {
-    /// The race the season is aimed at.
-    pub goal_race: GoalRace,
+    /// The race the season is aimed at; `null` for a season the athlete
+    /// started with no race yet (carnet#1841).
+    pub goal_race: Option<GoalRace>,
     /// The other races on the calendar, in the order the outline stores
     /// them. The athlete named them, so the card shows them: a season is a
     /// calendar, not a single date.
@@ -375,7 +376,7 @@ fn week_card(
             .zip(session_positions(&week.days))
             .map(|(day, position)| DayCard {
                 position,
-                ..day_card(day, fueling, registry, locale)
+                ..day_card(day, &week.user_id, fueling, registry, locale)
             })
             .collect(),
     }
@@ -554,10 +555,16 @@ async fn load_active_plan(
             "this athlete's training plan is not available over this interface",
         ));
     }
-    let weeks = repos
+    let mut weeks = repos
         .training_plans
         .list_plan_weeks(&tenant_id, &user, &plan.id, false)
         .await?;
+    // The athlete's own « Ajoutée » / « Modifiée » marks show only in their
+    // Plan tab, which reads the live plan through `coach_plan_view`
+    // (carnet#1841): every card shows the plan plainly.
+    for week in &mut weeks {
+        week.drop_coach_marks();
+    }
     let fueling = FuelingDisclosure::for_athlete(repos, tenant, user_id).await?;
     Ok(Some(ActivePlan {
         plan,
@@ -597,12 +604,12 @@ mod tests {
 
     fn bare_card() -> PlanCard {
         PlanCard {
-            goal_race: GoalRace {
+            goal_race: Some(GoalRace {
                 name: "Parkrun PB".to_owned(),
                 date: "2027-05-16".to_owned(),
                 discipline: "run_5k".to_owned(),
                 priority: RacePriority::A,
-            },
+            }),
             races: Vec::new(),
             season_start: None,
             season_end: None,

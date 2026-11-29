@@ -17,6 +17,7 @@ import {
   buildConversationRow,
   conversationRowLabels,
   deriveKind,
+  listsConversation,
   scopeOfKind,
   sortRowsByActivity,
   type ConversationRowModel,
@@ -92,9 +93,12 @@ export function patchCachedConversation(
 
 /** What the list and the thread header read. */
 export interface ConversationListState {
-  /** The rows to draw, newest activity first; a search box narrows them with `filterRows`. */
+  /**
+   * The rows to draw, newest activity first; a search box narrows them with
+   * `filterRows`. The athlete's own plan thread is never one (`listsConversation`).
+   */
   rows: ConversationRowModel[];
-  /** The raw rows the server sent, across every loaded page. */
+  /** The raw rows the server sent, across every loaded page — the plan thread included, for the open thread's header. */
   conversations: Conversation[];
   /** How many conversations the caller takes part in, loaded or not. */
   total: number;
@@ -133,7 +137,11 @@ export function useConversationList(): ConversationListState {
 
   const rows = useMemo(() => {
     const now = new Date();
-    return sortRowsByActivity(conversations.map((conversation) => buildConversationRow(conversation, labels, now)));
+    return sortRowsByActivity(
+      conversations
+        .filter(listsConversation)
+        .map((conversation) => buildConversationRow(conversation, labels, now)),
+    );
   }, [conversations, labels]);
 
   const { fetchNextPage, refetch } = result;
@@ -195,12 +203,18 @@ export function usePersonalConversation(enabled = true): PersonalConversation {
 }
 
 /**
- * The side of the app a conversation belongs to, read from the loaded list:
- * `undefined` while the list has not answered, `null` when it holds no such
- * conversation. A link that names a thread — a notification's, an old
- * `#chat/<id>` bookmark — uses it to open the thread where it lives.
+ * Where a conversation lives in the app: a side of it (`groups`, `personal`),
+ * or `plan` for the athlete's own plan thread, which only the Plan tab opens.
  */
-export function useConversationScope(conversationId: string | null, enabled = true): ConversationScope | null | undefined {
+export type ConversationHome = ConversationScope | 'plan';
+
+/**
+ * Where a conversation lives, read from the loaded list: `undefined` while the
+ * list has not answered, `null` when it holds no such conversation. A link
+ * that names a thread — a notification's, an old `#chat/<id>` bookmark — uses
+ * it to open the thread where it lives.
+ */
+export function useConversationScope(conversationId: string | null, enabled = true): ConversationHome | null | undefined {
   const { data } = useConversationsQuery(enabled && conversationId !== null);
   return useMemo(() => {
     if (conversationId === null) return null;
@@ -208,14 +222,16 @@ export function useConversationScope(conversationId: string | null, enabled = tr
     const conversation = data.pages
       .flatMap((page) => page.conversations)
       .find((candidate) => candidate.id === conversationId);
-    return conversation ? scopeOfKind(deriveKind(conversation)) : null;
+    if (conversation === undefined) return null;
+    return listsConversation(conversation) ? scopeOfKind(deriveKind(conversation)) : 'plan';
   }, [data, conversationId]);
 }
 
 /**
  * `user`/`assistant` rows the athlete has not read, summed over the loaded
  * conversations of one side of the app — Groups' rooms for its nav badge,
- * the athlete's own threads for Home's.
+ * the athlete's own threads for Home's. The plan thread counts in neither:
+ * Home lists no row a badge could lead to.
  */
 export function useUnreadConversationTotal(scope: ConversationScope, enabled = true): number {
   const { data } = useConversationsQuery(enabled);
@@ -223,7 +239,7 @@ export function useUnreadConversationTotal(scope: ConversationScope, enabled = t
     () =>
       data?.pages
         .flatMap((page) => page.conversations)
-        .filter((conversation) => scopeOfKind(deriveKind(conversation)) === scope)
+        .filter((conversation) => listsConversation(conversation) && scopeOfKind(deriveKind(conversation)) === scope)
         .reduce((sum, conversation) => sum + Math.max(0, conversation.unread_count ?? 0), 0) ??
       0,
     [data, scope],

@@ -204,6 +204,59 @@ export {
   shownPlan,
   usablePlanThread,
 } from './planWorkspace';
+// The athlete's own Plan tab: its catalogue keys, its fortnight paired with what was done, « Idées »,
+// « Envoyer », the history and the hooks both clients bind (carnet#1843)
+export { PLAN_SELF_KEYS } from './ownPlanKeys';
+export {
+  type OwnCalendarDay,
+  type OwnCalendarWeek,
+  type OwnDateChoice,
+  type OwnSessionStatus,
+  type OwnWas,
+  type PastFold,
+  type WeekTotals,
+  ownDateChoices,
+  ownPlanCalendarWeeks,
+  pastFoldLine,
+  pastFoldSummary,
+  wasLine,
+  weekTotals,
+} from './ownPlanCalendar';
+export {
+  type AthleteHabits,
+  type IdeaGroup,
+  type IdeaRow,
+  type WeekdayHabit,
+  habitsFrom,
+  ideaGroups,
+  ideaSports,
+  ideaTargetLine,
+  nextFreeDay,
+  usualSport,
+} from './ownPlanIdeas';
+export {
+  type OwnSendState,
+  type ReviewRow,
+  type SendRefusal,
+  type SendStatusWords,
+  destinationName,
+  ownSendState,
+  replaceEdited,
+  reviewRows,
+  reviewSendCount,
+  sendRefusal,
+  sendStatusWords,
+  sentChanges,
+  toggleReplace,
+} from './ownPlanSend';
+export { ownPlanHistoryLine } from './ownPlanHistory';
+export {
+  type OwnPlanApis,
+  type OwnWriteRefusal,
+  type UseOwnPlanThreadResult,
+  createOwnPlanHooks,
+  ownWriteRefusal,
+} from './ownPlanHooks';
 // The athlete workspace's two threads, the coach's answers to the draft and which state its plan and tabs are in, one definition both clients bind (carnet#1816, #1818)
 export {
   type WorkspaceAnswers,

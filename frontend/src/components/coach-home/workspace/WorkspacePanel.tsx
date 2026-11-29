@@ -4,16 +4,16 @@
 // ABOUTME: The athlete workspace's one panel beside the calendar — Historique, the coach's private thread with Dravr, and the athlete's room
 // ABOUTME: Text tabs over one body, or a button per tab opening it as a sheet below lg; the threads are the chat surface's own, drawn without a plan card twice or the room's private lane (carnet#1816)
 
-import { useEffect, useRef, useState } from 'react';
 import { History, Lock, Users, type LucideIcon } from 'lucide-react';
 import { useTranslation, type TFunction } from '@pierre/i18n';
 import { GROUP_ROOM_KEYS, PRIVATE_LANE_KEYS } from '@pierre/chat-utils';
 import type { CoachRosterAthlete } from '@pierre/shared-types';
 import { PLAN_WORKSPACE_KEYS, planHistoryLine, type WorkspaceGroupTab } from '@pierre/ui-logic';
-import { Button, EmptyState, Tabs, type Tab } from '../../ui';
+import { EmptyState, Tabs, type Tab } from '../../ui';
 import EmbeddedChat from '../../chat/EmbeddedChat';
 import type { PendingComposerAction, WorkspacePlanSurface } from '../../chat/types';
 import { useSubjectPlanHistory } from '../../../hooks/useSessionEditor';
+import { PlanHistoryList } from './PlanHistoryList';
 
 /** The panel's tabs: the plan's history, the coach's private thread with the agent, the athlete's room. */
 export type WorkspaceTab = 'history' | 'dravr' | 'group';
@@ -113,100 +113,18 @@ function ThreadLoading() {
   );
 }
 
-/**
- * Historique: what changed in the plan, newest first, each « when · who ·
- * what », a page at a time. « Afficher les changements plus anciens » reads
- * the page before the oldest change shown and adds it below; it goes once a
- * page comes back short. The first change it adds takes focus, so a keyboard
- * reader carries on from where the list grew; when nothing older comes back,
- * the oldest change shown takes it.
- */
+/** Historique: the coach's plan on the athlete, as changed by the coach and the agent. */
 function HistoryTab({ planThreadId, agentName }: { planThreadId: string | null; agentName: string }) {
   const { t, language } = useTranslation();
   const history = useSubjectPlanHistory(planThreadId);
-  const events = history.data?.pages.flatMap((page) => page.events);
-
-  // The index of the change that takes focus once the older page is read.
-  const listRef = useRef<HTMLOListElement>(null);
-  const [focusFrom, setFocusFrom] = useState<number | null>(null);
-  const shown = events?.length ?? 0;
-  useEffect(() => {
-    if (focusFrom === null || shown <= focusFrom) return;
-    const change = listRef.current?.children.item(focusFrom);
-    if (change instanceof HTMLElement) change.focus();
-    setFocusFrom(null);
-  }, [focusFrom, shown]);
-  const showOlder = () => {
-    const from = shown;
-    setFocusFrom(from);
-    void history.fetchNextPage().then((result) => {
-      const held = result.data?.pages.reduce((count, page) => count + page.events.length, 0) ?? 0;
-      // A page that could not be read adds nothing to take focus, and the
-      // button stays to try again. An empty page takes the button away, so
-      // the oldest change shown takes focus in its place.
-      if (result.isError) setFocusFrom(null);
-      else if (held <= from) setFocusFrom(from - 1);
-    });
-  };
-
-  let body: React.ReactNode;
-  if (planThreadId === null || (events === undefined && !history.isError)) {
-    body = <ThreadLoading />;
-  } else if (events === undefined) {
-    body = (
-      <EmptyState action={{ label: t('common.retry'), onClick: () => void history.refetch() }} data-testid="workspace-history-failed">
-        {t(PLAN_WORKSPACE_KEYS.historyFailed)}
-      </EmptyState>
-    );
-  } else if (events.length === 0) {
-    body = <EmptyState data-testid="workspace-history-empty">{t(PLAN_WORKSPACE_KEYS.historyEmpty)}</EmptyState>;
-  } else {
-    body = (
-      <>
-        <ol ref={listRef} className="m-0 mt-3 flex list-none flex-col gap-3.5 p-0" data-testid="workspace-history">
-          {events.map((event) => {
-            const line = planHistoryLine(event, { t, language, agentName });
-            return (
-              <li
-                key={`${event.created_at}-${event.kind}-${event.dates.join(',')}`}
-                tabIndex={-1}
-                className="grid grid-cols-[56px_minmax(0,1fr)] gap-2.5 rounded focus-ring-visible"
-                data-testid="workspace-history-event"
-              >
-                <span className="pt-px font-mono text-xs text-outline">{line.when}</span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="text-sm font-semibold text-on-surface">{line.who}</span>
-                  <span className="text-sm text-on-surface-variant">{line.what}</span>
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-        {history.isFetchNextPageError && (
-          <p role="alert" className="m-0 mt-3 text-sm text-error" data-testid="workspace-history-more-failed">
-            {t(PLAN_WORKSPACE_KEYS.historyFailed)}
-          </p>
-        )}
-        {history.hasNextPage && (
-          <Button
-            variant="tertiary"
-            size="sm"
-            className="mt-3 px-0"
-            onClick={showOlder}
-            loading={history.isFetchingNextPage}
-            data-testid="workspace-history-more"
-          >
-            {t(PLAN_WORKSPACE_KEYS.historyMore)}
-          </Button>
-        )}
-      </>
-    );
-  }
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-      <p className="m-0 text-sm text-on-surface-variant">{t(PLAN_WORKSPACE_KEYS.historyIntro)}</p>
-      {body}
-    </div>
+    <PlanHistoryList
+      history={history}
+      waiting={planThreadId === null}
+      lineOf={(event) => planHistoryLine(event, { t, language, agentName })}
+      intro={t(PLAN_WORKSPACE_KEYS.historyIntro)}
+      testIdPrefix="workspace"
+    />
   );
 }
 

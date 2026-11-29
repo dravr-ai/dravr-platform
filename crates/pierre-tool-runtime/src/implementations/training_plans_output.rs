@@ -54,7 +54,8 @@ pub struct GetTrainingPlanResult {
     /// Present only when there is no plan: what to do instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// The weeks, day by day. Absent when there is no plan.
+    /// The weeks, day by day, no day carrying the athlete's own editor
+    /// marks (carnet#1841). Absent when there is no plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weeks: Option<Vec<PlanWeek>>,
     /// How many stored weeks `weeks` leaves out: the ones already over and the
@@ -122,9 +123,13 @@ fn agent_weeks<S: Serializer>(weeks: &[PlanWeek], serializer: S) -> Result<S::Ok
     read.serialize(serializer)
 }
 
-/// The goal race as the save replies quote it back: name and date.
-pub(super) fn race_summary(race: &GoalRace) -> String {
-    format!("{} on {}", race.name, race.date)
+/// The goal race as a save reply quotes it back, or that the season has
+/// none yet (carnet#1841).
+pub(super) fn race_summary(race: Option<&GoalRace>) -> String {
+    race.map_or_else(
+        || "no goal race yet".to_owned(),
+        |race| format!("{} on {}", race.name, race.date),
+    )
 }
 
 /// Each written week as a save reply reports it.
@@ -576,24 +581,16 @@ pub struct SaveTrainingPlanResult {
     pub weeks_saved: usize,
     /// Each week, and whether it replaced an earlier version of itself.
     pub weeks: Vec<SavedWeek>,
-    /// The athlete's own save put on their chosen calendar — in a chat turn,
-    /// queued for once the reply is written (carnet#1702) — or why it was
-    /// not. Absent on a draft save, when the athlete holds no calendar Dravr
-    /// writes, and when their tenant switched `push_training_plan` off — what
-    /// would repeat on every save is not said on every save.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calendar_push: Option<CalendarPushOutcome>,
-    /// When the push did not run: what one would change, when the calendar
-    /// already carries this plan. Absent when the athlete has never pushed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calendar: Option<CalendarPreview>,
-    /// `true` when a group's human coach saved for a coached athlete: the
-    /// save went into the coach's draft, which the athlete does not see
-    /// until the coach publishes it with `publish_training_plan`. `plan_id`
+    /// `true` when the save went into a draft rather than the live plan: a
+    /// group's human coach's draft of a coached athlete's plan, which the
+    /// athlete does not see until the coach publishes it with
+    /// `publish_training_plan`, or the athlete's own overlay, where a change
+    /// nobody asked for waits for them to accept it (carnet#1841). `plan_id`
     /// is then the draft's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub draft: bool,
-    /// On a draft save: what to tell the coach about it.
+    /// What to tell the reader about the save: where a draft save went, or
+    /// that the athlete's own save sent nothing to their calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -678,9 +675,9 @@ pub struct CalendarEntry {
 
 /// What a push would change, without the entry list.
 ///
-/// The save reply reports the counts only: the athlete has just written the
-/// plan and needs to know whether the calendar is behind, not to re-read
-/// every entry they already have.
+/// A coach's publish reply reports the counts only when its push did not
+/// run: the plan has just been written and the coach needs to know whether
+/// the athlete's calendar is behind, not to re-read every entry on it.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct CalendarPreview {
     /// The calendar provider.
@@ -707,9 +704,11 @@ pub(super) const NO_CALENDAR: &str = "no_calendar";
 /// gates and then failed.
 pub(super) const PUSH_FAILED: &str = "push_failed";
 
-/// What a save or a publish did to the athlete's calendar on its own
-/// (carnet#1492): the plan reconciled onto their chosen calendar, queued for
-/// the end of a chat turn, or why nothing was written there.
+/// What a coach's publish did to the athlete's calendar on its own (carnet#1492).
+///
+/// The plan reconciled onto their chosen calendar, or why nothing was written
+/// there. An athlete's own save sends nothing: their
+/// « Envoyer » does (carnet#1841).
 ///
 /// The write it follows never fails because of it. A gate that refuses the
 /// push, or a push that fails, is reported here beside a plan that landed.
@@ -722,14 +721,6 @@ pub enum CalendarPushOutcome {
         /// alone or failed to write.
         report: PushReport,
     },
-    /// Every gate passed, and the push runs once this chat turn's reply is
-    /// written, however many of the turn's saves queued it (carnet#1702).
-    Queued {
-        /// The calendar backend the push will write.
-        provider: String,
-        /// When it lands, in words to relay.
-        message: String,
-    },
     /// Nothing on the athlete's calendar was written.
     NotPushed {
         /// Why, as a code a client branches on: the refusing gate's own
@@ -739,14 +730,6 @@ pub enum CalendarPushOutcome {
         /// Why, in words to relay.
         message: String,
     },
-}
-
-impl CalendarPushOutcome {
-    /// Whether nothing was pushed for the reason `code` names.
-    #[must_use]
-    pub(super) fn refused_for(&self, code: &str) -> bool {
-        matches!(self, Self::NotPushed { reason, .. } if reason == code)
-    }
 }
 
 #[cfg(test)]
@@ -793,12 +776,12 @@ mod tests {
             user_id: "user".to_owned(),
             author_agent_id: None,
             goal_fact_id: None,
-            goal_race: GoalRace {
+            goal_race: Some(GoalRace {
                 name: "Race".to_owned(),
                 date: "2027-05-16".to_owned(),
                 discipline: "trail".to_owned(),
                 priority: RacePriority::A,
-            },
+            }),
             races: Vec::new(),
             strategy: "the coach's draft".to_owned(),
             flavour: None,

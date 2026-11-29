@@ -44,7 +44,7 @@ import {
   type SessionExpect,
   type SessionPreview,
   type SessionSport,
-  type SubjectPlanHistory,
+  type SubjectPlanHistoryQuery,
   type SubjectPlanResponse,
   type WorkoutFamily,
 } from '@pierre/shared-types';
@@ -801,21 +801,30 @@ export const SESSION_PREVIEW_DEBOUNCE_MS = 300;
 /** How long the thread's family catalogue stays fresh: it changes only with the agent's package or a deploy. */
 const FAMILIES_STALE_MS = 5 * 60_000;
 
-/** How many changes one read of the plan's history asks for: a page shorter than this is its last. */
+/** How many changes one read of a plan's history asks for: a page shorter than this is its last. */
 const HISTORY_PAGE_SIZE = 50;
+
+/**
+ * The query of one page of a plan's history, the coach's or the athlete's
+ * own: the newest page when `before` is absent, else the page strictly before
+ * that change.
+ */
+export function historyPageQuery(before: string | undefined): SubjectPlanHistoryQuery {
+  return before === undefined ? { limit: HISTORY_PAGE_SIZE } : { before, limit: HISTORY_PAGE_SIZE };
+}
 
 /**
  * Where the history's next page starts: strictly before the oldest change of
  * `page`, or nowhere when `page` came back shorter than asked — there is
  * nothing older.
  */
-function olderHistoryFrom(page: SubjectPlanHistory): string | undefined {
+export function olderHistoryFrom(page: { events: readonly { created_at: string }[] }): string | undefined {
   if (page.events.length < HISTORY_PAGE_SIZE) return undefined;
   return page.events[page.events.length - 1]?.created_at;
 }
 
 /** `value`, once it has stopped changing for `delayMs`. */
-function useSettled<T>(value: T, delayMs: number): T {
+export function useSettled<T>(value: T, delayMs: number): T {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(value), delayMs);
@@ -949,7 +958,7 @@ export function createSessionEditorHooks({ chatApi }: SessionEditorApis) {
       queryFn: ({ pageParam }) =>
         chatApi.getSubjectPlanHistory(
           conversationId as string,
-          pageParam === undefined ? { limit: HISTORY_PAGE_SIZE } : { before: pageParam, limit: HISTORY_PAGE_SIZE },
+          historyPageQuery(pageParam),
         ),
       initialPageParam: undefined as string | undefined,
       getNextPageParam: olderHistoryFrom,

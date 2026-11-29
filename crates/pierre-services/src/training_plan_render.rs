@@ -26,7 +26,7 @@ use pierre_core::transport::TransportPolicy;
 use pierre_core::untrusted::{cap, flatten_line};
 use pierre_database::RepositoryRegistry;
 use pierre_memory::training_plans::{
-    parse_plan_date, PlanPhase, PlanWeek, PlannedDay, SelectedBy, TrainingPlan,
+    parse_plan_date, CallBy, PlanPhase, PlanWeek, PlannedDay, SelectedBy, TrainingPlan,
 };
 use pierre_memory::FactKind;
 use std::fmt::Write as _;
@@ -240,6 +240,18 @@ fn step_extent(step: &WorkoutStep) -> String {
     }
 }
 
+/// The marker of the call on `day` of `athlete_id`'s plan, empty when it
+/// carries none: the athlete's own (carnet#1841) or their coach's
+/// (carnet#1814). Either way the agent describes the choice, never argues
+/// it.
+fn call_marker(day: &PlannedDay, athlete_id: &str) -> &'static str {
+    match day.call_by(athlete_id) {
+        Some(CallBy::Athlete) => "[athlete's call] ",
+        Some(CallBy::Coach) => "[coach's call] ",
+        None => "",
+    }
+}
+
 /// Render the plan section, or `None` when there is no plan to show.
 ///
 /// `today` is the current civil date in the athlete's timezone — it selects
@@ -266,7 +278,10 @@ pub fn render_training_plan_block(
          athlete's activities before saying whether that session happened, and \
          never report a prescribed session as completed. A day marked \
          `[coach's call]` is a session the athlete's coach chose to keep as \
-         their own call: describe it as the coach's call, never argue it.\n\n",
+         their own call: describe it as the coach's call, never argue it. A \
+         day marked `[athlete's call]` is a session the athlete chose to keep \
+         as it is, knowing where its evidence stands: describe it as their own \
+         choice, never as a coach's, and never argue it.\n\n",
     );
     if let Some(withheld) = fueling.withheld() {
         // Outside Dravr's own surfaces the words name no flag: they read the
@@ -284,17 +299,28 @@ pub fn render_training_plan_block(
         });
     }
 
-    // Goal line with countdown when the race date parses.
-    let countdown = parse_plan_date(&plan.goal_race.date)
-        .map(|race| (race - today).num_days())
-        .map_or_else(String::new, |d| format!(" — {d} days out"));
-    let _ = writeln!(
-        out,
-        "Goal race: {} ({}) on {}{countdown}",
-        sanitize_prompt_field(&plan.goal_race.name, MAX_FIELD_LEN),
-        sanitize_prompt_field(&plan.goal_race.discipline, MAX_FIELD_LEN),
-        plan.goal_race.date
-    );
+    // Goal line with countdown when the race date parses; a season the
+    // athlete started by adding a session has no race yet (carnet#1841).
+    match plan.goal_race.as_ref() {
+        Some(race) => {
+            let countdown = parse_plan_date(&race.date)
+                .map(|day| (day - today).num_days())
+                .map_or_else(String::new, |d| format!(" — {d} days out"));
+            let _ = writeln!(
+                out,
+                "Goal race: {} ({}) on {}{countdown}",
+                sanitize_prompt_field(&race.name, MAX_FIELD_LEN),
+                sanitize_prompt_field(&race.discipline, MAX_FIELD_LEN),
+                race.date
+            );
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "Goal race: none yet — the athlete started this plan with no race."
+            );
+        }
+    }
     // Only races still ahead. The calendar now survives a re-save that says
     // nothing about it, which is what an athlete wants and also means a race
     // stays on the plan after it is run — presenting last spring's B races to
@@ -424,13 +450,9 @@ pub fn render_training_plan_block(
             } else {
                 ""
             };
-            // The coach kept this session knowing where its evidence stands
-            // (carnet#1814): the agent describes that choice, never argues it.
-            let call = if day.coach_call.is_some() {
-                "[coach's call] "
-            } else {
-                ""
-            };
+            // The coach, or the athlete on their own plan, kept this session
+            // knowing where its evidence stands (carnet#1814, carnet#1841).
+            let call = call_marker(day, &plan.user_id);
             if day.is_rest() {
                 let _ = writeln!(
                     out,

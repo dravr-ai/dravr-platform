@@ -6,6 +6,7 @@ import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { stripServerRenderedKeys } from './scripts/strip-server-rendered-keys'
+import { lazyStringGroups } from './scripts/lazy-string-groups'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -22,6 +23,10 @@ export default defineConfig(({ mode }) => {
       // The server-rendered fifth of every locale catalogue never reaches the
       // browser's screen; French ships in the entry, so it was first-paint weight.
       stripServerRenderedKeys(),
+      // A surface's strings load with the surface (src/i18n/lazyStrings.ts):
+      // each group in src/i18n/lazyStringGroups.ts leaves the French entry
+      // catalogue and ships as its own chunk.
+      lazyStringGroups(),
       // Add-to-Home-Screen + offline app shell. The service worker precaches
       // ONLY hashed build assets (the shell) and NEVER caches /api, /oauth,
       // /admin, /a2a, /ws, /__ — those are tenant-scoped or backend-proxied, and

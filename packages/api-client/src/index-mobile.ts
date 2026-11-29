@@ -170,6 +170,17 @@ export type {
   TrainingVolumeResponse,
 } from './domains/athlete';
 
+export { createOwnPlanApi } from './domains/ownPlan';
+export type {
+  OwnPlanApi,
+  OwnPlanHistory,
+  OwnPlanResponse,
+  PlanThreadResponse,
+  SendRequest,
+  SendResponse,
+  SendReviewResponse,
+} from './domains/ownPlan';
+
 export { createGearApi } from './domains/gear';
 export type {
   GearApi,
@@ -246,6 +257,7 @@ import { createNotificationsApi } from './domains/notifications';
 import { createGroupsApi } from './domains/groups';
 import { createFeatureFlagsApi } from './domains/featureFlags';
 import { createAthleteApi } from './domains/athlete';
+import { createOwnPlanApi } from './domains/ownPlan';
 import { createGearApi } from './domains/gear';
 import { createImportsApi } from './domains/imports';
 import { createDataExportApi } from './domains/dataExport';
@@ -310,6 +322,8 @@ export interface PierreApiService {
   featureFlags: ReturnType<typeof createFeatureFlagsApi>;
   /** The athlete's own training data, read for the Home page: recent activities, routes, the plan for today */
   athlete: ReturnType<typeof createAthleteApi>;
+  /** The athlete's own plan as their Plan tab reads and edits it: day writes, their agent's proposals, « Envoyer », history, thread */
+  ownPlan: ReturnType<typeof createOwnPlanApi>;
   /** The athlete's shoes, their distance, and the pair each activity was run in */
   gear: ReturnType<typeof createGearApi>;
   imports: ReturnType<typeof createImportsApi>;
@@ -366,6 +380,7 @@ export function createPierreApi(adapter: PlatformAdapter): PierreApiService {
     groups: createGroupsApi(axios),
     featureFlags: createFeatureFlagsApi(axios),
     athlete: createAthleteApi(axios),
+    ownPlan: createOwnPlanApi(axios),
     gear: createGearApi(axios),
     imports: createImportsApi(axios),
     dataExport: createDataExportApi(axios),

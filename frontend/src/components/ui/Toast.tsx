@@ -69,9 +69,15 @@ interface ToastContainerProps {
   removeToast: (id: string) => void;
 }
 
+// On a phone the foot of the screen holds the tab bar and the pages' own
+// action bars (the Plan tab's send), so toasts sit at the top, inside the
+// screen's width; from md they keep the bottom-right corner.
 const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, removeToast }) => {
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-3 max-w-sm w-full pointer-events-none">
+    <div
+      data-testid="toast-stack"
+      className="fixed inset-x-4 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-50 flex flex-col gap-3 pointer-events-none md:inset-x-auto md:top-auto md:bottom-4 md:right-4 md:w-full md:max-w-sm"
+    >
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={() => removeToast(toast.id)} />
       ))}

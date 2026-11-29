@@ -67,6 +67,7 @@ export {
   conversationRowLabels,
   deriveKind,
   scopeOfKind,
+  listsConversation,
   initialsFor,
   avatarSlot,
   previewFor,

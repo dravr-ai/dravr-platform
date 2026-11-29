@@ -253,7 +253,8 @@ test.describe('Athlete Home — mobile viewport', () => {
     const names = await nav.getByRole('button').evaluateAll((buttons) =>
       buttons.map((button) => button.getAttribute('aria-label')),
     );
-    expect(names).toEqual(['Home', 'Groups', 'Discover', 'Open menu']);
+    // Five slots for an athlete: the Plan tab sits right after Home (carnet#1843).
+    expect(names).toEqual(['Home', 'Plan', 'Groups', 'Discover', 'Open menu']);
     await expect(nav.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
     await openToday(page);
     await expect(page.getByTestId('home-today-session-0')).toContainText('Tempo run');

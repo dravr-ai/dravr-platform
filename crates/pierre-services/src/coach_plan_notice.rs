@@ -51,7 +51,8 @@ use crate::plan_calendar_push::PushReport;
 /// `plan`, the athlete's live season now.
 ///
 /// Returns whether the notice was dispatched: `false` with no notification
-/// service, or when the coach's account cannot be read (logged). The notice
+/// service, or when the coach's account cannot be read (logged). A plan with
+/// no race yet (carnet#1841) gets the notice that names none. The notice
 /// carries the plan's own transport stamp, since it names the plan's race.
 pub async fn tell_plan_published(
     repos: &RepositoryRegistry,
@@ -70,7 +71,7 @@ pub async fn tell_plan_published(
         target.athlete(),
         notice_tenant(target.tenant()),
         &coach_name,
-        &plan.goal_race.name,
+        plan.goal_race.as_ref().map(|race| race.name.as_str()),
         plan.transport_policy,
     );
     true
