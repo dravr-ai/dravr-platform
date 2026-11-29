@@ -1040,6 +1040,46 @@ async fn a_routine_a_gate_held_keeps_no_claim_on_that_ride() {
     );
 }
 
+/// The release is what frees the ride, not the claim's lease running out: a
+/// routine held because its owner was writing fires for the same ride once
+/// the conversation is quiet, minutes later, while the held firing's claim
+/// would still be inside its lease.
+#[tokio::test]
+async fn a_held_routine_fires_for_the_same_ride_before_its_claim_would_lapse() {
+    let desk = posting_desk().await;
+    let (user_id, tenant_id, thread) = desk.athlete().await;
+    let routine = desk.after(user_id, tenant_id, None, None).await;
+    desk.writes(user_id, tenant_id, &thread).await;
+    let wrote = Timestamp::now();
+    let mid_conversation = wrote + Elapsed::minutes(25);
+    // Past the half hour of quiet, and ten minutes after the held firing: a
+    // claim it had kept would refuse this landing for five minutes more.
+    let quiet = wrote + Elapsed::minutes(35);
+    let ride = landed("r1", SportType::Ride, 60, mid_conversation);
+
+    let held = desk
+        .engine
+        .land(user_id, tenant_id, ride.clone(), mid_conversation)
+        .await;
+    let again = desk.engine.land(user_id, tenant_id, ride, quiet).await;
+
+    assert_eq!(
+        held.routines,
+        [(routine.id, WakeOutcome::Held(HoldReason::MidConversation))],
+        "bug: a routine fired into a conversation its owner was in"
+    );
+    assert_eq!(
+        again.routines,
+        [(routine.id, WakeOutcome::Posted(PostSurface::InApp))],
+        "bug: a held firing kept its claim on the ride, so the routine was refused it"
+    );
+    assert_eq!(
+        desk.routine_turns(user_id).len(),
+        1,
+        "bug: the routine ran other than once for the ride it was owed"
+    );
+}
+
 /// The ruling: a post the athlete's own routine stores for an activity
 /// replaces the per-session digest as the reaction's post does, under the
 /// same setting. `keep_digest`, set for one athlete, sends both.
