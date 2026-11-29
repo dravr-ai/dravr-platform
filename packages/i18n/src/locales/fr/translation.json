@@ -3473,6 +3473,21 @@
       "alert_notice": "Point du jour de {0} : {1}",
       "alert_title": "Point du jour de {0}",
       "alert_body": "{0} a signalé quelque chose dans son point du jour. Ouvre Dravr pour le lire."
+    },
+    "digest": {
+      "push_title": "Check-ins de ce matin",
+      "push_body": "{0} attendent ton avis",
+      "check_ins": "Check-ins de ce matin : {0} sur {1}, dont {2} « {3} »",
+      "waiting": "Pas encore répondu : {0}",
+      "decisions": "En attente de ton avis :",
+      "decision": "- {0}, {1} : {2} au lieu de {3}",
+      "night": "nuit {0}, {1}",
+      "duration": "{0} h {1}",
+      "today": "aujourd’hui",
+      "nothing": "rien de prévu",
+      "default_note": "Sans réponse à {0} h, ton plan reste.",
+      "validate": "Valider {0}",
+      "keep": "Garder {0}"
     }
   },
   "messaging": {
@@ -4654,7 +4669,8 @@
         "dateRevert": "Proposition refusée",
         "agentDraft": "Brouillon enregistré",
         "publish": "Plan publié",
-        "discard": "Brouillon abandonné"
+        "discard": "Brouillon abandonné",
+        "keptAtDefault": "Sans réponse à 15 h : ton plan est resté"
       },
       "noRoom": "{{name}} n'a pas de salon à deux avec toi : ses groupes comptent d'autres athlètes.",
       "noPlan": "{{name}} n'a pas encore de plan.",

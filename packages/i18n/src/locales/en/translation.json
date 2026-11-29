@@ -3473,6 +3473,21 @@
       "alert_notice": "{0}'s check-in today: {1}",
       "alert_title": "{0}'s check-in",
       "alert_body": "{0} flagged something in today's check-in. Open Dravr to read it."
+    },
+    "digest": {
+      "push_title": "This morning's check-ins",
+      "push_body": "{0} waiting for your call",
+      "check_ins": "Check-ins this morning: {0} of {1}, {2} with “{3}”",
+      "waiting": "Not answered yet: {0}",
+      "decisions": "Waiting for your call:",
+      "decision": "- {0}, {1}: {2} instead of {3}",
+      "night": "night {0}, {1}",
+      "duration": "{0}h{1}",
+      "today": "today",
+      "nothing": "nothing planned",
+      "default_note": "No answer by {0}:00 and your plan stands.",
+      "validate": "Approve {0}",
+      "keep": "Keep {0}"
     }
   },
   "messaging": {
@@ -4654,7 +4669,8 @@
         "dateRevert": "Proposal declined",
         "agentDraft": "Draft saved",
         "publish": "Plan published",
-        "discard": "Draft discarded"
+        "discard": "Draft discarded",
+        "keptAtDefault": "No answer by 15:00: your plan stood"
       },
       "noRoom": "{{name}} has no room of their own with you: their groups include other athletes.",
       "noPlan": "{{name}} has no plan yet.",

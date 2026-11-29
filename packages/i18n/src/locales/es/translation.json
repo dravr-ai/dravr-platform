@@ -3473,6 +3473,21 @@
       "alert_notice": "Seguimiento de hoy de {0}: {1}",
       "alert_title": "Seguimiento de {0}",
       "alert_body": "{0} señaló algo en su seguimiento de hoy. Abre Dravr para leerlo."
+    },
+    "digest": {
+      "push_title": "Check-ins de esta mañana",
+      "push_body": "{0} esperan tu decisión",
+      "check_ins": "Check-ins de esta mañana: {0} de {1}, {2} con «{3}»",
+      "waiting": "Aún sin responder: {0}",
+      "decisions": "Esperan tu decisión:",
+      "decision": "- {0}, {1}: {2} en lugar de {3}",
+      "night": "noche {0}, {1}",
+      "duration": "{0} h {1}",
+      "today": "hoy",
+      "nothing": "nada previsto",
+      "default_note": "Sin respuesta a las {0} h, tu plan se mantiene.",
+      "validate": "Validar {0}",
+      "keep": "Mantener {0}"
     }
   },
   "messaging": {
@@ -4654,7 +4669,8 @@
         "dateRevert": "Propuesta rechazada",
         "agentDraft": "Borrador guardado",
         "publish": "Plan publicado",
-        "discard": "Borrador descartado"
+        "discard": "Borrador descartado",
+        "keptAtDefault": "Sin respuesta a las 15 h: tu plan se mantuvo"
       },
       "noRoom": "{{name}} no tiene una sala solo contigo: sus grupos incluyen a otros atletas.",
       "noPlan": "{{name}} todavía no tiene plan.",
