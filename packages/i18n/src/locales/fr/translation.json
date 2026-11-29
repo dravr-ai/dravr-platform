@@ -4821,7 +4821,8 @@
     },
     "routine": {
       "custom_prompt": "C’est une routine que j’ai mise en place avec toi. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Lis ce qu’il te faut dans mes services connectés et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si elle te dit de me demander quelque chose, demande-le simplement et arrête-toi là. Si elle te demande seulement de me prévenir si quelque chose est le cas, vérifie, et quand ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
-      "nothing_to_report": "Rien à signaler."
+      "nothing_to_report": "Rien à signaler.",
+      "event_prompt": "C’est une routine que j’ai mise en place avec toi, pour quand une séance se synchronise. Une séance vient d’arriver : elle a commencé le {1} ; son identifiant est {2} sur {3}. Fais ce que dit la routine, pour cette séance : « {0} ». Lis ce qu’il te faut dans mes services connectés et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si elle te dit de me demander quelque chose, demande-le simplement et arrête-toi là. Si elle te demande seulement de me prévenir si quelque chose est le cas, vérifie, et quand ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref."
     }
   },
   "profile": {
@@ -5218,7 +5219,13 @@
       "refused_title": "Je ne peux pas mettre celle-là en place : son nom doit faire au plus {0} caractères.",
       "refused_unreadable": "Je n’ai pas pu lire cette routine. Redemande-moi et je la préparerai.",
       "refused_scope": "Les routines qui concernent d’autres personnes ne sont pas encore disponibles.",
-      "no_buttons": "Les routines se confirment avec un bouton. Ouvre cette conversation dans l’app Dravr pour en mettre une en place."
+      "no_buttons": "Les routines se confirment avec un bouton. Ouvre cette conversation dans l’app Dravr pour en mettre une en place.",
+      "when_event": "Quand : {0}",
+      "event_note": "Elle se lance une fois par activité, et reste silencieuse quand tu es en pleine conversation ou pendant tes heures de silence.",
+      "confirmed_event": "C’est fait. {0} se lance {1}. Tu peux la mettre en pause ou la modifier dans Réglages, sous Routines.",
+      "changed_event": "C’est fait. {0} se lance maintenant {1}.",
+      "refused_event": "Je ne peux pas mettre celle-là en place : une routine après une activité prend un sport (course à pied, vélo ou natation) et une durée minimale de {0} à {1} minutes.",
+      "refused_mixed": "Je ne peux pas mettre celle-là en place : une routine se lance soit selon un horaire, soit après une activité, pas les deux."
     },
     "days": {
       "every_day": "tous les jours",
@@ -5291,14 +5298,41 @@
         "instructionLength": "Écris entre {{min}} et {{max}} caractères.",
         "briefMore": "Ce que le brief vérifie et qui il exclut se règlent depuis la ligne du brief, au-dessus de ta file À traiter.",
         "builtIn": "Cette routine est intégrée. Tu peux la mettre en pause, pas la supprimer.",
-        "delete": "Supprimer la routine"
+        "delete": "Supprimer la routine",
+        "sportLabel": "Sport",
+        "minLabel": "Durée minimale (minutes)",
+        "anySport": "Tous les sports",
+        "sportRunning": "Course à pied",
+        "sportCycling": "Vélo",
+        "sportSwimming": "Natation",
+        "minRange": "Indique de {{min}} à {{max}} minutes, ou laisse le champ vide."
       },
       "delete": {
         "title": "Supprimer {{title}} ?",
         "body": "Elle ne se lance plus et son historique est supprimé. Tu peux demander à Dravr de la remettre en place."
       },
       "deleteFailed": "Impossible de supprimer. Réessaie.",
-      "deleted": "Routine supprimée"
+      "deleted": "Routine supprimée",
+      "event": {
+        "any": "Après chaque activité",
+        "anyMin": "Après chaque activité de {{minutes}} min ou plus",
+        "running": "Après chaque sortie de course à pied",
+        "runningMin": "Après chaque sortie de course à pied de {{minutes}} min ou plus",
+        "cycling": "Après chaque sortie à vélo",
+        "cyclingMin": "Après chaque sortie à vélo de {{minutes}} min ou plus",
+        "swimming": "Après chaque séance de natation",
+        "swimmingMin": "Après chaque séance de natation de {{minutes}} min ou plus"
+      }
+    },
+    "event": {
+      "any": "après chaque activité que tu synchronises",
+      "any_min": "après chaque activité de {0} minutes ou plus",
+      "running": "après chaque sortie de course à pied que tu synchronises",
+      "running_min": "après chaque sortie de course à pied de {0} minutes ou plus",
+      "cycling": "après chaque sortie à vélo que tu synchronises",
+      "cycling_min": "après chaque sortie à vélo de {0} minutes ou plus",
+      "swimming": "après chaque séance de natation que tu synchronises",
+      "swimming_min": "après chaque séance de natation de {0} minutes ou plus"
     }
   },
   "settings": {

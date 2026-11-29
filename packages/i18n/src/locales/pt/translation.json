@@ -4821,7 +4821,8 @@
     },
     "routine": {
       "custom_prompt": "Esta é uma rotina que configurei contigo. Faz agora o que ela diz, para mim: «{0}». Lê o que precisares dos meus serviços ligados e cita só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Se ela te disser para me perguntares alguma coisa, pergunta-o de forma simples e fica por aí. Se ela só pedir que me avises caso algo se verifique, confirma, e quando não se verificar, responde exatamente com esta frase e nada mais: «Nada a assinalar.» Sê breve.",
-      "nothing_to_report": "Nada a assinalar."
+      "nothing_to_report": "Nada a assinalar.",
+      "event_prompt": "Esta é uma rotina que configurei contigo, para quando um treino sincroniza. Acabou de chegar um: começou em {1}; o identificador é {2} em {3}. Faz o que a rotina diz, para esse treino: «{0}». Lê o que precisares dos meus serviços ligados e cita só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Se ela te disser para me perguntares alguma coisa, pergunta-o de forma simples e fica por aí. Se ela só pedir que me avises caso algo se verifique, confirma, e quando não se verificar, responde exatamente com esta frase e nada mais: «Nada a assinalar.» Sê breve."
     }
   },
   "profile": {
@@ -5218,7 +5219,13 @@
       "refused_title": "Não consigo configurar essa: o nome tem de ter no máximo {0} caracteres.",
       "refused_unreadable": "Não consegui ler essa rotina. Pede-me outra vez e eu preparo-a.",
       "refused_scope": "As rotinas sobre outras pessoas ainda não estão disponíveis.",
-      "no_buttons": "As rotinas confirmam-se com um botão. Abre esta conversa na app Dravr para configurar uma."
+      "no_buttons": "As rotinas confirmam-se com um botão. Abre esta conversa na app Dravr para configurar uma.",
+      "when_event": "Quando: {0}",
+      "event_note": "Corre uma vez por atividade, e fica em silêncio quando estás a meio de uma conversa ou nas tuas horas de silêncio.",
+      "confirmed_event": "Feito. {0} corre {1}. Podes pausá-la ou alterá-la nas Definições, em Rotinas.",
+      "changed_event": "Feito. {0} corre agora {1}.",
+      "refused_event": "Não consigo configurar essa: uma rotina depois de uma atividade aceita um desporto (corrida, ciclismo ou natação) e uma duração mínima de {0} a {1} minutos.",
+      "refused_mixed": "Não consigo configurar essa: uma rotina corre segundo um horário ou depois de uma atividade, não as duas coisas."
     },
     "days": {
       "every_day": "todos os dias",
@@ -5291,14 +5298,41 @@
         "instructionLength": "Escreve entre {{min}} e {{max}} caracteres.",
         "briefMore": "O que o resumo verifica e quem deixa de fora define-se na linha do resumo, acima da tua fila A tratar.",
         "builtIn": "Esta rotina é integrada. Podes pausá-la, não eliminá-la.",
-        "delete": "Eliminar rotina"
+        "delete": "Eliminar rotina",
+        "sportLabel": "Desporto",
+        "minLabel": "Duração mínima (minutos)",
+        "anySport": "Qualquer desporto",
+        "sportRunning": "Corrida",
+        "sportCycling": "Ciclismo",
+        "sportSwimming": "Natação",
+        "minRange": "Indica de {{min}} a {{max}} minutos, ou deixa vazio."
       },
       "delete": {
         "title": "Eliminar {{title}}?",
         "body": "Deixa de correr e o seu histórico é removido. Podes pedir ao Dravr para a configurar de novo."
       },
       "deleteFailed": "Não foi possível eliminar. Tenta de novo.",
-      "deleted": "Rotina eliminada"
+      "deleted": "Rotina eliminada",
+      "event": {
+        "any": "Depois de cada atividade",
+        "anyMin": "Depois de cada atividade de {{minutes}} min ou mais",
+        "running": "Depois de cada corrida",
+        "runningMin": "Depois de cada corrida de {{minutes}} min ou mais",
+        "cycling": "Depois de cada saída de bicicleta",
+        "cyclingMin": "Depois de cada saída de bicicleta de {{minutes}} min ou mais",
+        "swimming": "Depois de cada treino de natação",
+        "swimmingMin": "Depois de cada treino de natação de {{minutes}} min ou mais"
+      }
+    },
+    "event": {
+      "any": "depois de cada atividade que sincronizares",
+      "any_min": "depois de cada atividade de {0} minutos ou mais",
+      "running": "depois de cada corrida que sincronizares",
+      "running_min": "depois de cada corrida de {0} minutos ou mais",
+      "cycling": "depois de cada saída de bicicleta que sincronizares",
+      "cycling_min": "depois de cada saída de bicicleta de {0} minutos ou mais",
+      "swimming": "depois de cada treino de natação que sincronizares",
+      "swimming_min": "depois de cada treino de natação de {0} minutos ou mais"
     }
   },
   "settings": {

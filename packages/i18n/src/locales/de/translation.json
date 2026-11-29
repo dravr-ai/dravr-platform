@@ -4821,7 +4821,8 @@
     },
     "routine": {
       "custom_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
-      "nothing_to_report": "Nichts zu melden."
+      "nothing_to_report": "Nichts zu melden.",
+      "event_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe, für den Moment, in dem eine Einheit synchronisiert wird. Gerade ist eine angekommen: Sie hat am {1} begonnen; ihre ID ist {2} auf {3}. Tu für diese Einheit, was die Routine sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz."
     }
   },
   "profile": {
@@ -5218,7 +5219,13 @@
       "refused_title": "Die kann ich nicht einrichten: Ihr Name darf höchstens {0} Zeichen lang sein.",
       "refused_unreadable": "Ich konnte diese Routine nicht lesen. Frag mich noch einmal, dann entwerfe ich sie.",
       "refused_scope": "Routinen über andere Personen sind noch nicht verfügbar.",
-      "no_buttons": "Routinen werden mit einem Button bestätigt. Öffne diese Unterhaltung in der Dravr-App, um eine einzurichten."
+      "no_buttons": "Routinen werden mit einem Button bestätigt. Öffne diese Unterhaltung in der Dravr-App, um eine einzurichten.",
+      "when_event": "Wann: {0}",
+      "event_note": "Sie läuft einmal pro Aktivität und bleibt still, wenn du mitten in einem Gespräch bist oder deine Ruhezeiten gelten.",
+      "confirmed_event": "Erledigt. {0} läuft {1}. Du kannst sie in den Einstellungen unter Routinen pausieren oder ändern.",
+      "changed_event": "Erledigt. {0} läuft jetzt {1}.",
+      "refused_event": "Die kann ich nicht einrichten: Eine Routine nach einer Aktivität braucht eine Sportart (Laufen, Radfahren oder Schwimmen) und eine Mindestdauer von {0} bis {1} Minuten.",
+      "refused_mixed": "Die kann ich nicht einrichten: Eine Routine läuft entweder nach einem Zeitplan oder nach einer Aktivität, nicht beides."
     },
     "days": {
       "every_day": "jeden Tag",
@@ -5291,14 +5298,41 @@
         "instructionLength": "Schreib zwischen {{min}} und {{max}} Zeichen.",
         "briefMore": "Was das Briefing prüft und wen es auslässt, stellst du in der Briefing-Zeile über deiner Liste „Zu erledigen“ ein.",
         "builtIn": "Diese Routine ist fest eingebaut. Du kannst sie pausieren, aber nicht löschen.",
-        "delete": "Routine löschen"
+        "delete": "Routine löschen",
+        "sportLabel": "Sportart",
+        "minLabel": "Mindestdauer (Minuten)",
+        "anySport": "Jede Sportart",
+        "sportRunning": "Laufen",
+        "sportCycling": "Radfahren",
+        "sportSwimming": "Schwimmen",
+        "minRange": "Gib {{min}} bis {{max}} Minuten ein oder lass das Feld leer."
       },
       "delete": {
         "title": "{{title}} löschen?",
         "body": "Sie läuft nicht mehr und ihr Verlauf wird entfernt. Du kannst Dravr bitten, sie neu einzurichten."
       },
       "deleteFailed": "Löschen fehlgeschlagen. Versuch es noch einmal.",
-      "deleted": "Routine gelöscht"
+      "deleted": "Routine gelöscht",
+      "event": {
+        "any": "Nach jeder Aktivität",
+        "anyMin": "Nach jeder Aktivität von {{minutes}} Min. oder mehr",
+        "running": "Nach jedem Lauf",
+        "runningMin": "Nach jedem Lauf von {{minutes}} Min. oder mehr",
+        "cycling": "Nach jeder Radfahrt",
+        "cyclingMin": "Nach jeder Radfahrt von {{minutes}} Min. oder mehr",
+        "swimming": "Nach jeder Schwimmeinheit",
+        "swimmingMin": "Nach jeder Schwimmeinheit von {{minutes}} Min. oder mehr"
+      }
+    },
+    "event": {
+      "any": "nach jeder Aktivität, die du synchronisierst",
+      "any_min": "nach jeder Aktivität von {0} Minuten oder mehr",
+      "running": "nach jedem Lauf, den du synchronisierst",
+      "running_min": "nach jedem Lauf von {0} Minuten oder mehr",
+      "cycling": "nach jeder Radfahrt, die du synchronisierst",
+      "cycling_min": "nach jeder Radfahrt von {0} Minuten oder mehr",
+      "swimming": "nach jeder Schwimmeinheit, die du synchronisierst",
+      "swimming_min": "nach jeder Schwimmeinheit von {0} Minuten oder mehr"
     }
   },
   "settings": {
