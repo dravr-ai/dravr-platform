@@ -269,6 +269,19 @@ fn teach_the_block(desk: &Desk) {
     );
 }
 
+/// Take the rule back out of the platform contract: the contract as it was
+/// before the rule landed, which is also a deploy whose prompt sync has not
+/// caught up.
+fn forget_the_block(desk: &Desk) {
+    let registry = &desk.res.mcp.prompt_registry;
+    let contract = registry.platform_contract_prompt();
+    registry.update_system_prompt(
+        "platform_contract",
+        contract.replace("dravr-routine", "routine"),
+        String::new(),
+    );
+}
+
 fn web() -> SurfaceProfile {
     SurfaceProfile::resolve(&SurfaceRequest {
         surface: SurfaceId::Web,
@@ -1224,6 +1237,7 @@ async fn before_the_contract_teaches_the_block_the_turn_is_told_nothing() {
     let desk = desk().await;
     let owner = desk.owner.clone();
     existing(&desk, &owner, "Morning legs check", 7).await;
+    forget_the_block(&desk);
 
     let calls = desk.model.calls_so_far();
     say(&desk, Sent::by(&owner, ASK), "Your week looked steady.").await;
