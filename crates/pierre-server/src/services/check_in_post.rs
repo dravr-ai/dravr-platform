@@ -65,7 +65,7 @@
 //! calendar pushed, nobody else messaged.
 
 use dravr_tronc::dates::{Timestamp, Zone};
-use pierre_chat_pipeline::hooks::ReplyAdmission;
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_CHECK_IN_DAILY_PROMPT, KEY_PLATFORM_POST_CHECK_IN_THREE_PER_WEEK_PROMPT,
     KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT,
@@ -213,6 +213,7 @@ async fn post_claimed(
         findings: None,
         push: false,
         admission: ReplyAdmission::Grounded,
+        tools: ToolOffer::Offered,
     };
     let Some((surface, end)) = post_to_one(
         resources,

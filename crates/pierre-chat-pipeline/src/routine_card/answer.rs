@@ -7,15 +7,16 @@
 use dravr_tronc::dates::civil_clock::format_civil_day;
 use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::messaging_strings::{
-    MessagingStringsRegistry, KEY_ROUTINES_CARD_CHANGED, KEY_ROUTINES_CARD_CHANGED_EVENT,
-    KEY_ROUTINES_CARD_CONFIRMED, KEY_ROUTINES_CARD_CONFIRMED_EVENT, KEY_ROUTINES_CARD_DECLINED,
-    KEY_ROUTINES_CARD_ELSEWHERE, KEY_ROUTINES_CARD_EXPIRED, KEY_ROUTINES_CARD_GONE,
-    KEY_ROUTINES_CARD_LIMIT, KEY_ROUTINES_CARD_ROUTINE_MISSING,
+    MessagingStringsRegistry, KEY_ROUTINES_CARD_ATHLETE_GONE, KEY_ROUTINES_CARD_CHANGED,
+    KEY_ROUTINES_CARD_CHANGED_EVENT, KEY_ROUTINES_CARD_CONFIRMED,
+    KEY_ROUTINES_CARD_CONFIRMED_EVENT, KEY_ROUTINES_CARD_DECLINED, KEY_ROUTINES_CARD_ELSEWHERE,
+    KEY_ROUTINES_CARD_EXPIRED, KEY_ROUTINES_CARD_GONE, KEY_ROUTINES_CARD_LIMIT,
+    KEY_ROUTINES_CARD_ROUTINE_MISSING,
 };
 use pierre_core::errors::AppResult;
-use pierre_core::models::{TenantId, MAX_ACTIVE_CUSTOM_ROUTINES};
+use pierre_core::models::{DraftRefusal, RoutineScope, TenantId, MAX_ACTIVE_CUSTOM_ROUTINES};
 use pierre_core::usage_log::{self, LimitHit};
-use pierre_database::repositories::{ClaimOutcome, ROUTINE_DRAFT_ACTION};
+use pierre_database::repositories::{is_routine_draft, ClaimOutcome};
 use pierre_services::user_routines::{self, Change, Owner, Written};
 use tracing::info;
 use uuid::Uuid;
@@ -88,7 +89,7 @@ pub(crate) async fn answer(
             .claim_pending_action(token, &user_id, &tenant_id, "denied")
             .await?;
         return Ok(match stale {
-            ClaimOutcome::Expired(action) if action.tool_name == ROUTINE_DRAFT_ACTION => {
+            ClaimOutcome::Expired(action) if is_routine_draft(&action.tool_name) => {
                 report_lapsed(&drafter, &action);
                 line(KEY_ROUTINES_CARD_EXPIRED)
             }
@@ -129,6 +130,7 @@ pub(crate) async fn answer(
             cue = draft.cue.as_str(),
             offer = draft.offer().as_str(),
             how = "not_now",
+            scope = draft.scope.as_str(),
             "routine card declined"
         );
         return Ok(line(KEY_ROUTINES_CARD_DECLINED));
@@ -163,11 +165,15 @@ async fn confirm(
     let scheduler = ctx.routine_scheduler.as_deref();
     let now = Timestamp::now();
     let written = match draft.routine_id {
-        None => match draft.validated() {
-            Ok(validated) => {
-                user_routines::create(repos, scheduler, owner, &validated, now).await?
+        // Whom it is about is checked again here, against the roster as it
+        // stands now: an athlete who left it since the card gets no routine.
+        // What they share is not asked.
+        None => match (draft.validated(), draft.about()) {
+            (Ok(validated), Some(about)) => {
+                user_routines::create(repos, scheduler, owner, &validated, about, now).await?
             }
-            Err(refusal) => Written::Refused(refusal),
+            (Err(refusal), _) => Written::Refused(refusal),
+            (Ok(_), None) => Written::Refused(DraftRefusal::ScopeUnavailable),
         },
         Some(id) => {
             // A routine keeps the trigger it was created with: the card
@@ -189,6 +195,11 @@ async fn confirm(
     let routine = match written {
         Written::Done(routine) => routine,
         Written::AtLimit { active } => return Ok(at_limit(strings, tap, active)),
+        Written::Refused(DraftRefusal::ScopeUnavailable)
+            if draft.scope == RoutineScope::Athlete =>
+        {
+            return Ok(strings.get(KEY_ROUTINES_CARD_ATHLETE_GONE, tap.locale));
+        }
         Written::Refused(refusal) => {
             return Ok(refusal_line(strings, tap.locale, refusal));
         }
@@ -204,6 +215,7 @@ async fn confirm(
         cue = draft.cue.as_str(),
         offer = draft.offer().as_str(),
         kind = routine.kind.as_str(),
+        scope = routine.scope.as_str(),
         "routine card confirmed"
     );
     if let Some(filter) = draft.event {

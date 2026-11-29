@@ -48,6 +48,7 @@ function routine(over: Partial<RoutineItem> = {}): RoutineItem {
     kind: 'custom',
     title: 'Sunday week review',
     scope: 'me',
+    subject: null,
     state: 'active',
     trigger: 'schedule',
     event: null,
@@ -179,6 +180,38 @@ describe('RoutinesSettings — the list', () => {
     expect(screen.queryByTestId('routines-active-count')).not.toBeInTheDocument();
     // Creation happens in chat: the section offers no form.
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('says who a coach’s routine is about, and names no athlete who left the roster', async () => {
+    const alex = routine({
+      id: 'r-alex',
+      scope: 'athlete',
+      subject: { athlete_user_id: 'u-alex', name: 'Alex Tremblay' },
+      title: 'Alex’s week',
+    });
+    const roster = routine({ id: 'r-roster', scope: 'roster', title: 'Friday roster' });
+    const former = routine({ id: 'r-former', scope: 'athlete', subject: null, title: 'Load check' });
+    api.list.mockResolvedValue(listOf([checkIn, { ...brief, scope: 'roster' }, alex, roster, former, routine()]));
+    renderSection();
+    expect(await screen.findByTestId('routine-who-r-alex')).toHaveTextContent(tr(ROUTINE_KEYS.aboutAthlete, { name: 'Alex Tremblay' }));
+    expect(screen.getByTestId('routine-who-r-roster')).toHaveTextContent(tr(ROUTINE_KEYS.aboutRoster));
+    expect(screen.getByTestId('routine-who-r-former')).toHaveTextContent(tr(ROUTINE_KEYS.aboutFormerAthlete));
+    // A routine about its owner, and the brief, say nothing of who they are about.
+    expect(screen.queryByTestId('routine-who-r-week')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('routine-who-r-brief')).not.toBeInTheDocument();
+  });
+
+  it('tells a coach with none of their own that one can be about their athletes, and an athlete nothing of it', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, brief]));
+    renderSection();
+    expect(await screen.findByTestId('routines-empty-coach')).toHaveTextContent(tr(ROUTINE_KEYS.emptyCoach));
+  });
+
+  it('says nothing of athletes to someone who coaches nobody', async () => {
+    api.list.mockResolvedValue(listOf([checkIn]));
+    renderSection();
+    await screen.findByTestId('routines-empty');
+    expect(screen.queryByTestId('routines-empty-coach')).not.toBeInTheDocument();
   });
 
   it('names the zone the hours are read on', async () => {
@@ -329,6 +362,32 @@ describe('RoutinesSettings — the edit sheet', () => {
     expect(within(sheet).queryByTestId('routine-editor-delete')).not.toBeInTheDocument();
     expect(within(sheet).getByTestId('routine-editor-built-in')).toHaveTextContent(tr(ROUTINE_KEYS.builtIn));
     expect(within(sheet).getByTestId('routine-editor-brief-more')).toHaveTextContent(tr(ROUTINE_KEYS.briefMore));
+  });
+
+  it('shows who a coach’s routine is about as words, never a field, with the hint that it reads what athletes share', async () => {
+    const alex = routine({
+      id: 'r-alex',
+      scope: 'athlete',
+      subject: { athlete_user_id: 'u-alex', name: 'Alex Tremblay' },
+      title: 'Alex’s week',
+    });
+    api.list.mockResolvedValue(listOf([checkIn, alex, routine()]));
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-alex'));
+    const sheet = await screen.findByTestId('routine-editor');
+    const about = within(sheet).getByTestId('routine-editor-about');
+    expect(about).toHaveTextContent(tr(ROUTINE_KEYS.aboutAthlete, { name: 'Alex Tremblay' }));
+    expect(within(about).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(about).queryByRole('combobox')).not.toBeInTheDocument();
+    const bounds = { min: 10, max: 500 };
+    expect(sheet).toHaveTextContent(tr(ROUTINE_KEYS.coachInstructionHint, bounds));
+    await userEvent.click(within(sheet).getByTestId('routine-editor-cancel'));
+
+    // A routine about its owner carries no such line, and keeps its own hint.
+    await userEvent.click(screen.getByTestId('routine-edit-r-week'));
+    const own = await screen.findByTestId('routine-editor');
+    expect(within(own).queryByTestId('routine-editor-about')).not.toBeInTheDocument();
+    expect(own).toHaveTextContent(tr(ROUTINE_KEYS.instructionHint, bounds));
   });
 
   it('deletes a user-built routine only once confirmed', async () => {

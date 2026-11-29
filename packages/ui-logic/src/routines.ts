@@ -12,8 +12,10 @@ import type {
   RoutineKind,
   RoutineList,
   RoutineRunOutcome,
+  RoutineScope,
   RoutineSport,
   RoutineState,
+  RoutineSubject,
   RoutineTriggerKind,
   RoutineUpdate,
 } from '@pierre/shared-types';
@@ -50,6 +52,7 @@ export const ROUTINE_KEYS = {
   loadFailed: 'routines.settings.loadFailed',
   retry: 'routines.settings.retry',
   empty: 'routines.settings.empty',
+  emptyCoach: 'routines.settings.emptyCoach',
   emptyLink: 'routines.settings.emptyLink',
   zone: 'routines.settings.zone',
   untitled: 'routines.settings.name.untitled',
@@ -75,6 +78,11 @@ export const ROUTINE_KEYS = {
   hourLabel: 'routines.settings.editor.hourLabel',
   instructionLabel: 'routines.settings.editor.instructionLabel',
   instructionHint: 'routines.settings.editor.instructionHint',
+  coachInstructionHint: 'routines.settings.editor.coachInstructionHint',
+  aboutLabel: 'routines.settings.editor.aboutLabel',
+  aboutAthlete: 'routines.settings.about.athlete',
+  aboutRoster: 'routines.settings.about.roster',
+  aboutFormerAthlete: 'routines.settings.about.formerAthlete',
   pushLabel: 'routines.settings.editor.pushLabel',
   noDay: 'routines.settings.editor.noDay',
   instructionLength: 'routines.settings.editor.instructionLength',
@@ -142,11 +150,17 @@ export const ROUTINE_LAST_RUN_KEY: Record<RoutineRunOutcome, string> = {
 const KINDS: readonly RoutineKind[] = ['check_in', 'morning_brief', 'custom'];
 const TRIGGERS: readonly RoutineTriggerKind[] = ['schedule', 'activity'];
 const STATES: readonly RoutineState[] = ['active', 'paused'];
+const SCOPES: readonly RoutineScope[] = ['me', 'athlete', 'roster'];
 const OUTCOMES = Object.keys(ROUTINE_LAST_RUN_KEY) as readonly RoutineRunOutcome[];
 const CONTROLS = ['pause', 'resume', 'days', 'hour', 'instruction', 'push', 'delete'] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
+}
+
+/** Whether a value names the athlete a routine is about. */
+function isRoutineSubject(value: unknown): value is RoutineSubject {
+  return isRecord(value) && typeof value.athlete_user_id === 'string' && typeof value.name === 'string';
 }
 
 /** Whether a value is the filter of a routine that runs after an activity. */
@@ -196,7 +210,9 @@ export function isRoutineItem(value: unknown): value is RoutineItem {
  * A row this build cannot draw — a kind a newer server added — is left out
  * and the rest stands, as the server itself skips a row it does not know.
  * A row from a server that predates activity routines says nothing of what
- * makes it run: it is a scheduled one, and is read as such.
+ * makes it run: it is a scheduled one, and is read as such. One from a
+ * server that predates routines about athletes names no subject: it is read
+ * as naming none.
  */
 export function parseRoutineList(value: unknown): RoutineList | null {
   if (!isRecord(value) || !Array.isArray(value.routines)) return null;
@@ -204,6 +220,8 @@ export function parseRoutineList(value: unknown): RoutineList | null {
   return {
     routines: value.routines.filter(isRoutineItem).map((routine) => ({
       ...routine,
+      scope: SCOPES.includes(routine.scope) ? routine.scope : 'me',
+      subject: isRoutineSubject(routine.subject) ? routine.subject : null,
       trigger: routine.trigger ?? 'schedule',
       event: routine.event ?? null,
       controls: { ...routine.controls, event: routine.controls.event ?? false },
@@ -224,6 +242,35 @@ export function routineTitle(t: Translate, routine: Pick<RoutineItem, 'kind' | '
 export function routineAbout(t: Translate, routine: Pick<RoutineItem, 'kind' | 'instruction'>): string | null {
   if (routine.kind !== 'custom') return t(ROUTINE_BUILT_IN_ABOUT_KEY[routine.kind]);
   return routine.instruction;
+}
+
+/**
+ * Who a routine a human coach built is about: "About Alex Tremblay", "About
+ * your athletes", or that its athlete is no longer on their roster. Null for
+ * a routine about its owner and for a built-in, which say nothing of it.
+ *
+ * It says who, never what they share: an athlete on the roster is named
+ * whether or not the routine can read them.
+ */
+export function routineAboutWords(t: Translate, routine: Pick<RoutineItem, 'kind' | 'scope' | 'subject'>): string | null {
+  if (routine.kind !== 'custom') return null;
+  if (routine.scope === 'roster') return t(ROUTINE_KEYS.aboutRoster);
+  if (routine.scope !== 'athlete') return null;
+  const name = routine.subject?.name.trim();
+  return name ? t(ROUTINE_KEYS.aboutAthlete, { name }) : t(ROUTINE_KEYS.aboutFormerAthlete);
+}
+
+/**
+ * The hint under what a routine does: a routine about athletes reads what
+ * they share with its owner, any other reads its owner's own data.
+ */
+export function routineInstructionHintKey(routine: Pick<RoutineItem, 'scope'>): string {
+  return routine.scope === 'me' ? ROUTINE_KEYS.instructionHint : ROUTINE_KEYS.coachInstructionHint;
+}
+
+/** Whether a list is a human coach's: every coach has the brief, and nobody else does. */
+export function listIsCoachs(list: Pick<RoutineList, 'routines'>): boolean {
+  return list.routines.some((routine) => routine.kind === 'morning_brief');
 }
 
 /** 2024-01-01 was a Monday: the reference week a weekday's name is read from. */

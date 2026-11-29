@@ -54,13 +54,19 @@
 //! - `min`: the shortest activity, in whole minutes: `90`, `90min`, `1h` or
 //!   `1h30`. Whether a routine may ask for that many is the draft's rule.
 //! - `do`: the instruction. A later line that opens with no key continues it.
-//! - `title`, `scope` (`me`, `athlete`, `roster`), `ask` (`yes` / `no`).
+//! - `title`, `ask` (`yes` / `no`).
+//! - `scope`: whom it is about: `me`, `athlete` (or `athlète`), or `roster`
+//!   (or `all`, `tous`) for every athlete its owner coaches.
+//! - `athlete`: the name of the athlete a routine with `scope: athlete` is
+//!   about, as its owner said it. The card stage matches it against their
+//!   roster; nothing here knows who anyone is.
 //!
 //! Keys are case-insensitive, the first occurrence of one wins, surrounding
 //! quotes are trimmed, and a key this binary does not know is ignored.
 
 use dravr_tronc::dates::Weekday;
 use pierre_core::models::{RoutineScope, SportFamily, Weekdays};
+use pierre_core::untrusted::ROSTER_NAME_MAX_CHARS;
 
 use super::viz_blocks::next_fence;
 
@@ -91,8 +97,11 @@ pub(crate) struct RawRoutineBlock {
     pub instruction: Option<String>,
     /// What its owner calls it.
     pub title: Option<String>,
-    /// Whom it is about; `None` reads as its owner.
+    /// Whom it is about; `None` reads as its owner, or as the athlete of
+    /// the thread it is drafted in.
     pub scope: Option<RoutineScope>,
+    /// The athlete it is about, by the name its owner used.
+    pub athlete: Option<String>,
     /// Whether its job is to ask its owner a question.
     pub asks: Option<bool>,
 }
@@ -104,7 +113,8 @@ pub(crate) enum Unreadable {
     Days,
     /// `hour` is no whole hour of a day.
     Hour,
-    /// `scope` names nobody a routine can be about.
+    /// `scope` names nobody a routine can be about, or `athlete` is longer
+    /// than a roster name can be.
     Scope,
     /// `ask` is neither yes nor no.
     Ask,
@@ -168,6 +178,7 @@ enum Key {
     Instruction,
     Title,
     Scope,
+    Athlete,
     Ask,
 }
 
@@ -183,6 +194,7 @@ impl Key {
             "do" => Self::Instruction,
             "title" => Self::Title,
             "scope" => Self::Scope,
+            "athlete" => Self::Athlete,
             "ask" => Self::Ask,
             _ => return None,
         })
@@ -276,13 +288,26 @@ fn set(block: &mut RawRoutineBlock, key: Key, value: &str) -> Result<(), Unreada
         Key::Min => block.min_minutes = Some(minutes(value).ok_or(Unreadable::Event)?),
         Key::Instruction => block.instruction = Some(value.to_owned()),
         Key::Title => block.title = Some(value.to_owned()),
-        Key::Scope => {
-            block.scope =
-                Some(RoutineScope::parse(&value.to_lowercase()).ok_or(Unreadable::Scope)?);
+        Key::Scope => block.scope = Some(scope(value).ok_or(Unreadable::Scope)?),
+        Key::Athlete => {
+            if value.chars().count() > ROSTER_NAME_MAX_CHARS {
+                return Err(Unreadable::Scope);
+            }
+            block.athlete = Some(value.to_owned());
         }
         Key::Ask => block.asks = Some(yes_or_no(value).ok_or(Unreadable::Ask)?),
     }
     Ok(())
+}
+
+/// Whom `value` says a routine is about: a scope's own name, French
+/// `athlète`, or `all` / `tous` for the whole roster.
+fn scope(value: &str) -> Option<RoutineScope> {
+    match value.to_lowercase().as_str() {
+        "athlète" => Some(RoutineScope::Athlete),
+        "all" | "tous" => Some(RoutineScope::Roster),
+        named => RoutineScope::parse(named),
+    }
 }
 
 /// `value` without one pair of surrounding quotes.
@@ -512,6 +537,60 @@ mod tests {
             Some(0),
             "bug: 12am is midnight, which the draft then refuses as too early"
         );
+    }
+
+    #[test]
+    fn a_block_names_an_athlete_and_a_scope() {
+        let block = read(
+            "scope: athlete\nathlete: \"Alex Tremblay\"\ndays: mon\nhour: 7\n\
+             do: Summarise Alex's last seven days for me.",
+        );
+        assert_eq!(
+            (block.scope, block.athlete.as_deref()),
+            (Some(RoutineScope::Athlete), Some("Alex Tremblay")),
+            "bug: the scope or the athlete's name was not read as written"
+        );
+        let own = read("days: mon\nhour: 7\ndo: Review my last seven days.");
+        assert_eq!(
+            (own.scope, own.athlete),
+            (None, None),
+            "bug: a block that names nobody was given a scope or an athlete"
+        );
+        let kept = "é".repeat(ROSTER_NAME_MAX_CHARS);
+        assert_eq!(
+            read(&format!("scope: athlete\nathlete: {kept}")).athlete,
+            Some(kept),
+            "bug: a name as long as a roster name can be was refused or cut"
+        );
+        let long = "é".repeat(ROSTER_NAME_MAX_CHARS + 1);
+        assert_eq!(
+            refused(&format!("scope: athlete\nathlete: {long}")),
+            Unreadable::Scope,
+            "bug: a name longer than any roster name was read"
+        );
+        assert_eq!(
+            refused("scope: everyone\ndays: mon\nhour: 7"),
+            Unreadable::Scope,
+            "bug: a scope that names nobody was read"
+        );
+    }
+
+    #[test]
+    fn the_french_athlete_and_tous_are_read() {
+        for (written, about) in [
+            ("athlète", RoutineScope::Athlete),
+            ("Athlete", RoutineScope::Athlete),
+            ("tous", RoutineScope::Roster),
+            ("all", RoutineScope::Roster),
+            ("roster", RoutineScope::Roster),
+            ("me", RoutineScope::Me),
+        ] {
+            assert_eq!(
+                read(&format!("scope: {written}\ndays: mon\nhour: 7")).scope,
+                Some(about),
+                "bug: scope « {written} » was not read"
+            );
+        }
     }
 
     #[test]

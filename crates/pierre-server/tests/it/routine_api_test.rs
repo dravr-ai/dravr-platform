@@ -25,7 +25,7 @@ use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::{NewBuiltinRoutine, NewRoutineRun};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::user_routines::UserRoutinesRoutes;
-use pierre_services::user_routines::{self, Owner, Written};
+use pierre_services::user_routines::{self, About, Owner, Written};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -63,7 +63,7 @@ impl Desk {
         )
         .expect("bug: a valid routine was refused");
         let owner = Owner::resolve(repos, who.id, acting).await.unwrap();
-        user_routines::create(repos, None, owner, &draft, Timestamp::now())
+        user_routines::create(repos, None, owner, &draft, About::Me, Timestamp::now())
             .await
             .unwrap()
     }
@@ -93,7 +93,7 @@ impl Desk {
         let owner = Owner::resolve(repos, self.me.id, self.me.tenant)
             .await
             .unwrap();
-        match user_routines::create(repos, None, owner, &draft, Timestamp::now())
+        match user_routines::create(repos, None, owner, &draft, About::Me, Timestamp::now())
             .await
             .unwrap()
         {
@@ -874,5 +874,154 @@ async fn an_event_routine_lists_its_filter_and_refuses_an_hour() {
             None
         ),
         "bug: the stored routine did not take the filter, or was given a firing"
+    );
+}
+
+// ── Routines a human coach built about their athletes (carnet#1886) ─────────
+
+/// `self.me` as the human coach of a group holding the athlete `name`,
+/// sharing with them or not, and a routine about that athlete.
+async fn coach_routine_about(desk: &Desk, name: &str, shares: bool) -> (Person, Uuid, Routine) {
+    use crate::helpers::coach_roster_fixtures::{coached_group, group_agent, join};
+
+    let res = &desk.res;
+    let repos = &res.common.repos;
+    repos
+        .users
+        .set_manages_roster(desk.me.id, true)
+        .await
+        .unwrap();
+    let agent = group_agent(res, &desk.me).await;
+    let group = coached_group(res, desk.me.tenant, desk.me.id, &agent, "Squad").await;
+    let email = format!("{}@{}.test", name.to_lowercase(), desk.me.id.simple());
+    let athlete = person(res, &email, name).await;
+    join(res, group, athlete.id, athlete.tenant, shares).await;
+    let draft = CustomDraft::try_new(
+        Weekdays::EVERY_DAY,
+        7,
+        "Summarise the last seven days and tell me the one thing to raise.",
+        Some("Weekly look"),
+        RoutineScope::Athlete,
+        false,
+    )
+    .expect("bug: a valid routine about an athlete was refused");
+    let owner = Owner::resolve(repos, desk.me.id, desk.me.tenant)
+        .await
+        .unwrap();
+    let created = user_routines::create(
+        repos,
+        None,
+        owner,
+        &draft,
+        About::Athlete(athlete.id),
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    let Written::Done(routine) = created else {
+        panic!("bug: a routine about an athlete on the roster was not created: {created:?}");
+    };
+    (athlete, group, *routine)
+}
+
+/// The row of `routine` in the caller's list.
+async fn listed_row(desk: &Desk, routine: &Routine) -> Value {
+    let (status, body) = get(&desk.router, "/api/routines", &desk.me.auth).await;
+    assert_eq!(status, 200, "{body}");
+    body["routines"]
+        .as_array()
+        .expect("bug: the list carries no routines")
+        .iter()
+        .find(|row| row["id"] == routine.id.to_string())
+        .cloned()
+        .unwrap_or_else(|| panic!("bug: the routine is not listed: {body}"))
+}
+
+/// The list names the athlete a routine is about, and is the same list
+/// whether or not that athlete shares anything with the coach.
+#[tokio::test]
+async fn a_routine_about_an_athlete_lists_their_name_and_never_whether_they_share() {
+    let sharing = desk("subject-shares").await;
+    let (alex, _, routine) = coach_routine_about(&sharing, "Alex", true).await;
+    let row = listed_row(&sharing, &routine).await;
+    assert_eq!(
+        (row["scope"].as_str(), &row["subject"]),
+        (
+            Some("athlete"),
+            &json!({ "athlete_user_id": alex.id.to_string(), "name": "Alex" })
+        ),
+        "bug: a routine about an athlete does not list who it is about: {row}"
+    );
+    assert_eq!(
+        row["asks"], false,
+        "bug: a routine about an athlete asks a question"
+    );
+
+    let not_sharing = desk("subject-does-not-share").await;
+    let (ben, _, other) = coach_routine_about(&not_sharing, "Alex", false).await;
+    let silent = listed_row(&not_sharing, &other).await;
+    // Everything but this run's own ids and instants is equal: no field of
+    // the row moves with what the athlete shares.
+    let comparable = |row: &Value, athlete: &Person| {
+        let mut row = row.clone();
+        let fields = row.as_object_mut().expect("bug: a row is not an object");
+        for own in ["id", "next_run"] {
+            fields.remove(own);
+        }
+        row.to_string()
+            .replace(&athlete.id.to_string(), "<athlete>")
+    };
+    assert_eq!(
+        comparable(&silent, &ben),
+        comparable(&row, &alex),
+        "bug: the list tells an athlete who shares from one who does not"
+    );
+    for field in ["shares", "sharing", "consent", "readable", "status"] {
+        assert!(
+            silent.get(field).is_none() && silent["subject"].get(field).is_none(),
+            "bug: the list serves a sharing state under `{field}`: {silent}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_routine_about_an_athlete_off_the_roster_lists_no_name() {
+    let desk = desk("subject-left").await;
+    let (alex, group, routine) = coach_routine_about(&desk, "Alex", true).await;
+    desk.res
+        .common
+        .repos
+        .groups
+        .remove_member(&group.to_string(), alex.id)
+        .await
+        .unwrap();
+
+    let row = listed_row(&desk, &routine).await;
+
+    assert_eq!(
+        (
+            row["scope"].as_str(),
+            &row["subject"],
+            row["state"].as_str()
+        ),
+        (Some("athlete"), &Value::Null, Some("active")),
+        "bug: a routine about an athlete who left still names them, or was paused: {row}"
+    );
+    assert!(
+        !row.to_string().contains(&alex.id.to_string()),
+        "bug: the row still carries the id of an athlete off the roster: {row}"
+    );
+    // Whom it is about cannot be patched: the update has no field for it.
+    let response = AxumTestRequest::patch(&format!("/api/routines/{}", routine.id))
+        .header("authorization", &desk.me.auth)
+        .json(&json!({ "scope": "me", "subject": null, "hour": 9 }))
+        .send(desk.router.clone())
+        .await;
+    assert_eq!(response.status(), 200, "{}", response.body_text());
+    let after = listed_row(&desk, &routine).await;
+    assert_eq!(
+        (after["scope"].as_str(), after["hour"].as_u64()),
+        (Some("athlete"), Some(9)),
+        "bug: a patch changed whom a routine is about: {after}"
     );
 }

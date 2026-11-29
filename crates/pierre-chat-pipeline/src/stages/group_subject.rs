@@ -40,6 +40,7 @@ use pierre_tool_runtime::coach_seat::{self, TurnSeat};
 use tracing::warn;
 use uuid::Uuid;
 
+use crate::hooks::ToolOffer;
 use crate::TurnInput;
 
 /// Who a turn is about, named once from its conversation.
@@ -80,7 +81,7 @@ impl TurnStanding {
     #[must_use]
     pub(crate) const fn files_on_sender(self) -> bool {
         match self.seat {
-            TurnSeat::Subject | TurnSeat::UnreachedThread => true,
+            TurnSeat::Subject | TurnSeat::UnreachedThread | TurnSeat::NoTools => true,
             TurnSeat::Coach => self.walk_bound_to_sender,
             TurnSeat::AthleteThread => false,
         }
@@ -129,13 +130,15 @@ pub(crate) fn member_reads(sender: &str) -> coach_seat::MemberReads {
 /// thread bound to one athlete, or the sender as the turn's own subject.
 ///
 /// A thread bound to an athlete carries no group, so it never holds the
-/// coach's seat as well. The walk binding is read from the walk state the
+/// coach's seat as well. A turn offered no tool (`offer`) keeps its seat and
+/// dispatches on [`TurnSeat::NoTools`]. The walk binding is read from the walk state the
 /// turn starts with, which every guided turn — a probe's answer and the
 /// walk's closing one alike — still carries.
 pub(crate) async fn turn_standing(
     repos: &RepositoryRegistry,
     conv: &ConversationRecord,
     input: &TurnInput,
+    offer: ToolOffer,
 ) -> TurnStanding {
     let coach = coach_seat(repos, conv, input.conversation_tenant_id, &input.user_id).await;
     let (seat, tools) = match (coach, conv.subject()) {
@@ -152,6 +155,12 @@ pub(crate) async fn turn_standing(
             )
         }
         (None, None) => (TurnSeat::Subject, TurnSeat::Subject),
+    };
+    // A turn handed what the platform read runs no tool, whatever its seat
+    // would offer (carnet#1886).
+    let tools = match offer {
+        ToolOffer::Offered => tools,
+        ToolOffer::None => TurnSeat::NoTools,
     };
     let walk_bound_to_sender = OnboardingState::from_column(conv.onboarding_state.as_deref())
         .and_then(|walk| walk.subject_user_id)

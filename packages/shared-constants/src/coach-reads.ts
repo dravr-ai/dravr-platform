@@ -82,7 +82,8 @@ export function coachReadClassKey(dataClass: CoachReadDataClass): string {
  * member's training — the room's member cards, the group's stats, weekly
  * report and health flags, and the coach's weekly digest — and Group info's
  * view of the athlete's thresholds (carnet#1561) — and the coach's morning
- * brief (carnet#1791).
+ * brief (carnet#1791), and a routine the coach built about the athlete or
+ * about their roster (carnet#1886).
  */
 const COACH_READ_SOURCE_KEYS: Readonly<Record<string, string>> = {
   plan_view: 'humanCoach.readLog.sourcePlanView',
@@ -96,6 +97,7 @@ const COACH_READ_SOURCE_KEYS: Readonly<Record<string, string>> = {
   weekly_digest: 'humanCoach.readLog.sourceWeeklyDigest',
   physiology_view: 'humanCoach.readLog.sourcePhysiologyView',
   morning_brief: 'humanCoach.readLog.sourceMorningBrief',
+  routine: 'humanCoach.readLog.sourceRoutine',
 };
 
 /**

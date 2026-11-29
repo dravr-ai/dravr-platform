@@ -33,7 +33,7 @@
 use std::collections::BTreeSet;
 
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
-use pierre_chat_pipeline::hooks::ReplyAdmission;
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_CHECK_IN_ANSWER_DETAILED, KEY_CHECK_IN_ANSWER_FATIGUE,
     KEY_CHECK_IN_ANSWER_PAIN_OR_ILL, KEY_CHECK_IN_ANSWER_PLAN_OK, KEY_CHECK_IN_ENERGY_HIGH,
@@ -238,6 +238,7 @@ pub(crate) async fn propose_for_answer(
             access: PostAccess::SuggestOnly,
             findings: None,
             admission: ReplyAdmission::Grounded,
+            tools: ToolOffer::Offered,
         })
         .await;
     let proposed = posted.is_ok();

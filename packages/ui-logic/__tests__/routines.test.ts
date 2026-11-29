@@ -25,9 +25,12 @@ import {
   applyRoutineUpdate,
   collapseInstruction,
   draftMinMinutes,
+  isRoutineItem,
   isRoutineLimitRefusal,
+  listIsCoachs,
   parseRoutineList,
   routineAbout,
+  routineAboutWords,
   routineActiveCountWords,
   routineDayName,
   routineDaysWords,
@@ -35,6 +38,7 @@ import {
   routineDraftProblems,
   routineDraftUpdate,
   routineEventWords,
+  routineInstructionHintKey,
   routineLastRunWords,
   routineScheduleWords,
   routineTitle,
@@ -58,6 +62,7 @@ function routine(over: Partial<RoutineItem> = {}): RoutineItem {
     kind: 'custom',
     title: 'Sunday week review',
     scope: 'me',
+    subject: null,
     state: 'active',
     trigger: 'schedule',
     event: null,
@@ -552,6 +557,49 @@ describe('createRoutinesHooks', () => {
     });
     await waitFor(() => expect(result.current.read.list?.routines[0].state).toBe('paused'));
     expect(result.current.read.list?.routines).toHaveLength(1);
+  });
+});
+
+describe('a routine a human coach built about their athletes', () => {
+  const alex = { athlete_user_id: 'u-alex', name: 'Alex Tremblay' };
+
+  it('says who it is about: the athlete by name, the roster, or an athlete no longer on it', () => {
+    expect(routineAboutWords(echo, routine({ scope: 'athlete', subject: alex }))).toBe(
+      `${ROUTINE_KEYS.aboutAthlete}${JSON.stringify({ name: 'Alex Tremblay' })}`,
+    );
+    expect(routineAboutWords(echo, routine({ scope: 'roster' }))).toBe(ROUTINE_KEYS.aboutRoster);
+    expect(routineAboutWords(echo, routine({ scope: 'athlete', subject: null }))).toBe(ROUTINE_KEYS.aboutFormerAthlete);
+    expect(routineAboutWords(echo, routine({ scope: 'athlete', subject: { ...alex, name: '  ' } }))).toBe(
+      ROUTINE_KEYS.aboutFormerAthlete,
+    );
+  });
+
+  it('says nothing of a routine about its owner, nor of the brief, whose scope is the roster too', () => {
+    expect(routineAboutWords(echo, routine())).toBeNull();
+    expect(routineAboutWords(echo, routine({ kind: 'morning_brief', scope: 'roster', title: null }))).toBeNull();
+  });
+
+  it('hints that it reads what athletes share, where a routine about its owner reads their own data', () => {
+    expect(routineInstructionHintKey(routine())).toBe(ROUTINE_KEYS.instructionHint);
+    expect(routineInstructionHintKey(routine({ scope: 'athlete', subject: alex }))).toBe(ROUTINE_KEYS.coachInstructionHint);
+    expect(routineInstructionHintKey(routine({ scope: 'roster' }))).toBe(ROUTINE_KEYS.coachInstructionHint);
+  });
+
+  it('keeps a row that names its athlete, and reads one from an older server as naming none', () => {
+    const about = routine({ id: 'r-alex', scope: 'athlete', subject: alex });
+    // The extra field must not cost the row: the phone app and a cached web bundle keep listing.
+    expect(isRoutineItem(about)).toBe(true);
+    expect(parseRoutineList(list([about]))?.routines).toEqual([about]);
+    const { subject: _subject, ...older } = routine({ id: 'r-old', scope: 'athlete' });
+    expect(isRoutineItem(older)).toBe(true);
+    expect(parseRoutineList(list([older as RoutineItem]))?.routines).toEqual([routine({ id: 'r-old', scope: 'athlete', subject: null })]);
+    const garbled = { ...about, subject: { athlete_user_id: 7 } };
+    expect(parseRoutineList({ routines: [garbled], active_custom: 1, max_active_custom: 3 })?.routines[0].subject).toBeNull();
+  });
+
+  it('knows a coach by their brief', () => {
+    expect(listIsCoachs(list([routine()]))).toBe(false);
+    expect(listIsCoachs(list([routine({ id: 'r-brief', kind: 'morning_brief', scope: 'roster', title: null })]))).toBe(true);
   });
 });
 

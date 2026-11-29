@@ -67,7 +67,8 @@ use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    LeftOut, Routine, RoutineKind, RunOutcome, TenantId, TriggerKind, UserStatus, WhenCaught,
+    LeftOut, Routine, RoutineKind, RoutineScope, RunOutcome, TenantId, TriggerKind, UserStatus,
+    WhenCaught,
 };
 use pierre_database::repositories::{NewRoutineRun, NextFiring};
 #[cfg(feature = "client-notifications")]
@@ -79,6 +80,7 @@ use uuid::Uuid;
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
 use crate::services::check_in_post::{run_check_in, CheckInRun, RoutinePoster};
+use crate::services::coach_routine::run_coach_routine;
 use crate::services::custom_routine::{run_custom_routine, CustomRun};
 use crate::services::morning_brief::{run_morning_brief, BriefRun};
 use crate::services::platform_post::{PlatformPost, PostSurface};
@@ -100,7 +102,7 @@ mod report;
 pub use events::LandingReport;
 pub use in_process::run_in_process_wakes;
 pub use reconcile::reschedule_check_in;
-use report::{record_run, report_empty, report_fired, report_held};
+use report::{record_run, report_empty, report_fired, report_held, report_skipped, SkipCause};
 
 /// How long after the recipient's last message a routine waits before it
 /// speaks: a post never lands in a conversation the recipient is in.
@@ -338,6 +340,10 @@ impl RoutineEngine {
         let routine = firing.routine;
         let mut listed = Vec::new();
         let mut left_out = LeftOut::default();
+        // The athletes a roster routine's post was written from.
+        let mut covered = 0;
+        // Why the slot ran no turn, when there was nothing to work from.
+        let mut skipped = None;
         let poster = RoutinePoster {
             post: self.post.as_ref(),
             resolver: self.resolver.as_ref(),
@@ -356,10 +362,13 @@ impl RoutineEngine {
                             .defer(resources, firing, now, HoldReason::Unattempted)
                             .await;
                     }
-                    CheckInRun::Off
-                    | CheckInRun::NoData
-                    | CheckInRun::Answered
-                    | CheckInRun::AlreadyClaimed => WakeOutcome::Skipped,
+                    CheckInRun::NoData => {
+                        skipped = Some(SkipCause::NoData);
+                        WakeOutcome::Skipped
+                    }
+                    CheckInRun::Off | CheckInRun::Answered | CheckInRun::AlreadyClaimed => {
+                        WakeOutcome::Skipped
+                    }
                 }
             }
             RoutineKind::MorningBrief => {
@@ -402,8 +411,10 @@ impl RoutineEngine {
                 }
             }
             RoutineKind::Custom => {
-                let run =
-                    run_custom_routine(resources, poster, routine, &firing.zone, now, None).await;
+                let (run, read, counted) =
+                    fire_custom(resources, poster, routine, &firing.zone, now).await;
+                covered = read;
+                left_out = counted;
                 match run {
                     CustomRun::Posted(surface) => WakeOutcome::Posted(surface),
                     CustomRun::Withheld(surface) => WakeOutcome::Withheld(surface),
@@ -413,9 +424,15 @@ impl RoutineEngine {
                             .defer(resources, firing, now, HoldReason::Unattempted)
                             .await;
                     }
-                    CustomRun::NoData | CustomRun::AlreadyClaimed | CustomRun::ScopeNotRun => {
+                    CustomRun::NoData => {
+                        skipped = Some(SkipCause::NoData);
                         WakeOutcome::Skipped
                     }
+                    CustomRun::NothingReadable => {
+                        skipped = Some(SkipCause::NothingReadable);
+                        WakeOutcome::Skipped
+                    }
+                    CustomRun::AlreadyClaimed => WakeOutcome::Skipped,
                 }
             }
             // The reaction to a landed workout fires at the landing; it has
@@ -426,10 +443,13 @@ impl RoutineEngine {
         match outcome {
             WakeOutcome::Posted(surface) | WakeOutcome::Withheld(surface) => {
                 let grounded = matches!(outcome, WakeOutcome::Posted(_));
-                report_fired(routine, surface, grounded, listed.len());
+                report_fired(routine, surface, grounded, listed.len().max(covered));
             }
             WakeOutcome::Empty => report_empty(routine),
             _ => {}
+        }
+        if let Some(cause) = skipped {
+            report_skipped(routine, cause);
         }
         let run = match outcome {
             WakeOutcome::Posted(_) => RunOutcome::Posted,
@@ -578,6 +598,27 @@ impl RoutineEngine {
             warn!(error = %e, task = %wake.task_id(), "Routines: the next wake was not queued; the reconcile retries");
         }
     }
+}
+
+/// Fire `routine`, built with the agent, on its schedule: what the firing
+/// did, how many athletes its post was written from, and whom it left out.
+///
+/// A routine about its owner reads their own data; one about an athlete or
+/// the roster reads them under their consents.
+async fn fire_custom(
+    resources: &Arc<ServerContext>,
+    poster: RoutinePoster<'_>,
+    routine: &Routine,
+    zone: &Zone,
+    now: Timestamp,
+) -> (CustomRun, usize, LeftOut) {
+    if routine.scope == RoutineScope::Me {
+        let run = run_custom_routine(resources, poster, routine, zone, now, None).await;
+        return (run, 0, LeftOut::default());
+    }
+    // Boxed: the roster read behind it is as large as the brief's.
+    let coach = Box::pin(run_coach_routine(resources, poster, routine, zone, now)).await;
+    (coach.run, coach.covered, coach.left_out)
 }
 
 /// The engine queues the wake of a routine whose owner just created or

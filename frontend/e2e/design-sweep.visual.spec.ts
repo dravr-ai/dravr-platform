@@ -25,6 +25,7 @@ import { mockCoach } from './coach-home-mocks';
 import { PENDING_REQUEST, SEAT_CONVERSATION_ID, setupCoachSeatMocks } from './coach-seat-mocks';
 import { WORKSPACE_ATHLETE_ID, WORKSPACE_ROOM_ID, mockWorkspace, trifectaRoster } from './athlete-workspace-mocks';
 import { OWN_PLAN_FORTNIGHT, mockOwnPlan, openPlanTab, ownPlanDate, type OwnPlanScenario } from './own-plan-mocks';
+import { coachRoutines, mockRoutines } from './routines-mocks';
 
 // A colour or primitive change touches dozens of files at once. Type-checks and
 // lint prove the classes exist; they cannot show that a status chip still reads
@@ -130,6 +131,10 @@ async function sweep(
 // shared pane declaration reaches the sweep without anyone listing it here.
 async function sweepSettings(page: Page, theme: (typeof THEMES)[number]) {
   await setupDashboardMocks(page, { role: 'user' });
+  // The Routines section draws a human coach's list: the built-ins beside a
+  // routine about one athlete, one about the roster, and one whose athlete
+  // left it (carnet#1886), so every "about" line reaches the capture.
+  await mockRoutines(page, coachRoutines());
   // The messaging pane's chat-app groups hold one linked app and one still to
   // link, so both row shapes reach the capture. The onboarding chat-app steps
   // read the same channel list, so the record says they were skipped — else
@@ -253,6 +258,22 @@ async function sweepSettings(page: Page, theme: (typeof THEMES)[number]) {
     await setTheme(page, theme);
     await page.screenshot({ path: `design-sweep/${theme}/user-settings-${id}.png`, fullPage: true });
     layoutFailures.push(...describeLayoutFailures(`user/settings-${id}`, await measurePageLayout(page)));
+    if (id === 'notifications') {
+      // The Routines section on its own, at desktop width and at phone
+      // width, where a long name and the "about" line wrap.
+      const routines = page.getByTestId('routines-settings');
+      await expect(page.getByTestId('routine-who-r-alex')).toBeVisible();
+      await routines.scrollIntoViewIfNeeded();
+      await routines.screenshot({ path: `design-sweep/${theme}/user-settings-routines.png` });
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 2400 });
+      await page.waitForTimeout(400);
+      await routines.scrollIntoViewIfNeeded();
+      await routines.screenshot({ path: `design-sweep/${theme}/user-settings-routines-phone.png` });
+      layoutFailures.push(...describeLayoutFailures('user/settings-routines-phone', await measurePageLayout(page)));
+      if (viewport) await page.setViewportSize(viewport);
+      await page.waitForTimeout(400);
+    }
     if (id === 'privacy') {
       // The health records block on its own, then the confirmation its
       // delete asks for: both are read in this pane only.

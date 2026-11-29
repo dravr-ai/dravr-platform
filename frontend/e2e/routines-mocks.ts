@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The mocked `/api/routines` for the Routines section specs — a list that answers a change as the server does, the limit included (carnet#1793)
-// ABOUTME: Kept apart from the spec so the design sweep can draw the same list
+// ABOUTME: Kept apart from the spec so the design sweep can draw the same list; a coach's list adds routines about their athletes (carnet#1886)
 
 import type { Page } from '@playwright/test';
 import type { RoutineControls, RoutineItem, RoutineList, RoutineUpdate } from '@pierre/shared-types';
@@ -30,6 +30,7 @@ function item(over: Partial<RoutineItem> & Pick<RoutineItem, 'id' | 'kind'>): Ro
   return inState({
     title: null,
     scope: 'me',
+    subject: null,
     state: 'active',
     trigger: 'schedule',
     event: null,
@@ -82,6 +83,50 @@ export function populatedRoutines(): RoutineItem[] {
       instruction: 'Tell me whether I kept this run easy enough, from my heart rate.',
       controls: AFTER_ACTIVITY,
       last_run: { ran_at: ago(5), outcome: 'empty' },
+    }),
+  ];
+}
+
+/**
+ * A human coach's list with routines about their athletes (carnet#1886): one
+ * about an athlete on their roster, one about the roster, and one, paused,
+ * whose athlete is no longer on it and so is not named.
+ */
+export function coachRoutines(): RoutineItem[] {
+  return [
+    ...populatedRoutines().filter((routine) => routine.kind !== 'custom'),
+    item({
+      id: 'r-alex',
+      kind: 'custom',
+      scope: 'athlete',
+      subject: { athlete_user_id: 'u-alex', name: 'Alex Tremblay' },
+      title: 'Alex’s week',
+      days: ['mon'],
+      hour: 7,
+      instruction: 'Summarise Alex’s last seven days and tell me the one thing to raise with her.',
+      last_run: { ran_at: ago(6), outcome: 'posted' },
+    }),
+    item({
+      id: 'r-roster',
+      kind: 'custom',
+      scope: 'roster',
+      title: 'Friday roster',
+      days: ['fri'],
+      hour: 16,
+      instruction: 'Tell me who trained less than usual this week.',
+      last_run: { ran_at: ago(26), outcome: 'skipped' },
+    }),
+    item({
+      id: 'r-former',
+      kind: 'custom',
+      scope: 'athlete',
+      subject: null,
+      title: 'Morning load check',
+      state: 'paused',
+      days: ['tue', 'thu'],
+      hour: 6,
+      instruction: 'Tell me whether the load of the last three days is above their usual level.',
+      last_run: { ran_at: ago(24 * 12), outcome: 'skipped' },
     }),
   ];
 }

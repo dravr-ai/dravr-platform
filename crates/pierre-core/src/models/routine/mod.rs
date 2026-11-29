@@ -67,6 +67,13 @@ const CUSTOM_WINDOW_HOURS: u32 = 2;
 /// Paused ones and the built-in kinds do not count.
 pub const MAX_ACTIVE_CUSTOM_ROUTINES: u32 = 3;
 
+/// The most athletes one firing of a routine about its owner's roster reads.
+///
+/// The cap the roster overview a coach's agent reads already holds. The
+/// roster's own order puts those longest without a session first, so the cut
+/// keeps them.
+pub const ROSTER_ROUTINE_ATHLETES: usize = 40;
+
 /// How long a routine's instruction may be, in characters once its
 /// whitespace is collapsed: long enough to say what to do, short enough to be
 /// shown in full on the card its owner confirms.

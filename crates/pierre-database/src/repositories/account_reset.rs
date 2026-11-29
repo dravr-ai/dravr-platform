@@ -274,7 +274,7 @@ account_reset_tables!(
     "notification_doors",
     "routine_run_items" where "CAST(owner_user_id AS TEXT) = $1 OR CAST(athlete_user_id AS TEXT) = $1",
     "routine_runs" where "CAST(owner_user_id AS TEXT) = $1",
-    "routines" where "CAST(owner_user_id AS TEXT) = $1",
+    "routines" where "CAST(owner_user_id AS TEXT) = $1 OR (scope = 'athlete' AND scope_ref = $1)",
     "calendar_preferences",
     "coach_data_reads",
     "peer_data_reads",

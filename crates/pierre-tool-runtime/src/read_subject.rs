@@ -78,6 +78,7 @@ use crate::security::{Audience, RuntimeTool};
 mod coach_read_log;
 mod named;
 mod peer_read;
+pub(crate) mod platform_refusal;
 mod wellness;
 
 pub use coach_read_log::{record_coach_read, record_daily_coach_read};
@@ -812,7 +813,7 @@ pub struct CoachedMatch {
     /// The member.
     pub user_id: Uuid,
     /// Their display name ([`fetch_user_display_name`]).
-    pub(crate) display_name: String,
+    pub display_name: String,
     /// Whether the member shares with the requester in `group`.
     pub(crate) consented: bool,
 }

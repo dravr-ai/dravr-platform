@@ -412,7 +412,7 @@ async fn a_withheld_check_in_keeps_its_claim_and_an_unattempted_one_retries() {
 
 /// A `WhatsApp` DM the athlete wrote from `last_inbound`, with its own
 /// conversation. Returns the DM's conversation id.
-async fn whatsapp_dm(
+pub(crate) async fn whatsapp_dm(
     fx: &Fixture,
     user_id: Uuid,
     tenant_id: TenantId,

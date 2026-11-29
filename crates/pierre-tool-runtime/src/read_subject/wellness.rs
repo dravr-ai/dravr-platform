@@ -44,7 +44,7 @@ use pierre_database::RepositoryRegistry;
 #[cfg(feature = "tools-config")]
 use pierre_services::stored_health::Anchors;
 
-use super::{record_coach_read, refusal, ReadSubject};
+use super::{platform_refusal, record_coach_read, refusal, ReadSubject};
 #[cfg(any(
     feature = "tools-analytics",
     feature = "tools-config",
@@ -154,14 +154,18 @@ impl WellnessWithheld {
     /// Why the athlete's wellness is not read, for the model to relay: the
     /// grant they have not given and where they give it. Never that a value
     /// is missing.
+    ///
+    /// On a turn the platform composed it names neither the athlete nor the
+    /// grant ([`platform_refusal::note_or`]): a routine's post never says
+    /// what an athlete has not shared.
     #[must_use]
     pub(crate) fn note(&self) -> String {
         let athlete = &self.athlete;
         let wellness = wellness_data();
-        format!(
+        platform_refusal::note_or(format!(
             "{athlete} has not shared their wellness ({wellness}) with you, so none of it is \
              read here. Only {athlete} can share it, {WELLNESS_GRANT_WHERE}."
-        )
+        ))
     }
 }
 

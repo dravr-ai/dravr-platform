@@ -6,7 +6,7 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import { setupDashboardMocks, loginToDashboard } from './test-helpers';
-import { builtInRoutines, mockRoutines, populatedRoutines } from './routines-mocks';
+import { builtInRoutines, coachRoutines, mockRoutines, populatedRoutines } from './routines-mocks';
 
 async function openRoutines(page: Page) {
   await loginToDashboard(page);
@@ -108,9 +108,39 @@ test.describe('Routines in Settings', () => {
     expect(calls.deleted).toEqual(['r-long-ride']);
   });
 
+  test('says who a coach’s routine is about, and never offers to change it', async ({ page }) => {
+    const calls = await mockRoutines(page, coachRoutines());
+    await openRoutines(page);
+    await expect(page.getByTestId('routine-who-r-alex')).toHaveAttribute('data-scope', 'athlete');
+    await expect(page.getByTestId('routine-who-r-alex')).toContainText('Alex Tremblay');
+    await expect(page.getByTestId('routine-who-r-roster')).toHaveAttribute('data-scope', 'roster');
+    // An athlete off the roster is not named, and the row says nothing of why.
+    await expect(page.getByTestId('routine-who-r-former')).toBeVisible();
+    await expect(page.getByTestId('routine-who-r-former')).not.toContainText('Alex');
+    // The brief's scope is the roster too, and it says nothing of it: it is not a routine the coach built.
+    await expect(page.getByTestId('routine-who-r-brief')).toHaveCount(0);
+
+    await page.getByTestId('routine-edit-r-alex').click();
+    const sheet = page.getByTestId('routine-editor');
+    await expect(sheet.getByTestId('routine-editor-about')).toContainText('Alex Tremblay');
+    // Who it is about is words, not a field: nothing in the sheet edits it.
+    await expect(sheet.getByTestId('routine-editor-about').locator('input, select, textarea, button')).toHaveCount(0);
+    await sheet.getByTestId('routine-editor-hour').selectOption('8');
+    await sheet.getByTestId('routine-editor-save').click();
+    await expect(sheet).toHaveCount(0);
+    expect(calls.patched).toEqual([{ id: 'r-alex', body: { hour: 8 } }]);
+  });
+
+  test('tells a coach with no routine of their own that one can be about their athletes', async ({ page }) => {
+    await mockRoutines(page, coachRoutines().filter((routine) => routine.kind !== 'custom'));
+    await openRoutines(page);
+    await expect(page.getByTestId('routines-empty-coach')).toBeVisible();
+  });
+
   test('tells a user with no routine of their own that one is made in chat', async ({ page }) => {
     await mockRoutines(page, builtInRoutines());
     await openRoutines(page);
+    await expect(page.getByTestId('routines-empty-coach')).toHaveCount(0);
     await expect(page.getByTestId('routines-empty')).toBeVisible();
     await expect(page.getByTestId('routines-empty-link')).toHaveAttribute('href', '#home');
     await expect(page.getByTestId('routines-active-count')).toHaveCount(0);

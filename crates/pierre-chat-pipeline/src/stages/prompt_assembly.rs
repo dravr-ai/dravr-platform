@@ -731,7 +731,8 @@ pub(crate) async fn assemble_prompt_and_messages(
     // athlete thread carries the athlete's coach view in its place: the gates'
     // answer, and on access the roster line, plan, draft and linked wellness.
     let (base_prompt, freshness_hint) = if let Some(turn) = subject_turn.as_ref() {
-        let block = subject_athlete::block(ctx, turn).await;
+        let platform = !input.origin.persists_user_row();
+        let block = subject_athlete::block(ctx, turn, platform).await;
         (format!("{base_prompt}{block}"), None)
     } else if sender_is_subject {
         let subject = inject_subject_context(

@@ -29,7 +29,7 @@ use crate::protocol::provider_offer::{
 use crate::protocol::trust_labels;
 use crate::protocol::types::{UniversalRequest, UniversalResponse};
 use crate::protocols::ProtocolError;
-use crate::read_subject::ReadSubject;
+use crate::read_subject::{platform_refusal, ReadSubject};
 use crate::reply_check;
 use crate::runtime::ToolRuntime;
 use crate::scopes::missing_scope;
@@ -629,12 +629,13 @@ impl UniversalExecutor {
         // An outside client's call answered before its body ran (a refusal,
         // a failure) still writes its usage row, marked refused (carnet#1543).
         let call = delegated_read::PreBodyCall::of(&request);
+        let tool_name = request.tool_name.clone();
         let body_answered = AtomicBool::new(false);
         let result = self.execute_traced(request, &body_answered).await;
         if !body_answered.load(Ordering::Relaxed) {
             self.record_refused_outside_call(&call).await;
         }
-        result
+        platform_refusal::answer_for(self.seat, self.served_transport(), &tool_name, result)
     }
 
     /// [`Self::execute_tool`] inside its span and admin audit.

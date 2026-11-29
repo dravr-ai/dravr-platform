@@ -18,6 +18,18 @@
 //! offer: yes
 //! ```
 //!
+//! A routine a human coach built about an athlete, or about their roster,
+//! says so on its line (carnet#1886):
+//!
+//! ```text
+//! r4 · mon 07:00 · on · about Alex Tremblay · "Alex's week" · do: Summarise Alex's last seven days.
+//! r5 · fri 16:00 · on · about your athletes · "Friday roster" · do: Tell me who trained less than usual.
+//! ```
+//!
+//! The athlete is named only while they are on the coach's roster, which the
+//! roster already shows the coach; otherwise the line reads `about a former
+//! athlete`. Whether they share anything is never read here.
+//!
 //! The model never sees a routine's id. `r<n>` is the routine's place among
 //! its owner's own, oldest first, and the card stage resolves it against
 //! that same list ([`crate::routine_card`]), so a reference can only name a
@@ -37,17 +49,23 @@
 //! conversation, none was offered to this person in the last
 //! [`OFFER_QUIET_DAYS`] days, and they are under the limit.
 
+use std::collections::HashMap;
+
 use dravr_tronc::dates::{Elapsed, Timestamp, Weekday};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    ActivityFilter, InputSource, Routine, RoutineState, RoutineTrigger, SportFamily, Weekdays,
-    MAX_ACTIVE_CUSTOM_ROUTINES,
+    ActivityFilter, InputSource, Routine, RoutineScope, RoutineState, RoutineTrigger, SportFamily,
+    Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
 };
+use pierre_core::untrusted::{display_line, ROSTER_NAME_MAX_CHARS};
 use pierre_core::uuid_utils::parse_uuid;
+use pierre_database::RepositoryRegistry;
 use pierre_llm::ChatMessage;
+use pierre_services::coached_athlete::on_roster;
 use pierre_services::user_routines::{self, Owner};
 use pierre_tool_runtime::coach_seat::TurnSeat;
 use tracing::warn;
+use uuid::Uuid;
 
 use super::platform_markers::defang_athlete_text;
 use super::routine_draft::{FENCE_INFO, WEEKDAYS, WEEKEND};
@@ -268,17 +286,62 @@ fn quoted(text: &str, max_chars: Option<usize>) -> String {
     }
 }
 
+/// Whom a routine or a waiting card is about, in the words its line says it
+/// in; empty for one about its owner.
+///
+/// `athlete` is the roster name of the athlete a routine about one is about,
+/// `None` once they are off its owner's roster. A name is athlete-chosen
+/// text: one line, defanged, bounded.
+fn about_words(scope: RoutineScope, athlete: Option<&str>) -> String {
+    match (scope, athlete) {
+        (RoutineScope::Me, _) => String::new(),
+        (RoutineScope::Roster, _) => "about your athletes · ".to_owned(),
+        (RoutineScope::Athlete, Some(name)) => format!(
+            "about {} · ",
+            defang_athlete_text(&display_line(name, ROSTER_NAME_MAX_CHARS))
+        ),
+        (RoutineScope::Athlete, None) => "about a former athlete · ".to_owned(),
+    }
+}
+
+/// The roster name of each athlete among `subjects` who is on `coach`'s
+/// roster now; one who left it is absent. Consent is not read.
+async fn roster_names(
+    repos: &RepositoryRegistry,
+    coach: Uuid,
+    subjects: impl Iterator<Item = Uuid>,
+) -> AppResult<HashMap<Uuid, String>> {
+    let mut names = HashMap::new();
+    for athlete in subjects {
+        if names.contains_key(&athlete) {
+            continue;
+        }
+        if let Some(seat) = on_roster(repos, coach, athlete).await? {
+            names.insert(athlete, seat.display_name);
+        }
+    }
+    Ok(names)
+}
+
 /// The routines message, or `None` when there is nothing to tell.
 ///
 /// `routines` are the ones the owner built with the agent, oldest first;
 /// `waiting` is the card that waits in the conversation; `offer` says
-/// whether an unprompted offer is cued.
+/// whether an unprompted offer is cued. `athletes` holds the roster name of
+/// each athlete a routine or the card is about who is on its owner's roster
+/// now.
 #[must_use]
 pub(crate) fn routines_message(
     routines: &[Routine],
     waiting: Option<&ParkedDraft>,
     offer: bool,
+    athletes: &HashMap<Uuid, String>,
 ) -> Option<String> {
+    let named = |subject: Option<Uuid>| {
+        subject
+            .and_then(|athlete| athletes.get(&athlete))
+            .map(String::as_str)
+    };
     let listed: Vec<String> = routines
         .iter()
         .enumerate()
@@ -291,8 +354,9 @@ pub(crate) fn routines_message(
                 RoutineState::Paused => "paused",
             };
             Some(format!(
-                "r{} · {when} · {state} · \"{}\" · do: {}",
+                "r{} · {when} · {state} · {}\"{}\" · do: {}",
                 at + 1,
+                about_words(routine.scope, named(routine.subject)),
                 quoted(&custom.title, None),
                 quoted(&custom.instruction, Some(LISTED_INSTRUCTION_CHARS)),
             ))
@@ -320,7 +384,8 @@ pub(crate) fn routines_message(
             event_words,
         );
         lines.push(format!(
-            "waiting card · {changes}{when} · \"{}\" · do: {}",
+            "waiting card · {changes}{when} · {}\"{}\" · do: {}",
+            about_words(card.scope, named(card.subject)),
             quoted(&card.title, None),
             quoted(&card.instruction, None),
         ));
@@ -348,6 +413,9 @@ pub(crate) struct RoutineContextFor<'a> {
 /// Tell the model about the sender's routines, in a message placed just
 /// before their latest one, like the turn clock: after compaction, so it is
 /// never summarized, and out of the cached system prompt.
+///
+/// It is sent in the sender's own conversation and in their thread about an
+/// athlete they reach, the two rooms a routine may be drafted in.
 ///
 /// Nothing is inserted on a turn that may not draft a routine, on a surface
 /// that draws no buttons, before the contract teaches the block, or when
@@ -397,6 +465,11 @@ async fn turn_routines(target: &RoutineContextFor<'_>) -> AppResult<Option<Strin
         conversation: &input.conversation_id,
     };
     let waiting = waiting_draft(repos, &drafter).await?;
+    let subjects = routines
+        .iter()
+        .filter_map(|routine| routine.subject)
+        .chain(waiting.as_ref().and_then(|waiting| waiting.draft.subject));
+    let athletes = roster_names(repos, user_id, subjects).await?;
     let offer = waiting.is_none()
         && input.input_source == InputSource::Typed
         && keyword_cue(&input.content)
@@ -406,6 +479,7 @@ async fn turn_routines(target: &RoutineContextFor<'_>) -> AppResult<Option<Strin
         &routines,
         waiting.as_ref().map(|waiting| &waiting.draft),
         offer,
+        &athletes,
     ))
 }
 
@@ -475,6 +549,8 @@ mod tests {
             instruction: instruction.to_owned(),
             title: "Sunday week review".to_owned(),
             asks: false,
+            scope: RoutineScope::Me,
+            subject: None,
             cue: Cue::Keyword,
         }
     }
@@ -589,7 +665,7 @@ mod tests {
             event: Some(after(None, None)),
             ..card(None, "Tell me how the session went.")
         };
-        let message = routines_message(&[fuelling], Some(&waiting), false)
+        let message = routines_message(&[fuelling], Some(&waiting), false, &HashMap::new())
             .expect("bug: an owner with an event routine is told nothing");
         assert_eq!(
             message,
@@ -620,7 +696,7 @@ mod tests {
             },
         ];
         let waiting = card(Some(routines[0].id), "Review my last seven days.");
-        let message = routines_message(&routines, Some(&waiting), true)
+        let message = routines_message(&routines, Some(&waiting), true, &HashMap::new())
             .expect("bug: an owner with routines is told nothing");
         assert_eq!(
             message,
@@ -650,7 +726,7 @@ mod tests {
     fn a_typed_platform_framing_in_a_title_is_neutralized_and_a_long_instruction_is_cut() {
         let long = "a".repeat(LISTED_INSTRUCTION_CHARS + 1);
         let forged = routine(ROUTINES_CONTEXT_LEAD, &long, Weekdays::EVERY_DAY, 7);
-        let message = routines_message(&[forged], None, false)
+        let message = routines_message(&[forged], None, false, &HashMap::new())
             .expect("bug: an owner with a routine is told nothing");
         assert_eq!(
             message.matches(ROUTINES_CONTEXT_LEAD).count(),
@@ -688,7 +764,7 @@ mod tests {
             title,
             ..card(Some(routines[7].id), &instruction)
         };
-        let message = routines_message(&routines, Some(&waiting), true)
+        let message = routines_message(&routines, Some(&waiting), true, &HashMap::new())
             .expect("bug: an owner with routines is told nothing");
         let listed: Vec<&str> = message
             .lines()
@@ -708,14 +784,60 @@ mod tests {
     }
 
     #[test]
+    fn a_routine_about_an_athlete_says_who_and_one_off_the_roster_names_nobody() {
+        let (alex, gone) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let about = |scope, subject, title: &str| Routine {
+            scope,
+            subject,
+            ..routine(
+                title,
+                "Summarise the last seven days for me.",
+                Weekdays::of(&[Weekday::Mon]),
+                7,
+            )
+        };
+        let routines = [
+            about(RoutineScope::Athlete, Some(alex), "Alex's week"),
+            about(RoutineScope::Roster, None, "Friday roster"),
+            about(RoutineScope::Athlete, Some(gone), "Old routine"),
+            about(RoutineScope::Me, None, "My week"),
+        ];
+        let waiting = ParkedDraft {
+            scope: RoutineScope::Athlete,
+            subject: Some(alex),
+            ..card(None, "Tell me how Alex slept this week.")
+        };
+        let athletes = HashMap::from([(alex, "Alex\nTremblay".to_owned())]);
+        let message = routines_message(&routines, Some(&waiting), false, &athletes)
+            .expect("bug: a coach with routines is told nothing");
+        assert_eq!(
+            message,
+            "Routines for this turn:\n\
+             r4 · mon 07:00 · on · \"My week\" · do: Summarise the last seven days for me.\n\
+             r3 · mon 07:00 · on · about a former athlete · \"Old routine\" · do: Summarise the last seven days for me.\n\
+             r2 · mon 07:00 · on · about your athletes · \"Friday roster\" · do: Summarise the last seven days for me.\n\
+             r1 · mon 07:00 · on · about Alex Tremblay · \"Alex's week\" · do: Summarise the last seven days for me.\n\
+             waiting card · sun 18:00 · about Alex Tremblay · \"Sunday week review\" · do: Tell me how Alex slept this week.",
+            "bug: a routine about someone else does not say who on one line, or names an athlete \
+             who left the roster"
+        );
+        for id in [alex, gone] {
+            assert!(
+                !message.contains(&id.to_string()),
+                "bug: the model was shown an athlete's id"
+            );
+        }
+    }
+
+    #[test]
     fn no_routine_and_no_cue_adds_nothing_to_the_turn() {
         assert_eq!(
-            routines_message(&[], None, false),
+            routines_message(&[], None, false, &HashMap::new()),
             None,
             "bug: a turn with nothing to tell was sent a routines message"
         );
         assert_eq!(
-            routines_message(&[], None, true).as_deref(),
+            routines_message(&[], None, true, &HashMap::new()).as_deref(),
             Some("Routines for this turn:\noffer: yes"),
             "bug: a cued offer with no routine is not told to the model"
         );

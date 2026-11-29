@@ -18,14 +18,13 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_chat_pipeline::hooks::ReplyAdmission;
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT;
 use pierre_core::models::{
-    CustomDraft, CustomSettings, PostPurpose, Routine, RoutineScope, RoutineTrigger, RunOutcome,
-    Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
+    CustomDraft, PostPurpose, Routine, RoutineScope, RunOutcome, TenantId, Weekdays,
+    SUPPORTED_LOCALES,
 };
-use pierre_database::repositories::{Activation, NewCustomRoutine};
 use pierre_mcp_server::services::platform_post::{PostAccess, PostSurface};
 use pierre_mcp_server::services::routine_engine::{HoldReason, WakeOutcome, ATHLETE_DAILY_CAP};
 use pierre_mcp_server::services::routine_waker::Wake;
-use pierre_services::user_routines::{self, Owner, RoutineScheduler, Written};
+use pierre_services::user_routines::{self, About, Owner, RoutineScheduler, Written};
 use uuid::Uuid;
 
 use crate::check_in_post_test::{asked_for, at, athlete, fixture, Fixture};
@@ -93,7 +92,7 @@ async fn confirm(
     .pushing(asked.push);
     let owner = Owner::resolve(repos, user_id, tenant_id).await.unwrap();
     let scheduler: &dyn RoutineScheduler = &fx.engine;
-    match user_routines::create(repos, Some(scheduler), owner, &draft, now)
+    match user_routines::create(repos, Some(scheduler), owner, &draft, About::Me, now)
         .await
         .unwrap()
     {
@@ -373,61 +372,6 @@ async fn a_routine_confirmed_after_its_hour_first_fires_the_next_day() {
         asked_for(&fx, user_id).len(),
         1,
         "bug: the routine's first firing ran other than once"
-    );
-}
-
-/// A routine about someone else is a row a later build writes; this one runs
-/// nothing for it, and reads nobody's data.
-#[tokio::test]
-async fn a_routine_about_someone_else_runs_nothing() {
-    let fx = desk(RecordingPost::posting(true)).await;
-    let (coach, tenant_id) = athlete(&fx, None, None).await;
-    let (other, _) = athlete(&fx, None, None).await;
-    let settings = CustomSettings {
-        title: "About someone".to_owned(),
-        asks: false,
-        push: true,
-        on: None,
-    };
-    let created = fx
-        .resources
-        .common
-        .repos
-        .routines
-        .create_custom_routine(
-            &NewCustomRoutine {
-                tenant_id,
-                owner: coach,
-                scope: RoutineScope::Athlete,
-                subject: Some(other),
-                trigger: RoutineTrigger::Schedule(
-                    Schedule::try_new(Weekdays::EVERY_DAY, 7).unwrap(),
-                ),
-                instruction: "Tell me how their week went.",
-                settings: &settings,
-                first_slot: Some(at(0, 7, 0)),
-                at: at(0, 0, 0),
-            },
-            MAX_ACTIVE_CUSTOM_ROUTINES,
-        )
-        .await
-        .unwrap();
-    assert!(
-        matches!(created, Activation::Done(_)),
-        "bug: the row a later build writes could not be stored"
-    );
-
-    let delivered = fx.run(at(0, 0, 0), at(0, 9, 0)).await;
-
-    assert_eq!(
-        outcomes(&delivered),
-        [WakeOutcome::Skipped],
-        "bug: a routine about someone else was not skipped"
-    );
-    assert!(
-        fx.post.asked().is_empty(),
-        "bug: a routine about someone else ran a turn: {:?}",
-        fx.post.asked()
     );
 }
 

@@ -1,4 +1,4 @@
-// ABOUTME: What the engine reports about a firing: the routine.fired, routine.empty and routine.held events, and its run
+// ABOUTME: What the engine reports about a firing: routine.fired, routine.empty, routine.held and routine.skipped, and its run
 // ABOUTME: One place for the event fields, shared by a delivered wake and a landing
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -13,7 +13,8 @@ use crate::mcp::resources::ServerContext;
 use crate::services::platform_post::PostSurface;
 
 /// Report a routine whose turn ran: where, whether its reply grounded, and
-/// how many athletes it listed (a brief's; 0 for any other kind).
+/// how many athletes it listed (a brief's) or covered (a roster routine's);
+/// 0 for any other. No athlete is named.
 pub(super) fn report_fired(routine: &Routine, surface: PostSurface, grounded: bool, items: usize) {
     info!(
         target: "notify",
@@ -24,6 +25,7 @@ pub(super) fn report_fired(routine: &Routine, surface: PostSurface, grounded: bo
         destination = %surface.destination(),
         grounded,
         items,
+        scope = routine.scope.as_str(),
         "routine fired"
     );
 }
@@ -36,6 +38,7 @@ pub(super) fn report_empty(routine: &Routine) {
         user_id = %routine.owner_user_id,
         tenant_id = %routine.tenant_id,
         kind = routine.kind.as_str(),
+        scope = routine.scope.as_str(),
         "routine found nothing to report"
     );
 }
@@ -58,6 +61,43 @@ pub(super) fn report_held(routine: &Routine, reason: HoldReason) {
         tenant_id = %routine.tenant_id,
         kind = routine.kind.as_str(),
         reason = reason.as_str(),
+        scope = routine.scope.as_str(),
         "routine held"
+    );
+}
+
+/// Why a slot ran no turn: there was nothing to work from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SkipCause {
+    /// Its owner has nothing for it to read yet.
+    NoData,
+    /// It is about its owner's athletes and could read none of them. One
+    /// cause for everything on an athlete's side, so the event cannot tell
+    /// an athlete who stopped sharing from one who left or has no data.
+    NothingReadable,
+}
+
+impl SkipCause {
+    /// The cause as `routine.skipped` names it.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoData => "no_data",
+            Self::NothingReadable => "nothing_readable",
+        }
+    }
+}
+
+/// Report a slot that ran no turn because there was nothing to work from.
+/// No athlete is named.
+pub(super) fn report_skipped(routine: &Routine, cause: SkipCause) {
+    info!(
+        target: "notify",
+        event = "routine.skipped",
+        user_id = %routine.owner_user_id,
+        tenant_id = %routine.tenant_id,
+        kind = routine.kind.as_str(),
+        reason = cause.as_str(),
+        scope = routine.scope.as_str(),
+        "routine skipped"
     );
 }
