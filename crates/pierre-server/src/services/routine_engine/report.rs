@@ -1,0 +1,63 @@
+// ABOUTME: What the engine reports about a firing: the routine.fired, routine.empty and routine.held events, and its run
+// ABOUTME: One place for the event fields, shared by a delivered wake and a landing
+
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+use pierre_core::models::Routine;
+use pierre_database::repositories::NewRoutineRun;
+use tracing::{info, warn};
+
+use super::HoldReason;
+use crate::mcp::resources::ServerContext;
+use crate::services::platform_post::PostSurface;
+
+/// Report a routine whose turn ran: where, whether its reply grounded, and
+/// how many athletes it listed (a brief's; 0 for any other kind).
+pub(super) fn report_fired(routine: &Routine, surface: PostSurface, grounded: bool, items: usize) {
+    info!(
+        target: "notify",
+        event = "routine.fired",
+        user_id = %routine.owner_user_id,
+        tenant_id = %routine.tenant_id,
+        kind = routine.kind.as_str(),
+        destination = %surface.destination(),
+        grounded,
+        items,
+        "routine fired"
+    );
+}
+
+/// Report a detector routine that ran and found nothing to report.
+pub(super) fn report_empty(routine: &Routine) {
+    info!(
+        target: "notify",
+        event = "routine.empty",
+        user_id = %routine.owner_user_id,
+        tenant_id = %routine.tenant_id,
+        kind = routine.kind.as_str(),
+        "routine found nothing to report"
+    );
+}
+
+/// Record a firing's run — what it did and whom it listed — so the Routines
+/// screen can say it ran and a later Handled counts as acted on. Logged when
+/// it fails: the firing itself already happened.
+pub(super) async fn record_run(resources: &ServerContext, run: &NewRoutineRun<'_>) {
+    if let Err(e) = resources.common.repos.routine_runs.record_run(run).await {
+        warn!(routine_id = %run.routine.id, error = %e, "routine run not recorded");
+    }
+}
+
+/// Report a slot that posted nothing, and why.
+pub(super) fn report_held(routine: &Routine, reason: HoldReason) {
+    info!(
+        target: "notify",
+        event = "routine.held",
+        user_id = %routine.owner_user_id,
+        tenant_id = %routine.tenant_id,
+        kind = routine.kind.as_str(),
+        reason = reason.as_str(),
+        "routine held"
+    );
+}

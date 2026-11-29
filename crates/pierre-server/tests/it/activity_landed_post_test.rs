@@ -7,8 +7,10 @@
 //! carnet#1486.
 //!
 //! A live write that lands a workout newer than everything the athlete held,
-//! and no copy of one, has the coach post a short reaction. The post itself is
-//! faked: whether a real reply is posted is the pipeline's rule, pinned in
+//! and no copy of one, has the coach post a short reaction. The landing runs
+//! on the routine engine (carnet#1795), as production installs it on the
+//! landing sink; each test reads what the built-in reaction did. The post
+//! itself is faked: whether a real reply is posted is the pipeline's rule, pinned in
 //! `platform_post_test`, so these tests say exactly who was posted to, where,
 //! and how often. `activity_landed.frequency` and `.digest` are written
 //! through the service `pierre-cli config set` calls, at the scope each case
@@ -36,8 +38,9 @@ use pierre_core::models::{
 use pierre_core::transport::TransportPolicy;
 use pierre_mcp_server::config::admin::UpdateConfigContext;
 use pierre_mcp_server::mcp::resources::ServerContext;
-use pierre_mcp_server::services::activity_landed_post::{ActivityLandedPoster, Landed, SkipReason};
+use pierre_mcp_server::services::activity_landed_post::{Landed, SkipReason};
 use pierre_mcp_server::services::platform_post::PostSurface;
+use pierre_mcp_server::services::routine_engine::RoutineEngine;
 use pierre_providers::core::ActivityQueryParams;
 use pierre_services::live_activities::{LandedSession, WriteOrigin};
 use pierre_tool_runtime::activity_fetch::write_through::write_through_served_window;
@@ -53,6 +56,7 @@ use messaging_fixtures::{
 
 use crate::check_in_post_test::backdate_session;
 use crate::recording_post;
+use crate::routine_harness::QueuedWakes;
 use recording_post::{Asked, RecordingPost};
 
 /// The landing instruction, as the copy reads once it lands in contremaitre.
@@ -62,31 +66,49 @@ struct Fixture {
     resources: Arc<ServerContext>,
     post: Arc<RecordingPost>,
     channel: Arc<CapturingChannel>,
-    poster: Arc<ActivityLandedPoster>,
+    engine: Arc<RoutineEngine>,
+}
+
+impl Fixture {
+    /// Land `session` for `user_id` at `now`, and what the built-in reaction
+    /// did.
+    async fn land(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        session: LandedSession,
+        now: Timestamp,
+    ) -> Landed {
+        self.engine
+            .land(user_id, tenant_id, session, now)
+            .await
+            .reaction
+    }
 }
 
 /// A server whose catalogue carries the landing instruction, with the
-/// landing poster layered on its sink, posting through `post`.
+/// routine engine layered on its sink, posting through `post`.
 async fn fixture(post: RecordingPost) -> Fixture {
     let resources = common::create_test_server_resources().await.unwrap();
     set_instruction(&resources, INSTRUCTION);
     let post = Arc::new(post);
     let channel = Arc::new(CapturingChannel::for_channel(ChannelType::WhatsApp));
     let resolver = Arc::new(FakeResolver::new(Arc::<CapturingChannel>::clone(&channel)));
-    let poster = Arc::new(ActivityLandedPoster::new(
+    let engine = Arc::new(RoutineEngine::new(
         Arc::downgrade(&resources),
         Arc::<RecordingPost>::clone(&post),
         resolver,
+        Arc::new(QueuedWakes::default()),
     ));
     assert!(
-        resources.mcp.session_landed.install(Arc::clone(&poster)),
-        "bug: the landing poster must install once"
+        resources.mcp.session_landed.install(Arc::clone(&engine)),
+        "bug: the routine engine must install on the landing sink once"
     );
     Fixture {
         resources,
         post,
         channel,
-        poster,
+        engine,
     }
 }
 
@@ -127,6 +149,8 @@ fn landed(id: &str, provider: &str, start: Timestamp) -> LandedSession {
         provider: provider.to_owned(),
         activity_id: id.to_owned(),
         start,
+        sport: SportType::Ride,
+        moving: Elapsed::hours(1),
         first_in_store: false,
     }
 }
@@ -308,8 +332,8 @@ async fn per_day_posts_once_a_day_however_the_landings_race() {
     let second = landed("g2", "garmin", now - Elapsed::hours(1));
 
     let (a, b) = tokio::join!(
-        fx.poster.land(user_id, tenant_id, first, now),
-        fx.poster.land(user_id, tenant_id, second, now)
+        fx.land(user_id, tenant_id, first, now),
+        fx.land(user_id, tenant_id, second, now)
     );
     let posted = [a, b]
         .iter()
@@ -327,8 +351,7 @@ async fn per_day_posts_once_a_day_however_the_landings_race() {
 
     let later = landed("s3", "strava", now + Elapsed::hours(1));
     assert_eq!(
-        fx.poster
-            .land(user_id, tenant_id, later, now + Elapsed::hours(2))
+        fx.land(user_id, tenant_id, later, now + Elapsed::hours(2))
             .await,
         Landed::Skipped(SkipReason::Claimed),
         "bug: the day's second workout must not post under per_day"
@@ -338,7 +361,7 @@ async fn per_day_posts_once_a_day_however_the_landings_race() {
     let next_day = landed("s4", "strava", tomorrow - Elapsed::hours(1));
     assert!(
         matches!(
-            fx.poster.land(user_id, tenant_id, next_day, tomorrow).await,
+            fx.land(user_id, tenant_id, next_day, tomorrow).await,
             Landed::Posted(..)
         ),
         "bug: the next local day must be owed again"
@@ -370,14 +393,14 @@ async fn per_ride_posts_each_ride_once() {
     for session in [morning.clone(), evening] {
         assert!(
             matches!(
-                fx.poster.land(user_id, tenant_id, session, now).await,
+                fx.land(user_id, tenant_id, session, now).await,
                 Landed::Posted(..)
             ),
             "bug: each ride must post under per_ride"
         );
     }
     assert_eq!(
-        fx.poster.land(user_id, tenant_id, morning, now).await,
+        fx.land(user_id, tenant_id, morning, now).await,
         Landed::Skipped(SkipReason::Claimed),
         "bug: the same ride must never post twice"
     );
@@ -412,12 +435,8 @@ async fn the_mode_resolves_per_athlete_and_a_reset_returns_the_default() {
     let now = Timestamp::now();
     for (id, hours) in [("r1", 5), ("r2", 3)] {
         let start = now - Elapsed::hours(hours);
-        fx.poster
-            .land(a, a_tenant, landed(id, "strava", start), now)
-            .await;
-        fx.poster
-            .land(b, b_tenant, landed(id, "strava", start), now)
-            .await;
+        fx.land(a, a_tenant, landed(id, "strava", start), now).await;
+        fx.land(b, b_tenant, landed(id, "strava", start), now).await;
     }
     assert_eq!(
         asked_for(&fx, a).len(),
@@ -453,14 +472,13 @@ async fn the_mode_resolves_per_athlete_and_a_reset_returns_the_default() {
         .await
         .unwrap();
     for (id, hours) in [("r3", 2), ("r4", 1)] {
-        fx.poster
-            .land(
-                a,
-                a_tenant,
-                landed(id, "strava", now - Elapsed::hours(hours)),
-                now,
-            )
-            .await;
+        fx.land(
+            a,
+            a_tenant,
+            landed(id, "strava", now - Elapsed::hours(hours)),
+            now,
+        )
+        .await;
     }
     assert_eq!(
         asked_for(&fx, a).len(),
@@ -548,7 +566,7 @@ async fn first_data_and_a_stale_workout_post_nothing() {
         first_in_store: true,
         ..landed("s1", "strava", now - Elapsed::hours(1))
     };
-    let first = fx.poster.land(user_id, tenant_id, first, now).await;
+    let first = fx.land(user_id, tenant_id, first, now).await;
     assert_eq!(
         first,
         Landed::Skipped(SkipReason::FirstData),
@@ -561,7 +579,7 @@ async fn first_data_and_a_stale_workout_post_nothing() {
 
     let stale = landed("s0", "strava", now - Elapsed::hours(49));
     assert_eq!(
-        fx.poster.land(user_id, tenant_id, stale, now).await,
+        fx.land(user_id, tenant_id, stale, now).await,
         Landed::Skipped(SkipReason::Stale),
         "bug: a workout 49 h old must not be reacted to"
     );
@@ -584,15 +602,13 @@ async fn cadence_off_holds_the_post_and_no_choice_posts() {
     let now = Timestamp::now();
     let session = landed("s1", "strava", now - Elapsed::hours(1));
     assert_eq!(
-        fx.poster.land(off, off_tenant, session.clone(), now).await,
+        fx.land(off, off_tenant, session.clone(), now).await,
         Landed::Skipped(SkipReason::CadenceOff),
         "bug: cadence off must hold the post"
     );
     assert!(
         matches!(
-            fx.poster
-                .land(never_chose, never_tenant, session, now)
-                .await,
+            fx.land(never_chose, never_tenant, session, now).await,
             Landed::Posted(..)
         ),
         "bug: an athlete who never chose a cadence is posted to"
@@ -631,28 +647,26 @@ async fn an_athlete_mid_conversation_gets_no_post() {
         .unwrap();
     let now = Timestamp::now() + Elapsed::minutes(10);
     assert_eq!(
-        fx.poster
-            .land(
-                user_id,
-                tenant_id,
-                landed("s1", "strava", now - Elapsed::hours(1)),
-                now
-            )
-            .await,
+        fx.land(
+            user_id,
+            tenant_id,
+            landed("s1", "strava", now - Elapsed::hours(1)),
+            now
+        )
+        .await,
         Landed::Skipped(SkipReason::MidConversation),
         "bug: an athlete who wrote ten minutes ago is mid-conversation"
     );
     let later = now + Elapsed::minutes(30);
     assert!(
         matches!(
-            fx.poster
-                .land(
-                    user_id,
-                    tenant_id,
-                    landed("s2", "strava", later - Elapsed::hours(1)),
-                    later
-                )
-                .await,
+            fx.land(
+                user_id,
+                tenant_id,
+                landed("s2", "strava", later - Elapsed::hours(1)),
+                later
+            )
+            .await,
             Landed::Posted(..)
         ),
         "bug: 40 minutes after the athlete wrote, the post goes"
@@ -702,7 +716,6 @@ async fn an_open_dm_gets_the_post_and_the_app_none() {
     let dm = whatsapp_dm(&fx, user_id, tenant_id, now - Elapsed::hours(3)).await;
 
     let result = fx
-        .poster
         .land(
             user_id,
             tenant_id,
@@ -743,14 +756,13 @@ async fn a_closed_window_holds_the_dm_and_posts_in_the_app() {
     let now = Timestamp::now();
     let dm = whatsapp_dm(&fx, user_id, tenant_id, now - Elapsed::hours(30)).await;
 
-    fx.poster
-        .land(
-            user_id,
-            tenant_id,
-            landed("s1", "strava", now - Elapsed::hours(1)),
-            now,
-        )
-        .await;
+    fx.land(
+        user_id,
+        tenant_id,
+        landed("s1", "strava", now - Elapsed::hours(1)),
+        now,
+    )
+    .await;
     let asked = asked_for(&fx, user_id);
     assert_eq!(asked.len(), 1, "bug: one destination: {asked:?}");
     assert_eq!(
@@ -780,7 +792,6 @@ async fn no_coach_thread_goes_to_the_digest() {
     let (user_id, tenant_id) = seed_user(&fx.resources.agent.database).await;
     let now = Timestamp::now();
     let result = fx
-        .poster
         .land(
             user_id,
             tenant_id,
@@ -811,7 +822,6 @@ async fn a_withheld_post_keeps_its_claim_and_an_unattempted_one_releases_it() {
     let (user_id, tenant_id, _) = athlete(&fx).await;
     let now = Timestamp::now();
     let withheld = fx
-        .poster
         .land(
             user_id,
             tenant_id,
@@ -829,14 +839,13 @@ async fn a_withheld_post_keeps_its_claim_and_an_unattempted_one_releases_it() {
         "bug: a withheld post must leave the digest to go"
     );
     assert_eq!(
-        fx.poster
-            .land(
-                user_id,
-                tenant_id,
-                landed("s2", "strava", now - Elapsed::hours(2)),
-                now
-            )
-            .await,
+        fx.land(
+            user_id,
+            tenant_id,
+            landed("s2", "strava", now - Elapsed::hours(2)),
+            now
+        )
+        .await,
         Landed::Skipped(SkipReason::Claimed),
         "bug: a withheld post's claim must hold the day"
     );
@@ -845,28 +854,26 @@ async fn a_withheld_post_keeps_its_claim_and_an_unattempted_one_releases_it() {
     let (user_id, tenant_id, _) = athlete(&fx).await;
     set_instruction(&fx.resources, "");
     assert_eq!(
-        fx.poster
-            .land(
-                user_id,
-                tenant_id,
-                landed("s1", "strava", now - Elapsed::hours(3)),
-                now
-            )
-            .await,
+        fx.land(
+            user_id,
+            tenant_id,
+            landed("s1", "strava", now - Elapsed::hours(3)),
+            now
+        )
+        .await,
         Landed::Skipped(SkipReason::NothingAttempted),
         "bug: no instruction in the athlete's language attempts nothing"
     );
     set_instruction(&fx.resources, INSTRUCTION);
     assert!(
         matches!(
-            fx.poster
-                .land(
-                    user_id,
-                    tenant_id,
-                    landed("s2", "strava", now - Elapsed::hours(2)),
-                    now
-                )
-                .await,
+            fx.land(
+                user_id,
+                tenant_id,
+                landed("s2", "strava", now - Elapsed::hours(2)),
+                now
+            )
+            .await,
             Landed::Posted(..)
         ),
         "bug: an unattempted landing must release the day's claim"
@@ -891,7 +898,6 @@ async fn the_digest_mode_says_whether_a_stored_post_replaces_the_digest() {
     let session = landed("s1", "strava", now - Elapsed::hours(1));
 
     let result = fx
-        .poster
         .land(replaced, replaced_tenant, session.clone(), now)
         .await;
     assert_eq!(
@@ -903,7 +909,7 @@ async fn the_digest_mode_says_whether_a_stored_post_replaces_the_digest() {
         !result.sends_digest(),
         "bug: under replace_digest a stored post replaces the digest"
     );
-    let result = fx.poster.land(kept, kept_tenant, session, now).await;
+    let result = fx.land(kept, kept_tenant, session, now).await;
     assert_eq!(
         result,
         Landed::Posted(PostSurface::InApp, LandingDigest::KeepDigest),
@@ -949,14 +955,13 @@ mod quiet_hours {
             .unwrap();
         let now = noon_today();
         assert_eq!(
-            fx.poster
-                .land(
-                    user_id,
-                    tenant_id,
-                    landed("s1", "strava", now - Elapsed::hours(1)),
-                    now
-                )
-                .await,
+            fx.land(
+                user_id,
+                tenant_id,
+                landed("s1", "strava", now - Elapsed::hours(1)),
+                now
+            )
+            .await,
             Landed::Skipped(SkipReason::QuietHours),
             "bug: quiet hours hold the landing post"
         );

@@ -18,6 +18,19 @@
 //! ```
 //! ````
 //!
+//! A routine that runs after an activity, not on a schedule, says so in place
+//! of its days and hour:
+//!
+//! ````text
+//! ```dravr-routine
+//! title: Fuelling check
+//! on: activity
+//! sport: ride
+//! min: 90
+//! do: Tell me whether I fuelled enough for this ride.
+//! ```
+//! ````
+//!
 //! The body is `key: value` lines, never JSON, so a quote or an apostrophe in
 //! an instruction cannot break it. Post-processing lifts every such fence out
 //! of the reply, on every surface: the first one is read, the others are only
@@ -33,6 +46,13 @@
 //!   `weekdays`, `weekends`; separated by spaces or commas.
 //! - `hour`: a whole hour, as `7`, `07`, `7h`, `07:00`, `7am` or `7pm`. A
 //!   half hour is refused, never rounded.
+//! - `on`: `activity` (or `activité`): the routine runs after each activity
+//!   its owner syncs. A block that carries it with `days` or `hour` is
+//!   refused: a routine fires on one or the other.
+//! - `sport`: `run`, `ride` or `swim`, the family names (`running`,
+//!   `cycling`, `swimming`) or French `course`, `vélo`, `natation`.
+//! - `min`: the shortest activity, in whole minutes: `90`, `90min`, `1h` or
+//!   `1h30`. Whether a routine may ask for that many is the draft's rule.
 //! - `do`: the instruction. A later line that opens with no key continues it.
 //! - `title`, `scope` (`me`, `athlete`, `roster`), `ask` (`yes` / `no`).
 //!
@@ -40,7 +60,7 @@
 //! quotes are trimmed, and a key this binary does not know is ignored.
 
 use dravr_tronc::dates::Weekday;
-use pierre_core::models::{RoutineScope, Weekdays};
+use pierre_core::models::{RoutineScope, SportFamily, Weekdays};
 
 use super::viz_blocks::next_fence;
 
@@ -60,6 +80,13 @@ pub(crate) struct RawRoutineBlock {
     /// The hour it fires at, 0 to 23; whether a routine may fire then is the
     /// draft's rule, not the parser's.
     pub hour: Option<u32>,
+    /// It runs after each activity its owner syncs, not on a schedule.
+    pub on_activity: bool,
+    /// The sport of the activities that fire it; `None` reads as any.
+    pub sport: Option<SportFamily>,
+    /// The shortest activity that fires it, in minutes; whether a routine
+    /// may ask for that many is the draft's rule, not the parser's.
+    pub min_minutes: Option<u32>,
     /// What it runs.
     pub instruction: Option<String>,
     /// What its owner calls it.
@@ -83,6 +110,10 @@ pub(crate) enum Unreadable {
     Ask,
     /// `ref` is no routine reference.
     Reference,
+    /// `on`, `sport` or `min` says something no activity trigger is.
+    Event,
+    /// It asks for an activity trigger and for days or an hour.
+    Mixed,
 }
 
 /// A reply with its routine fences lifted out.
@@ -131,6 +162,9 @@ enum Key {
     Reference,
     Days,
     Hour,
+    On,
+    Sport,
+    Min,
     Instruction,
     Title,
     Scope,
@@ -143,6 +177,9 @@ impl Key {
             "ref" => Self::Reference,
             "days" => Self::Days,
             "hour" => Self::Hour,
+            "on" => Self::On,
+            "sport" => Self::Sport,
+            "min" => Self::Min,
             "do" => Self::Instruction,
             "title" => Self::Title,
             "scope" => Self::Scope,
@@ -214,6 +251,9 @@ fn parse_body(body: &str) -> Result<RawRoutineBlock, Unreadable> {
             }
         }
     }
+    if block.on_activity && (block.days.is_some() || block.hour.is_some()) {
+        return Err(Unreadable::Mixed);
+    }
     Ok(block)
 }
 
@@ -223,6 +263,17 @@ fn set(block: &mut RawRoutineBlock, key: Key, value: &str) -> Result<(), Unreada
         Key::Reference => block.reference = Some(reference(value).ok_or(Unreadable::Reference)?),
         Key::Days => block.days = Some(days(value).ok_or(Unreadable::Days)?),
         Key::Hour => block.hour = Some(hour(value).ok_or(Unreadable::Hour)?),
+        Key::On => {
+            if !matches!(
+                value.to_lowercase().as_str(),
+                "activity" | "activité" | "activite"
+            ) {
+                return Err(Unreadable::Event);
+            }
+            block.on_activity = true;
+        }
+        Key::Sport => block.sport = Some(sport(value).ok_or(Unreadable::Event)?),
+        Key::Min => block.min_minutes = Some(minutes(value).ok_or(Unreadable::Event)?),
         Key::Instruction => block.instruction = Some(value.to_owned()),
         Key::Title => block.title = Some(value.to_owned()),
         Key::Scope => {
@@ -341,6 +392,46 @@ fn hour(value: &str) -> Option<u32> {
     }
 }
 
+/// The sport family `value` names: `run`, `ride` or `swim`, a family's own
+/// name, or its French word.
+fn sport(value: &str) -> Option<SportFamily> {
+    Some(match value.to_lowercase().as_str() {
+        "run" | "running" | "course" => SportFamily::Running,
+        "ride" | "cycling" | "bike" | "vélo" | "velo" => SportFamily::Cycling,
+        "swim" | "swimming" | "natation" => SportFamily::Swimming,
+        _ => return None,
+    })
+}
+
+/// The whole minutes `value` names: `90`, `90min`, `1h` or `1h30`; `None`
+/// for anything else.
+fn minutes(value: &str) -> Option<u32> {
+    let digits = |text: &str, most: usize| -> Option<u32> {
+        let whole =
+            !text.is_empty() && text.len() <= most && text.bytes().all(|b| b.is_ascii_digit());
+        if whole {
+            text.parse().ok()
+        } else {
+            None
+        }
+    };
+    let lowered = value.to_lowercase().replace(' ', "");
+    let clock = ["minutes", "mins", "min", "m"]
+        .iter()
+        .find_map(|unit| lowered.strip_suffix(unit))
+        .unwrap_or(&lowered);
+    let Some((hours, rest)) = clock.split_once('h') else {
+        return digits(clock, 4);
+    };
+    let hours = digits(hours, 2)?;
+    let rest = if rest.is_empty() {
+        0
+    } else {
+        digits(rest, 2).filter(|minutes| *minutes < 60)?
+    };
+    Some(hours * 60 + rest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +476,7 @@ mod tests {
                 title: Some("Sunday week review".to_owned()),
                 scope: None,
                 asks: Some(false),
+                ..RawRoutineBlock::default()
             })),
             "bug: a line of the block was not read as written"
         );
@@ -507,7 +599,7 @@ mod tests {
     #[test]
     fn unknown_keys_are_ignored() {
         let block = read(
-            "on: activity_landed\nDAYS: sat\nhour: 9\ndays: sun\ndo: \"Tell me how the ride went.\"\n\
+            "zone: Europe/Paris\nDAYS: sat\nhour: 9\ndays: sun\ndo: \"Tell me how the ride went.\"\n\
              Keep it to two lines.\ncolour: blue\nand never mind this.\nref: r2",
         );
         assert_eq!(
@@ -528,5 +620,91 @@ mod tests {
             Some("Demande-moi l'heure du coucher."),
             "bug: surrounding quotes are trimmed and an apostrophe is kept"
         );
+    }
+
+    #[test]
+    fn a_block_with_on_activity_needs_no_day_or_hour() {
+        let block = read(
+            "title: Fuelling check\non: activity\nsport: ride\nmin: 90\n\
+             do: Tell me whether I fuelled enough for this ride.",
+        );
+        assert_eq!(
+            block,
+            RawRoutineBlock {
+                on_activity: true,
+                sport: Some(SportFamily::Cycling),
+                min_minutes: Some(90),
+                instruction: Some("Tell me whether I fuelled enough for this ride.".to_owned()),
+                title: Some("Fuelling check".to_owned()),
+                ..RawRoutineBlock::default()
+            },
+            "bug: a routine after an activity was not read with its sport and shortest time, \
+             or was given a day or an hour it never wrote"
+        );
+        let any = read("on: activité\ndo: Dis-moi comment s'est passée cette séance.");
+        assert_eq!(
+            (any.on_activity, any.sport, any.min_minutes),
+            (true, None, None),
+            "bug: the French spelling of the trigger was not read, or a filter was invented"
+        );
+        assert_eq!(
+            read("on: activity\nsport: natation\ndo: Tell me my average pace.").sport,
+            Some(SportFamily::Swimming),
+            "bug: a French sport name was not read"
+        );
+    }
+
+    #[test]
+    fn a_block_with_both_a_day_and_on_activity_is_refused() {
+        for body in [
+            "on: activity\ndays: mon\ndo: Tell me how the ride went.",
+            "hour: 7\non: activity\ndo: Tell me how the ride went.",
+        ] {
+            assert_eq!(
+                refused(body),
+                Unreadable::Mixed,
+                "bug: a block on both a schedule and an activity was read as one of them"
+            );
+        }
+        for body in [
+            "on: schedule\ndo: Tell me how the ride went.",
+            "on: activity\nsport: golf\ndo: Tell me how the round went.",
+            "on: activity\nmin: a while\ndo: Tell me how the ride went.",
+            "on: activity\nmin: 1h75\ndo: Tell me how the ride went.",
+        ] {
+            assert_eq!(
+                refused(body),
+                Unreadable::Event,
+                "bug: an activity trigger nobody can read was guessed at: {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn ninety_min_and_one_h_thirty_read_as_ninety_minutes() {
+        for written in ["90", "90min", "90 min", "1h30", "1H30", "1h30min"] {
+            assert_eq!(
+                minutes(written),
+                Some(90),
+                "bug: {written:?} was not read as ninety minutes"
+            );
+        }
+        assert_eq!(
+            minutes("1h"),
+            Some(60),
+            "bug: one hour is not sixty minutes"
+        );
+        assert_eq!(
+            minutes("5"),
+            Some(5),
+            "bug: the parser judged a range that is the draft's rule"
+        );
+        for written in ["", "h", "1.5h", "ninety", "-90"] {
+            assert_eq!(
+                minutes(written),
+                None,
+                "bug: {written:?} was read as a number of minutes"
+            );
+        }
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The Routines section of Settings — every routine a user has, built in or built with the agent: when it runs, what it does, its last run, pause and edit (carnet#1793)
+// ABOUTME: The Routines section of Settings — every routine a user has, built in or built with the agent: when it runs (on a schedule or after an activity), what it does, its last run, pause and edit (carnet#1793)
 // ABOUTME: Routines are made in chat, so there is no create form; the check-in keeps its cadence choice here, the one writer of that row
 
 import { useState } from 'react';
@@ -18,8 +18,8 @@ import {
   routineAbout,
   routineActiveCountWords,
   routineLastRunWords,
-  routineScheduleWords,
   routineTitle,
+  routineWhenWords,
   routineZones,
 } from '@pierre/ui-logic';
 import { useCheckIn } from '../../hooks/useCheckIn';
@@ -115,8 +115,9 @@ function RoutineRow({
   const active = routine.state === 'active';
   const title = routineTitle(t, routine);
   const about = routineAbout(t, routine);
+  const when = routineWhenWords(t, language, routine);
   const { controls } = routine;
-  const canEdit = controls.days || controls.hour || controls.instruction || controls.push || controls.delete;
+  const canEdit = controls.days || controls.hour || controls.event || controls.instruction || controls.push || controls.delete;
 
   const toggle = (next: boolean) => {
     setAtLimit(false);
@@ -137,9 +138,15 @@ function RoutineRow({
             testId={`routine-state-${routine.id}`}
           />
         </div>
-        <p className="m-0 mt-0.5 text-sm text-on-surface-variant" data-testid={`routine-schedule-${routine.id}`}>
-          {routineScheduleWords(t, language, routine)}
-        </p>
+        {when !== null && (
+          <p
+            className="m-0 mt-0.5 text-sm text-on-surface-variant"
+            data-testid={`routine-schedule-${routine.id}`}
+            data-trigger={routine.trigger}
+          >
+            {when}
+          </p>
+        )}
         {about !== null && (
           <p
             className={clsx('m-0 mt-1.5 max-w-prose break-words text-sm', routine.kind === 'custom' ? 'text-on-surface' : 'text-on-surface-variant')}
@@ -199,7 +206,8 @@ export default function RoutinesSettings() {
   const checkIn = routines.find((routine) => routine.kind === 'check_in');
   const rows = routines.filter((routine) => routine.kind !== 'check_in');
   const custom = list === undefined ? [] : customRoutines(list);
-  const zones = routineZones(routines);
+  // A zone is what an hour is read on: a list of routines that run after an activity names none.
+  const zones = routineZones(routines.filter((routine) => routine.trigger === 'schedule'));
   const edited = routines.find((routine) => routine.id === editing);
 
   return (

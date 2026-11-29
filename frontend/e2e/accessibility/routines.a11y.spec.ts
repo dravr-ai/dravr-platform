@@ -45,6 +45,14 @@ for (const theme of ['light', 'dark'] as const) {
       // The sheet slides in: measure once it has stopped.
       await page.waitForTimeout(600);
       expect(await scan(page, 'routine-editor')).toBe('');
+
+      // The sheet of a routine that runs after an activity draws other fields: a sport and a shortest time.
+      await page.getByTestId('routine-editor-cancel').click();
+      await expect(page.getByTestId('routine-editor')).toHaveCount(0);
+      await page.getByTestId('routine-edit-r-run-pace').click();
+      await expect(page.getByTestId('routine-editor-sport')).toBeVisible();
+      await page.waitForTimeout(600);
+      expect(await scan(page, 'routine-editor')).toBe('');
     });
   }
 }

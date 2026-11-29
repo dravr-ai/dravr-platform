@@ -8,10 +8,12 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::{
-    BriefSettings, LeftOut, Routine, RoutineKind, RoutineScope, RoutineState, RunOutcome, Schedule,
-    TenantId, User, Weekdays, MORNING_BRIEF_HOUR,
+    BriefSettings, LeftOut, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
+    RunOutcome, Schedule, TenantId, User, Weekdays, MORNING_BRIEF_HOUR,
 };
-use pierre_database::repositories::{ListedItem, NewRoutineRun, NextFiring, RoutineChange};
+use pierre_database::repositories::{
+    ListedItem, NewBuiltinRoutine, NewRoutineRun, NextFiring, RoutineChange,
+};
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::create_test_db;
 use uuid::Uuid;
@@ -33,14 +35,14 @@ fn every_morning() -> Schedule {
 async fn brief(repos: &RepositoryRegistry, tenant: TenantId, coach: Uuid) -> Routine {
     repos
         .routines
-        .ensure_builtin_routine(
-            tenant,
-            coach,
-            RoutineKind::MorningBrief,
-            RoutineScope::Roster,
-            every_morning(),
-            Timestamp::now(),
-        )
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: tenant,
+            owner: coach,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(every_morning()),
+            at: Timestamp::now(),
+        })
         .await
         .unwrap();
     repos
@@ -86,14 +88,14 @@ async fn a_brief_is_created_once_and_keeps_what_its_owner_set() {
         .unwrap();
     let again = repos
         .routines
-        .ensure_builtin_routine(
-            tenant,
-            coach,
-            RoutineKind::MorningBrief,
-            RoutineScope::Roster,
-            every_morning(),
-            Timestamp::now(),
-        )
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: tenant,
+            owner: coach,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(every_morning()),
+            at: Timestamp::now(),
+        })
         .await
         .unwrap();
     assert!(!again, "bug: a second brief was created for the same coach");

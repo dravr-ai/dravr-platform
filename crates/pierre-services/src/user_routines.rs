@@ -6,12 +6,19 @@
 
 //! A person's own routines (carnet#1793, ADR-036).
 //!
-//! A routine built with the agent is a stored instruction on a schedule. It
-//! exists only once its owner confirmed it: [`create`] takes a draft that was
-//! already validated ([`CustomDraft`]), writes the routine active with its
-//! first slot on its owner's own clock, and asks the engine to wake for it.
-//! The first slot is the first one strictly after now, so a routine set for
-//! 07:00 and confirmed at 07:30 first fires the next morning.
+//! A routine built with the agent is a stored instruction on a schedule, or
+//! one that runs each time an activity lands for its owner. It exists only
+//! once its owner confirmed it: [`create`] takes a draft that was already
+//! validated ([`CustomDraft`]), writes the routine active with its first slot
+//! on its owner's own clock, and asks the engine to wake for it. The first
+//! slot is the first one strictly after now, so a routine set for 07:00 and
+//! confirmed at 07:30 first fires the next morning.
+//!
+//! A routine an activity fires has no slot and no wake: the engine reads it
+//! when an activity lands. What makes a routine fire is fixed when it is
+//! created, so [`change`] refuses days or an hour on one an activity fires,
+//! and an activity filter on a scheduled one
+//! ([`DraftRefusal::TriggerMixed`]).
 //!
 //! ## Where a routine lives
 //!
@@ -28,7 +35,9 @@
 //! built ([`listed`]). Each is changed by the setting it encodes, the
 //! check-in cadence or the brief's own controls, so [`change`] and [`remove`]
 //! hand a built-in back ([`Written::Builtin`], [`Removed::Builtin`]) for the
-//! caller to route there.
+//! caller to route there. A built-in its owner has no control over
+//! ([`RoutineKind::listed_to_owner`]: the reaction to a landed workout) is
+//! neither listed nor found, so nothing here can change or delete it.
 //!
 //! ## Without the engine
 //!
@@ -41,8 +50,8 @@ use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    CustomDraft, DraftRefusal, Routine, RoutineKind, RoutineRun, RoutineState, RoutineTrigger,
-    TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
+    ActivityFilter, CustomDraft, DraftRefusal, Routine, RoutineKind, RoutineRun, RoutineState,
+    RoutineTrigger, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
 };
 use pierre_database::repositories::{Activation, CustomChange, NewCustomRoutine};
 use pierre_database::RepositoryRegistry;
@@ -120,6 +129,9 @@ pub struct Change {
     pub days: Option<Weekdays>,
     /// The hour of its owner's clock it fires at.
     pub hour: Option<u32>,
+    /// Which landed activities fire it, whole: the filter replaces the one
+    /// it had.
+    pub filter: Option<ActivityFilter>,
     /// What it runs.
     pub instruction: Option<String>,
     /// What its owner calls it.
@@ -185,7 +197,11 @@ pub async fn owner_zone(repos: &RepositoryRegistry, user_id: Uuid) -> AppResult<
 pub async fn listed(repos: &RepositoryRegistry, owner: Owner) -> AppResult<Vec<Listed>> {
     let mut listed = Vec::new();
     for tenant_id in owner.tenants() {
-        for routine in repos.routines.routines_of(tenant_id, owner.user_id).await? {
+        let routines = repos.routines.routines_of(tenant_id, owner.user_id).await?;
+        let shown = routines
+            .into_iter()
+            .filter(|routine| routine.kind.listed_to_owner());
+        for routine in shown {
             let last_run = repos.routine_runs.last_run(tenant_id, routine.id).await?;
             listed.push(Listed { routine, last_run });
         }
@@ -207,8 +223,9 @@ pub async fn active_custom(repos: &RepositoryRegistry, owner: Owner) -> AppResul
 }
 
 /// Create the routine `draft` describes for `owner`, active, in their home
-/// tenant, with its first slot strictly after `now` on their own clock, and
-/// queue its wake on `scheduler`.
+/// tenant. A scheduled one gets its first slot strictly after `now` on their
+/// own clock and its wake queued on `scheduler`; one an activity fires gets
+/// neither.
 ///
 /// # Errors
 ///
@@ -228,10 +245,13 @@ pub async fn create(
         owner: owner.user_id,
         scope: draft.scope(),
         subject: None,
-        schedule: draft.schedule(),
+        trigger: draft.trigger(),
         instruction: draft.instruction(),
         settings: &settings,
-        first_slot: draft.schedule().next_after(&zone, now),
+        first_slot: draft
+            .trigger()
+            .schedule()
+            .and_then(|schedule| schedule.next_after(&zone, now)),
         at: now,
     };
     let created = repos
@@ -251,7 +271,9 @@ pub async fn create(
 
 /// Apply `change` to `owner`'s routine `id`. A changed state, day set or
 /// hour moves its next firing to the first slot strictly after `now`; a
-/// change of wording alone keeps the firing it was waiting for.
+/// change of wording alone keeps the firing it was waiting for. A routine an
+/// activity fires takes a filter in place of days and an hour, and never has
+/// a next firing.
 ///
 /// # Errors
 ///
@@ -267,23 +289,37 @@ pub async fn change(
     let Some(routine) = find(repos, owner, id).await? else {
         return Ok(Written::NotFound);
     };
-    let (Some(custom), Some(RoutineTrigger::Schedule(schedule))) =
-        (routine.custom.as_ref(), routine.trigger)
-    else {
+    let (Some(custom), Some(trigger)) = (routine.custom.as_ref(), routine.trigger) else {
         return Ok(if routine.kind == RoutineKind::Custom {
             Written::NotFound
         } else {
             Written::Builtin(Box::new(routine))
         });
     };
-    let drafted = CustomDraft::try_new(
-        change.days.unwrap_or_else(|| schedule.days()),
-        change.hour.unwrap_or_else(|| schedule.hour()),
-        change.instruction.as_deref().unwrap_or(&custom.instruction),
-        Some(change.title.as_deref().unwrap_or(&custom.title)),
-        routine.scope,
-        change.asks.unwrap_or(custom.asks),
-    );
+    let instruction = change.instruction.as_deref().unwrap_or(&custom.instruction);
+    let title = Some(change.title.as_deref().unwrap_or(&custom.title));
+    let asks = change.asks.unwrap_or(custom.asks);
+    let drafted = match trigger {
+        RoutineTrigger::Schedule(_) if change.filter.is_some() => Err(DraftRefusal::TriggerMixed),
+        RoutineTrigger::Schedule(schedule) => CustomDraft::try_new(
+            change.days.unwrap_or_else(|| schedule.days()),
+            change.hour.unwrap_or_else(|| schedule.hour()),
+            instruction,
+            title,
+            routine.scope,
+            asks,
+        ),
+        RoutineTrigger::ActivityLanded(_) if change.days.is_some() || change.hour.is_some() => {
+            Err(DraftRefusal::TriggerMixed)
+        }
+        RoutineTrigger::ActivityLanded(filter) => CustomDraft::try_after_activity(
+            change.filter.unwrap_or(filter),
+            instruction,
+            title,
+            routine.scope,
+            asks,
+        ),
+    };
     let draft = match drafted {
         Ok(draft) => draft.pushing(change.push.unwrap_or(custom.push)),
         Err(refusal) => return Ok(Written::Refused(refusal)),
@@ -296,13 +332,15 @@ pub async fn change(
     let zone = owner_zone(repos, owner.user_id).await?;
     let settings = draft.settings();
     let applied = CustomChange {
-        schedule: draft.schedule(),
+        trigger: draft.trigger(),
         instruction: draft.instruction(),
         settings: &settings,
         state,
-        next: (state == RoutineState::Active)
-            .then(|| draft.schedule().next_after(&zone, now))
-            .flatten(),
+        next: draft
+            .trigger()
+            .schedule()
+            .filter(|_| state == RoutineState::Active)
+            .and_then(|schedule| schedule.next_after(&zone, now)),
     };
     let updated = repos
         .routines
@@ -361,11 +399,16 @@ pub async fn remove(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppRe
 }
 
 /// `owner`'s routine `id`, in whichever of their tenants it lives. A routine
-/// of that id that belongs to someone else is not theirs: `None`.
+/// of that id that belongs to someone else is not theirs, and one they are
+/// never shown ([`RoutineKind::listed_to_owner`]) is not theirs to change:
+/// `None`.
 async fn find(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppResult<Option<Routine>> {
     for tenant_id in owner.tenants() {
         let found = repos.routines.routine(tenant_id, id).await?;
-        if let Some(routine) = found.filter(|routine| routine.owner_user_id == owner.user_id) {
+        let theirs = found.filter(|routine| {
+            routine.owner_user_id == owner.user_id && routine.kind.listed_to_owner()
+        });
+        if let Some(routine) = theirs {
             return Ok(Some(routine));
         }
     }
@@ -409,17 +452,15 @@ fn report_changes(before: &Routine, after: &Routine) {
 /// The settings that differ between `before` and `after`, as
 /// `routine.modified` names them.
 fn changed_fields(before: &Routine, after: &Routine) -> Vec<&'static str> {
-    let schedule = |routine: &Routine| {
-        routine.trigger.map(|trigger| match trigger {
-            RoutineTrigger::Schedule(schedule) => (schedule.hour(), schedule.days()),
-        })
-    };
-    let hour = |routine: &Routine| schedule(routine).map(|(hour, _)| hour);
-    let days = |routine: &Routine| schedule(routine).map(|(_, days)| days);
+    let schedule = |routine: &Routine| routine.trigger.and_then(RoutineTrigger::schedule);
+    let hour = |routine: &Routine| schedule(routine).map(|schedule| schedule.hour());
+    let days = |routine: &Routine| schedule(routine).map(|schedule| schedule.days());
+    let filter = |routine: &Routine| routine.trigger.and_then(RoutineTrigger::filter);
     let custom = |routine: &Routine| routine.custom.clone();
     let checks = [
         ("hour", hour(before) != hour(after)),
         ("days", days(before) != days(after)),
+        ("event", filter(before) != filter(after)),
         (
             "instruction",
             custom(before).map(|custom| custom.instruction)
@@ -447,7 +488,7 @@ fn changed_fields(before: &Routine, after: &Routine) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use dravr_tronc::dates::Weekday;
-    use pierre_core::models::{BriefSettings, CustomRoutine, RoutineScope, Schedule};
+    use pierre_core::models::{BriefSettings, CustomRoutine, RoutineScope, Schedule, SportFamily};
 
     use super::*;
 
@@ -513,6 +554,27 @@ mod tests {
             changed_fields(&before, &reworded),
             ["instruction"],
             "bug: a change of wording alone reports another setting"
+        );
+    }
+
+    #[test]
+    fn a_changed_activity_filter_is_named_event_and_nothing_else() {
+        let on = |filter: ActivityFilter| Routine {
+            trigger: Some(RoutineTrigger::ActivityLanded(filter)),
+            ..routine(Weekdays::EVERY_DAY, 7, legs_check())
+        };
+        let rides = ActivityFilter::try_new(Some(SportFamily::Cycling), None)
+            .expect("bug: a filter on rides was refused");
+        let long_rides = ActivityFilter::try_new(Some(SportFamily::Cycling), Some(90))
+            .expect("bug: a filter on long rides was refused");
+        assert_eq!(
+            changed_fields(&on(rides), &on(long_rides)),
+            ["event"],
+            "bug: a changed activity filter is not reported as `event` alone"
+        );
+        assert!(
+            changed_fields(&on(rides), &on(rides)).is_empty(),
+            "bug: an untouched activity filter is reported as changed"
         );
     }
 

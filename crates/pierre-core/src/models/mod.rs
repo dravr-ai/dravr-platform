@@ -209,9 +209,10 @@ pub use onboarding::{
 pub use pillar::Pillar;
 pub use platform_post::PostPurpose;
 pub use routine::{
-    BriefSettings, CustomDraft, CustomRoutine, CustomSettings, DraftRefusal, LeftOut, Routine,
-    RoutineKind, RoutineRun, RoutineScope, RoutineState, RoutineTrigger, RunOutcome, Schedule,
-    Weekdays, INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
+    ActivityFilter, BriefSettings, ConversationReach, CustomDraft, CustomRoutine, CustomSettings,
+    DailyCap, DraftRefusal, GatePolicy, LeftOut, Routine, RoutineKind, RoutineRun, RoutineScope,
+    RoutineState, RoutineTrigger, RunOutcome, Schedule, TriggerKind, Weekdays, WhenCaught,
+    EVENT_MIN_MINUTES, INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
     NO_WAKE_BEFORE_HOUR, TITLE_MAX_CHARS,
 };
 pub use season::{SeasonConditions, SeasonTopic};

@@ -37,11 +37,11 @@ use pierre_contremaitre::messaging_strings::{
 };
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    BriefSettings, CarriedRead, LeftOut, PostPurpose, Routine, RoutineKind, RoutineScope, Schedule,
-    Tenant, TenantId, Weekdays, MORNING_BRIEF_HOUR,
+    BriefSettings, CarriedRead, LeftOut, PostPurpose, Routine, RoutineKind, RoutineScope,
+    RoutineTrigger, Schedule, Tenant, TenantId, Weekdays, MORNING_BRIEF_HOUR,
 };
 use pierre_core::transport::Transport;
-use pierre_database::repositories::{CoachReadSurface, ListedItem};
+use pierre_database::repositories::{CoachReadSurface, ListedItem, NewBuiltinRoutine};
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::coach_attention::{AttentionHorizon, AttentionKind};
 use pierre_services::coach_roster::{roster_access, RosterAccess, RosterAthleteStatus};
@@ -57,7 +57,7 @@ use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
     linked_dms, post_to_one, IntentFindings, PostAthlete, PostEnd, PostIntent,
 };
-use crate::services::routine_day_claim::{ClaimRefusal, DayClaim};
+use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 use crate::services::routine_engine::ReconcileOutcome;
 
 /// What one firing of a coach's brief did.
@@ -409,7 +409,7 @@ pub(crate) async fn run_morning_brief(
         );
         return BriefRun::Empty(findings.left_out());
     }
-    let day = match DayClaim::take(resources, routine, zone, now).await {
+    let day = match RoutineClaim::day(resources, routine, zone, now).await {
         Ok(day) => day,
         Err(ClaimRefusal::AlreadyClaimed) => return BriefRun::AlreadyClaimed,
         Err(ClaimRefusal::Failed) => return BriefRun::Unattempted,
@@ -603,14 +603,14 @@ async fn ensure_brief(
     };
     let created = repos
         .routines
-        .ensure_builtin_routine(
-            home,
-            coach,
-            RoutineKind::MorningBrief,
-            RoutineScope::Roster,
-            schedule,
-            now,
-        )
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: home,
+            owner: coach,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(schedule),
+            at: now,
+        })
         .await?;
     if created {
         info!(%coach, "Routines: a coach's morning brief was created");

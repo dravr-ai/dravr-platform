@@ -42,7 +42,8 @@ use pierre_contremaitre::messaging_strings::{
 };
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    CustomDraft, Routine, RoutineKind, RoutineScope, RoutineTrigger, Schedule, TenantId, Weekdays,
+    ActivityFilter, CustomDraft, DraftRefusal, Routine, RoutineKind, RoutineScope, RoutineTrigger,
+    Schedule, TenantId, Weekdays,
 };
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::database::ConversationRecord;
@@ -209,10 +210,16 @@ pub(crate) struct ParkedDraft {
     /// server from its owner's own routines, never an id the model wrote.
     #[serde(default)]
     pub routine_id: Option<Uuid>,
-    /// The days it fires on, as [`Weekdays::bits`].
+    /// The days it fires on, as [`Weekdays::bits`]; none for a routine an
+    /// activity fires.
     pub days: u8,
-    /// The hour of its owner's clock it fires at.
+    /// The hour of its owner's clock it fires at; 0 for a routine an
+    /// activity fires.
     pub hour: u32,
+    /// Which activities fire it, for a routine that runs after an activity;
+    /// absent on a scheduled one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<ActivityFilter>,
     /// What it runs.
     pub instruction: String,
     /// What its owner calls it.
@@ -234,11 +241,13 @@ impl ParkedDraft {
         cue: Cue,
     ) -> Self {
         let settings = validated.settings();
+        let schedule = validated.trigger().schedule();
         Self {
             conversation_id: conversation_id.to_owned(),
             routine_id,
-            days: validated.schedule().days().bits(),
-            hour: validated.schedule().hour(),
+            days: schedule.map_or(0, |schedule| schedule.days().bits()),
+            hour: schedule.map_or(0, Schedule::hour),
+            event: validated.trigger().filter(),
             instruction: validated.instruction().to_owned(),
             title: settings.title,
             asks: settings.asks,
@@ -258,6 +267,29 @@ impl ParkedDraft {
     /// then refuses.
     fn weekdays(&self) -> Weekdays {
         Weekdays::from_bits(self.days).unwrap_or(Weekdays::NONE)
+    }
+
+    /// The routine it would make, validated again as its owner's settings
+    /// validate one: a draft is checked when it is parked and when it is
+    /// confirmed.
+    fn validated(&self) -> Result<CustomDraft, DraftRefusal> {
+        match self.event {
+            Some(filter) => CustomDraft::try_after_activity(
+                filter,
+                &self.instruction,
+                Some(&self.title),
+                RoutineScope::Me,
+                self.asks,
+            ),
+            None => CustomDraft::try_new(
+                self.weekdays(),
+                self.hour,
+                &self.instruction,
+                Some(&self.title),
+                RoutineScope::Me,
+                self.asks,
+            ),
+        }
     }
 }
 
@@ -468,6 +500,8 @@ struct Base {
     routine_id: Option<Uuid>,
     days: Option<Weekdays>,
     hour: Option<u32>,
+    /// The activities that fire it, when an activity does.
+    event: Option<ActivityFilter>,
     instruction: Option<String>,
     title: Option<String>,
     asks: bool,
@@ -475,10 +509,12 @@ struct Base {
 
 impl Base {
     fn of_draft(draft: &ParkedDraft) -> Self {
+        let scheduled = draft.event.is_none();
         Self {
             routine_id: draft.routine_id,
-            days: Some(draft.weekdays()),
-            hour: Some(draft.hour),
+            days: scheduled.then(|| draft.weekdays()),
+            hour: scheduled.then_some(draft.hour),
+            event: draft.event,
             instruction: Some(draft.instruction.clone()),
             title: Some(draft.title.clone()),
             asks: draft.asks,
@@ -486,13 +522,12 @@ impl Base {
     }
 
     fn of_routine(routine: &Routine) -> Self {
-        let schedule = routine.trigger.map(|trigger| match trigger {
-            RoutineTrigger::Schedule(schedule) => schedule,
-        });
+        let schedule = routine.trigger.and_then(RoutineTrigger::schedule);
         Self {
             routine_id: Some(routine.id),
             days: schedule.map(Schedule::days),
             hour: schedule.map(Schedule::hour),
+            event: routine.trigger.and_then(RoutineTrigger::filter),
             instruction: routine.custom.as_ref().map(|c| c.instruction.clone()),
             title: routine.custom.as_ref().map(|c| c.title.clone()),
             asks: routine.custom.as_ref().is_some_and(|c| c.asks),
@@ -501,10 +536,11 @@ impl Base {
 }
 
 /// The block as written, when every line of it reads and it is about its
-/// owner; otherwise what the reply says in its place, from `refused`.
+/// owner; otherwise what the reply says in its place.
 fn readable(
     block: Result<RawRoutineBlock, Unreadable>,
-    refused: impl Fn(&str) -> Proposal,
+    strings: &MessagingStringsRegistry,
+    locale: &str,
 ) -> Result<RawRoutineBlock, Proposal> {
     let key = match block {
         Ok(block) if block.scope.is_some_and(|scope| scope != RoutineScope::Me) => {
@@ -515,8 +551,16 @@ fn readable(
         Err(Unreadable::Hour) => KEY_ROUTINES_CARD_REFUSED_HOUR,
         Err(Unreadable::Scope) => KEY_ROUTINES_CARD_REFUSED_SCOPE,
         Err(Unreadable::Ask | Unreadable::Reference) => KEY_ROUTINES_CARD_REFUSED_UNREADABLE,
+        Err(Unreadable::Event) => {
+            let line = refusal_line(strings, locale, DraftRefusal::FilterOutOfRange);
+            return Err(Proposal::Refused(line));
+        }
+        Err(Unreadable::Mixed) => {
+            let line = refusal_line(strings, locale, DraftRefusal::TriggerMixed);
+            return Err(Proposal::Refused(line));
+        }
     };
-    Err(refused(key))
+    Err(Proposal::Refused(strings.get(key, locale)))
 }
 
 /// What `block` leaves out is read from: the routine it refers to, or the
@@ -535,7 +579,8 @@ async fn base_of(
     let Some(reference) = block.reference else {
         // A block that says when and what is a routine of its own; a partial
         // one adjusts the card that waits.
-        let whole = block.days.is_some() && block.hour.is_some() && block.instruction.is_some();
+        let says_when = block.on_activity || (block.days.is_some() && block.hour.is_some());
+        let whole = says_when && block.instruction.is_some();
         let adjusted = waiting.filter(|_| !whole);
         return Ok(Some(adjusted.map_or_else(Base::default, |waiting| {
             Base::of_draft(&waiting.draft)
@@ -556,6 +601,11 @@ async fn base_of(
 
 /// The routine `block` proposes once `base` completes it, validated as its
 /// owner's settings validate one; otherwise what the reply says instead.
+///
+/// A routine fires on a schedule or after an activity, never both, and one
+/// that exists keeps the trigger it was created with: a block that would
+/// switch it is refused. A card still waiting may be redrafted onto the other
+/// trigger: nothing exists yet.
 fn completed(
     block: RawRoutineBlock,
     base: Base,
@@ -563,26 +613,51 @@ fn completed(
     locale: &str,
 ) -> Result<CustomDraft, Proposal> {
     let refused = |key: &str| Proposal::Refused(strings.get(key, locale));
-    let days = block
-        .days
-        .or(base.days)
-        .ok_or_else(|| refused(KEY_ROUTINES_CARD_REFUSED_DAYS))?;
-    let hour = block
-        .hour
-        .or(base.hour)
-        .ok_or_else(|| refused(KEY_ROUTINES_CARD_REFUSED_HOUR))?;
+    let refusal = |refusal| Proposal::Refused(refusal_line(strings, locale, refusal));
+    let asks_schedule = block.days.is_some() || block.hour.is_some();
+    let asks_event = block.on_activity || block.sport.is_some() || block.min_minutes.is_some();
+    let switches = base.routine_id.is_some()
+        && ((base.event.is_some() && asks_schedule) || (base.event.is_none() && asks_event));
+    if switches || (asks_schedule && asks_event) {
+        return Err(refusal(DraftRefusal::TriggerMixed));
+    }
     // With no instruction at all the draft refuses one that is too short.
     let instruction = block.instruction.or(base.instruction).unwrap_or_default();
     let title = block.title.or(base.title);
-    CustomDraft::try_new(
-        days,
-        hour,
-        &instruction,
-        title.as_deref(),
-        RoutineScope::Me,
-        block.asks.unwrap_or(base.asks),
-    )
-    .map_err(|refusal| Proposal::Refused(refusal_line(strings, locale, refusal)))
+    let asks = block.asks.unwrap_or(base.asks);
+    let drafted = if asks_event || (base.event.is_some() && !asks_schedule) {
+        let held = base.event.unwrap_or_default();
+        let filter = ActivityFilter::try_new(
+            block.sport.or_else(|| held.sport()),
+            block.min_minutes.or_else(|| held.min_minutes()),
+        )
+        .map_err(refusal)?;
+        CustomDraft::try_after_activity(
+            filter,
+            &instruction,
+            title.as_deref(),
+            RoutineScope::Me,
+            asks,
+        )
+    } else {
+        let days = block
+            .days
+            .or(base.days)
+            .ok_or_else(|| refused(KEY_ROUTINES_CARD_REFUSED_DAYS))?;
+        let hour = block
+            .hour
+            .or(base.hour)
+            .ok_or_else(|| refused(KEY_ROUTINES_CARD_REFUSED_HOUR))?;
+        CustomDraft::try_new(
+            days,
+            hour,
+            &instruction,
+            title.as_deref(),
+            RoutineScope::Me,
+            asks,
+        )
+    };
+    drafted.map_err(refusal)
 }
 
 /// Why a card with no card before it is offered on `message`.
@@ -608,7 +683,7 @@ async fn propose(
     let repos = &ctx.repos;
     let strings = &ctx.messaging_strings_registry;
     let locale = profile.locale.as_str();
-    let block = match readable(block, |key| Proposal::Refused(strings.get(key, locale))) {
+    let block = match readable(block, strings, locale) {
         Ok(block) => block,
         Err(instead) => return Ok(instead),
     };
@@ -749,7 +824,13 @@ fn report_lapsed(drafter: &Drafter<'_>, action: &PendingAgentDraft) {
 
 #[cfg(test)]
 mod tests {
+    use pierre_contremaitre::messaging_strings::{
+        KEY_ROUTINES_CARD_REFUSED_EVENT, KEY_ROUTINES_CARD_REFUSED_MIXED,
+    };
+    use pierre_core::models::{SportFamily, TriggerKind};
+
     use super::*;
+    use crate::stages::routine_draft::lift_routine_block;
 
     fn draft(days: Weekdays, routine_id: Option<Uuid>, asks: bool) -> ParkedDraft {
         ParkedDraft {
@@ -757,11 +838,119 @@ mod tests {
             routine_id,
             days: days.bits(),
             hour: 7,
+            event: None,
             instruction: "Ask me how my legs feel.".to_owned(),
             title: "Legs check".to_owned(),
             asks,
             cue: Cue::Asked,
         }
+    }
+
+    fn block(body: &str) -> RawRoutineBlock {
+        lift_routine_block(&format!("```dravr-routine\n{body}\n```"))
+            .block
+            .expect("bug: a fenced block was not found")
+            .expect("bug: a readable block was refused")
+    }
+
+    /// A registry whose refusals read as their own key.
+    fn strings() -> MessagingStringsRegistry {
+        let registry = MessagingStringsRegistry::new();
+        for key in [
+            KEY_ROUTINES_CARD_REFUSED_EVENT,
+            KEY_ROUTINES_CARD_REFUSED_MIXED,
+            KEY_ROUTINES_CARD_REFUSED_DAYS,
+        ] {
+            registry.update(key, "en", key.to_owned(), String::new());
+        }
+        registry
+    }
+
+    const FUEL: &str = "on: activity\nsport: ride\nmin: 90\ndo: Tell me whether I fuelled enough.";
+
+    #[test]
+    fn a_block_after_an_activity_completes_to_a_draft_with_its_filter() {
+        let strings = strings();
+        let Ok(drafted) = completed(block(FUEL), Base::default(), &strings, "en") else {
+            panic!("bug: a routine after rides of ninety minutes was refused");
+        };
+        let parked = ParkedDraft::of(&drafted, "c1", None, Cue::Asked);
+        assert_eq!(
+            (parked.days, parked.hour, parked.event),
+            (0, 0, drafted.trigger().filter()),
+            "bug: a routine an activity fires was parked with a day, an hour or no filter"
+        );
+        assert_eq!(
+            parked.validated().map(|again| again.trigger()),
+            Ok(drafted.trigger()),
+            "bug: a parked event draft does not validate back to the routine it was parked as"
+        );
+        let Err(Proposal::Refused(line)) = completed(
+            block("on: activity\nmin: 5\ndo: Tell me how it went, briefly."),
+            Base::default(),
+            &strings,
+            "en",
+        ) else {
+            panic!("bug: a shortest activity of five minutes was accepted");
+        };
+        assert_eq!(
+            line, "routines.card.refused_event",
+            "bug: a filter out of range is not answered with the event refusal"
+        );
+    }
+
+    #[test]
+    fn a_routine_keeps_its_trigger_and_a_waiting_card_may_change_it() {
+        let strings = strings();
+        let scheduled = Base::of_draft(&draft(Weekdays::EVERY_DAY, Some(Uuid::nil()), false));
+        let Err(Proposal::Refused(line)) =
+            completed(block("ref: r1\non: activity"), scheduled, &strings, "en")
+        else {
+            panic!("bug: a scheduled routine was switched to an activity trigger");
+        };
+        assert_eq!(
+            line, "routines.card.refused_mixed",
+            "bug: a switch of trigger is not answered with its own refusal"
+        );
+        let event = ParkedDraft {
+            days: 0,
+            hour: 0,
+            event: Some(ActivityFilter::default()),
+            ..draft(Weekdays::NONE, Some(Uuid::nil()), false)
+        };
+        assert!(
+            matches!(
+                completed(block("ref: r1\nhour: 7"), Base::of_draft(&event), &strings, "en"),
+                Err(Proposal::Refused(line)) if line == "routines.card.refused_mixed"
+            ),
+            "bug: a routine an activity fires was given an hour"
+        );
+        let narrowed = completed(
+            block("ref: r1\nsport: run"),
+            Base::of_draft(&event),
+            &strings,
+            "en",
+        );
+        assert!(
+            matches!(
+                narrowed
+                    .as_ref()
+                    .map(|narrowed| narrowed.trigger().filter().and_then(ActivityFilter::sport)),
+                Ok(Some(SportFamily::Running))
+            ),
+            "bug: an edit of an event routine's sport did not keep it on its activity trigger"
+        );
+        // A card nobody confirmed yet is not a routine: it may be redrafted
+        // onto the other trigger.
+        let waiting = Base::of_draft(&draft(Weekdays::EVERY_DAY, None, false));
+        assert!(
+            matches!(
+                completed(block("on: activity\nsport: ride"), waiting, &strings, "en")
+                    .map(|redrafted| redrafted.trigger().kind()),
+                Ok(TriggerKind::ActivityLanded)
+            ),
+            "bug: a waiting card could not be redrafted to run after an activity"
+        );
     }
 
     #[test]

@@ -6,16 +6,24 @@
 
 use dravr_tronc::dates::{Weekday, Zone};
 use pierre_contremaitre::messaging_strings::{
-    MessagingStringsRegistry, KEY_ROUTINES_CARD_ASKS, KEY_ROUTINES_CARD_HEADING_CHANGE,
-    KEY_ROUTINES_CARD_HEADING_CREATE, KEY_ROUTINES_CARD_PENDING, KEY_ROUTINES_CARD_REFUSED_DAYS,
+    MessagingStringsRegistry, KEY_ROUTINES_CARD_ASKS, KEY_ROUTINES_CARD_EVENT_NOTE,
+    KEY_ROUTINES_CARD_HEADING_CHANGE, KEY_ROUTINES_CARD_HEADING_CREATE, KEY_ROUTINES_CARD_PENDING,
+    KEY_ROUTINES_CARD_REFUSED_DAYS, KEY_ROUTINES_CARD_REFUSED_EVENT,
     KEY_ROUTINES_CARD_REFUSED_HOUR, KEY_ROUTINES_CARD_REFUSED_INSTRUCTION,
-    KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_REFUSED_TITLE, KEY_ROUTINES_CARD_WHAT,
-    KEY_ROUTINES_CARD_WHEN, KEY_ROUTINES_CARD_WHERE, KEY_ROUTINES_CARD_WHO_ME,
+    KEY_ROUTINES_CARD_REFUSED_MIXED, KEY_ROUTINES_CARD_REFUSED_SCOPE,
+    KEY_ROUTINES_CARD_REFUSED_TITLE, KEY_ROUTINES_CARD_WHAT, KEY_ROUTINES_CARD_WHEN,
+    KEY_ROUTINES_CARD_WHEN_EVENT, KEY_ROUTINES_CARD_WHERE, KEY_ROUTINES_CARD_WHO_ME,
     KEY_ROUTINES_DAYS_EVERY_DAY, KEY_ROUTINES_DAYS_FRI, KEY_ROUTINES_DAYS_MON,
     KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN, KEY_ROUTINES_DAYS_THU, KEY_ROUTINES_DAYS_TUE,
     KEY_ROUTINES_DAYS_WED, KEY_ROUTINES_DAYS_WEEKDAYS, KEY_ROUTINES_DAYS_WEEKENDS,
+    KEY_ROUTINES_EVENT_ANY, KEY_ROUTINES_EVENT_ANY_MIN, KEY_ROUTINES_EVENT_CYCLING,
+    KEY_ROUTINES_EVENT_CYCLING_MIN, KEY_ROUTINES_EVENT_RUNNING, KEY_ROUTINES_EVENT_RUNNING_MIN,
+    KEY_ROUTINES_EVENT_SWIMMING, KEY_ROUTINES_EVENT_SWIMMING_MIN,
 };
-use pierre_core::models::{DraftRefusal, Weekdays, INSTRUCTION_CHARS, TITLE_MAX_CHARS};
+use pierre_core::models::{
+    ActivityFilter, DraftRefusal, SportFamily, Weekdays, EVENT_MIN_MINUTES, INSTRUCTION_CHARS,
+    TITLE_MAX_CHARS,
+};
 
 use super::{Offer, ParkedDraft};
 use crate::stages::routine_draft::{WEEKDAYS, WEEKEND};
@@ -46,6 +54,38 @@ pub(super) fn refusal_line(
             locale,
             &[&TITLE_MAX_CHARS.to_string()],
         ),
+        DraftRefusal::FilterOutOfRange => strings.render(
+            KEY_ROUTINES_CARD_REFUSED_EVENT,
+            locale,
+            &[
+                &EVENT_MIN_MINUTES.start().to_string(),
+                &EVENT_MIN_MINUTES.end().to_string(),
+            ],
+        ),
+        DraftRefusal::TriggerMixed => strings.get(KEY_ROUTINES_CARD_REFUSED_MIXED, locale),
+    }
+}
+
+/// How `filter` reads in a sentence: "after every ride of 90 minutes or
+/// more". One whole string per sport, with or without a shortest time, so no
+/// language has to agree an article with a sport's name.
+pub(super) fn event_phrase(
+    strings: &MessagingStringsRegistry,
+    locale: &str,
+    filter: ActivityFilter,
+) -> String {
+    let (plain, timed) = match filter.sport() {
+        Some(SportFamily::Running) => (KEY_ROUTINES_EVENT_RUNNING, KEY_ROUTINES_EVENT_RUNNING_MIN),
+        Some(SportFamily::Cycling) => (KEY_ROUTINES_EVENT_CYCLING, KEY_ROUTINES_EVENT_CYCLING_MIN),
+        Some(SportFamily::Swimming) => {
+            (KEY_ROUTINES_EVENT_SWIMMING, KEY_ROUTINES_EVENT_SWIMMING_MIN)
+        }
+        // A filter never holds the family of sports with none of their own.
+        Some(SportFamily::Other) | None => (KEY_ROUTINES_EVENT_ANY, KEY_ROUTINES_EVENT_ANY_MIN),
+    };
+    match filter.min_minutes() {
+        Some(minutes) => strings.render(timed, locale, &[&minutes.to_string()]),
+        None => strings.get(plain, locale),
     }
 }
 
@@ -89,7 +129,9 @@ pub(super) fn clock(hour: u32) -> String {
 
 /// The card's summary: what would run, when, for whom, where it posts, and
 /// that nothing runs until it is confirmed. The instruction is printed in
-/// full: it is what its owner agrees to.
+/// full: it is what its owner agrees to. A routine an activity fires says
+/// after which activities in place of its days and hour, and that it runs
+/// once per activity and stays quiet when its owner is busy.
 pub(super) fn summary(
     strings: &MessagingStringsRegistry,
     locale: &str,
@@ -100,9 +142,13 @@ pub(super) fn summary(
         Offer::Create => KEY_ROUTINES_CARD_HEADING_CREATE,
         Offer::Change => KEY_ROUTINES_CARD_HEADING_CHANGE,
     };
-    let mut lines = vec![
-        strings.render(heading, locale, &[&draft.title]),
-        strings.render(
+    let when = match draft.event {
+        Some(filter) => strings.render(
+            KEY_ROUTINES_CARD_WHEN_EVENT,
+            locale,
+            &[&event_phrase(strings, locale, filter)],
+        ),
+        None => strings.render(
             KEY_ROUTINES_CARD_WHEN,
             locale,
             &[
@@ -111,12 +157,19 @@ pub(super) fn summary(
                 zone.name(),
             ],
         ),
+    };
+    let mut lines = vec![
+        strings.render(heading, locale, &[&draft.title]),
+        when,
         strings.get(KEY_ROUTINES_CARD_WHO_ME, locale),
         strings.render(KEY_ROUTINES_CARD_WHAT, locale, &[&draft.instruction]),
         strings.get(KEY_ROUTINES_CARD_WHERE, locale),
     ];
     if draft.asks {
         lines.push(strings.get(KEY_ROUTINES_CARD_ASKS, locale));
+    }
+    if draft.event.is_some() {
+        lines.push(strings.get(KEY_ROUTINES_CARD_EVENT_NOTE, locale));
     }
     lines.push(strings.get(KEY_ROUTINES_CARD_PENDING, locale));
     lines.retain(|line| !line.trim().is_empty());
@@ -153,6 +206,18 @@ mod tests {
             (KEY_ROUTINES_DAYS_SUN, "Sun"),
             (KEY_ROUTINES_CARD_REFUSED_INSTRUCTION, "between {0} and {1}"),
             (KEY_ROUTINES_CARD_REFUSED_TITLE, "title at most {0}"),
+            (KEY_ROUTINES_CARD_WHEN_EVENT, "when {0}"),
+            (KEY_ROUTINES_CARD_EVENT_NOTE, "once per activity"),
+            (KEY_ROUTINES_CARD_REFUSED_EVENT, "minutes {0} to {1}"),
+            (KEY_ROUTINES_CARD_REFUSED_MIXED, "one trigger"),
+            (KEY_ROUTINES_EVENT_ANY, "after any"),
+            (KEY_ROUTINES_EVENT_ANY_MIN, "after any of {0}"),
+            (KEY_ROUTINES_EVENT_RUNNING, "after a run"),
+            (KEY_ROUTINES_EVENT_RUNNING_MIN, "after a run of {0}"),
+            (KEY_ROUTINES_EVENT_CYCLING, "after a ride"),
+            (KEY_ROUTINES_EVENT_CYCLING_MIN, "after a ride of {0}"),
+            (KEY_ROUTINES_EVENT_SWIMMING, "after a swim"),
+            (KEY_ROUTINES_EVENT_SWIMMING_MIN, "after a swim of {0}"),
         ];
         for locale in SUPPORTED_LOCALES {
             for (key, words) in keyed {
@@ -168,6 +233,7 @@ mod tests {
             routine_id,
             days: days.bits(),
             hour: 7,
+            event: None,
             instruction: "Ask me how my legs feel.".to_owned(),
             title: "Legs check".to_owned(),
             asks,
@@ -240,6 +306,64 @@ mod tests {
             refusal_line(&strings, "en", DraftRefusal::TitleTooLong),
             "title at most 60",
             "bug: a title that is too long is not answered with its own line and bound"
+        );
+    }
+
+    fn filter(sport: Option<SportFamily>, min_minutes: Option<u32>) -> ActivityFilter {
+        ActivityFilter::try_new(sport, min_minutes).expect("bug: a filter in range was refused")
+    }
+
+    #[test]
+    fn an_event_card_says_after_which_activities_and_that_it_runs_once_each() {
+        let strings = strings();
+        let zone = Zone::from_name("America/Toronto").expect("bug: a real zone was refused");
+        let fuelling = ParkedDraft {
+            days: 0,
+            hour: 0,
+            event: Some(filter(Some(SportFamily::Cycling), Some(90))),
+            ..draft(Weekdays::NONE, None, false)
+        };
+        assert_eq!(
+            summary(&strings, "en", &fuelling, &zone),
+            "create Legs check\nwhen after a ride of 90\nwho me\n\
+             what Ask me how my legs feel.\nwhere\nonce per activity\npending",
+            "bug: a card for a routine after an activity names a day, an hour or a zone, \
+             or does not say it runs once per activity"
+        );
+    }
+
+    #[test]
+    fn each_sport_has_its_own_phrase_with_and_without_a_shortest_time() {
+        let strings = strings();
+        let cases = [
+            (None, None, "after any"),
+            (None, Some(45), "after any of 45"),
+            (Some(SportFamily::Running), None, "after a run"),
+            (Some(SportFamily::Running), Some(30), "after a run of 30"),
+            (Some(SportFamily::Cycling), None, "after a ride"),
+            (Some(SportFamily::Swimming), Some(20), "after a swim of 20"),
+        ];
+        for (sport, minutes, phrase) in cases {
+            assert_eq!(
+                event_phrase(&strings, "en", filter(sport, minutes)),
+                phrase,
+                "bug: a filter on {sport:?} of {minutes:?} minutes reads as another one"
+            );
+        }
+    }
+
+    #[test]
+    fn a_filter_refusal_quotes_the_minutes_a_routine_may_ask_for() {
+        let strings = strings();
+        assert_eq!(
+            refusal_line(&strings, "en", DraftRefusal::FilterOutOfRange),
+            "minutes 10 to 600",
+            "bug: the event refusal does not quote the bounds the filter enforces"
+        );
+        assert_eq!(
+            refusal_line(&strings, "en", DraftRefusal::TriggerMixed),
+            "one trigger",
+            "bug: a routine on two triggers is not answered with its own line"
         );
     }
 }

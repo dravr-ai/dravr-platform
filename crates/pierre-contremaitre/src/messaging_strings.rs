@@ -622,6 +622,15 @@ pub const KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT: &str = "platform_post.activi
 /// the answer to give when there is nothing to say.
 pub const KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT: &str = "platform_post.routine.custom_prompt";
 
+/// Key: the instruction a routine built with the agent runs on when an
+/// activity landing fired it (carnet#1795). `{0}` = the instruction its owner
+/// agreed with the agent, `{1}` = the workout's local start
+/// (`YYYY-MM-DD HH:MM`), `{2}` = its activity id, `{3}` = its provider key.
+///
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word,
+/// as [`KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT`] does.
+pub const KEY_PLATFORM_POST_ROUTINE_EVENT_PROMPT: &str = "platform_post.routine.event_prompt";
+
 /// Key: the canonical sentence a routine answers with when it has nothing to
 /// report. A reply that is this sentence is withheld, and the run is recorded
 /// as having found nothing. No placeholders.
@@ -700,6 +709,57 @@ pub const KEY_ROUTINES_CARD_REFUSED_UNREADABLE: &str = "routines.card.refused_un
 /// Key: what replaces the card on a surface that draws no buttons. No
 /// placeholders.
 pub const KEY_ROUTINES_CARD_NO_BUTTONS: &str = "routines.card.no_buttons";
+
+/// Key: the card's "when" line for a routine an activity fires. `{0}` = the
+/// event phrase (one of the `routines.event.*` strings).
+pub const KEY_ROUTINES_CARD_WHEN_EVENT: &str = "routines.card.when_event";
+
+/// Key: the card's note under a routine an activity fires: once per activity,
+/// quiet mid-conversation and in quiet hours. No placeholders.
+pub const KEY_ROUTINES_CARD_EVENT_NOTE: &str = "routines.card.event_note";
+
+/// Key: the answer to Confirm on a card that creates a routine an activity
+/// fires. `{0}` = its title, `{1}` = the event phrase.
+pub const KEY_ROUTINES_CARD_CONFIRMED_EVENT: &str = "routines.card.confirmed_event";
+
+/// Key: the answer to Confirm on a card that changes a routine an activity
+/// fires. `{0}` = its title, `{1}` = the event phrase.
+pub const KEY_ROUTINES_CARD_CHANGED_EVENT: &str = "routines.card.changed_event";
+
+/// Key: the line replacing a card whose activity trigger cannot be read or is
+/// out of range. `{0}` and `{1}` = the fewest and the most minutes a shortest
+/// activity may be.
+pub const KEY_ROUTINES_CARD_REFUSED_EVENT: &str = "routines.card.refused_event";
+
+/// Key: the line replacing a card that asks for both a schedule and an
+/// activity trigger, or would switch a routine from one to the other. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_MIXED: &str = "routines.card.refused_mixed";
+
+/// Key: the event phrase "after every activity you sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_ANY: &str = "routines.event.any";
+
+/// Key: the event phrase for any activity of a shortest time. `{0}` = the
+/// minutes.
+pub const KEY_ROUTINES_EVENT_ANY_MIN: &str = "routines.event.any_min";
+
+/// Key: the event phrase "after every run you sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_RUNNING: &str = "routines.event.running";
+
+/// Key: the event phrase for a run of a shortest time. `{0}` = the minutes.
+pub const KEY_ROUTINES_EVENT_RUNNING_MIN: &str = "routines.event.running_min";
+
+/// Key: the event phrase "after every ride you sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_CYCLING: &str = "routines.event.cycling";
+
+/// Key: the event phrase for a ride of a shortest time. `{0}` = the minutes.
+pub const KEY_ROUTINES_EVENT_CYCLING_MIN: &str = "routines.event.cycling_min";
+
+/// Key: the event phrase "after every swim you sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_SWIMMING: &str = "routines.event.swimming";
+
+/// Key: the event phrase for a swim of a shortest time. `{0}` = the minutes.
+pub const KEY_ROUTINES_EVENT_SWIMMING_MIN: &str = "routines.event.swimming_min";
 
 /// Key: the days phrase of a routine that fires every day. No placeholders.
 pub const KEY_ROUTINES_DAYS_EVERY_DAY: &str = "routines.days.every_day";

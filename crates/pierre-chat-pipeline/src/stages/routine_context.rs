@@ -13,6 +13,7 @@
 //! Routines for this turn:
 //! r1 · mon wed fri 07:00 · on · "Morning legs check" · do: Ask me how my legs feel.
 //! r2 · daily 21:00 · paused · "Sleep question" · do: Ask me when I plan to sleep.
+//! r3 · after each ride ≥ 90 min · on · "Fuelling check" · do: Tell me whether I fuelled enough.
 //! waiting card · sun 18:00 · "Sunday week review" · do: Review my last seven days.
 //! offer: yes
 //! ```
@@ -39,7 +40,8 @@
 use dravr_tronc::dates::{Elapsed, Timestamp, Weekday};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    InputSource, Routine, RoutineState, RoutineTrigger, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
+    ActivityFilter, InputSource, Routine, RoutineState, RoutineTrigger, SportFamily, Weekdays,
+    MAX_ACTIVE_CUSTOM_ROUTINES,
 };
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_llm::ChatMessage;
@@ -226,6 +228,32 @@ fn days_words(days: Weekdays) -> String {
         .join(" ")
 }
 
+/// When a routine an activity fires runs, in the words the routines message
+/// lists it by: "after each ride ≥ 90 min".
+fn event_words(filter: ActivityFilter) -> String {
+    let activity = match filter.sport() {
+        Some(SportFamily::Running) => "run",
+        Some(SportFamily::Cycling) => "ride",
+        Some(SportFamily::Swimming) => "swim",
+        Some(SportFamily::Other) | None => "activity",
+    };
+    filter.min_minutes().map_or_else(
+        || format!("after each {activity}"),
+        |minutes| format!("after each {activity} ≥ {minutes} min"),
+    )
+}
+
+/// When a routine fires, in the words the routines message lists it by: its
+/// days and hour, or the activities that fire it.
+fn when_words(trigger: RoutineTrigger) -> String {
+    match trigger {
+        RoutineTrigger::Schedule(schedule) => {
+            format!("{} {:02}:00", days_words(schedule.days()), schedule.hour())
+        }
+        RoutineTrigger::ActivityLanded(filter) => event_words(filter),
+    }
+}
+
 /// Text a person wrote, as the message quotes it: platform framings
 /// neutralized, double quotes turned single so it cannot close its own
 /// quotation, cut at `max_chars` when one is given.
@@ -257,16 +285,14 @@ pub(crate) fn routines_message(
         .rev()
         .filter_map(|(at, routine)| {
             let custom = routine.custom.as_ref()?;
-            let RoutineTrigger::Schedule(schedule) = routine.trigger?;
+            let when = when_words(routine.trigger?);
             let state = match routine.state {
                 RoutineState::Active => "on",
                 RoutineState::Paused => "paused",
             };
             Some(format!(
-                "r{} · {} {:02}:00 · {state} · \"{}\" · do: {}",
+                "r{} · {when} · {state} · \"{}\" · do: {}",
                 at + 1,
-                days_words(schedule.days()),
-                schedule.hour(),
                 quoted(&custom.title, None),
                 quoted(&custom.instruction, Some(LISTED_INSTRUCTION_CHARS)),
             ))
@@ -283,10 +309,18 @@ pub(crate) fn routines_message(
             .routine_id
             .and_then(|id| routines.iter().position(|routine| routine.id == id))
             .map_or_default(|at| format!("changes r{} · ", at + 1));
+        let when = card.event.map_or_else(
+            || {
+                format!(
+                    "{} {:02}:00",
+                    days_words(Weekdays::from_bits(card.days).unwrap_or(Weekdays::NONE)),
+                    card.hour
+                )
+            },
+            event_words,
+        );
         lines.push(format!(
-            "waiting card · {changes}{} {:02}:00 · \"{}\" · do: {}",
-            days_words(Weekdays::from_bits(card.days).unwrap_or(Weekdays::NONE)),
-            card.hour,
+            "waiting card · {changes}{when} · \"{}\" · do: {}",
             quoted(&card.title, None),
             quoted(&card.instruction, None),
         ));
@@ -437,6 +471,7 @@ mod tests {
             routine_id,
             days: Weekdays::of(&[Weekday::Sun]).bits(),
             hour: 18,
+            event: None,
             instruction: instruction.to_owned(),
             title: "Sunday week review".to_owned(),
             asks: false,
@@ -528,6 +563,40 @@ mod tests {
         assert!(
             !names_a_routine("every Sunday evening, review my week"),
             "bug: a message that names no routine was read as a request for one"
+        );
+    }
+
+    #[test]
+    fn a_routine_an_activity_fires_is_listed_by_its_activities_not_a_clock() {
+        let after = |sport, minutes| {
+            ActivityFilter::try_new(sport, minutes).expect("bug: a filter in range was refused")
+        };
+        let fuelling = Routine {
+            trigger: Some(RoutineTrigger::ActivityLanded(after(
+                Some(SportFamily::Cycling),
+                Some(90),
+            ))),
+            ..routine(
+                "Fuelling check",
+                "Tell me whether I fuelled enough for this ride.",
+                Weekdays::EVERY_DAY,
+                7,
+            )
+        };
+        let waiting = ParkedDraft {
+            days: 0,
+            hour: 0,
+            event: Some(after(None, None)),
+            ..card(None, "Tell me how the session went.")
+        };
+        let message = routines_message(&[fuelling], Some(&waiting), false)
+            .expect("bug: an owner with an event routine is told nothing");
+        assert_eq!(
+            message,
+            "Routines for this turn:\n\
+             r1 · after each ride ≥ 90 min · on · \"Fuelling check\" · do: Tell me whether I fuelled enough for this ride.\n\
+             waiting card · after each activity · \"Sunday week review\" · do: Tell me how the session went.",
+            "bug: a routine an activity fires is listed with a day and an hour, or not at all"
         );
     }
 

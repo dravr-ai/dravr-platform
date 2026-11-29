@@ -829,6 +829,7 @@ mod routine_card_test;
 mod routine_custom_test;
 mod routine_detection_consent_test;
 mod routine_engine_test;
+mod routine_event_test;
 mod routine_repository_custom_test;
 mod routine_unknown_rows_test;
 mod rs256_integration_test;

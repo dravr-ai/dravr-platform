@@ -478,10 +478,11 @@ async fn activities_land_in_the_cache_and_a_resend_replaces_the_row() {
 async fn a_pushed_new_activity_lands_once() {
     use crate::messaging_fixtures::{seed_conversation, CapturingChannel, FakeResolver};
     use crate::recording_post::RecordingPost;
+    use crate::routine_harness::QueuedWakes;
     use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT;
     use pierre_core::models::messaging::ChannelType;
     use pierre_core::models::SUPPORTED_LOCALES;
-    use pierre_mcp_server::services::activity_landed_post::ActivityLandedPoster;
+    use pierre_mcp_server::services::routine_engine::RoutineEngine;
     use pierre_services::live_activities::WriteOrigin;
 
     let resources = context(None).await;
@@ -499,12 +500,13 @@ async fn a_pushed_new_activity_lands_once() {
     resources
         .mcp
         .session_landed
-        .install(Arc::new(ActivityLandedPoster::new(
+        .install(Arc::new(RoutineEngine::new(
             Arc::downgrade(&resources),
             Arc::<RecordingPost>::clone(&post),
             Arc::new(FakeResolver::new(Arc::new(CapturingChannel::for_channel(
                 ChannelType::WhatsApp,
             )))),
+            Arc::new(QueuedWakes::default()),
         )));
     let held = ActivityBuilder::new(
         "910000",

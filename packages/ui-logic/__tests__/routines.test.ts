@@ -17,11 +17,14 @@ import pt from '../../i18n/src/locales/pt/translation.json';
 import {
   ROUTINE_BUILT_IN_ABOUT_KEY,
   ROUTINE_BUILT_IN_NAME_KEY,
+  ROUTINE_EVENT_KEY,
   ROUTINE_HOURS,
   ROUTINE_KEYS,
   ROUTINE_LAST_RUN_KEY,
+  ROUTINE_SPORT_NAME_KEY,
   applyRoutineUpdate,
   collapseInstruction,
+  draftMinMinutes,
   isRoutineLimitRefusal,
   parseRoutineList,
   routineAbout,
@@ -31,9 +34,11 @@ import {
   routineDraft,
   routineDraftProblems,
   routineDraftUpdate,
+  routineEventWords,
   routineLastRunWords,
   routineScheduleWords,
   routineTitle,
+  routineWhenWords,
   routineZones,
   withDay,
   withRoutine,
@@ -44,7 +49,8 @@ import { createRoutinesHooks } from '../src/routinesHooks';
 const echo = (key: string, options?: Record<string, unknown>) =>
   options === undefined ? key : `${key}${JSON.stringify(options)}`;
 
-const ALL_CONTROLS = { pause: true, resume: true, days: true, hour: true, instruction: true, push: true, delete: true };
+const ALL_CONTROLS = { pause: true, resume: true, days: true, hour: true, event: false, instruction: true, push: true, delete: true };
+const EVENT_CONTROLS = { ...ALL_CONTROLS, days: false, hour: false, event: true };
 
 function routine(over: Partial<RoutineItem> = {}): RoutineItem {
   return {
@@ -53,6 +59,8 @@ function routine(over: Partial<RoutineItem> = {}): RoutineItem {
     title: 'Sunday week review',
     scope: 'me',
     state: 'active',
+    trigger: 'schedule',
+    event: null,
     days: ['sun'],
     hour: 18,
     zone: 'America/Toronto',
@@ -64,6 +72,21 @@ function routine(over: Partial<RoutineItem> = {}): RoutineItem {
     next_run: null,
     ...over,
   };
+}
+
+/** A routine that runs after rides of ninety minutes or more. */
+function afterRides(over: Partial<RoutineItem> = {}): RoutineItem {
+  return routine({
+    id: 'r-fuel',
+    title: 'Fuelling check',
+    trigger: 'activity',
+    event: { sport: 'cycling', min_minutes: 90 },
+    days: [],
+    hour: null,
+    instruction: 'Tell me whether I fuelled enough for this ride.',
+    controls: EVENT_CONTROLS,
+    ...over,
+  });
 }
 
 function list(routines: RoutineItem[], max = 3): RoutineList {
@@ -101,6 +124,29 @@ describe('parseRoutineList', () => {
       max_active_custom: 3,
     };
     expect(parseRoutineList(answer)?.routines).toEqual([drawn]);
+  });
+
+  it('reads a routine that runs after an activity, and leaves out one whose trigger or filter it cannot draw', () => {
+    const fuelling = afterRides();
+    const answer = {
+      routines: [
+        fuelling,
+        { ...afterRides({ id: 'r-2' }), trigger: 'weather' },
+        { ...afterRides({ id: 'r-3' }), event: null },
+        { ...afterRides({ id: 'r-4' }), event: { sport: 'golf', min_minutes: null } },
+        { ...routine({ id: 'r-5' }), hour: null },
+      ],
+      active_custom: 1,
+      max_active_custom: 3,
+    };
+    expect(parseRoutineList(answer)?.routines).toEqual([fuelling]);
+  });
+
+  it('reads a row from a server that predates activity routines as a scheduled one', () => {
+    const { trigger: _trigger, event: _event, controls, ...older } = routine();
+    const { event: _control, ...olderControls } = controls;
+    const answer = { routines: [{ ...older, controls: olderControls }], active_custom: 1, max_active_custom: 3 };
+    expect(parseRoutineList(answer)?.routines).toEqual([routine()]);
   });
 });
 
@@ -143,8 +189,19 @@ describe('the schedule', () => {
   });
 
   it('puts the days and the hour as HH:00 in one line', () => {
-    expect(routineScheduleWords(echo, 'en', routine({ days: ['sat', 'sun'], hour: 6 }))).toBe(
+    expect(routineScheduleWords(echo, 'en', { days: ['sat', 'sun'], hour: 6 })).toBe(
       `${ROUTINE_KEYS.schedule}${JSON.stringify({ days: ROUTINE_KEYS.weekends, time: '06:00' })}`,
+    );
+  });
+
+  it('words a routine that runs after an activity by its sport and shortest time, with no day or hour', () => {
+    expect(routineEventWords(echo, { sport: null, min_minutes: null })).toBe(ROUTINE_EVENT_KEY.any.plain);
+    expect(routineEventWords(echo, { sport: 'running', min_minutes: null })).toBe(ROUTINE_EVENT_KEY.running.plain);
+    expect(routineEventWords(echo, { sport: 'cycling', min_minutes: 90 })).toBe(`${ROUTINE_EVENT_KEY.cycling.timed}{"minutes":90}`);
+    expect(routineEventWords(echo, { sport: null, min_minutes: 45 })).toBe(`${ROUTINE_EVENT_KEY.any.timed}{"minutes":45}`);
+    expect(routineWhenWords(echo, 'en', afterRides())).toBe(`${ROUTINE_EVENT_KEY.cycling.timed}{"minutes":90}`);
+    expect(routineWhenWords(echo, 'en', routine({ days: ['sat', 'sun'], hour: 6 }))).toBe(
+      routineScheduleWords(echo, 'en', { days: ['sat', 'sun'], hour: 6 }),
     );
   });
 
@@ -269,9 +326,46 @@ describe('the edit a sheet sends', () => {
       title: 'Sunday week review',
       days: ['mon', 'sun'],
       hour: 18,
+      sport: null,
+      minMinutes: '',
       instruction: 'Review my week and tell me what stood out.',
       push: true,
     });
+  });
+
+  it('opens a routine that runs after an activity on its sport and shortest time', () => {
+    const draft = routineDraft(afterRides());
+    expect({ sport: draft.sport, minMinutes: draft.minMinutes, days: draft.days }).toEqual({ sport: 'cycling', minMinutes: '90', days: [] });
+  });
+
+  it('sends an activity routine’s filter whole when its sport or shortest time moved, and never days or an hour', () => {
+    const r = afterRides();
+    const draft = routineDraft(r);
+    expect(routineDraftUpdate(r, draft)).toEqual({});
+    expect(routineDraftUpdate(r, { ...draft, sport: 'running' })).toEqual({ event: { sport: 'running', min_minutes: 90 } });
+    expect(routineDraftUpdate(r, { ...draft, minMinutes: ' 60 ' })).toEqual({ event: { sport: 'cycling', min_minutes: 60 } });
+    expect(routineDraftUpdate(r, { ...draft, sport: null, minMinutes: '' })).toEqual({ event: { sport: null, min_minutes: null } });
+    expect(routineDraftUpdate(r, { ...draft, days: ['mon'], hour: 7 })).toEqual({});
+    // A scheduled routine has no filter to send, whatever its draft holds.
+    const scheduled = routine();
+    expect(routineDraftUpdate(scheduled, { ...routineDraft(scheduled), sport: 'running', minMinutes: '30' })).toEqual({});
+  });
+
+  it('holds back a shortest activity that is not whole minutes from 10 to 600, and lets an empty one through', () => {
+    const r = afterRides();
+    const draft = routineDraft(r);
+    for (const minMinutes of ['9', '601', '90.5', 'ninety', '-30']) {
+      expect(routineDraftProblems(r, { ...draft, minMinutes }).minRange).toBe(true);
+      expect(routineDraftUpdate(r, { ...draft, minMinutes })).toEqual({});
+    }
+    for (const minMinutes of ['', '10', '600']) {
+      expect(routineDraftProblems(r, { ...draft, minMinutes }).minRange).toBe(false);
+    }
+    expect(draftMinMinutes('')).toBeNull();
+    expect(draftMinMinutes('10')).toBe(10);
+    expect(draftMinMinutes('601')).toBeUndefined();
+    // An activity routine has no day to pick: none is not a problem for it.
+    expect(routineDraftProblems(r, draft).noDay).toBe(false);
   });
 
   it('switches a day on or off, keeping week order', () => {
@@ -315,14 +409,22 @@ describe('the edit a sheet sends', () => {
       instruction: null,
       controls: { ...ALL_CONTROLS, days: false, instruction: false, push: false, delete: false },
     });
-    const draft = { title: 'Mine', days: ['mon' as const], hour: 6, instruction: 'Do something else entirely.', push: false };
+    const draft = {
+      title: 'Mine',
+      days: ['mon' as const],
+      hour: 6,
+      sport: 'running' as const,
+      minMinutes: '30',
+      instruction: 'Do something else entirely.',
+      push: false,
+    };
     expect(routineDraftUpdate(brief, draft)).toEqual({ hour: 6 });
   });
 
   it('holds back a draft with no day or an instruction outside its bounds', () => {
     const r = routine();
     const draft = routineDraft(r);
-    expect(routineDraftProblems(r, draft)).toEqual({ noDay: false, instructionLength: false });
+    expect(routineDraftProblems(r, draft)).toEqual({ noDay: false, minRange: false, instructionLength: false });
     expect(routineDraftProblems(r, { ...draft, days: [] }).noDay).toBe(true);
     expect(routineDraftProblems(r, { ...draft, instruction: 'Too short' }).instructionLength).toBe(true);
     expect(routineDraftProblems(r, { ...draft, instruction: 'x '.repeat(600) }).instructionLength).toBe(true);
@@ -333,7 +435,11 @@ describe('the edit a sheet sends', () => {
 
   it('judges only the fields the routine lets its owner change', () => {
     const brief = routine({ kind: 'morning_brief', instruction: null, controls: { ...ALL_CONTROLS, days: false, instruction: false } });
-    expect(routineDraftProblems(brief, { ...routineDraft(brief), days: [] })).toEqual({ noDay: false, instructionLength: false });
+    expect(routineDraftProblems(brief, { ...routineDraft(brief), days: [], minMinutes: 'x' })).toEqual({
+      noDay: false,
+      minRange: false,
+      instructionLength: false,
+    });
   });
 });
 
@@ -459,6 +565,8 @@ describe('the catalogue behind the Routines section', () => {
     ...Object.values(ROUTINE_BUILT_IN_NAME_KEY),
     ...Object.values(ROUTINE_BUILT_IN_ABOUT_KEY),
     ...Object.values(ROUTINE_LAST_RUN_KEY),
+    ...Object.values(ROUTINE_SPORT_NAME_KEY),
+    ...Object.values(ROUTINE_EVENT_KEY).flatMap((keys) => [keys.plain, keys.timed]),
   ];
 
   for (const [locale, catalogue] of Object.entries(CATALOGUES)) {

@@ -1,5 +1,5 @@
 // ABOUTME: The server's one SessionLandedSink — what happens when a live write lands a workout for an athlete
-// ABOUTME: Runs the coach's landing post when one is installed, and the per-session digest unless that post replaced it
+// ABOUTME: Runs the landing on the routine engine when one is installed, and the per-session digest unless a post replaced it
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -13,12 +13,14 @@
 //! [`SessionLandedSink`](pierre_tool_runtime::runtime::SessionLandedSink) or
 //! the push worker. This router is that sink, in every build:
 //!
-//! - with the coach's landing post installed
-//!   ([`crate::services::activity_landed_post::install_activity_landed`]), the
-//!   post runs first; a post that was stored replaces the athlete's
-//!   per-session digest unless `activity_landed.digest` says `keep_digest`;
+//! - with the routine engine installed
+//!   ([`crate::services::routine_engine::install_routine_engine`]), the
+//!   landing runs on it first: the routines the athlete built to run after an
+//!   activity, then the reaction to the workout. A reaction that was stored
+//!   replaces the athlete's per-session digest unless
+//!   `activity_landed.digest` says `keep_digest`;
 //! - otherwise — every test resource, a build without messaging, an athlete
-//!   with no coach thread, a landing the post skipped or withheld — the
+//!   with no coach thread, a landing the reaction skipped or withheld — the
 //!   per-session digest is sent as it always was, so the notifications the
 //!   athlete's persona held back return.
 
@@ -48,9 +50,9 @@ use pierre_services::notification_digest_scheduler;
 use tracing::warn;
 
 #[cfg(feature = "client-messaging")]
-use crate::services::activity_landed_post::ActivityLandedPoster;
-#[cfg(feature = "client-messaging")]
 use crate::services::post_delivery::PostAthlete;
+#[cfg(feature = "client-messaging")]
+use crate::services::routine_engine::RoutineEngine;
 
 /// The per-session digest's handles: what the digest reads and sends with.
 #[cfg(feature = "client-notifications")]
@@ -75,17 +77,17 @@ impl fmt::Debug for SessionDigest {
     }
 }
 
-/// The server's one [`SessionLandedSink`]. It always exists; the coach's
-/// landing post is layered on at install.
+/// The server's one [`SessionLandedSink`]. It always exists; the routine
+/// engine is layered on at install.
 #[derive(Default)]
 pub struct SessionLandedRouter {
     /// The per-session digest a landing sends when no post replaced it.
     #[cfg(feature = "client-notifications")]
     digest: Option<SessionDigest>,
-    /// The coach's landing post, installed once the composition root exists;
-    /// shared with every landing task the router runs it on.
+    /// The routine engine, installed once the composition root exists;
+    /// shared with every landing task the router runs on it.
     #[cfg(feature = "client-messaging")]
-    poster: OnceLock<Arc<ActivityLandedPoster>>,
+    engine: OnceLock<Arc<RoutineEngine>>,
 }
 
 impl fmt::Debug for SessionLandedRouter {
@@ -106,11 +108,12 @@ impl SessionLandedRouter {
         }
     }
 
-    /// Layer the coach's landing post on. A second install is a startup
-    /// logic bug; the first poster stays and `false` says so.
+    /// Layer the routine engine on, so a landing fires the routines an
+    /// activity fires and the reaction to it. A second install is a startup
+    /// logic bug; the first engine stays and `false` says so.
     #[cfg(feature = "client-messaging")]
-    pub fn install(&self, poster: Arc<ActivityLandedPoster>) -> bool {
-        self.poster.set(poster).is_ok()
+    pub fn install(&self, engine: Arc<RoutineEngine>) -> bool {
+        self.engine.set(engine).is_ok()
     }
 
     /// Send the athlete's per-session digest, best-effort.
@@ -151,11 +154,11 @@ impl SessionLandedSink for SessionLandedRouter {
             "a live write landed a session"
         );
         #[cfg(feature = "client-messaging")]
-        if let Some(poster) = self.poster.get() {
-            let landed = poster
-                .react(PostAthlete { user_id, tenant_id }, session)
+        if let Some(engine) = self.engine.get() {
+            let report = engine
+                .activity_landed(PostAthlete { user_id, tenant_id }, session)
                 .await;
-            if !landed.sends_digest() {
+            if !report.reaction.sends_digest() {
                 return;
             }
         }

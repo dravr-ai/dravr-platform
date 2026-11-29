@@ -13,10 +13,14 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::{
-    CheckInCadence, CustomSettings, LeftOut, Routine, RoutineKind, RoutineScope, RoutineState,
-    RunOutcome, Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
+    ActivityFilter, CheckInCadence, CustomSettings, LeftOut, Routine, RoutineKind, RoutineScope,
+    RoutineState, RoutineTrigger, RunOutcome, Schedule, SportFamily, TenantId, Weekdays,
+    MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
 };
-use pierre_database::repositories::{Activation, CustomChange, NewCustomRoutine, NewRoutineRun};
+use pierre_database::backends::factory::{Database, DatabaseBackend};
+use pierre_database::repositories::{
+    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NewRoutineRun, NextFiring,
+};
 use pierre_database::RepositoryRegistry;
 use uuid::Uuid;
 
@@ -33,6 +37,7 @@ fn titled(title: &str) -> CustomSettings {
         title: title.to_owned(),
         asks: false,
         push: true,
+        on: None,
     }
 }
 
@@ -52,7 +57,7 @@ async fn ask(
                 owner,
                 scope: RoutineScope::Me,
                 subject: None,
-                schedule: daily_at(7),
+                trigger: RoutineTrigger::Schedule(daily_at(7)),
                 instruction: INSTRUCTION,
                 settings: &settings,
                 first_slot: Some(first_slot),
@@ -104,7 +109,7 @@ async fn set_state(
             routine.owner_user_id,
             routine.id,
             &CustomChange {
-                schedule: daily_at(7),
+                trigger: RoutineTrigger::Schedule(daily_at(7)),
                 instruction: INSTRUCTION,
                 settings: &settings,
                 state,
@@ -206,14 +211,14 @@ async fn built_in_routines_never_count_toward_the_limit() {
         .unwrap();
     repos
         .routines
-        .ensure_builtin_routine(
-            tenant_id,
-            owner,
-            RoutineKind::MorningBrief,
-            RoutineScope::Roster,
-            daily_at(MORNING_BRIEF_HOUR),
-            now,
-        )
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: tenant_id,
+            owner: owner,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(daily_at(MORNING_BRIEF_HOUR)),
+            at: now,
+        })
         .await
         .unwrap();
 
@@ -362,7 +367,7 @@ async fn changing_only_the_wording_keeps_the_pending_firing() {
                 owner,
                 id,
                 &CustomChange {
-                    schedule,
+                    trigger: RoutineTrigger::Schedule(schedule),
                     instruction,
                     settings: &settings,
                     state: RoutineState::Active,
@@ -403,5 +408,238 @@ async fn changing_only_the_wording_keeps_the_pending_firing() {
         moved.schedule(),
         Some(daily_at(6)),
         "bug: the new hour was not stored"
+    );
+}
+
+/// Swap the unique index that keeps a built-in kind to one row per owner for
+/// the two a later migration replaces it with (one per person, one per
+/// group), as that migration does.
+async fn swap_the_builtin_index(db: &Database) {
+    const STATEMENTS: [&str; 3] = [
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_routines_builtin_per_person \
+         ON routines (tenant_id, owner_user_id, kind) WHERE kind <> 'custom' AND scope <> 'group'",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_routines_builtin_per_group \
+         ON routines (tenant_id, scope_ref, kind) WHERE scope = 'group'",
+        "DROP INDEX IF EXISTS idx_routines_builtin_per_owner",
+    ];
+    for statement in STATEMENTS {
+        match db.backend() {
+            DatabaseBackend::SQLite(inner) => {
+                sqlx::query(statement).execute(inner.pool()).await.unwrap();
+            }
+            #[cfg(feature = "postgresql")]
+            DatabaseBackend::PostgreSQL(inner) => {
+                sqlx::query(statement).execute(inner.pool()).await.unwrap();
+            }
+        }
+    }
+}
+
+/// The rollback floor for the index swap: once that index is replaced, a
+/// write that named it fails every cadence change and every brief ensure.
+/// These writes name none, so they hold on the old index and on the new ones.
+#[tokio::test]
+async fn the_cadence_write_survives_a_changed_unique_index() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    swap_the_builtin_index(&db).await;
+
+    for cadence in [CheckInCadence::Daily, CheckInCadence::Weekly] {
+        repos
+            .check_in_preferences
+            .set_check_in_cadence(tenant_id, owner, cadence, Timestamp::now())
+            .await
+            .unwrap_or_else(|e| panic!("bug: setting the cadence to {cadence:?} failed: {e}"));
+    }
+    let brief = NewBuiltinRoutine {
+        tenant_id,
+        owner,
+        kind: RoutineKind::MorningBrief,
+        scope: RoutineScope::Roster,
+        trigger: RoutineTrigger::Schedule(daily_at(MORNING_BRIEF_HOUR)),
+        at: Timestamp::now(),
+    };
+    let created = [
+        repos.routines.ensure_builtin_routine(&brief).await.unwrap(),
+        repos.routines.ensure_builtin_routine(&brief).await.unwrap(),
+    ];
+
+    assert_eq!(
+        created,
+        [true, false],
+        "bug: a brief was not created once, then left alone, on the swapped index"
+    );
+    let routines = repos.routines.routines_of(tenant_id, owner).await.unwrap();
+    let check_ins: Vec<&Routine> = routines
+        .iter()
+        .filter(|routine| routine.kind == RoutineKind::CheckIn)
+        .collect();
+    assert_eq!(
+        check_ins.len(),
+        1,
+        "bug: two cadence writes left other than one check-in routine"
+    );
+    assert_eq!(
+        check_ins[0].schedule().map(|schedule| schedule.days()),
+        Some(Weekdays::of_cadence(CheckInCadence::Weekly)),
+        "bug: the check-in is not on the cadence written last"
+    );
+}
+
+/// The same two writes on the index as it stands today: the second cadence
+/// replaces the first on the one row, and unschedules it.
+#[tokio::test]
+async fn a_second_cadence_write_moves_the_one_check_in_and_unschedules_it() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let cadences = &repos.check_in_preferences;
+    cadences
+        .set_check_in_cadence(tenant_id, owner, CheckInCadence::Daily, Timestamp::now())
+        .await
+        .unwrap();
+    let first = repos
+        .routines
+        .builtin_routine(tenant_id, owner, RoutineKind::CheckIn)
+        .await
+        .unwrap()
+        .expect("bug: the cadence write created no check-in routine");
+    let slot = Timestamp::now() + Elapsed::hours(3);
+    let next = NextFiring {
+        slot: Some(slot),
+        fire: Some(slot),
+        deferrals: 0,
+    };
+    assert!(
+        repos
+            .routines
+            .schedule_routine(tenant_id, first.id, None, next, Timestamp::now())
+            .await
+            .unwrap(),
+        "bug: a fresh check-in could not be scheduled"
+    );
+
+    cadences
+        .set_check_in_cadence(tenant_id, owner, CheckInCadence::Off, Timestamp::now())
+        .await
+        .unwrap();
+
+    let after = read(repos, tenant_id, first.id).await;
+    assert_eq!(
+        (after.state, after.next_slot, after.next_fire, after.trigger),
+        (RoutineState::Paused, None, None, None),
+        "bug: a cadence of off did not pause and unschedule the same check-in row"
+    );
+}
+
+/// A routine an activity fires stores its filter and no slot, is read by the
+/// landing's own query while active, and keeps its trigger when it changes.
+#[tokio::test]
+async fn an_event_routine_is_stored_with_its_filter_and_read_only_while_active() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let (other, _) = seed_user(&db).await;
+    let rides = ActivityFilter::try_new(Some(SportFamily::Cycling), Some(90)).unwrap();
+    let settings = CustomSettings {
+        on: Some(rides),
+        ..titled("Fuelling check")
+    };
+    let Activation::Done(id) = repos
+        .routines
+        .create_custom_routine(
+            &NewCustomRoutine {
+                tenant_id,
+                owner,
+                scope: RoutineScope::Me,
+                subject: None,
+                trigger: RoutineTrigger::ActivityLanded(rides),
+                instruction: INSTRUCTION,
+                settings: &settings,
+                first_slot: None,
+                at: Timestamp::now(),
+            },
+            MAX_ACTIVE_CUSTOM_ROUTINES,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("bug: an event routine under the limit was not created");
+    };
+    built(repos, tenant_id, owner).await;
+
+    let fired_by_an_activity = |who: Uuid| async move {
+        let routines = repos.routines.event_routines(tenant_id, who).await.unwrap();
+        routines
+            .into_iter()
+            .map(|routine| routine.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        fired_by_an_activity(owner).await,
+        [id],
+        "bug: the owner's event routine is not read, or their scheduled one is read with it"
+    );
+    assert!(
+        fired_by_an_activity(other).await.is_empty(),
+        "bug: another user was handed this owner's event routine"
+    );
+    let stored = read(repos, tenant_id, id).await;
+    assert_eq!(
+        (stored.trigger, stored.next_slot, stored.next_fire),
+        (Some(RoutineTrigger::ActivityLanded(rides)), None, None),
+        "bug: an event routine does not read back its filter with no slot"
+    );
+    assert_eq!(
+        repos
+            .routines
+            .count_active_custom(tenant_id, owner)
+            .await
+            .unwrap(),
+        2,
+        "bug: an event routine does not count toward its owner's limit"
+    );
+
+    let runs = ActivityFilter::try_new(Some(SportFamily::Running), None).unwrap();
+    let narrowed = CustomSettings {
+        on: Some(runs),
+        ..titled("Run check")
+    };
+    let paused = repos
+        .routines
+        .update_custom_routine(
+            tenant_id,
+            owner,
+            id,
+            &CustomChange {
+                trigger: RoutineTrigger::ActivityLanded(runs),
+                instruction: INSTRUCTION,
+                settings: &narrowed,
+                state: RoutineState::Paused,
+                next: None,
+            },
+            MAX_ACTIVE_CUSTOM_ROUTINES,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        paused,
+        Activation::Done(true),
+        "bug: an event routine could not be changed"
+    );
+    let after = read(repos, tenant_id, id).await;
+    assert_eq!(
+        (after.trigger, after.state),
+        (
+            Some(RoutineTrigger::ActivityLanded(runs)),
+            RoutineState::Paused
+        ),
+        "bug: a changed event routine lost its trigger or did not take its filter"
+    );
+    assert!(
+        fired_by_an_activity(owner).await.is_empty(),
+        "bug: a paused event routine is still read by a landing"
     );
 }

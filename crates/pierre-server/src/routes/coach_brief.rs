@@ -33,7 +33,7 @@ use pierre_core::models::{
     BriefSettings, Routine, RoutineKind, RoutineRun, RoutineScope, RoutineState, RoutineTrigger,
     RunOutcome, Schedule, TenantId, Weekdays, MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR,
 };
-use pierre_database::repositories::RoutineChange;
+use pierre_database::repositories::{NewBuiltinRoutine, RoutineChange};
 use pierre_middleware::AuthenticatedUser;
 use pierre_services::coach_attention::AttentionKind;
 use serde::{Deserialize, Serialize};
@@ -247,9 +247,8 @@ impl Current {
     fn of(routine: &Routine) -> Self {
         let hour = routine
             .trigger
-            .map_or(MORNING_BRIEF_HOUR, |trigger| match trigger {
-                RoutineTrigger::Schedule(schedule) => schedule.hour(),
-            });
+            .and_then(RoutineTrigger::schedule)
+            .map_or(MORNING_BRIEF_HOUR, |schedule| schedule.hour());
         Self {
             state: routine.state,
             hour,
@@ -309,14 +308,14 @@ async fn coach_brief(resources: &ServerContext, coach: Uuid) -> AppResult<Routin
     let now = Timestamp::now();
     repos
         .routines
-        .ensure_builtin_routine(
-            home,
-            coach,
-            RoutineKind::MorningBrief,
-            RoutineScope::Roster,
-            schedule,
-            now,
-        )
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: home,
+            owner: coach,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(schedule),
+            at: now,
+        })
         .await?;
     if let Some(engine) = resources.mcp.routines.get() {
         engine
