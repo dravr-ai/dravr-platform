@@ -23,13 +23,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_config::activity_landed::{LandingDigest, DIGEST_KEY};
+use pierre_config::admin_types::ConfigScope;
 use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT, KEY_PLATFORM_POST_ROUTINE_EVENT_PROMPT,
 };
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
-    ActivityFilter, AddMessageParams, CustomDraft, PostPurpose, Routine, RoutineKind, RoutineScope,
-    RoutineState, RunOutcome, SportFamily, SportType, TenantId, SUPPORTED_LOCALES,
+    ActivityFilter, AddMessageParams, CheckInCadence, CustomDraft, PostPurpose, Routine,
+    RoutineKind, RoutineScope, RoutineState, RunOutcome, SportFamily, SportType, TenantId,
+    SUPPORTED_LOCALES,
 };
 use pierre_core::transport::TransportPolicy;
 use pierre_database::backends::factory::DatabaseBackend;
@@ -45,8 +48,10 @@ use pierre_mcp_server::services::routine_waker::Wake;
 use pierre_services::live_activities::LandedSession;
 use pierre_services::personal_thread::find_personal_thread;
 use pierre_services::user_routines::{self, Owner, RoutineScheduler, Written};
+use serde_json::json;
 use uuid::Uuid;
 
+use crate::activity_landed_post_test::configure;
 use crate::common;
 use crate::messaging_fixtures::{seed_conversation, seed_user, CapturingChannel, FakeResolver};
 use crate::recording_post::{Asked, RecordingPost};
@@ -412,8 +417,8 @@ async fn a_routine_that_posts_replaces_the_built_in_reaction_for_that_ride() {
         "bug: one ride posted other than once"
     );
     assert!(
-        report.reaction.sends_digest(),
-        "bug: a reaction that did not post held the per-session digest back"
+        !report.sends_digest(),
+        "bug: the athlete's own post for the ride left the per-session digest to go beside it"
     );
 }
 
@@ -820,7 +825,7 @@ async fn a_first_landing_creates_the_reactions_routine_and_a_second_creates_no_o
 
 /// Pause `routine` in its row. No setting of the athlete's writes this state
 /// on the reaction's routine (it is not listed to them); a row that carries
-/// it was paused by an operator.
+/// it was paused by an admin.
 async fn pause_row(desk: &Desk, routine: &Routine) {
     const PAUSE: &str = "UPDATE routines SET state = 'paused' WHERE tenant_id = $1 AND id = $2";
     match desk.resources.agent.database.backend() {
@@ -892,7 +897,7 @@ async fn a_paused_reaction_posts_nothing_and_the_athletes_routine_still_fires() 
         "bug: a paused reaction ran, or was skipped for another reason"
     );
     assert!(
-        paused.reaction.sends_digest(),
+        paused.sends_digest(),
         "bug: a paused reaction held back the per-session digest"
     );
     assert_eq!(
@@ -919,5 +924,243 @@ async fn a_paused_reaction_posts_nothing_and_the_athletes_routine_still_fires() 
         desk.reaction_turns(user_id).len(),
         1,
         "bug: the paused reaction ran once the athlete's routine had fired"
+    );
+}
+
+/// The same activity lands twice within seconds, on two replicas. The
+/// routine's own first post fills the day's cap, so at the second landing the
+/// cap would hold it. Its claim is read before its gates, so the second
+/// landing still sees that the routine answered this ride, and the built-in
+/// reaction, which the cap never holds, does not post beside it.
+#[tokio::test]
+async fn a_second_landing_the_cap_would_hold_still_stands_the_reaction_down() {
+    let desk = posting_desk().await;
+    let (user_id, tenant_id, _) = desk.athlete().await;
+    let routine = desk.after(user_id, tenant_id, None, None).await;
+    let now = noon_today();
+    let claims = &desk.resources.common.repos.platform_post_claims;
+    for post in 1..ATHLETE_DAILY_CAP {
+        // One post short of the cap: the routine's own post is the last one.
+        let subject = format!("earlier:{post}");
+        let at = now - Elapsed::hours(3);
+        let purpose = PostPurpose::Routine.as_str();
+        let lease = claims
+            .claim_platform_post_once(tenant_id, user_id, purpose, &subject, at, at)
+            .await
+            .unwrap()
+            .expect("bug: a fresh claim was refused");
+        claims
+            .mark_platform_post_posted(tenant_id, user_id, purpose, &subject, &lease, at)
+            .await
+            .unwrap();
+    }
+    let ride = landed("r1", SportType::Ride, 60, now);
+
+    let first = desk
+        .engine
+        .land(user_id, tenant_id, ride.clone(), now)
+        .await;
+    let second = desk.engine.land(user_id, tenant_id, ride, now).await;
+
+    assert_eq!(
+        first.routines,
+        [(routine.id, WakeOutcome::Posted(PostSurface::InApp))],
+        "bug: the routine did not take the day's last post"
+    );
+    assert_eq!(
+        second.routines,
+        [(routine.id, WakeOutcome::Skipped)],
+        "bug: the second landing was judged by the cap, not by the routine's claim on the ride"
+    );
+    assert_eq!(
+        second.reaction,
+        Landed::Skipped(SkipReason::Superseded),
+        "bug: the reaction posted beside the routine's own post for the same ride"
+    );
+    assert!(
+        desk.reaction_turns(user_id).is_empty(),
+        "bug: the built-in reaction ran a turn for a ride the routine answered"
+    );
+    assert_eq!(
+        desk.last_outcome(&routine).await,
+        Some(RunOutcome::Posted),
+        "bug: the second landing recorded a run over the one that posted"
+    );
+}
+
+/// A first landing a gate holds leaves no claim behind: the reaction is not
+/// stood down for that ride, and the routine is owed again for it once the
+/// gate is open, as it is for any other ride.
+#[tokio::test]
+async fn a_routine_a_gate_held_keeps_no_claim_on_that_ride() {
+    let desk = posting_desk().await;
+    let (user_id, tenant_id, _) = desk.athlete().await;
+    let routine = desk.after(user_id, tenant_id, None, None).await;
+    let now = noon_today();
+    let claims = &desk.resources.common.repos.platform_post_claims;
+    for post in 0..ATHLETE_DAILY_CAP {
+        let subject = format!("earlier:{post}");
+        let at = now - Elapsed::hours(3);
+        let purpose = PostPurpose::Routine.as_str();
+        let lease = claims
+            .claim_platform_post_once(tenant_id, user_id, purpose, &subject, at, at)
+            .await
+            .unwrap()
+            .expect("bug: a fresh claim was refused");
+        claims
+            .mark_platform_post_posted(tenant_id, user_id, purpose, &subject, &lease, at)
+            .await
+            .unwrap();
+    }
+    let ride = landed("r1", SportType::Ride, 60, now);
+
+    let held = desk
+        .engine
+        .land(user_id, tenant_id, ride.clone(), now)
+        .await;
+
+    assert_eq!(
+        held.routines,
+        [(routine.id, WakeOutcome::Held(HoldReason::DailyCap))],
+        "bug: a routine past the daily cap was not held"
+    );
+    assert!(
+        matches!(held.reaction, Landed::Posted(..)),
+        "bug: a routine the cap only held stood the reaction down: {:?}",
+        held.reaction
+    );
+    // The next local day the cap is open again: the same ride, landing again
+    // inside its two days, finds no claim of the held firing in its way.
+    let tomorrow = now + Elapsed::days(1);
+    let again = desk.engine.land(user_id, tenant_id, ride, tomorrow).await;
+    assert_eq!(
+        again.routines,
+        [(routine.id, WakeOutcome::Posted(PostSurface::InApp))],
+        "bug: a held firing left a claim that stopped the routine for that ride"
+    );
+}
+
+/// The ruling: a post the athlete's own routine stores for an activity
+/// replaces the per-session digest as the reaction's post does, under the
+/// same setting. `keep_digest`, set for one athlete, sends both.
+#[tokio::test]
+async fn a_routines_post_replaces_the_digest_unless_the_setting_keeps_it() {
+    let desk = posting_desk().await;
+    let (replaced, replaced_tenant, _) = desk.athlete().await;
+    let (kept, kept_tenant, _) = desk.athlete().await;
+    desk.after(replaced, replaced_tenant, None, None).await;
+    desk.after(kept, kept_tenant, None, None).await;
+    let kept_id = kept.to_string();
+    configure(
+        &desk.resources,
+        ConfigScope::User(&kept_id),
+        &[(DIGEST_KEY, json!("keep_digest"))],
+    )
+    .await;
+    let now = Timestamp::now();
+    let ride = landed("r1", SportType::Ride, 60, now);
+
+    let report = desk
+        .engine
+        .land(replaced, replaced_tenant, ride.clone(), now)
+        .await;
+    assert_eq!(
+        (report.reaction, report.routine_post),
+        (
+            Landed::Skipped(SkipReason::Superseded),
+            Some(LandingDigest::ReplaceDigest)
+        ),
+        "bug: the routine's post did not resolve the default digest mode, or the reaction ran"
+    );
+    assert!(
+        !report.sends_digest(),
+        "bug: under replace_digest the routine's post left the digest to go beside it"
+    );
+
+    let report = desk.engine.land(kept, kept_tenant, ride, now).await;
+    assert_eq!(
+        report.routine_post,
+        Some(LandingDigest::KeepDigest),
+        "bug: the athlete's keep_digest override was not read for their routine's post"
+    );
+    assert!(
+        report.sends_digest(),
+        "bug: under keep_digest the digest did not go beside the routine's post"
+    );
+}
+
+/// Only a stored post replaces the digest. A routine that was held, had
+/// nothing to report or was withheld replaces nothing: with no reaction
+/// posting either (the cadence is off), the digest goes.
+#[tokio::test]
+async fn a_routine_that_posts_nothing_leaves_the_digest_to_go() {
+    let now = Timestamp::now();
+    for (voice, expected) in [
+        (RecordingPost::silent(), WakeOutcome::Empty),
+        (
+            RecordingPost::posting(false),
+            WakeOutcome::Withheld(PostSurface::InApp),
+        ),
+    ] {
+        let desk = desk(voice, RecordingPost::posting(true)).await;
+        let (user_id, tenant_id, _) = desk.athlete().await;
+        let routine = desk.after(user_id, tenant_id, None, None).await;
+        desk.resources
+            .common
+            .repos
+            .check_in_preferences
+            .set_check_in_cadence(tenant_id, user_id, CheckInCadence::Off, now)
+            .await
+            .unwrap();
+        let report = desk
+            .engine
+            .land(
+                user_id,
+                tenant_id,
+                landed("r1", SportType::Ride, 60, now),
+                now,
+            )
+            .await;
+        assert_eq!(
+            (
+                report.routines.as_slice(),
+                report.reaction,
+                report.routine_post
+            ),
+            (
+                [(routine.id, expected)].as_slice(),
+                Landed::Skipped(SkipReason::CadenceOff),
+                None
+            ),
+            "bug: a routine that stored no post is reported as having posted"
+        );
+        assert!(
+            report.sends_digest(),
+            "bug: a routine that stored no post ({expected:?}) held the digest back"
+        );
+    }
+
+    let desk = posting_desk().await;
+    let (user_id, tenant_id, thread) = desk.athlete().await;
+    let routine = desk.after(user_id, tenant_id, None, None).await;
+    desk.writes(user_id, tenant_id, &thread).await;
+    let later = Timestamp::now() + Elapsed::minutes(10);
+    let report = desk
+        .engine
+        .land(
+            user_id,
+            tenant_id,
+            landed("r1", SportType::Ride, 60, later),
+            later,
+        )
+        .await;
+    assert_eq!(
+        report.routines,
+        [(routine.id, WakeOutcome::Held(HoldReason::MidConversation))],
+        "bug: a routine fired into a conversation its owner was in"
+    );
+    assert!(
+        report.routine_post.is_none() && report.sends_digest(),
+        "bug: a held routine held the digest back"
     );
 }

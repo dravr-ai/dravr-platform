@@ -273,23 +273,27 @@ impl ParkedDraft {
     /// validate one: a draft is checked when it is parked and when it is
     /// confirmed.
     fn validated(&self) -> Result<CustomDraft, DraftRefusal> {
-        match self.event {
-            Some(filter) => CustomDraft::try_after_activity(
-                filter,
-                &self.instruction,
-                Some(&self.title),
-                RoutineScope::Me,
-                self.asks,
-            ),
-            None => CustomDraft::try_new(
-                self.weekdays(),
-                self.hour,
-                &self.instruction,
-                Some(&self.title),
-                RoutineScope::Me,
-                self.asks,
-            ),
-        }
+        self.event.map_or_else(
+            || {
+                CustomDraft::try_new(
+                    self.weekdays(),
+                    self.hour,
+                    &self.instruction,
+                    Some(&self.title),
+                    RoutineScope::Me,
+                    self.asks,
+                )
+            },
+            |filter| {
+                CustomDraft::try_after_activity(
+                    filter,
+                    &self.instruction,
+                    Some(&self.title),
+                    RoutineScope::Me,
+                    self.asks,
+                )
+            },
+        )
     }
 }
 

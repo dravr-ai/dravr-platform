@@ -622,10 +622,12 @@ pub const KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT: &str = "platform_post.activi
 /// the answer to give when there is nothing to say.
 pub const KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT: &str = "platform_post.routine.custom_prompt";
 
-/// Key: the instruction a routine built with the agent runs on when an
-/// activity landing fired it (carnet#1795). `{0}` = the instruction its owner
-/// agreed with the agent, `{1}` = the workout's local start
-/// (`YYYY-MM-DD HH:MM`), `{2}` = its activity id, `{3}` = its provider key.
+/// Key: the instruction a routine runs on when an activity fired it
+/// (carnet#1795).
+///
+/// `{0}` = the instruction its owner agreed with the agent, `{1}` = the
+/// workout's local start (`YYYY-MM-DD HH:MM`), `{2}` = its activity id,
+/// `{3}` = its provider key.
 ///
 /// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word,
 /// as [`KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT`] does.

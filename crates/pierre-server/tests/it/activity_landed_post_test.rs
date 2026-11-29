@@ -210,7 +210,7 @@ async fn serve(
 
 /// Write `parameters` for `scope` through the service `pierre-cli config set`
 /// calls.
-async fn configure(
+pub(crate) async fn configure(
     resources: &ServerContext,
     scope: ConfigScope<'_>,
     parameters: &[(&str, Value)],

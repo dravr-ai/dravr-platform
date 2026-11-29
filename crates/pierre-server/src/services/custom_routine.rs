@@ -42,8 +42,9 @@
 //! ([`crate::services::routine_claim`]): a scheduled routine claims its day,
 //! so a wake delivered twice runs one turn; a routine an activity fired
 //! claims that activity, so a ride that lands twice runs one turn and two
-//! rides in a day run two. Only a firing nothing could be attempted for
-//! releases its claim.
+//! rides in a day run two. The engine takes that claim before its gates run
+//! and hands it here ([`LandedFiring`]). Only a firing nothing could be
+//! attempted for releases its claim.
 
 use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
 use dravr_tronc::dates::{Timestamp, Zone};
@@ -87,17 +88,31 @@ pub(crate) enum CustomRun {
     ScopeNotRun,
 }
 
+/// The activity that fired a routine, and the routine's claim on it.
+///
+/// The engine takes the claim before its gates run, so a second landing of
+/// the same activity is recognised whatever the gates would say by then.
+pub(crate) struct LandedFiring<'a> {
+    /// The landing.
+    pub session: &'a LandedSession,
+    /// The routine's claim on that activity, already taken.
+    pub claim: RoutineClaim<'a>,
+}
+
 /// Fire `routine` at `now` on its owner's clock `zone`: claim the firing, run
 /// its instruction as a read-only turn, and mark the claim posted when the
-/// reply was stored. `landed` is the activity that fired it, for a routine an
-/// activity fires; `None` for a scheduled one, which claims its day.
-pub(crate) async fn run_custom_routine(
-    resources: &ServerContext,
+/// reply was stored.
+///
+/// `landed` is the activity that fired it and the claim already taken on it,
+/// for a routine an activity fires; `None` for a scheduled one, which claims
+/// its day here.
+pub(crate) async fn run_custom_routine<'a>(
+    resources: &'a ServerContext,
     poster: RoutinePoster<'_>,
     routine: &Routine,
     zone: &Zone,
     now: Timestamp,
-    landed: Option<&LandedSession>,
+    landed: Option<LandedFiring<'a>>,
 ) -> CustomRun {
     let (Some(custom), RoutineScope::Me) = (routine.custom.as_ref(), routine.scope) else {
         warn!(
@@ -105,6 +120,9 @@ pub(crate) async fn run_custom_routine(
             scope = routine.scope.as_str(),
             "Custom routine: only a routine about its owner, with an instruction, is run"
         );
+        if let Some(landed) = landed {
+            landed.claim.release().await;
+        }
         // LIMITATION(registre#1886): a routine about one athlete or the roster is modelled but never run; coach routines (slice 6 of the Routines build) add the reads and delete this.
         return CustomRun::ScopeNotRun;
     };
@@ -120,16 +138,15 @@ pub(crate) async fn run_custom_routine(
         debug!(routine_id = %routine.id, "Custom routine skipped: no data to read yet");
         return CustomRun::NoData;
     }
-    let claimed = match landed {
-        Some(session) => RoutineClaim::activity(resources, routine, session, now).await,
-        None => RoutineClaim::day(resources, routine, zone, now).await,
+    let (claim, session) = match landed {
+        Some(landed) => (landed.claim, Some(landed.session)),
+        None => match RoutineClaim::day(resources, routine, zone, now).await {
+            Ok(claim) => (claim, None),
+            Err(ClaimRefusal::AlreadyClaimed) => return CustomRun::AlreadyClaimed,
+            Err(ClaimRefusal::Failed) => return CustomRun::Unattempted,
+        },
     };
-    let claim = match claimed {
-        Ok(claim) => claim,
-        Err(ClaimRefusal::AlreadyClaimed) => return CustomRun::AlreadyClaimed,
-        Err(ClaimRefusal::Failed) => return CustomRun::Unattempted,
-    };
-    let workout = landed.map(|session| Workout {
+    let workout = session.map(|session| Workout {
         start: zone.format_with(session.start, &LOCAL_MINUTE),
         session,
     });
@@ -156,6 +173,17 @@ pub(crate) async fn run_custom_routine(
         intent,
     )
     .await;
+    settle(claim, outcome, now).await
+}
+
+/// What a firing came to once its turn ended as `outcome`: the claim is
+/// marked posted when the reply was stored, released when nothing could be
+/// attempted, and kept otherwise, so a turn that ran is not run again.
+async fn settle(
+    claim: RoutineClaim<'_>,
+    outcome: Option<(PostSurface, PostEnd)>,
+    now: Timestamp,
+) -> CustomRun {
     match outcome {
         None => {
             claim.release().await;
@@ -179,9 +207,11 @@ struct Workout<'a> {
 }
 
 /// The prompt `custom` runs on in `locale`: its instruction inside the
-/// platform's wrapper, the one that names `workout` when an activity fired
-/// it. `None` (logged) when the catalogue carries no such wrapper in that
-/// language.
+/// platform's wrapper.
+///
+/// The wrapper is the one that names `workout` when an activity fired the
+/// routine. `None` (logged) when the catalogue carries no such wrapper in
+/// that language.
 ///
 /// The instruction is its owner's text as a model drafted it, so it is
 /// defanged like anything a person typed: it cannot imitate a block the
@@ -208,16 +238,18 @@ fn custom_prompt(
         return None;
     }
     let instruction = defang_athlete_text(&custom.instruction);
-    Some(match workout {
-        Some(workout) => format_template(
-            &wrapper,
-            &[
-                instruction.as_ref(),
-                &workout.start,
-                &workout.session.activity_id,
-                &workout.session.provider,
-            ],
-        ),
-        None => format_template(&wrapper, &[instruction.as_ref()]),
-    })
+    Some(workout.map_or_else(
+        || format_template(&wrapper, &[instruction.as_ref()]),
+        |workout| {
+            format_template(
+                &wrapper,
+                &[
+                    instruction.as_ref(),
+                    &workout.start,
+                    &workout.session.activity_id,
+                    &workout.session.provider,
+                ],
+            )
+        },
+    ))
 }

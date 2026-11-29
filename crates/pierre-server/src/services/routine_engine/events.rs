@@ -14,9 +14,13 @@
 //!    [`LANDED_FRESH_FOR`] is a reconnect catching up: neither fires
 //!    anything. Nor does a landing for an account that is not active.
 //! 2. **The routines the athlete built** to run after an activity, oldest
-//!    first, each whose filter lets the workout through. Quiet hours and a
-//!    conversation the athlete is in skip one, and so does the daily cap;
-//!    past them it claims the activity and runs its instruction read-only.
+//!    first, each whose filter lets the workout through. Each claims the
+//!    activity first, so it runs once however often the activity lands.
+//!    Quiet hours and a conversation the athlete is in then skip one, and so
+//!    does the daily cap, each releasing the claim; past them it runs its
+//!    instruction read-only. A post it stores replaces the per-session
+//!    digest as the reaction's does, under the same `activity_landed.digest`
+//!    setting.
 //! 3. **The built-in reaction.** It stands down when one of those routines
 //!    posted for this activity: what the athlete asked for replaces the
 //!    generic reaction. It stands down too when one of them had already
@@ -39,6 +43,7 @@
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Timestamp, Zone};
+use pierre_config::activity_landed::LandingDigest;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
     ActivityFilter, LeftOut, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
@@ -53,11 +58,13 @@ use super::report::{record_run, report_empty, report_fired, report_held};
 use super::{HoldReason, RoutineEngine, WakeOutcome};
 use crate::mcp::resources::ServerContext;
 use crate::services::activity_landed_post::{
-    active_zone, cadence_is_off, run_landing, Landed, LandingGround, SkipReason, LANDED_FRESH_FOR,
+    active_zone, cadence_is_off, landing_digest, run_landing, Landed, LandingGround, SkipReason,
+    LANDED_FRESH_FOR,
 };
 use crate::services::check_in_post::RoutinePoster;
-use crate::services::custom_routine::{run_custom_routine, CustomRun};
+use crate::services::custom_routine::{run_custom_routine, CustomRun, LandedFiring};
 use crate::services::post_delivery::PostAthlete;
+use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 use crate::services::routine_gates::{gate, Gate, Recipient};
 
 /// What one landing came to.
@@ -68,6 +75,9 @@ pub struct LandingReport {
     /// Each routine the athlete built that the activity fired, oldest first,
     /// and what its firing did.
     pub routines: Vec<(Uuid, WakeOutcome)>,
+    /// The digest mode resolved for the athlete when one of those routines
+    /// stored a post for this activity; `None` when none did.
+    pub routine_post: Option<LandingDigest>,
 }
 
 impl LandingReport {
@@ -76,7 +86,19 @@ impl LandingReport {
         Self {
             reaction: Landed::Skipped(reason),
             routines: Vec::new(),
+            routine_post: None,
         }
+    }
+
+    /// Whether the per-session digest still goes after this landing: always,
+    /// unless a stored post replaced it.
+    ///
+    /// The reaction's post and the post of a routine the athlete built
+    /// replace it alike, under `activity_landed.digest`; a routine that was
+    /// held, silent or withheld replaces nothing.
+    #[must_use]
+    pub fn sends_digest(&self) -> bool {
+        self.reaction.sends_digest() && self.routine_post != Some(LandingDigest::ReplaceDigest)
     }
 }
 
@@ -207,16 +229,28 @@ impl RoutineEngine {
         let reaction = self
             .react(&landing, athlete, ground, built.replaces_reaction)
             .await;
+        let posted = built
+            .outcomes
+            .iter()
+            .any(|(_, outcome)| matches!(outcome, WakeOutcome::Posted(_)));
+        let routine_post = if posted {
+            Some(landing_digest(&resources, athlete).await)
+        } else {
+            None
+        };
         LandingReport {
             reaction,
             routines: built.outcomes,
+            routine_post,
         }
     }
 
     /// Fire each routine `athlete` built that the landing's activity passes,
-    /// oldest first. They live in the athlete's home tenant, whatever tenant
-    /// the activity landed in. Unreadable routines (logged) fire nothing: the
-    /// reaction still runs.
+    /// oldest first.
+    ///
+    /// They live in the athlete's home tenant, whatever tenant the activity
+    /// landed in. Unreadable routines (logged) fire nothing: the reaction
+    /// still runs.
     async fn fire_built_routines(
         &self,
         landing: &Landing<'_>,
@@ -272,10 +306,12 @@ impl RoutineEngine {
         built
     }
 
-    /// Fire one routine its owner built, for the landing's activity: the
-    /// gates, then its instruction, then its report and its run. What it
-    /// did, and whether it had already claimed this activity at an earlier
-    /// landing.
+    /// Fire one routine its owner built, for the landing's activity: its
+    /// claim on the activity, the gates, then its instruction, its report
+    /// and its run.
+    ///
+    /// Answers what it did, and whether it had already claimed this activity
+    /// at an earlier landing.
     async fn fire_built(
         &self,
         landing: &Landing<'_>,
@@ -288,6 +324,21 @@ impl RoutineEngine {
             zone,
             now,
         } = *landing;
+        // The claim comes before the gates. The same activity can land twice
+        // within seconds, on two replicas: by the second landing the routine's
+        // own first post may have filled the day's cap, and a gate that held
+        // the routine there would hide that it already answered this activity.
+        let claim = match RoutineClaim::activity(resources, routine, session, now).await {
+            Ok(claim) => claim,
+            // It already ran for this activity, or is running for it: the
+            // landing came twice. Nothing new happened, so nothing is
+            // recorded over that run.
+            Err(ClaimRefusal::AlreadyClaimed) => return (WakeOutcome::Skipped, true),
+            Err(ClaimRefusal::Failed) => {
+                let outcome = held(resources, routine, HoldReason::Unattempted, now).await;
+                return (outcome, false);
+            }
+        };
         let who = Recipient {
             tenant_id: routine.tenant_id,
             user_id: routine.owner_user_id,
@@ -296,13 +347,18 @@ impl RoutineEngine {
         };
         let policy = routine.kind.gates(TriggerKind::ActivityLanded);
         // Whatever the policy would do with a scheduled firing, a caught
-        // landing is skipped: there is no later moment to fire it at.
+        // landing is skipped: there is no later moment to fire it at. Its
+        // claim is released, so nothing of a held firing is left behind: the
+        // reaction runs under its own rules, and the routine is owed again
+        // should this activity land once the gate is open.
         match gate(resources, who, policy, now).await {
             Ok(Gate::Open) => {}
             Ok(Gate::Caught { reason, .. }) => {
+                claim.release().await;
                 return (held(resources, routine, reason, now).await, false);
             }
             Err(e) => {
+                claim.release().await;
                 warn!(error = %e, routine_id = %routine.id, "Landing: a routine's gates are unreadable; it did not fire");
                 return (WakeOutcome::Skipped, false);
             }
@@ -311,13 +367,13 @@ impl RoutineEngine {
             post: self.post.as_ref(),
             resolver: self.resolver.as_ref(),
         };
-        let run = run_custom_routine(resources, poster, routine, zone, now, Some(session)).await;
+        let fired = LandedFiring { session, claim };
+        let run = run_custom_routine(resources, poster, routine, zone, now, Some(fired)).await;
         let outcome = match run {
             CustomRun::Posted(surface) => WakeOutcome::Posted(surface),
             CustomRun::Withheld(surface) => WakeOutcome::Withheld(surface),
             CustomRun::Silent => WakeOutcome::Empty,
-            // It already ran for this activity: the landing came twice.
-            // Nothing new happened, so nothing is recorded over that run.
+            // The claim was taken above, so only a scheduled firing answers this.
             CustomRun::AlreadyClaimed => return (WakeOutcome::Skipped, true),
             CustomRun::Unattempted => {
                 let outcome = held(resources, routine, HoldReason::Unattempted, now).await;
@@ -352,12 +408,7 @@ impl RoutineEngine {
         ground: LandingGround,
         superseded: bool,
     ) -> Landed {
-        let Landing {
-            resources,
-            session,
-            zone,
-            now,
-        } = *landing;
+        let Landing { resources, now, .. } = *landing;
         let routine = match reaction_routine(resources, athlete, now).await {
             Ok(routine) => routine,
             Err(e) => {
@@ -377,6 +428,25 @@ impl RoutineEngine {
         if cadence_is_off(resources, athlete).await {
             return Landed::Skipped(SkipReason::CadenceOff);
         }
+        self.gate_and_react(landing, athlete, ground, &routine)
+            .await
+    }
+
+    /// Run the reaction's gates and, past them, its turn, reporting and
+    /// recording what `routine`, the reaction's own, did.
+    async fn gate_and_react(
+        &self,
+        landing: &Landing<'_>,
+        athlete: PostAthlete,
+        ground: LandingGround,
+        routine: &Routine,
+    ) -> Landed {
+        let Landing {
+            resources,
+            session,
+            zone,
+            now,
+        } = *landing;
         let destinations = ground.destinations();
         let who = Recipient {
             tenant_id: athlete.tenant_id,
@@ -388,7 +458,7 @@ impl RoutineEngine {
         match gate(resources, who, policy, now).await {
             Ok(Gate::Open) => {}
             Ok(Gate::Caught { reason, .. }) => {
-                held(resources, &routine, reason, now).await;
+                held(resources, routine, reason, now).await;
                 return Landed::Skipped(SkipReason::caught_by(reason));
             }
             Err(e) => {
@@ -403,13 +473,13 @@ impl RoutineEngine {
         let run = run_landing(resources, poster, athlete, zone, ground.dms, session, now).await;
         if let Some(surface) = run.surface {
             let grounded = matches!(run.landed, Landed::Posted(..));
-            report_fired(&routine, surface, grounded, 0);
+            report_fired(routine, surface, grounded, 0);
             let recorded = if grounded {
                 RunOutcome::Posted
             } else {
                 RunOutcome::Withheld
             };
-            ran(resources, &routine, recorded, now).await;
+            ran(resources, routine, recorded, now).await;
         }
         run.landed
     }
@@ -478,7 +548,9 @@ async fn held(
 
 /// Record the run of a firing that reached `outcome` at `now`, the landing's
 /// instant standing for its slot, and stamp the routine as fired when its
-/// turn ran. Logged when the stamp fails: the firing itself already happened.
+/// turn ran.
+///
+/// Logged when the stamp fails: the firing itself already happened.
 async fn ran(resources: &ServerContext, routine: &Routine, outcome: RunOutcome, now: Timestamp) {
     record_run(
         resources,

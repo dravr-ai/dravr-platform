@@ -212,8 +212,8 @@ async fn built_in_routines_never_count_toward_the_limit() {
     repos
         .routines
         .ensure_builtin_routine(&NewBuiltinRoutine {
-            tenant_id: tenant_id,
-            owner: owner,
+            tenant_id,
+            owner,
             kind: RoutineKind::MorningBrief,
             scope: RoutineScope::Roster,
             trigger: RoutineTrigger::Schedule(daily_at(MORNING_BRIEF_HOUR)),
@@ -481,7 +481,7 @@ async fn the_cadence_write_survives_a_changed_unique_index() {
         "bug: two cadence writes left other than one check-in routine"
     );
     assert_eq!(
-        check_ins[0].schedule().map(|schedule| schedule.days()),
+        check_ins[0].schedule().map(Schedule::days),
         Some(Weekdays::of_cadence(CheckInCadence::Weekly)),
         "bug: the check-in is not on the cadence written last"
     );

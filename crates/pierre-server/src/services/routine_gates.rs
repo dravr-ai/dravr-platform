@@ -125,9 +125,11 @@ pub(crate) async fn gate(
 }
 
 /// Whether the recipient wrote within [`CONVERSATION_QUIET`] in any of the
-/// conversations the post could land in. A conversation that cannot be read
-/// (logged) counts as quiet: the live reply reads the same store, so an
-/// unreadable one is not a conversation in progress.
+/// conversations the post could land in.
+///
+/// A conversation that cannot be read (logged) counts as quiet: the live
+/// reply reads the same store, so an unreadable one is not a conversation in
+/// progress.
 async fn wrote_where_it_lands(
     resources: &ServerContext,
     who: Recipient<'_>,

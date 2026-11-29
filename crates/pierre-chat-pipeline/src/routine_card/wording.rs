@@ -83,10 +83,10 @@ pub(super) fn event_phrase(
         // A filter never holds the family of sports with none of their own.
         Some(SportFamily::Other) | None => (KEY_ROUTINES_EVENT_ANY, KEY_ROUTINES_EVENT_ANY_MIN),
     };
-    match filter.min_minutes() {
-        Some(minutes) => strings.render(timed, locale, &[&minutes.to_string()]),
-        None => strings.get(plain, locale),
-    }
+    filter.min_minutes().map_or_else(
+        || strings.get(plain, locale),
+        |minutes| strings.render(timed, locale, &[&minutes.to_string()]),
+    )
 }
 
 /// How `days` read in a sentence: every day, on weekdays, on weekends, or
@@ -142,22 +142,26 @@ pub(super) fn summary(
         Offer::Create => KEY_ROUTINES_CARD_HEADING_CREATE,
         Offer::Change => KEY_ROUTINES_CARD_HEADING_CHANGE,
     };
-    let when = match draft.event {
-        Some(filter) => strings.render(
-            KEY_ROUTINES_CARD_WHEN_EVENT,
-            locale,
-            &[&event_phrase(strings, locale, filter)],
-        ),
-        None => strings.render(
-            KEY_ROUTINES_CARD_WHEN,
-            locale,
-            &[
-                &days_phrase(strings, locale, draft.weekdays()),
-                &clock(draft.hour),
-                zone.name(),
-            ],
-        ),
-    };
+    let when = draft.event.map_or_else(
+        || {
+            strings.render(
+                KEY_ROUTINES_CARD_WHEN,
+                locale,
+                &[
+                    &days_phrase(strings, locale, draft.weekdays()),
+                    &clock(draft.hour),
+                    zone.name(),
+                ],
+            )
+        },
+        |filter| {
+            strings.render(
+                KEY_ROUTINES_CARD_WHEN_EVENT,
+                locale,
+                &[&event_phrase(strings, locale, filter)],
+            )
+        },
+    );
     let mut lines = vec![
         strings.render(heading, locale, &[&draft.title]),
         when,

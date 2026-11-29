@@ -248,7 +248,7 @@ impl Current {
         let hour = routine
             .trigger
             .and_then(RoutineTrigger::schedule)
-            .map_or(MORNING_BRIEF_HOUR, |schedule| schedule.hour());
+            .map_or(MORNING_BRIEF_HOUR, Schedule::hour);
         Self {
             state: routine.state,
             hour,

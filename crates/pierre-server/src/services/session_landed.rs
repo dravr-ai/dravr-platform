@@ -16,8 +16,8 @@
 //! - with the routine engine installed
 //!   ([`crate::services::routine_engine::install_routine_engine`]), the
 //!   landing runs on it first: the routines the athlete built to run after an
-//!   activity, then the reaction to the workout. A reaction that was stored
-//!   replaces the athlete's per-session digest unless
+//!   activity, then the reaction to the workout. A post either of them
+//!   stored replaces the athlete's per-session digest unless
 //!   `activity_landed.digest` says `keep_digest`;
 //! - otherwise — every test resource, a build without messaging, an athlete
 //!   with no coach thread, a landing the reaction skipped or withheld — the
@@ -158,7 +158,7 @@ impl SessionLandedSink for SessionLandedRouter {
             let report = engine
                 .activity_landed(PostAthlete { user_id, tenant_id }, session)
                 .await;
-            if !report.reaction.sends_digest() {
+            if !report.sends_digest() {
                 return;
             }
         }

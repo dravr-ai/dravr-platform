@@ -4,9 +4,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! The reaction when a workout syncs (carnet#1486), as the routine engine's
-//! action for [`pierre_core::models::RoutineKind::ActivityLanded`]
-//! (carnet#1795).
+//! The reaction when a workout syncs (carnet#1486).
+//!
+//! It is the routine engine's action for
+//! [`pierre_core::models::RoutineKind::ActivityLanded`] (carnet#1795).
 //!
 //! A live write that lands a workout newer than everything the athlete held,
 //! and no copy of one, reaches the engine through the server's
@@ -186,6 +187,23 @@ impl LandingConfig {
     }
 }
 
+/// Whether a post stored for `athlete`'s landing replaces their per-session
+/// digest: `activity_landed.digest` as resolved for them.
+///
+/// The reaction's own post reads it, and so does the post of a routine the
+/// athlete built to run after an activity, so one setting governs both.
+pub(crate) async fn landing_digest(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+) -> LandingDigest {
+    let config = resources
+        .agent
+        .admin_config
+        .as_deref()
+        .map(|config| -> &dyn AdminConfigLookup { config });
+    LandingConfig::resolve(config, athlete).await.digest
+}
+
 /// `key`'s effective value at `scope`; `None` (logged) when the read failed.
 async fn read_key(
     config: &dyn AdminConfigLookup,
@@ -243,7 +261,7 @@ impl LandingGround {
 
     /// Whether the athlete has a coach thread at all: their personal thread,
     /// or a linked DM, open or held.
-    pub(crate) fn has_coach_thread(&self) -> bool {
+    pub(crate) const fn has_coach_thread(&self) -> bool {
         self.thread.is_some() || self.dms.open.is_some() || !self.dms.held.is_empty()
     }
 
@@ -298,7 +316,7 @@ pub(crate) async fn run_landing(
     };
     let start = zone.format_with(session.start, &LOCAL_MINUTE);
     let prompt = |locale: &str| landing_prompt(resources, locale, &start, session);
-    let posted = post_to_one(
+    let outcome = post_to_one(
         resources,
         poster.post,
         poster.resolver,
@@ -315,7 +333,7 @@ pub(crate) async fn run_landing(
         },
     )
     .await;
-    match posted.map(|(surface, end)| (surface, end.stored())) {
+    match outcome.map(|(surface, end)| (surface, end.stored())) {
         Some((surface, true)) => {
             report_landed(athlete, surface, true);
             mark_posted(resources, athlete, &claim, now).await;

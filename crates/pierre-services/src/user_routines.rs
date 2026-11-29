@@ -51,7 +51,7 @@ use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
     ActivityFilter, CustomDraft, DraftRefusal, Routine, RoutineKind, RoutineRun, RoutineState,
-    RoutineTrigger, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
+    RoutineTrigger, Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
 };
 use pierre_database::repositories::{Activation, CustomChange, NewCustomRoutine};
 use pierre_database::RepositoryRegistry;
@@ -223,8 +223,10 @@ pub async fn active_custom(repos: &RepositoryRegistry, owner: Owner) -> AppResul
 }
 
 /// Create the routine `draft` describes for `owner`, active, in their home
-/// tenant. A scheduled one gets its first slot strictly after `now` on their
-/// own clock and its wake queued on `scheduler`; one an activity fires gets
+/// tenant.
+///
+/// A scheduled one gets its first slot strictly after `now` on their own
+/// clock and its wake queued on `scheduler`; one an activity fires gets
 /// neither.
 ///
 /// # Errors
@@ -269,11 +271,12 @@ pub async fn create(
     Ok(Written::Done(Box::new(routine)))
 }
 
-/// Apply `change` to `owner`'s routine `id`. A changed state, day set or
-/// hour moves its next firing to the first slot strictly after `now`; a
-/// change of wording alone keeps the firing it was waiting for. A routine an
-/// activity fires takes a filter in place of days and an hour, and never has
-/// a next firing.
+/// Apply `change` to `owner`'s routine `id`.
+///
+/// A changed state, day set or hour moves its next firing to the first slot
+/// strictly after `now`; a change of wording alone keeps the firing it was
+/// waiting for. A routine an activity fires takes a filter in place of days
+/// and an hour, and never has a next firing.
 ///
 /// # Errors
 ///
@@ -453,8 +456,8 @@ fn report_changes(before: &Routine, after: &Routine) {
 /// `routine.modified` names them.
 fn changed_fields(before: &Routine, after: &Routine) -> Vec<&'static str> {
     let schedule = |routine: &Routine| routine.trigger.and_then(RoutineTrigger::schedule);
-    let hour = |routine: &Routine| schedule(routine).map(|schedule| schedule.hour());
-    let days = |routine: &Routine| schedule(routine).map(|schedule| schedule.days());
+    let hour = |routine: &Routine| schedule(routine).map(Schedule::hour);
+    let days = |routine: &Routine| schedule(routine).map(Schedule::days);
     let filter = |routine: &Routine| routine.trigger.and_then(RoutineTrigger::filter);
     let custom = |routine: &Routine| routine.custom.clone();
     let checks = [
@@ -488,7 +491,7 @@ fn changed_fields(before: &Routine, after: &Routine) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use dravr_tronc::dates::Weekday;
-    use pierre_core::models::{BriefSettings, CustomRoutine, RoutineScope, Schedule, SportFamily};
+    use pierre_core::models::{BriefSettings, CustomRoutine, RoutineScope, SportFamily};
 
     use super::*;
 

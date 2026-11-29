@@ -173,10 +173,10 @@ async fn confirm(
             // A routine keeps the trigger it was created with: the card
             // changes the days and hour of a scheduled one, the filter of one
             // an activity fires.
-            let scheduled = draft.event.is_none();
+            let timed = draft.event.is_none();
             let change = Change {
-                days: scheduled.then(|| draft.weekdays()),
-                hour: scheduled.then_some(draft.hour),
+                days: timed.then(|| draft.weekdays()),
+                hour: timed.then_some(draft.hour),
                 filter: draft.event,
                 instruction: Some(draft.instruction.clone()),
                 title: Some(draft.title.clone()),

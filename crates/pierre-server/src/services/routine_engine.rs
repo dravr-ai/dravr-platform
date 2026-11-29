@@ -103,8 +103,10 @@ pub use reconcile::reschedule_check_in;
 use report::{record_run, report_empty, report_fired, report_held};
 
 /// How long after the recipient's last message a routine waits before it
-/// speaks, and how recently they must have written for a landing to count as
-/// mid-conversation: a post never lands in a conversation the recipient is in.
+/// speaks: a post never lands in a conversation the recipient is in.
+///
+/// It is also how recently they must have written for a landing to count as
+/// mid-conversation.
 pub const CONVERSATION_QUIET: Elapsed = Elapsed::minutes(30);
 
 /// How long a held-back firing waits before it tries again.
@@ -616,9 +618,11 @@ async fn run_persona_digest(_resources: &ServerContext) {
 }
 
 /// Build the engine over the composition root and install it on the
-/// context's slot, beside the platform post it fires through, and on the
-/// landing sink every live write reports to, so the routines an activity
-/// fires and the reaction to a synced workout (carnet#1486) run on it.
+/// context's slot, beside the platform post it fires through.
+///
+/// It is installed on the landing sink every live write reports to as well,
+/// so the routines an activity fires and the reaction to a synced workout
+/// (carnet#1486) run on it.
 ///
 /// Where turns run on Cloud Tasks, wakes are Cloud Tasks tasks on the same
 /// queue; elsewhere the process holds them as timers. Either way the engine
