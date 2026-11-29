@@ -212,7 +212,7 @@ fn history_start(now: Timestamp, zone: &Zone, retention_days: i64) -> CivilDate 
 /// sides in UTC, which holds every start that falls on one of its days in any
 /// zone, a date-only row at midnight UTC included. [`on_days`] keeps the ones
 /// that do.
-fn read_window(from: CivilDate, to: CivilDate) -> (Timestamp, Timestamp) {
+pub(super) fn read_window(from: CivilDate, to: CivilDate) -> (Timestamp, Timestamp) {
     let utc = Zone::utc();
     let start = from.pred().unwrap_or(from);
     let end = to.checked_add_days(2).unwrap_or(to);
@@ -222,14 +222,14 @@ fn read_window(from: CivilDate, to: CivilDate) -> (Timestamp, Timestamp) {
 /// How many cached rows the read takes: room for
 /// [`ROWS_PER_DAY_PER_CONNECTION`] on each day read (the window's extra day on
 /// either side included) for each connection's copy.
-fn row_limit(from: CivilDate, to: CivilDate, connections: usize) -> i64 {
+pub(super) fn row_limit(from: CivilDate, to: CivilDate, connections: usize) -> i64 {
     let days = (to - from).num_days() + 3;
     days * ROWS_PER_DAY_PER_CONNECTION * copies_per_workout(connections)
 }
 
 /// The workouts that started on a day in `from..=to` on the athlete's
 /// calendar, each with that day, oldest first.
-fn on_days(
+pub(super) fn on_days(
     workouts: Vec<HomeActivity>,
     zone: &Zone,
     from: CivilDate,

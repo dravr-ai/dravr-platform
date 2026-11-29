@@ -13,8 +13,9 @@ use super::PostgresDatabase;
 use crate::repositories::plan_change_events::{
     decode_dates, encode_dates, impl_plan_change_event_repository, plan_change_error,
     NewPlanChangeEvent, PlanChangeEvent, PlanChangeEventRepository, PlanChangeKind,
-    PlanChangeQuery, PlanChangeSource, LIST_PLAN_CHANGES_BEFORE_SQL, LIST_PLAN_CHANGES_SQL,
-    RECORD_PLAN_CHANGE_SQL,
+    PlanChangeQuery, PlanChangeSource, PublishedChange, PublishedOnDate,
+    LIST_PLAN_CHANGES_BEFORE_SQL, LIST_PLAN_CHANGES_SQL, LIST_PUBLISHED_ON_DATE_SQL,
+    MAX_PUBLISHED_ON_DATE, RECORD_PLAN_CHANGE_SQL,
 };
 use crate::repositories::uuid_columns::NativeUuid;
 

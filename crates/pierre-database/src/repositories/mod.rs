@@ -430,7 +430,7 @@ pub use personal_bests::{PersonalBest, PersonalBestRepository};
 pub use personal_bests::{PersonalBestSeed, PersonalBestSeedCandidate};
 pub use plan_change_events::{
     NewPlanChangeEvent, PlanChangeEvent, PlanChangeEventRepository, PlanChangeKind,
-    PlanChangeQuery, PlanChangeSource,
+    PlanChangeQuery, PlanChangeSource, PublishedChange, PublishedOnDate,
 };
 pub use platform_post_claims::PlatformPostClaimRepository;
 pub use playbooks::*;

@@ -72,6 +72,10 @@
 //! - `GET /api/me/calendar?from=…&to=…` — the cached workouts and the plan's
 //!   weeks over a span of the athlete's days, for the week strip that pages
 //!   and expands to a month (see [`calendar`]).
+//! - `GET /api/me/today` — the day the native strip, the Today sheet and the
+//!   widgets show: today's planned sessions or, from 18:00 on the athlete's
+//!   own clock, tomorrow's, with where each lives, the day's timeline and the
+//!   sync state (see [`today`]).
 //!
 //! - `GET /api/me/training-volume` — the athlete's distance, time, climbing
 //!   and sessions per sport for each Monday-to-Sunday week of the last
@@ -109,6 +113,8 @@ pub mod home_preferences;
 pub(crate) mod physiology;
 /// The background refresh of stale provider heads Home starts.
 mod stale_refresh;
+/// Today: the day shown, its sessions, its timeline and the sync state.
+pub mod today;
 /// The athlete's units: metric unless they chose imperial in Settings.
 pub mod units;
 /// The upload of a completed workout's `.fit` file.
@@ -559,6 +565,8 @@ pub fn athlete_home_routes() -> Router<Arc<ServerContext>> {
     );
     router
         .route("/api/me/calendar", get(calendar::get_calendar))
+        // LIMITATION(registre#1895): /api/me/today has no caller in this tree until the native strip and widgets read it
+        .route("/api/me/today", get(today::get_today))
         .merge(upload::upload_routes())
 }
 

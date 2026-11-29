@@ -156,6 +156,7 @@ mod athlete_home_activity_upload_test;
 mod athlete_home_calendar_test;
 mod athlete_home_preferences_test;
 mod athlete_home_recent_activities_test;
+mod athlete_home_today_test;
 mod athlete_home_training_plan_test;
 mod athlete_home_training_status_test;
 mod athlete_home_training_volume_test;
