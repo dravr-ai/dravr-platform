@@ -50,6 +50,8 @@ pub mod athlete_places;
 pub mod calendar_preferences;
 /// Chat conversation and message storage
 pub mod chat;
+/// The check-in's tap answers (`SQLite`)
+pub mod check_in_answers;
 /// The check-in cadence each athlete chose (`SQLite`)
 pub mod check_in_preferences;
 /// Claim verdicts from the bullshit detector pipeline

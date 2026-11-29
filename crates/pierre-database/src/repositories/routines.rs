@@ -13,8 +13,8 @@
 //! fired.
 //!
 //! A built-in routine is written by the preference it encodes: setting the
-//! athlete's check-in cadence writes their check-in routine in the same
-//! transaction ([`UPSERT_CHECK_IN_ROUTINE_SQL`], used by
+//! athlete's check-in cadence or hour writes their check-in routine in the
+//! same transaction ([`UPSERT_CHECK_IN_ROUTINE_SQL`], used by
 //! [`super::check_in_preferences`]), and resets its next firing so the engine
 //! schedules it afresh.
 //!
@@ -281,8 +281,8 @@ pub(crate) const RECORD_ROUTINE_FIRED_SQL: &str = r"
               AND (next_fire_ms = $3 OR (next_fire_ms IS NULL AND $3 IS NULL))
             ";
 
-/// Write an athlete's check-in routine from the cadence they chose: `$4` the
-/// days mask, `$5` the local hour, `$6` the state. Run in the cadence's own
+/// Write an athlete's check-in routine from the cadence and hour they chose:
+/// `$4` the days mask, `$5` the local hour, `$6` the state. Run in the cadence's own
 /// transaction. A changed schedule is unscheduled until the engine schedules
 /// it again, so a wake queued for the old one finds nothing to fire.
 pub(crate) const UPSERT_CHECK_IN_ROUTINE_SQL: &str = r"
@@ -398,8 +398,12 @@ pub(crate) fn settings_column(brief: &BriefSettings) -> AppResult<Option<String>
 }
 
 /// The check-in routine's stored days mask, local hour and state for
-/// `cadence`: its weekdays at the check-in hour, paused for `off`.
-pub(crate) fn check_in_routine_columns(cadence: CheckInCadence) -> (i64, i64, &'static str) {
+/// `cadence` at the hour the athlete chose (`None`: never chose, which is
+/// [`CHECK_IN_HOUR`]): its weekdays at that hour, paused for `off`.
+pub(crate) fn check_in_routine_columns(
+    cadence: CheckInCadence,
+    chosen_hour: Option<u32>,
+) -> (i64, i64, &'static str) {
     let state = if Schedule::of_check_in(cadence).is_some() {
         RoutineState::Active
     } else {
@@ -407,7 +411,7 @@ pub(crate) fn check_in_routine_columns(cadence: CheckInCadence) -> (i64, i64, &'
     };
     (
         i64::from(Weekdays::of_cadence(cadence).bits()),
-        i64::from(CHECK_IN_HOUR),
+        i64::from(chosen_hour.unwrap_or(CHECK_IN_HOUR)),
         state.as_str(),
     )
 }

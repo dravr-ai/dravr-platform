@@ -670,6 +670,36 @@ pub fn trigger_coach_physiology_set(
     spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
 }
 
+/// Trigger the alert telling a human coach about the athlete's check-in.
+///
+/// The athlete `athlete_id` reported pain or illness, a strong pain, or a
+/// pause in the day's check-in (carnet#1855).
+///
+/// It goes out at once, past the daily cap, at P1: pain and illness bypass
+/// the coach's digest by design. Its words name the athlete and nothing of
+/// the answer — the lock screen shows it to whoever holds the phone — and it
+/// opens the athlete, where the coach reads the answer in the app.
+pub fn trigger_check_in_alert(
+    service: &Arc<NotificationService>,
+    coach_id: Uuid,
+    tenant_id: TenantId,
+    athlete_id: Uuid,
+    athlete_name: &str,
+) {
+    let dispatch = EventDispatch {
+        user_id: coach_id,
+        tenant_id,
+        category: NotificationCategory::Coach,
+        event: NotificationEvent::CheckInAlert,
+        params: json!({ "athlete_name": athlete_name }),
+        route: about_member(athlete_id, athlete_name),
+        actions: None,
+        bypass_frequency_cap: true,
+        transport_policy: TransportPolicy::AnyTransport,
+    };
+    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+}
+
 // ============================================================================
 // Coach-access Triggers (bypass frequency cap)
 // ============================================================================

@@ -279,11 +279,17 @@ pub(super) async fn get_today(
         .check_in_preferences
         .check_in_cadence(tenant_id, user_id)
         .await?;
+    let check_in_hour = repos
+        .check_in_preferences
+        .check_in_hour(tenant_id, user_id)
+        .await?
+        .unwrap_or(CHECK_IN_HOUR);
     let publishes = coach_publishes(&resources, tenant_id, user_id, today, &zone, day.date).await?;
     let timeline = timeline_of(&TimelineParts {
         zone: &zone,
         date: day.date,
         cadence,
+        check_in_hour,
         publishes,
         sessions: &plan.sessions,
         recorded,
@@ -566,6 +572,9 @@ struct TimelineParts<'a> {
     zone: &'a Zone,
     date: CivilDate,
     cadence: Option<CheckInCadence>,
+    /// The local hour the check-in goes out: the athlete's choice, else
+    /// [`CHECK_IN_HOUR`].
+    check_in_hour: u32,
     /// The coach's publishes, oldest first, with the coach's roster name.
     publishes: Vec<(Timestamp, Option<String>)>,
     sessions: &'a [TodaySession],
@@ -583,13 +592,13 @@ fn timeline_of(parts: &TimelineParts<'_>) -> Vec<TimelineEntry> {
     {
         let due = parts
             .date
-            .and_hms(CHECK_IN_HOUR, 0, 0)
+            .and_hms(parts.check_in_hour, 0, 0)
             .ok()
             .and_then(|local| parts.zone.resolve(local).earliest());
         entries.push(TimelineEntry::CheckIn {
             at: due,
             cadence,
-            local_hour: CHECK_IN_HOUR,
+            local_hour: parts.check_in_hour,
         });
     }
     for (at, coach) in &parts.publishes {
@@ -751,6 +760,7 @@ mod tests {
             zone: &tz,
             date: monday,
             cadence: Some(CheckInCadence::Weekly),
+            check_in_hour: CHECK_IN_HOUR,
             publishes: vec![(instant("2026-11-30T05:00:00Z"), Some("Marie".to_owned()))],
             sessions: &[session],
             recorded: vec![workout],
@@ -777,6 +787,30 @@ mod tests {
     }
 
     #[test]
+    fn the_check_in_is_listed_at_the_hour_the_athlete_chose() {
+        let tz = toronto();
+        let entries = timeline_of(&TimelineParts {
+            zone: &tz,
+            date: date(2026, 11, 30),
+            cadence: Some(CheckInCadence::Daily),
+            check_in_hour: 6,
+            publishes: vec![],
+            sessions: &[],
+            recorded: vec![],
+        });
+        // 06:00 in Toronto (EST) on the 30th is 11:00 UTC.
+        assert_eq!(
+            entries,
+            vec![TimelineEntry::CheckIn {
+                at: Some(instant("2026-11-30T11:00:00Z")),
+                cadence: CheckInCadence::Daily,
+                local_hour: 6,
+            }],
+            "bug: the timeline ignores the hour the athlete chose (carnet#1855)"
+        );
+    }
+
+    #[test]
     fn no_check_in_is_listed_on_a_weekday_the_cadence_does_not_post_on() {
         let tz = toronto();
         // 2026-12-01 is a Tuesday: weekly posts on Mondays only.
@@ -784,6 +818,7 @@ mod tests {
             zone: &tz,
             date: date(2026, 12, 1),
             cadence: Some(CheckInCadence::Weekly),
+            check_in_hour: CHECK_IN_HOUR,
             publishes: vec![],
             sessions: &[],
             recorded: vec![],
@@ -797,6 +832,7 @@ mod tests {
             zone: &tz,
             date: date(2026, 11, 30),
             cadence: None,
+            check_in_hour: CHECK_IN_HOUR,
             publishes: vec![],
             sessions: &[],
             recorded: vec![],

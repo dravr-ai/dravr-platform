@@ -581,6 +581,7 @@ fn unpersisted_message(role: &str, content: String, created_at: String) -> Messa
         envelope_notice: None,
         channel_type: None,
         quote: None,
+        check_in: None,
         created_at,
         turn_attempted_write: None,
     }

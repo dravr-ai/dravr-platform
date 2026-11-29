@@ -54,6 +54,8 @@ pub mod athlete_places;
 pub mod calendar_preferences;
 /// Chat repository implementation
 pub mod chat;
+/// The check-in's tap answers (`PostgreSQL`)
+pub mod check_in_answers;
 /// The check-in cadence each athlete chose (`PostgreSQL`)
 pub mod check_in_preferences;
 /// Claim verdict repository implementation

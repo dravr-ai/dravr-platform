@@ -33,6 +33,8 @@ use tracing::{error, info, info_span, Level, Span};
 
 use crate::constants::service_names::PIERRE_MCP_SERVER;
 use crate::routes::access_feed::AccessFeedRoutes;
+#[cfg(feature = "client-messaging")]
+use crate::routes::check_in_answers::CheckInAnswerRoutes;
 #[cfg(feature = "tools-groups")]
 use crate::routes::coach_attention::CoachAttentionRoutes;
 #[cfg(feature = "client-messaging")]
@@ -713,6 +715,9 @@ impl ProviderToolRouter {
         let app = app.merge(OnboardingRoutes::routes(Arc::clone(resources)));
         // The check-in cadence: asked during onboarding, changed in Settings.
         let app = app.merge(CheckInRoutes::routes(Arc::clone(resources)));
+        // The check-in's tap answers: the card, the coach's alert, the proposal.
+        #[cfg(feature = "client-messaging")]
+        let app = app.merge(CheckInAnswerRoutes::routes(Arc::clone(resources)));
         // The calendar Dravr's pushes go to: chosen in Connections settings.
         let app = app.merge(CalendarPreferenceRoutes::routes(Arc::clone(resources)));
         // A coach's own coach-access request, decided in the admin console.

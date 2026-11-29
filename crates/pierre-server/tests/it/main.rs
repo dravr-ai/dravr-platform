@@ -214,6 +214,7 @@ mod chat_tool_loop_test;
 mod chat_tools_switched_off_test;
 mod chat_turn_stop_test;
 mod chat_turn_stream_test;
+mod check_in_answer_test;
 mod check_in_api_test;
 mod check_in_post_test;
 mod circuit_breaker_test;

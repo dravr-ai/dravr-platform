@@ -22,6 +22,10 @@
 //! [`CHECK_IN_WINDOW_HOURS`](pierre_core::models::check_in::CHECK_IN_WINDOW_HOURS)
 //! hours after its slot is skipped, never sent late.
 //!
+//! An athlete who already answered the day's check-in with a tap
+//! (carnet#1855) — from a widget or a notification before the slot — is not
+//! asked again that day: their answer already had its proposal.
+//!
 //! An account with no data yet — no activity and no sleep or recovery source
 //! (carnet#1099) — is not checked in on: a check-in reads the athlete's own
 //! data, and with none to read its reply could only be withheld. A plan is
@@ -70,6 +74,7 @@ use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
+use crate::services::check_in_answer::answered_on;
 use crate::services::platform_post::{PlatformPost, PostAccess, PostSurface};
 use crate::services::post_delivery::{linked_dms, post_to_one, PostAthlete, PostIntent};
 
@@ -84,6 +89,8 @@ pub(crate) enum CheckInRun {
     Off,
     /// The athlete has no data for a check-in to read yet.
     NoData,
+    /// The athlete already answered today's check-in with a tap.
+    Answered,
     /// Today's check-in was already claimed — posted, withheld, or running.
     AlreadyClaimed,
     /// Nothing could be attempted anywhere; the day's claim was released.
@@ -114,12 +121,8 @@ pub(crate) async fn run_check_in(
         Ok(None) => return CheckInRun::Off,
         Err(run) => return run,
     };
-    if !has_data(resources, athlete.user_id, athlete.tenant_id, now).await {
-        debug!(
-            cadence = cadence.as_str(),
-            "Check-in skipped: no activity or recovery data to read yet"
-        );
-        return CheckInRun::NoData;
+    if let Some(skipped) = nothing_to_ask(resources, athlete, cadence, zone, now).await {
+        return skipped;
     }
     // The athlete's local midnight: a claim taken before it was an earlier day's.
     let Ok(since) = zone.start_of_day(zone.date_at(now)) else {
@@ -132,6 +135,32 @@ pub(crate) async fn run_check_in(
         return CheckInRun::AlreadyClaimed;
     };
     post_claimed(resources, poster, athlete, cadence, &lease, now).await
+}
+
+/// Why the day's check-in asks nothing of `athlete`, if it does not: they
+/// already answered it with a tap, or have no data for it to read yet.
+async fn nothing_to_ask(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+    cadence: CheckInCadence,
+    zone: &Zone,
+    now: Timestamp,
+) -> Option<CheckInRun> {
+    if answered_on(resources, athlete, zone.date_at(now)).await {
+        debug!(
+            cadence = cadence.as_str(),
+            "Check-in skipped: the athlete already answered today's"
+        );
+        return Some(CheckInRun::Answered);
+    }
+    if !has_data(resources, athlete.user_id, athlete.tenant_id, now).await {
+        debug!(
+            cadence = cadence.as_str(),
+            "Check-in skipped: no activity or recovery data to read yet"
+        );
+        return Some(CheckInRun::NoData);
+    }
+    None
 }
 
 /// The cadence the athlete chose, `None` for `off` or no choice;

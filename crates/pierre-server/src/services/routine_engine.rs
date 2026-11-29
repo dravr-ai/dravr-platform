@@ -524,9 +524,10 @@ impl RoutineEngine {
                             .defer(resources, firing, now, HoldReason::Unattempted)
                             .await;
                     }
-                    CheckInRun::Off | CheckInRun::NoData | CheckInRun::AlreadyClaimed => {
-                        WakeOutcome::Skipped
-                    }
+                    CheckInRun::Off
+                    | CheckInRun::NoData
+                    | CheckInRun::Answered
+                    | CheckInRun::AlreadyClaimed => WakeOutcome::Skipped,
                 }
             }
             RoutineKind::MorningBrief => {

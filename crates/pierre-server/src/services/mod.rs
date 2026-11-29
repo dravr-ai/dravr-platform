@@ -143,6 +143,10 @@ pub(crate) mod post_delivery;
 #[cfg(all(feature = "client-messaging", feature = "health-sync"))]
 pub mod first_sync_post;
 
+/// The athlete's tap answer to the day's check-in: its card, the human
+/// coach's alert and the agent's proposal (carnet#1855).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod check_in_answer;
 /// The coach's check-in on the cadence the athlete chose (carnet#831).
 #[cfg(feature = "client-messaging")]
 pub mod check_in_post;

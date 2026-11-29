@@ -27,8 +27,11 @@ use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT,
 };
 use pierre_core::models::messaging::ChannelType;
-use pierre_core::models::{CheckInCadence, ConnectionType, TenantId, SUPPORTED_LOCALES};
+use pierre_core::models::{
+    CheckInAnswer, CheckInAnswerKind, CheckInCadence, ConnectionType, TenantId, SUPPORTED_LOCALES,
+};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
+use pierre_database::repositories::NewCheckInAnswer;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::platform_post::{PostAccess, PostSurface};
 use pierre_mcp_server::services::routine_engine::{HoldReason, RoutineEngine, WakeOutcome};
@@ -563,4 +566,82 @@ mod quiet_hours {
             "the quiet hours ended inside the morning window"
         );
     }
+}
+
+/// An athlete who already answered the day's check-in with a tap (carnet#1855)
+/// is not asked again that morning: the answer already had its proposal. The
+/// next day they are asked as usual.
+#[tokio::test]
+async fn an_athlete_who_answered_today_is_not_checked_in_on_again() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    let answer = CheckInAnswer::try_new(CheckInAnswerKind::PlanOk, None).unwrap();
+    fx.resources
+        .common
+        .repos
+        .check_in_answers
+        .insert_answer(&NewCheckInAnswer {
+            tenant_id,
+            user_id,
+            date: CivilDate::from_ymd(2026, 10, 12).unwrap(),
+            answer: &answer,
+            at: at(0, 6, 30),
+        })
+        .await
+        .unwrap()
+        .expect("Monday's answer");
+
+    let delivered = fx.run(at(0, 0, 0), at(1, 12, 0)).await;
+
+    assert_eq!(delivered.len(), 2, "{delivered:?}");
+    assert_eq!(
+        delivered[0].1,
+        WakeOutcome::Skipped,
+        "bug: Monday was answered and the check-in still asked"
+    );
+    assert!(
+        matches!(delivered[1].1, WakeOutcome::Posted(_)),
+        "{delivered:?}"
+    );
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        1,
+        "Tuesday is asked as usual"
+    );
+}
+
+/// The athlete picks the hour their check-in goes out (carnet#1855): the
+/// routine fires at it, on their own clock.
+#[tokio::test]
+async fn a_check_in_goes_out_at_the_hour_the_athlete_chose() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    assert!(
+        fx.resources
+            .common
+            .repos
+            .check_in_preferences
+            .set_check_in_hour(tenant_id, user_id, 6, Timestamp::now())
+            .await
+            .unwrap(),
+        "bug: fx .resources .common .repos .check_in_preferences .set_c... does not hold"
+    );
+
+    let delivered = fx.run(at(0, 0, 0), at(0, 12, 0)).await;
+
+    assert_eq!(delivered.len(), 1, "{delivered:?}");
+    assert_eq!(
+        delivered[0].0.fire_at(),
+        Some(at(0, 6, 0)),
+        "06:00, as chosen"
+    );
+    assert!(
+        matches!(delivered[0].1, WakeOutcome::Posted(_)),
+        "{delivered:?}"
+    );
+    assert_eq!(
+        asked_for(&fx, user_id).len(),
+        1,
+        "bug: asked_for(&fx, user_id).len() read back wrong"
+    );
 }

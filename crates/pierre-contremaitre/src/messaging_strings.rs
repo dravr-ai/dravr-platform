@@ -515,6 +515,74 @@ pub const KEY_PLATFORM_POST_CHECK_IN_THREE_PER_WEEK_PROMPT: &str =
 /// ended. No placeholders.
 pub const KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT: &str = "platform_post.check_in.weekly_prompt";
 
+/// Key: the instruction behind the agent's proposal once a self-coached
+/// athlete answered the day's check-in (carnet#1855). `{0}` = the answer in
+/// the athlete's words.
+pub const KEY_PLATFORM_POST_CHECK_IN_ANSWER_PROMPT: &str = "platform_post.check_in_answer.prompt";
+
+/// Key: the same instruction for an athlete with a human coach, who decides
+/// the proposal and has been told of a pain, an illness or a pause. `{0}` =
+/// the answer in the athlete's words.
+pub const KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_PROMPT: &str =
+    "platform_post.check_in_answer.coached_prompt";
+
+// ── Check-in tap answers (carnet#1855) ───────────────────────────────────
+//
+// The four canonical answers and the form's values, rendered as the text of
+// the card an answer posts into the athlete's thread, and the alert a human
+// coach reads when an answer reports pain, illness or a pause.
+
+/// Key: « Le plan me va ». No placeholders.
+pub const KEY_CHECK_IN_ANSWER_PLAN_OK: &str = "check_in.answer.plan_ok";
+/// Key: « Fatigue : allège un peu ». No placeholders.
+pub const KEY_CHECK_IN_ANSWER_FATIGUE: &str = "check_in.answer.fatigue";
+/// Key: « Douleur ou malade ». No placeholders.
+pub const KEY_CHECK_IN_ANSWER_PAIN_OR_ILL: &str = "check_in.answer.pain_or_ill";
+/// Key: « Je précise… ». No placeholders.
+pub const KEY_CHECK_IN_ANSWER_DETAILED: &str = "check_in.answer.detailed";
+/// Key: the legs line of the form. `{0}` = the legs value.
+pub const KEY_CHECK_IN_LEGS_LABEL: &str = "check_in.legs.label";
+/// Key: fresh legs. No placeholders.
+pub const KEY_CHECK_IN_LEGS_FRESH: &str = "check_in.legs.fresh";
+/// Key: normal legs. No placeholders.
+pub const KEY_CHECK_IN_LEGS_NORMAL: &str = "check_in.legs.normal";
+/// Key: heavy legs. No placeholders.
+pub const KEY_CHECK_IN_LEGS_HEAVY: &str = "check_in.legs.heavy";
+/// Key: the energy line of the form. `{0}` = the energy value.
+pub const KEY_CHECK_IN_ENERGY_LABEL: &str = "check_in.energy.label";
+/// Key: high energy. No placeholders.
+pub const KEY_CHECK_IN_ENERGY_HIGH: &str = "check_in.energy.high";
+/// Key: normal energy. No placeholders.
+pub const KEY_CHECK_IN_ENERGY_NORMAL: &str = "check_in.energy.normal";
+/// Key: low energy. No placeholders.
+pub const KEY_CHECK_IN_ENERGY_LOW: &str = "check_in.energy.low";
+/// Key: the pain line of the form. `{0}` = the pain value.
+pub const KEY_CHECK_IN_PAIN_LABEL: &str = "check_in.pain.label";
+/// Key: no pain. No placeholders.
+pub const KEY_CHECK_IN_PAIN_NONE: &str = "check_in.pain.none";
+/// Key: a light pain. No placeholders.
+pub const KEY_CHECK_IN_PAIN_LIGHT: &str = "check_in.pain.light";
+/// Key: a strong pain. No placeholders.
+pub const KEY_CHECK_IN_PAIN_STRONG: &str = "check_in.pain.strong";
+/// Key: the pause line of the form. `{0}` = why the athlete pauses.
+pub const KEY_CHECK_IN_PAUSE_LABEL: &str = "check_in.pause.label";
+/// Key: a pause for illness. No placeholders.
+pub const KEY_CHECK_IN_PAUSE_ILLNESS: &str = "check_in.pause.illness";
+/// Key: a pause for an injury. No placeholders.
+pub const KEY_CHECK_IN_PAUSE_INJURY: &str = "check_in.pause.injury";
+/// Key: a pause for travel. No placeholders.
+pub const KEY_CHECK_IN_PAUSE_TRAVEL: &str = "check_in.pause.travel";
+/// Key: the athlete's note for their human coach. `{0}` = the note.
+pub const KEY_HUMAN_COACH_CHECK_IN_NOTE: &str = "humanCoach.check_in.note";
+/// Key: the notice in the human coach's copy of the group's chat. `{0}` =
+/// the athlete's name, `{1}` = the answer in the coach's words.
+pub const KEY_HUMAN_COACH_CHECK_IN_ALERT_NOTICE: &str = "humanCoach.check_in.alert_notice";
+/// Key: the human coach's alert push title. `{0}` = the athlete's name.
+pub const KEY_NOTIFICATION_CHECK_IN_ALERT_TITLE: &str = "humanCoach.check_in.alert_title";
+/// Key: the human coach's alert push body, which says nothing of the answer.
+/// `{0}` = the athlete's name.
+pub const KEY_NOTIFICATION_CHECK_IN_ALERT_BODY: &str = "humanCoach.check_in.alert_body";
+
 /// Key: the instruction for a coach's morning brief (carnet#1791). `{0}` =
 /// the findings the engine computed from the coach's To handle queue, one
 /// athlete per line.

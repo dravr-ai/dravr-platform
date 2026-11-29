@@ -1,4 +1,4 @@
-// ABOUTME: GET and PUT /api/me/check-in — how often the coach checks in with the athlete on its own (carnet#831)
+// ABOUTME: GET and PUT /api/me/check-in — how often and at what hour the coach checks in with the athlete (carnet#831, carnet#1855)
 // ABOUTME: Asked during onboarding on web and mobile, changed in Settings; off is always a valid answer
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -9,10 +9,16 @@
 //! - `GET /api/me/check-in` — `{"cadence": "daily" | "three_per_week" |
 //!   "weekly" | "off" | null, "local_hour": 8}`. `null` is an athlete who
 //!   never chose: they are never checked in on, and the onboarding step asks
-//!   them. `local_hour` is [`CHECK_IN_HOUR`], the local hour a due check-in
-//!   goes out from, so a surface that names the time keeps no copy of it.
-//! - `PUT /api/me/check-in` with `{"cadence": "…"}` — store the choice and
-//!   answer as `GET` does.
+//!   them. `local_hour` is the local hour a due check-in goes out from: the
+//!   one the athlete chose, else [`CHECK_IN_HOUR`], so a surface that names
+//!   the time keeps no copy of it.
+//! - `PUT /api/me/check-in` with `{"cadence": "…", "local_hour": 7}` — store
+//!   the choice and answer as `GET` does. `local_hour` is optional: left out,
+//!   the hour stays as it was; given, it is 5 to 23 (nothing wakes earlier),
+//!   and the athlete's check-in moves to it (carnet#1855).
+//!
+//! The athlete answers the check-in itself under `/api/me/check-in/answers`
+//! (`check_in_answers`).
 //!
 //! Stored per athlete and per tenant: the tenant is the one whose threads the
 //! check-in lands in, the athlete's active tenant here.
@@ -23,8 +29,9 @@ use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
-use pierre_core::errors::AppResult;
-use pierre_core::models::check_in::CHECK_IN_HOUR;
+use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::check_in::{is_check_in_hour, CHECK_IN_HOUR};
+use pierre_core::models::routine::NO_WAKE_BEFORE_HOUR;
 use pierre_core::models::{CheckInCadence, TenantId};
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
@@ -46,11 +53,12 @@ struct CheckInBody {
 }
 
 impl CheckInBody {
-    /// The body for `cadence`, with the hour the scheduler sends at.
-    const fn new(cadence: Option<CheckInCadence>) -> Self {
+    /// The body for `cadence` at the hour the athlete chose (`None`: never
+    /// chose, which is the hour the scheduler sends at by default).
+    fn new(cadence: Option<CheckInCadence>, chosen_hour: Option<u32>) -> Self {
         Self {
             cadence,
-            local_hour: CHECK_IN_HOUR,
+            local_hour: chosen_hour.unwrap_or(CHECK_IN_HOUR),
         }
     }
 }
@@ -60,6 +68,9 @@ impl CheckInBody {
 struct CheckInUpdate {
     /// The cadence to store.
     pub cadence: CheckInCadence,
+    /// The local hour to send at, 5 to 23; absent keeps the stored one.
+    #[serde(default)]
+    pub local_hour: Option<u32>,
 }
 
 /// `GET /api/me/check-in`.
@@ -68,13 +79,12 @@ async fn get_check_in(
     auth: AuthenticatedUser,
 ) -> AppResult<Json<CheckInBody>> {
     let tenant_id = require_tenant(&resources, &auth).await?;
-    let cadence = resources
-        .common
-        .repos
-        .check_in_preferences
+    let preferences = &resources.common.repos.check_in_preferences;
+    let cadence = preferences
         .check_in_cadence(tenant_id, auth.user_id)
         .await?;
-    Ok(Json(CheckInBody::new(cadence)))
+    let hour = preferences.check_in_hour(tenant_id, auth.user_id).await?;
+    Ok(Json(CheckInBody::new(cadence, hour)))
 }
 
 /// `PUT /api/me/check-in`.
@@ -83,9 +93,49 @@ async fn put_check_in(
     auth: AuthenticatedUser,
     Json(update): Json<CheckInUpdate>,
 ) -> AppResult<Json<CheckInBody>> {
+    if let Some(hour) = update.local_hour.filter(|hour| !is_check_in_hour(*hour)) {
+        return Err(AppError::invalid_input(format!(
+            "local_hour {hour} is not an hour a check-in can go out: {NO_WAKE_BEFORE_HOUR} to 23"
+        )));
+    }
     let tenant_id = require_tenant(&resources, &auth).await?;
     store_cadence(&resources, tenant_id, auth.user_id, update.cadence).await?;
-    Ok(Json(CheckInBody::new(Some(update.cadence))))
+    if let Some(hour) = update.local_hour {
+        store_hour(&resources, tenant_id, auth.user_id, hour).await?;
+    }
+    let hour = resources
+        .common
+        .repos
+        .check_in_preferences
+        .check_in_hour(tenant_id, auth.user_id)
+        .await?;
+    Ok(Json(CheckInBody::new(Some(update.cadence), hour)))
+}
+
+/// Store `hour` as the local hour `user_id`'s check-in goes out in
+/// `tenant_id`, and schedule their check-in routine afresh. The cadence it
+/// belongs to is stored first.
+async fn store_hour(
+    resources: &ServerContext,
+    tenant_id: TenantId,
+    user_id: Uuid,
+    hour: u32,
+) -> AppResult<()> {
+    let stored = resources
+        .common
+        .repos
+        .check_in_preferences
+        .set_check_in_hour(tenant_id, user_id, hour, Timestamp::now())
+        .await?;
+    if !stored {
+        return Err(AppError::internal(
+            "the check-in hour found no cadence to belong to",
+        ));
+    }
+    #[cfg(feature = "client-messaging")]
+    routine_engine::reschedule_check_in(resources, tenant_id, user_id).await;
+    info!(hour, "Check-in hour chosen");
+    Ok(())
 }
 
 /// Store the cadence `user_id` chose in `tenant_id` and schedule their

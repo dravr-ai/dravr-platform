@@ -297,6 +297,7 @@ pub(super) fn message_response(record: MessageRecord) -> MessageResponse {
         envelope_notice: None,
         channel_type: record.channel_type,
         quote: None,
+        check_in: None,
         created_at: record.created_at,
         turn_attempted_write: record.turn_attempted_write,
     }

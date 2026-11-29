@@ -119,6 +119,11 @@ pub enum NotificationEvent {
     /// the trend and one line per member drawn from the `trend`, `members`,
     /// `highlights` and `concerns` parameters.
     GroupWeeklyDigest,
+    /// An athlete's answer to the day's check-in reported pain or illness, a
+    /// strong pain, or a pause (carnet#1855): sent at once to each human
+    /// coach they share with. Its words name the athlete and nothing of the
+    /// answer, which the coach reads in the app.
+    CheckInAlert,
 }
 
 impl NotificationEvent {
@@ -153,6 +158,7 @@ impl NotificationEvent {
             Self::GroupWeeklyDigest => "group_weekly_digest",
             Self::CoachAccessGranted => "coach_access_granted",
             Self::CoachAccessDeclined => "coach_access_declined",
+            Self::CheckInAlert => "check_in_alert",
         }
     }
 
@@ -188,6 +194,7 @@ impl NotificationEvent {
             Self::GroupWeeklyDigest,
             Self::CoachAccessGranted,
             Self::CoachAccessDeclined,
+            Self::CheckInAlert,
         ]
         .into_iter()
         .find(|event| event.wire() == wire)
@@ -232,6 +239,8 @@ impl NotificationEvent {
             // with every other sentence about the human coach (ADR-026).
             Self::CoachAccessGranted => "humanCoach.access.grantedTitle",
             Self::CoachAccessDeclined => "humanCoach.access.declinedTitle",
+            // Words for a human coach, under `humanCoach.*` (ADR-026).
+            Self::CheckInAlert => "humanCoach.check_in.alert_title",
         }
     }
 
@@ -274,6 +283,7 @@ impl NotificationEvent {
             // Without a reason; the renderer reads `reason` and takes
             // `humanCoach.access.declinedReasonBody` when one was given.
             Self::CoachAccessDeclined => "humanCoach.access.declinedBody",
+            Self::CheckInAlert => "humanCoach.check_in.alert_body",
         }
     }
 
@@ -288,7 +298,7 @@ impl NotificationEvent {
             | Self::DelegationOffRoster
             | Self::DelegationOffCoachRoster => &["platform_name"],
             Self::GroupWeeklyDigest => &["group_name"],
-            Self::PersonaAthleteDigest => &["athlete_name"],
+            Self::PersonaAthleteDigest | Self::CheckInAlert => &["athlete_name"],
             Self::DataAccessRequestDueSoon | Self::DataAccessRequestOverdue => {
                 &[DATA_ACCESS_COMPANY_PARAM]
             }
@@ -336,6 +346,7 @@ impl NotificationEvent {
             }
             Self::PersonaAthleteDigest => &["item_count", "athlete_name"],
             Self::GroupWeeklyDigest => &["active_members", "total_members", "avg_volume_km"],
+            Self::CheckInAlert => &["athlete_name"],
         }
     }
 

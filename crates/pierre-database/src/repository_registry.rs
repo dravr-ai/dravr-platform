@@ -17,7 +17,7 @@ use crate::repositories::{
     ActivityRouteTrackRepository, ActivityStreamRepository, ActivityWriteIntentRepository,
     AdminAuditRepository, AdminRepository, AgentDraftsRepository, AgentsRepository,
     ApiKeyRepository, AppAttestKeyRepository, ArchiveErasureRepository, AthleteGearRepository,
-    AthletePlaceRepository, CalendarPreferenceRepository, ChatRepository,
+    AthletePlaceRepository, CalendarPreferenceRepository, ChatRepository, CheckInAnswerRepository,
     CheckInPreferenceRepository, ClaimVerdictRepository, CoachAccessRequestRepository,
     CoachAttentionDismissalRepository, CoachDataReadRepository, CoachReplyReviewRepository,
     CoachingGroupRepository, CommitmentRepository, DailyActivityRepository,
@@ -164,6 +164,8 @@ pub struct RepositoryRegistry {
     pub platform_post_claims: Arc<dyn PlatformPostClaimRepository>,
     /// How often the coach checks in with each athlete, as they chose it (carnet#831)
     pub check_in_preferences: Arc<dyn CheckInPreferenceRepository>,
+    /// The check-in's tap answers, one per athlete and local day (carnet#1855)
+    pub check_in_answers: Arc<dyn CheckInAnswerRepository>,
     /// What makes the platform speak first, and when each fires next (ADR-036)
     pub routines: Arc<dyn RoutineRepository>,
     /// What each firing of a routine did, and the athletes a brief listed
@@ -400,6 +402,7 @@ impl RepositoryRegistry {
             persona_digest_returns: db.clone(),
             platform_post_claims: db.clone(),
             check_in_preferences: db.clone(),
+            check_in_answers: db.clone(),
             routines: db.clone(),
             routine_runs: db.clone(),
             feedback_messages: db.clone(),
@@ -526,6 +529,7 @@ impl RepositoryRegistry {
             persona_digest_returns: db.clone(),
             platform_post_claims: db.clone(),
             check_in_preferences: db.clone(),
+            check_in_answers: db.clone(),
             routines: db.clone(),
             routine_runs: db.clone(),
             feedback_messages: db.clone(),

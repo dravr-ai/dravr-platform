@@ -164,6 +164,7 @@ pub(super) async fn get_messages(
                 attribution.as_deref(),
             );
             let quote = quotes.quote_of(&m);
+            let check_in = m.check_in_card();
             MessageResponse {
                 id: m.id,
                 role: m.role,
@@ -175,6 +176,7 @@ pub(super) async fn get_messages(
                 envelope_notice: blocks.envelope_notice,
                 channel_type: m.channel_type,
                 quote,
+                check_in,
                 created_at: m.created_at,
                 turn_attempted_write: m.turn_attempted_write,
             }

@@ -85,6 +85,8 @@ pub(crate) mod chat_stop_notice;
 pub mod chat_subject;
 /// A thread read in windows, and the topics its dividers open.
 pub(crate) mod chat_windows;
+/// Repository trait for the check-in's tap answers (carnet#1855).
+pub mod check_in_answers;
 /// Repository trait for the check-in cadence each athlete chose.
 pub mod check_in_preferences;
 /// Statements and decoders for the blind-grading pool of claim verdicts.
@@ -368,6 +370,9 @@ pub use chat_member_rows::{
     MemberReplay, ReadableReads, RowRead, AUTHOR_READ_PREFIX, UNATTRIBUTED_READ_KEY,
 };
 pub use chat_subject::{NewSubjectConversation, OpenedSubjectThread, SubjectThreads};
+pub use check_in_answers::{
+    AnswerEdit, CardText, CheckInAnswerRepository, NewCheckInAnswer, StoredCheckInAnswer,
+};
 pub use check_in_preferences::CheckInPreferenceRepository;
 pub use claim_verdicts::*;
 pub use coach_access_requests::CoachAccessRequestRepository;

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::agents::AgentCategory;
+use crate::models::check_in_answer::CheckInCard;
 use crate::models::room_quote::RoomQuote;
 use crate::models::tenant::TenantId;
 use crate::transport::TransportPolicy;
@@ -535,6 +536,10 @@ pub enum PersistedReplyBlock {
     /// [`RoomQuote`]. Carried by a `user` row beside its
     /// [`Self::TurnAuthor`] entry.
     RoomQuote(RoomQuote),
+    /// The athlete's tap answer to the day's check-in, drawn as a card —
+    /// see [`CheckInCard`]. Carried by the answer's `user` row beside its
+    /// [`Self::TurnAuthor`] entry (carnet#1855).
+    CheckInAnswer(CheckInCard),
 }
 
 /// Where a stopped notice stands with the turn it stopped (carnet#1519).
@@ -701,6 +706,24 @@ impl MessageRecord {
         entries.into_iter().find_map(|entry| {
             match serde_json::from_value::<PersistedReplyBlock>(entry).ok()? {
                 PersistedReplyBlock::RoomQuote(quote) => Some(quote),
+                _ => None,
+            }
+        })
+    }
+
+    /// The check-in card this `user` row carries, when it is the athlete's
+    /// tap answer to the day's check-in. A row of any other role, or whose
+    /// blocks do not decode, carries none.
+    #[must_use]
+    pub fn check_in_card(&self) -> Option<CheckInCard> {
+        if self.role != "user" {
+            return None;
+        }
+        let entries: Vec<serde_json::Value> =
+            serde_json::from_str(self.content_blocks.as_deref()?).ok()?;
+        entries.into_iter().find_map(|entry| {
+            match serde_json::from_value::<PersistedReplyBlock>(entry).ok()? {
+                PersistedReplyBlock::CheckInAnswer(card) => Some(card),
                 _ => None,
             }
         })

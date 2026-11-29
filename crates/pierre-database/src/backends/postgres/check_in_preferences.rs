@@ -11,8 +11,9 @@ use uuid::Uuid;
 
 use crate::backends::postgres::PostgresDatabase;
 use crate::repositories::check_in_preferences::{
-    cadence_from_column, impl_check_in_preference_repository, CheckInPreferenceRepository,
-    CHECK_IN_CADENCE_SQL, SET_CHECK_IN_CADENCE_SQL,
+    cadence_from_column, hour_from_column, impl_check_in_preference_repository,
+    CheckInPreferenceRepository, CHECK_IN_CADENCE_SQL, CHECK_IN_HOUR_SQL, SET_CHECK_IN_CADENCE_SQL,
+    SET_CHECK_IN_HOUR_SQL,
 };
 use crate::repositories::uuid_columns::NativeUuid;
 

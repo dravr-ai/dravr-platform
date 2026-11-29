@@ -38,6 +38,8 @@ pub mod athlete_place;
 pub mod calibration;
 /// How often the coach checks in with an athlete on its own (carnet#831).
 pub mod check_in;
+/// The athlete's tap answer to the day's check-in (carnet#1855).
+pub mod check_in_answer;
 /// Whether a served activity window is the whole truth for the window asked.
 pub mod coverage;
 /// A member's provider read through their group coach's session: the
@@ -165,6 +167,10 @@ pub use athlete_place::{CachedRowKey, PlaceRef, StoredHome};
 pub use route_geometry::RouteGeometrySource;
 
 pub use check_in::CheckInCadence;
+pub use check_in_answer::{
+    CheckInAnswer, CheckInAnswerKind, CheckInCard, CheckInDetail, CheckInPause, Energy, Legs,
+    PainLevel, CHECK_IN_ANSWER_BLOCK_TYPE,
+};
 
 // Physiology provenance domain
 pub use measurement::{

@@ -401,6 +401,18 @@ pub(crate) async fn post_to_dm(
     Some(PostEnd::Stored)
 }
 
+/// The id of the athlete's own in-app thread, where their check-in lands:
+/// their personal thread, adopted or forged when none is designated yet.
+/// `None` when it cannot be resolved (logged).
+pub(crate) async fn personal_thread_id(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+) -> Option<String> {
+    personal_thread(resources, athlete)
+        .await
+        .map(|thread| thread.id)
+}
+
 /// The in-app thread a post lands in: the athlete's personal thread
 /// (carnet#840), adopted or forged for the post when none is designated yet.
 async fn personal_thread(resources: &ServerContext, athlete: PostAthlete) -> Option<InAppThread> {

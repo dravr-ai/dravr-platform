@@ -77,6 +77,9 @@ pub mod oauth_grants;
 pub mod calendar_preference;
 /// How often the coach checks in with the athlete on its own (carnet#831)
 pub mod check_in;
+/// The athlete's tap answer to the day's check-in (carnet#1855)
+#[cfg(feature = "client-messaging")]
+pub mod check_in_answers;
 /// A coach's own coach-access request (carnet#738)
 pub mod coach_access;
 /// Coach Home's attention reasons on the roster, and the coach's dismissals (carnet#1252)

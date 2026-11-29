@@ -10,9 +10,9 @@ use pierre_chat_pipeline::stages::viz_blocks::strip_markers;
 use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::models::messaging::rich_text::{parse_markdown, render_plain};
 use pierre_core::models::{
-    is_turn_marker_block, ConversationParticipant, ConversationRecord, InputSource,
+    is_turn_marker_block, CheckInCard, ConversationParticipant, ConversationRecord, InputSource,
     ParticipantRole, PersistedReplyBlock, RoomQuote, ACTIONS_BLOCK_TYPE,
-    ENVELOPE_NOTICE_BLOCK_TYPE, ROOM_QUOTE_BLOCK_TYPE,
+    CHECK_IN_ANSWER_BLOCK_TYPE, ENVELOPE_NOTICE_BLOCK_TYPE, ROOM_QUOTE_BLOCK_TYPE,
 };
 use pierre_database::repositories::PlanChangeEvent;
 use pierre_services::coach_plan_draft::DraftState;
@@ -49,8 +49,9 @@ pub(super) struct StoredBlocks {
 /// sitting in history without a migration), and the controls a slash-command
 /// reply carried, which are partitioned out first — photograveur must never be
 /// handed a `{"type":"actions"}` entry as if it were a chart. A third kind,
-/// the turn markers, is dropped outright, and so is a question's room quote,
-/// which the client reads from its own field ([`MessageResponse::quote`]).
+/// the turn markers, is dropped outright, and so are a question's room quote
+/// and a check-in answer's card, which the client reads from their own fields
+/// ([`MessageResponse::quote`], [`MessageResponse::check_in`]).
 ///
 /// A visual that fails to resolve is dropped and logged rather than failing
 /// the message: one malformed chart must never cost the athlete the reply
@@ -77,12 +78,15 @@ pub(super) fn resolve_stored_blocks(
     let block_type = |entry: &Value| entry.get("type").and_then(Value::as_str).map(str::to_owned);
     // Turn markers — who wrote a question, which question a stopped notice
     // closed — are bookkeeping about the row and reach no client here; a room
-    // quote is no chart either.
+    // quote and a check-in card are no charts either.
     let (actions, specs): (Vec<Value>, Vec<Value>) = entries
         .into_iter()
         .filter(|entry| {
-            !block_type(entry)
-                .is_some_and(|kind| is_turn_marker_block(&kind) || kind == ROOM_QUOTE_BLOCK_TYPE)
+            !block_type(entry).is_some_and(|kind| {
+                is_turn_marker_block(&kind)
+                    || kind == ROOM_QUOTE_BLOCK_TYPE
+                    || kind == CHECK_IN_ANSWER_BLOCK_TYPE
+            })
         })
         .partition(|entry| block_type(entry).as_deref() == Some(ACTIONS_BLOCK_TYPE));
     // The envelope notice is the platform's text, not a chart: photograveur
@@ -163,7 +167,8 @@ fn decode_actions_entry(entry: Value) -> Option<MessageActionsResponse> {
         Ok(
             PersistedReplyBlock::TurnAuthor { .. }
             | PersistedReplyBlock::TurnStop { .. }
-            | PersistedReplyBlock::RoomQuote(_),
+            | PersistedReplyBlock::RoomQuote(_)
+            | PersistedReplyBlock::CheckInAnswer(_),
         ) => None,
         Err(e) => {
             warn!(error = %e, "scene-blocks: stored actions entry is malformed; omitting it");
@@ -836,6 +841,11 @@ pub struct MessageResponse {
     /// Absent on every other row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<RoomQuoteResponse>,
+    /// The card of the athlete's tap answer to the day's check-in
+    /// (carnet#1855), on the `user` row the answer posted: the answer, its
+    /// day, and until when it can be changed. Absent on every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_in: Option<CheckInCard>,
     /// Creation timestamp
     pub created_at: String,
     /// On an assistant row: whether its turn was blocked by the Guardian, or
