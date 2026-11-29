@@ -3464,7 +3464,10 @@
       }
     },
     "threadHeader": "{{coach}}, coach · {{agent}}, agente",
-    "threadByline": "coach"
+    "threadByline": "coach",
+    "ownPlan": {
+      "coachManaged": "Es tu entrenador quien envía las sesiones a tu calendario."
+    }
   },
   "messaging": {
     "account": {
@@ -3875,6 +3878,7 @@
     "groups": "Grupos",
     "home": "Inicio",
     "notifications": "Notificaciones",
+    "plan": "Plan",
     "settings": "Ajustes",
     "usage": "Uso"
   },
@@ -4626,6 +4630,172 @@
       "loadFailed": "No se pudo leer el plan de {{name}}.",
       "changeEntry": "Plan propuesto",
       "showOnCalendar": "Verlo en el calendario"
+    },
+    "self": {
+      "title": "Mi plan",
+      "noGoal": "Aún no hay objetivo",
+      "addRace": "Añadir una carrera",
+      "addRaceDraft": "Me gustaría preparar una carrera:",
+      "planStart": "Estas sesiones inician tu plan",
+      "loadFailed": "No se pudo leer tu plan.",
+      "emptyIntro": "Tus sesiones realizadas siguen a la vista; llena los próximos días con ideas o escribe tu propia sesión.",
+      "firstVisit": "Aún no hay referencias ni historial: las ideas están escritas en zonas y RPE.",
+      "buildWithDravr": "Pedir a {{agent}} que cree un plan",
+      "buildWithDravrMessage": "Créame un plan de entrenamiento a partir de mi entrenamiento reciente y mis objetivos. Dime qué supones donde mis datos no alcanzan.",
+      "panel": "Ideas, conversación e historial",
+      "tabs": {
+        "ideas": "Ideas"
+      },
+      "send": {
+        "waitingOne": "{{destination}} tiene {{count}} cambio pendiente",
+        "waitingN": "{{destination}} tiene {{count}} cambios pendientes",
+        "upToDate": "Al día",
+        "upToDateLong": "{{destination}} está al día",
+        "button": "Enviar a {{destination}} ({{count}})",
+        "buttonShort": "Enviar ({{count}})",
+        "choose": "Elegir un calendario",
+        "chooseCalendar": "Varios de tus calendarios aceptan sesiones: elige al que {{agent}} las envía.",
+        "useCalendar": "Usar {{destination}}",
+        "noProvider": "Ninguno de tus servicios acepta sesiones: tu plan se queda aquí.",
+        "connect": "Conectar un calendario",
+        "tenantDisabled": "El envío a un calendario está desactivado en tu espacio.",
+        "refused": "{{destination}} no aceptó el envío."
+      },
+      "review": {
+        "title": "Antes de enviar a {{destination}}",
+        "intro": "Lo que se enviará a {{destination}}, fecha por fecha.",
+        "loading": "Leyendo {{destination}}…",
+        "failed": "No se pudo leer {{destination}}.",
+        "empty": "Nada que enviar: {{destination}} está al día.",
+        "create": "Nueva",
+        "update": "Modificada",
+        "withdraw": "Retirada",
+        "beforeAfter": "Antes: {{before}}. Después: {{after}}.",
+        "nothing": "nada",
+        "weekNote": "Nota de la semana",
+        "editedOnProvider": "Editada en {{destination}}",
+        "editedHint": "La cambiaste en {{destination}}: no se envía, salvo que la reemplaces.",
+        "replace": "Reemplazar",
+        "replaceLabel": "Reemplazar la versión de {{destination}} del {{date}}",
+        "sending": "Enviando…",
+        "sentOne": "Enviado: {{destination}} recibió {{count}} cambio.",
+        "sentN": "Enviado: {{destination}} recibió {{count}} cambios.",
+        "skippedOne": "{{count}} fecha editada en {{destination}} se quedó como estaba.",
+        "skippedN": "{{count}} fechas editadas en {{destination}} se quedaron como estaban.",
+        "failedOne": "{{count}} fecha no se envió.",
+        "failedN": "{{count}} fechas no se enviaron.",
+        "reason": {
+          "provider_refused": "{{destination}} rechazó esta sesión.",
+          "provider_unreachable": "{{destination}} no responde en este momento.",
+          "internal": "{{agent}} no pudo registrar este envío."
+        },
+        "retryHint": "Reintentar envía lo que sigue pendiente."
+      },
+      "check": {
+        "title": "Antes de enviar",
+        "convention": "{{session}}, {{date}}: sigue una convención de entrenamiento y no tus datos.",
+        "keep": "Es mi decisión",
+        "keepHint": "Mantienes esta sesión tal como está: {{agent}} la describirá como tu decisión, sin discutirla.",
+        "keepFailed": "No se pudo guardar tu decisión."
+      },
+      "status": {
+        "doneFor": "Realizada · {{duration}}",
+        "missed": "No realizada",
+        "offPlan": "Realizada, fuera del plan",
+        "offPlanLabel": "{{activity}}, realizada fuera del plan, {{duration}}"
+      },
+      "mark": {
+        "edited": "Editada",
+        "unsent": "por enviar"
+      },
+      "undo": "Deshacer",
+      "undoEdit": "Deshacer el cambio en {{session}}, {{date}}",
+      "undoAdd": "Deshacer la adición de {{session}}, {{date}}",
+      "undoneEdit": "{{session}} vuelve a estar como antes.",
+      "undoneAdd": "{{session}} ya no está el {{date}}.",
+      "undoFailed": "No se pudo deshacer este cambio.",
+      "viewSession": "Ver {{session}}, {{date}}",
+      "week": {
+        "planned": "Previsto: {{duration}}",
+        "done": "Realizado: {{duration}}"
+      },
+      "fold": {
+        "doneOne": "{{count}} realizada",
+        "doneN": "{{count}} realizadas",
+        "missedOne": "{{count}} no realizada",
+        "missedN": "{{count}} no realizadas",
+        "offPlanOne": "{{count}} fuera del plan",
+        "offPlanN": "{{count}} fuera del plan",
+        "show": "Mostrar los días pasados de la semana",
+        "hide": "Ocultar los días pasados"
+      },
+      "accepted": "Aceptado: el {{date}} está en tu plan.",
+      "refused": "Rechazado: el {{date}} sigue como estaba.",
+      "acceptFailed": "No se pudo aceptar este cambio.",
+      "proposalPair": "Va con el {{date}}",
+      "proposalLocked": "Acepta o rechaza primero la propuesta.",
+      "was": "era {{value}}",
+      "pastDate": "Ese día ya pasó: elige hoy o más adelante.",
+      "lastSession": "Es la única sesión del {{date}}: mejor convierte ese día en un día de descanso.",
+      "drag": {
+        "dropHere": "Soltar aquí",
+        "over": "Soltar aquí: {{date}}",
+        "blocked": "Aquí no: el {{date}} ya pasó o está completo.",
+        "hint": "Arrastra para mover, o abre la sesión para elegir otro día.",
+        "ideaHint": "Arrástrala a un día para añadirla, o elige el día con «Añadir»."
+      },
+      "moved": "{{session}} movida al {{date}}.",
+      "moveFailed": "No se pudo mover esta sesión.",
+      "editor": {
+        "saved": "Guardada en tu plan, pendiente de envío.",
+        "savedNoSend": "Guardada en tu plan.",
+        "addedNote": "Añadiste esta sesión; aún no se ha enviado.",
+        "editedNote": "Editaste esta sesión; aún no se ha enviado.",
+        "removeBody": "{{workout}} sale del {{date}} en tu plan.",
+        "removed": "{{workout}} ya no está el {{date}}.",
+        "restored": "{{date}} vuelve a estar como antes.",
+        "noFamilies": "No hay familias de entrenamiento disponibles.",
+        "date": "Día",
+        "moveTo": "Mover al {{date}}",
+        "moveHint": "La sesión conserva su contenido; solo cambia el día.",
+        "saveBeforeMove": "Guarda tus cambios antes de mover la sesión.",
+        "dateFullOption": "{{date}} · completo",
+        "todayOption": "{{date}} · hoy"
+      },
+      "day": {
+        "title": "Una sesión para el {{date}}",
+        "noIdeas": "No hay ideas para este deporte: escribe tu propia sesión."
+      },
+      "ideas": {
+        "intro": "Sesiones de las familias respaldadas, escritas sobre tus referencias: {{anchors}}.",
+        "anchor": "{{anchor}} {{value}}",
+        "noAnchors": "Aún no hay referencias: estas sesiones están escritas en zonas y RPE.",
+        "anchorPending": "referencia pendiente · una prueba la fijaría",
+        "filter": "Ideas por deporte",
+        "addOn": "Añadir el {{date}}",
+        "pickDay": "Elegir otro día para {{session}}",
+        "editFirst": "Editar antes de añadir",
+        "writeOwn": "Escribir mi propia sesión",
+        "added": "{{session}} añadida el {{date}}.",
+        "addFailed": "No se pudo añadir esta sesión.",
+        "noFreeDay": "No te queda ningún día libre en tus dos semanas.",
+        "otherPurpose": "Otras sesiones"
+      },
+      "dravr": {
+        "intro": "Tu conversación con {{agent}} sobre tu plan. Lo que propone por su cuenta aparece en el calendario como «Propuesto».",
+        "openFailed": "No se pudo abrir tu conversación del plan.",
+        "proposals": "{{agent}} propone, tú decides",
+        "proposedOn": "Propuesto para {{dates}}",
+        "planUpdated": "Plan actualizado"
+      },
+      "history": {
+        "intro": "Lo que cambió en tu plan, y quién lo cambió.",
+        "dayMove": "Sesión movida",
+        "proposalAccept": "Propuesta aceptada",
+        "agentSave": "Plan actualizado a petición tuya",
+        "agentProposal": "Cambio propuesto",
+        "send": "Enviado a tu calendario"
+      }
     }
   },
   "platform_post": {

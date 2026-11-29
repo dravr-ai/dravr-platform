@@ -3464,7 +3464,10 @@
       }
     },
     "threadHeader": "{{coach}}, Coach · {{agent}}, Agent",
-    "threadByline": "Coach"
+    "threadByline": "Coach",
+    "ownPlan": {
+      "coachManaged": "Dein Coach schickt die Einheiten in deinen Kalender."
+    }
   },
   "messaging": {
     "account": {
@@ -3875,6 +3878,7 @@
     "groups": "Gruppen",
     "home": "Start",
     "notifications": "Benachrichtigungen",
+    "plan": "Plan",
     "settings": "Einstellungen",
     "usage": "Nutzung"
   },
@@ -4626,6 +4630,172 @@
       "loadFailed": "Der Plan von {{name}} konnte nicht gelesen werden.",
       "changeEntry": "Plan vorgeschlagen",
       "showOnCalendar": "Im Kalender ansehen"
+    },
+    "self": {
+      "title": "Mein Plan",
+      "noGoal": "Noch kein Ziel",
+      "addRace": "Wettkampf hinzufügen",
+      "addRaceDraft": "Ich möchte mich auf einen Wettkampf vorbereiten:",
+      "planStart": "Mit diesen Einheiten beginnt dein Plan",
+      "loadFailed": "Dein Plan konnte nicht gelesen werden.",
+      "emptyIntro": "Deine erledigten Einheiten bleiben sichtbar; füll die kommenden Tage mit Ideen oder schreib deine eigene Einheit.",
+      "firstVisit": "Noch keine Bezugswerte und kein Verlauf: Die Ideen sind in Zonen und RPE geschrieben.",
+      "buildWithDravr": "{{agent}} bitten, einen Plan zu erstellen",
+      "buildWithDravrMessage": "Erstelle mir einen Trainingsplan auf Basis meines jüngsten Trainings und meiner Ziele. Sag mir, was du annimmst, wo meine Daten nicht ausreichen.",
+      "panel": "Ideen, Unterhaltung und Verlauf",
+      "tabs": {
+        "ideas": "Ideen"
+      },
+      "send": {
+        "waitingOne": "Für {{destination}} steht {{count}} Änderung aus",
+        "waitingN": "Für {{destination}} stehen {{count}} Änderungen aus",
+        "upToDate": "Aktuell",
+        "upToDateLong": "{{destination}} ist auf dem neuesten Stand",
+        "button": "An {{destination}} senden ({{count}})",
+        "buttonShort": "Senden ({{count}})",
+        "choose": "Kalender wählen",
+        "chooseCalendar": "Mehrere deiner Kalender nehmen Einheiten an: Wähle den, an den {{agent}} sie sendet.",
+        "useCalendar": "{{destination}} verwenden",
+        "noProvider": "Keiner deiner Dienste nimmt Einheiten an: Dein Plan bleibt hier.",
+        "connect": "Kalender verbinden",
+        "tenantDisabled": "Das Senden an einen Kalender ist in deinem Arbeitsbereich ausgeschaltet.",
+        "refused": "{{destination}} hat die Übertragung nicht angenommen."
+      },
+      "review": {
+        "title": "Vor dem Senden an {{destination}}",
+        "intro": "Was an {{destination}} geht, Tag für Tag.",
+        "loading": "{{destination}} wird gelesen…",
+        "failed": "{{destination}} konnte nicht gelesen werden.",
+        "empty": "Nichts zu senden: {{destination}} ist auf dem neuesten Stand.",
+        "create": "Neu",
+        "update": "Geändert",
+        "withdraw": "Entfernt",
+        "beforeAfter": "Vorher: {{before}}. Nachher: {{after}}.",
+        "nothing": "nichts",
+        "weekNote": "Wochennotiz",
+        "editedOnProvider": "In {{destination}} bearbeitet",
+        "editedHint": "Du hast sie in {{destination}} geändert: Sie wird nicht gesendet, außer du ersetzt sie.",
+        "replace": "Ersetzen",
+        "replaceLabel": "Die {{destination}}-Version vom {{date}} ersetzen",
+        "sending": "Wird gesendet…",
+        "sentOne": "Gesendet: {{destination}} hat {{count}} Änderung erhalten.",
+        "sentN": "Gesendet: {{destination}} hat {{count}} Änderungen erhalten.",
+        "skippedOne": "{{count}} in {{destination}} bearbeiteter Tag blieb unverändert.",
+        "skippedN": "{{count}} in {{destination}} bearbeitete Tage blieben unverändert.",
+        "failedOne": "{{count}} Tag wurde nicht gesendet.",
+        "failedN": "{{count}} Tage wurden nicht gesendet.",
+        "reason": {
+          "provider_refused": "{{destination}} hat diese Einheit abgelehnt.",
+          "provider_unreachable": "{{destination}} antwortet gerade nicht.",
+          "internal": "{{agent}} konnte diese Übertragung nicht erfassen."
+        },
+        "retryHint": "„Erneut versuchen“ sendet, was noch aussteht."
+      },
+      "check": {
+        "title": "Vor dem Senden",
+        "convention": "{{session}}, {{date}}: folgt einer Trainingskonvention statt deiner Daten.",
+        "keep": "Das ist meine Entscheidung",
+        "keepHint": "Du behältst diese Einheit, wie sie ist: {{agent}} beschreibt sie als deine Entscheidung, ohne sie anzufechten.",
+        "keepFailed": "Deine Entscheidung konnte nicht gespeichert werden."
+      },
+      "status": {
+        "doneFor": "Erledigt · {{duration}}",
+        "missed": "Nicht erledigt",
+        "offPlan": "Erledigt, außerhalb des Plans",
+        "offPlanLabel": "{{activity}}, außerhalb des Plans erledigt, {{duration}}"
+      },
+      "mark": {
+        "edited": "Bearbeitet",
+        "unsent": "zu senden"
+      },
+      "undo": "Rückgängig",
+      "undoEdit": "Änderung an {{session}}, {{date}} rückgängig machen",
+      "undoAdd": "Hinzufügen von {{session}}, {{date}} rückgängig machen",
+      "undoneEdit": "{{session}} ist wieder wie vorher.",
+      "undoneAdd": "{{session}} steht nicht mehr am {{date}}.",
+      "undoFailed": "Diese Änderung konnte nicht rückgängig gemacht werden.",
+      "viewSession": "{{session}}, {{date}} ansehen",
+      "week": {
+        "planned": "Geplant: {{duration}}",
+        "done": "Erledigt: {{duration}}"
+      },
+      "fold": {
+        "doneOne": "{{count}} erledigt",
+        "doneN": "{{count}} erledigt",
+        "missedOne": "{{count}} nicht erledigt",
+        "missedN": "{{count}} nicht erledigt",
+        "offPlanOne": "{{count}} außerhalb des Plans",
+        "offPlanN": "{{count}} außerhalb des Plans",
+        "show": "Vergangene Tage der Woche anzeigen",
+        "hide": "Vergangene Tage ausblenden"
+      },
+      "accepted": "Angenommen: {{date}} steht jetzt in deinem Plan.",
+      "refused": "Abgelehnt: {{date}} bleibt wie vorher.",
+      "acceptFailed": "Diese Änderung konnte nicht angenommen werden.",
+      "proposalPair": "Gehört zum {{date}}",
+      "proposalLocked": "Nimm den Vorschlag zuerst an oder lehne ihn ab.",
+      "was": "war {{value}}",
+      "pastDate": "Dieser Tag ist vorbei: Wähle heute oder später.",
+      "lastSession": "Das ist die einzige Einheit am {{date}}: Mach den Tag lieber zum Ruhetag.",
+      "drag": {
+        "dropHere": "Hier ablegen",
+        "over": "Hier ablegen: {{date}}",
+        "blocked": "Nicht hier: {{date}} ist vorbei oder voll.",
+        "hint": "Zieh sie zum Verschieben, oder öffne die Einheit, um einen anderen Tag zu wählen.",
+        "ideaHint": "Zieh sie auf einen Tag, um sie hinzuzufügen, oder wähle den Tag mit „Hinzufügen“."
+      },
+      "moved": "{{session}} auf den {{date}} verschoben.",
+      "moveFailed": "Diese Einheit konnte nicht verschoben werden.",
+      "editor": {
+        "saved": "In deinem Plan gespeichert, noch zu senden.",
+        "savedNoSend": "In deinem Plan gespeichert.",
+        "addedNote": "Du hast diese Einheit hinzugefügt; sie ist noch nicht gesendet.",
+        "editedNote": "Du hast diese Einheit bearbeitet; sie ist noch nicht gesendet.",
+        "removeBody": "{{workout}} verschwindet in deinem Plan vom {{date}}.",
+        "removed": "{{workout}} steht nicht mehr am {{date}}.",
+        "restored": "{{date}} ist wieder wie vorher.",
+        "noFamilies": "Keine Trainingsfamilien verfügbar.",
+        "date": "Tag",
+        "moveTo": "Auf den {{date}} verschieben",
+        "moveHint": "Die Einheit behält ihren Inhalt; nur der Tag ändert sich.",
+        "saveBeforeMove": "Speichere deine Änderungen, bevor du die Einheit verschiebst.",
+        "dateFullOption": "{{date}} · voll",
+        "todayOption": "{{date}} · heute"
+      },
+      "day": {
+        "title": "Eine Einheit am {{date}}",
+        "noIdeas": "Keine Idee für diese Sportart: Schreib deine eigene Einheit."
+      },
+      "ideas": {
+        "intro": "Einheiten aus den belegten Familien, abgestimmt auf deine Bezugswerte: {{anchors}}.",
+        "anchor": "{{anchor}} {{value}}",
+        "noAnchors": "Noch keine Bezugswerte: Diese Einheiten sind in Zonen und RPE geschrieben.",
+        "anchorPending": "Bezugswert ausstehend · ein Test würde ihn festlegen",
+        "filter": "Ideen nach Sportart",
+        "addOn": "Am {{date}} hinzufügen",
+        "pickDay": "Anderen Tag für {{session}} wählen",
+        "editFirst": "Vor dem Hinzufügen bearbeiten",
+        "writeOwn": "Meine eigene Einheit schreiben",
+        "added": "{{session}} am {{date}} hinzugefügt.",
+        "addFailed": "Diese Einheit konnte nicht hinzugefügt werden.",
+        "noFreeDay": "Kein freier Tag mehr in deinen zwei Wochen.",
+        "otherPurpose": "Weitere Einheiten"
+      },
+      "dravr": {
+        "intro": "Deine Unterhaltung mit {{agent}} über deinen Plan. Was er von sich aus vorschlägt, erscheint im Kalender als „Vorgeschlagen“.",
+        "openFailed": "Deine Plan-Unterhaltung konnte nicht geöffnet werden.",
+        "proposals": "{{agent}} schlägt vor, du entscheidest",
+        "proposedOn": "Vorgeschlagen für {{dates}}",
+        "planUpdated": "Plan aktualisiert"
+      },
+      "history": {
+        "intro": "Was sich in deinem Plan geändert hat, und wer es geändert hat.",
+        "dayMove": "Einheit verschoben",
+        "proposalAccept": "Vorschlag angenommen",
+        "agentSave": "Plan auf deinen Wunsch aktualisiert",
+        "agentProposal": "Änderung vorgeschlagen",
+        "send": "An deinen Kalender gesendet"
+      }
     }
   },
   "platform_post": {

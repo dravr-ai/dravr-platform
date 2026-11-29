@@ -3464,7 +3464,10 @@
       }
     },
     "threadHeader": "{{coach}}, coach · {{agent}}, agent",
-    "threadByline": "coach"
+    "threadByline": "coach",
+    "ownPlan": {
+      "coachManaged": "Your coach sends the sessions to your calendar."
+    }
   },
   "messaging": {
     "account": {
@@ -3875,6 +3878,7 @@
     "groups": "Groups",
     "home": "Home",
     "notifications": "Notifications",
+    "plan": "Plan",
     "settings": "Settings",
     "usage": "Usage"
   },
@@ -4626,6 +4630,172 @@
       "loadFailed": "{{name}}'s plan could not be read.",
       "changeEntry": "Plan proposed",
       "showOnCalendar": "See it on the calendar"
+    },
+    "self": {
+      "title": "My plan",
+      "noGoal": "No goal yet",
+      "addRace": "Add a race",
+      "addRaceDraft": "I'd like to aim for a race:",
+      "planStart": "These sessions start your plan",
+      "loadFailed": "Your plan could not be read.",
+      "emptyIntro": "Your completed sessions stay visible; fill the days ahead with ideas, or write your own session.",
+      "firstVisit": "No anchors or history yet: the ideas are written in zones and RPE.",
+      "buildWithDravr": "Ask {{agent}} to build a plan",
+      "buildWithDravrMessage": "Build me a training plan from my recent training and my goals. Tell me what you assume where my data falls short.",
+      "panel": "Ideas, conversation and history",
+      "tabs": {
+        "ideas": "Ideas"
+      },
+      "send": {
+        "waitingOne": "{{destination}} has {{count}} change waiting",
+        "waitingN": "{{destination}} has {{count}} changes waiting",
+        "upToDate": "Up to date",
+        "upToDateLong": "{{destination}} is up to date",
+        "button": "Send to {{destination}} ({{count}})",
+        "buttonShort": "Send ({{count}})",
+        "choose": "Choose a calendar",
+        "chooseCalendar": "Several of your calendars take workouts: choose the one {{agent}} sends to.",
+        "useCalendar": "Use {{destination}}",
+        "noProvider": "None of your services takes workouts: your plan stays here.",
+        "connect": "Connect a calendar",
+        "tenantDisabled": "Sending to a calendar is turned off in your workspace.",
+        "refused": "{{destination}} did not accept the send."
+      },
+      "review": {
+        "title": "Before you send to {{destination}}",
+        "intro": "What goes to {{destination}}, date by date.",
+        "loading": "Reading {{destination}}…",
+        "failed": "{{destination}} could not be read.",
+        "empty": "Nothing to send: {{destination}} is up to date.",
+        "create": "New",
+        "update": "Changed",
+        "withdraw": "Removed",
+        "beforeAfter": "Before: {{before}}. After: {{after}}.",
+        "nothing": "nothing",
+        "weekNote": "Week note",
+        "editedOnProvider": "Edited on {{destination}}",
+        "editedHint": "You changed it on {{destination}}: it isn't sent unless you replace it.",
+        "replace": "Replace",
+        "replaceLabel": "Replace the {{destination}} version of {{date}}",
+        "sending": "Sending…",
+        "sentOne": "Sent: {{destination}} received {{count}} change.",
+        "sentN": "Sent: {{destination}} received {{count}} changes.",
+        "skippedOne": "{{count}} date edited on {{destination}} was left as it is.",
+        "skippedN": "{{count}} dates edited on {{destination}} were left as they are.",
+        "failedOne": "{{count}} date didn't go.",
+        "failedN": "{{count}} dates didn't go.",
+        "reason": {
+          "provider_refused": "{{destination}} refused this session.",
+          "provider_unreachable": "{{destination}} isn't answering right now.",
+          "internal": "{{agent}} couldn't record this send."
+        },
+        "retryHint": "Retry sends what is still waiting."
+      },
+      "check": {
+        "title": "Before you send",
+        "convention": "{{session}}, {{date}}: follows a training convention rather than your data.",
+        "keep": "It's my call",
+        "keepHint": "You keep this session as it is: {{agent}} will describe it as your call, without arguing it.",
+        "keepFailed": "Your choice could not be saved."
+      },
+      "status": {
+        "doneFor": "Done · {{duration}}",
+        "missed": "Not done",
+        "offPlan": "Done, outside the plan",
+        "offPlanLabel": "{{activity}}, done outside the plan, {{duration}}"
+      },
+      "mark": {
+        "edited": "Edited",
+        "unsent": "to send"
+      },
+      "undo": "Undo",
+      "undoEdit": "Undo the change to {{session}}, {{date}}",
+      "undoAdd": "Undo adding {{session}}, {{date}}",
+      "undoneEdit": "{{session}} is back as it was.",
+      "undoneAdd": "{{session}} is off {{date}}.",
+      "undoFailed": "This change could not be undone.",
+      "viewSession": "View {{session}}, {{date}}",
+      "week": {
+        "planned": "Planned: {{duration}}",
+        "done": "Done: {{duration}}"
+      },
+      "fold": {
+        "doneOne": "{{count}} done",
+        "doneN": "{{count}} done",
+        "missedOne": "{{count}} not done",
+        "missedN": "{{count}} not done",
+        "offPlanOne": "{{count}} outside the plan",
+        "offPlanN": "{{count}} outside the plan",
+        "show": "Show this week's past days",
+        "hide": "Hide past days"
+      },
+      "accepted": "Accepted: {{date}} is in your plan.",
+      "refused": "Declined: {{date}} stays as it was.",
+      "acceptFailed": "This change could not be accepted.",
+      "proposalPair": "Goes with {{date}}",
+      "proposalLocked": "Accept or decline the proposal first.",
+      "was": "was {{value}}",
+      "pastDate": "That day has passed: pick today or later.",
+      "lastSession": "This is the only session on {{date}}: make it a rest day instead.",
+      "drag": {
+        "dropHere": "Drop here",
+        "over": "Drop here: {{date}}",
+        "blocked": "Not here: {{date}} has passed or is full.",
+        "hint": "Drag to move, or open the session to pick another day.",
+        "ideaHint": "Drag onto a day to add it, or pick the day with \"Add\"."
+      },
+      "moved": "{{session}} moved to {{date}}.",
+      "moveFailed": "This session could not be moved.",
+      "editor": {
+        "saved": "Saved to your plan, waiting to send.",
+        "savedNoSend": "Saved to your plan.",
+        "addedNote": "You added this session; it isn't sent yet.",
+        "editedNote": "You edited this session; it isn't sent yet.",
+        "removeBody": "{{workout}} leaves {{date}} in your plan.",
+        "removed": "{{workout}} is off {{date}}.",
+        "restored": "{{date}} is back as it was.",
+        "noFamilies": "No workout families are available.",
+        "date": "Day",
+        "moveTo": "Move to {{date}}",
+        "moveHint": "The session keeps its content; only the day changes.",
+        "saveBeforeMove": "Save your changes before moving the session.",
+        "dateFullOption": "{{date}} · full",
+        "todayOption": "{{date}} · today"
+      },
+      "day": {
+        "title": "A session for {{date}}",
+        "noIdeas": "No idea for this sport: write your own session."
+      },
+      "ideas": {
+        "intro": "Sessions from the evidence-backed families, written on your anchors: {{anchors}}.",
+        "anchor": "{{anchor}} {{value}}",
+        "noAnchors": "No anchors yet: these sessions are written in zones and RPE.",
+        "anchorPending": "anchor pending · a test would set it",
+        "filter": "Ideas by sport",
+        "addOn": "Add on {{date}}",
+        "pickDay": "Pick another day for {{session}}",
+        "editFirst": "Edit before adding",
+        "writeOwn": "Write my own session",
+        "added": "{{session}} added on {{date}}.",
+        "addFailed": "This session could not be added.",
+        "noFreeDay": "No free day left in your two weeks.",
+        "otherPurpose": "Other sessions"
+      },
+      "dravr": {
+        "intro": "Your conversation with {{agent}} about your plan. What it proposes on its own lands on the calendar as \"Proposed\".",
+        "openFailed": "Your plan conversation could not be opened.",
+        "proposals": "{{agent}} proposes, yours to accept",
+        "proposedOn": "Proposed for {{dates}}",
+        "planUpdated": "Plan updated"
+      },
+      "history": {
+        "intro": "What changed in your plan, and who changed it.",
+        "dayMove": "Session moved",
+        "proposalAccept": "Proposal accepted",
+        "agentSave": "Plan updated at your request",
+        "agentProposal": "Change proposed",
+        "send": "Sent to your calendar"
+      }
     }
   },
   "platform_post": {
