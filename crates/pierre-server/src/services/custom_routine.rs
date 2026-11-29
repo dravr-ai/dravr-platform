@@ -36,6 +36,13 @@
 //!   [`CustomRun::Silent`], so "warn me if my HRV drops" does not post "all
 //!   fine" every morning.
 //!
+//! ## Whom it is about
+//!
+//! Its owner, here. A routine a human coach built about one athlete or about
+//! their roster is run by [`crate::services::coach_routine`], which reads
+//! those athletes under what each shares at that moment; it fires on a
+//! schedule only, so one that an activity would fire reads nobody.
+//!
 //! ## Once a day, or once per activity
 //!
 //! The firing is claimed before any model call
@@ -48,7 +55,7 @@
 
 use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
 use dravr_tronc::dates::{Timestamp, Zone};
-use pierre_chat_pipeline::hooks::ReplyAdmission;
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_chat_pipeline::stages::platform_markers::defang_athlete_text;
 use pierre_contremaitre::messaging_strings::{
     format_template, KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT,
@@ -83,9 +90,10 @@ pub(crate) enum CustomRun {
     /// Nothing could be attempted: no instruction in its owner's language,
     /// no thread, or no claim. The claim, if taken, was released.
     Unattempted,
-    /// It is about someone other than its owner, or carries no instruction:
-    /// nothing runs it.
-    ScopeNotRun,
+    /// Nobody it is about could be read. No turn ran. One outcome for
+    /// every cause: an athlete who does not share, who left, whom the gate
+    /// refused or whose data is not there all end here.
+    NothingReadable,
 }
 
 /// The activity that fired a routine, and the routine's claim on it.
@@ -115,16 +123,22 @@ pub(crate) async fn run_custom_routine<'a>(
     landed: Option<LandedFiring<'a>>,
 ) -> CustomRun {
     let (Some(custom), RoutineScope::Me) = (routine.custom.as_ref(), routine.scope) else {
+        // A routine about someone else is fired by its schedule, through
+        // `coach_routine`. Reaching here it would read its owner's own data
+        // in place of an athlete's, so it reads nobody.
         warn!(
             routine_id = %routine.id,
             scope = routine.scope.as_str(),
-            "Custom routine: only a routine about its owner, with an instruction, is run"
+            "Custom routine: only a routine about its owner, with an instruction, is run here"
         );
         if let Some(landed) = landed {
             landed.claim.release().await;
         }
-        // LIMITATION(registre#1886): a routine about one athlete or the roster is modelled but never run; coach routines (slice 6 of the Routines build) add the reads and delete this.
-        return CustomRun::ScopeNotRun;
+        return if routine.custom.is_some() {
+            CustomRun::NothingReadable
+        } else {
+            CustomRun::Unattempted
+        };
     };
     let owner = PostAthlete {
         user_id: routine.owner_user_id,
@@ -162,6 +176,7 @@ pub(crate) async fn run_custom_routine<'a>(
         } else {
             ReplyAdmission::Grounded
         },
+        tools: ToolOffer::Offered,
     };
     let outcome = post_to_one(
         resources,
@@ -179,7 +194,7 @@ pub(crate) async fn run_custom_routine<'a>(
 /// What a firing came to once its turn ended as `outcome`: the claim is
 /// marked posted when the reply was stored, released when nothing could be
 /// attempted, and kept otherwise, so a turn that ran is not run again.
-async fn settle(
+pub(crate) async fn settle(
     claim: RoutineClaim<'_>,
     outcome: Option<(PostSurface, PostEnd)>,
     now: Timestamp,

@@ -122,6 +122,19 @@ pub enum ReplyAdmission {
     OwnersQuestion,
 }
 
+/// Whether a turn is offered tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolOffer {
+    /// The tools its seat offers: every turn a person sent, and a platform
+    /// post that reads its recipient's own data.
+    #[default]
+    Offered,
+    /// None, and any call is refused: the platform read everything the turn
+    /// may know and put it in the prompt (a routine about a roster), so no
+    /// tool can put anything else in front of the model.
+    None,
+}
+
 /// Bundle of hooks a channel adapter passes to [`super::run`].
 ///
 /// Each hook is optional; when absent, the corresponding stage runs a
@@ -161,6 +174,11 @@ pub struct PipelineHooks<'a> {
     /// ([`crate::stages::platform_grounding::admits_platform_reply`]). Read
     /// on no turn its user sent.
     pub admission: ReplyAdmission,
+    /// Whether the turn is offered tools. [`ToolOffer::None`] seats its
+    /// tools on [`pierre_tool_runtime::coach_seat::TurnSeat::NoTools`], so
+    /// the declared list, the prompt's index and the executor all answer
+    /// alike.
+    pub tools: ToolOffer,
 }
 
 impl fmt::Debug for PipelineHooks<'_> {
@@ -185,6 +203,7 @@ impl PipelineHooks<'_> {
             stop: None,
             supplied_findings: None,
             admission: ReplyAdmission::Grounded,
+            tools: ToolOffer::Offered,
         }
     }
 }

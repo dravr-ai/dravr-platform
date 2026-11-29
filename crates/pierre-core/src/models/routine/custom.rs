@@ -85,8 +85,15 @@ pub enum DraftRefusal {
     NotPlainText,
     /// Its title is longer than [`TITLE_MAX_CHARS`].
     TitleTooLong,
-    /// It is about someone else: only [`RoutineScope::Me`] is built.
+    /// It is about someone else, and its owner reads nobody else's data:
+    /// they coach no group, or their coach access is off.
     ScopeUnavailable,
+    /// It is about someone else and is built to ask a question: only a
+    /// routine about its owner may post ungrounded.
+    AsksAboutOthers,
+    /// It is about someone else and an activity fires it: a routine about
+    /// an athlete or the roster runs on a schedule.
+    EventAboutOthers,
     /// Its activity filter names a sport with no family of its own, or a
     /// shortest activity outside [`EVENT_MIN_MINUTES`].
     FilterOutOfRange,
@@ -119,7 +126,7 @@ impl CustomDraft {
     /// [`NO_WAKE_BEFORE_HOUR`] to 23, no day, an instruction outside
     /// [`INSTRUCTION_CHARS`] once its whitespace is collapsed, text carrying a
     /// control character or a code fence, a title past [`TITLE_MAX_CHARS`],
-    /// or a scope other than [`RoutineScope::Me`].
+    /// or a routine about someone else that is built to ask a question.
     pub fn try_new(
         days: Weekdays,
         hour: u32,
@@ -148,7 +155,8 @@ impl CustomDraft {
     /// # Errors
     ///
     /// The first rule the request breaks, as [`Self::try_new`] names them for
-    /// the instruction, the title and the scope.
+    /// the instruction and the title; a routine about someone else is
+    /// refused, since an activity fires only a routine about its owner.
     pub fn try_after_activity(
         filter: ActivityFilter,
         instruction: &str,
@@ -189,7 +197,12 @@ impl CustomDraft {
             return Err(DraftRefusal::TitleTooLong);
         }
         if scope != RoutineScope::Me {
-            return Err(DraftRefusal::ScopeUnavailable);
+            if matches!(trigger, RoutineTrigger::ActivityLanded(_)) {
+                return Err(DraftRefusal::EventAboutOthers);
+            }
+            if asks {
+                return Err(DraftRefusal::AsksAboutOthers);
+            }
         }
         Ok(Self {
             trigger,
@@ -378,12 +391,45 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_about_someone_else_is_refused_until_coach_routines_exist() {
+    fn a_routine_about_an_athlete_is_a_draft_and_one_that_asks_is_not() {
+        for scope in [RoutineScope::Athlete, RoutineScope::Roster] {
+            let reports =
+                CustomDraft::try_new(Weekdays::EVERY_DAY, 7, INSTRUCTION, None, scope, false);
+            assert_eq!(
+                reports.map(|draft| draft.scope()),
+                Ok(scope),
+                "bug: a routine about someone else was refused or lost its scope: {scope:?}"
+            );
+            assert_eq!(
+                CustomDraft::try_new(Weekdays::EVERY_DAY, 7, INSTRUCTION, None, scope, true),
+                Err(DraftRefusal::AsksAboutOthers),
+                "bug: a routine about someone else may ask a question: {scope:?}"
+            );
+        }
+        let own = CustomDraft::try_new(
+            Weekdays::EVERY_DAY,
+            7,
+            INSTRUCTION,
+            None,
+            RoutineScope::Me,
+            true,
+        );
+        assert_eq!(
+            own.map(|draft| draft.settings().asks),
+            Ok(true),
+            "bug: a routine about its owner may no longer ask a question"
+        );
+    }
+
+    #[test]
+    fn a_routine_about_the_roster_cannot_fire_on_an_activity() {
+        let filter = ActivityFilter::try_new(Some(SportFamily::Cycling), Some(90))
+            .expect("bug: a ride of 90 minutes or more was refused as a filter");
         for scope in [RoutineScope::Athlete, RoutineScope::Roster] {
             assert_eq!(
-                CustomDraft::try_new(Weekdays::EVERY_DAY, 7, INSTRUCTION, None, scope, false),
-                Err(DraftRefusal::ScopeUnavailable),
-                "bug: a routine about someone else was accepted: {scope:?}"
+                CustomDraft::try_after_activity(filter, INSTRUCTION, None, scope, false),
+                Err(DraftRefusal::EventAboutOthers),
+                "bug: an activity fires a routine about someone else: {scope:?}"
             );
         }
     }

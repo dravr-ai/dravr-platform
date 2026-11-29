@@ -379,7 +379,7 @@ impl RoutineEngine {
                 let outcome = held(resources, routine, HoldReason::Unattempted, now).await;
                 return (outcome, false);
             }
-            CustomRun::NoData | CustomRun::ScopeNotRun => WakeOutcome::Skipped,
+            CustomRun::NoData | CustomRun::NothingReadable => WakeOutcome::Skipped,
         };
         let recorded = match outcome {
             WakeOutcome::Posted(surface) => {

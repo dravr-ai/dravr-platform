@@ -601,7 +601,7 @@ async fn answer_stored_turn(
     // loopback listing all leave out as `tools/list` does, and whether the
     // tools beyond the loaded core go out deferred.
     let (standing, (switched_off, defer_tools)) = tokio::join!(
-        stages::group_subject::turn_standing(&ctx.repos, &conv, &input),
+        stages::group_subject::turn_standing(&ctx.repos, &conv, &input, hooks.tools),
         turn_tool_offer(ctx, &input, &active_model),
     );
     let seat = standing.seat;

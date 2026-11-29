@@ -47,7 +47,7 @@ use pierre_mcp_server::services::routine_engine::{
 use pierre_mcp_server::services::routine_waker::Wake;
 use pierre_services::live_activities::LandedSession;
 use pierre_services::personal_thread::find_personal_thread;
-use pierre_services::user_routines::{self, Owner, RoutineScheduler, Written};
+use pierre_services::user_routines::{self, About, Owner, RoutineScheduler, Written};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -166,9 +166,16 @@ impl Desk {
         .expect("bug: a valid routine was refused");
         let owner = Owner::resolve(repos, user_id, tenant_id).await.unwrap();
         let scheduler: &dyn RoutineScheduler = &self.engine;
-        match user_routines::create(repos, Some(scheduler), owner, &draft, Timestamp::now())
-            .await
-            .unwrap()
+        match user_routines::create(
+            repos,
+            Some(scheduler),
+            owner,
+            &draft,
+            About::Me,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap()
         {
             Written::Done(routine) => *routine,
             other => panic!("bug: a routine under the limit was not created: {other:?}"),

@@ -164,6 +164,11 @@ pub mod coach_digest;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod custom_routine;
 
+/// One firing of a routine a human coach built about an athlete or about
+/// their roster (carnet#1886).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod coach_routine;
+
 /// The claim on one firing of a routine: its day, or one landed activity
 /// (ADR-036).
 #[cfg(feature = "client-messaging")]

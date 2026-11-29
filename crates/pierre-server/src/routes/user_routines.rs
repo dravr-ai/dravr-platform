@@ -39,6 +39,16 @@
 //! `trigger_fixed`. The reaction to a synced workout is not listed: it has no
 //! control of its own.
 //!
+//! ## Whom a routine is about
+//!
+//! `scope` says it per row: `me`, or, for a routine a human coach built,
+//! `athlete` or `roster`. A routine about one athlete carries `subject`, the
+//! athlete's id and roster name, while that athlete is a live member of a
+//! group the caller coaches; `null` once they are not. Whether they share
+//! anything with the caller is never read and never served: the roster
+//! already shows who is on it, and nothing here says more. Neither can be
+//! changed: a routine keeps whom it is about.
+//!
 //! ## Refusals
 //!
 //! `400` for a field out of range or one the routine has no such setting
@@ -65,8 +75,10 @@ use pierre_core::models::{
     INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR,
     TITLE_MAX_CHARS,
 };
+use pierre_database::RepositoryRegistry;
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
+use pierre_services::coached_athlete::on_roster;
 use pierre_services::user_routines::{
     self, Change, Listed, Owner, Removed, RoutineScheduler, Written,
 };
@@ -253,6 +265,38 @@ impl RoutineControls {
     }
 }
 
+/// The athlete a routine a coach built is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RoutineSubject {
+    /// The athlete.
+    pub athlete_user_id: Uuid,
+    /// Their roster name.
+    pub name: String,
+}
+
+impl RoutineSubject {
+    /// The athlete `routine` is about, named while they are a live member
+    /// of a group its owner coaches.
+    ///
+    /// `None` for a routine about anyone else, and once the athlete is off
+    /// the roster. Their consent is not read.
+    ///
+    /// # Errors
+    ///
+    /// A database error when the roster or the member cannot be read.
+    async fn of(repos: &RepositoryRegistry, routine: &Routine) -> AppResult<Option<Self>> {
+        let (RoutineScope::Athlete, Some(athlete)) = (routine.scope, routine.subject) else {
+            return Ok(None);
+        };
+        Ok(on_roster(repos, routine.owner_user_id, athlete)
+            .await?
+            .map(|seat| Self {
+                athlete_user_id: athlete,
+                name: seat.display_name,
+            }))
+    }
+}
+
 /// One routine of the caller's.
 #[derive(Debug, Serialize)]
 pub struct RoutineItem {
@@ -264,6 +308,9 @@ pub struct RoutineItem {
     pub title: Option<String>,
     /// Whom it speaks about.
     pub scope: RoutineScope,
+    /// The athlete a routine about one is about, while they are on the
+    /// caller's roster; `null` otherwise. Never whether they share.
+    pub subject: Option<RoutineSubject>,
     /// `active` or `paused`.
     pub state: RoutineState,
     /// What makes it fire.
@@ -294,8 +341,9 @@ pub struct RoutineItem {
 }
 
 impl RoutineItem {
-    /// `listed` as its owner, whose clock is `zone`, sees it.
-    fn of(listed: Listed, zone: &Zone) -> Self {
+    /// `listed` as its owner, whose clock is `zone`, sees it, about
+    /// `subject` when it is about an athlete still on their roster.
+    fn of(listed: Listed, zone: &Zone, subject: Option<RoutineSubject>) -> Self {
         let Listed { routine, last_run } = listed;
         let schedule = routine.trigger.and_then(RoutineTrigger::schedule);
         let filter = routine.trigger.and_then(RoutineTrigger::filter);
@@ -313,6 +361,7 @@ impl RoutineItem {
             kind: routine.kind,
             title: routine.custom.as_ref().map(|custom| custom.title.clone()),
             scope: routine.scope,
+            subject,
             state: routine.state,
             trigger: if filter.is_some() {
                 RoutineTriggerKind::Activity
@@ -472,11 +521,13 @@ async fn handle_list(
     let mut listed = user_routines::listed(repos, owner).await?;
     // Stable: what the owner built stays oldest first under the built-ins.
     listed.sort_by_key(|listed| listed.routine.kind == RoutineKind::Custom);
+    let mut routines = Vec::with_capacity(listed.len());
+    for listed in listed {
+        let subject = RoutineSubject::of(repos, &listed.routine).await?;
+        routines.push(RoutineItem::of(listed, &zone, subject));
+    }
     Ok(Json(RoutineList {
-        routines: listed
-            .into_iter()
-            .map(|listed| RoutineItem::of(listed, &zone))
-            .collect(),
+        routines,
         active_custom: user_routines::active_custom(repos, owner).await?,
         max_active_custom: MAX_ACTIVE_CUSTOM_ROUTINES,
     }))
@@ -543,7 +594,12 @@ async fn item(resources: &ServerContext, routine: Routine) -> AppResult<RoutineI
         .routine_runs
         .last_run(routine.tenant_id, routine.id)
         .await?;
-    Ok(RoutineItem::of(Listed { routine, last_run }, &zone))
+    let subject = RoutineSubject::of(repos, &routine).await?;
+    Ok(RoutineItem::of(
+        Listed { routine, last_run },
+        &zone,
+        subject,
+    ))
 }
 
 /// Apply `update` to the built-in `routine` through the setting it encodes.
@@ -689,6 +745,13 @@ fn refused(refusal: DraftRefusal) -> AppError {
             "a routine runs on a schedule or after an activity, set when it is created: \
              days and an hour belong to a scheduled one, a sport and a shortest activity to the other"
                 .to_owned()
+        }
+        DraftRefusal::AsksAboutOthers => {
+            "a routine about athletes reports to its owner: it cannot be one that asks a question"
+                .to_owned()
+        }
+        DraftRefusal::EventAboutOthers => {
+            "a routine about athletes runs on a schedule, not after an activity".to_owned()
         }
     });
     if refusal == DraftRefusal::TriggerMixed {

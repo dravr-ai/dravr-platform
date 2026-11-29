@@ -799,6 +799,7 @@ export type {
 export type {
   RoutineKind,
   RoutineScope,
+  RoutineSubject,
   RoutineState,
   RoutineDay,
   RoutineTriggerKind,

@@ -288,7 +288,9 @@ pub(crate) fn withheld_platform_reply(
 /// labelled in the post's language.
 ///
 /// None on a turn the athlete sent, in a room (one athlete's state is not
-/// read back to everyone), in a thread no agent is bound to, or while a
+/// read back to everyone), in a coach's thread about an athlete (the steps
+/// are ranked from the sender's own state, and that thread is about someone
+/// else), in a thread no agent is bound to, or while a
 /// guided walk owns the thread — its next question is the athlete's next
 /// move. Read inside the post's turn, so the state the ranking reads is part
 /// of what the stored reply is stamped from. Best-effort: an athlete whose
@@ -299,7 +301,11 @@ pub(crate) async fn closing_steps(
     profile: &SurfaceProfile,
     conv: &ConversationRecord,
 ) -> NextSteps {
-    if input.origin.persists_user_row() || conv.group_id.is_some() || guided_walk_owns(conv) {
+    if input.origin.persists_user_row()
+        || conv.group_id.is_some()
+        || conv.subject().is_some()
+        || guided_walk_owns(conv)
+    {
         return NextSteps::default();
     }
     let (Some(agent_id), Ok(user)) = (conv.agent_id.as_deref(), parse_uuid(&input.user_id)) else {

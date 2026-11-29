@@ -29,6 +29,15 @@
 //! ([`MAX_ACTIVE_CUSTOM_ROUTINES`] active ones; paused ones and the built-in
 //! kinds do not count).
 //!
+//! ## Routines about someone else
+//!
+//! A human coach may build one about an athlete on their roster, or about
+//! the whole roster ([`About`]). [`create`] checks only what the roster
+//! already shows the coach: that the athlete is still on it, or that the
+//! coach still reads one. What the athlete shares is never read here; it is
+//! read each time the routine fires. Whom a routine is about is fixed when it
+//! is created, as its trigger is.
+//!
 //! ## Built-in routines
 //!
 //! The check-in and the morning brief are listed beside what their owner
@@ -50,13 +59,59 @@ use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    ActivityFilter, CustomDraft, DraftRefusal, Routine, RoutineKind, RoutineRun, RoutineState,
-    RoutineTrigger, Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
+    ActivityFilter, CustomDraft, DraftRefusal, Routine, RoutineKind, RoutineRun, RoutineScope,
+    RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
 };
 use pierre_database::repositories::{Activation, CustomChange, NewCustomRoutine};
 use pierre_database::RepositoryRegistry;
 use tracing::info;
 use uuid::Uuid;
+
+use crate::coach_roster::{roster_access, RosterAccess};
+use crate::coached_athlete::on_roster;
+
+/// Whom a routine is about, as the server resolved it: never an id a model
+/// wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    /// Its owner.
+    Me,
+    /// One athlete on its owner's roster.
+    Athlete(Uuid),
+    /// Every athlete on its owner's roster.
+    Roster,
+}
+
+impl About {
+    /// The scope a routine about them is stored with.
+    #[must_use]
+    pub const fn scope(self) -> RoutineScope {
+        match self {
+            Self::Me => RoutineScope::Me,
+            Self::Athlete(_) => RoutineScope::Athlete,
+            Self::Roster => RoutineScope::Roster,
+        }
+    }
+
+    /// The athlete it is about, for a routine about one.
+    #[must_use]
+    pub const fn subject(self) -> Option<Uuid> {
+        match self {
+            Self::Athlete(athlete) => Some(athlete),
+            Self::Me | Self::Roster => None,
+        }
+    }
+
+    /// Whether `owner` may have a routine about them right now: the athlete
+    /// is on their roster, or they read one. Nobody's consent is read.
+    async fn stands(self, repos: &RepositoryRegistry, owner: Uuid) -> AppResult<bool> {
+        Ok(match self {
+            Self::Me => true,
+            Self::Athlete(athlete) => on_roster(repos, owner, athlete).await?.is_some(),
+            Self::Roster => matches!(roster_access(repos, owner).await?, RosterAccess::Granted(_)),
+        })
+    }
+}
 
 /// Queues the wake of a routine whose next firing was just written: the
 /// routine engine, where one is installed.
@@ -222,8 +277,13 @@ pub async fn active_custom(repos: &RepositoryRegistry, owner: Owner) -> AppResul
         .await
 }
 
-/// Create the routine `draft` describes for `owner`, active, in their home
-/// tenant.
+/// Create the routine `draft` describes for `owner`, about `about`, active,
+/// in their home tenant.
+///
+/// A routine about someone else is refused
+/// ([`DraftRefusal::ScopeUnavailable`]) when the draft was validated for
+/// another scope, when the athlete has left its owner's roster, or when its
+/// owner no longer reads one.
 ///
 /// A scheduled one gets its first slot strictly after `now` on their own
 /// clock and its wake queued on `scheduler`; one an activity fires gets
@@ -238,15 +298,19 @@ pub async fn create(
     scheduler: Option<&dyn RoutineScheduler>,
     owner: Owner,
     draft: &CustomDraft,
+    about: About,
     now: Timestamp,
 ) -> AppResult<Written> {
+    if draft.scope() != about.scope() || !about.stands(repos, owner.user_id).await? {
+        return Ok(Written::Refused(DraftRefusal::ScopeUnavailable));
+    }
     let zone = owner_zone(repos, owner.user_id).await?;
     let settings = draft.settings();
     let new = NewCustomRoutine {
         tenant_id: owner.home,
         owner: owner.user_id,
         scope: draft.scope(),
-        subject: None,
+        subject: about.subject(),
         trigger: draft.trigger(),
         instruction: draft.instruction(),
         settings: &settings,
@@ -396,6 +460,7 @@ pub async fn remove(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppRe
         user_id = %routine.owner_user_id,
         tenant_id = %routine.tenant_id,
         kind = routine.kind.as_str(),
+        scope = routine.scope.as_str(),
         "routine deleted"
     );
     Ok(Removed::Deleted)
@@ -436,6 +501,7 @@ fn report_changes(before: &Routine, after: &Routine) {
             tenant_id = %after.tenant_id,
             kind = after.kind.as_str(),
             paused = after.state == RoutineState::Paused,
+            scope = after.scope.as_str(),
             "routine paused or resumed"
         );
     }
@@ -447,6 +513,7 @@ fn report_changes(before: &Routine, after: &Routine) {
             tenant_id = %after.tenant_id,
             kind = after.kind.as_str(),
             field,
+            scope = after.scope.as_str(),
             "routine modified"
         );
     }

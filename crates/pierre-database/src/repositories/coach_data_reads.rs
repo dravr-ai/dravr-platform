@@ -101,11 +101,16 @@ pub enum CoachReadSurface {
     /// does (carnet#1791). Recorded each time it fires: once a morning, again
     /// when a firing that could not post is retried.
     MorningBrief,
+    /// A routine the coach built about this athlete, or about their roster
+    /// (carnet#1886). Recorded when a firing reads them: each firing of a
+    /// routine about the roster, once a day for one about this athlete, whose
+    /// turn then records each tool it reads them through.
+    Routine,
 }
 
 impl CoachReadSurface {
     /// Every surface, for a caller that maps each to its words.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::PlanView,
         Self::PlanCommand,
         Self::Roster,
@@ -117,6 +122,7 @@ impl CoachReadSurface {
         Self::WeeklyDigest,
         Self::PhysiologyView,
         Self::MorningBrief,
+        Self::Routine,
     ];
 
     /// The label the `tool_name` column stores for a read made here.
@@ -134,6 +140,7 @@ impl CoachReadSurface {
             Self::WeeklyDigest => "weekly_digest",
             Self::PhysiologyView => "physiology_view",
             Self::MorningBrief => "morning_brief",
+            Self::Routine => "routine",
         }
     }
 
