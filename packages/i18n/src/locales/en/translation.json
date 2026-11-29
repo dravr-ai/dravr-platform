@@ -3916,6 +3916,9 @@
   },
   "notifications": {
     "action": {
+      "done_without_watch": "Done without my watch…",
+      "not_done": "Didn't do it tonight",
+      "open_provider_app": "Open {0}",
       "reconnect": "Reconnect",
       "reply": "Reply"
     },
@@ -4024,6 +4027,28 @@
       "coach_physiology_set": {
         "title": "{0} updated your thresholds",
         "body": "{0} set your {1}. You'll find it in Settings › Physiology."
+      },
+      "plan_proposal_approved": {
+        "body": "Your plan is updated.",
+        "body_watch": "Your watch is up to date.",
+        "title": "{0} approved {1}"
+      },
+      "plan_proposal_coach_silent": {
+        "body": "As of 3 pm, your plan stays as it is. If the session doesn't go well, stop it and tell {0}.",
+        "title": "No reply from {0} yet"
+      },
+      "watch_push_failed": {
+        "body_refused": "{0} refused the session. Your watch keeps the session it already had; the next update of your plan tries again.",
+        "body_reconnect": "{0} asks you to sign in again. Your watch keeps the session it already had; once you reconnect, the next update of your plan sends it again.",
+        "title": "Your session didn't reach {0}"
+      },
+      "watch_push_failed_coach": {
+        "body": "A session of {0}'s plan did not reach {1}. {0} was told what to do.",
+        "title": "{0}'s watch missed a session"
+      },
+      "session_not_synced": {
+        "body": "A session was planned for today and nothing has come in yet. Did it happen?",
+        "title": "Nothing synced from {0} today"
       }
     },
     "group_digest": {

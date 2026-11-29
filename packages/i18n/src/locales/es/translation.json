@@ -3916,6 +3916,9 @@
   },
   "notifications": {
     "action": {
+      "done_without_watch": "Hecha sin reloj…",
+      "not_done": "Hoy no la hice",
+      "open_provider_app": "Abrir {0}",
       "reconnect": "Reconectar",
       "reply": "Responder"
     },
@@ -4024,6 +4027,28 @@
       "coach_physiology_set": {
         "title": "{0} ha actualizado tus umbrales",
         "body": "{0} ha fijado tu valor de {1}. Lo encontrarás en Ajustes › Fisiología."
+      },
+      "plan_proposal_approved": {
+        "body": "Tu plan está al día.",
+        "body_watch": "Tu reloj está al día.",
+        "title": "{0} ha validado {1}"
+      },
+      "plan_proposal_coach_silent": {
+        "body": "Sin respuesta a las 15 h, tu plan se queda como está. Si la sesión no va bien, párala y díselo a {0}.",
+        "title": "{0} aún no ha respondido"
+      },
+      "watch_push_failed": {
+        "body_refused": "{0} ha rechazado la sesión. Tu reloj conserva la sesión que ya tenía; la próxima actualización de tu plan volverá a intentarlo.",
+        "body_reconnect": "{0} te pide que vuelvas a iniciar sesión. Tu reloj conserva la sesión que ya tenía; cuando te reconectes, la próxima actualización de tu plan la enviará de nuevo.",
+        "title": "Tu sesión no ha llegado a {0}"
+      },
+      "watch_push_failed_coach": {
+        "body": "Una sesión del plan de {0} no ha llegado a {1}. {0} sabe qué hacer.",
+        "title": "El reloj de {0} ha perdido una sesión"
+      },
+      "session_not_synced": {
+        "body": "Había una sesión prevista hoy y no ha llegado nada. ¿Se hizo?",
+        "title": "Hoy no se ha sincronizado nada desde {0}"
       }
     },
     "group_digest": {

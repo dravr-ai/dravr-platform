@@ -3916,6 +3916,9 @@
   },
   "notifications": {
     "action": {
+      "done_without_watch": "Ohne Uhr gemacht…",
+      "not_done": "Heute Abend nicht gemacht",
+      "open_provider_app": "{0} öffnen",
       "reconnect": "Neu verbinden",
       "reply": "Antworten"
     },
@@ -4024,6 +4027,28 @@
       "coach_physiology_set": {
         "title": "{0} hat deine Schwellen aktualisiert",
         "body": "{0} hat deinen Wert für {1} gesetzt. Du findest ihn unter Einstellungen › Physiologie."
+      },
+      "plan_proposal_approved": {
+        "body": "Dein Plan ist aktuell.",
+        "body_watch": "Deine Uhr ist aktuell.",
+        "title": "{0} hat {1} bestätigt"
+      },
+      "plan_proposal_coach_silent": {
+        "body": "Ohne Antwort bis 15 Uhr bleibt dein Plan, wie er ist. Wenn die Einheit nicht gut läuft, brich sie ab und sag es {0}.",
+        "title": "{0} hat noch nicht geantwortet"
+      },
+      "watch_push_failed": {
+        "body_refused": "{0} hat die Einheit abgelehnt. Deine Uhr behält die Einheit, die sie schon hatte; die nächste Aktualisierung deines Plans versucht es erneut.",
+        "body_reconnect": "{0} bittet dich, dich neu anzumelden. Deine Uhr behält die Einheit, die sie schon hatte; nach der erneuten Verbindung sendet die nächste Aktualisierung deines Plans sie erneut.",
+        "title": "Deine Einheit ist nicht auf {0} angekommen"
+      },
+      "watch_push_failed_coach": {
+        "body": "Eine Einheit aus dem Plan von {0} ist nicht auf {1} angekommen. {0} weiß, was zu tun ist.",
+        "title": "Die Uhr von {0} hat eine Einheit verpasst"
+      },
+      "session_not_synced": {
+        "body": "Heute war eine Einheit geplant und es ist noch nichts angekommen. Hat sie stattgefunden?",
+        "title": "Heute nichts von {0} synchronisiert"
       }
     },
     "group_digest": {

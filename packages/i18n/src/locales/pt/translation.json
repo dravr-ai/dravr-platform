@@ -3916,6 +3916,9 @@
   },
   "notifications": {
     "action": {
+      "done_without_watch": "Feita sem relógio…",
+      "not_done": "Hoje não fiz",
+      "open_provider_app": "Abrir {0}",
       "reconnect": "Voltar a ligar",
       "reply": "Responder"
     },
@@ -4024,6 +4027,28 @@
       "coach_physiology_set": {
         "title": "{0} atualizou os teus limiares",
         "body": "{0} definiu o teu valor de {1}. Podes vê-lo em Definições › Fisiologia."
+      },
+      "plan_proposal_approved": {
+        "body": "O teu plano está atualizado.",
+        "body_watch": "O teu relógio está atualizado.",
+        "title": "{0} validou {1}"
+      },
+      "plan_proposal_coach_silent": {
+        "body": "Sem resposta às 15 h, o teu plano fica como está. Se a sessão não correr bem, pára-a e diz a {0}.",
+        "title": "{0} ainda não respondeu"
+      },
+      "watch_push_failed": {
+        "body_refused": "{0} recusou a sessão. O teu relógio mantém a sessão que já tinha; a próxima atualização do teu plano tenta de novo.",
+        "body_reconnect": "{0} pede-te que voltes a iniciar sessão. O teu relógio mantém a sessão que já tinha; depois de te reconectares, a próxima atualização do teu plano volta a enviá-la.",
+        "title": "A tua sessão não chegou a {0}"
+      },
+      "watch_push_failed_coach": {
+        "body": "Uma sessão do plano de {0} não chegou a {1}. {0} sabe o que fazer.",
+        "title": "O relógio de {0} falhou uma sessão"
+      },
+      "session_not_synced": {
+        "body": "Havia uma sessão prevista hoje e ainda nada chegou. Aconteceu?",
+        "title": "Hoje nada sincronizou a partir de {0}"
       }
     },
     "group_digest": {

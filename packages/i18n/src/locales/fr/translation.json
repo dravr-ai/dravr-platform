@@ -3916,6 +3916,9 @@
   },
   "notifications": {
     "action": {
+      "done_without_watch": "Fait sans montre…",
+      "not_done": "Pas fait ce soir",
+      "open_provider_app": "Ouvrir {0}",
       "reconnect": "Reconnecter",
       "reply": "Répondre"
     },
@@ -4024,6 +4027,28 @@
       "coach_physiology_set": {
         "title": "{0} a mis à jour tes seuils",
         "body": "{0} a modifié une de tes valeurs : {1}. Tu la retrouves dans Réglages › Physiologie."
+      },
+      "plan_proposal_approved": {
+        "body": "Ton plan est à jour.",
+        "body_watch": "Ta montre est à jour.",
+        "title": "{0} a validé {1}"
+      },
+      "plan_proposal_coach_silent": {
+        "body": "Sans réponse à 15 h, ton plan reste tel quel. Si la séance se passe mal, arrête-la et dis-le à {0}.",
+        "title": "{0} n’a pas encore répondu"
+      },
+      "watch_push_failed": {
+        "body_refused": "{0} a refusé la séance. Ta montre garde la séance qu’elle avait déjà ; la prochaine mise à jour de ton plan réessaie.",
+        "body_reconnect": "{0} demande de te reconnecter. Ta montre garde la séance qu’elle avait déjà ; une fois reconnecté, la prochaine mise à jour de ton plan la renvoie.",
+        "title": "Ta séance n’est pas arrivée sur {0}"
+      },
+      "watch_push_failed_coach": {
+        "body": "Une séance du plan de {0} n’est pas arrivée sur {1}. {0} sait quoi faire.",
+        "title": "La montre de {0} a manqué une séance"
+      },
+      "session_not_synced": {
+        "body": "Une séance était prévue aujourd’hui et rien n’est arrivé. Elle a eu lieu ?",
+        "title": "Rien de synchronisé depuis {0}"
       }
     },
     "group_digest": {
