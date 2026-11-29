@@ -21,6 +21,9 @@ function fakeGroupsApi() {
     getStats: vi.fn().mockResolvedValue({ stats: { member_count: 2 } }),
     listInvites: vi.fn().mockResolvedValue({ invites: [] }),
     getPermissions: vi.fn().mockResolvedValue({ can_create: false, policy: 'admins', weekly_digest: true }),
+    getMyGroups: vi.fn().mockResolvedValue({
+      groups: [{ id: 'g1', name: 'Tempo Crew', role: 'member', coach_user_id: 'c1', coach_display_name: 'Coach' }],
+    }),
     updateGroup: vi.fn().mockResolvedValue({ id: 'g1', name: 'Renamed' }),
     removeMember: vi.fn().mockResolvedValue(undefined),
     leaveGroup: vi.fn().mockResolvedValue(undefined),
@@ -107,6 +110,15 @@ describe('createGroupHooks — reads', () => {
     expect(result.current.permissions.canCreate).toBe(false);
     expect(result.current.permissions.policy).toBe('admins');
     expect(result.current.permissions.weeklyDigest).toBe(true);
+  });
+
+  it('reads the groups the caller belongs to with their coach', async () => {
+    const { wrapper, hooks } = setup(WEB);
+
+    const { result } = renderHook(() => hooks.useMyGroups(), { wrapper });
+
+    await waitFor(() => expect(result.current.groups).toHaveLength(1));
+    expect(result.current.groups[0]).toMatchObject({ id: 'g1', role: 'member', coach_display_name: 'Coach' });
   });
 
   it('does not retry a roster refusal: it is an answer, not a blip', async () => {

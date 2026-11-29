@@ -608,3 +608,41 @@ async fn a_span_longer_than_six_weeks_or_reversed_is_refused() {
         calendar_json(&resources, &athlete.token, "?from=2026-02-30&to=2026-03-01").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+/// The zone `time_zone` names is the zone `today` was computed in: reading
+/// `today` back through it, for the account's stored zone, a zone a day
+/// ahead of Toronto and the UTC fallback of an account with none (carnet#1891).
+#[tokio::test]
+async fn the_answer_names_the_zone_its_today_is_computed_in() {
+    const KIRITIMATI: &str = "Pacific/Kiritimati";
+    let resources = common::create_test_server_resources().await.unwrap();
+    let toronto = seed_athlete(&resources, "calendar-zone-toronto").await;
+    let ahead = seed_athlete(&resources, "calendar-zone-ahead").await;
+    resources
+        .common
+        .repos
+        .users
+        .set_timezone(ahead.user_id, KIRITIMATI)
+        .await
+        .unwrap();
+    let unset = seed_athlete(&resources, "calendar-zone-unset").await;
+    resources
+        .common
+        .repos
+        .users
+        .set_timezone(unset.user_id, "")
+        .await
+        .unwrap();
+
+    for (athlete, zone_name) in [(&toronto, TORONTO), (&ahead, KIRITIMATI), (&unset, "UTC")] {
+        let day = toronto_today();
+        let body = calendar(&resources, &athlete.token, day, day).await;
+        assert_eq!(body["time_zone"], zone_name, "{body}");
+        let zone = body["time_zone"].as_str().unwrap().parse::<Zone>().unwrap();
+        assert_eq!(
+            body["today"],
+            ymd(zone.date_at(Timestamp::now())),
+            "today must be the date in time_zone: {body}"
+        );
+    }
+}

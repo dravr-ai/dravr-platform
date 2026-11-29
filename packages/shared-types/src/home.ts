@@ -327,6 +327,13 @@ export interface CalendarActivity {
 export interface CalendarResponse {
   /** The athlete's today, `YYYY-MM-DD` in their own timezone. */
   today: string;
+  /**
+   * The IANA zone `today` and every workout's day are computed in: the
+   * account's stored zone (UTC when it holds none). Schedule a refresh at
+   * this zone's midnight and format a workout's start time in it, not in the
+   * device's zone.
+   */
+  time_zone: string;
   /** The first day read. */
   from: string;
   /** The last day read, included. */
@@ -892,6 +899,8 @@ export function parseCalendarResponse(body: unknown): CalendarResponse | null {
   if (
     !isRecord(body) ||
     !isCivilDate(body.today) ||
+    typeof body.time_zone !== 'string' ||
+    body.time_zone === '' ||
     !isCivilDate(body.from) ||
     !isCivilDate(body.to) ||
     !isCivilDate(body.history_start) ||
@@ -924,6 +933,7 @@ export function parseCalendarResponse(body: unknown): CalendarResponse | null {
   }
   return {
     today: body.today,
+    time_zone: body.time_zone,
     from: body.from,
     to: body.to,
     history_start: body.history_start,

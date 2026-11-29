@@ -612,6 +612,8 @@ export type {
   GroupHealthFlagsResponse,
   GroupAnalyticsScope,
   GroupPermissionsResponse,
+  MemberGroup,
+  MemberGroupsResponse,
   HoldGroupInviteResponse,
   JoinHeldInviteResponse,
   JoinHeldInviteRefusal,

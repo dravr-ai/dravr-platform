@@ -64,6 +64,9 @@ pub mod group_response;
 /// Group coaching endpoints (CRUD, membership, invites, analytics).
 pub mod groups;
 
+/// The groups the caller is an active member of (`GET /api/groups/mine`).
+pub mod member_groups;
+
 /// Who may update a group's settings: owners and admins every field, the
 /// attached human coach the weekly digest mode only.
 mod group_update_access;

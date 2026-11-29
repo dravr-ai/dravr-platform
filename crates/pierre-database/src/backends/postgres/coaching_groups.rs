@@ -10,8 +10,8 @@ use pierre_core::models::groups::{
     CoachConsents, CoachingGroup, ConnectGroupChat, CorrectedReply, GroupChatConnectCode,
     GroupChatConnectOutcome, GroupChatConnection, GroupDigestMode, GroupInvite, GroupInviteKind,
     GroupMember, GroupRespondMode, GroupRole, GroupSetupTimeline, GroupSummary,
-    GroupTranscriptEntry, NewGroupTranscriptEntry, ReleasedGroupChat, RoomCorrector, RoomEntryBody,
-    RoomTranscriptEntry, SharedRoomEntry, TranscriptSpeaker, UpdateGroupRequest,
+    GroupTranscriptEntry, MemberGroup, NewGroupTranscriptEntry, ReleasedGroupChat, RoomCorrector,
+    RoomEntryBody, RoomTranscriptEntry, SharedRoomEntry, TranscriptSpeaker, UpdateGroupRequest,
 };
 use pierre_core::models::{CarriedRead, TenantId};
 use pierre_core::transport::TransportPolicy;
@@ -29,8 +29,8 @@ use crate::repositories::coaching_groups::{
     DEACTIVATE_GROUP_INVITES_SQL, FIND_GROUPS_FOR_USER_AND_AGENT_SQL, GET_GROUP_BY_CHANNEL_SQL,
     GET_GROUP_SQL, INSERT_GROUP_IF_ABSENT_SQL, INSERT_GROUP_SQL, LIST_ACTIVE_GROUPS_FOR_TENANT_SQL,
     LIST_ATHLETES_COACHED_BY_SQL, LIST_COACHLESS_GROUPS_OWNED_BY_SQL, LIST_GROUPS_COACHED_BY_SQL,
-    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, RELEASE_GROUP_MEMBERS_SQL,
-    SET_GROUP_COACH_USER_SQL, UPDATE_GROUP_SQL,
+    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, LIST_MEMBER_GROUPS_SQL,
+    RELEASE_GROUP_MEMBERS_SQL, SET_GROUP_COACH_USER_SQL, UPDATE_GROUP_SQL,
 };
 use crate::repositories::group_chat_connect::{
     impl_group_chat_connect_repository, GroupChatConnectRepository, CONNECT_GROUP_CHAT_SQL,

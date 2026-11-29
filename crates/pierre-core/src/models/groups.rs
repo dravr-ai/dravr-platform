@@ -646,6 +646,15 @@ pub struct GroupSummary {
     pub created_at: Timestamp,
 }
 
+/// A group the caller is a live member of, with the caller's role in it.
+#[derive(Debug, Clone)]
+pub struct MemberGroup {
+    /// The group row
+    pub group: CoachingGroup,
+    /// The requesting user's role in the group
+    pub my_role: GroupRole,
+}
+
 // ============================================================================
 // Analytics Types (used by pierre-groups strategies)
 // ============================================================================

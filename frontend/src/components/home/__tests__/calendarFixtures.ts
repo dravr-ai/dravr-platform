@@ -59,6 +59,7 @@ export function calendarAnswer(
 ): CalendarResponse {
   return {
     today: TODAY,
+    time_zone: 'America/Toronto',
     from,
     to,
     history_start: historyStart,

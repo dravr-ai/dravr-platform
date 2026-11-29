@@ -429,6 +429,7 @@ mod group_scoped_conversation_test;
 mod group_transcript_test;
 mod group_weekly_digest_test;
 mod group_weekly_report_test;
+mod groups_mine_test;
 mod groups_test;
 mod guardian_action_titles_test;
 mod guardian_config_admin_test;

@@ -400,6 +400,23 @@ export interface GroupHealthFlagsResponse {
   scope: GroupAnalyticsScope;
 }
 
+/** One group the caller is an active member of (`GET /api/groups/mine`) */
+export interface MemberGroup {
+  id: string;
+  name: string;
+  /** The caller's role in the group */
+  role: GroupRole;
+  /** The group's attached human coach; null when none */
+  coach_user_id: string | null;
+  /** The coach's display name, else their email; null when no coach */
+  coach_display_name: string | null;
+}
+
+/** Response for `GET /api/groups/mine`: most recently updated group first */
+export interface MemberGroupsResponse {
+  groups: MemberGroup[];
+}
+
 /** Group creation permission check result */
 export interface GroupPermissionsResponse {
   can_create: boolean;

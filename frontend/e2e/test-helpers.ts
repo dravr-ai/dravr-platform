@@ -431,7 +431,15 @@ export async function fulfillCalendar(route: Route, mock: CalendarMock) {
   await route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ today: mock.today, from, to, history_start: historyStart, activities, plan_weeks: planWeeks }),
+    body: JSON.stringify({
+      today: mock.today,
+      time_zone: 'America/Toronto',
+      from,
+      to,
+      history_start: historyStart,
+      activities,
+      plan_weeks: planWeeks,
+    }),
   });
 }
 

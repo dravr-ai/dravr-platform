@@ -476,6 +476,7 @@ describe('parseCalendarResponse', () => {
   };
   const calendar = {
     today: '2026-09-24',
+    time_zone: 'America/Toronto',
     from: '2026-09-14',
     to: '2026-09-27',
     history_start: '2026-03-29',
@@ -486,6 +487,12 @@ describe('parseCalendarResponse', () => {
 
   it('reads a body with workouts on their days and the plan weeks', () => {
     expect(parseCalendarResponse(calendar)).toEqual(calendar);
+  });
+
+  it('refuses a body that names no time zone', () => {
+    expect(parseCalendarResponse(without(calendar, 'time_zone'))).toBeNull();
+    expect(parseCalendarResponse({ ...calendar, time_zone: '' })).toBeNull();
+    expect(parseCalendarResponse({ ...calendar, time_zone: 5 })).toBeNull();
   });
 
   it('reads a null plan_weeks as no plan, and refuses an omitted one', () => {

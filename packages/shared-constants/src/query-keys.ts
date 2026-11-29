@@ -466,6 +466,8 @@ export const QUERY_KEYS = {
     /** The group chat in a chat app the group's room is connected to (carnet#1683). */
     chatConnection: (groupId: string) => ['groups', groupId, 'chat-connection'] as const,
     permissions: () => ['groups', 'permissions'] as const,
+    /** The groups the caller is an active member of (carnet#1890). */
+    mine: () => ['groups', 'mine'] as const,
   },
 
   // ==================== COACH REVIEW (carnet#847) ====================

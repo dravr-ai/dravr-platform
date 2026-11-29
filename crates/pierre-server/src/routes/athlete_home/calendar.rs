@@ -89,6 +89,11 @@ pub struct CalendarActivity {
 pub struct CalendarResponse {
     /// The athlete's civil today.
     pub today: CivilDate,
+    /// The IANA zone `today` and every workout's day are computed in: the
+    /// zone stored on the account, UTC when it holds none or an unknown one
+    /// (carnet#1891). A client schedules its refresh at this zone's midnight
+    /// and formats a workout's start time in it.
+    pub time_zone: String,
     /// The first day read, as asked.
     pub from: CivilDate,
     /// The last day read, as asked.
@@ -169,6 +174,7 @@ pub(super) async fn get_calendar(
     .await?;
     Ok(Json(CalendarResponse {
         today,
+        time_zone: zone.name().to_owned(),
         from,
         to,
         history_start,

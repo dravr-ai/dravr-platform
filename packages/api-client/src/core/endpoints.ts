@@ -302,6 +302,8 @@ export const ENDPOINTS = {
     HELD_INVITE: '/api/user/group-invite',
     /** Join the group of the invite the server holds for the caller */
     JOIN_HELD_INVITE: '/api/chat/groups/join',
+    /** The groups the caller is an active member of */
+    MINE: '/api/groups/mine',
     /** Check group creation permissions */
     PERMISSIONS: '/api/groups/permissions',
     /** Leave a group */

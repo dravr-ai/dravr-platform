@@ -403,6 +403,24 @@ export function createGroupHooks(groupsApi: GroupsApi, freshness: GroupFreshness
   }
 
   /**
+   * The groups the caller is an active member of, each with their role and
+   * human coach: the read that finds a member's coaching groups without a room
+   * row (carnet#1890).
+   */
+  function useMyGroups() {
+    const query = useQuery({
+      queryKey: QUERY_KEYS.groups.mine(),
+      queryFn: () => groupsApi.getMyGroups(),
+    });
+
+    return {
+      groups: query.data?.groups ?? [],
+      isLoading: query.isLoading,
+      isError: query.isError,
+    };
+  }
+
+  /**
    * The tenant's group permissions and tier flags.
    *
    * `weeklyDigest` is the plan-tier flag resolved server-side — the same read
@@ -771,6 +789,7 @@ export function createGroupHooks(groupsApi: GroupsApi, freshness: GroupFreshness
     useCoachReads,
     useSetCoachSharing,
     useGroupPermissions,
+    useMyGroups,
     useGroupWeeklyReport,
     useGroupHealthFlags,
     useGroupTranscript,

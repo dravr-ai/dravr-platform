@@ -92,6 +92,7 @@ async function mockGarminHome(page: Page) {
     return route.fulfill(
       json({
         today: TODAY,
+        time_zone: 'America/Toronto',
         from,
         to,
         history_start: '2026-01-01',

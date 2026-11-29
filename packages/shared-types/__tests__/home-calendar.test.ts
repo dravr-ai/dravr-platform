@@ -89,6 +89,7 @@ describe('lastMonday', () => {
 describe('calendarDay', () => {
   const response: CalendarResponse = {
     today: '2026-09-24',
+    time_zone: 'America/Toronto',
     from: '2026-09-21',
     to: '2026-09-27',
     history_start: '2026-09-22',
