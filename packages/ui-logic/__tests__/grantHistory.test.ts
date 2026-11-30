@@ -14,6 +14,7 @@ import pt from '../../i18n/src/locales/pt/translation.json';
 import {
   CONNECTED_APP_PRESET_KEYS,
   GRANT_RECEIPT_OUTCOME_KEYS,
+  STEP_UP_BASIS_KEYS,
   alwaysAllowedClients,
   clientNames,
   connectedAppPresetLabel,
@@ -168,6 +169,15 @@ describe('stepUpLines', () => {
     expect(stepUpLines({ id: 'c', expires_at: null, streams: ['toString'] }, t)).toEqual([
       'tokens.connectedAppsStepUpStreams({"streams":"toString"})',
     ]);
+  });
+
+  it('words the streams line and every basis line in every locale', () => {
+    const keys = ['tokens.connectedAppsStepUpStreams', ...Object.values(STEP_UP_BASIS_KEYS)];
+    for (const [locale, catalogue] of Object.entries(LOCALES)) {
+      for (const key of keys) {
+        expect(typeof lookup(catalogue, key), `${locale}: ${key}`).toBe('string');
+      }
+    }
   });
 
   it('labels each stream with a line every locale words', () => {
