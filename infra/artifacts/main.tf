@@ -270,6 +270,18 @@ resource "google_service_account_iam_member" "terraform_runner_wif" {
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.ref/refs/heads/main"
 }
 
+# The same runner reach, named by repository and branch together
+# (attribute.repository_ref in the provider mapping above): main of this
+# repository only, whatever other repository the provider's attribute_condition
+# admits. The ref-only terraform_runner_wif above admits main of every admitted
+# repository; IAM grants impersonation when either binding matches, so this one
+# narrows nothing while that one exists (carnet#1908).
+resource "google_service_account_iam_member" "terraform_runner_wif_repository_main" {
+  service_account_id = google_service_account.terraform_runner.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_ref/${var.github_org}/${var.github_repo}/refs/heads/main"
+}
+
 # -----------------------------------------------------------------------------
 # Terraform Planner Service Account (read-only)
 # -----------------------------------------------------------------------------
