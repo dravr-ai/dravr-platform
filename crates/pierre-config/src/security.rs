@@ -66,8 +66,12 @@ impl AuthConfig {
     }
 }
 
+/// Days a key family's primary serves before the rotation controller stages
+/// its successor (ADR-017, carnet#1347).
+pub const DEFAULT_KEY_ROTATION_DAYS: u32 = 365;
+
 /// Security configuration including CORS, rate limiting, and TLS
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
     /// CORS allowed origins
     pub cors_origins: Vec<String>,
@@ -80,6 +84,39 @@ pub struct SecurityConfig {
     pub tls: TlsConfig,
     /// Security headers configuration
     pub headers: SecurityHeadersConfig,
+    /// Days each key family's primary serves before the rotation controller
+    /// stages a successor; `0` turns scheduled rotation off. Set via
+    /// `PIERRE_KEY_ROTATION_DAYS`.
+    #[serde(default = "default_key_rotation_days")]
+    pub key_rotation_days: u32,
+}
+
+/// The rotation age `PIERRE_KEY_ROTATION_DAYS` sets, the default when unset.
+///
+/// A value that is not a number refuses the boot: read as the default it would
+/// silently turn an admin's `0` typo into yearly rotations.
+fn parse_key_rotation_days(value: Option<&str>) -> AppResult<u32> {
+    value.map_or(Ok(DEFAULT_KEY_ROTATION_DAYS), |text| {
+        text.trim().parse::<u32>().map_err(|e| {
+            AppError::invalid_input(format!("Invalid PIERRE_KEY_ROTATION_DAYS value: {e}"))
+        })
+    })
+}
+
+const fn default_key_rotation_days() -> u32 {
+    DEFAULT_KEY_ROTATION_DAYS
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            cors_origins: Vec::new(),
+            allowed_mobile_redirect_origins: Vec::new(),
+            tls: TlsConfig::default(),
+            headers: SecurityHeadersConfig::default(),
+            key_rotation_days: DEFAULT_KEY_ROTATION_DAYS,
+        }
+    }
 }
 
 impl SecurityConfig {
@@ -97,6 +134,9 @@ impl SecurityConfig {
             )),
             tls: TlsConfig::from_env(),
             headers: SecurityHeadersConfig::from_env(),
+            key_rotation_days: parse_key_rotation_days(
+                env::var("PIERRE_KEY_ROTATION_DAYS").ok().as_deref(),
+            )?,
         })
     }
 
@@ -195,4 +235,32 @@ pub fn llm_base_url_policy() -> &'static FetchPolicy {
         )))
     });
     &POLICY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rotation_age_defaults_parses_and_refuses_a_typo() {
+        assert_eq!(
+            parse_key_rotation_days(None).unwrap_or_default(),
+            DEFAULT_KEY_ROTATION_DAYS,
+            "unset means the default"
+        );
+        assert_eq!(
+            parse_key_rotation_days(Some(" 90 ")).unwrap_or_default(),
+            90,
+            "a number is read as written"
+        );
+        assert_eq!(
+            parse_key_rotation_days(Some("0")).unwrap_or(1),
+            0,
+            "0 turns scheduled rotation off"
+        );
+        assert!(
+            parse_key_rotation_days(Some("O")).is_err(),
+            "a typo refuses the boot"
+        );
+    }
 }

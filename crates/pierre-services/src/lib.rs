@@ -529,6 +529,8 @@ pub mod units;
 /// One tick loop for every background worker
 pub mod periodic;
 
+/// Per-instance periodic loops under a supervisor
+pub mod supervised;
 // Outer doc omitted: `lease_guard.rs`'s inner `//!` header is the module's doc.
 pub mod lease_guard;
 

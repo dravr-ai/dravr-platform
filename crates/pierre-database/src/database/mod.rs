@@ -258,43 +258,30 @@ pub use pierre_core::models::{
     CreateUserMcpTokenRequest, UserMcpToken, UserMcpTokenCreated, UserMcpTokenInfo,
 };
 
-use crate::backends::shared::encryption::{
-    hmac_token_for_storage, open_with_aad, seal_with_aad, DekKeys,
-};
+use crate::backends::shared::keyring::{Keyring, KeyringCell};
 use crate::backends::{shared, DatabaseProvider};
 use crate::database::migrations::SQLITE_MIGRATIONS;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
 use sqlx::{Pool, Sqlite, SqlitePool};
-use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 use tracing::info;
 
 /// Database connection pool with encryption support
 #[derive(Clone)]
 pub struct Database {
     pool: Pool<Sqlite>,
-    /// Active DEK used to encrypt new data; its version is `active_dek_version`.
-    encryption_key: Vec<u8>,
-    /// Version of the active DEK held in `encryption_key`. New ciphertext is
-    /// tagged with this version; legacy un-prefixed ciphertext is version 1.
-    active_dek_version: u32,
-    /// Retired DEK versions retained for decrypting older ciphertext (version -> key).
-    prior_dek_versions: HashMap<u32, Vec<u8>>,
-    /// Stable key for the refresh-token blind index (HMAC). Pinned to DEK v1 so
-    /// deterministic lookups survive DEK rotation — stored hashes cannot be
-    /// recomputed (the plaintext token is never retained).
-    blind_index_key: Vec<u8>,
+    /// The process keyring, shared by every clone of this handle: one
+    /// install reaches every repository.
+    keyring: Arc<KeyringCell>,
 }
 
 impl fmt::Debug for Database {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Database")
             .field("pool", &self.pool)
-            .field("encryption_key", &"[REDACTED]")
-            .field("active_dek_version", &self.active_dek_version)
-            .field("prior_dek_versions", &"[REDACTED]")
-            .field("blind_index_key", &"[REDACTED]")
+            .field("keyring", &self.keyring)
             .finish()
     }
 }
@@ -333,10 +320,7 @@ impl Database {
     pub async fn from_pool(pool: Pool<Sqlite>, encryption_key: Vec<u8>) -> AppResult<Self> {
         let db = Self {
             pool,
-            blind_index_key: encryption_key.clone(),
-            active_dek_version: shared::encryption::LEGACY_DEK_VERSION,
-            prior_dek_versions: HashMap::new(),
-            encryption_key,
+            keyring: KeyringCell::new(Keyring::single(encryption_key)),
         };
 
         db.migrate_impl()
@@ -360,58 +344,16 @@ impl Database {
         Self::new_impl(database_url, encryption_key).await
     }
 
+    /// The process keyring this handle shares with every clone of it.
+    #[must_use]
+    pub const fn keyring(&self) -> &Arc<KeyringCell> {
+        &self.keyring
+    }
+
     /// Get a reference to the database pool for advanced operations
     #[must_use]
     pub const fn pool(&self) -> &Pool<Sqlite> {
         &self.pool
-    }
-
-    /// Update the encryption key used for token encryption/decryption
-    ///
-    /// This is called after the actual DEK is loaded from the database during
-    /// two-tier key management initialization. The database is initially created
-    /// with a temporary key, then updated with the real key once it's loaded.
-    ///
-    /// # Safety
-    /// Only call this once during startup, before any encrypted data operations.
-    pub fn update_encryption_key(&mut self, new_key: Vec<u8>) {
-        // At bootstrap the loaded key is DEK v1, which also anchors the blind index.
-        self.blind_index_key.clone_from(&new_key);
-        self.encryption_key = new_key;
-    }
-
-    /// Install a full set of DEK versions (after load-all-versions or a rotation).
-    ///
-    /// `active_key` (version `active_version`) encrypts new data; `prior_versions`
-    /// are retained for decrypt-only. The blind-index (HMAC) key is pinned to
-    /// version 1, falling back to the active key only when v1 is itself active.
-    ///
-    /// # Safety
-    /// Call during startup or rotation while holding `&mut self`, before serving
-    /// concurrent encrypted-data operations.
-    pub fn install_dek_versions(
-        &mut self,
-        active_version: u32,
-        active_key: Vec<u8>,
-        prior_versions: HashMap<u32, Vec<u8>>,
-    ) {
-        self.blind_index_key = prior_versions
-            .get(&shared::encryption::LEGACY_DEK_VERSION)
-            .cloned()
-            .unwrap_or_else(|| active_key.clone());
-        self.active_dek_version = active_version;
-        self.prior_dek_versions = prior_versions;
-        self.encryption_key = active_key;
-    }
-
-    /// The DEKs this database holds, borrowed for one envelope operation:
-    /// the active DEK for new ciphertext, the retained prior ones to decrypt.
-    fn dek_keys(&self) -> DekKeys<'_> {
-        DekKeys {
-            active_version: self.active_dek_version,
-            active_key: &self.encryption_key,
-            prior_versions: &self.prior_dek_versions,
-        }
     }
 
     /// Run all database migrations (public API)
@@ -424,31 +366,6 @@ impl Database {
     /// - Insufficient database permissions
     pub async fn migrate(&self) -> AppResult<()> {
         self.migrate_impl().await
-    }
-
-    /// Encrypt data using AES-256-GCM with AAD (public API)
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if encryption fails
-    pub fn encrypt_data_with_aad(&self, data: &str, aad_context: &str) -> AppResult<String> {
-        seal_with_aad(&self.dek_keys(), data, aad_context)
-    }
-
-    /// Decrypt data using AES-256-GCM with AAD (public API)
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - Decryption fails
-    /// - Data is malformed
-    /// - AAD context does not match
-    pub fn decrypt_data_with_aad(
-        &self,
-        encrypted_data: &str,
-        aad_context: &str,
-    ) -> AppResult<String> {
-        open_with_aad(&self.dek_keys(), encrypted_data, aad_context)
     }
 
     /// Run all database migrations (internal implementation)
@@ -494,19 +411,9 @@ impl Database {
     }
 }
 
-// Implement HasEncryption trait for SQLite over the shared AES-256-GCM envelope
 impl shared::encryption::HasEncryption for Database {
-    fn encrypt_data_with_aad(&self, data: &str, aad: &str) -> AppResult<String> {
-        seal_with_aad(&self.dek_keys(), data, aad)
-    }
-
-    fn decrypt_data_with_aad(&self, encrypted: &str, aad: &str) -> AppResult<String> {
-        open_with_aad(&self.dek_keys(), encrypted, aad)
-    }
-
-    fn hash_token_for_storage(&self, token: &str) -> AppResult<String> {
-        // Pinned to the blind-index key (DEK v1) so lookups survive DEK rotation.
-        Ok(hmac_token_for_storage(&self.blind_index_key, token))
+    fn keyring(&self) -> &Arc<KeyringCell> {
+        &self.keyring
     }
 }
 
