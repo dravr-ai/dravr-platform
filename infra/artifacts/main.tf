@@ -176,6 +176,11 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.repository"       = "assertion.repository"
     "attribute.repository_owner" = "assertion.repository_owner"
     "attribute.ref"              = "assertion.ref"
+    # Repository and ref in one value, as the dev pool maps it, so a binding
+    # can name one branch of one repository (carnet#1908): a ref alone, as
+    # terraform_runner_wif below binds, admits that branch of every
+    # repository the attribute_condition lets in.
+    "attribute.repository_ref" = "assertion.repository + '/' + assertion.ref"
   }
 
   attribute_condition = "assertion.repository == '${var.github_org}/${var.github_repo}'"
