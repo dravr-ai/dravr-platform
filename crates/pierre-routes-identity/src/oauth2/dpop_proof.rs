@@ -30,8 +30,14 @@ impl OAuth2Routes {
         if count == 0 {
             return Ok(None);
         }
+        // A header that is not visible ASCII is still a proof that was sent:
+        // handed on empty, it fails verification as malformed, never as
+        // missing.
         let proofs = PresentedProofs {
-            proof: values.iter().next().and_then(|value| value.to_str().ok()),
+            proof: values
+                .iter()
+                .next()
+                .map(|value| value.to_str().unwrap_or_default()),
             count,
         };
         let htu = format!("{}{path}", context.config.issuer_url.trim_end_matches('/'));

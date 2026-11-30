@@ -109,21 +109,25 @@ impl UniversalExecutor {
             );
             return Some(consumed(tool_name));
         }
-        if !nested {
-            if let Some(refusal) = self
-                .child_hour_refusal(tool_name, ceiling, &user, &tenant)
-                .await
-            {
-                return Some(refusal);
-            }
-        }
+        // The read-only budgets first: the hourly count below is an
+        // increment, so a call they refuse never spends one of the hour's
+        // requests.
         if let Some(refusal) = self
             .total_budget_refusal(tool_name, ceiling, &user, &tenant)
             .await
         {
             return Some(refusal);
         }
-        self.daily_budget_refusal(tool_name, ceiling, &user, &tenant)
+        if let Some(refusal) = self
+            .daily_budget_refusal(tool_name, ceiling, &user, &tenant)
+            .await
+        {
+            return Some(refusal);
+        }
+        if nested {
+            return None;
+        }
+        self.child_hour_refusal(tool_name, ceiling, &user, &tenant)
             .await
     }
 

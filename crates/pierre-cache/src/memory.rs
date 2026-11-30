@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -52,6 +53,11 @@ impl CacheEntry {
 #[derive(Clone, Debug)]
 pub struct InMemoryCache {
     store: Arc<RwLock<LruCache<String, CacheEntry>>>,
+    /// When each key a [`CacheProvider::set_if_absent`] stored stops holding
+    /// it. Kept beside the LRU, which may evict a live entry to make room:
+    /// a one-time token's burn must hold for its whole TTL, or a replay
+    /// after the eviction would be taken as a first use.
+    held_until: Arc<RwLock<HashMap<String, Instant>>>,
     shutdown_tx: Option<Arc<mpsc::Sender<()>>>,
 }
 
@@ -100,7 +106,11 @@ impl InMemoryCache {
             None
         };
 
-        Self { store, shutdown_tx }
+        Self {
+            store,
+            held_until: Arc::new(RwLock::new(HashMap::new())),
+            shutdown_tx,
+        }
     }
 
     /// Remove all expired entries from cache
@@ -163,16 +173,29 @@ impl CacheProvider for InMemoryCache {
         let serialized = serde_json::to_vec(value)
             .map_err(|e| AppError::internal(format!("Cache serialization failed: {e}")))?;
         let key = key.to_string();
-        let mut store = self.store.write().await;
+        let now = Instant::now();
+        let mut held_until = self.held_until.write().await;
 
         // One write guard covers the test and the write, so of two concurrent
-        // callers in this process exactly one stores.
-        if store.peek(&key).is_some_and(|entry| !entry.is_expired()) {
-            drop(store);
+        // callers in this process exactly one stores. The test reads the
+        // hold, never the LRU alone, which may have evicted a live entry.
+        held_until.retain(|_, until| now < *until);
+        let live_in_store = self
+            .store
+            .read()
+            .await
+            .peek(&key)
+            .is_some_and(|entry| !entry.is_expired());
+        if live_in_store || held_until.contains_key(&key) {
+            drop(held_until);
             return Ok(false);
         }
-        store.push(key, CacheEntry::new(serialized, ttl));
-        drop(store);
+        held_until.insert(key.clone(), now + ttl);
+        self.store
+            .write()
+            .await
+            .push(key, CacheEntry::new(serialized, ttl));
+        drop(held_until);
         Ok(true)
     }
 
@@ -411,6 +434,34 @@ mod tests {
                 .await
                 .unwrap(),
             "bug: an expired entry no longer holds its key"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_entry_the_lru_evicted_still_holds_its_key() {
+        let cache = InMemoryCache::new_with_config(&CacheConfig {
+            max_entries: 1,
+            enable_background_cleanup: false,
+            ..CacheConfig::default()
+        });
+        let burned = key("burned");
+        assert!(
+            cache
+                .set_if_absent(&burned, &true, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            "bug: an absent key must take the first write"
+        );
+        cache
+            .set(&key("other"), &1_u8, Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert!(
+            !cache
+                .set_if_absent(&burned, &true, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            "bug: a burn evicted from the LRU was taken as a first use"
         );
     }
 
