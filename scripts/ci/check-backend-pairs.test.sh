@@ -263,6 +263,18 @@ case_sql_submodule_does_not_excuse_a_duplicate_side() {
         > "$r/crates/pierre-database/src/backends/postgres/split.rs"
 }
 
+# A duplicated pair among a changed-path list past the pipe buffer (~64 KB)
+# must still fail: grep -q exits at its first match, and a pipe feeding it
+# took SIGPIPE, which pipefail read as "pair not touched".
+case_pair_outside_the_database_crate_in_large_diff_fails() {
+    local r="$1" i
+    case_pair_outside_the_database_crate_fails "$r"
+    mkdir -p "$r/crates/pierre-server/src/zz_filler"
+    for i in $(seq 1 1200); do
+        : > "$r/crates/pierre-server/src/zz_filler/filler_$(printf '%05d' "$i")_padding_to_lengthen_the_path_in_the_changed_list.rs"
+    done
+}
+
 run_case new_duplicate_pair_fails 1
 run_case editing_converged_pair_passes 0
 run_case lock_clause_literal_is_not_sql 0
@@ -273,6 +285,7 @@ run_case differently_named_duplicate_pair_fails 1
 run_case differently_named_half_converted_pair_fails 1
 run_case nested_sqlite_impl_pair_fails 1
 run_case pair_outside_the_database_crate_fails 1
+run_case pair_outside_the_database_crate_in_large_diff_fails 1
 run_case query_time_backend_split_fails 1
 run_case converged_pair_with_sql_submodule_passes 0
 run_case sql_submodule_does_not_excuse_a_duplicate_side 1

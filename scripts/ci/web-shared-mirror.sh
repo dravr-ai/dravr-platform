@@ -126,8 +126,13 @@ sync_mirror() {
         fi
     done
 
+    local mirror_msg=""
+    if git -C "$mirror" rev-parse --verify -q HEAD >/dev/null; then
+        mirror_msg="$(git -C "$mirror" log -1 --format=%B)" \
+            || die "sync: cannot read the mirror's HEAD message"
+    fi
     if git -C "$mirror" rev-parse --verify -q HEAD >/dev/null \
-        && ! git -C "$mirror" log -1 --format=%B | grep -q "^$TRAILER" \
+        && ! grep -q "^$TRAILER" <<< "$mirror_msg" \
         && [ "$adopt" != true ]; then
         die "sync: the mirror's HEAD $(git -C "$mirror" rev-parse --short HEAD) has no '$TRAILER' trailer, so it was edited by hand. Port that change into packages/ here, then re-run with --adopt to take the mirror over."
     fi

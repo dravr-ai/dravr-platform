@@ -63,7 +63,7 @@ while IFS= read -r line; do
   fi
 
   # Capture a review date as we pass it.
-  if printf '%s' "$line" | grep -qE '^[[:space:]]*#[[:space:]]*Next Review:'; then
+  if grep -qE '^[[:space:]]*#[[:space:]]*Next Review:' <<< "$line"; then
     pending_date="$(printf '%s' "$line" \
       | sed -nE 's/.*Next Review:[[:space:]]*([0-9]{4}-[0-9]{2}-[0-9]{2}).*/\1/p')"
     if [ -z "$pending_date" ]; then

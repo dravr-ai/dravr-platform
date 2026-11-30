@@ -126,7 +126,7 @@ print("I18N KEYS RESOLVED")
 PY
 )"; then
     echo "$OUT" | sed 's/^/    /'
-    if echo "$OUT" | grep -q "SCAN INCOMPLETE"; then
+    if grep -q "SCAN INCOMPLETE" <<< "$OUT"; then
         echo -e "${RED}❌ Scan verified nothing — no catalogue keys, no sources, or no call sites.${NC}"
         echo -e "${RED}Fix the scan or its inputs; an empty scan is never a pass.${NC}"
     else
@@ -139,12 +139,12 @@ fi
 
 # Grep for the success marker, never for the absence of a finding: a crashed
 # scan produces no findings either.
-if ! echo "$OUT" | grep -q "I18N KEYS RESOLVED"; then
+if ! grep -q "I18N KEYS RESOLVED" <<< "$OUT"; then
     echo "$OUT" | sed 's/^/    /'
     echo -e "${RED}❌ Scan did not report success — treating as failure.${NC}"
     exit 1
 fi
 
-echo "$OUT" | grep -v "I18N KEYS RESOLVED" | sed 's/^/    /'
+grep -v "I18N KEYS RESOLVED" <<< "$OUT" | sed 's/^/    /'
 echo -e "${GREEN}✅ Every literal t() key resolves in the shared catalogue${NC}"
 exit 0

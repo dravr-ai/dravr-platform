@@ -273,10 +273,10 @@ print("WORKFLOW TEST TARGETS RESOLVED")
 PY
 )"; then
     echo "$OUT" | sed 's/^/    /'
-    if echo "$OUT" | grep -q "SCAN INCOMPLETE"; then
+    if grep -q "SCAN INCOMPLETE" <<< "$OUT"; then
         echo -e "${RED}❌ Scan verified nothing — no workflows, no test targets, or no --test reference.${NC}"
         echo -e "${RED}Fix the scan or its inputs; an empty scan is never a pass.${NC}"
-    elif echo "$OUT" | grep -q "^UNRESOLVED"; then
+    elif grep -q "^UNRESOLVED" <<< "$OUT"; then
         echo -e "${RED}❌ A workflow names a cargo test target the workspace does not have.${NC}"
         echo -e "${RED}cargo refuses the whole command, so every other --test on that line stops running too.${NC}"
         echo -e "${RED}Point the workflow at the target that exists, or drop the flag with the test it named.${NC}"
@@ -287,12 +287,12 @@ PY
 fi
 
 # Grep for the success marker, never for the absence of a finding.
-if ! echo "$OUT" | grep -q "WORKFLOW TEST TARGETS RESOLVED"; then
+if ! grep -q "WORKFLOW TEST TARGETS RESOLVED" <<< "$OUT"; then
     echo "$OUT" | sed 's/^/    /'
     echo -e "${RED}❌ Scan did not report success — treating as failure.${NC}"
     exit 1
 fi
 
-echo "$OUT" | grep -v "WORKFLOW TEST TARGETS RESOLVED" | sed 's/^/    /'
+grep -v "WORKFLOW TEST TARGETS RESOLVED" <<< "$OUT" | sed 's/^/    /'
 echo -e "${GREEN}✅ Every static cargo --test in .github/workflows resolves to a workspace test target${NC}"
 exit 0

@@ -43,14 +43,15 @@ require_fixture() {
 
 # Every helper the validator invokes, stubbed as a no-op so the tier body it
 # guards runs and returns. Tiers 1e-move and 1o are invoked with no existence
-# guard, so without their stubs a diff aborts there and every later assertion
-# passes vacuously. Tier 4 is the exception to the pattern: it calls no script,
+# guard (as is 1o-pipes, whenever a scripts/ci script changes), so without
+# their stubs a diff aborts there and every later assertion passes vacuously. Tier 4 is the exception to the pattern: it calls no script,
 # so it is stubbed by its inputs instead — a package test file for its count
 # guard and a `bun` on PATH for the two scripts it runs.
 STUBS="check-inline-paths.sh architectural-validation.sh check-contremaitre-sync.sh \
 check-phantom-surfaces.sh check-turn-envelope.sh check-moved-symbols.sh check-backend-pairs.sh \
 pre-push-frontend-tests.sh design-system-validation.sh check-workflow-test-targets.sh \
-check-merge-risk.sh check-unused-deps.sh check-actions-lock.sh check-actions-lock.test.sh"
+check-merge-risk.sh check-unused-deps.sh check-actions-lock.sh check-actions-lock.test.sh \
+check-pipe-grep.sh check-pipe-grep.test.sh"
 
 make_repo() {
   local dir

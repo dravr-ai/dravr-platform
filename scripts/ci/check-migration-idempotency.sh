@@ -57,37 +57,37 @@ for f in "${FILES[@]}"; do
     line="$(printf '%s' "$raw" | sed 's/^[[:space:]]*//')"
     case "$line" in ''|--*) continue ;; esac
     # per-statement escape hatch
-    printf '%s' "$line" | grep -qiE -- '--[[:space:]]*idempotency-ok' && continue
+    grep -qiE -- '--[[:space:]]*idempotency-ok' <<< "$line" && continue
     U="$(printf '%s' "$line" | tr '[:lower:]' '[:upper:]')"
 
     case "$U" in
       *"CREATE TABLE"*)
-        printf '%s' "$U" | grep -q "CREATE TABLE IF NOT EXISTS" || \
+        grep -q "CREATE TABLE IF NOT EXISTS" <<< "$U" || \
           report "$f" "$lineno" "CREATE TABLE without IF NOT EXISTS" ;;
     esac
     case "$U" in
       *"CREATE INDEX"*|*"CREATE UNIQUE INDEX"*)
-        printf '%s' "$U" | grep -q "INDEX IF NOT EXISTS" || \
+        grep -q "INDEX IF NOT EXISTS" <<< "$U" || \
           report "$f" "$lineno" "CREATE INDEX without IF NOT EXISTS" ;;
     esac
     case "$U" in
       *"ADD COLUMN"*)
-        printf '%s' "$U" | grep -q "ADD COLUMN IF NOT EXISTS" || \
+        grep -q "ADD COLUMN IF NOT EXISTS" <<< "$U" || \
           report "$f" "$lineno" "ADD COLUMN without IF NOT EXISTS" ;;
     esac
     case "$U" in
       *"DROP TABLE"*)
-        printf '%s' "$U" | grep -q "DROP TABLE IF EXISTS" || \
+        grep -q "DROP TABLE IF EXISTS" <<< "$U" || \
           report "$f" "$lineno" "DROP TABLE without IF EXISTS" ;;
     esac
     case "$U" in
       *"DROP COLUMN"*)
-        printf '%s' "$U" | grep -q "DROP COLUMN IF EXISTS" || \
+        grep -q "DROP COLUMN IF EXISTS" <<< "$U" || \
           report "$f" "$lineno" "DROP COLUMN without IF EXISTS" ;;
     esac
     case "$U" in
       *"DROP INDEX"*)
-        printf '%s' "$U" | grep -q "DROP INDEX IF EXISTS" || \
+        grep -q "DROP INDEX IF EXISTS" <<< "$U" || \
           report "$f" "$lineno" "DROP INDEX without IF EXISTS" ;;
     esac
   done < "$f"

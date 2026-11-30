@@ -172,7 +172,7 @@ done
 # 5. The declared home's table, named only where it is read, wiped, listed
 # or exported.
 named="$(bash "$SCAN" "\b${DECLARED_HOME_TABLE}\b" --vimgrep "${SRC_DIRS[@]}")"
-if ! printf '%s\n' "$named" | grep -q "^$PLACES_REPOSITORY:"; then
+if ! grep -q "^$PLACES_REPOSITORY:" <<< "$named"; then
     echo -e "${RED}❌ $PLACES_REPOSITORY names no $DECLARED_HOME_TABLE: the table this gate guards moved${NC}" >&2
     exit 2
 fi
