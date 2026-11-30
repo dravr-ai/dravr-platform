@@ -5275,7 +5275,7 @@
       "refused_instruction": "Je ne peux pas mettre celle-là en place : ce qu’elle doit faire doit tenir entre {0} et {1} caractères.",
       "refused_title": "Je ne peux pas mettre celle-là en place : son nom doit faire au plus {0} caractères.",
       "refused_unreadable": "Je n’ai pas pu lire cette routine. Redemande-moi et je la préparerai.",
-      "refused_scope": "Les routines qui concernent d’autres personnes ne sont pas encore disponibles.",
+      "refused_scope": "Une routine sur des athlètes demande des athlètes dans ta liste sur Dravr.",
       "no_buttons": "Les routines se confirment avec un bouton. Ouvre cette conversation dans l’app Dravr pour en mettre une en place.",
       "when_event": "Quand : {0}",
       "event_note": "Elle se lance une fois par activité, et reste silencieuse quand tu es en pleine conversation ou pendant tes heures de silence.",

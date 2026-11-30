@@ -5275,7 +5275,7 @@
       "refused_instruction": "Die kann ich nicht einrichten: Was sie tun soll, muss zwischen {0} und {1} Zeichen lang sein.",
       "refused_title": "Die kann ich nicht einrichten: Ihr Name darf höchstens {0} Zeichen lang sein.",
       "refused_unreadable": "Ich konnte diese Routine nicht lesen. Frag mich noch einmal, dann entwerfe ich sie.",
-      "refused_scope": "Routinen über andere Personen sind noch nicht verfügbar.",
+      "refused_scope": "Eine Routine über Athleten braucht Athleten in deiner Liste bei Dravr.",
       "no_buttons": "Routinen werden mit einem Button bestätigt. Öffne diese Unterhaltung in der Dravr-App, um eine einzurichten.",
       "when_event": "Wann: {0}",
       "event_note": "Sie läuft einmal pro Aktivität und bleibt still, wenn du mitten in einem Gespräch bist oder deine Ruhezeiten gelten.",

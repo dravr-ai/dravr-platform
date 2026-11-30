@@ -5275,7 +5275,7 @@
       "refused_instruction": "No puedo configurar esa: lo que debe hacer tiene que ocupar entre {0} y {1} caracteres.",
       "refused_title": "No puedo configurar esa: su nombre debe tener como máximo {0} caracteres.",
       "refused_unreadable": "No he podido leer esa rutina. Pídemelo de nuevo y la prepararé.",
-      "refused_scope": "Las rutinas sobre otras personas aún no están disponibles.",
+      "refused_scope": "Una rutina sobre atletas necesita atletas en tu lista en Dravr.",
       "no_buttons": "Las rutinas se confirman con un botón. Abre esta conversación en la app de Dravr para configurar una.",
       "when_event": "Cuándo: {0}",
       "event_note": "Se ejecuta una vez por actividad, y no dice nada cuando estás en plena conversación o en tus horas de silencio.",
