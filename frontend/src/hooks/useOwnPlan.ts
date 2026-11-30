@@ -36,15 +36,15 @@ export const {
     getOwnFamilies: (locale) => ownPlanApi.getOwnFamilies(locale),
     previewOwnSession: (request, locale) => ownPlanApi.previewOwnSession(request, locale),
     getOwnPlanHistory: (query) => ownPlanApi.getOwnPlanHistory(query),
-    addOwnSession: (date, session, locale) => ownPlanApi.addOwnSession(date, session, locale),
+    addOwnSession: (date, session, locale, origin) => ownPlanApi.addOwnSession(date, session, locale, origin),
     saveOwnDay: (date, position, build, expect, locale) => ownPlanApi.saveOwnDay(date, position, build, expect, locale),
     saveOwnHandDay: (date, position, day, expect, locale) =>
       ownPlanApi.saveOwnHandDay(date, position, day, expect, locale),
     restoreOwnDay: (date, position, expect, locale) => ownPlanApi.restoreOwnDay(date, position, expect, locale),
     setOwnCall: (date, position, on, expect, locale) => ownPlanApi.setOwnCall(date, position, on, expect, locale),
     removeOwnDay: (date, position, expect, locale) => ownPlanApi.removeOwnDay(date, position, expect, locale),
-    moveOwnSession: (date, position, expect, toDate, locale) =>
-      ownPlanApi.moveOwnSession(date, position, expect, toDate, locale),
+    moveOwnSession: (date, position, expect, toDate, locale, origin) =>
+      ownPlanApi.moveOwnSession(date, position, expect, toDate, locale, origin),
     acceptOwnProposal: (date, locale) => ownPlanApi.acceptOwnProposal(date, locale),
     refuseOwnProposal: (date, locale) => ownPlanApi.refuseOwnProposal(date, locale),
     reviewOwnSend: () => ownPlanApi.reviewOwnSend(),

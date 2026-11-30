@@ -1584,7 +1584,7 @@ dependencies = [
 [[package]]
 name = "dravr-contremaitre"
 version = "0.1.0"
-source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=aa1089ff24023aab70473c8f14414866c332503c#aa1089ff24023aab70473c8f14414866c332503c"
+source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=b5c3dee52a1652e6297aa94b9f9473f38d13c636#b5c3dee52a1652e6297aa94b9f9473f38d13c636"
 
 [[package]]
 name = "dravr-enforme"
@@ -1689,9 +1689,9 @@ dependencies = [
 
 [[package]]
 name = "dravr-tronc"
-version = "8.3.0"
+version = "8.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85cf599b7f39d27491ea54fdf55e712e9073b89b93e69d926413884e80ff6383"
+checksum = "b496dd7af269685a23119d24f2590e48f04d696f73dd911a56fb9ed9b3b02937"
 dependencies = [
  "async-trait",
  "axum",

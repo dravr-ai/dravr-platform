@@ -110,7 +110,7 @@ pub(crate) fn ymd(date: CivilDate) -> String {
     date.to_string()
 }
 
-fn week(start: CivilDate, workout: &str) -> Value {
+pub(crate) fn week(start: CivilDate, workout: &str) -> Value {
     let days: Vec<Value> = (0..7)
         .map(|offset| {
             json!({
@@ -262,6 +262,19 @@ impl Fixture {
 
     fn repos(&self) -> &RepositoryRegistry {
         &self.res.common.repos
+    }
+
+    /// `save_training_plan` as the agent of the coach's thread about the
+    /// subject calls it: a save into the coach's draft.
+    pub(crate) async fn coach_saves(&self, args: Value) -> Value {
+        call(
+            &self.res,
+            &self.coach,
+            &SaveTrainingPlanTool,
+            Some(&self.thread),
+            args,
+        )
+        .await
     }
 
     pub(crate) async fn request(

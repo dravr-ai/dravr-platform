@@ -96,8 +96,7 @@ is_soft_delete() {
     text="$(sed -n "${line},$((line + 5))p" "$file" \
         | sed 's/\\[[:space:]]*$//' | tr '\n\t' '  ' \
         | cut -c"${column}"- | tr -s ' ')"
-    printf '%s\n' "$text" \
-        | grep -Eiq "^UPDATE ${table} SET deleted_at = (\\\$[0-9]+|\\?) WHERE( |$)"
+    grep -Eiq "^UPDATE ${table} SET deleted_at = (\\\$[0-9]+|\\?) WHERE( |$)" <<< "$text"
 }
 
 failed=0

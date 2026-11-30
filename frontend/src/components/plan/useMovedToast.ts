@@ -56,7 +56,7 @@ export function useMovedToast(): (answer: OwnPlanResponse, moved: MovedSession, 
       return;
     }
     move
-      .mutateAsync({ date: toDate, position, expect: moved.expect, toDate: moved.from })
+      .mutateAsync({ date: toDate, position, expect: moved.expect, toDate: moved.from, origin: 'undo' })
       .then(() =>
         addToast({
           type: 'success',

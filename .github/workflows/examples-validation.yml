@@ -7,7 +7,8 @@ on:
   push:
     branches: [ "main", "debug/**", "feature/**", "features/**", "fix/**", "claude/**", "copilot/**" ]
     # The example is a standalone Python client with no dependency on the
-    # server's code, so a server change cannot break it.
+    # server's code, and no job here starts a server, so a server change cannot
+    # change this verdict.
     paths:
       - 'examples/**'
       - '.github/workflows/examples-validation.yml'
@@ -44,9 +45,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
-
-      - name: Configure git for private deps
-        run: git config --global url."https://x-access-token:${{ secrets.DRAVR_PRIVATE_DEPS_TOKEN }}@github.com/".insteadOf "https://github.com/"
 
       - name: Setup Python
         uses: actions/setup-python@v7

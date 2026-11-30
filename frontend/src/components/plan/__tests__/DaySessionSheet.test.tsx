@@ -84,6 +84,8 @@ describe('DaySessionSheet', () => {
     await user.click(screen.getByTestId('plan-idea-add-endurance-run'));
     await waitFor(() => expect(api.addOwnSession).toHaveBeenCalledTimes(1));
     expect(api.addOwnSession.mock.calls[0][0]).toBe('2026-11-26');
+    // An idea added from the day sheet is the day sheet's add.
+    expect(api.addOwnSession.mock.calls[0][3]).toBe('day_sheet');
     expect(screen.getByTestId('plan-idea-add-endurance-run')).toHaveTextContent('Add');
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
@@ -96,7 +98,7 @@ describe('DaySessionSheet', () => {
     await user.click(screen.getByTestId('plan-day-sport-swim'));
     await user.click(screen.getByTestId('plan-day-write-own'));
     const opening = onOpenEditor.mock.calls[0][0];
-    expect(opening).toEqual(expect.objectContaining({ mode: 'add', sport: 'swim' }));
+    expect(opening).toEqual(expect.objectContaining({ mode: 'add', sport: 'swim', origin: 'day_sheet' }));
     expect(opening.day.date).toBe('2026-11-27');
     // Friday's long ride is the date's entry the blank goes after.
     expect(opening.entries.map((entry: { workout: string }) => entry.workout)).toEqual(['Long ride']);

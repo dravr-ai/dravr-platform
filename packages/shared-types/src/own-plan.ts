@@ -3,7 +3,7 @@
 
 import type { Conversation } from './api.js';
 import { PLAN_CHANGE_KINDS, parseChangeHistory, type ChangeEventOf, type PlanChangeKind } from './coach-plan.js';
-import { isPlanStep, type SessionExpect } from './session-editor.js';
+import { isPlanStep, type AddedSession, type SessionExpect } from './session-editor.js';
 import { isWorkoutPlan, type PlanStep, type WorkoutPlan } from './workout-plan.js';
 
 /**
@@ -165,11 +165,34 @@ export interface SendResponse {
   pending_send: PendingSend;
 }
 
-/** `POST /api/me/plan/days/{date}/{position}/move` body: the session as the card showed it, and the date it moves to. */
+/**
+ * Where the athlete added a session from, for the add's telemetry
+ * (`plan.self.session_added`, carnet#1845): an Idées row's « Ajouter le … »
+ * (`idea`), an idea dropped on a date (`idea_dropped`), an idea opened in the
+ * day sheet first with « Modifier avant d'ajouter » (`idea_edited`), or a
+ * date's « + Séance » (`day_sheet`). Left out, or a word the server does not
+ * know, it reads as `unstated`.
+ */
+export type AddOrigin = 'idea' | 'idea_dropped' | 'idea_edited' | 'day_sheet' | 'unstated';
+
+/**
+ * Where the athlete moved a session from, for the move's telemetry
+ * (`plan.self.session_moved`, carnet#1845): dropped on the calendar
+ * (`drag`), the editor's « Déplacer » (`sheet`), or the move toast's
+ * « Annuler », which moves it back (`undo`). Left out, or a word the server
+ * does not know, it reads as `unstated`.
+ */
+export type MoveOrigin = 'drag' | 'sheet' | 'undo' | 'unstated';
+
+/** `POST /api/me/plan/days/{date}/sessions` body: the coach editor's add body, and where the athlete added it from. */
+export type OwnAddSessionRequest = AddedSession & { origin?: AddOrigin };
+
+/** `POST /api/me/plan/days/{date}/{position}/move` body: the session as the card showed it, the date it moves to, and where the athlete moved it from. */
 export interface MoveSessionRequest {
   expect: SessionExpect;
   /** `YYYY-MM-DD`. */
   to_date: string;
+  origin?: MoveOrigin;
 }
 
 /**

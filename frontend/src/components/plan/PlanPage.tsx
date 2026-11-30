@@ -133,7 +133,7 @@ function PlanLoaded({ read, onNavigate }: { read: OwnPlanResponse; onNavigate: (
   const onDrop = (payload: PlanDragPayload, toDate: string) => {
     if (payload.kind === 'idea') {
       add
-        .mutateAsync({ date: toDate, session: { build: payload.build } })
+        .mutateAsync({ date: toDate, session: { build: payload.build }, origin: 'idea_dropped' })
         .then(() =>
           addToast({
             type: 'success',
@@ -154,6 +154,7 @@ function PlanLoaded({ read, onNavigate }: { read: OwnPlanResponse; onNavigate: (
         position: payload.position,
         expect: payload.expect,
         toDate,
+        origin: 'drag',
       })
       .then((answer) => movedToast(answer, { from: payload.date, expect: payload.expect, title: payload.title }, toDate))
       .catch((error: unknown) => refused(error, t(PLAN_SELF_KEYS.moveFailed), toDate))

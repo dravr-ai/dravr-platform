@@ -81,10 +81,12 @@ while IFS=: read -r file line text; do
     # resource, the first code line (a `}` closing the previous resource, a
     # string holding the words) ends it, so a neighbour's note or an
     # Idle-cost inside a heredoc is not a note on this resource.
-    if sed -n "${start},$(( line - 1 ))p" "$file" \
+    # The block is read into a variable first: grep -q exits at its first match
+    # and a writer feeding it would take SIGPIPE, which pipefail reads as no match.
+    note_block="$(sed -n "${start},$(( line - 1 ))p" "$file" \
         | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' \
-        | awk '/^[[:space:]]*$/ || /^[[:space:]]*(#|\/\/)/ { print; next } { exit }' \
-        | grep -qE '^[[:space:]]*(#|//)[[:space:]]*Idle-cost:[[:space:]]*[^[:space:]]'; then
+        | awk '/^[[:space:]]*$/ || /^[[:space:]]*(#|\/\/)/ { print; next } { exit }')"
+    if grep -qE '^[[:space:]]*(#|//)[[:space:]]*Idle-cost:[[:space:]]*[^[:space:]]' <<< "$note_block"; then
         echo -e "${GREEN}  OK — $file:$line ($type) states its idle cost${NC}"
     else
         echo -e "${RED}  ❌ $file:$line ($type) has no '# Idle-cost:' note within ${CONTEXT_LINES} lines above${NC}"

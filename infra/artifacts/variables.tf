@@ -35,6 +35,30 @@ variable "github_repo" {
   default     = "dravr-platform"
 }
 
+# A repository listed here is admitted by the provider's attribute_condition
+# AND bound to the terraform runner (its main only), the terraform planner and
+# the image publisher: it runs this project's terraform and its deploys. One
+# list for both, so a repository is never admitted without a purpose or bound
+# without being admitted (carnet#1908).
+variable "ops_repositories" {
+  description = "Repositories under github_org that run this project's terraform and deploys, beside github_repo"
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for r in var.ops_repositories : can(regex("^[A-Za-z0-9_.-]+$", r))])
+    error_message = "ops_repositories holds bare repository names (no org, no slash)."
+  }
+
+  # github_repo already has its own bindings; listing it again would put the
+  # same member under two resources, and removing either one later would revoke
+  # the grant the other still declares.
+  validation {
+    condition     = !contains(var.ops_repositories, var.github_repo)
+    error_message = "ops_repositories must not list github_repo, which is bound on its own."
+  }
+}
+
 variable "env_app_sa_emails" {
   description = "Emails of Cloud Run app service accounts across all environments that need read access to the registry"
   type        = list(string)

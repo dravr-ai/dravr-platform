@@ -4,7 +4,7 @@
 // ABOUTME: The contracts the athlete's own Plan tab is built on — the page, the side panel, the day sheet, the editor's opening, a drag's payload
 // ABOUTME: Every piece of the tab imports its shapes from here and its logic from @pierre/ui-logic, so the slices meet on one definition (carnet#1843)
 
-import type { OwnPlanResponse, PhysiologyResponse, SessionBuild, SessionExpect } from '@pierre/shared-types';
+import type { AddOrigin, OwnPlanResponse, PhysiologyResponse, SessionBuild, SessionExpect } from '@pierre/shared-types';
 import type { AthleteHabits, OwnCalendarDay, OwnCalendarWeek, OwnDateChoice } from '@pierre/ui-logic';
 import type { SessionEditorOpening } from '../chat/SessionEditorSheet';
 import type { PendingComposerAction } from '../chat/types';
@@ -26,6 +26,12 @@ export interface OwnEditorOpening extends SessionEditorOpening {
   build?: SessionBuild;
   /** The sport a blank session opens on — the day sheet's chip. */
   sport?: string;
+  /**
+   * Where an add was opened from, which the add reports for its telemetry:
+   * an idea's « Modifier avant d'ajouter » (`idea_edited`), or the day sheet
+   * (`day_sheet`). Absent, the add names none.
+   */
+  origin?: AddOrigin;
   /** A past session, opened to read only (« Voir … »): nothing in the editor writes. */
   readOnly?: boolean;
 }

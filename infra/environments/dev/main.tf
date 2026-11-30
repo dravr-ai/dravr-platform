@@ -145,6 +145,9 @@ module "workload_identity" {
   # No sister repos need GCP access — the dravr-contremaitre prompt mirror was
   # removed (prompts now hot-reload directly from GitHub via the push webhook).
   additional_repositories = []
+  # dravr-chantier runs this project's terraform and the platform's deploys
+  # (carnet#1908).
+  ops_repositories = ["dravr-chantier"]
 
   depends_on = [module.service_accounts]
 }

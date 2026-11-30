@@ -63,7 +63,7 @@ done
 
 if ! OUT="$(python3 "$SCRIPT_DIR/server_rendered_key_refs.py" --list "$LIST" --keep "$KEEP" "${SOURCE_DIRS[@]}" 2>&1)"; then
     echo "$OUT" | sed 's/^/    /'
-    if echo "$OUT" | grep -q "SCAN INCOMPLETE"; then
+    if grep -q "SCAN INCOMPLETE" <<< "$OUT"; then
         echo -e "${RED}❌ Scan verified nothing — no listed keys, or no source files.${NC}"
         echo -e "${RED}Fix the scan or its inputs; an empty scan is never a pass.${NC}"
     else
@@ -78,12 +78,12 @@ fi
 
 # Grep for the success marker, never for the absence of a finding: a crashed
 # scan produces no findings either.
-if ! echo "$OUT" | grep -q "REFERENCES AGREE"; then
+if ! grep -q "REFERENCES AGREE" <<< "$OUT"; then
     echo "$OUT" | sed 's/^/    /'
     echo -e "${RED}❌ Scan did not report success — treating as failure.${NC}"
     exit 1
 fi
 
-echo "$OUT" | grep -v "REFERENCES AGREE" | sed 's/^/    /'
+grep -v "REFERENCES AGREE" <<< "$OUT" | sed 's/^/    /'
 echo -e "${GREEN}✅ No client references a server-rendered key the web build strips${NC}"
 exit 0

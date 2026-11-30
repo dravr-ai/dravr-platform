@@ -19,9 +19,8 @@
 //! the reader's locale, the title the store and the chat's introduction show
 //! them. The coach is named by [`person_name`].
 
-use pierre_core::errors::{AppError, AppResult};
+use pierre_core::errors::AppResult;
 use pierre_core::models::groups::CoachingGroup;
-use pierre_core::models::TenantId;
 use pierre_database::RepositoryRegistry;
 use std::slice;
 
@@ -52,8 +51,7 @@ pub async fn resolve_group_staff(
     group: &CoachingGroup,
     locale: &str,
 ) -> AppResult<GroupStaff> {
-    let tenant_id = TenantId::parse_str(&group.tenant_id)
-        .map_err(|e| AppError::internal(format!("Invalid group tenant: {e}")))?;
+    let tenant_id = group.owning_tenant()?;
 
     let mut agent = repos
         .agents

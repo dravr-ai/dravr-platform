@@ -53,3 +53,7 @@ env_app_sa_emails = [
   "terraform-runner@dravr-dev.iam.gserviceaccount.com",
   # "pierre-mcp-server-app@dravr-prod.iam.gserviceaccount.com",
 ]
+
+# dravr-chantier runs this project's terraform and the platform's deploys
+# (carnet#1908); variables.tf says what an ops repository is granted.
+ops_repositories = ["dravr-chantier"]

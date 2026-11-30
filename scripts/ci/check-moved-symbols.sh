@@ -134,11 +134,11 @@ for f in "${changed_src[@]}"; do
     while IFS= read -r name; do
         [[ -z "$name" ]] && continue
         # Re-added in the same file (an in-place refactor, not a move)?
-        if echo "$diff_text" | grep -Eq "^\+${PUBVIS}[[:space:]]+${MODS}${DECL}[[:space:]]+${name}([^A-Za-z0-9_]|$)"; then
+        if grep -Eq "^\+${PUBVIS}[[:space:]]+${MODS}${DECL}[[:space:]]+${name}([^A-Za-z0-9_]|$)" <<< "$diff_text"; then
             continue
         fi
         # Still re-exported from the same file, however rustfmt wrapped it?
-        if echo "$pub_uses" | grep -Eq "[^A-Za-z0-9_]${name}([^A-Za-z0-9_]|$)"; then
+        if grep -Eq "[^A-Za-z0-9_]${name}([^A-Za-z0-9_]|$)" <<< "$pub_uses"; then
             continue
         fi
         checked=$((checked + 1))

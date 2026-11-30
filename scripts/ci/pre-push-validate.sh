@@ -996,6 +996,29 @@ if git diff --name-only "$BASE_REF"...HEAD 2>/dev/null \
     echo ""
 fi
 
+# A pipefail gate that pipes into grep -q reads a real match as none once its
+# input outgrows the pipe buffer (carnet#1889). Any change to a scripts/ci
+# script runs the scan; an edit to the scan itself also runs its self-test.
+if git diff --name-only "$BASE_REF"...HEAD 2>/dev/null \
+    | grep -E '^scripts/ci/[^/]+\.sh$' >/dev/null; then
+    echo "Tier 1o-pipes: no pipe into grep -q under pipefail"
+    echo "---------------------------------------------------"
+    if ! "$PROJECT_ROOT/scripts/ci/check-pipe-grep.sh"; then
+        echo ""
+        echo "FAIL: a CI gate pipes into grep -q under pipefail!"
+        exit 1
+    fi
+    if git diff --name-only "$BASE_REF"...HEAD 2>/dev/null \
+        | grep -E '^scripts/ci/check-pipe-grep(\.test)?\.sh$' >/dev/null; then
+        if ! "$PROJECT_ROOT/scripts/ci/check-pipe-grep.test.sh"; then
+            echo ""
+            echo "FAIL: the pipe scan no longer catches what its self-test plants!"
+            exit 1
+        fi
+    fi
+    echo ""
+fi
+
 # Tier 1 runs check-history-walk-single-source.sh inside
 # architectural-validation.sh; an edit to the gate itself also runs its
 # self-test, which plants a spawn in the budgeted read, a history_import and a

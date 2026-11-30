@@ -47,9 +47,7 @@ Get a free Gemini API key at: https://ai.google.dev/gemini-api/docs/api-key
      --email user@example.com --password 'SecurePass123!'
    ```
 
-### Choose Your Path
-
-#### Path A: MCP Client (Interactive AI Assistant)
+### Run the MCP Client (Interactive AI Assistant)
 
 ```bash
 # Setup Gemini Fitness Assistant

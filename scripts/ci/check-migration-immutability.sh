@@ -138,8 +138,13 @@ for dir in migrations migrations_pg; do
 
     # Changed. A return to content this file previously held is a restore — the
     # correct repair for a checksum break — and is allowed.
-    if historical_blobs "$bf" | grep -qx "$head_blob" \
-       || { [ "$head_path" != "$bf" ] && historical_blobs "$head_path" | grep -qx "$head_blob"; }; then
+    # Captured, then matched by here-string: grep -q exits at its first match
+    # and the writer would take SIGPIPE, which pipefail reads as no match.
+    blobs_bf="$(historical_blobs "$bf")"
+    blobs_head=""
+    [ "$head_path" != "$bf" ] && blobs_head="$(historical_blobs "$head_path")"
+    if grep -qx "$head_blob" <<< "$blobs_bf" \
+       || { [ "$head_path" != "$bf" ] && grep -qx "$head_blob" <<< "$blobs_head"; }; then
       echo -e "  ${YELLOW}↩${NC}  ${head_path}  restored to previously-committed content (allowed)"
       restores=$((restores + 1))
       continue

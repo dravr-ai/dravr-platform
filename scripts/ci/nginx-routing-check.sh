@@ -495,7 +495,9 @@ retry_served=1
 for _ in $(seq 1 40); do
     body="$(curl -s "http://localhost:$PORT/api/health?retry" --max-time 5 || true)"
     [[ "$body" == BACKEND-REACHED* ]] || retry_served=0
-    if docker logs "$PROXY" 2>/dev/null | grep -F '"path":"/api/health"' | grep -qF '"severity":"WARNING"'; then
+    proxy_log="$(docker logs "$PROXY" 2>/dev/null || true)"
+    health_lines="$(grep -F '"path":"/api/health"' <<< "$proxy_log" || true)"
+    if grep -qF '"severity":"WARNING"' <<< "$health_lines"; then
         break
     fi
     sleep 0.5

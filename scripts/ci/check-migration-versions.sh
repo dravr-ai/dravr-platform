@@ -238,8 +238,11 @@ for dir in migrations migrations_pg; do
     # gate that can never go green, so a collision only fails the run when this
     # change is party to it.
     touched=0
+    # A here-string, not a pipe: grep -q exits at its first match and the
+    # writer would take SIGPIPE, which pipefail reads as no match.
+    changed_list="$(printf '%s\n' "${changed_migrations[@]}")"
     for c in "${claimants[@]}"; do
-      if printf '%s\n' "${changed_migrations[@]}" | grep -qx "$dir/$c"; then
+      if grep -qx "$dir/$c" <<< "$changed_list"; then
         touched=1
       fi
     done

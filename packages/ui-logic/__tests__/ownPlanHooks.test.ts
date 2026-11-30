@@ -140,6 +140,7 @@ describe('a write on the plan', () => {
         save: setup.hooks.useSaveOwnDay(locale),
         call: setup.hooks.useSetOwnCall(locale),
         move: setup.hooks.useMoveOwnSession(locale),
+        add: setup.hooks.useAddOwnSession(locale),
         accept: setup.hooks.useAcceptOwnProposal(locale),
       }),
       { wrapper: setup.wrapper },
@@ -181,8 +182,20 @@ describe('a write on the plan', () => {
     await act(() => result.current.call.mutateAsync({ date: '2026-12-01', position: 1, expect: EXPECT, on: true }));
     expect(ownPlanApi.setOwnCall).toHaveBeenCalledWith('2026-12-01', 1, true, EXPECT, LOCALE);
     await act(() => result.current.move.mutateAsync({ date: '2026-12-01', position: 1, expect: EXPECT, toDate: '2026-12-03' }));
-    expect(ownPlanApi.moveOwnSession).toHaveBeenCalledWith('2026-12-01', 1, EXPECT, '2026-12-03', LOCALE);
+    expect(ownPlanApi.moveOwnSession).toHaveBeenCalledWith('2026-12-01', 1, EXPECT, '2026-12-03', LOCALE, undefined);
     expect(ownPlanApi.acceptOwnProposal).not.toHaveBeenCalled();
+  });
+
+  it('passes where the athlete added or moved a session from, for its telemetry', async () => {
+    const { ownPlanApi, result } = mounted();
+    await act(() =>
+      result.current.add.mutateAsync({ date: '2026-12-01', session: { build: BUILD }, origin: 'idea_dropped' }),
+    );
+    expect(ownPlanApi.addOwnSession).toHaveBeenCalledWith('2026-12-01', { build: BUILD }, LOCALE, 'idea_dropped');
+    await act(() =>
+      result.current.move.mutateAsync({ date: '2026-12-01', position: 1, expect: EXPECT, toDate: '2026-12-03', origin: 'drag' }),
+    );
+    expect(ownPlanApi.moveOwnSession).toHaveBeenCalledWith('2026-12-01', 1, EXPECT, '2026-12-03', LOCALE, 'drag');
   });
 
   it('leaves the cache as it was when the write is refused', async () => {

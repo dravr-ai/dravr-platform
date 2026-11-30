@@ -116,8 +116,7 @@ pub(super) async fn readable_group(
         .await?
         .filter(|group| group.is_active)
         .ok_or_else(not_found)?;
-    let tenant = TenantId::parse_str(&group.tenant_id)
-        .map_err(|_| AppError::internal("Group carries no valid tenant_id"))?;
+    let tenant = group.owning_tenant()?;
     if !groups
         .admits_member_or_coach(group_id, caller, tenant)
         .await?
@@ -158,8 +157,7 @@ async fn serving_bot(
     group: &CoachingGroup,
     channel: ChannelType,
 ) -> Result<(Value, TenantId), AppError> {
-    let group_tenant = TenantId::parse_str(&group.tenant_id)
-        .map_err(|_| AppError::internal("Group carries no valid tenant_id"))?;
+    let group_tenant = group.owning_tenant()?;
     let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
     let config = db
         .resolve_channel_config(group_tenant, &channel.to_string())

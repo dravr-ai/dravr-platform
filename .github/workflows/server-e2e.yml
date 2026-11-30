@@ -2,13 +2,13 @@
 # ABOUTME: Each lane runs on its own path filter; a dispatch runs every push lane, the nightly cron runs MCP compliance.
 name: "CI: Server E2E"
 
-# These lanes were separate workflows until carnet#1115 — integration-tests.yml,
+# These lanes were three workflows until carnet#1115 — integration-tests.yml,
 # mcp-compliance.yml and sdk-tests.yml — and between them they built the server
-# several times a push. One
-# job builds it here and the lanes download it. The SDK lanes ran a debug
-# build before, so debug assertions are off there now; that was accepted.
+# four times a push: a thin release twice and a debug build twice. One job
+# builds it here and the lanes download it. The SDK lanes ran a debug build
+# before, so debug assertions are off there now; that was accepted.
 #
-# The trigger is the union of the four old filters, so no lane lost a trigger,
+# The trigger is the union of the old filters, so no lane lost a trigger,
 # and the `changes` job below holds each lane to its own filter. On a branch
 # push that filter reads the branch's changes since it left main, as
 # ci-backend-changes does, so a lane also runs on a later push of a branch that
@@ -56,13 +56,13 @@ on:
       - '.github/actions/prebuilt-server/**'
       - 'scripts/ci/server-build-key.sh'
       - 'scripts/ci/proven-on-branch.sh'
-  # Nightly on main: MCP compliance, the lane that had a cron of its own. It is also the one run that saves the
-  # thin-release build cache every other run of this workflow restores (carnet#1114).
+  # Nightly on main: MCP compliance, the lane that had a cron of its own. It is
+  # also the only run that saves the thin-release build cache, so it always
+  # compiles; every run that compiles restores that cache (carnet#1114).
   schedule:
     - cron: '30 4 * * *'
   # The satellite and tronc bump gates dispatch this workflow for every bump
-  # (satellites.toml [gates], tronc-bump.yml), so a dispatch runs every push
-  # lane.
+  # (satellites.toml [gates], tronc-bump.yml), so a dispatch runs every push lane.
   workflow_dispatch:
 
 concurrency:
@@ -255,6 +255,8 @@ jobs:
           variant: ${{ runner.os }}-ubuntu-24.04-${{ runner.arch }}-release-default-features
           extra-paths: .github/workflows/server-e2e.yml
           path: target/release
+          # The nightly saves the Rust cache below, so it always compiles.
+          reuse: ${{ github.event_name != 'schedule' }}
 
       - name: Configure git for private deps
         if: steps.prebuilt.outputs.hit != 'true'

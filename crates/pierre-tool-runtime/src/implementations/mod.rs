@@ -319,6 +319,8 @@ pub mod memory;
 /// The provider authorization URL tools mint, and the link a write refused
 /// for an owed grant carries.
 pub mod oauth_authorize;
+/// The self-coached athlete's Plan tab measured: the `plan.self.*` notify events (carnet#1845).
+pub mod own_plan_telemetry;
 /// `name_place` — the athlete names, renames or clears a place they train from (`tools-memory`).
 #[cfg(feature = "tools-memory")]
 pub mod places;

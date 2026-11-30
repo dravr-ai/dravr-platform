@@ -150,6 +150,7 @@ describe('drag and drop on the own Plan page (carnet#1843)', () => {
         { sport: 'ride', workout: 'Recovery spin' },
         '2026-11-30',
         'en',
+        'drag',
       ),
     );
   });
@@ -167,6 +168,7 @@ describe('drag and drop on the own Plan page (carnet#1843)', () => {
       { sport: 'ride', workout: 'Recovery spin' },
       '2026-11-29',
       'en',
+      'undo',
     );
   });
 
@@ -207,7 +209,9 @@ describe('drag and drop on the own Plan page (carnet#1843)', () => {
     await screen.findByTestId('workspace-calendar');
     drop(screen.getByTestId('idea-source'), '2026-11-30');
 
-    await waitFor(() => expect(api.addOwnSession).toHaveBeenCalledWith('2026-11-30', { build: IDEA_BUILD }, 'en'));
+    await waitFor(() =>
+      expect(api.addOwnSession).toHaveBeenCalledWith('2026-11-30', { build: IDEA_BUILD }, 'en', 'idea_dropped'),
+    );
     expect(
       await screen.findByText(i18n.t(PLAN_SELF_KEYS.ideas.added, { session: 'Threshold 3 × 10', date: 'Mon, Nov 30' })),
     ).toBeInTheDocument();

@@ -158,7 +158,7 @@ print("BACKEND NAME NOT EXPOSED")
 PY
 )"; then
     echo "$OUT" | sed 's/^/    /'
-    if echo "$OUT" | grep -qE "SCAN INCOMPLETE|EMPTY CATALOGUE|^MISSING "; then
+    if grep -qE "SCAN INCOMPLETE|EMPTY CATALOGUE|^MISSING " <<< "$OUT"; then
         echo -e "${RED}❌ Scan verified nothing — a missing path, an empty catalogue, or no files to read.${NC}"
         echo -e "${RED}Fix the scan or its inputs; an empty scan is never a pass.${NC}"
     else
@@ -172,12 +172,12 @@ fi
 
 # Grep for the success marker, never for the absence of a finding: a crashed
 # scan produces no findings either.
-if ! echo "$OUT" | grep -q "BACKEND NAME NOT EXPOSED"; then
+if ! grep -q "BACKEND NAME NOT EXPOSED" <<< "$OUT"; then
     echo "$OUT" | sed 's/^/    /'
     echo -e "${RED}❌ Scan did not report success — treating as failure.${NC}"
     exit 1
 fi
 
-echo "$OUT" | grep -v "BACKEND NAME NOT EXPOSED" | sed 's/^/    /'
+grep -v "BACKEND NAME NOT EXPOSED" <<< "$OUT" | sed 's/^/    /'
 echo -e "${GREEN}✅ No catalogue value or served template names the backend${NC}"
 exit 0

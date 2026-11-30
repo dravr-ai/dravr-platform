@@ -54,9 +54,9 @@ while IFS=: read -r file line _; do
     start=$(( line - CONTEXT_LINES ))
     [ "$start" -lt 1 ] && start=1
     window=$(sed -n "${start},${line}p" "$file")
-    if echo "$window" | grep -qE 'ADR-[0-9]+'; then
+    if grep -qE 'ADR-[0-9]+' <<< "$window"; then
         echo -e "${GREEN}  OK — $file:$line references an ADR${NC}"
-    elif echo "$window" | grep -qE '^[[:space:]]*#[[:space:]]*cpu-idle-ok:[[:space:]]*[^[:space:]]'; then
+    elif grep -qE '^[[:space:]]*#[[:space:]]*cpu-idle-ok:[[:space:]]*[^[:space:]]' <<< "$window"; then
         echo -e "${GREEN}  OK — $file:$line states its reason (cpu-idle-ok)${NC}"
     else
         echo -e "${RED}  ❌ $file:$line sets instance-based billing with no ADR reference or cpu-idle-ok reason within ${CONTEXT_LINES} lines above${NC}"

@@ -4206,8 +4206,31 @@
         "fitness": "Fitnessschätzungen",
         "recoveryDaily": "Tägliche Erholung",
         "profile": "Profil",
-        "labs": "Laborwerte"
-      }
+        "labs": "Laborwerte",
+        "vitals": "Vitalwerte",
+        "reports": "Klinische Berichte",
+        "medications": "Medikamente",
+        "conditions": "Erkrankungen",
+        "allergies": "Allergien",
+        "immunizations": "Impfungen",
+        "procedures": "Eingriffe"
+      },
+      "lastsHour": "Der Zugriff endet {0} Stunde nach Ihrer Zustimmung.",
+      "lastsDay": "Der Zugriff endet {0} Tag nach Ihrer Zustimmung.",
+      "express": "Angeforderte sensible personenbezogene Informationen: {2}. Indem Sie {0} wählen, willigen Sie ausdrücklich ein, dass Dravr sie an {1} weitergibt."
+    },
+    "signIn": {
+      "stepUpReason": "{0} hat sensible Gesundheitsdaten angefordert. Melden Sie sich an, um zu bestätigen, dass Sie es sind, auch wenn Sie bereits bei Dravr angemeldet sind."
+    },
+    "agentWrite": {
+      "title": "{0} möchte dir Einträge zur Prüfung vorschlagen",
+      "proposes": "{0} darf dir diese Einträge zur Prüfung vorschlagen",
+      "review": "Nichts davon wird verwendet, bevor du es bestätigst",
+      "rate": "Bis zu {0} Einträge pro Tag",
+      "rateHourly": "und {0} Anfragen pro Stunde",
+      "until": "Bis {0}",
+      "fieldsTitle": "Was jeder Eintrag enthalten darf:",
+      "revokedHint": "Diese App kann keine Einträge mehr vorschlagen. Was sie schon vorgeschlagen hat, bleibt hier, bis du entscheidest."
     }
   },
   "onboarding": {
@@ -5009,7 +5032,8 @@
         "agentBlurb": "Deine Gesundheitsakten (deine Antworten im medizinischen Fragebogen, Verletzungen, Laborwerte, klinische Unterlagen, Blutzucker), deine intimen Gesundheitsdaten (Zyklustracking, psychische und reproduktive Gesundheit), deine Notizen und das Gedächtnis deines Agenten bleiben für KI gesperrt, auch für deinen Dravr-Agenten, bis du sie hier erlaubst. Dein menschlicher Coach liest deine Gesundheitsakten nur, wenn du sie zusätzlich in deiner Gruppe teilst, und deine intimen Gesundheitsdaten nie. In der App siehst du weiterhin alles. Ein Widerruf beendet die KI-Nutzung sofort.",
         "agentT2Label": "Meinem KI-Agenten erlauben, meine Gesundheitsakten zu lesen (Antworten im medizinischen Fragebogen, Verletzungen, Laborwerte, klinische Unterlagen, Blutzucker)",
         "agentT3Label": "KI erlauben, meine Notizen, das Gedächtnis meines Agenten und meine intimen Gesundheitsdaten zu lesen (Zyklustracking, psychische und reproduktive Gesundheit)",
-        "agentT3Hint": "Gilt für deinen Dravr-Agenten und für KI-Apps, die du mit Dravr verbindest, etwa Claude oder ChatGPT. Ohne diese Erlaubnis erinnert sich dein Agent nicht an das, was du ihm in früheren Gesprächen gesagt hast."
+        "agentT3Hint": "Gilt für deinen Dravr-Agenten und für KI-Apps, die du mit Dravr verbindest, etwa Claude oder ChatGPT. Ohne diese Erlaubnis erinnert sich dein Agent nicht an das, was du ihm in früheren Gesprächen gesagt hast.",
+        "agentT3HintAgentOnly": "Gilt nur für deinen Dravr-Agenten. KI-Apps, die du mit Dravr verbindest, etwa Claude oder ChatGPT, lesen deine Notizen, das Gedächtnis deines Agenten und deine intimen Gesundheitsdaten nie, egal was du hier wählst. Ohne diese Erlaubnis erinnert sich dein Agent nicht an das, was du ihm in früheren Gesprächen gesagt hast."
       },
       "agentPrompt": {
         "title": "Darf sich dein Agent an dich erinnern?",
@@ -5019,7 +5043,8 @@
         "save": "Auswahl speichern",
         "notNow": "Nicht jetzt",
         "saved": "Gespeichert. Du kannst das jederzeit in den Einstellungen unter Datenschutz und Daten ändern.",
-        "failed": "Deine Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut."
+        "failed": "Deine Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut.",
+        "memoryLabelAgentOnly": "Meinem Agenten erlauben, sein Gedächtnis und meine Notizen zu nutzen: was ich ihm gesagt habe, meine Ziele und Vorlieben. Damit darf mein Dravr-Agent auch meine intimen Gesundheitsdaten lesen (Zyklustracking, psychische und reproduktive Gesundheit). KI-Apps, die ich mit Dravr verbinde, etwa Claude oder ChatGPT, lesen nichts davon."
       }
     },
     "garminConsent": {
@@ -5844,7 +5869,12 @@
     "grantEventEndedByApp": "Von der App beendet",
     "grantEventEndedByDravr": "Von Dravr beendet",
     "grantEventExpired": "Abgelaufen",
-    "connectedAppsStepUpChild": "Dazu ein einmaliger Einblick in Ihre Gesundheitsdaten, bis {{time}}"
+    "connectedAppsStepUpChild": "Dazu ein einmaliger Einblick in Ihre Gesundheitsdaten, bis {{time}}",
+    "connectedAppsStepUpStreams": "Lesbar: {{streams}}",
+    "connectedAppsStepUpDeclaredRequest": "Nur die eigenen Anfragen dieser App geben an, dass sie Gesundheitsdaten sorgfältig behandelt. Dravr kann das nicht prüfen.",
+    "connectedAppsStepUpDeclaredCimd": "Die veröffentlichten Angaben dieser App geben an, dass sie Gesundheitsdaten sorgfältig behandelt. Dravr kann das nicht prüfen.",
+    "connectedAppsStepUpAssessed": "Dravr hat geprüft, wie diese App mit Gesundheitsdaten umgeht.",
+    "connectedAppsAgentWrite": "Darf Einträge vorschlagen, die du prüfst"
   },
   "usage": {
     "counter": {
@@ -6204,5 +6234,103 @@
       "injury": "Verletzung",
       "travel": "Reise"
     }
+  },
+  "healthFields": {
+    "abatement_at": "Abgeklungen am",
+    "active_time_s": "Aktive Zeit",
+    "administrative_gender": "Geschlecht",
+    "avg_hr": "Durchschnittliche Herzfrequenz",
+    "avg_hrv_ms": "Durchschnittliche HRV",
+    "avg_power_w": "Durchschnittsleistung",
+    "avg_resp_rate": "Durchschnittliche Atemfrequenz",
+    "avg_speed_mps": "Durchschnittsgeschwindigkeit",
+    "avg_spo2_pct": "Durchschnittlicher Blutsauerstoff",
+    "awake_s": "Wachzeit",
+    "awakenings": "Aufwachphasen",
+    "birth_year": "Geburtsjahr",
+    "bmi": "Body-Mass-Index",
+    "body_fat_pct": "Körperfett",
+    "category": "Kategorie",
+    "clinical_status": "Klinischer Status",
+    "code": "Code",
+    "code_system": "Codesystem",
+    "conclusion_codes": "Befundcodes",
+    "criticality": "Kritikalität",
+    "deep_s": "Tiefschlaf",
+    "distance_m": "Distanz",
+    "dose_number": "Dosisnummer",
+    "dose_unit": "Dosiseinheit",
+    "dose_value": "Dosis",
+    "duration_s": "Dauer",
+    "effective_at": "Datum und Uhrzeit",
+    "effective_end": "Enddatum",
+    "efficiency_pct": "Schlafeffizienz",
+    "elevation_gain_m": "Höhenmeter",
+    "energy_active_kcal": "Aktivenergie",
+    "energy_kcal": "Energie",
+    "energy_total_kcal": "Gesamtenergie",
+    "fatigue": "Müdigkeit",
+    "fitness": "Fitness",
+    "floors": "Erklommene Etagen",
+    "form": "Form",
+    "ftp_w": "FTP",
+    "height_m": "Körpergröße",
+    "hrv_method": "HRV-Methode",
+    "hrv_rmssd_ms": "HRV (RMSSD)",
+    "hrv_sdnn_ms": "HRV (SDNN)",
+    "hrv_window": "HRV-Messzeitraum",
+    "indoor": "Drinnen",
+    "injury": "Verletzung",
+    "is_nap": "Nickerchen",
+    "issued_at": "Ausgestellt am",
+    "laps": "Runden",
+    "latency_s": "Einschlafdauer",
+    "light_s": "Leichtschlaf",
+    "load": "Trainingsbelastung",
+    "local_date": "Tag",
+    "lowest_hr": "Niedrigste Herzfrequenz",
+    "lthr": "Herzfrequenz an der Laktatschwelle",
+    "max_hr": "Maximale Herzfrequenz",
+    "min_hr": "Minimale Herzfrequenz",
+    "moving_time_s": "Bewegungszeit",
+    "normalized_power_w": "Normalisierte Leistung",
+    "preferred_units": "Bevorzugte Einheiten",
+    "primary_sports": "Hauptsportarten",
+    "ramp_rate": "Steigerungsrate",
+    "reaction_codes": "Reaktionen",
+    "rem_s": "REM-Schlaf",
+    "resource_type": "Art des Eintrags",
+    "resp_rate": "Atemfrequenz",
+    "resting_hr": "Ruheherzfrequenz",
+    "route_code": "Verabreichungsweg",
+    "scheme": "Skala",
+    "score": "Wert",
+    "scores": "Werte",
+    "skin_temp_delta_c": "Änderung der Hauttemperatur",
+    "soreness": "Muskelkater",
+    "spo2_pct": "Blutsauerstoff",
+    "sport": "Sportart",
+    "status": "Status",
+    "steps": "Schritte",
+    "sub_sport": "Disziplin",
+    "threshold_pace_s_per_km": "Schwellentempo",
+    "time_in_bed_s": "Zeit im Bett",
+    "timing_code": "Einnahmezeitpunkt",
+    "total_sleep_s": "Gesamtschlaf",
+    "type": "Typ",
+    "verification_status": "Bestätigungsstatus",
+    "vo2max_ml_kg_min": "VO2max",
+    "weight_kg": "Gewicht"
+  },
+  "agentProposals": {
+    "title": "Vorgeschlagene Einträge",
+    "empty": "Nichts wartet auf deine Prüfung.",
+    "proposedBy": "Vorgeschlagen von {{name}}",
+    "confirm": "Bestätigen",
+    "reject": "Ablehnen",
+    "confirmAll": "Alle von {{name}} bestätigen",
+    "rejectAll": "Alle von {{name}} ablehnen",
+    "confirmed": "Bestätigt",
+    "rejected": "Abgelehnt"
   }
 }

@@ -236,9 +236,9 @@ cmd_rewrite() { # $1=name $2=target
 
   if [ "$src" = "git-rev" ]; then
     bare="$target"; vtag="$target"
-    printf '%s' "$target" | grep -qE '^[0-9a-f]{7,40}$' || die "git-rev target must be a sha, got '${target}'"
+    grep -qE '^[0-9a-f]{7,40}$' <<< "$target" || die "git-rev target must be a sha, got '${target}'"
   else
-    printf '%s' "$bare" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' \
+    grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$bare" \
       || die "target must be a three-component version, got '${target}'"
   fi
 
@@ -293,7 +293,7 @@ cmd_verify() { # $1=name $2=target
       case "$line" in
         *"workspace = true"*|*"workspace= true"*) inherited=$(( inherited + 1 )); continue;;
       esac
-      if printf '%s' "$line" | grep -qF "$bare"; then
+      if grep -qF "$bare" <<< "$line"; then
         pinned=$(( pinned + 1 ))
         # git-tag+version carries the version twice on one line; they must agree.
         if [ "$src" = "git-tag+version" ]; then
@@ -406,7 +406,7 @@ cmd_lock_rewrite() { # $1=name $2=target
     *) echo "lock-rewrite: ${name} is ${src}; only git-tag sources rewrite precisely" >&2; exit 3 ;;
   esac
   bare=$(normalize "$target")
-  printf '%s' "$bare" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' \
+  grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$bare" \
     || die "target must be a three-component version, got '${target}'"
   lock="${REPO_ROOT}/Cargo.lock"
   [ -f "$lock" ] || die "no Cargo.lock at ${lock}"
@@ -422,7 +422,7 @@ cmd_lock_rewrite() { # $1=name $2=target
     [ -z "$url" ] && die "Cargo.lock has no git+tag entry for ${crate} — nothing to rewrite"
     prefix=$(printf '%s' "$url" | cut -f2); url=$(printf '%s' "$url" | cut -f1)
     sha=$(tag_commit "$url" "${prefix}${bare}") || die "could not read tag ${prefix}${bare} of ${url}"
-    printf '%s' "$sha" | grep -qE '^[0-9a-f]{40}$' \
+    grep -qE '^[0-9a-f]{40}$' <<< "$sha" \
       || die "tag ${prefix}${bare} of ${url} resolved to '${sha}', not a commit"
 
     # The count arrives on stderr, so perl's exit status is judged on its own: a

@@ -9,9 +9,11 @@ import { QUERY_KEYS } from '@pierre/shared-constants';
 import type { OwnPlanApi } from '@pierre/api-client';
 import type {
   AddedSession,
+  AddOrigin,
   Conversation,
   FamilyCatalogueResponse,
   HandDayRequest,
+  MoveOrigin,
   OwnPlanResponse,
   SendRequest,
   SendResponse,
@@ -210,10 +212,11 @@ export function createOwnPlanHooks({ ownPlanApi }: OwnPlanApis) {
     };
   }
 
+  /** An add, with where the athlete added it from (`origin`) for the add's telemetry. */
   function useAddOwnSession(locale: string) {
     const onSuccess = useAnsweredPlan(locale);
-    return useMutation<OwnPlanResponse, unknown, { date: string; session: AddedSession }>({
-      mutationFn: ({ date, session }) => ownPlanApi.addOwnSession(date, session, locale),
+    return useMutation<OwnPlanResponse, unknown, { date: string; session: AddedSession; origin?: AddOrigin }>({
+      mutationFn: ({ date, session, origin }) => ownPlanApi.addOwnSession(date, session, locale, origin),
       onSuccess,
     });
   }
@@ -258,11 +261,12 @@ export function createOwnPlanHooks({ ownPlanApi }: OwnPlanApis) {
     });
   }
 
+  /** A move, with where the athlete moved it from (`origin`) for the move's telemetry. */
   function useMoveOwnSession(locale: string) {
     const onSuccess = useAnsweredPlan(locale);
-    return useMutation<OwnPlanResponse, unknown, SessionAt & { toDate: string }>({
-      mutationFn: ({ date, position, expect, toDate }) =>
-        ownPlanApi.moveOwnSession(date, position, expect, toDate, locale),
+    return useMutation<OwnPlanResponse, unknown, SessionAt & { toDate: string; origin?: MoveOrigin }>({
+      mutationFn: ({ date, position, expect, toDate, origin }) =>
+        ownPlanApi.moveOwnSession(date, position, expect, toDate, locale, origin),
       onSuccess,
     });
   }

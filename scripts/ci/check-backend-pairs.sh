@@ -259,8 +259,13 @@ mapfile -t changed_pg < <(
 
 pair_touched() {
     local pair="$1"
-    printf '%s\n' "${changed_sqlite[@]:-}" | grep -qx "${pair%%|*}" && return 0
-    printf '%s\n' "${changed_pg[@]:-}" | grep -qx "${pair##*|}"
+    # Here-strings, not pipes: grep -q exits at its first match and the writer
+    # would take SIGPIPE, which pipefail reads as no match.
+    local sqlite_list pg_list
+    sqlite_list="$(printf '%s\n' "${changed_sqlite[@]:-}")"
+    pg_list="$(printf '%s\n' "${changed_pg[@]:-}")"
+    grep -qx "${pair%%|*}" <<< "$sqlite_list" && return 0
+    grep -qx "${pair##*|}" <<< "$pg_list"
 }
 
 fail=0
@@ -320,7 +325,7 @@ mapfile -t crate_pairs < <(
 for pair in "${crate_pairs[@]}"; do
     [[ -n "$pair" ]] || continue
     if carries_sql "${pair%%|*}" && carries_sql "${pair##*|}"; then
-        if printf '%s\n' "$all_changed" | grep -qxF -e "${pair%%|*}" -e "${pair##*|}"; then
+        if grep -qxF -e "${pair%%|*}" -e "${pair##*|}" <<< "$all_changed"; then
             echo "❌ '${pair%%|*} ↔ ${pair##*|}' is written twice: each side carries its own SQL."
             fail=1
         else

@@ -17,8 +17,9 @@ description: >-
   from a fork executes the fork's copy of the workflow, so it can upload any
   bytes under any key; a hit on one would run them in this repository's jobs.
 
-  A build that saves a Rust cache (a nightly) does not use this action: it
-  must compile, or the cache it writes goes stale.
+  A build that saves a Rust cache (a nightly) passes `reuse: 'false'`: it must
+  compile, or the cache it writes goes stale. It still gets its `name`, so its
+  binaries are uploaded for later runs to reuse.
 
 inputs:
   prefix:
@@ -34,6 +35,10 @@ inputs:
   path:
     description: Where a hit's binaries are downloaded (the build's output directory)
     required: true
+  reuse:
+    description: "'false' skips the lookup and always builds; any other value reuses"
+    required: false
+    default: 'true'
 
 outputs:
   name:
@@ -57,6 +62,7 @@ runs:
         PREFIX: ${{ inputs.prefix }}
         VARIANT: ${{ inputs.variant }}
         EXTRA_PATHS: ${{ inputs.extra-paths }}
+        REUSE: ${{ inputs.reuse }}
         REPO_ID: ${{ github.repository_id }}
       run: |
         ERR="${RUNNER_TEMP}/prebuilt-server-lookup.err"
@@ -68,7 +74,9 @@ runs:
           KEY="nokey-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         fi
         NAME="${PREFIX}-${KEY}"
-        if [[ "$KEY" != nokey-* ]]; then
+        if [ "$REUSE" = "false" ]; then
+          echo "Reuse is off for this run; building ${NAME}"
+        elif [[ "$KEY" != nokey-* ]]; then
           if ! RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${NAME}&per_page=20" \
                            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == '"${REPO_ID}"')] | sort_by(.created_at) | last | .workflow_run.id // empty' 2>"$ERR")"; then
             RUN_ID=""

@@ -6,7 +6,7 @@
 
 import { useId, useMemo } from 'react';
 import { useTranslation } from '@pierre/i18n';
-import type { FamilyCatalogueResponse, SessionSport } from '@pierre/shared-types';
+import type { AddOrigin, FamilyCatalogueResponse, SessionSport } from '@pierre/shared-types';
 import {
   PLAN_SELF_KEYS,
   ideaGroups,
@@ -23,13 +23,13 @@ import type { OwnEditorOpening } from './types';
 
 /**
  * The editor's opening for a session added on `date`: the date's entries
- * from the calendar, a blank after them, and the idea's build or the sport
- * the Plan tab picked.
+ * from the calendar, a blank after them, the idea's build or the sport the
+ * Plan tab picked, and where the add was opened from.
  */
 export function addOpening(
   weeks: readonly OwnCalendarWeek[],
   date: string,
-  start: Pick<OwnEditorOpening, 'build' | 'sport'>,
+  start: Pick<OwnEditorOpening, 'build' | 'sport' | 'origin'>,
 ): OwnEditorOpening {
   const entries = weeks.flatMap((week) => week.days).find((day) => day.date === date)?.entries ?? [];
   return { mode: 'add', day: entries[0] ?? newSessionDay(date, entries), entries, ...start };
@@ -80,6 +80,8 @@ export function IdeasList({
 
   const rowDate = (idea: Idea): string | null => date ?? nextFreeDay(weeks, habits, idea.sport) ?? open[0]?.date ?? null;
   const titleOf = (idea: Idea): string => presetOf(catalogue, idea.build)?.name ?? idea.family.name;
+  // A row's « Ajouter » is an Idées row's, or the day sheet's when the list is on its date.
+  const rowOrigin: AddOrigin = date === undefined ? 'idea' : 'day_sheet';
 
   return (
     <div className="space-y-4" aria-describedby={draggable ? hintId : undefined} data-testid="plan-ideas">
@@ -104,7 +106,10 @@ export function IdeasList({
                   date={rowDate(idea)}
                   choices={date === undefined ? open : undefined}
                   previewDate={today}
-                  onEditFirst={(on) => onOpenEditor(addOpening(weeks, on, { build: idea.build }))}
+                  onEditFirst={(on) =>
+                    onOpenEditor(addOpening(weeks, on, { build: idea.build, origin: 'idea_edited' }))
+                  }
+                  origin={rowOrigin}
                   onAdded={onAdded}
                   draggable={draggable}
                 />

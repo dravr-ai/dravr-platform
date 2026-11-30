@@ -112,10 +112,11 @@ describe('IdeasTab', () => {
     // Tuesday is the athlete's ride day; next Tuesday is free.
     await user.click(await screen.findByTestId('plan-idea-add-endurance-ride'));
     await waitFor(() => expect(api.addOwnSession).toHaveBeenCalledTimes(1));
-    const [date, session, locale] = api.addOwnSession.mock.calls[0];
+    const [date, session, locale, origin] = api.addOwnSession.mock.calls[0];
     expect(date).toBe('2026-12-01');
     expect(session).toEqual({ build: expect.objectContaining({ family: 'endurance', sport: 'ride' }) });
     expect(locale).toBe('en');
+    expect(origin).toBe('idea');
   });
 
   it("says a refused add in the refusal's words, as a drop does: the day filled up meanwhile", async () => {
@@ -169,6 +170,8 @@ describe('IdeasTab', () => {
     expect(opening.build).toEqual(
       expect.objectContaining({ family: 'vo2max-short', sport: 'run', preset: 'ronnestad-30-15' }),
     );
+    // Its save reports an idea edited before it was added.
+    expect(opening.origin).toBe('idea_edited');
     expect(api.addOwnSession).not.toHaveBeenCalled();
   });
 

@@ -388,7 +388,7 @@ export default function SessionEditorSheet(props: SessionEditorSheetProps) {
               ? { build }
               : null;
         if (session === null) return;
-        answer = await add.run({ date: writtenDate, session });
+        answer = await add.run({ date: writtenDate, session, origin: ownOpening?.origin });
       } else if (shown === 'session') {
         answer = await saveHand.run({ ...at, day: handDayRequest(hand) });
       } else if (build) {
@@ -483,7 +483,7 @@ export default function SessionEditorSheet(props: SessionEditorSheetProps) {
   const onMove = async (toDate: string) => {
     if (move === null) return;
     try {
-      const answer = await move.run({ ...at, toDate });
+      const answer = await move.run({ ...at, toDate, origin: 'sheet' });
       if (answer !== null) {
         movedToast(
           answer,

@@ -112,7 +112,7 @@ describe('SessionEditorSheet on the own plan', () => {
   it('opens an idea on its family build, ready to add as it is', async () => {
     const user = userEvent.setup({ delay: null });
     const build = { family: 'endurance', preset: 'steady', sport: 'ride' as const, params: {} };
-    const { editor } = renderEditor(addOn('2026-12-01', { build }));
+    const { editor } = renderEditor(addOn('2026-12-01', { build, origin: 'idea_edited' }));
 
     expect(await editor.findByTestId('session-editor-family')).toHaveValue('endurance');
     // The own plan has no draft to save into: the plain Save.
@@ -121,7 +121,17 @@ describe('SessionEditorSheet on the own plan', () => {
     await user.click(editor.getByTestId('session-editor-save'));
 
     await waitFor(() => expect(api.addOwnSession).toHaveBeenCalledTimes(1));
-    expect(api.addOwnSession).toHaveBeenCalledWith('2026-12-01', { build }, 'en');
+    // « Modifier avant d'ajouter » then Save: the add says it was an idea edited first.
+    expect(api.addOwnSession).toHaveBeenCalledWith('2026-12-01', { build }, 'en', 'idea_edited');
+  });
+
+  it('adds a session the day sheet opened as the day sheet\'s', async () => {
+    const user = userEvent.setup({ delay: null });
+    const build = { family: 'endurance', preset: 'steady', sport: 'ride' as const, params: {} };
+    const { editor } = renderEditor(addOn('2026-12-01', { build, origin: 'day_sheet' }));
+
+    await user.click(await editor.findByTestId('session-editor-save'));
+    await waitFor(() => expect(api.addOwnSession).toHaveBeenCalledWith('2026-12-01', { build }, 'en', 'day_sheet'));
   });
 
   it('opens a blank in the sport the day sheet picked', async () => {
@@ -141,7 +151,8 @@ describe('SessionEditorSheet on the own plan', () => {
     await user.selectOptions(day, '2026-11-30');
     await user.click(await editor.findByTestId('session-editor-save'));
 
-    await waitFor(() => expect(api.addOwnSession).toHaveBeenCalledWith('2026-11-30', { build }, 'en'));
+    // An opening that names no origin adds with none.
+    await waitFor(() => expect(api.addOwnSession).toHaveBeenCalledWith('2026-11-30', { build }, 'en', undefined));
     expect(editor.queryByTestId('session-editor-move')).toBeNull();
   });
 
@@ -154,7 +165,8 @@ describe('SessionEditorSheet on the own plan', () => {
     await user.click(editor.getByTestId('session-editor-move'));
 
     await waitFor(() => expect(api.moveOwnSession).toHaveBeenCalledTimes(1));
-    expect(api.moveOwnSession).toHaveBeenCalledWith('2026-11-27', 0, sessionExpect(LONG_RIDE), '2026-11-29', 'en');
+    // « Déplacer » is the editor's move.
+    expect(api.moveOwnSession).toHaveBeenCalledWith('2026-11-27', 0, sessionExpect(LONG_RIDE), '2026-11-29', 'en', 'sheet');
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
@@ -241,7 +253,7 @@ describe('SessionEditorSheet on the own plan', () => {
       await user.click(await screen.findByRole('button', { name: 'Undo' }));
 
       await waitFor(() => expect(api.moveOwnSession).toHaveBeenCalledTimes(2));
-      expect(api.moveOwnSession).toHaveBeenLastCalledWith('2026-11-29', 0, sessionExpect(LONG_RIDE), '2026-11-27', 'en');
+      expect(api.moveOwnSession).toHaveBeenLastCalledWith('2026-11-29', 0, sessionExpect(LONG_RIDE), '2026-11-27', 'en', 'undo');
     });
 
     it('moves back the session it moved, not whichever sits last on its new date', async () => {
@@ -259,7 +271,7 @@ describe('SessionEditorSheet on the own plan', () => {
       await user.click(await screen.findByRole('button', { name: 'Undo' }));
 
       await waitFor(() => expect(api.moveOwnSession).toHaveBeenCalledTimes(2));
-      expect(api.moveOwnSession).toHaveBeenLastCalledWith('2026-11-29', 0, sessionExpect(LONG_RIDE), '2026-11-27', 'en');
+      expect(api.moveOwnSession).toHaveBeenLastCalledWith('2026-11-29', 0, sessionExpect(LONG_RIDE), '2026-11-27', 'en', 'undo');
     });
   });
 });
