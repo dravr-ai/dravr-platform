@@ -45,6 +45,8 @@ use super::authorization_details::{AccessMode, Budgets, Representation, Resolved
 /// What a call made under a detailed consent grant may reach.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrantCeiling {
+    /// The tenant the call is made in, which the grant was read under
+    pub tenant_id: String,
     /// The consent grant the call is made under (`oauth_client_grants.id`)
     pub client_grant_id: String,
     /// The streams the grant reads: the preset's, without its raw streams on
@@ -74,13 +76,14 @@ pub struct GrantCeiling {
 }
 
 impl GrantCeiling {
-    /// The ceiling of grant `client_grant_id`, approved for `details`, for an
-    /// athlete in `zone`.
+    /// The ceiling of grant `client_grant_id` in `tenant_id`, approved for
+    /// `details`, for an athlete in `zone`.
     ///
     /// # Errors
     /// An internal error when the details' window was never frozen: a grant
     /// stores its details only once the athlete approved them.
     pub fn of_details(
+        tenant_id: &str,
         client_grant_id: &str,
         details: &ResolvedDetails,
         zone: &Zone,
@@ -109,6 +112,7 @@ impl GrantCeiling {
                 .collect()
         };
         Ok(Self {
+            tenant_id: tenant_id.to_owned(),
             client_grant_id: client_grant_id.to_owned(),
             streams,
             max_tier: details.max_tier(),
@@ -205,14 +209,20 @@ impl GrantCeiling {
             && self.reaches(Tier::T2)
     }
 
-    /// The ceiling of grant `client_grant_id`, from the document it stored,
-    /// for an athlete in `zone`.
+    /// The ceiling of grant `client_grant_id` in `tenant_id`, from the
+    /// document it stored, for an athlete in `zone`.
     ///
     /// # Errors
     /// An internal error when the document does not read as resolved details
     /// this server wrote, or carries no frozen window.
-    pub fn from_document(client_grant_id: &str, document: &str, zone: &Zone) -> AppResult<Self> {
+    pub fn from_document(
+        tenant_id: &str,
+        client_grant_id: &str,
+        document: &str,
+        zone: &Zone,
+    ) -> AppResult<Self> {
         Self::of_details(
+            tenant_id,
             client_grant_id,
             &ResolvedDetails::from_document(document)?,
             zone,
@@ -259,6 +269,7 @@ mod tests {
     #[test]
     fn a_training_coach_grant_holds_its_preset_streams_raw_included() {
         let ceiling = GrantCeiling::of_details(
+            "tenant",
             "g",
             &approved(&preset_defaults(Preset::TrainingCoach, MCP)),
             &Zone::utc(),
@@ -289,6 +300,7 @@ mod tests {
     #[test]
     fn a_summary_grant_holds_no_raw_stream() {
         let ceiling = GrantCeiling::of_details(
+            "tenant",
             "g",
             &approved(&preset_defaults(Preset::SleepCoach, MCP)),
             &Zone::utc(),
@@ -308,15 +320,15 @@ mod tests {
     fn an_unfrozen_or_unreadable_document_is_no_ceiling_and_no_plain_grant() {
         let unfrozen = preset_defaults(Preset::TrainingCoach, MCP);
         assert!(
-            GrantCeiling::of_details("g", &unfrozen, &Zone::utc()).is_err(),
+            GrantCeiling::of_details("tenant", "g", &unfrozen, &Zone::utc()).is_err(),
             "bug: an unfrozen document resolved to a ceiling"
         );
         assert!(
-            GrantCeiling::from_document("g", "not a document", &Zone::utc()).is_err(),
+            GrantCeiling::from_document("tenant", "g", "not a document", &Zone::utc()).is_err(),
             "bug: an unreadable document resolved to a ceiling"
         );
         let document = approved(&unfrozen).to_document().unwrap();
-        let ceiling = GrantCeiling::from_document("g", &document, &Zone::utc()).unwrap();
+        let ceiling = GrantCeiling::from_document("tenant", "g", &document, &Zone::utc()).unwrap();
         assert_eq!(
             ceiling.client_grant_id, "g",
             "bug: the ceiling names another grant"
@@ -330,7 +342,7 @@ mod tests {
             .freeze(Timestamp::now(), &zone)
             .unwrap()
             .0;
-        let ceiling = GrantCeiling::of_details("g", &details, &zone).unwrap();
+        let ceiling = GrantCeiling::of_details("tenant", "g", &details, &zone).unwrap();
         assert_eq!(
             zone.start_of_day(ceiling.first_day).unwrap(),
             ceiling.since,
@@ -387,13 +399,15 @@ mod tests {
 
     fn with_labs_child(acr: &str, tier: &str) -> GrantCeiling {
         let parent = GrantCeiling::of_details(
+            "tenant",
             "g",
             &approved(&preset_defaults(Preset::TrainingCoach, MCP)),
             &Zone::utc(),
         )
         .unwrap();
         let child =
-            GrantCeiling::of_details("c", &one_off(&["labs.summary"]), &Zone::utc()).unwrap();
+            GrantCeiling::of_details("tenant", "c", &one_off(&["labs.summary"]), &Zone::utc())
+                .unwrap();
         parent.with_child(child, terms(acr, tier))
     }
 
@@ -478,6 +492,7 @@ mod tests {
     #[test]
     fn only_a_one_off_stream_beyond_the_parent_is_curable_by_step_up() {
         let parent = GrantCeiling::of_details(
+            "tenant",
             "g",
             &approved(&preset_defaults(Preset::TrainingCoach, MCP)),
             &Zone::utc(),
@@ -492,6 +507,7 @@ mod tests {
             "bug: a held stream curable"
         );
         let sleep = GrantCeiling::of_details(
+            "tenant",
             "s",
             &approved(&preset_defaults(Preset::SleepCoach, MCP)),
             &Zone::utc(),

@@ -537,10 +537,10 @@ pub(super) fn ticked_details(
     details: &ResolvedDetails,
 ) -> Result<ResolvedDetails, OAuth2Error> {
     let mut ticked = Vec::new();
-    for name in form
+    let ticked_names = form
         .keys()
-        .filter_map(|key| key.strip_prefix(FIELD_STEP_UP_STREAM))
-    {
+        .filter_map(|key| key.strip_prefix(FIELD_STEP_UP_STREAM));
+    for name in ticked_names {
         let stream = Stream::from_name(name)
             .filter(|stream| details.picked_streams().contains(stream))
             .ok_or_else(|| {

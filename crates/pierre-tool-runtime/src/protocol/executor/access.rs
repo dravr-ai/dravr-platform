@@ -8,14 +8,14 @@ use dravr_barrage::Stream;
 use dravr_tronc::mcp::tool::ToolCapabilities;
 use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_auth::oauth2_server::host_profile::{self, CurableCall};
-use pierre_contremaitre::consent_strings::step_up_worded;
+use pierre_contremaitre::consent_strings;
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope;
 use serde_json::Value;
 use tracing::warn;
 use uuid::Uuid;
 
-use super::{grant_ceiling_refusal, UniversalExecutor};
+use super::{grant_ceiling_refusal, tier_gate, UniversalExecutor};
 use crate::coach_seat;
 use crate::first_party_tools;
 use crate::protocol::types::UniversalResponse;
@@ -117,7 +117,7 @@ impl UniversalExecutor {
                 .call_data(tool_name, args)
                 .map_or_default(|data| data.required_streams().collect());
             if ceiling.step_up_cures(&streams)
-                && step_up_worded(self.resources.messaging_strings_registry())
+                && consent_strings::step_up_worded(self.resources.messaging_strings_registry())
                 && self.client_can_step_up(user_id, ceiling).await
             {
                 return Ok(Some(grant_ceiling_refusal::step_up(tool_name, &streams)));
@@ -143,6 +143,7 @@ impl UniversalExecutor {
         };
         let repos = self.resources.repos();
         let call = CurableCall {
+            tenant_id: &ceiling.tenant_id,
             client_id,
             user_id: &user_id.to_string(),
             client_grant_id: &ceiling.client_grant_id,
@@ -290,7 +291,7 @@ fn render_withheld(
         Withheld::Tier(tier) => Ok(grant_ceiling_refusal::tier(tool_name, tier)),
         Withheld::Stream => Ok(grant_ceiling_refusal::stream(tool_name)),
         Withheld::Window => Ok(grant_ceiling_refusal::window(tool_name)),
-        Withheld::NeverExternal => Ok(super::tier_gate::never_external(tool_name)),
+        Withheld::NeverExternal => Ok(tier_gate::never_external(tool_name)),
         Withheld::SupportSession => {
             warn!(
                 tool_name = %tool_name,

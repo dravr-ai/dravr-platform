@@ -948,10 +948,10 @@ mod tests {
 
     #[test]
     fn the_picker_defaults_are_what_the_preset_alone_resolves_to() {
-        for preset in Preset::ALL
+        let pickable = Preset::ALL
             .into_iter()
-            .filter(|preset| !preset.requires_step_up())
-        {
+            .filter(|preset| !preset.requires_step_up());
+        for preset in pickable {
             let asked = resolved(&json!([access(
                 &json!({"selection_preset": preset.name()})
             )]))

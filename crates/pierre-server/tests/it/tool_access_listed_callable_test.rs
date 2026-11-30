@@ -298,6 +298,7 @@ async fn under_a_preset_grant_list_card_and_dispatch_agree() {
             .find(|grant| grant.client_id == client.id)
             .unwrap();
         let ceiling = GrantCeiling::from_document(
+            &grant.tenant_id,
             &grant.id,
             grant.authorization_details.as_deref().unwrap(),
             &athlete_zone(None),

@@ -98,6 +98,8 @@ pub fn step_up_basis(
 pub struct CurableCall<'call> {
     /// The calling client
     pub client_id: &'call str,
+    /// The tenant the call is made in
+    pub tenant_id: &'call str,
     /// The calling user
     pub user_id: &'call str,
     /// The grant the call's token names: the step-up's parent
@@ -139,7 +141,7 @@ pub async fn may_step_up(
         seen_at: Timestamp::now(),
     };
     claims
-        .record_host_profile_claim(call.user_id, &claim)
+        .record_host_profile_claim(call.tenant_id, call.user_id, &claim)
         .await
         .inspect_err(|e| warn!(client_id = call.client_id, error = %e, "A Host Profile claim could not be recorded"))
         .unwrap_or(false)
@@ -224,9 +226,21 @@ mod tests {
     fn a_requests_host_profile_tier_is_read_from_its_extension() {
         let declaring =
             |tier: &str| json!({"extensions": {HOST_PROFILE_EXTENSION: {"tier_max": tier}}});
-        assert_eq!(request_host_tier(&declaring("t2")), Some(Tier::T2));
-        assert_eq!(request_host_tier(&declaring("T1")), Some(Tier::T1));
+        assert_eq!(
+            request_host_tier(&declaring("t2")),
+            Some(Tier::T2),
+            "bug: a lowercase T2 claim was not read"
+        );
+        assert_eq!(
+            request_host_tier(&declaring("T1")),
+            Some(Tier::T1),
+            "bug: a T1 claim was not read"
+        );
         assert_eq!(request_host_tier(&declaring("T3")), None, "bug: T3 read");
-        assert_eq!(request_host_tier(&json!({})), None);
+        assert_eq!(
+            request_host_tier(&json!({})),
+            None,
+            "bug: capabilities declaring no extension read as a tier"
+        );
     }
 }

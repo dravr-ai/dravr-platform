@@ -225,6 +225,7 @@ mod tests {
     fn ceiling(since: Timestamp) -> GrantCeiling {
         let details = preset_defaults(Preset::SleepCoach, "https://mcp.example.test/mcp");
         let mut ceiling = GrantCeiling::of_details(
+            "tenant",
             "g",
             &details.freeze(Timestamp::now(), &Zone::utc()).unwrap().0,
             &Zone::utc(),

@@ -40,20 +40,20 @@ pub fn error_info(reason: &str) -> Value {
 /// (RFC 9449 §7.1).
 pub const DPOP_ERROR_METADATA: &str = "dpop_error";
 
+/// `google.rpc.ErrorInfo` reason of an authentication refusal. Both bindings
+/// map it to HTTP 401 with the RFC 9728 challenge.
+pub const AUTHENTICATION_REQUIRED_REASON: &str = "AUTHENTICATION_REQUIRED";
+
 /// The `google.rpc.ErrorInfo` detail array of an authentication refusal. A
 /// `DPoP` refusal also names its RFC 9449 error under
 /// [`DPOP_ERROR_METADATA`].
 #[must_use]
 pub fn authentication_required_info(dpop_error: Option<&str>) -> Value {
-    let mut info = json!({
-        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-        "reason": "AUTHENTICATION_REQUIRED",
-        "domain": A2A_ERROR_DOMAIN,
-    });
+    let mut details = error_info(AUTHENTICATION_REQUIRED_REASON);
     if let Some(code) = dpop_error {
-        info["metadata"] = json!({ DPOP_ERROR_METADATA: code });
+        details[0]["metadata"] = json!({ DPOP_ERROR_METADATA: code });
     }
-    json!([info])
+    details
 }
 
 /// `google.rpc.ErrorInfo` reason of a refusal for a spent request budget.

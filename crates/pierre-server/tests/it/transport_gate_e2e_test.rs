@@ -1177,7 +1177,7 @@ async fn facts_and_the_plan_derived_from_the_relay_are_withheld_and_the_rest_ser
     .await;
 
     // The memory is T3, never an outside client's whatever its provenance
-    // (ChefFamille 2026-11-25): the key reads neither fact, the session both.
+    // (JF 2026-11-25): the key reads neither fact, the session both.
     let (status, external) = get(&app, "/api/memory/facts", &key).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{external}");
     let text = external.to_string();
@@ -1349,7 +1349,7 @@ async fn a_turn_that_served_the_relay_stamps_what_its_tools_write() {
     );
 
     // Even an open fact the athlete's own surfaces wrote stays off an
-    // outside client: the memory is T3 (ChefFamille 2026-11-25). The
+    // outside client: the memory is T3 (JF 2026-11-25). The
     // athlete's own surface recalls it, and never the relay-stamped one over
     // a stamped turn's write.
     write_fact(
@@ -1489,8 +1489,8 @@ async fn stamped_rows_filling_the_first_page_still_leave_an_external_page_full()
         .await;
         sleep(StdDuration::from_millis(5)).await;
     }
-    // The memory is T3, never an outside client's page (ChefFamille
-    // 2026-11-25); the threads below keep the paging property.
+    // The memory is T3, never an outside client's page (JF 2026-11-25);
+    // the threads below keep the paging property.
     let (status, external) = get(&app, "/api/memory/facts?limit=3", &key).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{external}");
     assert!(
@@ -2077,7 +2077,7 @@ async fn an_athlete_without_a_first_party_only_connection_keeps_api_key_access()
     let app = ProviderToolRouter::build_http_app(&resources);
     let key = api_key(&resources, user_id).await;
 
-    // The memory is T3 and never a key's (ChefFamille 2026-11-25), so the
+    // The memory is T3 and never a key's (JF 2026-11-25), so the
     // conversations alone stand for what the key keeps.
     let (status, body) = get(&app, "/api/chat/conversations", &key).await;
     assert_eq!(status, StatusCode::OK, "{body}");

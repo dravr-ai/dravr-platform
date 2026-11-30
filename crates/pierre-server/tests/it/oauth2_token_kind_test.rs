@@ -258,10 +258,10 @@ async fn a_session_is_the_owner_kind_and_introspection_does_not_describe_it() {
     assert!(answer.get("pdpp_token_kind").is_none(), "{answer}");
 }
 
-/// Dravr's own apps keep the hour; a third party gets fifteen minutes,
+/// Dravr's own apps' tokens live an hour; a third party's fifteen minutes,
 /// whether the token is minted by the code grant or directly.
 #[tokio::test]
-async fn first_party_lifetimes_are_unchanged() {
+async fn first_party_tokens_live_an_hour_and_third_party_ones_fifteen_minutes() {
     let hour = OAUTH_ACCESS_TOKEN_EXPIRY_HOURS * 3600;
     assert_eq!(
         oauth_access_token_lifetime_secs(WEB_CLIENT_ID),

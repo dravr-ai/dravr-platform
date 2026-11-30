@@ -392,7 +392,8 @@ jobs:
           # force-creates refs/heads/main from refs/remotes/origin/main, leaving
           # origin/main == HEAD, and a gate diffing against that inspects nothing.
           GATE_BASE_REF: ${{ steps.gate_base.outputs.sha }}
-          # check-migration-immutability.sh reads this ahead of GATE_BASE_REF.
+          # check-migration-immutability.sh and check 2 of
+          # check-migration-versions.sh read this ahead of GATE_BASE_REF.
           MIGRATION_FREEZE_BASE_REF: ${{ steps.freeze_base.outputs.sha }}
         run: ./scripts/ci/architectural-validation.sh --apply-skills
 

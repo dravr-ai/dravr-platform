@@ -903,7 +903,7 @@ impl UniversalExecutor {
         let streams = call_data.map_or(&[][..], |data| data.streams());
         // The coach's read of the athlete, as every row derived from it
         // carries it (carnet#1511 calls 19, 23 and 27).
-        let (_, member_read) = self.coach_read(&tool_name, subject.as_ref());
+        let member_read = self.coach_read(&tool_name, subject.as_ref());
         // Past the tier gate a single-use grant is spent before it reads.
         let ceiling = call_ceiling.as_ref();
         let claimed = self.single_use_claimed(&tool_name, parties, ceiling, async move {

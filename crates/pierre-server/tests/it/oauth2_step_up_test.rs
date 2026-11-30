@@ -83,7 +83,7 @@ pub(crate) fn light_step_up(world: &World) {
 
 /// Unword the step-up screen in English, whatever the pinned catalogue says:
 /// the dark launch's state.
-fn darken_step_up(world: &World) {
+pub(crate) fn darken_step_up(world: &World) {
     let strings = &world.resources.mcp.messaging_strings_registry;
     for key in STEP_UP_SCREEN_KEYS {
         strings.update(key, "en", String::new(), String::new());
@@ -91,7 +91,7 @@ fn darken_step_up(world: &World) {
 }
 
 /// The client declares a Host Profile T2, as its CIMD document would.
-async fn declare_t2_host(world: &World, client: &Client) {
+pub(crate) async fn declare_t2_host(world: &World, client: &Client) {
     world
         .resources
         .common
@@ -189,8 +189,8 @@ pub(crate) async fn authorize_asking(
         .await
 }
 
-/// The athlete approves the step-up screen under `cookie`, with the digest
-/// `screen` carried.
+/// The athlete approves the step-up screen under `cookie`, with the screen's
+/// `digest` carried.
 async fn approve_one_off(
     world: &World,
     client: &Client,
@@ -306,7 +306,7 @@ async fn step_up_digest_of(world: &World, client: &Client, details: &str) -> Str
         "bug: a step-up offered a standing policy: {page}"
     );
     assert!(
-        page.contains("What client can read, once:") || page.contains("can read, once:"),
+        page.contains("can read, once:"),
         "bug: the step-up screen does not head its streams: {page}"
     );
     assert!(
@@ -977,7 +977,7 @@ async fn a_step_up_childs_requests_an_hour_are_its_own() {
 }
 
 // ============================================================================
-// The 403 challenge and the host's re-authorization (owl §7.6 row 2)
+// The 403 challenge's helpers (its tests: oauth2_step_up_challenge_test)
 // ============================================================================
 
 /// `tools/call` of `get_health_records` for `kind` over `/mcp` under
@@ -1018,26 +1018,6 @@ pub(crate) async fn records_status(
     )
 }
 
-/// A world whose athlete holds a training-coach parent for a T2 host, with
-/// the step-up screen lit: the client, the parent's id and its token.
-async fn under_a_parent() -> (World, Client, String, String) {
-    let world = world().await;
-    let client = register(&world).await;
-    light_step_up(&world);
-    declare_t2_host(&world, &client).await;
-    let approved = approve_with(&world, &client, &[], Some("training_coach")).await;
-    assert_eq!(approved.status(), 303, "{}", approved.body_text());
-    let code = code_of(&approved);
-    let (token, _) = tokens(&exchange(&world, &client, &code).await);
-    let parent = live_grants(&world)
-        .await
-        .into_iter()
-        .find(|grant| grant.client_id == client.id)
-        .expect("the parent grant is live")
-        .id;
-    (world, client, parent, token)
-}
-
 /// The `scope` a `WWW-Authenticate` challenge names.
 pub(crate) fn challenged_scope(challenge: &str) -> String {
     challenge
@@ -1046,121 +1026,6 @@ pub(crate) fn challenged_scope(challenge: &str) -> String {
         .and_then(|rest| rest.split('"').next())
         .unwrap_or_else(|| panic!("a scope in {challenge}"))
         .to_owned()
-}
-
-#[tokio::test]
-async fn a_call_a_step_up_would_cure_is_answered_403_with_the_cures_scope() {
-    let (world, _client, _parent, token) = under_a_parent().await;
-    let (status, challenge, body) = records_status(&world, &token, "labs").await;
-    assert_eq!(
-        status, 403,
-        "bug: a curable call was not challenged: {body}"
-    );
-    assert!(
-        challenge.contains("error=\"insufficient_scope\""),
-        "bug: {challenge}"
-    );
-    let scope = challenged_scope(&challenge);
-    assert!(
-        scope.ends_with("pdpp:preset:one_off_question pdpp:stream:labs.summary"),
-        "bug: the challenge's scope: {scope}"
-    );
-    assert!(
-        scope.contains("fitness:read"),
-        "bug: the challenge drops the token's own grant: {scope}"
-    );
-
-    // A call no step-up cures (T3 streams beside) stays in band.
-    let (status, challenge, body) = records_status(&world, &token, "clinical").await;
-    assert_eq!(
-        status, 200,
-        "bug: an incurable call was challenged: {challenge}"
-    );
-    assert!(
-        !body.contains("step_up_required"),
-        "bug: a step-up was offered for T3 streams: {body}"
-    );
-
-    // Dark, nothing is challenged.
-    darken_step_up(&world);
-    let (status, _, _) = records_status(&world, &token, "labs").await;
-    assert_eq!(status, 200, "bug: a dark step-up was challenged");
-}
-
-#[tokio::test]
-async fn a_host_reauthorizing_with_the_challenge_gets_a_child_its_token_names_the_parent_of() {
-    let (world, client, parent, token) = under_a_parent().await;
-    let (_, challenge, _) = records_status(&world, &token, "labs").await;
-    let scope = challenged_scope(&challenge);
-
-    let screen = authorize_asking(
-        &world,
-        &client,
-        &hosted_sign_in(&world),
-        &[("scope", &scope)],
-    )
-    .await;
-    assert_eq!(screen.status(), 200, "{}", screen.body_text());
-    let page = screen.body_text();
-    assert!(
-        page.contains("asks for a one-off look at your health records")
-            && page.contains("Lab results (test wording)</label></li>"),
-        "bug: the challenge's scope is not the step-up screen: {page}"
-    );
-    let digest = hidden_field(&page, "review_digest").expect("the screen carries its digest");
-    let approved = approve_asking(
-        &world,
-        &client,
-        (&hosted_sign_in(&world), &digest),
-        &[("scope", &scope)],
-    )
-    .await;
-    assert_eq!(approved.status(), 303, "{}", approved.body_text());
-    assert!(
-        param(&approved, "error").is_empty(),
-        "bug: the re-authorization was refused: {:?}",
-        approved.header("location")
-    );
-    let child = children(&world).await;
-    assert_eq!(child.len(), 1, "bug: no child under the parent");
-    assert_eq!(
-        child[0].terms.parent_grant_id, parent,
-        "bug: another parent"
-    );
-    let response = exchange(&world, &client, &code_of(&approved)).await;
-    let (stepped, _) = tokens(&response);
-    assert_eq!(
-        claimed_grant(&stepped).as_deref(),
-        Some(parent.as_str()),
-        "bug: the re-authorized token does not name the parent"
-    );
-    // The token response states the child beside the parent it names.
-    let body: Value = serde_json::from_str(&response.body_text()).unwrap();
-    let step_up = &body["step_up"];
-    assert_eq!(
-        step_up["grant_id"],
-        json!(child[0].grant.id),
-        "bug: the token response does not state the child: {body}"
-    );
-    assert_eq!(
-        step_up["step_up_result"]["acr"],
-        json!(OWNER_VERIFIED_ACR),
-        "bug: {step_up}"
-    );
-    assert!(
-        step_up["step_up_result"]["device"].is_null(),
-        "bug: a device named: {step_up}"
-    );
-    assert_eq!(
-        step_up["host_profile"],
-        json!({"basis": "declared_cimd", "tier": "T2"}),
-        "bug: {step_up}"
-    );
-    assert_eq!(
-        step_up["authorization_details"][0]["selection_preset"],
-        json!("one_off_question"),
-        "bug: {step_up}"
-    );
 }
 
 // ============================================================================
@@ -1288,28 +1153,5 @@ async fn connected_apps_leave_out_a_child_past_its_expiry() {
     assert!(
         apps[0]["step_up"].is_null(),
         "bug: an expired child is still listed under its app: {apps:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_client_declaring_no_t2_host_is_never_told_to_step_up() {
-    let world = world().await;
-    let client = register(&world).await;
-    light_step_up(&world);
-    let approved = approve_with(&world, &client, &[], Some("training_coach")).await;
-    assert_eq!(approved.status(), 303, "{}", approved.body_text());
-    let (token, _) = tokens(&exchange(&world, &client, &code_of(&approved)).await);
-    let (status, challenge, body) = records_status(&world, &token, "labs").await;
-    assert_eq!(
-        status, 200,
-        "bug: a client that cannot step up was challenged: {challenge}"
-    );
-    assert!(
-        !body.contains("step_up_required") && !body.contains("one_off_question"),
-        "bug: a client that cannot step up was told to: {body}"
-    );
-    assert!(
-        body.contains("tier_exceeds_grant") || body.contains("stream_not_granted"),
-        "bug: the call is not refused on its grant's ceiling, in band: {body}"
     );
 }

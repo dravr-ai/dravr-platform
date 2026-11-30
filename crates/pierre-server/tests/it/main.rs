@@ -665,6 +665,7 @@ mod oauth2_security_test;
 mod oauth2_server_from_config_test;
 mod oauth2_server_test;
 mod oauth2_state_validation_test;
+mod oauth2_step_up_challenge_test;
 mod oauth2_step_up_choice_test;
 mod oauth2_step_up_plan_test;
 mod oauth2_step_up_test;

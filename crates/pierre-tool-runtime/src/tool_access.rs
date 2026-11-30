@@ -811,7 +811,7 @@ mod tests {
                 .freeze(Timestamp::now(), &Zone::utc())
                 .unwrap()
                 .0;
-            GrantCeiling::of_details("g", &details, &Zone::utc()).unwrap()
+            GrantCeiling::of_details("tenant", "g", &details, &Zone::utc()).unwrap()
         }
 
         fn reads(capabilities: ToolCapabilities, data: ToolData) -> Declared {

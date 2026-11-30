@@ -1,4 +1,4 @@
-// ABOUTME: Slice 4b's remaining plan tests: a re-consented parent ends its child, total_rows over /mcp, introspection's step_up
+// ABOUTME: A step-up child's lifecycle beyond approval: a re-consented parent ends it, total_rows over /mcp, introspection's step_up
 // ABOUTME: And a dispatch nested in the call that consumed a single-use child runs under it, once per top-level call
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,9 +7,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-//! The tests plan revision 16 (R-N1) names that `oauth2_step_up_test` did
-//! not carry (owl-parity LANDING item 14), and the nested-dispatch case of a
-//! single-use child: consumed once per top-level call, so a tool that
+//! A step-up child (owl phase 5, slice 4b) beside its parent: a re-consent of
+//! the parent, in place or by replacement, ends the child; its `total_rows`
+//! budget is enforced and levied over `/mcp`; introspection of the parent's
+//! token echoes the live child's step-up and drops it once consumed. A
+//! single-use child is consumed once per top-level call, so a tool that
 //! dispatches another tool inside that call is not refused `grant_consumed`.
 
 use crate::common;
@@ -291,6 +293,7 @@ async fn a_dispatch_nested_in_the_consuming_call_is_not_refused_grant_consumed()
     // The child's own ceiling, widened to what analyze_activity and the tool
     // it nests read, so the call runs under the single-use grant itself.
     let mut ceiling = GrantCeiling::from_document(
+        &stored.grant.tenant_id,
         &child,
         stored.grant.authorization_details.as_deref().unwrap(),
         &Zone::utc(),

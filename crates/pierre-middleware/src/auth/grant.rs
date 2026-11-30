@@ -104,11 +104,16 @@ impl McpAuthMiddleware {
                     .is_none_or(|expires_at| Timestamp::now() < expires_at)
             })
             .map(|child| {
-                GrantCeiling::from_document(&child.id, &child.authorization_details, &zone)
-                    .map(|ceiling| (ceiling, child.terms.clone()))
+                GrantCeiling::from_document(
+                    &tenant_id,
+                    &child.id,
+                    &child.authorization_details,
+                    &zone,
+                )
+                .map(|ceiling| (ceiling, child.terms.clone()))
             })
             .transpose();
-        GrantCeiling::from_document(&held.id, document, &zone)
+        GrantCeiling::from_document(&tenant_id, &held.id, document, &zone)
             .and_then(|ceiling| {
                 Ok(match child? {
                     Some((child, terms)) => ceiling.with_child(child, terms),

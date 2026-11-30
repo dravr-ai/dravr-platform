@@ -854,7 +854,7 @@ fn spawn_background_workers(
     // and (with a signer) signs consent grant receipts (carnet#1544).
     // Skipped for an in-memory database like the other ledger workers.
     if !resources.common.config.database.url.is_memory() {
-        use pierre_mcp_server::services::archive_import::ops::importer_over;
+        use pierre_mcp_server::services::archive_import::ops;
         use pierre_services::record_log_worker::{
             start_record_log_worker, GrantReceiptOutbox, KeyedNameStores, RecordLogWorker,
         };
@@ -878,7 +878,7 @@ fn spawn_background_workers(
                         // Re-keys pre-v0.28 Apple ids and projects them as an
                         // import does, whether or not imports run here
                         // (carnet#1550).
-                        apple_rekey: Some(importer_over(&resources, originals.clone())),
+                        apple_rekey: Some(ops::importer_over(&resources, originals.clone())),
                         originals,
                         uploads: Arc::clone(&resources.common.originals),
                     }

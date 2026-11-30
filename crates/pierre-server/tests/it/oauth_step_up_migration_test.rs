@@ -21,8 +21,8 @@ use std::str::FromStr;
 use pierre_test_support::db::create_test_db_url;
 use sqlx::migrate::Migrator;
 #[cfg(feature = "postgresql")]
-use sqlx::postgres::PgPoolOptions;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::Row;
 
 /// The migration under test; everything before it builds the old shape.
@@ -84,14 +84,33 @@ fn planted() -> Vec<Receipt> {
     ]
 }
 
-/// A `consume` receipt of `grant`, `id`.
-fn consume(id: &str, grant: &str) -> String {
-    format!(
-        "INSERT INTO oauth_grant_events (id, tenant_id, user_id, client_grant_id, event, actor, at,
-                payload, payload_sha256, attempts)
-         VALUES ('{id}', 'tenant-1', 'user-1', '{grant}', 'consume', 'auto',
-                 '2026-11-22T10:00:00+00:00', '{{}}', 'sha-{id}', 0)"
-    )
+/// A `consume` receipt: its id, its grant and its payload hash bound.
+const CONSUME_SQL: &str = "INSERT INTO oauth_grant_events (id, tenant_id, user_id, client_grant_id,
+        event, actor, at, payload, payload_sha256, attempts)
+     VALUES ($1, 'tenant-1', 'user-1', $2, 'consume', 'auto', '2026-11-22T10:00:00+00:00', '{}',
+             $3, 0)";
+
+/// Write a `consume` receipt `id` of `grant` on SQLite.
+async fn consume_on_sqlite(pool: &SqlitePool, id: &str, grant: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(CONSUME_SQL)
+        .bind(id)
+        .bind(grant)
+        .bind(format!("sha-{id}"))
+        .execute(pool)
+        .await
+        .map(|_| ())
+}
+
+/// Write a `consume` receipt `id` of `grant` on PostgreSQL.
+#[cfg(feature = "postgresql")]
+async fn consume_on_postgres(pool: &PgPool, id: &str, grant: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(CONSUME_SQL)
+        .bind(id)
+        .bind(grant)
+        .bind(format!("sha-{id}"))
+        .execute(pool)
+        .await
+        .map(|_| ())
 }
 
 const RECEIPTS_SQL: &str = "SELECT id, event, actor, payload, payload_sha256, jws,
@@ -180,20 +199,17 @@ async fn on_sqlite(url: &str) {
         "bug: the rebuild did not bring every index back"
     );
 
-    sqlx::raw_sql(&consume("child-consume", "child-1"))
-        .execute(&pool)
+    consume_on_sqlite(&pool, "child-consume", "child-1")
         .await
         .expect("bug: consume is refused by the widened CHECK");
     assert!(
-        sqlx::raw_sql(&consume("child-consume-again", "child-1"))
-            .execute(&pool)
+        consume_on_sqlite(&pool, "child-consume-again", "child-1")
             .await
             .is_err(),
         "bug: a consumed child took a second ending"
     );
     assert!(
-        sqlx::raw_sql(&consume("grant-consume", "grant-1"))
-            .execute(&pool)
+        consume_on_sqlite(&pool, "grant-consume", "grant-1")
             .await
             .is_err(),
         "bug: a revoked grant took a consume after its revoke"
@@ -247,13 +263,11 @@ async fn on_postgres(url: &str) {
         })
         .collect();
     assert_eq!(rows, planted(), "bug: the migration changed a receipt");
-    sqlx::raw_sql(&consume("child-consume", "child-1"))
-        .execute(&pool)
+    consume_on_postgres(&pool, "child-consume", "child-1")
         .await
         .expect("bug: consume is refused by the widened CHECK");
     assert!(
-        sqlx::raw_sql(&consume("child-consume-again", "child-1"))
-            .execute(&pool)
+        consume_on_postgres(&pool, "child-consume-again", "child-1")
             .await
             .is_err(),
         "bug: a consumed child took a second ending"

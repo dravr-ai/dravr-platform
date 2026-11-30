@@ -14,7 +14,8 @@ pub(crate) const LIST_OTHER_LIVE_CLIENT_GRANTS_SQL: &str = r"
             ";
 
 /// The live grant for one `(user, tenant, client, scope)` tuple: a parent,
-/// never a step-up child, which shares its parent's scope.
+/// never a step-up child (whose scope is its parent's plus the one-off
+/// preset).
 pub(crate) const FIND_ACTIVE_CLIENT_GRANT_SQL: &str = r"
             SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
                    consent_version, consent_locale, authorization_details, expires_at

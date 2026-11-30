@@ -935,7 +935,10 @@ async fn the_extractor_reads_its_candidates_under_the_turns_consents() {
     );
 
     let withheld = existing_facts_handed(Some(&["whoop".to_owned()])).await;
-    assert!(withheld.contains("FTP of 250 W"), "{withheld}");
+    assert!(
+        withheld.contains("FTP of 250 W"),
+        "bug: withholding WHOOP dropped a fact naming no provider consent: {withheld}"
+    );
     assert!(
         !withheld.contains("resting heart rate 48"),
         "a withheld WHOOP fact is not a candidate: {withheld}"

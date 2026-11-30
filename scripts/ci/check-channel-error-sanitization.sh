@@ -24,8 +24,8 @@
 #      leak (DRAVR ticket, 2026-04-22) used, so we pin it as a canary.
 #
 # Usage: check-channel-error-sanitization.sh [root]  (default: this repo's root).
-# Exits non-zero when any match is found, and 2 when ripgrep is missing: a
-# pattern it cannot search is a gate that cannot fail.
+# Exits non-zero when any match is found, and 2 when ripgrep is missing or a
+# search errors: a pattern it cannot search is a gate that cannot fail.
 
 set -euo pipefail
 
@@ -65,10 +65,17 @@ is_allowed() {
 # Pattern 1: `format!("...{e}...")` near `MessageContent::Text`. Use ripgrep
 # with multiline mode to catch constructions that span several lines, which
 # is the common shape when the body is built in-place.
+# Exit 1 is "no match"; anything above it is a search that did not run, which
+# must fail rather than read as a clean tree.
+SEARCH_STATUS=0
 MATCHES=$(rg --multiline --no-heading -n -g '*.rs' \
     -e 'MessageContent::Text\s*\{\s*body:\s*format!\([^)]*\{e[!?]?\}' \
     -e 'MessageContent::Text\s*\{\s*body:\s*format!\([^)]*\{err[!?]?\}' \
-    "$SCAN_DIR" </dev/null || true)
+    "$SCAN_DIR" </dev/null) || SEARCH_STATUS=$?
+if [[ "$SEARCH_STATUS" -gt 1 ]]; then
+    echo "FAIL: ripgrep exited $SEARCH_STATUS searching $SCAN_DIR"
+    exit 2
+fi
 while IFS= read -r line; do
     [[ -z "$line" ]] && continue
     path=$(echo "$line" | cut -d: -f1)
@@ -81,9 +88,14 @@ done <<< "$MATCHES"
 # Pattern 2: the literal "Command failed:" outside the sanitizer. This
 # catches the original leak shape even when the error variable isn't named
 # `e` or `err`.
+SEARCH_STATUS=0
 MATCHES=$(grep -rn --include='*.rs' \
     -F 'Command failed:' \
-    "$SCAN_DIR" 2>/dev/null || true)
+    "$SCAN_DIR") || SEARCH_STATUS=$?
+if [[ "$SEARCH_STATUS" -gt 1 ]]; then
+    echo "FAIL: grep exited $SEARCH_STATUS searching $SCAN_DIR"
+    exit 2
+fi
 while IFS= read -r line; do
     [[ -z "$line" ]] && continue
     path=$(echo "$line" | cut -d: -f1)

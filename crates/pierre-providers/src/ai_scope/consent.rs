@@ -557,7 +557,8 @@ mod tests {
         .await;
         assert_eq!(
             refused.expect_err("bug: T2 withheld from a model").code,
-            ErrorCode::ResourceNotFound
+            ErrorCode::ResourceNotFound,
+            "bug: a withheld T2 read is not the withheld-data error"
         );
         assert_eq!(
             (tally.sensitive_reduced, tally.dropped, tally.off_interface),
@@ -601,7 +602,10 @@ mod tests {
         )
         .await;
         assert!(given.is_ok(), "T3 is given: the model reads it, T2 aside");
-        assert!(tally.is_empty(), "{tally:?}");
+        assert!(
+            tally.is_empty(),
+            "bug: a given T3 read tallied a refusal: {tally:?}"
+        );
     }
 
     /// T3 never goes to an outside client, `sensitive_t3` given or not
@@ -641,8 +645,14 @@ mod tests {
                 ),
             )
             .await;
-            assert!(read.0.is_ok() && read.1.is_ok(), "{transport:?}");
-            assert!(tally.is_empty(), "{transport:?}: {tally:?}");
+            assert!(
+                read.0.is_ok() && read.1.is_ok(),
+                "bug: T0 or T1 was refused ({transport:?})"
+            );
+            assert!(
+                tally.is_empty(),
+                "bug: a T0 or T1 read tallied a refusal ({transport:?}): {tally:?}"
+            );
         }
     }
 
@@ -667,7 +677,7 @@ mod tests {
             assert_eq!(
                 (tally.off_interface, tally.sensitive_reduced),
                 (2, 0),
-                "{transport:?}: {tally:?}"
+                "bug: both T2 refusals are the interface's ({transport:?}): {tally:?}"
             );
             // No source serves a T2 record here, so the note names none: a
             // list of what is served would tell the caller that connecting
@@ -951,6 +961,7 @@ mod tests {
         let approved =
             |details: &ResolvedDetails| details.freeze(Timestamp::now(), &Zone::utc()).unwrap().0;
         let parent = GrantCeiling::of_details(
+            "tenant",
             "parent",
             &approved(&preset_defaults(Preset::TrainingCoach, MCP)),
             &Zone::utc(),
@@ -967,7 +978,8 @@ mod tests {
             &[MCP],
         )
         .unwrap();
-        let child = GrantCeiling::of_details("child", &approved(&one_off), &Zone::utc()).unwrap();
+        let child =
+            GrantCeiling::of_details("tenant", "child", &approved(&one_off), &Zone::utc()).unwrap();
         parent
             .with_child(
                 child,

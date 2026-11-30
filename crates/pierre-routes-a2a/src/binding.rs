@@ -45,7 +45,8 @@ use axum::{
 use pierre_a2a::{
     protocol_types::{
         error_info, retry_after_secs, A2ASpecError, StreamResponse, Task, ACCOUNT_PENDING_REASON,
-        ACCOUNT_SUSPENDED_REASON, DPOP_ERROR_METADATA, RATE_LIMIT_EXCEEDED_REASON,
+        ACCOUNT_SUSPENDED_REASON, AUTHENTICATION_REQUIRED_REASON, DPOP_ERROR_METADATA,
+        RATE_LIMIT_EXCEEDED_REASON,
     },
     A2ARequest, A2AResponse, A2AServer, JsonRpcError, A2A_VERSION, A2A_VERSION_HEADER,
     INVALID_PARAMS, JSONRPC_VERSION, METHOD_NOT_FOUND, PARSE_ERROR, SERVER_ERROR_START,
@@ -66,10 +67,6 @@ use crate::A2ARoutesState;
 /// Media type of HTTP+JSON binding responses (registered in spec §14.1.1;
 /// preferred over plain `application/json` since v1.0.1).
 pub const A2A_MEDIA_TYPE: &str = "application/a2a+json";
-
-/// `google.rpc.ErrorInfo` reason attached to authentication failures by the
-/// protocol layer; both bindings map it to HTTP 401.
-const AUTHENTICATION_REQUIRED: &str = "AUTHENTICATION_REQUIRED";
 
 // ================================ helpers ================================
 
@@ -243,7 +240,7 @@ fn sse_task_stream(
 /// else rides HTTP 200 with the error inside the envelope.
 fn jsonrpc_http_status(response: &A2AResponse) -> StatusCode {
     response.error.as_ref().map_or(StatusCode::OK, |error| {
-        if has_reason(error, AUTHENTICATION_REQUIRED) {
+        if has_reason(error, AUTHENTICATION_REQUIRED_REASON) {
             StatusCode::UNAUTHORIZED
         } else if is_account_refusal(error) {
             StatusCode::FORBIDDEN
@@ -386,7 +383,7 @@ fn rest_error_mapping(error: &JsonRpcError) -> (StatusCode, &'static str) {
     match error.code {
         INVALID_PARAMS | PARSE_ERROR => (StatusCode::BAD_REQUEST, "INVALID_ARGUMENT"),
         METHOD_NOT_FOUND => (StatusCode::NOT_IMPLEMENTED, "UNIMPLEMENTED"),
-        SERVER_ERROR_START if has_reason(error, AUTHENTICATION_REQUIRED) => {
+        SERVER_ERROR_START if has_reason(error, AUTHENTICATION_REQUIRED_REASON) => {
             (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED")
         }
         SERVER_ERROR_START if is_account_refusal(error) => {

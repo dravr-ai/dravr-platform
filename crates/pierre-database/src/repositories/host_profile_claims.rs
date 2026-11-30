@@ -14,9 +14,9 @@
 //! the live parent grant the call was made under, and the step-up approval
 //! reads it. One row per parent, replaced by the next claim seen.
 //!
-//! The write takes the tenant, the user and the client from the parent row
-//! itself, and only while it is a live parent of the calling user; every
-//! read filters `tenant_id` and `user_id`.
+//! The write takes the client from the parent row itself, and only while it
+//! is a live parent of the calling user in the calling tenant; every
+//! statement filters `tenant_id` and `user_id`.
 
 use async_trait::async_trait;
 use pierre_core::errors::AppResult;
@@ -25,12 +25,13 @@ use pierre_core::models::HostProfileClaim;
 /// The per-request Host Profile claims a step-up stands on.
 #[async_trait]
 pub trait HostProfileClaimRepository: Send + Sync {
-    /// Record `claim`, seen on a call `user_id` made under its
-    /// `client_grant_id`, replacing the claim seen before under that grant.
-    /// Returns whether it was recorded: nothing is when that grant is not a
-    /// live parent grant of `user_id`.
+    /// Record `claim`, seen on a call `user_id` made in `tenant_id` under
+    /// its `client_grant_id`, replacing the claim seen before under that
+    /// grant. Returns whether it was recorded: nothing is when that grant is
+    /// not a live parent grant of `user_id` in `tenant_id`.
     async fn record_host_profile_claim(
         &self,
+        tenant_id: &str,
         user_id: &str,
         claim: &HostProfileClaim,
     ) -> AppResult<bool>;
@@ -45,14 +46,15 @@ pub trait HostProfileClaimRepository: Send + Sync {
     ) -> AppResult<Option<HostProfileClaim>>;
 }
 
-/// Record a claim under a live parent grant of the calling user, its tenant,
-/// user and client read from the grant row.
+/// Record a claim under a live parent grant of the calling user in the
+/// calling tenant, its client read from the grant row.
 pub(crate) const RECORD_HOST_PROFILE_CLAIM_SQL: &str = r"
     INSERT INTO oauth_host_profile_claims
         (client_grant_id, tenant_id, user_id, client_id, tier_max, seen_at)
     SELECT id, tenant_id, user_id, client_id, $3, $4
     FROM oauth_client_grants
-    WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND parent_grant_id IS NULL
+    WHERE id = $1 AND tenant_id = $5 AND user_id = $2
+        AND revoked_at IS NULL AND parent_grant_id IS NULL
     ON CONFLICT (client_grant_id) DO UPDATE
         SET tier_max = excluded.tier_max, seen_at = excluded.seen_at
 ";
@@ -72,6 +74,7 @@ macro_rules! impl_host_profile_claim_repository {
         impl HostProfileClaimRepository for $ty {
             async fn record_host_profile_claim(
                 &self,
+                tenant_id: &str,
                 user_id: &str,
                 claim: &HostProfileClaim,
             ) -> AppResult<bool> {
@@ -80,6 +83,7 @@ macro_rules! impl_host_profile_claim_repository {
                     .bind(user_id)
                     .bind(&claim.tier_max)
                     .bind(claim.seen_at)
+                    .bind(tenant_id)
                     .execute(self.pool())
                     .await
                     .map_err(|e| {

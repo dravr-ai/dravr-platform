@@ -778,7 +778,7 @@ async fn the_daily_note_never_reaches_an_mcp_client_even_under_sensitive_t3() {
     );
 
     // sensitive_t3 given: still never outside, for the athlete's client or
-    // the coach's (ChefFamille 2026-11-25).
+    // the coach's (JF 2026-11-25).
     athlete_sets(&f, SENSITIVE_T3, true).await;
     let given = ok(
         recovery_over_mcp(&f, f.athlete, json!({})).await,

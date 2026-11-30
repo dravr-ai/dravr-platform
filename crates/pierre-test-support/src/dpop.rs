@@ -10,9 +10,9 @@
 //! valid key, for a proof by a key a grant is not bound to.
 
 use dravr_tronc::dates::Timestamp;
-use dravr_tronc::dpop::{access_token_hash, jwk_thumbprint, DpopError};
+use dravr_tronc::dpop::{self, DpopError};
 use jsonwebtoken::errors::Error as JwtError;
-use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -71,7 +71,7 @@ impl Key {
     ///
     /// Never for these keys; tronc's error when a jwk lacks a member.
     pub fn thumbprint(self) -> Result<String, DpopError> {
-        jwk_thumbprint(&self.jwk())
+        dpop::jwk_thumbprint(&self.jwk())
     }
 
     /// A proof for `htm` `htu`, bound to `token` when one is given, made
@@ -97,10 +97,10 @@ impl Key {
             "iat": Timestamp::now().epoch_seconds() - age,
         });
         if let Some(token) = token {
-            claims["ath"] = json!(access_token_hash(token));
+            claims["ath"] = json!(dpop::access_token_hash(token));
         }
         let key = EncodingKey::from_ec_pem(self.pem.as_bytes())?;
-        encode(&header, &claims, &key)
+        jsonwebtoken::encode(&header, &claims, &key)
     }
 
     /// A proof for `htm` `htu` made now.

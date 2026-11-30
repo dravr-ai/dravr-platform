@@ -44,14 +44,14 @@ use pierre_auth::auth::AuthResult;
 use pierre_auth::config::www_authenticate_challenge;
 use pierre_auth::oauth2_server::first_party::names_third_party;
 use pierre_auth::oauth2_server::host_profile::{self, CurableCall};
-use pierre_auth::oauth2_server::step_up_scope::challenge_scope;
+use pierre_auth::oauth2_server::step_up_scope;
 use pierre_config::timeouts::ServerTimeouts;
-use pierre_contremaitre::consent_strings::step_up_worded;
+use pierre_contremaitre::consent_strings;
 use pierre_core::models::TenantId;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_mcp_transport::tenant_isolation::{extract_tenant_context_internal, log_tenant_failure};
-use pierre_middleware::dpop_request::{authorization_value, dialed_host, dialed_uri, dpop_context};
+use pierre_middleware::dpop_request;
 use pierre_middleware::rate_limiting::{
     report_request_ceiling, report_request_credential, report_request_operation,
 };
@@ -88,7 +88,7 @@ mod method_handler;
 /// An admin's support session through their assistant, as `/mcp` serves it (carnet#1511)
 mod support;
 
-use auth_challenge::{auth_refusal, insufficient_scope_challenge, step_up_challenge};
+use auth_challenge::{auth_refusal, insufficient_scope_challenge};
 pub use method_handler::PierreMethodHandler;
 
 /// Supported MCP protocol revisions advertised by the platform server, in
@@ -292,7 +292,7 @@ impl PierreAuthHook {
     ) -> Option<String> {
         let ceiling = auth.ceiling.as_ref()?;
         let name = called_tool(request)?;
-        if !step_up_worded(&self.resources.mcp.messaging_strings_registry) {
+        if !consent_strings::step_up_worded(&self.resources.mcp.messaging_strings_registry) {
             return None;
         }
         let args = request
@@ -309,6 +309,7 @@ impl PierreAuthHook {
         )?;
         let repos = &self.resources.common.repos;
         let call = CurableCall {
+            tenant_id: &ceiling.tenant_id,
             client_id: auth.client_id.as_deref()?,
             user_id: &auth.user_id.to_string(),
             client_grant_id: &ceiling.client_grant_id,
@@ -328,7 +329,7 @@ impl PierreAuthHook {
         {
             return None;
         }
-        Some(challenge_scope(
+        Some(step_up_scope::challenge_scope(
             &OAuthScope::render_granted(&auth.scopes),
             &streams,
         ))
@@ -393,7 +394,7 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
         // has a client refuse metadata naming any other). The 401 challenges
         // point at it; a bound token may name any of the server's identifiers.
         let oauth2_server = &self.resources.common.config.oauth2_server;
-        let resource_url = oauth2_server.mcp_resource_for_host(dialed_host(request));
+        let resource_url = oauth2_server.mcp_resource_for_host(dpop_request::dialed_host(request));
         let resources = oauth2_server.mcp_resources();
 
         let Some(token) = request.auth_token.as_deref() else {
@@ -403,9 +404,9 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
         };
 
         // The header form the middleware reads, under the scheme presented.
-        let auth_header = authorization_value(request, token);
-        let htu = dialed_uri(request, oauth2_server, MCP_PATH);
-        let dpop = dpop_context(request, htu.as_deref());
+        let auth_header = dpop_request::authorization_value(request, token);
+        let htu = dpop_request::dialed_uri(request, oauth2_server, MCP_PATH);
+        let dpop = dpop_request::dpop_context(request, htu.as_deref());
 
         // The scoped entry point: a delegated OAuth grant authenticates here,
         // because this hook refuses any `tools/call` its scopes do not cover
@@ -489,7 +490,10 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
                     self.record_refusal(request, auth_result.user_id, Some(&tenant))
                         .await;
                     return Err(AuthError::InsufficientScope {
-                        www_authenticate: insufficient_scope_challenge(resource_url, missing),
+                        www_authenticate: insufficient_scope_challenge(
+                            resource_url,
+                            &missing.to_string(),
+                        ),
                         reason: format!(
                             "The grant does not cover this tool; '{missing}' is required"
                         ),
@@ -506,7 +510,7 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
                         "MCP request rejected: a step-up would open what this tool reads"
                     );
                     return Err(AuthError::InsufficientScope {
-                        www_authenticate: step_up_challenge(resource_url, &scope),
+                        www_authenticate: insufficient_scope_challenge(resource_url, &scope),
                         reason: "The athlete's one-off approval is needed for this tool".to_owned(),
                     });
                 }

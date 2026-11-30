@@ -34,6 +34,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::{GrantEvent, HostProfileBasis, HostProfileClaim};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 /// A world whose athlete gave DCR client `client` (no metadata document) a
 /// `preset` parent grant, with the step-up screen lit, a lab on file and
@@ -246,6 +247,36 @@ async fn a_dcr_client_without_its_own_claim_is_never_stepped_up() {
     assert!(children(&world).await.is_empty(), "bug: a child was stored");
 }
 
+/// A claim is kept only under a live parent grant of the caller in the
+/// caller's own tenant: a call naming the grant from another tenant records
+/// nothing, and the grant's tenant reads no claim.
+#[tokio::test]
+async fn a_claim_from_another_tenant_is_not_recorded() {
+    let (world, _client, parent, _token) = dcr_parent("training_coach").await;
+    let claims = &world.resources.common.repos.host_profile_claims;
+    let claim = HostProfileClaim {
+        client_grant_id: parent.clone(),
+        tier_max: "T2".to_owned(),
+        seen_at: Timestamp::now(),
+    };
+    let other_tenant = Uuid::new_v4().to_string();
+    assert!(
+        !claims
+            .record_host_profile_claim(&other_tenant, &world.user.id.to_string(), &claim)
+            .await
+            .unwrap(),
+        "bug: a claim was recorded under a grant of another tenant"
+    );
+    assert!(
+        claims
+            .host_profile_claim(&world.tenant_id, &world.user.id.to_string(), &parent)
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: the grant's own tenant reads a claim recorded from another tenant"
+    );
+}
+
 #[tokio::test]
 async fn a_dcr_clients_claim_needs_a_fresh_sign_in_and_goes_stale() {
     let (world, client, parent, token) = dcr_parent("training_coach").await;
@@ -274,14 +305,17 @@ async fn a_dcr_clients_claim_needs_a_fresh_sign_in_and_goes_stale() {
         tier_max: "T2".to_owned(),
         seen_at: Timestamp::now() - Elapsed::seconds(16 * 60),
     };
-    assert!(world
-        .resources
-        .common
-        .repos
-        .host_profile_claims
-        .record_host_profile_claim(&world.user.id.to_string(), &stale)
-        .await
-        .unwrap());
+    assert!(
+        world
+            .resources
+            .common
+            .repos
+            .host_profile_claims
+            .record_host_profile_claim(&world.tenant_id, &world.user.id.to_string(), &stale)
+            .await
+            .unwrap(),
+        "fixture: the stale claim is recorded"
+    );
     let approved = approve_screen(&world, &client, &hosted_sign_in(&world), (&page, &scope)).await;
     assert_eq!(
         param(&approved, "error"),

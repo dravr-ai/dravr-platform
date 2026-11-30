@@ -317,7 +317,10 @@ mod tests {
             !statement.names_clinician(),
             "bug: no clinician of theirs is named"
         );
-        assert!(refusal.contains("2026-07-14"), "{refusal}");
+        assert!(
+            refusal.contains("2026-07-14"),
+            "bug: the refusal names the fuelled date: {refusal}"
+        );
     }
 
     /// Two fuelled sessions on one date name that date once, in the refusal

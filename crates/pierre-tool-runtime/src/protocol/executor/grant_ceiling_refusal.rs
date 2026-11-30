@@ -99,8 +99,8 @@ pub(super) fn stream(tool_name: &str) -> UniversalResponse {
 /// `tool_name` reads `streams`, beyond the grant, which the athlete's
 /// step-up would open: owl's `step_up_required`, with what to ask for. A
 /// host re-authorizes with a `one_off_question` request for those streams;
-/// the athlete approves it after signing in to Dravr again (no in-app
-/// approval exists yet, so `approval` is always `reauthorize`).
+/// the athlete approves it after signing in to Dravr again, on the step-up
+/// screen of that authorization, so `approval` is `reauthorize`.
 pub(super) fn step_up(tool_name: &str, streams: &[Stream]) -> UniversalResponse {
     let mut refused = refusal(
         tool_name,
@@ -158,7 +158,7 @@ mod tests {
                 "approval": "reauthorize",
                 "preset": "one_off_question",
                 "streams": ["labs.summary"],
-                "max_age": 300,
+                "max_age": STEP_UP_MAX_AGE_SECS,
             }),
             "bug: the cure is not stated"
         );
