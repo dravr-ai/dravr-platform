@@ -37,7 +37,7 @@ use pierre_auth::oauth2_server::endpoints::{
 };
 use pierre_auth::oauth2_server::models::OAuth2Error;
 use pierre_contremaitre::consent_strings::{
-    KEY_AGENT_WRITE_FIELDS_TITLE, KEY_AGENT_WRITE_PROPOSES, KEY_AGENT_WRITE_RATE,
+    health_field_key, KEY_AGENT_WRITE_FIELDS_TITLE, KEY_AGENT_WRITE_PROPOSES, KEY_AGENT_WRITE_RATE,
     KEY_AGENT_WRITE_RATE_HOURLY, KEY_AGENT_WRITE_REVIEW, KEY_AGENT_WRITE_TITLE,
     KEY_AGENT_WRITE_UNTIL,
 };
@@ -49,9 +49,7 @@ use uuid::Uuid;
 
 use super::consent::{read_grant_row, ApprovedGrant, CONSENT_NOT_RECORDED};
 use super::consent_text::ConsentText;
-use super::consent_version::{
-    consent_version, health_field_key, write_screen_version, ConsentSubject,
-};
+use super::consent_version::{consent_version, write_screen_version, ConsentSubject};
 use super::picker::stream_label_key;
 use super::step_up::STEP_UP_SIGN_IN_STALE;
 use super::{OAuth2Context, OAuth2Routes};

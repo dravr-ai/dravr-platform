@@ -15,9 +15,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-use crate::agent_write_grant_test::health_field_keys;
 use crate::common::offline_provider_registry;
 use crate::helpers::axum_test::AxumTestRequest;
+use pierre_contremaitre::consent_strings::health_field_keys;
 use pierre_contremaitre::consent_strings::KEY_CONSENT_STANDING_POLICY;
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::html::escape_html_attribute;

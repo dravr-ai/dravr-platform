@@ -49,11 +49,8 @@
 
 use pierre_auth::oauth2_server::authorization_details::{review_digest, ResolvedDetails};
 use pierre_auth::oauth2_server::client_registration::redirects_to_loopback;
-use std::collections::BTreeSet;
-
-use dravr_barrage::agent_write::{row_schema, writable_streams};
 use pierre_contremaitre::consent_strings::{
-    AGENT_WRITE_SCREEN_KEYS, CONSENT_SCREEN_KEYS, HEALTH_FIELD_PREFIX, STEP_UP_SCREEN_KEYS,
+    health_field_keys, AGENT_WRITE_SCREEN_KEYS, CONSENT_SCREEN_KEYS, STEP_UP_SCREEN_KEYS,
     STREAM_LABEL_PREFIX,
 };
 use pierre_contremaitre::MessagingStringsRegistry;
@@ -104,21 +101,6 @@ pub(super) fn screen_version(
         digest.update(text.line(key).as_bytes());
     }
     format!("{:x}", digest.finalize())
-}
-
-/// The label key of a proposable `field` (`healthFields.soreness`).
-pub(super) fn health_field_key(field: &str) -> String {
-    format!("{HEALTH_FIELD_PREFIX}{field}")
-}
-
-/// The label key of every field any writable stream proposes, each once:
-/// barrage's row schemas are the one list of what a client may propose.
-pub(super) fn health_field_keys() -> BTreeSet<String> {
-    writable_streams()
-        .filter_map(row_schema)
-        .flat_map(|schema| schema.fields.iter())
-        .map(|field| health_field_key(field.name))
-        .collect()
 }
 
 /// The text version an agent-write section is approved under: the screen's
@@ -968,30 +950,6 @@ mod tests {
             screen_version(&before, &ConsentText::new(&worded, "en"), Some(&one_off)),
             step_up_before,
             "bug: the step-up's digest does not cover its own lines"
-        );
-    }
-
-    /// Every field a writable stream proposes has one label key, each once,
-    /// and a field two streams share (`local_date`) one key.
-    #[test]
-    fn every_proposable_field_has_one_label_key() {
-        let keys = health_field_keys();
-        let mut names: Vec<&str> = writable_streams()
-            .filter_map(row_schema)
-            .flat_map(|schema| schema.fields.iter().map(|field| field.name))
-            .collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(keys.len(), names.len(), "bug: one key per field name");
-        for name in names {
-            assert!(
-                keys.contains(&format!("healthFields.{name}")),
-                "bug: {name} has no label key"
-            );
-        }
-        assert!(
-            keys.contains("healthFields.soreness"),
-            "bug: owl row 12's soreness"
         );
     }
 }

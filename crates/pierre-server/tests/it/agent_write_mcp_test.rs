@@ -23,6 +23,7 @@ use crate::oauth2_grant_details_test::{
 };
 use crate::oauth2_step_up_test::{challenged_scope, hosted_sign_in, param};
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use pierre_contremaitre::consent_strings::health_field_key;
 use pierre_core::models::{
     GrantActor, GrantApproval, OAuthClientGrant, WriteChildGrant, AGENT_WRITE_SCOPE,
 };
@@ -761,12 +762,22 @@ async fn the_athletes_export_carries_a_proposed_record() {
 // Dark, metered, and never Dravr's own agent's
 // ============================================================================
 
-/// While the catalogue does not word the write consent (the pinned one
-/// today), no write child can be approved: a package is neither listed the
-/// tool nor challenged for one, and a call is refused in band.
+/// While the catalogue does not word the write consent, no write child can
+/// be approved: a package is neither listed the tool nor challenged for one,
+/// and a call is refused in band. Every other line worded, one field label
+/// missing is enough: the authorization server would refuse that section.
 #[tokio::test]
 async fn while_the_write_consent_is_dark_no_package_is_offered_or_challenged() {
     let world = world().await;
+    word_agent_write(&world);
+    // The catalogue a host reads when one proposable field has no label.
+    let unlabelled = health_field_key("value");
+    world.resources.mcp.messaging_strings_registry.update(
+        &unlabelled,
+        "en",
+        String::new(),
+        "dark".to_owned(),
+    );
     let client = register(&world).await;
     let (_, token) = read_package(&world, &client).await;
     let bearer = format!("Bearer {token}");

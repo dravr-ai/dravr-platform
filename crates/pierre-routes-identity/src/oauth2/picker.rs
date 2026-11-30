@@ -68,7 +68,7 @@ use tracing::{error, warn};
 
 use super::agent_write::WriteOffer;
 use super::consent_text::ConsentText;
-use super::consent_version::{consent_version, health_field_keys, screen_version, ConsentSubject};
+use super::consent_version::{consent_version, screen_version, ConsentSubject};
 
 /// Every line the picker and the requested details show.
 const GRANT_KEYS: [&str; 13] = [
@@ -138,17 +138,13 @@ pub(super) fn step_up_offered(strings: &MessagingStringsRegistry) -> bool {
 }
 
 /// Whether the catalogue words an agent-write consent, in English at least
-/// (carnet#1544 slice 4c): every line of the write section and every stream
-/// label.
+/// (carnet#1544 slice 4c): every line of the write section, every stream
+/// label and every field label ([`agent_write_worded`]).
 ///
 /// An agent-write request is resolved only then, and refused before sign-in "agent writes are
 /// not offered yet" otherwise (`consent-agent-write` in `feature-phases.yaml`).
 pub(super) fn agent_write_offered(strings: &MessagingStringsRegistry) -> bool {
-    offered(strings)
-        && agent_write_worded(strings)
-        && health_field_keys()
-            .iter()
-            .all(|key| strings.get_exact(key, "en").is_some())
+    offered(strings) && agent_write_worded(strings)
 }
 
 /// One of the picker's choices.
@@ -1058,7 +1054,8 @@ mod tests {
     /// into by its label, never by owl's name alone.
     #[test]
     fn every_writable_stream_has_its_label() {
-        for stream in dravr_barrage::agent_write::writable_streams() {
+        use dravr_barrage::agent_write::writable_streams;
+        for stream in writable_streams() {
             assert!(
                 stream_label_key(stream).is_some(),
                 "bug: {} has no label on the agent-write section",

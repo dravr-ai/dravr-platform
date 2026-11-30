@@ -10,6 +10,10 @@
 //! outside-Québec and express-consent lines carry legal weight, so a change to
 //! their wording in any locale is a change a person reads, not a copy edit.
 
+use std::collections::BTreeSet;
+
+use dravr_barrage::agent_write::{row_schema, writable_streams};
+
 use crate::MessagingStringsRegistry;
 
 /// Key: "Authorize access": the page title and heading. No format placeholders.
@@ -284,6 +288,23 @@ pub const STREAM_LABEL_PREFIX: &str = "oauth.stepUp.stream.";
 /// proposes has one.
 pub const HEALTH_FIELD_PREFIX: &str = "healthFields.";
 
+/// The label key of a proposable `field` (`healthFields.soreness`).
+#[must_use]
+pub fn health_field_key(field: &str) -> String {
+    format!("{HEALTH_FIELD_PREFIX}{field}")
+}
+
+/// The label key of every field any writable stream proposes, each once:
+/// barrage's row schemas are the one list of what a client may propose.
+#[must_use]
+pub fn health_field_keys() -> BTreeSet<String> {
+    writable_streams()
+        .filter_map(row_schema)
+        .flat_map(|schema| schema.fields.iter())
+        .map(|field| health_field_key(field.name))
+        .collect()
+}
+
 /// Every line the agent-write section can show beside the stream labels.
 ///
 /// Its review digest covers them, and its test holds every
@@ -310,12 +331,15 @@ pub const AGENT_WRITE_SCREEN_KEYS: [&str; 14] = [
     KEY_STEP_UP_STREAM_PROCEDURES,
 ];
 
-/// Whether `strings` word every line of the agent-write section in English,
-/// the step-up screen's stream labels with them.
+/// Whether `strings` word every line of the agent-write section in English:
+/// its own lines, the step-up screen's stream labels, and the label of every
+/// field a client may propose ([`health_field_keys`]).
 ///
 /// The one switch of agent-write grants (`consent-agent-write` in
-/// `feature-phases.yaml`): a catalogue missing any refuses an agent-write
-/// request rather than show the athlete a section with a line missing.
+/// `feature-phases.yaml`), read by the authorization server and by every
+/// surface that offers the write tool or challenges for it: a catalogue
+/// missing any line refuses an agent-write request rather than show the
+/// athlete a section with a line missing, and then no host is offered one.
 #[must_use]
 pub fn agent_write_worded(strings: &MessagingStringsRegistry) -> bool {
     AGENT_WRITE_SCREEN_KEYS
@@ -326,6 +350,9 @@ pub fn agent_write_worded(strings: &MessagingStringsRegistry) -> bool {
                 .filter(|key| key.starts_with(STREAM_LABEL_PREFIX)),
         )
         .all(|key| strings.get_exact(key, "en").is_some())
+        && health_field_keys()
+            .iter()
+            .all(|key| strings.get_exact(key, "en").is_some())
 }
 
 /// Every line the consent screen can show.
@@ -457,6 +484,62 @@ mod tests {
         assert!(
             !step_up_worded(&strings),
             "bug: a step-up with no title is on"
+        );
+    }
+
+    /// The write consent is lit only when its section, the stream labels and
+    /// every proposable field's label are worded: one unlabelled field keeps
+    /// it dark, so no surface offers a write the authorization server refuses.
+    #[test]
+    fn an_unlabelled_field_keeps_the_write_consent_dark() {
+        let strings = MessagingStringsRegistry::new();
+        let stream_labels = STEP_UP_SCREEN_KEYS
+            .into_iter()
+            .filter(|key| key.starts_with(STREAM_LABEL_PREFIX));
+        for key in AGENT_WRITE_SCREEN_KEYS.into_iter().chain(stream_labels) {
+            strings.update(key, "en", format!("{key} {{0}}"), "worded".to_owned());
+        }
+        let fields = health_field_keys();
+        for key in &fields {
+            strings.update(key, "en", key.clone(), "worded".to_owned());
+        }
+        assert!(
+            agent_write_worded(&strings),
+            "bug: a fully worded write consent is dark"
+        );
+        let unlabelled = health_field_key("value");
+        assert!(
+            fields.contains(&unlabelled),
+            "bug: vitals and labs no longer propose `value`; pick another field"
+        );
+        strings.update(&unlabelled, "en", String::new(), String::new());
+        assert!(
+            !agent_write_worded(&strings),
+            "bug: a write consent with an unlabelled field is lit"
+        );
+    }
+
+    /// Every field a writable stream proposes has one label key, each once,
+    /// and a field two streams share (`local_date`) one key.
+    #[test]
+    fn every_proposable_field_has_one_label_key() {
+        let keys = health_field_keys();
+        let mut names: Vec<&str> = writable_streams()
+            .filter_map(row_schema)
+            .flat_map(|schema| schema.fields.iter().map(|field| field.name))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(keys.len(), names.len(), "bug: one key per field name");
+        for name in names {
+            assert!(
+                keys.contains(&format!("healthFields.{name}")),
+                "bug: {name} has no label key"
+            );
+        }
+        assert!(
+            keys.contains("healthFields.soreness"),
+            "bug: owl row 12's soreness"
         );
     }
 }

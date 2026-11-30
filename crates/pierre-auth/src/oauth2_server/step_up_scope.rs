@@ -331,8 +331,9 @@ mod tests {
             vec![Stream::Labs, Stream::Sleep],
             "bug: the write scopes did not read back as their streams"
         );
-        assert!(
-            step_up.streams.is_empty(),
+        assert_eq!(
+            step_up.streams,
+            Vec::<Stream>::new(),
             "bug: a write challenge read as a read step-up"
         );
         let details = agent_write_details(&step_up).unwrap().unwrap();

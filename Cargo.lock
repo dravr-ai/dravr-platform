@@ -4101,6 +4101,7 @@ dependencies = [
  "base64 0.22.1",
  "brotli",
  "brotli-decompressor",
+ "dravr-barrage",
  "dravr-cageux",
  "dravr-colleur",
  "dravr-contremaitre",

@@ -671,9 +671,8 @@ mod tests {
                     .chain(schema.fields.first().map(|f| f.name))
                     .collect::<BTreeSet<_>>()
             });
-            let fields: Vec<&str> = schema_fields
-                .map(|f| f.into_iter().collect())
-                .unwrap_or_else(|| vec!["value"]);
+            let fields: Vec<&str> =
+                schema_fields.map_or_else(|| vec!["value"], |f| f.into_iter().collect());
             let result = parsed(&json!({
                 "targets": [{"stream": name, "fields": fields}],
                 "max_tier": stream.tier(),

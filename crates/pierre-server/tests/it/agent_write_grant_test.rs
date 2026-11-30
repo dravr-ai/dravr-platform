@@ -33,11 +33,8 @@ use dravr_tronc::dates::Timestamp;
 use jsonwebtoken::dangerous::insecure_decode;
 use pierre_auth::auth::{Claims, DelegatedGrant};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
-use std::collections::BTreeSet;
-
-use dravr_barrage::agent_write::{row_schema, writable_streams};
 use pierre_contremaitre::consent_strings::{
-    AGENT_WRITE_SCREEN_KEYS, HEALTH_FIELD_PREFIX, KEY_AGENT_WRITE_TITLE,
+    health_field_keys, AGENT_WRITE_SCREEN_KEYS, HEALTH_FIELD_PREFIX, KEY_AGENT_WRITE_TITLE,
 };
 use pierre_core::models::{
     GrantActor, GrantApproval, GrantEvent, OAuthClientGrant, WriteChildGrant, AGENT_WRITE_SCOPE,
@@ -70,16 +67,6 @@ pub(crate) fn word_agent_write(world: &World) {
             strings.update(&key, locale, line.clone(), "test".to_owned());
         }
     }
-}
-
-/// The label key of every field a writable stream proposes, from barrage's
-/// row schemas.
-pub(crate) fn health_field_keys() -> BTreeSet<String> {
-    writable_streams()
-        .filter_map(row_schema)
-        .flat_map(|schema| schema.fields.iter())
-        .map(|field| format!("{HEALTH_FIELD_PREFIX}{}", field.name))
-        .collect()
 }
 
 /// The agent-write resource this server binds a profile grant to.
