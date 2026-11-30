@@ -4,7 +4,13 @@
 // ABOUTME: How Connected apps reads a grant receipt and a standing policy — the outcome a receipt records, its app, who is always allowed
 // ABOUTME: One reading for web and mobile, so both name each consent event the same way (carnet#1544)
 
-import type { OAuthGrant, OAuthGrantReceipt, OAuthGrantStepUp, OAuthStandingPolicy } from '@pierre/shared-types';
+import type {
+  OAuthGrant,
+  OAuthGrantReceipt,
+  OAuthGrantStepUp,
+  OAuthHostProfileBasis,
+  OAuthStandingPolicy,
+} from '@pierre/shared-types';
 
 /**
  * What a receipt records, as Connected apps names it:
@@ -61,10 +67,15 @@ export const STEP_UP_STREAM_KEYS: Readonly<Record<string, string>> = {
   'labs.summary': 'oauth.stepUp.stream.labs',
 };
 
-/** The corpus key saying how an app declared it handles health records (its Host Profile basis). */
-export const STEP_UP_BASIS_KEYS: Readonly<Record<string, string>> = {
+/**
+ * The corpus key saying on what an app's handling of health records stands (its Host Profile basis):
+ * its own declaration, or Dravr's assessment. Keyed by every basis the server sends, so a new one
+ * cannot ship without a line.
+ */
+export const STEP_UP_BASIS_KEYS: Readonly<Record<OAuthHostProfileBasis, string>> = {
   declared_cimd: 'tokens.connectedAppsStepUpDeclaredCimd',
   declared_request: 'tokens.connectedAppsStepUpDeclaredRequest',
+  assessed: 'tokens.connectedAppsStepUpAssessed',
 };
 
 /**

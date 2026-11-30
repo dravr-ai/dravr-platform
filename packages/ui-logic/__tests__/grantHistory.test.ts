@@ -161,6 +161,9 @@ describe('stepUpLines', () => {
     expect(stepUpLines({ id: 'c', expires_at: null, streams: [], host_profile_basis: 'declared_cimd' }, t)).toEqual([
       'tokens.connectedAppsStepUpDeclaredCimd',
     ]);
+    expect(stepUpLines({ id: 'c', expires_at: null, streams: [], host_profile_basis: 'assessed' }, t)).toEqual([
+      'tokens.connectedAppsStepUpAssessed',
+    ]);
   });
 
   it('says nothing a server predating it did not send', () => {
