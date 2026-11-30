@@ -87,8 +87,8 @@ resource "google_monitoring_alert_policy" "route_search_unavailable" {
          or failed, and `outcomes` names each instance and why it failed (busy,
          timeout, stopped the query, refused, unreadable, connection failed).
       2. The main instance's own status page: https://overpass-api.de/api/status
-         (free slots, queries running). The other two are overpass.private.coffee
-         and maps.mail.ru.
+         (free slots, queries running). The other one is overpass.private.coffee;
+         maps.mail.ru is never asked (a Russian operator, removed 2026-11-30).
       3. Every instance busy or hung for days: raise it with ChefFamille again;
          the remedy is an instance of our own, which he declined on 2026-11-27.
 

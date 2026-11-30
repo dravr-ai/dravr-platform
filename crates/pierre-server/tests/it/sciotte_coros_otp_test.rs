@@ -1,5 +1,6 @@
 // ABOUTME: carnet#728 — a code COROS refuses keeps the same sign-in on its code step, on the age it already had
-// ABOUTME: Pins the flow kept on a refused code, its lifetime left alone, and an ended or superseded sign-in dropping it
+// ABOUTME: Pins the flow kept on a refused code, its lifetime left alone, and an ended or superseded sign-in dropping it,
+// ABOUTME: and a refused password the athlete then got past paging no one, even after they disconnect
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -34,17 +35,21 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use common::{create_test_server_resources_with_sciotte, create_test_user, generate_test_token};
+use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
 use helpers::hosted_signin::hosted_signin_session;
+use pierre_cache::{CacheKey, CacheResource};
 use pierre_core::constants::oauth::providers::provider_terms_version;
 use pierre_core::constants::oauth_providers::{SCIOTTE_COROS, TOKEN_TYPE_SESSION};
 use pierre_core::models::TenantId;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::MintProviderLinkTokenArgs;
+use pierre_routes_auth::sign_in_follow_up::{self, FollowUp, FollowUpVerdict};
 use pierre_routes_auth::{
     remember_remote_flow_for, require_remote_flow, AuthRoutes, CODE_REJECTED_REASON,
     LOGIN_FLOW_EXPIRED_REASON,
 };
+use pierre_test_support::log_capture;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
@@ -519,4 +524,84 @@ async fn a_refused_password_reports_the_failed_connect_without_the_account() {
             "bug: the event carries the account or the provider's text: {value}"
         );
     }
+}
+
+/// 2026-11-30 page: a COROS password refused, the retry 28 s later connected,
+/// the athlete disconnected COROS eight minutes on, and the refusal's
+/// follow-up then read "not connected" and paged ops about an athlete who was
+/// never stuck. A completed sign-in settles the refusals before it, so the
+/// follow-up finds nothing to follow whatever happens to the connection.
+#[tokio::test]
+async fn a_refused_password_then_a_connect_leaves_no_follow_up_to_page_after_a_disconnect() {
+    let athlete = Athlete::new().await;
+    let cache = &athlete.resources.common.cache;
+    let key = |resource| {
+        CacheKey::new(
+            athlete.tenant_id,
+            athlete.user_id,
+            "coros".to_owned(),
+            resource,
+        )
+    };
+
+    let (status, failed) = athlete.login(WRONG_PASSWORD_EMAIL).await;
+    assert_eq!(status, 200, "{failed}");
+    assert_eq!(failed["status"], "failed", "{failed}");
+    let refused: Value = cache
+        .get(&key(CacheResource::SignInLastRefusal))
+        .await
+        .unwrap()
+        .expect("a refused password is kept as the athlete's last refusal");
+    let follow_up = FollowUp {
+        tenant_id: athlete.tenant_id.as_uuid(),
+        user_id: athlete.user_id,
+        backend: SCIOTTE_COROS.to_owned(),
+        refused_at_ms: refused["refused_at_ms"].as_i64().unwrap(),
+    };
+
+    let (status, login) = athlete.login("athlete@example.com").await;
+    assert_eq!(status, 200, "{login}");
+    assert_the_right_code_connects(&athlete).await;
+    let last: Option<Value> = cache
+        .get(&key(CacheResource::SignInLastRefusal))
+        .await
+        .unwrap();
+    let count: Option<u64> = cache
+        .get(&key(CacheResource::SignInRefusals))
+        .await
+        .unwrap();
+    assert!(
+        last.is_none() && count.is_none(),
+        "bug: a connect left the refusal window open for its follow-up: {last:?} {count:?}"
+    );
+
+    athlete
+        .resources
+        .common
+        .repos
+        .oauth_tokens
+        .delete_token(athlete.user_id, athlete.tenant_id, SCIOTTE_COROS)
+        .await
+        .unwrap();
+    let (log, _guard) = log_capture::capture_events();
+    let verdict = sign_in_follow_up::check(
+        cache,
+        &athlete.resources.common.repos,
+        &follow_up,
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        verdict,
+        FollowUpVerdict::Superseded,
+        "bug: the follow-up of a refusal the athlete got past acted after their disconnect"
+    );
+    assert!(
+        !log.events().iter().any(|event| {
+            event.message() == Some("Provider sign-in still not connected after refusals")
+        }),
+        "bug: ops was paged about an athlete who connected"
+    );
 }

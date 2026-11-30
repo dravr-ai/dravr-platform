@@ -99,10 +99,6 @@ resource "google_logging_metric" "coach_identity_leaks" {
 # so a sustained non-zero rate means the anchor regressed or the underlying
 # provider's refusal behaviour moved.
 #
-# The threshold sits above a single leak rather than at any leak: one is the
-# expected tail and pages nobody at 3am, while a repeat inside the window means
-# something changed.
-#
 # The resource address keeps its original name so an apply updates the policy in
 # place instead of replacing it.
 resource "google_monitoring_alert_policy" "coach_identity_leak_survived_reask" {

@@ -176,6 +176,10 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.repository"       = "assertion.repository"
     "attribute.repository_owner" = "assertion.repository_owner"
     "attribute.ref"              = "assertion.ref"
+    # Repository and ref in one value, as the dev pool maps it, so a binding
+    # can name one branch of one repository (carnet#1908): a ref alone would
+    # admit that branch of every repository the attribute_condition lets in.
+    "attribute.repository_ref" = "assertion.repository + '/' + assertion.ref"
   }
 
   attribute_condition = "assertion.repository == '${var.github_org}/${var.github_repo}'"
@@ -252,17 +256,19 @@ resource "google_project_iam_member" "terraform_runner_roles" {
 #     --member="serviceAccount:terraform-runner@dravr-artifacts.iam.gserviceaccount.com" \
 #     --role="roles/storage.objectAdmin"
 
-# Let GitHub Actions impersonate the runner ONLY from refs/heads/main. The runner
-# holds projectIamAdmin (→ can self-grant owner), so repo-wide impersonation would
-# let any feature-branch workflow holding the secrets escalate to project owner —
-# a reach the Environment reviewer gate (a per-job control) does not stop. Branch
-# scoping relies on attribute.ref in the provider mapping above; the provider's
-# attribute_condition still pins the repo. (image-publisher stays repo-scoped: it
-# is writer-only and also runs on v* tags, which are not refs/heads/main.)
-resource "google_service_account_iam_member" "terraform_runner_wif" {
+# Let GitHub Actions impersonate the runner ONLY from main of this repository.
+# The runner holds projectIamAdmin (→ can self-grant owner), so repo-wide
+# impersonation would let any feature-branch workflow holding the secrets
+# escalate to project owner — a reach the Environment reviewer gate (a per-job
+# control) does not stop. The binding names repository and branch together
+# (attribute.repository_ref in the provider mapping above), so main of any other
+# repository the provider's attribute_condition admits is refused (carnet#1908).
+# (image-publisher stays repo-scoped: it is writer-only and also runs on v* tags,
+# which are not refs/heads/main.)
+resource "google_service_account_iam_member" "terraform_runner_wif_repository_main" {
   service_account_id = google_service_account.terraform_runner.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.ref/refs/heads/main"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_ref/${var.github_org}/${var.github_repo}/refs/heads/main"
 }
 
 # -----------------------------------------------------------------------------

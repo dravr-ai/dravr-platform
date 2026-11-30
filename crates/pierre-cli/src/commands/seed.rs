@@ -41,6 +41,7 @@ use pierre_services::barrage_live_store::{live_store, record_stores};
 use pierre_services::live_activities::LiveActivityStore;
 use tracing::info;
 
+use crate::commands::key::keep_keyring_current;
 use crate::helpers::jwks::initialize_jwks_manager;
 
 #[non_exhaustive]
@@ -164,14 +165,15 @@ async fn keyed_database(database_url: &str, seeder: &str) -> AppResult<Database>
         redact_url(database_url)
     );
     let (mut key_manager, database_encryption_key) = KeyManager::bootstrap()?;
-    let mut database = Database::new(
+    let database = Database::new(
         database_url,
         database_encryption_key.to_vec(),
         #[cfg(feature = "postgresql")]
         &PostgresPoolConfig::default(),
     )
     .await?;
-    key_manager.complete_initialization(&mut database).await?;
+    key_manager.complete_initialization(&database).await?;
+    keep_keyring_current(&key_manager, &database);
     initialize_jwks_manager(database.repositories()).await?;
     Ok(database)
 }

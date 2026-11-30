@@ -11,9 +11,12 @@
 //! needs to see is an athlete still not connected some time after the last
 //! refusal. So every refusal records itself as the athlete's last one
 //! ([`LastRefusal`], under the user-facing provider) and queues a
-//! [`FollowUp`] for [`FOLLOW_UP_DELAY`] later. Only the follow-up of the
-//! latest refusal acts ([`check`]): it reads whether any backend serving the
-//! provider now holds a live connection, and logs either
+//! [`FollowUp`] for [`FOLLOW_UP_DELAY`] later. A sign-in the athlete then
+//! completes settles the window ([`forget_refusals`]), so its follow-up stays
+//! silent whatever the athlete does with the connection afterwards. Only the
+//! follow-up of the latest unsettled refusal acts ([`check`]): it reads
+//! whether any backend serving the provider now holds a live connection, and
+//! logs either
 //! [`STILL_NOT_CONNECTED`] at WARN, which the ops Slack alert matches, or
 //! [`RECOVERED`] at INFO.
 //!
@@ -54,7 +57,8 @@ pub const FOLLOW_UP_PATH: &str = "/internal/sign-in/follow-up";
 pub(crate) const FOLLOW_UP_TARGET: &str = "pierre_routes_auth::sign_in_follow_up";
 
 /// The WARN a follow-up writes when the athlete is still not connected.
-/// `infra/environments/dev/provider_sign_in_monitoring.tf` matches it.
+/// The `provider_sign_in_rejected` alert matches it, as the monitoring contract
+/// (`crates/pierre-logging/monitoring-contract.txt`) lists it.
 pub(crate) const STILL_NOT_CONNECTED: &str = "Provider sign-in still not connected after refusals";
 
 /// The INFO a follow-up writes when the athlete connected after all.
@@ -152,7 +156,8 @@ pub(crate) fn last_refusal_key(tenant_id: Uuid, user_id: Uuid, provider: &str) -
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FollowUpVerdict {
     /// A later refusal replaced the one it was queued for, or the record is
-    /// gone (it lapsed, or an earlier delivery of this follow-up acted).
+    /// gone (a completed sign-in settled it, it lapsed, or an earlier
+    /// delivery of this follow-up acted).
     Superseded,
     /// No backend serving the provider holds a live connection.
     StillNotConnected,
@@ -229,13 +234,28 @@ pub async fn check(
         Ok(Some(current)) if current.refused_at_ms == refused_at_ms
     );
     if still_ours {
-        for key in [last_key, refusals_key(tenant_id, user_id, backend)] {
-            if let Err(e) = cache.invalidate(&key).await {
-                warn!(user_id = %user_id, error = %e, "Could not clear a sign-in refusal entry; it lapses on its own");
-            }
-        }
+        forget_refusals(cache, tenant_id, user_id, backend).await;
     }
     Ok(verdict)
+}
+
+/// Forget `user_id`'s refusal window for `provider`: its count and its last
+/// refusal, so the next refusal starts a new window.
+///
+/// A sign-in the athlete completed calls it once the session is stored, so
+/// a refusal they got past is settled there: its follow-up then reads
+/// [`FollowUpVerdict::Superseded`] and pages no one, even when the athlete
+/// disconnects the provider again before it is due. A cache that cannot
+/// clear an entry is a warning; the entry lapses on its own.
+pub(crate) async fn forget_refusals(cache: &Cache, tenant_id: Uuid, user_id: Uuid, provider: &str) {
+    for key in [
+        last_refusal_key(tenant_id, user_id, provider),
+        refusals_key(tenant_id, user_id, provider),
+    ] {
+        if let Err(e) = cache.invalidate(&key).await {
+            warn!(user_id = %user_id, error = %e, "Could not clear a sign-in refusal entry; it lapses on its own");
+        }
+    }
 }
 
 /// Log what a follow-up found.
@@ -334,10 +354,8 @@ impl SignInFollowUps for InProcessFollowUps {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::Path;
-
     use pierre_test_support::log_capture::{capture_events_while, CapturedEvent};
+    use pierre_test_support::monitoring_contract;
     use tracing::Level;
 
     use super::*;
@@ -496,39 +514,35 @@ mod tests {
 
     // A parity check between the log line and the Cloud Monitoring alert that
     // matches it: nothing at runtime joins the two, so the alert's filter and
-    // label extractors are read from the Terraform and compared with the
-    // event this module emits, in both directions.
+    // label extractors are read from the monitoring contract (which
+    // dravr-chantier holds the terraform to) and compared with the event this
+    // module emits, in both directions.
     #[test]
     fn the_ops_alert_matches_the_follow_up_line_and_extracts_every_field_on_it() {
-        let tf_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../infra/environments/dev/provider_sign_in_monitoring.tf");
-        let tf = fs::read_to_string(&tf_path)
-            .unwrap_or_else(|e| panic!("the alert lives at {}: {e}", tf_path.display()));
+        const ALERT: &str = "alert.provider_sign_in_rejected";
         let event = still_not_connected_line();
 
-        assert!(
-            tf.contains(&format!("labels.\"rust.target\"=\"{}\"", event.target)),
-            "the alert filters on the line's target {}",
-            event.target
+        assert_eq!(
+            monitoring_contract::value(&format!("{ALERT}.target_equals"))
+                .expect("the monitoring contract lists this key once"),
+            event.target,
+            "the alert filters on the line's target"
         );
-        let matched = tf
-            .split("jsonPayload.message:\"")
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .expect("the alert matches on the message text");
+        let matched = monitoring_contract::value(&format!("{ALERT}.message_has"))
+            .expect("the monitoring contract lists this key once");
         let message = event.message().expect("the line has a message");
         assert!(
             message.contains(matched) && !matched.is_empty(),
             "the alert's {matched:?} matches the line {message:?}"
         );
+        let extracted = monitoring_contract::values(&format!("{ALERT}.extract"));
         for field in event.fields.keys().filter(|key| *key != "message") {
             assert!(
-                tf.contains(&format!("EXTRACT(jsonPayload.{field})")),
+                extracted.contains(&field.as_str()),
                 "the alert extracts the line's {field} field"
             );
         }
-        for extracted in tf.split("EXTRACT(jsonPayload.").skip(1) {
-            let field = extracted.split(')').next().unwrap_or_default();
+        for field in extracted {
             assert!(
                 event.field(field).is_some(),
                 "the alert extracts {field}, which the line does not carry"

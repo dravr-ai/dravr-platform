@@ -41,8 +41,9 @@ use super::impersonation::session_columns;
 /// A credential a write revokes, as the sessions bound to it are found.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RevokedCredential<'a> {
-    /// The refresh family the stored token (by its HMAC) belongs to.
-    FamilyOfToken(&'a str),
+    /// The refresh family the stored token belongs to, by the two digests a
+    /// lookup binds (the primary Index key's and the other live one's).
+    FamilyOfToken(&'a [String; 2]),
     /// Every refresh family a user holds through one client in one tenant.
     ClientFamilies {
         /// The tenant, as `oauth2_refresh_tokens.tenant_id` stores it.
@@ -86,7 +87,7 @@ macro_rules! end_grant_sessions_sql {
 
 /// The sessions bound to the family of one stored token (`$2`, its HMAC).
 pub(crate) const END_FAMILY_OF_TOKEN_SESSIONS_SQL: &str =
-    end_grant_sessions_sql!("SELECT family_id FROM oauth2_refresh_tokens WHERE token = $2");
+    end_grant_sessions_sql!("SELECT family_id FROM oauth2_refresh_tokens WHERE token IN ($2, $3)");
 
 /// The sessions bound to any family of one user (`$3`) through one client
 /// (`$4`) in one tenant (`$2`).
@@ -236,10 +237,11 @@ macro_rules! impl_support_binding_ends {
                 };
                 let now = Timestamp::now();
                 let query = match revoked {
-                    RevokedCredential::FamilyOfToken(token_hash) => {
+                    RevokedCredential::FamilyOfToken([primary, other]) => {
                         sqlx::query(END_FAMILY_OF_TOKEN_SESSIONS_SQL)
                             .bind(now)
-                            .bind(token_hash)
+                            .bind(primary)
+                            .bind(other)
                     }
                     RevokedCredential::ClientFamilies {
                         tenant_id,

@@ -31,8 +31,7 @@ use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::models::{Tenant, TenantId, User};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_identity::oauth2::{OAuth2Context, OAuth2Routes};
-use pierre_test_support::log_capture;
-use regex::Regex;
+use pierre_test_support::{log_capture, monitoring_contract};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
@@ -363,18 +362,15 @@ async fn only_a_live_grant_of_its_own_client_counts() {
     assert_eq!(own.status(), 200, "{}", own.body_text());
 }
 
-/// `public_mcp_monitoring.tf` alerts on the words of this refusal. Reworded on
-/// one side only, the alert would never fire and nothing else would say so.
+/// The `oauth_token_user_limited` metric alerts on the words of this refusal,
+/// as the monitoring contract lists them. Reworded on one side only, the alert
+/// would never fire and nothing else would say so.
 #[tokio::test]
 async fn the_refusal_the_alert_reads_is_the_one_the_server_logs() {
-    let terraform = include_str!("../../../../infra/environments/dev/public_mcp_monitoring.tf");
-    let filter = Regex::new(
-        r#"(?s)resource "google_logging_metric" "oauth_token_user_limited" \{.*?jsonPayload\.message=~"\^([^"]+)""#,
-    )
-    .unwrap();
-    let wanted = &filter
-        .captures(terraform)
-        .expect("public_mcp_monitoring.tf counts the per-user token refusal")[1];
+    let wanted = monitoring_contract::value("metric.oauth_token_user_limited.message_matches")
+        .expect("the monitoring contract lists this key once")
+        .strip_prefix('^')
+        .expect("the contract anchors the per-user token refusal at the message's start");
 
     let resources = create_test_server_resources().await.unwrap();
     common::init_server_config();

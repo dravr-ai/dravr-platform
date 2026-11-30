@@ -1438,8 +1438,8 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "dravr-arpenteur"
-version = "0.2.0"
-source = "git+https://github.com/dravr-ai/dravr-arpenteur.git?tag=v0.2.0#d8ec76074cca9a96f23ed89330ad0018a99706be"
+version = "0.2.1"
+source = "git+https://github.com/dravr-ai/dravr-arpenteur.git?tag=v0.2.1#f906d7c1a122012c2c18af9d18b4d306a17e34e4"
 dependencies = [
  "dravr-cageux",
  "dravr-tronc",
@@ -1458,8 +1458,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-barrage"
-version = "0.36.0"
-source = "git+https://github.com/dravr-ai/dravr-barrage.git?rev=1400a38d082610d8ecf473981fcc270f9f0d8064#1400a38d082610d8ecf473981fcc270f9f0d8064"
+version = "0.36.1"
+source = "git+https://github.com/dravr-ai/dravr-barrage.git?rev=7b696e6abb99bdad937e995e1d60dba469cf24f7#7b696e6abb99bdad937e995e1d60dba469cf24f7"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4167,6 +4167,7 @@ dependencies = [
 name = "pierre-database"
 version = "0.3.0"
 dependencies = [
+ "arc-swap",
  "async-trait",
  "base64 0.22.1",
  "dravr-arpenteur",

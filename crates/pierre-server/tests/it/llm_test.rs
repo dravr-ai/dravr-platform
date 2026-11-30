@@ -10,6 +10,7 @@
 use pierre_config::environment::LlmProviderType;
 use pierre_llm::config::LlmChain;
 use pierre_llm::{ChatMessage, ChatRequest, LlmCapabilities, MessageRole};
+use pierre_test_support::monitoring_contract;
 
 // ============================================================================
 // LlmCapabilities Tests
@@ -156,87 +157,32 @@ fn every_provider() -> Vec<LlmProviderType> {
     providers
 }
 
-/// The provider names the `llm_chain` input accepts: the quoted strings of
-/// the list its validation hands to `contains`, in `declaration`.
-fn accepted_provider_names(declaration: &str) -> Vec<&str> {
-    let list = declaration
-        .split("contains([")
-        .nth(1)
-        .and_then(|after| after.split(']').next())
-        .unwrap_or_else(|| {
-            panic!("llm_chain no longer validates its provider names against a list: {declaration}")
-        });
-    list.split(',')
-        .map(|name| name.trim().trim_matches('"'))
-        .filter(|name| !name.is_empty())
-        .collect()
-}
-
-/// The variable the server reads is the one the deployment sets, from the
-/// `llm_chain` input, and that input refuses an entry that names no model or
-/// a provider the server does not know.
+/// The variable the server reads is the one the deployment sets, and the
+/// provider names the deployment's `llm_chain` input accepts are exactly the
+/// ones the server builds a provider from.
 ///
 /// A text check on purpose: the two sides are this binary and Cloud Run's
 /// environment, which Terraform writes, and nothing in a test process joins
 /// them. A rename on either side alone leaves production on the default
 /// provider without an error anywhere; a typo in one entry drops that tier
-/// with only a boot warning. The chain's value is a private input, absent
-/// from this repository, so the entry check is the input's own validation,
-/// which fails the plan, and this test pins that the validation is there.
-/// The names that validation accepts are a second copy of the parser's, so
-/// both directions are held here: every accepted name is one the parser
-/// builds a provider from, and every provider's own name is accepted.
+/// with only a boot warning. Both are held through the monitoring contract
+/// (crates/pierre-logging/monitoring-contract.txt): this test holds the
+/// server to it, and dravr-chantier's CI holds the terraform to it (the env
+/// var set from `var.llm_chain`, the input's validations and the list its
+/// validation accepts). The names that validation accepts are a second copy
+/// of the parser's, so both directions are held here: every accepted name is
+/// one the parser builds a provider from, and every provider's own name is
+/// accepted.
 #[test]
 fn test_llm_chain_env_var_is_the_one_the_deployment_sets() {
-    let deployment = include_str!("../../../../infra/environments/dev/main.tf");
-    // Terraform aligns the `=` of neighbouring assignments, so the gap
-    // between the name and the value is any run of spaces.
-    let source = deployment
-        .lines()
-        .find_map(|line| {
-            line.trim_start()
-                .strip_prefix(LlmChain::ENV_VAR)?
-                .trim_start()
-                .strip_prefix('=')
-                .map(str::trim)
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "infra/environments/dev/main.tf no longer sets {}, the variable the \
-                 server builds its LLM chain from",
-                LlmChain::ENV_VAR
-            )
-        });
     assert_eq!(
-        source,
-        "var.llm_chain",
-        "{} is set from the llm_chain input",
-        LlmChain::ENV_VAR
+        monitoring_contract::value("deployment.llm_chain_env")
+            .expect("the monitoring contract lists this key once"),
+        LlmChain::ENV_VAR,
+        "the deployment sets the variable the server builds its LLM chain from"
     );
 
-    let variables = include_str!("../../../../infra/environments/dev/variables.tf");
-    let after_header = variables
-        .split("variable \"llm_chain\"")
-        .nth(1)
-        .unwrap_or_else(|| {
-            panic!("infra/environments/dev/variables.tf no longer declares llm_chain")
-        });
-    let declaration = after_header
-        .split("\nvariable ")
-        .next()
-        .unwrap_or(after_header);
-    assert!(
-        declaration.contains("validation {") && declaration.contains("provider=model"),
-        "llm_chain validates that every entry is provider=model: {declaration}"
-    );
-    assert!(
-        !declaration
-            .lines()
-            .any(|line| line.trim_start().starts_with("default")),
-        "llm_chain has no default, so a plan without the private value fails: {declaration}"
-    );
-
-    let accepted = accepted_provider_names(declaration);
+    let accepted = monitoring_contract::values("deployment.llm_chain_provider");
     for name in &accepted {
         assert!(
             LlmProviderType::parse(name).is_some(),
@@ -265,8 +211,9 @@ fn test_llm_chain_env_var_is_the_one_the_deployment_sets() {
         );
         assert!(
             accepted.contains(&name.as_str()),
-            "llm_chain refuses {name}, a provider the server knows: add it to the list in \
-             infra/environments/dev/variables.tf"
+            "llm_chain refuses {name}, a provider the server knows: add it to \
+             deployment.llm_chain_provider in the monitoring contract (and chantier's llm_chain \
+             validation)"
         );
     }
 }

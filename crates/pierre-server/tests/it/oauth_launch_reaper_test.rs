@@ -25,6 +25,8 @@ use crate::common;
 use common::create_test_server_resources;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::OAuthClientState;
+use pierre_test_support::monitoring_contract;
+use regex::Regex;
 use uuid::Uuid;
 
 /// Build a state row, parameterised on the two axes that decide its fate.
@@ -138,7 +140,8 @@ async fn a_clean_sweep_reports_nothing() {
 /// A text check on purpose. The contract runs between a log line the sweeper
 /// writes and a filter Cloud Monitoring evaluates, and no test can cross that
 /// boundary: the marker is a private constant with no reader in the process,
-/// and the filter is Terraform. Both sides are read as text and compared.
+/// and the filter is Terraform. The sweeper's source is read as text and held
+/// to the monitoring contract, which dravr-chantier holds the filter to.
 #[test]
 fn the_alert_filter_still_matches_the_marker_the_sweeper_emits() {
     let marker = include_str!("../../../pierre-services/src/oauth_launch_sweeper.rs")
@@ -159,10 +162,19 @@ fn the_alert_filter_still_matches_the_marker_the_sweeper_emits() {
         "an empty marker would match every log line"
     );
 
-    let monitoring = include_str!("../../../../infra/environments/dev/monitoring.tf");
+    let filter = monitoring_contract::value("metric.oauth_launches_abandoned.message_matches")
+        .expect("the monitoring contract lists this key once");
     assert!(
-        monitoring.contains(&marker),
-        "infra/environments/dev/monitoring.tf no longer contains the sweeper's marker \
-         {marker:?} — the alert would run forever without ever matching"
+        Regex::new(filter).unwrap().is_match(&marker),
+        "the monitoring contract's oauth_launches_abandoned filter {filter:?} no longer matches \
+         the sweeper's marker {marker:?} — the alert would run forever without ever matching"
+    );
+    // `warn!` with no explicit target logs under the module path of the file
+    // read above, which is the target the alert filters on.
+    assert_eq!(
+        monitoring_contract::value("metric.oauth_launches_abandoned.target_equals")
+            .expect("the monitoring contract lists this key once"),
+        "pierre_services::oauth_launch_sweeper",
+        "the alert filters on the target the sweeper's module logs under"
     );
 }

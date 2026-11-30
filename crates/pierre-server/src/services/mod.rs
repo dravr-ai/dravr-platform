@@ -31,6 +31,8 @@ pub mod conversation_turn_lock;
 // Needs the chat pipeline, which only `client-chat` brings in.
 #[cfg(feature = "client-chat")]
 pub(crate) mod failed_turn_notice;
+/// Key rotation: the per-instance keyring reload and the rotation controller (carnet#1347)
+pub mod key_rotation;
 /// Tracks the detached turns a webhook starts, so shutdown can drain them.
 pub mod turn_lifecycle;
 /// Where a messaging turn is started: in this process, or as a Cloud Tasks request.

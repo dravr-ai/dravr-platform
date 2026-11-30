@@ -46,6 +46,7 @@ use crate::sciotte_prefetch::spawn_activity_prefetch;
 use crate::sciotte_rejection::{log_sign_in_succeeded, sign_in_refused};
 use crate::sciotte_session_reuse::{stored_session_use, StoredSessionUse};
 use crate::sciotte_takeover::takeover_required;
+use crate::sign_in_follow_up::forget_refusals;
 use crate::sign_in_grant::{connected_response, replace_dead_grant};
 use crate::trainingpeaks_account::spawn_login_probe;
 use crate::AuthRoutesContext;
@@ -405,9 +406,10 @@ async fn notify_sciotte_connected(
 /// Store a successful signed-in session in Pierre's encrypted DB and register the
 /// connection.
 ///
-/// After storing, raises `provider.connected`, warms the account's data from
-/// the session (see [`warm_from_session`]) and answers `connected`
-/// ([`connected_response`]).
+/// After storing, settles the refusals before this sign-in
+/// ([`forget_refusals`]), raises `provider.connected`, warms the account's
+/// data from the session (see [`warm_from_session`]) and answers `connected`
+/// ([`connected_response`]). A session that is not stored settles nothing.
 pub(crate) async fn store_sciotte_session(
     resources: &AuthRoutesContext,
     user_id: Uuid,
@@ -425,6 +427,10 @@ pub(crate) async fn store_sciotte_session(
         provider_name,
     )
     .await?;
+    // Stored, so the refusals before this sign-in, whichever way it ran, are
+    // behind the athlete: their follow-up must not page if the athlete
+    // disconnects before it is due.
+    forget_refusals(&resources.cache, tenant_id, user_id, provider_name).await;
 
     notify_sciotte_connected(resources, user_id, tenant_id, provider_name).await;
     replace_dead_grant(

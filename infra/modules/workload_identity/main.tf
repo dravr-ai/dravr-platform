@@ -66,7 +66,7 @@ resource "google_service_account_iam_member" "workload_identity_binding" {
 # repo-wide binding would let any branch's workflow mint owner-equivalent
 # credentials: a branch can edit the workflow and drop the Environment reviewer
 # gate, which is a per-job control. Same scoping as infra/artifacts'
-# terraform_runner_wif.
+# terraform_runner_wif_repository_main.
 # A plan or drift check dispatched from another branch is refused; both run
 # from main on push and on schedule.
 resource "google_service_account_iam_member" "terraform_runner_workload_identity_binding" {

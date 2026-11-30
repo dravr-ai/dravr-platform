@@ -1,5 +1,5 @@
-// ABOUTME: The spent-budget line provider_budget_monitoring.tf alerts on is the one the limiter logs for a foreground read
-// ABOUTME: Drives a real refusal in each share and compares target, message and fields with the Terraform filter
+// ABOUTME: The spent-budget line the provider_budget_spent alert counts is the one the limiter logs for a foreground read
+// ABOUTME: Drives a real refusal in each share and compares target, message and fields with the monitoring contract
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -9,8 +9,9 @@
 
 //! carnet#1491. A log-based alert reads the target and words of a log line.
 //! Reworded or moved on one side only, the alert never fires and nothing says
-//! so, so the test reads the filter out of the Terraform and makes the
-//! limiter log the line: a foreground refusal must match it, and a
+//! so, so the test reads the filter's names from the monitoring contract
+//! (crates/pierre-logging/monitoring-contract.txt) and makes the limiter log
+//! the line: a foreground refusal must match it, and a
 //! background one, the share doing its job, must not.
 
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use pierre_providers::request_budget::{
 };
 use pierre_test_support::db::create_test_db;
 use pierre_test_support::log_capture::{self, CapturedEvent};
-use regex::Regex;
+use pierre_test_support::monitoring_contract;
 
 /// The app the refused requests are signed by.
 const APP: &str = "alert-test-app";
@@ -40,33 +41,21 @@ impl AlertFilter {
 }
 
 fn alert_filter() -> AlertFilter {
-    // Read as data, not code: the Terraform filter and the log line are joined
-    // by nothing at runtime, so this parity check reads one side and makes the
-    // limiter emit the other.
-    let terraform =
-        include_str!("../../../../infra/environments/dev/provider_budget_monitoring.tf");
-    let metric =
-        Regex::new(r#"(?s)resource "google_logging_metric" "provider_budget_spent" \{(.*?)\n\}"#)
-            .unwrap()
-            .captures(terraform)
-            .expect("provider_budget_monitoring.tf has no provider_budget_spent metric")[1]
-            .to_owned();
-    let capture = |pattern: &str, what: &str| {
-        Regex::new(pattern)
-            .unwrap()
-            .captures(&metric)
-            .unwrap_or_else(|| panic!("the provider_budget_spent metric has no {what}"))[1]
-            .to_owned()
-    };
-    let fields = Regex::new(r"EXTRACT\(jsonPayload\.(\w+)\)")
-        .unwrap()
-        .captures_iter(&metric)
-        .map(|c| c[1].to_owned())
-        .collect();
+    // Read as data, not code: the metric's filter and the log line are joined
+    // by nothing at runtime, so this parity check reads the names the contract
+    // lists (and chantier holds the terraform to) and makes the limiter emit
+    // the line.
     AlertFilter {
-        target: capture(r#"labels\."rust\.target"="([^"]+)""#, "rust.target filter"),
-        message: capture(r#"jsonPayload\.message="([^"]+)""#, "message filter"),
-        fields,
+        target: monitoring_contract::value("metric.provider_budget_spent.target_equals")
+            .expect("the monitoring contract lists this key once")
+            .to_owned(),
+        message: monitoring_contract::value("metric.provider_budget_spent.message_equals")
+            .expect("the monitoring contract lists this key once")
+            .to_owned(),
+        fields: monitoring_contract::values("metric.provider_budget_spent.extract")
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
     }
 }
 

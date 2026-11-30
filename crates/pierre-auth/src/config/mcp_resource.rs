@@ -396,22 +396,23 @@ mod tests {
         );
     }
 
-    /// The dev environment's MCP resource, read from where terraform sets it.
+    /// The dev environment's MCP resource, as the monitoring contract lists it.
     fn dev_mcp_resource_url() -> &'static str {
         // A parity check: the value is set only in terraform, and nothing at
-        // runtime joins it to the copy nginx serves, so the file is read.
-        include_str!("../../../../infra/environments/dev/terraform.tfvars")
+        // runtime joins it to the copy nginx serves, so the contract both
+        // sides are held to is read (dravr-chantier holds its tfvars to it).
+        include_str!("../../../pierre-logging/monitoring-contract.txt")
             .lines()
             .find_map(|line| {
                 line.trim()
-                    .strip_prefix("mcp_resource_url")?
+                    .strip_prefix("deployment.mcp_resource_url")?
                     .trim_start()
                     .strip_prefix('=')?
                     .trim()
                     .strip_prefix('"')?
                     .strip_suffix('"')
             })
-            .expect("infra/environments/dev/terraform.tfvars sets mcp_resource_url")
+            .expect("the monitoring contract lists deployment.mcp_resource_url")
     }
 
     /// The frontend's nginx answers a request to the MCP endpoint that carries
