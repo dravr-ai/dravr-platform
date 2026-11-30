@@ -97,6 +97,17 @@ impl TurnSeat {
         matches!(self, Self::Subject | Self::UnreachedThread | Self::NoTools)
     }
 
+    /// Whether the platform may read the caller's own activities into the
+    /// turn's prompt before the model runs.
+    ///
+    /// On the caller's own seat, and never on [`Self::NoTools`]: that turn
+    /// is handed everything it may know, and the prefetch is a tool run the
+    /// seat refuses, whose refusal would reach the model as loaded data.
+    #[must_use]
+    pub const fn prefetches_callers_activities(self) -> bool {
+        matches!(self, Self::Subject | Self::UnreachedThread)
+    }
+
     /// Whether `tool_name` is withheld on this seat.
     ///
     /// An unknown tool is not withheld here: the executor already refuses a
@@ -1097,6 +1108,22 @@ mod tests {
                 TurnSeat::NoTools.sender_is_subject(),
                 "bug: the turn is no longer its sender's own"
             );
+            assert!(
+                !TurnSeat::NoTools.prefetches_callers_activities(),
+                "bug: a turn offered no tool has its sender's activities read into its prompt"
+            );
+            for seat in [TurnSeat::Subject, TurnSeat::UnreachedThread] {
+                assert!(
+                    seat.prefetches_callers_activities(),
+                    "bug: {seat:?} lost the prefetch of its sender's own activities"
+                );
+            }
+            for seat in [TurnSeat::Coach, TurnSeat::AthleteThread] {
+                assert!(
+                    !seat.prefetches_callers_activities(),
+                    "bug: {seat:?} reads its sender's activities into a turn about someone else"
+                );
+            }
         }
 
         // carnet#1511 call 30: the grant taint refuses what a turn's topic
