@@ -4880,6 +4880,15 @@
     "check_in_answer": {
       "prompt": "A minha resposta ao acompanhamento de hoje: {0}. Lê a minha sessão prevista para hoje, se tiver uma, e o que os meus serviços ligados registaram recentemente (treinos, sono, recuperação), e depois propõe em duas ou três frases o que faço hoje: manter a sessão, aliviá-la ou descansar, citando só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Se assinalei dor ou doença, não faças diagnósticos: propõe descanso ou movimento leve, e consultar um profissional de saúde se persistir. Se disse que estou em viagem, adapta o dia ao que posso fazer longe de casa. Sem títulos, menos de 90 palavras.",
       "coached_prompt": "A minha resposta ao acompanhamento de hoje: {0}. Lê a sessão que o meu treinador humano previu para hoje e o que os meus serviços ligados registaram recentemente (treinos, sono, recuperação), e depois propõe em duas ou três frases o que faço hoje: manter a sessão, aliviá-la ou descansar, citando só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Diz claramente que é uma proposta que o meu treinador humano decide, e que o plano dele se mantém enquanto não responder. Se assinalei dor, doença ou uma pausa, o meu treinador humano já foi avisado: não faças diagnósticos, propõe descanso ou movimento leve até ele responder. Sem títulos, menos de 90 palavras."
+    },
+    "baseline_nudge": {
+      "message": "Estás há {0} sem sessão. É mais do que qualquer pausa que fizeste nas {1} semanas anteriores: a mais longa durou {2}. A tua última sessão: {3}.",
+      "message_no_break": "Estás há {0} sem sessão. Nas {1} semanas anteriores nunca passaste um dia inteiro sem uma. A tua última sessão: {2}.",
+      "days": "{0} dias",
+      "days_one": "1 dia",
+      "rate": "Costumas treinar {0} dias por semana.",
+      "rate_one": "Costumas treinar 1 dia por semana.",
+      "close": "É uma contagem, não um julgamento, e não tento adivinhar o porquê. Se quiseres retomar, diz-me e encontramos uma forma fácil de voltar. Para parar estas mensagens, diz-me, ou pausa «Pausas invulgares» nas Definições, em Rotinas."
     }
   },
   "profile": {
@@ -5322,14 +5331,16 @@
       "name": {
         "checkIn": "Acompanhamento",
         "morningBrief": "Resumo da manhã",
-        "untitled": "Rotina sem título"
+        "untitled": "Rotina sem título",
+        "baselineNudge": "Pausas invulgares"
       },
       "about": {
         "checkIn": "Uma nota curta sobre o teu treino recente, na tua própria conversa.",
         "morningBrief": "Quem precisa da tua atenção hoje, a partir da tua fila A tratar.",
         "athlete": "Sobre {{name}}",
         "roster": "Sobre os teus atletas",
-        "formerAthlete": "Sobre um atleta que já não está na tua lista"
+        "formerAthlete": "Sobre um atleta que já não está na tua lista",
+        "baselineNudge": "Avisa-te quando uma pausa é mais longa do que o habitual para ti, a partir das tuas últimas 8 semanas de sessões."
       },
       "state": {
         "active": "Ativa",
@@ -5398,7 +5409,13 @@
         "swimming": "Depois de cada treino de natação",
         "swimmingMin": "Depois de cada treino de natação de {{minutes}} min ou mais"
       },
-      "emptyCoach": "Também podes pedir uma sobre os teus atletas, por exemplo: «Todas as segundas de manhã, diz-me quem treinou menos do que o habitual.»"
+      "emptyCoach": "Também podes pedir uma sobre os teus atletas, por exemplo: «Todas as segundas de manhã, diz-me quem treinou menos do que o habitual.»",
+      "baseline": {
+        "paused": "Em pausa. O Dravr não lê nada para isto. Para a voltar a ligar, pede ao teu agente.",
+        "standingBy": "Em espera enquanto partilhas o teu treino com um treinador humano. O Dravr não lê nada para isto.",
+        "pointer": "O Dravr também pode avisar-te quando uma pausa é mais longa do que o habitual para ti. Pede ao teu agente.",
+        "deleteConfirm": "Eliminar Pausas invulgares? O Dravr deixa de ler o teu padrão para isto."
+      }
     },
     "event": {
       "any": "depois de cada atividade que sincronizares",
@@ -5409,6 +5426,29 @@
       "cycling_min": "depois de cada saída de bicicleta de {0} minutos ou mais",
       "swimming": "depois de cada treino de natação que sincronizares",
       "swimming_min": "depois de cada treino de natação de {0} minutos ou mais"
+    },
+    "baseline": {
+      "card": {
+        "heading": "Rotina por confirmar: Pausas invulgares",
+        "what": "O quê: o Dravr avisa-te quando uma pausa no teu treino é mais longa do que o habitual para ti.",
+        "how": "Como: o Dravr aprende o teu padrão a partir das datas das tuas sessões registadas nas tuas últimas 8 semanas (com que frequência treinas, quanto duram as tuas pausas) e compara com ele a tua pausa atual todas as manhãs.",
+        "declared": "Nas manhãs em que a tua pausa é invulgar, o Dravr lê também as tuas respostas ao acompanhamento desde a tua última sessão: se indicaste aí uma doença, uma lesão ou uma viagem, não diz nada sobre essa pausa. Não lê mais nada para isto.",
+        "profiling": "Isto é definição de perfis ao abrigo da lei de privacidade do Quebeque: fica desligado a menos que o ligues aqui.",
+        "effect": "Escreve-te no máximo uma vez por pausa, com os números e nunca um palpite sobre o porquê. Precisa de pelo menos 4 semanas do teu treino antes de dizer alguma coisa.",
+        "who": "Quem vê: só tu. A mensagem é escrita pelo Dravr a partir dos números, não por um modelo de IA. Chega à tua conversa com o teu agente, que a pode ler aí como qualquer outra mensagem.",
+        "stop": "Para parar: pausa-a ou elimina-a nas Definições, em Rotinas, ou diz-me. O Dravr deixa então de ler o teu padrão para isto.",
+        "policy": "Os teus direitos e mais detalhes: {0}",
+        "turn_on": "Ligar",
+        "no_thanks": "Não, obrigado",
+        "confirmed": "Feito. Pausas invulgares está ligada. Verifica todas as manhãs às {0} ({1}). Pausa-a ou elimina-a nas Definições, em Rotinas, ou diz-me para a desligar.",
+        "declined": "Sem problema. Fica desligada, e o Dravr não lê nada para isto. Pede-me se mudares de ideias.",
+        "status_on": "Pausas invulgares está ligada. Verifica todas as manhãs às {0} ({1}).",
+        "turn_off": "Desligar",
+        "keep_on": "Manter ligada",
+        "turned_off": "Feito. Pausas invulgares está desligada, e o Dravr já não lê o teu padrão para isto.",
+        "kept_on": "Fica ligada.",
+        "coached": "Esta é para atletas que treinam sem treinador humano no Dravr. Tu partilhas o teu treino com um treinador humano. Se ele é avisado das pausas invulgares é uma escolha tua, nas definições desse grupo."
+      }
     }
   },
   "settings": {

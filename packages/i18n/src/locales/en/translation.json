@@ -4880,6 +4880,15 @@
     "check_in_answer": {
       "prompt": "My answer to today's check-in: {0}. Read today's planned session, if I have one, and what my connected services recorded recently (workouts, sleep, recovery), then propose what I do today in two or three sentences: keep the session, ease it, or rest, quoting only figures you actually fetched. Describe load against my usual level, never as a risk. If I reported pain or illness, don't diagnose: suggest rest or easy movement, and seeing a health professional if it persists. If I said I'm travelling, fit the day to what I can do away from home. No headings, under 90 words.",
       "coached_prompt": "My answer to today's check-in: {0}. Read the session my human coach planned for today and what my connected services recorded recently (workouts, sleep, recovery), then propose what I do today in two or three sentences: keep the session, ease it, or rest, quoting only figures you actually fetched. Describe load against my usual level, never as a risk. Say plainly that this is a proposal for my human coach to decide, and that their plan stands until they answer. If I reported pain, illness or a pause, my human coach has already been told: don't diagnose, suggest rest or easy movement until they answer. No headings, under 90 words."
+    },
+    "baseline_nudge": {
+      "message": "You’ve had no session for {0}. That is longer than any break you took in the {1} weeks before: the longest was {2}. Your last session was on {3}.",
+      "message_no_break": "You’ve had no session for {0}. In the {1} weeks before, you never went a full day without one. Your last session was on {2}.",
+      "days": "{0} days",
+      "days_one": "1 day",
+      "rate": "You usually train {0} days a week.",
+      "rate_one": "You usually train 1 day a week.",
+      "close": "That is a count, not a judgement, and I don’t guess at why. If you want to get going again, tell me and we’ll find an easy way back in. To stop these messages, tell me, or pause “Unusual breaks” in Settings, under Routines."
     }
   },
   "profile": {
@@ -5322,14 +5331,16 @@
       "name": {
         "checkIn": "Check-in",
         "morningBrief": "Morning brief",
-        "untitled": "Untitled routine"
+        "untitled": "Untitled routine",
+        "baselineNudge": "Unusual breaks"
       },
       "about": {
         "checkIn": "A short note on your recent training, in your own thread.",
         "morningBrief": "Who needs your attention today, from your To handle queue.",
         "athlete": "About {{name}}",
         "roster": "About your athletes",
-        "formerAthlete": "About an athlete no longer on your roster"
+        "formerAthlete": "About an athlete no longer on your roster",
+        "baselineNudge": "Tells you when a break is longer than usual for you, from your last 8 weeks of sessions."
       },
       "state": {
         "active": "Active",
@@ -5398,7 +5409,13 @@
         "swimming": "After every swim",
         "swimmingMin": "After every swim of {{minutes}} min or more"
       },
-      "emptyCoach": "You can also ask for one about your athletes, for example: “Every Monday morning, tell me who trained less than usual.”"
+      "emptyCoach": "You can also ask for one about your athletes, for example: “Every Monday morning, tell me who trained less than usual.”",
+      "baseline": {
+        "paused": "Paused. Dravr reads nothing for it. To turn it back on, ask your agent.",
+        "standingBy": "On hold while you share your training with a human coach. Dravr reads nothing for it.",
+        "pointer": "Dravr can also tell you when a break is longer than usual for you. Ask your agent.",
+        "deleteConfirm": "Delete Unusual breaks? Dravr stops reading your pattern for it."
+      }
     },
     "event": {
       "any": "after every activity you sync",
@@ -5409,6 +5426,29 @@
       "cycling_min": "after every ride of {0} minutes or more",
       "swimming": "after every swim you sync",
       "swimming_min": "after every swim of {0} minutes or more"
+    },
+    "baseline": {
+      "card": {
+        "heading": "Routine to confirm: Unusual breaks",
+        "what": "What: Dravr tells you when a break in your training is longer than usual for you.",
+        "how": "How: Dravr learns your pattern from the dates of your recorded sessions over your last 8 weeks (how often you train, how long your breaks last) and compares your current break with it every morning.",
+        "declared": "On a morning when your break is unusual, Dravr also reads your check-in answers since your last session: if you said you were ill, injured or travelling, it stays quiet for that break. It reads nothing else for this.",
+        "profiling": "This is profiling under Québec privacy law: it stays off unless you turn it on here.",
+        "effect": "It writes to you at most once per break, with the counts and never a guess at why. It needs at least 4 weeks of your training before it says anything.",
+        "who": "Who sees it: only you. The message is written by Dravr from the counts, not by an AI model. It lands in your conversation with your agent, who can read it there like any other message.",
+        "stop": "To stop: pause or delete it in Settings, under Routines, or tell me. Dravr then stops reading your pattern for it.",
+        "policy": "Your rights and more detail: {0}",
+        "turn_on": "Turn on",
+        "no_thanks": "No thanks",
+        "confirmed": "Done. Unusual breaks is on. It checks every morning at {0} ({1}). Pause or delete it in Settings, under Routines, or tell me to turn it off.",
+        "declined": "No problem. It stays off, and Dravr reads nothing for it. Ask me if you change your mind.",
+        "status_on": "Unusual breaks is on. It checks every morning at {0} ({1}).",
+        "turn_off": "Turn off",
+        "keep_on": "Keep on",
+        "turned_off": "Done. Unusual breaks is off, and Dravr no longer reads your pattern for it.",
+        "kept_on": "It stays on.",
+        "coached": "This one is for athletes who train without a human coach on Dravr. You share your training with one. Whether they are told about unusual breaks is your choice, in that group’s settings."
+      }
     }
   },
   "settings": {

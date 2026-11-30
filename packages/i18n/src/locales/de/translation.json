@@ -4880,6 +4880,15 @@
     "check_in_answer": {
       "prompt": "Meine Antwort auf den heutigen Check-in: {0}. Lies meine für heute geplante Einheit, falls ich eine habe, und was meine verbundenen Dienste zuletzt aufgezeichnet haben (Einheiten, Schlaf, Erholung), und schlag mir dann in zwei oder drei Sätzen vor, was ich heute mache: die Einheit beibehalten, sie erleichtern oder ruhen, nur mit Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn ich Schmerzen oder Krankheit gemeldet habe, stell keine Diagnose: schlag Ruhe oder leichte Bewegung vor und, falls es anhält, eine medizinische Fachperson. Wenn ich auf Reisen bin, pass den Tag an das an, was ich unterwegs machen kann. Keine Überschriften, unter 90 Wörtern.",
       "coached_prompt": "Meine Antwort auf den heutigen Check-in: {0}. Lies die Einheit, die mein menschlicher Coach für heute geplant hat, und was meine verbundenen Dienste zuletzt aufgezeichnet haben (Einheiten, Schlaf, Erholung), und schlag mir dann in zwei oder drei Sätzen vor, was ich heute mache: die Einheit beibehalten, sie erleichtern oder ruhen, nur mit Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Sag klar, dass das ein Vorschlag ist, über den mein menschlicher Coach entscheidet, und dass sein Plan gilt, bis er antwortet. Wenn ich Schmerzen, Krankheit oder eine Pause gemeldet habe, weiß mein menschlicher Coach schon Bescheid: stell keine Diagnose, schlag Ruhe oder leichte Bewegung vor, bis er antwortet. Keine Überschriften, unter 90 Wörtern."
+    },
+    "baseline_nudge": {
+      "message": "Du hast seit {0} keine Einheit aufgezeichnet. Das ist länger als jede Pause in den {1} Wochen davor: Die längste war nach {2} vorbei. Deine letzte Einheit war am {3}.",
+      "message_no_break": "Du hast seit {0} keine Einheit aufgezeichnet. In den {1} Wochen davor gab es keinen ganzen Tag ohne Einheit. Deine letzte Einheit war am {2}.",
+      "days": "{0} Tagen",
+      "days_one": "1 Tag",
+      "rate": "Normalerweise trainierst du an {0} Tagen pro Woche.",
+      "rate_one": "Normalerweise trainierst du an 1 Tag pro Woche.",
+      "close": "Das ist eine Zählung, kein Urteil, und ich rate nicht, warum. Wenn du wieder einsteigen willst, sag es mir, und wir finden einen leichten Weg zurück. Um diese Nachrichten zu beenden, sag es mir oder pausiere „Ungewöhnliche Pausen“ in den Einstellungen unter Routinen."
     }
   },
   "profile": {
@@ -5322,14 +5331,16 @@
       "name": {
         "checkIn": "Check-in",
         "morningBrief": "Morgen-Briefing",
-        "untitled": "Routine ohne Titel"
+        "untitled": "Routine ohne Titel",
+        "baselineNudge": "Ungewöhnliche Pausen"
       },
       "about": {
         "checkIn": "Eine kurze Notiz zu deinem letzten Training, in deiner eigenen Unterhaltung.",
         "morningBrief": "Wer heute deine Aufmerksamkeit braucht, aus deiner Liste „Zu erledigen“.",
         "athlete": "Über {{name}}",
         "roster": "Über deine Athleten",
-        "formerAthlete": "Über einen Athleten, der nicht mehr auf deiner Liste ist"
+        "formerAthlete": "Über einen Athleten, der nicht mehr auf deiner Liste ist",
+        "baselineNudge": "Sagt dir Bescheid, wenn eine Pause länger ist als für dich üblich, anhand deiner Einheiten der letzten 8 Wochen."
       },
       "state": {
         "active": "Aktiv",
@@ -5398,7 +5409,13 @@
         "swimming": "Nach jeder Schwimmeinheit",
         "swimmingMin": "Nach jeder Schwimmeinheit von {{minutes}} Min. oder mehr"
       },
-      "emptyCoach": "Du kannst auch um eine über deine Athleten bitten, zum Beispiel: „Sag mir jeden Montagmorgen, wer weniger als sonst trainiert hat.“"
+      "emptyCoach": "Du kannst auch um eine über deine Athleten bitten, zum Beispiel: „Sag mir jeden Montagmorgen, wer weniger als sonst trainiert hat.“",
+      "baseline": {
+        "paused": "Pausiert. Dravr liest nichts dafür. Um sie wieder einzuschalten, frag deinen Agenten.",
+        "standingBy": "Ruht, solange du dein Training mit einem menschlichen Coach teilst. Dravr liest nichts dafür.",
+        "pointer": "Dravr kann dir auch Bescheid sagen, wenn eine Pause länger ist als für dich üblich. Frag deinen Agenten.",
+        "deleteConfirm": "Ungewöhnliche Pausen löschen? Dravr liest dein Muster dann nicht mehr dafür."
+      }
     },
     "event": {
       "any": "nach jeder Aktivität, die du synchronisierst",
@@ -5409,6 +5426,29 @@
       "cycling_min": "nach jeder Radfahrt von {0} Minuten oder mehr",
       "swimming": "nach jeder Schwimmeinheit, die du synchronisierst",
       "swimming_min": "nach jeder Schwimmeinheit von {0} Minuten oder mehr"
+    },
+    "baseline": {
+      "card": {
+        "heading": "Routine zum Bestätigen: Ungewöhnliche Pausen",
+        "what": "Was: Dravr sagt dir Bescheid, wenn eine Pause in deinem Training länger ist als für dich üblich.",
+        "how": "Wie: Dravr lernt dein Muster aus den Tagen, an denen du in deinen letzten 8 Wochen Einheiten aufgezeichnet hast (wie oft du trainierst, wie lange deine Pausen dauern), und vergleicht deine aktuelle Pause jeden Morgen damit.",
+        "declared": "An einem Morgen, an dem deine Pause ungewöhnlich ist, liest Dravr auch deine Check-in-Antworten seit deiner letzten Einheit: Hast du dort eine Krankheit, eine Verletzung oder eine Reise angegeben, sagt es zu dieser Pause nichts. Sonst liest es dafür nichts.",
+        "profiling": "Das ist Profiling im Sinne des Datenschutzrechts von Québec: Es bleibt aus, solange du es hier nicht einschaltest.",
+        "effect": "Es schreibt dir höchstens einmal pro Pause, mit den Zahlen und nie mit einer Vermutung über den Grund. Es braucht mindestens 4 Wochen deines Trainings, bevor es etwas sagt.",
+        "who": "Wer es sieht: nur du. Die Nachricht schreibt Dravr aus den Zahlen, kein KI-Modell. Sie landet in deiner Unterhaltung mit deinem Agenten, der sie dort wie jede andere Nachricht lesen kann.",
+        "stop": "Zum Beenden: Pausiere oder lösche sie in den Einstellungen unter Routinen, oder sag es mir. Dravr liest dein Muster dann nicht mehr dafür.",
+        "policy": "Deine Rechte und mehr Details: {0}",
+        "turn_on": "Einschalten",
+        "no_thanks": "Nein danke",
+        "confirmed": "Erledigt. Ungewöhnliche Pausen ist eingeschaltet. Sie prüft jeden Morgen um {0} ({1}). Pausiere oder lösche sie in den Einstellungen unter Routinen, oder sag mir, dass ich sie ausschalten soll.",
+        "declined": "Kein Problem. Sie bleibt aus, und Dravr liest nichts dafür. Frag mich, wenn du es dir anders überlegst.",
+        "status_on": "Ungewöhnliche Pausen ist eingeschaltet. Sie prüft jeden Morgen um {0} ({1}).",
+        "turn_off": "Ausschalten",
+        "keep_on": "Eingeschaltet lassen",
+        "turned_off": "Erledigt. Ungewöhnliche Pausen ist aus, und Dravr liest dein Muster nicht mehr dafür.",
+        "kept_on": "Sie bleibt eingeschaltet.",
+        "coached": "Diese Routine ist für Athleten, die auf Dravr ohne menschlichen Coach trainieren. Du teilst dein Training mit einem menschlichen Coach. Ob er über ungewöhnliche Pausen informiert wird, entscheidest du in den Einstellungen dieser Gruppe."
+      }
     }
   },
   "settings": {
