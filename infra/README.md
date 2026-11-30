@@ -204,13 +204,14 @@ a chat path budgeted for 600s.
 
 ## Cost Guards
 
-Dev runs on scale-to-zero Cloud Run, and the api (2 vCPU, ADR-019) and the
-frontend (1 vCPU) bill CPU even while idle (`cpu_idle = false`). The api is
-internal-only, so every outside probe enters through the frontend and keeps it
-warm too. Two CI gates keep that from turning into a 24/7 bill:
+Dev runs on scale-to-zero Cloud Run, and the api (2 vCPU, ADR-019) bills CPU
+even while idle (`cpu_idle = false`). The frontend bills only while it serves
+a request (`cpu_idle = true`, carnet#1352). The api is internal-only, so every
+outside probe enters through the frontend and keeps the api warm. Two CI gates
+keep that from turning into a 24/7 bill:
 
 - `scripts/ci/check-cpu-idle-adr.sh`: `cpu_idle = false` needs an `ADR-<n>`
-  reference just above it.
+  reference, or a reasoned `# cpu-idle-ok:` line, just above it.
 - `scripts/ci/check-keep-warm-traffic.sh`: every
   `google_monitoring_uptime_check_config` and `google_cloud_scheduler_job`
   needs a `# Idle-cost:` note just above it, saying what it keeps warm and

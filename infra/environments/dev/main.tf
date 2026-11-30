@@ -1275,12 +1275,14 @@ module "frontend" {
   container_port = 8080
   cpu            = "1"
   memory         = "1Gi"
-  # Instance-based billing: this nginx service is the always-up reverse-proxy
-  # front door — every API, OAuth callback, and Firebase /__/ request flows
-  # through it — so allocated-CPU's lower per-second rate beats per-request
-  # (cpu_idle=true) billing. min_instances=0 still keeps it at $0 when idle.
-  # cpu-idle-ok: GCP Active Assist measured allocated CPU ~$14/mo cheaper than per-request billing here.
-  cpu_idle          = false
+  # Request-based billing: nginx does nothing between requests, and a proxied
+  # chat stream is itself a request. Instance-based billing (cpu_idle=false,
+  # 72a898a2b) paid for every idle minute Cloud Run keeps an instance up:
+  # over 31 Oct-30 Nov 2026 it billed 2.33M vCPU-s (~CA$78) while requests
+  # took at most ~58k s, ~2.5% of it (carnet#1352). Request-based CPU costs
+  # ~1.56x more per second, so it only loses past ~64% busy. Prod runs the
+  # same nginx request-based.
+  cpu_idle          = true
   startup_cpu_boost = false
   min_instances     = var.frontend_min_instances
   max_instances     = var.frontend_max_instances
