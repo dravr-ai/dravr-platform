@@ -537,10 +537,6 @@ resource "google_monitoring_alert_policy" "cloud_tasks_refused_turns" {
     display_name = "More than one refusal in five minutes"
 
     condition_threshold {
-      # Not the first refusal: the sweep re-enqueues a refused turn a minute
-      # later, so a lone refusal is a blip the design already absorbs. A
-      # structural fault refuses on every pass and lands several lines inside
-      # one window.
       filter          = "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/${google_logging_metric.cloud_tasks_refused_turns.name}\""
       comparison      = "COMPARISON_GT"
       threshold_value = var.alert_thresholds["turn_loss.cloud_tasks_refused.threshold"]
@@ -621,9 +617,6 @@ resource "google_monitoring_alert_policy" "resume_sweep_unreadable" {
     display_name = "More than one unreadable sweep in five minutes"
 
     condition_threshold {
-      # Not the first failed pass: the sweep runs every minute, so a lone
-      # failed pass costs a minute and heals itself. A repeat inside one
-      # window is a fault that is staying.
       filter          = "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/${google_logging_metric.resume_sweep_unreadable.name}\""
       comparison      = "COMPARISON_GT"
       threshold_value = var.alert_thresholds["turn_loss.resume_sweep_unreadable.threshold"]

@@ -19,10 +19,6 @@
 # dedicated canary account; the ledger entry is sciotte-garmin-login-canary
 # in feature-phases.yaml.
 #
-# Every run is one real Garmin login from prod's egress on one account, so
-# the cadence stays at 6 h: the canary signs in no more often than an
-# athlete reconnecting would.
-#
 # The image is not pinned here (the module ignores it); publish-images.yml
 # re-points this job at each new server image, like the seed jobs.
 

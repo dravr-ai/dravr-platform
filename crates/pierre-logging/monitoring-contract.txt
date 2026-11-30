@@ -1,0 +1,122 @@
+# ABOUTME: The log markers and metric names the deployment's monitoring filters on, the one copy both sides are checked against
+# ABOUTME: Names only: never a threshold, window, channel, recipient or id. The platform's tests hold the code to it; dravr-chantier's CI holds its terraform to it
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 dravr.ai
+#
+# A log-based metric or alert matches the words of a log line, and nothing at
+# runtime joins the two: reworded on one side only, the alert stops firing and
+# nothing says so. This file is the seam between the two sides.
+#
+# - The platform side: the tests that name each entry below make the code emit
+#   the line and assert it carries exactly these names (rust target, message,
+#   event, extracted fields), and that the deployment inputs the server reads
+#   are spelled as here. A rename in the code fails those tests until this file
+#   follows.
+# - The terraform side: dravr-chantier's CI checks every filter its monitoring
+#   terraform declares against this file, read at the platform sha deployed to
+#   the environment. A rename in the terraform fails there; a rename here shows
+#   up there as a filter that no longer matches what the deployed code emits.
+#
+# What never goes in this file: thresholds, windows, durations, notification
+# channels, recipients, project or account ids. Those are terraform values and
+# live in dravr-chantier only.
+#
+# Format: one `key = "value"` per line. The value is everything between the
+# first and the last double quote on the line, verbatim, with no escapes (so a
+# trailing space is kept). A key may repeat to list several values. Lines that
+# are blank or start with `#` are ignored.
+#
+# Keys are `<kind>.<terraform resource name>.<field>_<comparison>`, where the
+# comparison is the Cloud Logging one the filter uses: `equals` (=), `matches`
+# (=~, an RE2 regex) or `has` (:, a substring). `extract` lists the jsonPayload
+# fields a metric or alert extracts as labels.
+
+# The deployment inputs the server reads (infra/environments/dev).
+# The MCP resource the OAuth challenge names; public by nature, it is the URL
+# every MCP client connects to.
+deployment.mcp_resource_url = "https://mcp.dravr.ai/mcp"
+# The env var the API builds its LLM chain from, set from the llm_chain input.
+deployment.llm_chain_env = "PIERRE_LLM_CHAIN"
+# The provider names the llm_chain input's validation accepts: exactly the
+# names the server prints for its providers.
+deployment.llm_chain_provider = "groq"
+deployment.llm_chain_provider = "gemini"
+deployment.llm_chain_provider = "local"
+deployment.llm_chain_provider = "openrouter"
+deployment.llm_chain_provider = "cohere"
+deployment.llm_chain_provider = "anthropic"
+deployment.llm_chain_provider = "claude_code"
+deployment.llm_chain_provider = "cursor_agent"
+deployment.llm_chain_provider = "opencode"
+deployment.llm_chain_provider = "copilot"
+deployment.llm_chain_provider = "copilot_headless"
+deployment.llm_chain_provider = "copilot_sdk"
+deployment.llm_chain_provider = "warp_cli"
+deployment.llm_chain_provider = "gemini_cli"
+deployment.llm_chain_provider = "codex_cli"
+deployment.llm_chain_provider = "goose_cli"
+deployment.llm_chain_provider = "cline_cli"
+deployment.llm_chain_provider = "continue_cli"
+deployment.llm_chain_provider = "kiro_cli"
+deployment.llm_chain_provider = "kilo_cli"
+deployment.llm_chain_provider = "router"
+deployment.llm_chain_provider = "openai_api"
+
+# Abandoned OAuth launches (crates/pierre-services/src/oauth_launch_sweeper.rs).
+metric.oauth_launches_abandoned.target_equals = "pierre_services::oauth_launch_sweeper"
+metric.oauth_launches_abandoned.message_matches = "oauth launches expired without completing"
+
+# The public /mcp and /oauth2 surface.
+metric.oauth_token_user_limited.message_matches = "^OAuth token request refused: per-user window full"
+metric.mcp_tool_quota_exceeded.message_matches = "^Tool call quota exceeded: "
+metric.mcp_tool_quota_check_failed.message_matches = "^Failed to check tool call quota, refusing the call: "
+metric.consent_refused.message_matches = "^OAuth authorization refused: "
+alert.consent_refused_awaiting_approval.reason_equals = "the account awaits approval"
+
+# Provider request budgets (crates/pierre-providers, request_budget).
+metric.provider_budget_spent.target_equals = "pierre_providers::request_budget"
+metric.provider_budget_spent.message_equals = "Provider request budget spent"
+metric.provider_budget_spent.extract = "provider"
+metric.provider_budget_spent.extract = "app"
+
+# Claim verification.
+metric.claim_verification_failed.message_matches = "claim verification failed"
+
+# Key material and the database it is read from.
+metric.key_material_failures.event_matches = "^key_material[.]"
+metric.key_store_unavailable.event_equals = "database.key_store_unavailable"
+
+# Route search.
+metric.route_search_unavailable.event_equals = "route_search_unavailable"
+
+# Provider sign-in follow-up (crates/pierre-routes-auth/src/sign_in_follow_up.rs).
+alert.provider_sign_in_rejected.target_equals = "pierre_routes_auth::sign_in_follow_up"
+alert.provider_sign_in_rejected.message_has = "Provider sign-in still not connected after refusals"
+alert.provider_sign_in_rejected.extract = "user_id"
+alert.provider_sign_in_rejected.extract = "tenant_id"
+alert.provider_sign_in_rejected.extract = "provider"
+alert.provider_sign_in_rejected.extract = "backend"
+alert.provider_sign_in_rejected.extract = "refusals"
+alert.provider_sign_in_rejected.extract = "minutes"
+alert.provider_sign_in_rejected.extract = "reason"
+alert.provider_sign_in_rejected.extract = "method_used"
+alert.provider_sign_in_rejected.extract = "account"
+alert.provider_sign_in_rejected.extract = "routes_checked"
+
+# Google's own request logs of a URL that carries a bearer secret, dropped by
+# the _Default sink (crates/pierre-middleware/src/redaction.rs holds the list
+# of secret-bearing URLs every exclusion answers to). Each exclusion is scoped
+# to the load balancer and Cloud Run request logs; chantier checks that scope.
+log_exclusion.garmin_push_request_urls.request_url_has = "/webhooks/garmin/"
+log_exclusion.provider_link_token_request_urls.request_url_matches = "^https?://[^/]+(/api)?/providers/[^?]*[?](.*&)?token="
+log_exclusion.short_link_request_urls.request_url_matches = "^https?://[^/]+/r/[0-9a-f]{32}"
+log_exclusion.takeover_socket_request_urls.request_url_has = "/ws/providers/sciotte/takeover?"
+log_exclusion.messaging_link_request_urls.request_url_matches = "^https?://[^/]+/messaging/link/[A-Za-z0-9]{32}([/?]|$)"
+log_exclusion.viz_request_urls.request_url_has = "/api/viz/"
+log_exclusion.group_invite_request_urls.request_url_matches = "^https?://[^/]+(/api/invites|/groups/join)/"
+log_exclusion.group_invite_request_urls.referer_matches = "^https?://[^/]+/groups/join/"
+log_exclusion.signup_code_request_urls.request_url_matches = "^https?://[^/]+/(signup|register)[?](.*&)?code="
+log_exclusion.signup_code_request_urls.referer_matches = "^https?://[^/]+/(signup|register)[?](.*&)?code="
+log_exclusion.webhook_verify_token_request_urls.request_url_has = "hub.verify_token="
+log_exclusion.firebase_auth_handler_request_urls.request_url_matches = "^https?://[^/]+/__/auth/handler[?](.*&)?code="

@@ -33,6 +33,7 @@ use pierre_core::llm::{
 use pierre_core::models::TenantId;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_test_support::log_capture::{self, CapturedEvent, CapturedLog};
+use pierre_test_support::monitoring_contract;
 use regex::Regex;
 use tracing::Level;
 use uuid::Uuid;
@@ -104,21 +105,17 @@ impl LlmProvider for FailsOnClaim {
 /// The `jsonPayload.message` regex the Cloud Monitoring metric
 /// `dravr-claim-verification-failed` filters on.
 ///
-/// This reads the Terraform source on purpose: the log line and the metric
+/// This reads the monitoring contract on purpose: the log line and the metric
 /// filter live on two sides of a boundary no test can cross (the metric runs
 /// in Cloud Logging), and a reworded line would otherwise stop paging in
-/// silence (.savoir/platform/coding-standards.md, Tests).
+/// silence (.savoir/platform/coding-standards.md, Tests). dravr-chantier holds
+/// the terraform filter to the same contract.
 fn metric_filter() -> Regex {
-    let terraform =
-        include_str!("../../../../infra/environments/dev/claim_verification_monitoring.tf");
-    let pattern = Regex::new(
-        r#"(?s)resource "google_logging_metric" "claim_verification_failed".*?jsonPayload\.message=~"([^"]+)""#,
+    Regex::new(
+        monitoring_contract::value("metric.claim_verification_failed.message_matches")
+            .expect("the monitoring contract lists this key once"),
     )
-    .unwrap();
-    let captures = pattern.captures(terraform).expect(
-        "claim_verification_monitoring.tf must filter the failed metric on jsonPayload.message",
-    );
-    Regex::new(&captures[1]).unwrap()
+    .unwrap()
 }
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────

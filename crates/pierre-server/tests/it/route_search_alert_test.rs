@@ -1,4 +1,4 @@
-// ABOUTME: The unavailable route search route_search_monitoring.tf alerts on is the one line the Overpass walk logs, word for word
+// ABOUTME: The unavailable route search the route_search_unavailable metric counts is the one line the Overpass walk logs, word for word
 // ABOUTME: Runs a walk against a refused instance and pins the athlete-facing error, the tool's text and the structured warning
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -8,8 +8,9 @@
 #![allow(missing_docs)]
 
 //! A log-based alert reads the words of a log line. Reworded on one side only,
-//! the alert never fires and nothing says so, so the test reads the filter out
-//! of the Terraform and makes the walk log the line.
+//! the alert never fires and nothing says so, so the test reads the filter's
+//! event from the monitoring contract (crates/pierre-logging/monitoring-contract.txt)
+//! and makes the walk log the line.
 
 use crate::common;
 use dravr_arpenteur::{OverpassConfig, RouteDiscoveryService};
@@ -18,7 +19,7 @@ use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::http_client::api_inner_client;
 use pierre_core::models::SportType;
 use pierre_core::permissions::scopes::OAuthScope;
-use pierre_test_support::log_capture;
+use pierre_test_support::{log_capture, monitoring_contract};
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use regex::Regex;
 use serde_json::json;
@@ -26,18 +27,12 @@ use tokio::net::TcpListener;
 use tracing::Level;
 use uuid::Uuid;
 
-/// The `event` value the metric in `route_search_monitoring.tf` counts.
+/// The `event` value the `route_search_unavailable` metric counts.
 fn alerted_event() -> String {
     // Read on purpose: a parity check between the log line and the Cloud
     // Monitoring filter that matches it, two artefacts nothing at runtime joins.
-    let terraform = include_str!("../../../../infra/environments/dev/route_search_monitoring.tf");
-    let filter = Regex::new(
-        r#"(?s)resource "google_logging_metric" "route_search_unavailable" \{.*?jsonPayload\.event="([^"]+)""#,
-    )
-    .unwrap();
-    filter
-        .captures(terraform)
-        .expect("route_search_monitoring.tf has no event filter on route_search_unavailable")[1]
+    monitoring_contract::value("metric.route_search_unavailable.event_equals")
+        .expect("the monitoring contract lists this key once")
         .to_owned()
 }
 
