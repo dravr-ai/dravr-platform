@@ -150,7 +150,7 @@ async fn on_sqlite(url: &str) {
         sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
     }
     let sql = sql.expect("the step-up migration is in migrations/");
-    let indexes = |pool: sqlx::SqlitePool| async move {
+    let indexes = |pool: SqlitePool| async move {
         let mut names: Vec<String> = sqlx::query(
             "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'oauth_grant_events'
              AND name NOT LIKE 'sqlite_autoindex%'",
