@@ -19,7 +19,9 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use super::Database;
+use crate::backends::shared::encryption::HasEncryption;
 use crate::backends::shared::enums::{str_to_task_status, task_status_to_str};
+use crate::backends::shared::key_material::StoredSecretKind;
 use crate::repositories::a2a::{
     record_usage_sql, task_columns, usage_history_sql, A2ARepository, ACTIVE_SESSIONS_SQL,
     CLIENT_WINDOW_USAGE_SQL, CREATE_SESSION_SQL, CREATE_TASK_SQL, DEACTIVATE_CLIENT_SQL,
@@ -31,7 +33,7 @@ use crate::repositories::a2a::{
 };
 use crate::repositories::a2a_backend::{
     a2a_column_error, average_millis, i32_from_u32, impl_a2a_repository, list_tasks_sql,
-    u32_from_count, u64_from_sum, TaskListing,
+    open_push_secret, seal_push_secret, u32_from_count, u64_from_sum, TaskListing,
 };
 use crate::repositories::list_columns::TextList;
 use crate::repositories::uuid_columns::TextUuid;

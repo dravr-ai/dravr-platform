@@ -16,6 +16,12 @@ use sqlx::Row;
 use super::messaging_link_states as link_states;
 use super::messaging_reactions as reactions;
 use super::Database;
+use crate::backends::shared::encryption::HasEncryption;
+use crate::backends::shared::key_material::StoredSecretKind;
+use crate::repositories::messaging::channel_secrets::{
+    bot_token_index, bot_token_lookup, open_channel_secret, seal_channel_secrets,
+    BOT_TOKEN_INDEX_PAGE,
+};
 use crate::repositories::messaging::sql::{
     ACTIVE_OTP_LINK_STATE_SQL, AGENT_PROPOSAL_SENT_SQL, CHANNEL_IDENTITY_CLAIMED_SQL,
     CHANNEL_LINK_LOCALE_SQL, CHANNEL_LINK_TENANT_SQL, CLAIM_BACKFILL_PUSH_SQL,
@@ -28,9 +34,10 @@ use crate::repositories::messaging::sql::{
     MARK_CHANNEL_CONFIG_PLATFORM_SCOPE_SQL, PROPOSED_AGENT_IDS_SQL, REKEY_CHANNEL_LINK_SQL,
     REKEY_CHANNEL_SESSIONS_SQL, REKEY_RESUMABLE_TURNS_SQL, RESOLVE_CHANNEL_CONFIG_SQL,
     SESSION_BY_CHANNEL_IDENTITY_SQL, SESSION_BY_CONVERSATION_SQL, SESSION_BY_ID_SQL,
-    SESSION_MESSAGES_SQL, SET_CHANNEL_LINK_LOCALE_SQL, SET_OTP_ON_LINK_STATE_SQL,
-    SET_SESSION_CONVERSATION_SQL, SET_SIGNUP_PENDING_SQL, TOUCH_SESSION_SQL,
-    UPDATE_OUTBOUND_STATUS_SQL, UPSERT_CHANNEL_CONFIG_SQL, USER_CHANNEL_LINK_LOCALE_SQL,
+    SESSION_MESSAGES_SQL, SET_BOT_TOKEN_INDEX_SQL, SET_CHANNEL_LINK_LOCALE_SQL,
+    SET_OTP_ON_LINK_STATE_SQL, SET_SESSION_CONVERSATION_SQL, SET_SIGNUP_PENDING_SQL,
+    TOUCH_SESSION_SQL, UNINDEXED_BOT_TOKENS_SQL, UPDATE_OUTBOUND_STATUS_SQL,
+    UPSERT_CHANNEL_CONFIG_SQL, USER_CHANNEL_LINK_LOCALE_SQL,
 };
 use crate::repositories::messaging::{
     CreateChannelLinkParams, CreateLinkStateParams, CreateSessionParams, EnqueueOutboundParams,

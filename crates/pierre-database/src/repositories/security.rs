@@ -227,7 +227,10 @@ pub(crate) const COUNT_ENCRYPTED_ROWS_SQL: &str = r"
                  + (SELECT COUNT(*) FROM rsa_keypairs)
                  + (SELECT COUNT(*) FROM tenant_oauth_credentials)
                  + (SELECT COUNT(*) FROM strava_oauth_app_pool)
-                 + (SELECT COUNT(*) FROM user_llm_credentials) AS encrypted_rows
+                 + (SELECT COUNT(*) FROM user_llm_credentials)
+                 + (SELECT COUNT(*) FROM messaging_channel_configs)
+                 + (SELECT COUNT(*) FROM user_oauth_app_credentials)
+                 + (SELECT COUNT(*) FROM a2a_push_notification_configs) AS encrypted_rows
             ";
 
 /// Replace a system secret only while it holds the expected value.
@@ -244,7 +247,12 @@ pub(crate) const DELETE_SYSTEM_SECRET_SQL: &str =
 /// key to start after, `$3` the page size), the compare-and-set re-seal
 /// (`$1` new value, `$2` key, `$3` old value, `$4` the row's tenant when the
 /// table has one) and the count under one
-/// version (`$1` its `v{N}:%` pattern, `$2` whether untagged values count).
+/// version (`$1` its `v{N}:%` pattern, `$2` whether untagged values count
+/// as version 1: legacy untagged ciphertext). The columns carnet#1371 sealed
+/// never held untagged ciphertext: an untagged value of theirs is a raw
+/// secret under no key, so their counts bind `$2` and never read it. The
+/// sweep's page still finds those raw values (they are not under the
+/// primary) and seals them.
 /// Every key and AAD column reads back as text on both drivers.
 ///
 /// The page and the count are deployment-wide with no tenant or user key on
@@ -324,6 +332,98 @@ pub(crate) const fn sweep_sql(kind: StoredSecretKind) -> SweepSql {
                      WHERE id = $2 AND api_key_encrypted = $3 AND tenant_id = $4",
             count: "SELECT COUNT(*) AS n FROM user_llm_credentials \
                     WHERE api_key_encrypted LIKE $1 OR ($2 AND api_key_encrypted NOT LIKE '%:%')",
+        },
+        StoredSecretKind::MessagingApiKey => SweepSql {
+            select: "SELECT id AS row_key, tenant_id AS p1, channel_type AS p2, \
+                     CAST(NULL AS TEXT) AS p3, api_key AS sealed FROM messaging_channel_configs \
+                     WHERE api_key IS NOT NULL AND api_key NOT LIKE $1 AND id > $2 \
+                     ORDER BY id LIMIT $3",
+            reseal: "UPDATE messaging_channel_configs SET api_key = $1 \
+                     WHERE id = $2 AND api_key = $3 AND tenant_id = $4",
+            count: "SELECT COUNT(*) AS n FROM messaging_channel_configs \
+                    WHERE api_key IS NOT NULL \
+                    AND api_key LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::MessagingApiSecret => SweepSql {
+            select: "SELECT id AS row_key, tenant_id AS p1, channel_type AS p2, \
+                     CAST(NULL AS TEXT) AS p3, api_secret AS sealed FROM messaging_channel_configs \
+                     WHERE api_secret IS NOT NULL AND api_secret NOT LIKE $1 AND id > $2 \
+                     ORDER BY id LIMIT $3",
+            reseal: "UPDATE messaging_channel_configs SET api_secret = $1 \
+                     WHERE id = $2 AND api_secret = $3 AND tenant_id = $4",
+            count: "SELECT COUNT(*) AS n FROM messaging_channel_configs \
+                    WHERE api_secret IS NOT NULL \
+                    AND api_secret LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::MessagingWebhookSecret => SweepSql {
+            select: "SELECT id AS row_key, tenant_id AS p1, channel_type AS p2, \
+                     CAST(NULL AS TEXT) AS p3, webhook_secret AS sealed FROM messaging_channel_configs \
+                     WHERE webhook_secret IS NOT NULL AND webhook_secret NOT LIKE $1 AND id > $2 \
+                     ORDER BY id LIMIT $3",
+            reseal: "UPDATE messaging_channel_configs SET webhook_secret = $1 \
+                     WHERE id = $2 AND webhook_secret = $3 AND tenant_id = $4",
+            count: "SELECT COUNT(*) AS n FROM messaging_channel_configs \
+                    WHERE webhook_secret IS NOT NULL \
+                    AND webhook_secret LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::MessagingVerifyToken => SweepSql {
+            select: "SELECT id AS row_key, tenant_id AS p1, channel_type AS p2, \
+                     CAST(NULL AS TEXT) AS p3, verify_token AS sealed FROM messaging_channel_configs \
+                     WHERE verify_token IS NOT NULL AND verify_token NOT LIKE $1 AND id > $2 \
+                     ORDER BY id LIMIT $3",
+            reseal: "UPDATE messaging_channel_configs SET verify_token = $1 \
+                     WHERE id = $2 AND verify_token = $3 AND tenant_id = $4",
+            count: "SELECT COUNT(*) AS n FROM messaging_channel_configs \
+                    WHERE verify_token IS NOT NULL \
+                    AND verify_token LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::MessagingBotToken => SweepSql {
+            select: "SELECT id AS row_key, tenant_id AS p1, channel_type AS p2, \
+                     CAST(NULL AS TEXT) AS p3, bot_token AS sealed FROM messaging_channel_configs \
+                     WHERE bot_token IS NOT NULL AND bot_token NOT LIKE $1 AND id > $2 \
+                     ORDER BY id LIMIT $3",
+            reseal: "UPDATE messaging_channel_configs SET bot_token = $1 \
+                     WHERE id = $2 AND bot_token = $3 AND tenant_id = $4",
+            count: "SELECT COUNT(*) AS n FROM messaging_channel_configs \
+                    WHERE bot_token IS NOT NULL \
+                    AND bot_token LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::UserOAuthAppClientSecret => SweepSql {
+            select: "SELECT CAST(id AS TEXT) AS row_key, CAST(NULL AS TEXT) AS p1, \
+                     CAST(user_id AS TEXT) AS p2, provider AS p3, client_secret AS sealed \
+                     FROM user_oauth_app_credentials \
+                     WHERE client_secret NOT LIKE $1 AND CAST(id AS TEXT) > $2 \
+                     ORDER BY CAST(id AS TEXT) LIMIT $3",
+            reseal: "UPDATE user_oauth_app_credentials SET client_secret = $1 \
+                     WHERE CAST(id AS TEXT) = $2 AND client_secret = $3",
+            count: "SELECT COUNT(*) AS n FROM user_oauth_app_credentials \
+                    WHERE client_secret LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::A2aPushToken => SweepSql {
+            // Keyed by its task and config: the table's primary key.
+            select: "SELECT task_id || ':' || config_id AS row_key, CAST(NULL AS TEXT) AS p1, \
+                     task_id AS p2, config_id AS p3, token AS sealed \
+                     FROM a2a_push_notification_configs \
+                     WHERE token IS NOT NULL AND token NOT LIKE $1 \
+                     AND task_id || ':' || config_id > $2 \
+                     ORDER BY task_id || ':' || config_id LIMIT $3",
+            reseal: "UPDATE a2a_push_notification_configs SET token = $1 \
+                     WHERE task_id || ':' || config_id = $2 AND token = $3",
+            count: "SELECT COUNT(*) AS n FROM a2a_push_notification_configs \
+                    WHERE token IS NOT NULL AND token LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
+        },
+        StoredSecretKind::A2aPushAuthCredentials => SweepSql {
+            // Keyed by its task and config: the table's primary key.
+            select: "SELECT task_id || ':' || config_id AS row_key, CAST(NULL AS TEXT) AS p1, \
+                     task_id AS p2, config_id AS p3, auth_credentials AS sealed \
+                     FROM a2a_push_notification_configs \
+                     WHERE auth_credentials IS NOT NULL AND auth_credentials NOT LIKE $1 \
+                     AND task_id || ':' || config_id > $2 \
+                     ORDER BY task_id || ':' || config_id LIMIT $3",
+            reseal: "UPDATE a2a_push_notification_configs SET auth_credentials = $1 \
+                     WHERE task_id || ':' || config_id = $2 AND auth_credentials = $3",
+            count: "SELECT COUNT(*) AS n FROM a2a_push_notification_configs \
+                    WHERE auth_credentials IS NOT NULL AND auth_credentials LIKE $1 AND CAST($2 AS BOOLEAN) IS NOT NULL",
         },
     }
 }
@@ -619,7 +719,7 @@ macro_rules! impl_security_repository {
                     .bind(&row.row_key)
                     .bind(&row.sealed);
                 // The first part is the tenant on every table that has one,
-                // and NULL on the two that do not.
+                // and NULL on those that do not.
                 if let Some(tenant_id) = &row.parts[0] {
                     query = query.bind(tenant_id);
                 }

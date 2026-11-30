@@ -519,6 +519,78 @@ async fn test_a2a_push_notification_config_crud() {
         config.token.as_ref().map(ExposeSecret::expose_secret)
     );
     assert_eq!(fetched.auth_scheme, config.auth_scheme);
+    assert_eq!(
+        fetched.auth_credentials, config.auth_credentials,
+        "the auth credentials read back opened"
+    );
+
+    // At rest both credentials are sealed, never the values (carnet#1371).
+    let at_rest: Vec<(Option<String>, Option<String>)> = match db.backend() {
+        DatabaseBackend::SQLite(sqlite) => sqlx::query_as(
+            "SELECT token, auth_credentials FROM a2a_push_notification_configs \
+             WHERE task_id = $1",
+        )
+        .bind(&task_id)
+        .fetch_all(sqlite.pool())
+        .await
+        .expect("Failed to read the stored push config"),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(pg) => sqlx::query_as(
+            "SELECT token, auth_credentials FROM a2a_push_notification_configs \
+             WHERE task_id = $1",
+        )
+        .bind(&task_id)
+        .fetch_all(pg.pool())
+        .await
+        .expect("Failed to read the stored push config"),
+    };
+    for (column, value, secret) in [
+        ("token", &at_rest[0].0, "client-token"),
+        ("auth_credentials", &at_rest[0].1, "secret"),
+    ] {
+        let value = value.as_deref().expect("the credential is stored");
+        assert!(
+            value.starts_with("v1:") && value != secret,
+            "{column} is stored sealed: {value}"
+        );
+    }
+
+    // A credential written before it was sealed reads back as it is.
+    let raw_token = "UPDATE a2a_push_notification_configs SET token = $1 WHERE task_id = $2";
+    match db.backend() {
+        DatabaseBackend::SQLite(sqlite) => {
+            sqlx::query(raw_token)
+                .bind("legacy-token")
+                .bind(&task_id)
+                .execute(sqlite.pool())
+                .await
+                .expect("Failed to store a raw push token");
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(pg) => {
+            sqlx::query(raw_token)
+                .bind("legacy-token")
+                .bind(&task_id)
+                .execute(pg.pool())
+                .await
+                .expect("Failed to store a raw push token");
+        }
+    }
+    let legacy = repos
+        .a2a
+        .get_push_config(&task_id, "cfg-1")
+        .await
+        .expect("Failed to get push config")
+        .expect("Push config not found");
+    assert_eq!(
+        legacy.token.as_ref().map(ExposeSecret::expose_secret),
+        Some("legacy-token"),
+        "a raw push token reads back as it is"
+    );
+    assert_eq!(
+        legacy.auth_credentials, config.auth_credentials,
+        "the sealed credentials beside it still open"
+    );
 
     // Upsert: same (task_id, config_id) replaces the registration.
     let mut updated = config.clone();

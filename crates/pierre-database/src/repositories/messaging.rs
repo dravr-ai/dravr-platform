@@ -20,6 +20,12 @@ pub use super::messaging_session_chat::SessionChat;
 /// backends; the link-state and reaction statements live beside this module.
 pub(crate) mod sql;
 
+/// The channel config secrets, sealed (carnet#1371).
+pub(crate) mod channel_secrets;
+
+/// The row projections of the one `MessagingRepository` body.
+pub(crate) mod row_projections;
+
 /// Parameters for upserting a messaging channel configuration
 pub struct UpsertChannelConfigParams<'a> {
     /// Unique identifier for this config
@@ -394,6 +400,17 @@ pub trait MessagingRepository: Send + Sync {
         account_id: Option<&str>,
         bot_token: Option<&str>,
     ) -> AppResult<bool>;
+
+    /// Give every config whose bot token has no keyed digest yet its digest:
+    /// rows written before carnet#1371 added `bot_token_index`, which the
+    /// claimed-identity check otherwise matches by the raw token only while
+    /// it is still plaintext. Returns how many configs were keyed; a page of
+    /// up to 500 configs per call.
+    ///
+    /// # Errors
+    /// When the rows cannot be read or written, a sealed token does not
+    /// open, or a digest cannot be made.
+    async fn key_unindexed_bot_tokens(&self) -> AppResult<u64>;
 
     /// Delete a channel configuration
     async fn delete_channel_config(

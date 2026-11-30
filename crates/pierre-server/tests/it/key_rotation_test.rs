@@ -20,16 +20,17 @@ use pierre_auth::keyset::{
 };
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    LlmCredentialRecord, SessionRefreshToken, TenantOAuthCredentials, UserOAuthToken,
+    LlmCredentialRecord, SessionRefreshToken, TenantId, TenantOAuthCredentials, UserOAuthToken,
 };
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::backends::shared::encryption::create_rsa_key_aad_context;
 use pierre_database::backends::shared::key_material::StoredSecretKind;
 use pierre_database::backends::shared::keyring::{KeyFamily, SealDomain};
-use pierre_database::backends::SecurityRepository;
+use pierre_database::backends::{SecurityRepository, UpsertChannelConfigParams};
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::create_test_db_with_key;
 use secrecy::SecretString;
+use serde_json::Value;
 use serial_test::serial;
 use uuid::Uuid;
 
@@ -38,6 +39,10 @@ use crate::common::{self, bootstrap_keys};
 const TEST_MEK: [u8; 32] = [b'r'; 32];
 const POOL_APP: &str = "keyset-pool-app";
 const POOL_SECRET: &str = "pool-client-secret";
+const CHANNEL_CONFIG: &str = "keyset-channel-config";
+/// A Telegram bot token: its own `:` must not read as a version tag.
+const CHANNEL_BOT_TOKEN: &str = "1600:raw-bot-token";
+const CHANNEL_API_KEY: &str = "channel-api-key";
 
 /// A booted database and the manager that loaded its keyset.
 struct Booted {
@@ -120,6 +125,15 @@ async fn stored_pool_secret(database: &Database) -> String {
         database,
         "SELECT client_secret_encrypted AS v FROM strava_oauth_app_pool WHERE client_id = $1",
         POOL_APP,
+    )
+    .await
+}
+
+async fn stored_channel_secret(database: &Database, column: &str) -> String {
+    sql_text(
+        database,
+        &format!("SELECT {column} AS v FROM messaging_channel_configs WHERE id = $1"),
+        CHANNEL_CONFIG,
     )
     .await
 }
@@ -344,6 +358,33 @@ async fn adoption_sweeps_every_row_to_the_primary_then_disables_the_old_key() {
         "kid-plain",
     )
     .await;
+    // A channel config written before its secrets were sealed (carnet#1371):
+    // its Telegram bot token is still the raw token.
+    let channel_tenant = TenantId::generate();
+    repos
+        .messaging
+        .upsert_channel_config(&UpsertChannelConfigParams {
+            id: CHANNEL_CONFIG,
+            tenant_id: channel_tenant,
+            channel_type: "telegram",
+            api_key: Some(CHANNEL_API_KEY),
+            api_secret: None,
+            webhook_secret: None,
+            verify_token: None,
+            account_id: None,
+            phone_number: None,
+            bot_token: Some(CHANNEL_BOT_TOKEN),
+            is_active: true,
+        })
+        .await
+        .unwrap();
+    exec(
+        &booted.database,
+        "UPDATE messaging_channel_configs SET bot_token = $1 WHERE id = $2",
+        CHANNEL_BOT_TOKEN,
+        CHANNEL_CONFIG,
+    )
+    .await;
     assert!(
         stored_pool_secret(&booted.database)
             .await
@@ -389,6 +430,28 @@ async fn adoption_sweeps_every_row_to_the_primary_then_disables_the_old_key() {
             .unwrap(),
         0,
         "bug: a private key is still under v1 after a complete sweep"
+    );
+    for column in ["bot_token", "api_key"] {
+        assert!(
+            stored_channel_secret(&legacy.database, column)
+                .await
+                .starts_with("v2:"),
+            "bug: the sweep did not seal the channel's {column} under v2"
+        );
+    }
+    let channel = repos_of(&legacy)
+        .messaging
+        .get_channel_config(channel_tenant, "telegram")
+        .await
+        .unwrap()
+        .expect("the channel config is stored");
+    assert_eq!(
+        (&channel["bot_token"], &channel["api_key"]),
+        (
+            &Value::from(CHANNEL_BOT_TOKEN),
+            &Value::from(CHANNEL_API_KEY)
+        ),
+        "bug: the swept channel secrets do not open to what was stored"
     );
     let pem = legacy
         .security()
@@ -536,6 +599,23 @@ async fn a_reseal_reaches_a_row_only_under_its_own_tenant() {
         })
         .await
         .unwrap();
+    repos
+        .messaging
+        .upsert_channel_config(&UpsertChannelConfigParams {
+            id: CHANNEL_CONFIG,
+            tenant_id,
+            channel_type: "telegram",
+            api_key: None,
+            api_secret: None,
+            webhook_secret: None,
+            verify_token: None,
+            account_id: None,
+            phone_number: None,
+            bot_token: Some(CHANNEL_BOT_TOKEN),
+            is_active: true,
+        })
+        .await
+        .unwrap();
     let security = booted.security();
 
     for kind in [
@@ -543,6 +623,7 @@ async fn a_reseal_reaches_a_row_only_under_its_own_tenant() {
         StoredSecretKind::OAuthRefreshToken,
         StoredSecretKind::TenantOAuthClientSecret,
         StoredSecretKind::LlmApiKey,
+        StoredSecretKind::MessagingBotToken,
     ] {
         let rows = security
             .sealed_rows_not_under(kind, 2, "", 10)

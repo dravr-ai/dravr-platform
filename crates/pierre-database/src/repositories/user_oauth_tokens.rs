@@ -34,9 +34,7 @@ use std::fmt::Display;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::{
-    ConnectionStatus, StravaPoolApp, StravaSeatHolder, UserOAuthApp, UserOAuthToken,
-};
+use pierre_core::models::{ConnectionStatus, StravaPoolApp, StravaSeatHolder, UserOAuthToken};
 use uuid::Uuid;
 
 use crate::backends::shared::encryption::{decrypt_oauth_token, HasEncryption};
@@ -353,32 +351,6 @@ pub(crate) const REFRESH_TOKEN_SQL: &str = r"
               AND id = $8 AND updated_at = $9
             ";
 
-/// Register or replace a user's own OAuth app for a provider.
-pub(crate) const STORE_USER_OAUTH_APP_SQL: &str = r"
-            INSERT INTO user_oauth_app_credentials (id, user_id, provider, client_id, client_secret, redirect_uri, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-            ON CONFLICT (user_id, provider) DO UPDATE SET
-                client_id = EXCLUDED.client_id,
-                client_secret = EXCLUDED.client_secret,
-                redirect_uri = EXCLUDED.redirect_uri,
-                updated_at = EXCLUDED.updated_at
-            ";
-
-/// A user's own OAuth app for one provider.
-pub(crate) const GET_USER_OAUTH_APP_SQL: &str = r"
-            SELECT id, user_id, provider, client_id, client_secret, redirect_uri, created_at, updated_at
-            FROM user_oauth_app_credentials
-            WHERE user_id = $1 AND provider = $2
-            ";
-
-/// Every OAuth app a user registered, by provider.
-pub(crate) const LIST_USER_OAUTH_APPS_SQL: &str = r"
-            SELECT id, user_id, provider, client_id, client_secret, redirect_uri, created_at, updated_at
-            FROM user_oauth_app_credentials
-            WHERE user_id = $1
-            ORDER BY provider
-            ";
-
 /// Remove a user's own OAuth app for a provider.
 pub(crate) const REMOVE_USER_OAUTH_APP_SQL: &str = r"
             DELETE FROM user_oauth_app_credentials
@@ -562,43 +534,6 @@ where
             .try_get("last_active")
             .map_err(|e| column_error("last_active", e))?,
         counts_as_seat: counts != 0,
-    })
-}
-
-/// Decode one `user_oauth_app_credentials` row. `user_id` is read by the
-/// caller through its backend's codec.
-///
-/// # Errors
-/// Returns a database error naming the first column that cannot be decoded.
-pub(crate) fn user_oauth_app_from_row<R>(row: &R, user_id: Uuid) -> AppResult<UserOAuthApp>
-where
-    R: sqlx::Row,
-    for<'a> &'a str: sqlx::ColumnIndex<R>,
-    String: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
-    Timestamp: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
-{
-    Ok(UserOAuthApp {
-        id: row.try_get("id").map_err(|e| column_error("id", e))?,
-        user_id,
-        provider: row
-            .try_get("provider")
-            .map_err(|e| column_error("provider", e))?,
-        client_id: row
-            .try_get("client_id")
-            .map_err(|e| column_error("client_id", e))?,
-        client_secret: SecretString::from(
-            row.try_get::<String, _>("client_secret")
-                .map_err(|e| column_error("client_secret", e))?,
-        ),
-        redirect_uri: row
-            .try_get("redirect_uri")
-            .map_err(|e| column_error("redirect_uri", e))?,
-        created_at: row
-            .try_get("created_at")
-            .map_err(|e| column_error("created_at", e))?,
-        updated_at: row
-            .try_get("updated_at")
-            .map_err(|e| column_error("updated_at", e))?,
     })
 }
 
@@ -1051,12 +986,13 @@ macro_rules! impl_oauth_token_repository {
                 client_secret: &str,
                 redirect_uri: &str,
             ) -> AppResult<()> {
+                let sealed = seal_user_oauth_app_secret(self, user_id, provider, client_secret)?;
                 sqlx::query(STORE_USER_OAUTH_APP_SQL)
                     .bind(Uuid::new_v4().to_string())
                     .bind($ids::bind(user_id))
                     .bind(provider)
                     .bind(client_id)
-                    .bind(client_secret)
+                    .bind(sealed)
                     .bind(redirect_uri)
                     .bind(Timestamp::now())
                     .execute(self.pool())
@@ -1082,7 +1018,7 @@ macro_rules! impl_oauth_token_repository {
                         AppError::database(format!("Failed to query user OAuth app: {e}"))
                     })?;
 
-                row.map(|row| user_oauth_app_from_row(&row, $ids::read(&row, "user_id")?))
+                row.map(|row| user_oauth_app_from_row(self, &row, $ids::read(&row, "user_id")?))
                     .transpose()
             }
 
@@ -1096,7 +1032,7 @@ macro_rules! impl_oauth_token_repository {
                     })?;
 
                 rows.iter()
-                    .map(|row| user_oauth_app_from_row(row, $ids::read(row, "user_id")?))
+                    .map(|row| user_oauth_app_from_row(self, row, $ids::read(row, "user_id")?))
                     .collect()
             }
 

@@ -62,6 +62,25 @@ pub async fn seed_from_config(
     }
 }
 
+/// Give the stored bot tokens their keyed digest on startup: the configs a
+/// tenant registered before carnet#1371 added `bot_token_index`.
+///
+/// Until then the claimed-identity check matches such a row by its raw
+/// token, which only works while the token is still plaintext; once the
+/// rotation sweep seals it, only the digest finds it. One page per start
+/// covers every deployment's handful of channels, and a config left over is
+/// keyed at the next start. A failure is logged and never stops the server.
+pub async fn key_bot_token_digests(repos: &RepositoryRegistry) {
+    match repos.messaging.key_unindexed_bot_tokens().await {
+        Ok(0) => {}
+        Ok(keyed) => info!(
+            configs = keyed,
+            "Stored bot tokens given their keyed digest"
+        ),
+        Err(e) => warn!(error = %e, "Could not give the stored bot tokens their keyed digest"),
+    }
+}
+
 /// Resolve the admin user's primary tenant
 async fn resolve_admin_tenant(repos: &RepositoryRegistry, admin_email: &str) -> Option<TenantId> {
     let user = repos.users.get_by_email(admin_email).await.ok()??;

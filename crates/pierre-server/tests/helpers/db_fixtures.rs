@@ -21,8 +21,12 @@ use uuid::Uuid;
 
 /// Create a migrated test database on whichever backend `DATABASE_URL`
 /// selects — the factory's private `PostgreSQL` clone, or in-memory `SQLite`.
+///
+/// The key is a real 32-byte AES-256 key: the channel config's secrets are
+/// sealed on every write (carnet#1371), and a key of any other length cannot
+/// seal.
 pub(crate) async fn create_test_db() -> Database {
-    let encryption_key = b"test_encryption_key_32_bytes_long".to_vec();
+    let encryption_key = b"test-encryption-key-of-32-bytes!".to_vec();
     create_test_db_with_key(encryption_key)
         .await
         .expect("Failed to create test database")

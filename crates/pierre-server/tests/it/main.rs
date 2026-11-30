@@ -199,6 +199,7 @@ mod capture_sweep_budget_share_test;
 mod capture_sweep_test;
 mod channel_config_classification_test;
 mod channel_menus_test;
+mod channel_secret_sealing_test;
 mod chat_awaiting_reply_test;
 mod chat_database_test;
 mod chat_discover_group_commands_test;

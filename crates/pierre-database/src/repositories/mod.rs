@@ -294,6 +294,8 @@ pub mod user_home_preferences;
 pub mod user_invitations;
 /// Repository trait, statements and shared body for user MCP tokens.
 pub mod user_mcp_tokens;
+/// A user's own OAuth app: statements, row decoder and its sealed client secret.
+pub(crate) mod user_oauth_apps;
 /// Statements, row decoders and the one `OAuthTokenRepository` body for provider OAuth tokens, the Strava pool and BYO OAuth apps.
 pub mod user_oauth_tokens;
 /// Repository trait for durable per-user onboarding step completion state.

@@ -10,6 +10,64 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::a2a::TaskStatus;
 
+use crate::backends::shared::encryption::HasEncryption;
+use crate::backends::shared::key_material::{
+    a2a_push_config_aad, decrypt_stored_secret, StoredSecretKind,
+};
+use crate::backends::shared::keyring::SealDomain;
+
+/// A push config's credential of `kind` (its bearer `token` or its
+/// `auth_credentials`), sealed for its task and config (carnet#1371).
+///
+/// # Errors
+/// When the keyring cannot seal.
+pub(crate) fn seal_push_secret(
+    keys: &dyn HasEncryption,
+    kind: StoredSecretKind,
+    task_id: &str,
+    config_id: &str,
+    value: Option<&str>,
+) -> AppResult<Option<String>> {
+    value
+        .map(|value| {
+            keys.encrypt_data_with_aad(
+                SealDomain::Stored(kind),
+                value,
+                &a2a_push_config_aad(kind, task_id, config_id),
+            )
+        })
+        .transpose()
+}
+
+/// A push config's stored credential of `kind`, opened: a value written
+/// before carnet#1371 sealed it as it is, a sealed one for its task and
+/// config.
+///
+/// # Errors
+/// When a sealed value does not open, reported as a key-material failure.
+pub(crate) fn open_push_secret(
+    keys: &dyn HasEncryption,
+    kind: StoredSecretKind,
+    task_id: &str,
+    config_id: &str,
+    stored: Option<String>,
+) -> AppResult<Option<String>> {
+    stored
+        .map(|stored| {
+            if kind.holds_legacy_plaintext(&stored) {
+                Ok(stored)
+            } else {
+                decrypt_stored_secret(
+                    keys,
+                    kind,
+                    &stored,
+                    &a2a_push_config_aad(kind, task_id, config_id),
+                )
+            }
+        })
+        .transpose()
+}
+
 /// The error a column that will not decode surfaces as, named after the
 /// column so a corrupt row is locatable from the message.
 pub(crate) fn a2a_column_error(column: &str, e: &sqlx::Error) -> AppError {
@@ -235,21 +293,29 @@ macro_rules! impl_a2a_repository {
             })
         }
 
-        /// A push-notification config row.
-        fn push_config_from_row(row: &$row) -> AppResult<A2APushNotificationConfig> {
+        /// A push-notification config row, its credentials opened.
+        fn push_config_from_row(
+            keys: &dyn HasEncryption,
+            row: &$row,
+        ) -> AppResult<A2APushNotificationConfig> {
             let col = |name: &str| -> AppResult<String> {
                 row.try_get(name).map_err(|e| a2a_column_error(name, &e))
             };
             let opt = |name: &str| -> AppResult<Option<String>> {
                 row.try_get(name).map_err(|e| a2a_column_error(name, &e))
             };
+            let config_id = col("config_id")?;
+            let task_id = col("task_id")?;
+            let secret = |kind: StoredSecretKind| {
+                open_push_secret(keys, kind, &task_id, &config_id, opt(kind.column())?)
+            };
             Ok(A2APushNotificationConfig {
-                config_id: col("config_id")?,
-                task_id: col("task_id")?,
                 url: col("url")?,
-                token: opt("token")?.map(SecretString::from),
+                token: secret(StoredSecretKind::A2aPushToken)?.map(SecretString::from),
                 auth_scheme: opt("auth_scheme")?,
-                auth_credentials: opt("auth_credentials")?,
+                auth_credentials: secret(StoredSecretKind::A2aPushAuthCredentials)?,
+                config_id,
+                task_id,
                 created_at: row
                     .try_get("created_at")
                     .map_err(|e| a2a_column_error("created_at", &e))?,
@@ -538,13 +604,24 @@ macro_rules! impl_a2a_repository {
             }
 
             async fn create_push_config(&self, config: &A2APushNotificationConfig) -> AppResult<()> {
+                let seal = |kind: StoredSecretKind, value: Option<&str>| {
+                    seal_push_secret(self, kind, &config.task_id, &config.config_id, value)
+                };
+                let token = seal(
+                    StoredSecretKind::A2aPushToken,
+                    config.token.as_ref().map(ExposeSecret::expose_secret),
+                )?;
+                let auth_credentials = seal(
+                    StoredSecretKind::A2aPushAuthCredentials,
+                    config.auth_credentials.as_deref(),
+                )?;
                 sqlx::query(UPSERT_PUSH_CONFIG_SQL)
                     .bind(&config.config_id)
                     .bind(&config.task_id)
                     .bind(&config.url)
-                    .bind(config.token.as_ref().map(ExposeSecret::expose_secret))
+                    .bind(token)
                     .bind(&config.auth_scheme)
-                    .bind(&config.auth_credentials)
+                    .bind(auth_credentials)
                     .bind(config.created_at)
                     .bind(config.updated_at)
                     .execute(self.pool())
@@ -566,7 +643,9 @@ macro_rules! impl_a2a_repository {
                     .fetch_optional(self.pool())
                     .await
                     .map_err(|e| AppError::database(format!("Failed to get A2A push config: {e}")))?;
-                row.as_ref().map(push_config_from_row).transpose()
+                row.as_ref()
+                    .map(|row| push_config_from_row(self, row))
+                    .transpose()
             }
 
             async fn list_push_configs(
@@ -580,7 +659,7 @@ macro_rules! impl_a2a_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to list A2A push configs: {e}"))
                     })?;
-                rows.iter().map(push_config_from_row).collect()
+                rows.iter().map(|row| push_config_from_row(self, row)).collect()
             }
 
             async fn delete_push_config(&self, task_id: &str, config_id: &str) -> AppResult<bool> {
