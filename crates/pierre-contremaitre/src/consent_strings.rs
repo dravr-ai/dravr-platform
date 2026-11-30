@@ -236,6 +236,98 @@ pub fn step_up_worded(strings: &MessagingStringsRegistry) -> bool {
         .all(|key| strings.get_exact(key, "en").is_some())
 }
 
+// The agent-write section of the consent screen (carnet#1544 slice 4c, owl
+// PDPP §4.5): what a client may propose for the athlete to review. Its lines
+// are its own review digest's, as the step-up screen's are its; until the
+// catalogue words every one in English, an agent-write request is refused
+// before sign-in ("agent writes are not offered yet").
+
+/// Key: the write section's title: `{0}`, the client, asks to propose records
+/// for the athlete to review
+pub const KEY_AGENT_WRITE_TITLE: &str = "oauth.agentWrite.title";
+/// Key: above the streams it may propose into: `{0}`, the client
+pub const KEY_AGENT_WRITE_PROPOSES: &str = "oauth.agentWrite.proposes";
+/// Key: nothing proposed is used until the athlete confirms it. No
+/// placeholders.
+pub const KEY_AGENT_WRITE_REVIEW: &str = "oauth.agentWrite.review";
+/// Key: the daily record cap: `{0}`, the number
+pub const KEY_AGENT_WRITE_RATE: &str = "oauth.agentWrite.rate";
+/// Key: the hourly request cap beside it: `{0}`, the number
+pub const KEY_AGENT_WRITE_RATE_HOURLY: &str = "oauth.agentWrite.rateHourly";
+/// Key: when the grant ends: `{0}`, the date
+pub const KEY_AGENT_WRITE_UNTIL: &str = "oauth.agentWrite.until";
+/// Key: above a stream's proposable fields. No placeholders.
+pub const KEY_AGENT_WRITE_FIELDS_TITLE: &str = "oauth.agentWrite.fieldsTitle";
+/// Key: the vital signs stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_VITALS: &str = "oauth.stepUp.stream.vitals";
+/// Key: the clinical reports stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_REPORTS: &str = "oauth.stepUp.stream.reports";
+/// Key: the medications stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_MEDICATIONS: &str = "oauth.stepUp.stream.medications";
+/// Key: the conditions stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_CONDITIONS: &str = "oauth.stepUp.stream.conditions";
+/// Key: the allergies stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_ALLERGIES: &str = "oauth.stepUp.stream.allergies";
+/// Key: the immunizations stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_IMMUNIZATIONS: &str = "oauth.stepUp.stream.immunizations";
+/// Key: the procedures stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_PROCEDURES: &str = "oauth.stepUp.stream.procedures";
+
+/// The prefix of every stream label key, on the step-up screen and in the
+/// agent-write section.
+pub const STREAM_LABEL_PREFIX: &str = "oauth.stepUp.stream.";
+
+/// The prefix of every proposable field's label key (`healthFields.soreness`).
+///
+/// The agent-write section and the athlete's proposals screens read each
+/// field by it (carnet#1544, plan §21.14); every field any writable stream
+/// proposes has one.
+pub const HEALTH_FIELD_PREFIX: &str = "healthFields.";
+
+/// Every line the agent-write section can show beside the stream labels.
+///
+/// Its review digest covers them, and its test holds every
+/// `oauth.agentWrite.` key, and every `oauth.stepUp.` key the step-up list
+/// leaves out, to this list.
+///
+/// The seven stream labels are not step-up lines: no step-up preset reads
+/// those streams, and listing them there would turn the step-up off under a
+/// catalogue that lacks them.
+pub const AGENT_WRITE_SCREEN_KEYS: [&str; 14] = [
+    KEY_AGENT_WRITE_TITLE,
+    KEY_AGENT_WRITE_PROPOSES,
+    KEY_AGENT_WRITE_REVIEW,
+    KEY_AGENT_WRITE_RATE,
+    KEY_AGENT_WRITE_RATE_HOURLY,
+    KEY_AGENT_WRITE_UNTIL,
+    KEY_AGENT_WRITE_FIELDS_TITLE,
+    KEY_STEP_UP_STREAM_VITALS,
+    KEY_STEP_UP_STREAM_REPORTS,
+    KEY_STEP_UP_STREAM_MEDICATIONS,
+    KEY_STEP_UP_STREAM_CONDITIONS,
+    KEY_STEP_UP_STREAM_ALLERGIES,
+    KEY_STEP_UP_STREAM_IMMUNIZATIONS,
+    KEY_STEP_UP_STREAM_PROCEDURES,
+];
+
+/// Whether `strings` word every line of the agent-write section in English,
+/// the step-up screen's stream labels with them.
+///
+/// The one switch of agent-write grants (`consent-agent-write` in
+/// `feature-phases.yaml`): a catalogue missing any refuses an agent-write
+/// request rather than show the athlete a section with a line missing.
+#[must_use]
+pub fn agent_write_worded(strings: &MessagingStringsRegistry) -> bool {
+    AGENT_WRITE_SCREEN_KEYS
+        .iter()
+        .chain(
+            STEP_UP_SCREEN_KEYS
+                .iter()
+                .filter(|key| key.starts_with(STREAM_LABEL_PREFIX)),
+        )
+        .all(|key| strings.get_exact(key, "en").is_some())
+}
+
 /// Every line the consent screen can show.
 ///
 /// What the user reads when they choose Allow access.

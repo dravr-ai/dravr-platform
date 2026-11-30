@@ -15,6 +15,7 @@ use serde_json::Value;
 use tracing::warn;
 use uuid::Uuid;
 
+use super::agent_write::offered_package;
 use super::{grant_ceiling_refusal, tier_gate, UniversalExecutor};
 use crate::coach_seat;
 use crate::first_party_tools;
@@ -93,6 +94,12 @@ impl UniversalExecutor {
             transport,
             support_session: self.support_session.is_some(),
             ceiling,
+            // A chat turn is Dravr's own agent, whatever credential reached it.
+            package: offered_package(
+                self.credential.as_ref(),
+                self.resources.messaging_strings_registry(),
+            )
+            .filter(|_| self.turn_role.is_none()),
         };
         let registry = self.resources.tool_registry();
         let answer = withheld_call(registry, tool_name, tool, &caller, args).or_else(|| {
@@ -292,6 +299,7 @@ fn render_withheld(
         Withheld::Stream => Ok(grant_ceiling_refusal::stream(tool_name)),
         Withheld::Window => Ok(grant_ceiling_refusal::window(tool_name)),
         Withheld::NeverExternal => Ok(tier_gate::never_external(tool_name)),
+        Withheld::NoPackage => Ok(super::agent_write::no_package(tool_name)),
         Withheld::SupportSession => {
             warn!(
                 tool_name = %tool_name,

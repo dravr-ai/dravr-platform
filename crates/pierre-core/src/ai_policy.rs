@@ -65,7 +65,8 @@ pub enum SourceClass {
     ThirdPartyApp,
     /// Entered by the athlete by hand.
     PatientEntered,
-    /// Written by Dravr's own agent: a remembered fact, a stored plan.
+    /// Written by an agent: Dravr's own (a remembered fact, a stored plan) or
+    /// an outside client's proposal the athlete confirmed.
     AgentWritten,
 }
 

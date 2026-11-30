@@ -11,6 +11,9 @@ repository = "https://github.com/dravr-ai/dravr-platform"
 publish = false
 
 [dependencies]
+# The fields a record can be proposed with, each of which the agent-write
+# section labels (no default features: no store)
+dravr-barrage = { workspace = true }
 pierre-auth = { version = "0.3.0", path = "../pierre-auth" }
 pierre-contremaitre = { version = "0.3.0", path = "../pierre-contremaitre" }
 pierre-core = { version = "0.3.0", path = "../pierre-core" }

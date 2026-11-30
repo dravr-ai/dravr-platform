@@ -58,6 +58,7 @@ use pierre_middleware::rate_limiting::{
 use pierre_providers::ai_scope;
 use pierre_tool_runtime::context::{AuthMethod, SUPPORT_SESSION};
 use pierre_tool_runtime::deployment_tools;
+use pierre_tool_runtime::protocol::executor::agent_write::offered_package;
 use pierre_tool_runtime::protocol::provider_offer::accept_no_provider_answer;
 use pierre_tool_runtime::protocol::{record_refused_admin_call, RefusedAdminCall};
 use pierre_tool_runtime::registry::ToolRegistry as RuntimeToolRegistry;
@@ -81,6 +82,8 @@ use crate::constants::errors::ERROR_INTERNAL_ERROR;
 use crate::constants::get_server_config;
 use crate::constants::protocol::{server_name_multitenant, SERVER_VERSION};
 
+/// `/mcp`'s 403 for an agent-write call no write child covers (carnet#1544 slice 4c)
+mod agent_write_challenge;
 /// RFC 6750 / RFC 9728 challenges and the transport refusal an auth failure maps to
 mod auth_challenge;
 /// The handler for the methods the engine leaves open: `resources/*` and `prompts/*`
@@ -273,6 +276,9 @@ impl PierreAuthHook {
         granted: &[OAuthScope],
     ) -> Option<OAuthScope> {
         let name = called_tool(request)?;
+        if self.calls_agent_write_tool(request) {
+            return None;
+        }
         let capabilities = self.resources.mcp.tool_registry.get(name)?.capabilities();
         missing_scope(granted, capabilities)
     }
@@ -504,7 +510,14 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
                 // the scope refusal is: the dispatch chokepoint answers the
                 // same call in band, from the same predicate.
                 // Boxed: the hook's future rides in every request's.
-                if let Some(scope) = Box::pin(self.step_up_scope_for(request, &auth_result)).await {
+                let tenant = tenant_ctx.tenant_id.to_string();
+                let write_scope =
+                    Box::pin(self.write_step_up_scope_for(request, &auth_result, &tenant)).await;
+                let scope = match write_scope {
+                    Some(scope) => Some(scope),
+                    None => Box::pin(self.step_up_scope_for(request, &auth_result)).await,
+                };
+                if let Some(scope) = scope {
                     debug!(
                         scope,
                         "MCP request rejected: a step-up would open what this tool reads"
@@ -871,6 +884,10 @@ impl ToolDispatcher<dyn ToolRuntime> for PierreToolDispatcher {
                 transport: Some(Transport::McpHttp),
                 support_session: support.is_some(),
                 ceiling: ceiling.as_ref(),
+                package: offered_package(
+                    credential.as_ref(),
+                    &self.resources.mcp.messaging_strings_registry,
+                ),
             };
             tool_access::retain_offered(&self.resources.mcp.tool_registry, &mut schemas, &caller);
         }

@@ -161,6 +161,10 @@ pub struct Caller<'grant> {
     /// The ceiling of the detailed consent grant the credential was minted
     /// under; `None` under a plain grant and for every other credential.
     pub ceiling: Option<&'grant GrantCeiling>,
+    /// The live consent grant an outside client's delegated token names:
+    /// the MCP package an agent-write child sits in. `None` for every other
+    /// credential.
+    pub package: Option<&'grant str>,
 }
 
 impl Caller<'_> {
@@ -194,6 +198,11 @@ pub enum Withheld {
     /// own surfaces, where T3 never goes (JF 2026-11-25): the tier gate
     /// would refuse each call, so the tool is not offered there.
     NeverExternal,
+    /// The tool is authorised by an MCP package's agent-write child
+    /// ([`ToolReach::AgentWrite`]), and the caller holds no package: a
+    /// first-party caller, an API key, an undeclared transport or an
+    /// admin's support session.
+    NoPackage,
 }
 
 /// The `error_code` of a call refused because it reads a tier never served
@@ -287,6 +296,13 @@ struct Declared {
 
 /// [`withheld`] over what a tool declares.
 fn decide(tool: Declared, caller: &Caller<'_>) -> Option<Withheld> {
+    // What authorises an agent-write tool is the package's write child,
+    // which the dispatch chokepoint reads, never a scope or the read
+    // ceiling: a read-only package is offered it, and is challenged for the
+    // child (owl PDPP §7.4).
+    if tool.surface == ToolReach::AgentWrite {
+        return (!holds_package(caller)).then_some(Withheld::NoPackage);
+    }
     if let Some(missing) = missing_scope(caller.grant, tool.capabilities) {
         return Some(Withheld::Scope(missing));
     }
@@ -301,7 +317,7 @@ fn decide(tool: Declared, caller: &Caller<'_>) -> Option<Withheld> {
     if caller.is_external() {
         let lifted = match tool.surface {
             ToolReach::AnyTransport => true,
-            ToolReach::AppOnly => false,
+            ToolReach::AppOnly | ToolReach::AgentWrite => false,
             ToolReach::FirstPartyOnly => {
                 caller.role.admin && caller.grant.contains(&OAuthScope::Admin)
             }
@@ -346,6 +362,16 @@ fn decide(tool: Declared, caller: &Caller<'_>) -> Option<Withheld> {
             && (caller.is_external() || !tool.serves_group_peers))
             .then_some(Withheld::Role(Audience::Coach)),
     }
+}
+
+/// Whether `caller` is an outside client's package: a declared external
+/// transport, a token naming a live consent grant, and no support session.
+fn holds_package(caller: &Caller<'_>) -> bool {
+    caller
+        .transport
+        .is_some_and(|transport| !transport.is_first_party())
+        && caller.package.is_some()
+        && !caller.support_session
 }
 
 /// Why `tool` is beyond `ceiling`, the consent grant `grant` was minted
@@ -491,6 +517,7 @@ mod tests {
             transport: Some(transport),
             support_session: false,
             ceiling: None,
+            package: None,
         }
     }
 
@@ -712,11 +739,85 @@ mod tests {
             transport: None,
             support_session: false,
             ceiling: None,
+            package: None,
         };
         assert_eq!(
             decide(roster, &undeclared),
             Some(Withheld::Role(Audience::Coach)),
             "bug: an undeclared transport reads as external"
+        );
+    }
+
+    // carnet#1544 slice 4c: an agent-write tool is a package's alone, read
+    // only or detailed, and no one else's, an admin's support session
+    // included.
+    #[test]
+    fn an_agent_write_tool_is_offered_to_a_live_package_alone() {
+        use dravr_barrage::Preset;
+        use dravr_tronc::dates::{Timestamp, Zone};
+        use pierre_auth::oauth2_server::authorization_details::preset_defaults;
+
+        let write = tool(ToolReach::AgentWrite, Audience::Athlete, WRITE);
+        let details = preset_defaults(Preset::SleepCoach, "https://mcp.example.test/mcp")
+            .freeze(Timestamp::now(), &Zone::utc())
+            .unwrap()
+            .0;
+        let ceiling = GrantCeiling::of_details("g", &details, &Zone::utc()).unwrap();
+        for transport in [Transport::McpHttp, Transport::A2a] {
+            let package = Caller {
+                package: Some("grant"),
+                ..caller(ATHLETE, &READ_ONLY, transport)
+            };
+            assert_eq!(
+                decide(write, &package),
+                None,
+                "bug: a read-only package over {transport:?} is not offered the write tool"
+            );
+            let detailed = Caller {
+                ceiling: Some(&ceiling),
+                ..package
+            };
+            assert_eq!(
+                decide(write, &detailed),
+                None,
+                "bug: a detailed package's read ceiling withheld the write tool"
+            );
+            let supported = Caller {
+                support_session: true,
+                ..package
+            };
+            assert_eq!(
+                decide(write, &supported),
+                Some(Withheld::NoPackage),
+                "bug: an admin's support session is offered the write tool"
+            );
+        }
+        let every = OAuthScope::self_grant();
+        for transport in [Transport::WebApp, Transport::ApiKey, Transport::McpHttp] {
+            assert_eq!(
+                decide(write, &caller(ADMIN, &every, transport)),
+                Some(Withheld::NoPackage),
+                "bug: a caller with no package over {transport:?} is offered the write tool"
+            );
+        }
+        let first_party = Caller {
+            package: Some("grant"),
+            ..caller(ADMIN, &every, Transport::WebApp)
+        };
+        assert_eq!(
+            decide(write, &first_party),
+            Some(Withheld::NoPackage),
+            "bug: a first-party caller is offered the write tool"
+        );
+        let undeclared = Caller {
+            transport: None,
+            package: Some("grant"),
+            ..caller(ATHLETE, &READ_ONLY, Transport::McpHttp)
+        };
+        assert_eq!(
+            decide(write, &undeclared),
+            Some(Withheld::NoPackage),
+            "bug: a call over no declared transport is offered the write tool"
         );
     }
 

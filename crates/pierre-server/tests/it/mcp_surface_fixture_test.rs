@@ -421,6 +421,7 @@ fn assert_admin_list(
         transport: Some(Transport::McpHttp),
         support_session: false,
         ceiling: None,
+        package: None,
     };
     let mut every: Vec<&str> = registry
         .tool_names()
@@ -428,6 +429,9 @@ fn assert_admin_list(
         .filter(|name| {
             registry.get(name).is_some_and(|tool| {
                 tool.reach() != ToolReach::AppOnly
+                    // A package's write tool: this admin's session token
+                    // names no package.
+                    && tool.reach() != ToolReach::AgentWrite
                     && !writes_naming_an_athlete(tool.as_ref())
                     && withheld(registry, name, tool.as_ref(), &outside_admin)
                         != Some(Withheld::NeverExternal)
@@ -437,8 +441,8 @@ fn assert_admin_list(
     every.sort_unstable();
     assert_eq!(
         names, every,
-        "an admin with Admin access is listed every tool not kept to Dravr's own app, but \
-         one that cannot write without the athlete no one names over this interface, \
+        "an admin with Admin access is listed every tool not kept to Dravr's own app or to an \
+         outside app's package, but one that cannot write without the athlete no one names over this interface, \
          and those every call of which reads T3"
     );
     assert!(

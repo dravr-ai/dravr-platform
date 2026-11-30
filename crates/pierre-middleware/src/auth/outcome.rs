@@ -119,27 +119,35 @@ pub(super) fn settle(checked: Checked) -> Result<AuthResult, AuthRefusal> {
             report_request_budget(budget);
             Ok(auth)
         }
-        Err(Refused::OverBudget {
+        Err(refused) => Err(refusal(refused)),
+    }
+}
+
+/// A refusal as the request's answer, reporting the budget that decided it
+/// when one did (a spent budget's 429).
+pub(super) fn refusal(refused: Refused) -> AuthRefusal {
+    match refused {
+        Refused::OverBudget {
             budget,
             error,
             caller,
-        }) => {
+        } => {
             report_request_budget(budget);
-            Err(AuthRefusal {
+            AuthRefusal {
                 caller: Some(caller),
                 error,
                 dpop_error: None,
-            })
+            }
         }
-        Err(Refused::Failed { error, caller }) => Err(AuthRefusal {
+        Refused::Failed { error, caller } => AuthRefusal {
             caller,
             error,
             dpop_error: None,
-        }),
-        Err(Refused::Dpop { error, code }) => Err(AuthRefusal {
+        },
+        Refused::Dpop { error, code } => AuthRefusal {
             caller: None,
             error,
             dpop_error: Some(code),
-        }),
+        },
     }
 }

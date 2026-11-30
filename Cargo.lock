@@ -1459,7 +1459,7 @@ dependencies = [
 [[package]]
 name = "dravr-barrage"
 version = "0.36.1"
-source = "git+https://github.com/dravr-ai/dravr-barrage.git?rev=7b696e6abb99bdad937e995e1d60dba469cf24f7#7b696e6abb99bdad937e995e1d60dba469cf24f7"
+source = "git+https://github.com/dravr-ai/dravr-barrage.git?rev=5bfe8dbfa2a91e15512c2c00208ed39c534ba5f0#5bfe8dbfa2a91e15512c2c00208ed39c534ba5f0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4614,6 +4614,7 @@ version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "dravr-barrage",
  "dravr-tronc",
  "hex",
  "pierre-auth",

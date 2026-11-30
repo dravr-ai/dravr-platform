@@ -48,9 +48,10 @@ dravr-canot = { git = "https://github.com/dravr-ai/dravr-canot.git", tag = "v0.1
 # Its dravr-cageux pin is a companion of this one (see its satellites.toml
 # stanza): the two move in one commit or Cargo.lock holds two.
 # carnet#1544/#1550: pinned to a rev of barrage's unreleased feature/owl-release-0.37
-# (v0.36.1 with feature/owl-finish-barrage's owl re-key merged in) until landing
-# releases it as v0.37.0 and this line moves back to that tag.
-dravr-barrage = { git = "https://github.com/dravr-ai/dravr-barrage.git", rev = "7b696e6abb99bdad937e995e1d60dba469cf24f7", default-features = false }
+# (v0.36.1 with feature/owl-finish-barrage's owl re-key and slice 4c's agent
+# writes merged in) until landing releases it as v0.37.0 and this line moves
+# back to that tag.
+dravr-barrage = { git = "https://github.com/dravr-ai/dravr-barrage.git", rev = "5bfe8dbfa2a91e15512c2c00208ed39c534ba5f0", default-features = false }
 
 # Notification transport.
 dravr-commere = { git = "https://github.com/dravr-ai/dravr-commere.git", tag = "v0.13.0" }

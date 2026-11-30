@@ -433,6 +433,14 @@ pub(crate) async fn stepped_up_in(
     (world, client, parent, child.grant.id, code)
 }
 
+/// `client` asks the one-off question again and the athlete approves it
+/// under a fresh hosted sign-in: the approval's redirect.
+pub(crate) async fn step_up_again(world: &World, client: &Client) -> AxumTestResponse {
+    let details = one_off_details(world);
+    let digest = step_up_digest_of(world, client, &details).await;
+    approve_details(world, client, (&hosted_sign_in(world), &digest), &details).await
+}
+
 // ============================================================================
 // Dark until the catalogue words the screen
 // ============================================================================

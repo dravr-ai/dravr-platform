@@ -15,6 +15,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
+use crate::agent_write_grant_test::health_field_keys;
 use crate::common::offline_provider_registry;
 use crate::helpers::axum_test::AxumTestRequest;
 use pierre_contremaitre::consent_strings::KEY_CONSENT_STANDING_POLICY;
@@ -1122,7 +1123,13 @@ fn offline_access_is_worded_in_every_locale() {
 
 #[test]
 fn every_consent_flow_key_has_text_and_the_slots_english_has_in_every_locale() {
-    let keys = consent_flow_keys();
+    // Every proposable field's label is a consent line too: the agent-write
+    // section reads each field by it (plan §21.14).
+    let fields = health_field_keys();
+    let keys: Vec<&str> = consent_flow_keys()
+        .into_iter()
+        .chain(fields.iter().map(String::as_str))
+        .collect();
     assert!(keys.len() > 40, "the keys were read: {keys:?}");
     let slots = |line: &str| {
         let mut found: Vec<String> = SLOT

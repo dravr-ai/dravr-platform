@@ -64,6 +64,13 @@ impl HostProfileClaim {
     }
 }
 
+/// The scope an agent-write grant's row and its tokens carry.
+///
+/// Owl PDPP §4.5, carnet#1544 slice 4c: a profile grant's, or a write
+/// child's inside an MCP package. The authorization server sets it; it parses
+/// to no `OAuthScope`, so it opens no tool.
+pub const AGENT_WRITE_SCOPE: &str = "pdpp:agent_write";
+
 /// The step-up assurance a child records (owl §4.2 `acr`).
 pub const OWNER_VERIFIED_ACR: &str = "owner_verified";
 
@@ -138,6 +145,21 @@ pub struct ChildGrant {
     pub grant: OAuthClientGrant,
     /// What the step-up recorded
     pub terms: StepUpTerms,
+}
+
+/// An agent-write child grant: the writes a host's MCP package may propose
+/// (owl PDPP §7.3, carnet#1544 slice 4c binding B).
+///
+/// Its row carries scope [`AGENT_WRITE_SCOPE`] and the approved agent-write
+/// document, whose `step_up_result` holds the fresh sign-in it stood on; it
+/// records no Host Profile and none of a step-up child's columns. A parent
+/// holds at most one live write child beside its step-up child.
+#[derive(Debug, Clone)]
+pub struct WriteChildGrant {
+    /// The row, as every grant's
+    pub grant: OAuthClientGrant,
+    /// The live read grant of the package it is approved under
+    pub parent_grant_id: String,
 }
 
 /// The step-up a receipt or introspection states (owl §4.2 `step_up_result`):

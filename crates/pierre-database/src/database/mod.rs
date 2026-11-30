@@ -32,6 +32,8 @@ pub mod admin_audit;
 pub mod agent_artefacts;
 /// Parked agent drafts (`SQLite`) backing `AgentDraftsRepository`.
 pub mod agent_drafts;
+/// Outside clients' proposed records and their record-log outbox (SQLite)
+pub mod agent_written_records;
 /// Coaches (custom AI personas) storage and management
 pub mod agents;
 /// Analytics and usage statistics database operations

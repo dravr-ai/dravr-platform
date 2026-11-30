@@ -559,6 +559,12 @@ export const ENDPOINTS = {
   },
   // ==================== HEALTH RECORDS ====================
   /** The athlete's own health records and lab reports (owl phase 5); session only, an outside credential gets 403 */
+  AGENT_PROPOSALS: {
+    /** What outside apps proposed, in one state (`GET`, `?state=pending|confirmed|rejected&limit`) */
+    LIST: '/api/me/agent-proposals',
+    /** Decide pending records (`POST {ids, decision: confirm|reject}`) */
+    REVIEW: '/api/me/agent-proposals/review',
+  },
   HEALTH_RECORDS: {
     /** The served records of one kind (`GET`, `?kind=labs|clinical|glucose|self_reports&since&until&limit`) */
     LIST: '/api/me/health-records',

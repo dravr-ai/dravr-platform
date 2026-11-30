@@ -11487,7 +11487,7 @@
     },
     {
       "name": "get_health_records",
-      "description": "The athlete's lab results, clinical records, glucose or cycle tracking, as far as they let AI read them",
+      "description": "The athlete's lab results, vital signs, reports, medications, conditions, allergies, immunizations, procedures, other clinical records, glucose or cycle tracking, as far as they let AI read them",
       "inputSchema": {
         "properties": {
           "athlete": {
@@ -11503,7 +11503,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "labs, clinical, glucose (mg/dL) or self_reports (cycle tracking)",
+            "description": "labs, clinical, glucose (mg/dL), self_reports (cycle tracking), vitals, reports, medications, conditions, allergies, immunizations or procedures",
             "type": "string"
           },
           "limit": {
@@ -11644,6 +11644,41 @@
               {
                 "const": "self_reports",
                 "description": "Cycle tracking and the other self-reports.",
+                "type": "string"
+              },
+              {
+                "const": "vitals",
+                "description": "Vital signs: Observations of the `vital-signs` category.",
+                "type": "string"
+              },
+              {
+                "const": "reports",
+                "description": "Diagnostic reports.",
+                "type": "string"
+              },
+              {
+                "const": "medications",
+                "description": "Medication statements and requests.",
+                "type": "string"
+              },
+              {
+                "const": "conditions",
+                "description": "Conditions.",
+                "type": "string"
+              },
+              {
+                "const": "allergies",
+                "description": "Allergies and intolerances.",
+                "type": "string"
+              },
+              {
+                "const": "immunizations",
+                "description": "Immunizations.",
+                "type": "string"
+              },
+              {
+                "const": "procedures",
+                "description": "Procedures.",
                 "type": "string"
               }
             ]
@@ -11839,7 +11874,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:ff66e338a75a3913f88d047542075a466d63a9d69498c172f2e019a79e3d83ee"
+          "def_hash": "sha256:f5542b57c2cf2246f1928ea95855c05d828fdfe61cb0606fa1ac7d6c68abe4ba"
         }
       }
     },

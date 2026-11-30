@@ -36,6 +36,8 @@ pub mod admin_audit;
 pub mod agent_artefacts;
 /// Parked agent drafts (`Postgres`) backing `AgentDraftsRepository`.
 pub mod agent_drafts;
+/// Outside clients' proposed records and their record-log outbox (Postgres)
+pub mod agent_written_records;
 /// Coaches repository implementation
 pub mod agents;
 /// Usage tracking repository implementation: API-key and JWT usage, request logs, top tools

@@ -47,7 +47,7 @@ use url::Url;
 use uuid::Uuid;
 
 pub(crate) const REDIRECT: &str = "https://grants.example.test/callback";
-const VERIFIER: &str = "grant-details-pkce-verifier-0123456789-abcdefghijklmnopqrst";
+pub(crate) const VERIFIER: &str = "grant-details-pkce-verifier-0123456789-abcdefghijklmnopqrst";
 
 /// The server's own HTTP composition: authorize, consent, token and `/mcp`.
 pub(crate) fn app(resources: &Arc<ServerContext>) -> axum::Router {
@@ -595,6 +595,7 @@ async fn a_token_naming_a_revoked_grant_is_refused_at_mcp() {
                     family_id: "family",
                     client_grant_id: Some(client_grant_id),
                     dpop_jkt: None,
+                    agent_write: false,
                 },
                 &world.user.id,
                 Some(world.tenant_id.clone()),

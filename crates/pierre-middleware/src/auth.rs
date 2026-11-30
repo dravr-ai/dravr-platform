@@ -10,7 +10,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use futures_util::future::BoxFuture;
 use pierre_auth::admin::jwks::JwksManager;
 use pierre_auth::api_keys::ApiKeyManager;
-use pierre_auth::auth::{AuthManager, AuthMethod, AuthResult, Claims};
+use pierre_auth::auth::{AuthManager, AuthMethod, AuthResult, Claims, PDPP_TOKEN_KINDS};
 use pierre_auth::dpop::{DpopContext, DpopProofs};
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
 use pierre_auth::rate_limiting::{
@@ -34,6 +34,8 @@ use uuid::Uuid;
 
 use crate::rate_limiting::{enforce_request_budget, log_budget_refusal, report_api_key_request};
 
+/// Admission at the agent-write endpoint (owl PDPP §5.3)
+mod agent_write;
 /// The `DPoP` binding rules a JWT meets before it is admitted (RFC 9449 §7)
 mod dpop_binding;
 /// The consent grant a delegated token is admitted under, and its ceiling
@@ -42,6 +44,7 @@ mod impersonation;
 /// One credential's outcome, and how it becomes the request's answer.
 mod outcome;
 
+pub use agent_write::AgentWriteAdmission;
 use dpop_binding::{jwt_credential, Presented};
 pub use outcome::AuthRefusal;
 use outcome::{settle, Admitted, Checked, Refused};
@@ -123,6 +126,57 @@ fn mcp_token_refused() -> AppError {
         ErrorCode::PermissionDenied,
         "A personal MCP token is accepted only by the MCP endpoint",
     )
+}
+
+/// Refuse a JWT the path's `policy` does not take: a delegation on a path
+/// that reads no scope, a first-party session on a delegated-access path,
+/// an agent-write token anywhere but its own endpoint.
+fn policy_admits(
+    claims: &Claims,
+    user_id: Uuid,
+    scopes: &[OAuthScope],
+    policy: GrantPolicy<'_>,
+) -> Result<(), Refused> {
+    let is_session = claims.is_session();
+    match policy {
+        GrantPolicy::DirectOnly if !is_session => {
+            warn!(
+                user_id = %user_id,
+                granted = %OAuthScope::render_granted(scopes),
+                "Delegated OAuth grant refused on a path that does not enforce scopes"
+            );
+            return Err(Refused::from(delegated_grant_refused()));
+        }
+        // The mirror image (carnet#768): a first-party session token is
+        // Dravr's own app signed in, never an integration's credential.
+        // An MCP or A2A client authorizes through OAuth, or presents the
+        // athlete's API key, so a session token arriving here was lifted
+        // from the app — refused before it reads or writes anything.
+        GrantPolicy::ScopesEnforced { .. } if is_session => {
+            warn!(
+                user_id = %user_id,
+                "First-party session token refused on a delegated-access endpoint"
+            );
+            return Err(Refused::from(session_token_refused()));
+        }
+        // An agent-write token proposes records at its own endpoint and
+        // reads nothing (owl PDPP §5.1): refused on every scoped path,
+        // whatever its audience.
+        GrantPolicy::ScopesEnforced { .. }
+            if claims.pdpp_token_kind() == Some(PDPP_TOKEN_KINDS[2]) =>
+        {
+            warn!(
+                user_id = %user_id,
+                "An agent_write token refused on a delegated-access endpoint"
+            );
+            return Err(Refused::from(AppError::new(
+                ErrorCode::PermissionDenied,
+                "token_kind_unauthorized: an agent_write token is accepted only by the agent-write endpoint",
+            )));
+        }
+        GrantPolicy::DirectOnly | GrantPolicy::ScopesEnforced { .. } => {}
+    }
+    Ok(())
 }
 
 /// The user a JWT acts for: its `sub`, read as the user's UUID.
@@ -905,30 +959,7 @@ impl McpAuthMiddleware {
         let scopes = OAuthScope::parse_granted(&claims.scope);
         // A session by the client the token names, then by its grant: a token
         // an application holds is its delegation however wide the grant.
-        let is_session = claims.is_session();
-        match policy {
-            GrantPolicy::DirectOnly if !is_session => {
-                warn!(
-                    user_id = %user_id,
-                    granted = %OAuthScope::render_granted(&scopes),
-                    "Delegated OAuth grant refused on a path that does not enforce scopes"
-                );
-                return Err(Refused::from(delegated_grant_refused()));
-            }
-            // The mirror image (carnet#768): a first-party session token is
-            // Dravr's own app signed in, never an integration's credential.
-            // An MCP or A2A client authorizes through OAuth, or presents the
-            // athlete's API key, so a session token arriving here was lifted
-            // from the app — refused before it reads or writes anything.
-            GrantPolicy::ScopesEnforced { .. } if is_session => {
-                warn!(
-                    user_id = %user_id,
-                    "First-party session token refused on a delegated-access endpoint"
-                );
-                return Err(Refused::from(session_token_refused()));
-            }
-            GrantPolicy::DirectOnly | GrantPolicy::ScopesEnforced { .. } => {}
-        }
+        policy_admits(&claims, user_id, &scopes, policy)?;
 
         // Extract active_tenant_id from JWT claims (multi-tenant user tenant selection)
         let active_tenant_id = claims.active_tenant_id.as_deref().and_then(|tid| {

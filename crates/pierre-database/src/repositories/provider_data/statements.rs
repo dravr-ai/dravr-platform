@@ -86,7 +86,7 @@ macro_rules! provider_sources {
 /// them reference. A user's purge runs them first, then
 /// [`USER_ACTIVITY_ROWS_SQL`]; a wellness purge runs them alone, with the
 /// sync's cursors ([`USER_SYNC_CURSORS_SQL`]).
-pub(crate) const USER_WELLNESS_ROWS_SQL: [(&str, &str); 9] = [
+pub(crate) const USER_WELLNESS_ROWS_SQL: [(&str, &str); 10] = [
     (
         "data_point_series",
         concat!("DELETE FROM data_point_series WHERE ", user_sources!()),
@@ -120,6 +120,15 @@ pub(crate) const USER_WELLNESS_ROWS_SQL: [(&str, &str); 9] = [
     (
         "lab_documents",
         concat!("DELETE FROM lab_documents WHERE ", user_lab_documents!()),
+    ),
+    // The records outside clients proposed under an agent-write grant
+    // (carnet#1544), pending or decided: purged as provider `agent_write`.
+    // No data source files them, so the source-scoped purge never reaches
+    // them.
+    (
+        "agent_written_records",
+        "DELETE FROM agent_written_records WHERE CAST(user_id AS TEXT) = $1 \
+         AND tenant_id = $2 AND $3 = 'agent_write'",
     ),
     (
         "data_sources",
@@ -507,7 +516,7 @@ pub(crate) const PURGE_REASONS_SINCE_SQL: &str = "SELECT reason FROM provider_da
 /// provider's terms can require across the whole platform (WHOOP API Terms
 /// §7), and are reachable only from the super-admin route that audits the
 /// call. No tenant- or user-facing path may run them.
-pub(crate) const PROVIDER_PURGE_SQL: [(&str, &str); 23] = [
+pub(crate) const PROVIDER_PURGE_SQL: [(&str, &str); 24] = [
     (
         "data_point_series",
         concat!("DELETE FROM data_point_series WHERE ", provider_sources!()),
@@ -541,6 +550,10 @@ pub(crate) const PROVIDER_PURGE_SQL: [(&str, &str); 23] = [
     (
         "lab_documents",
         "DELETE FROM lab_documents WHERE $1 = 'lab_document'",
+    ),
+    (
+        "agent_written_records",
+        "DELETE FROM agent_written_records WHERE $1 = 'agent_write'",
     ),
     (
         "data_sources",
@@ -627,7 +640,21 @@ pub(crate) const PROVIDER_PURGE_SQL: [(&str, &str); 23] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repositories::agent_written_records::AGENT_WRITE_PROVIDER;
     use crate::repositories::health_records::{LAB_DOCUMENT_PROVIDER, LAB_DOCUMENT_SOURCE_MARKER};
+
+    #[test]
+    fn the_agent_write_purges_name_the_agent_write_provider() {
+        let provider = format!("'{AGENT_WRITE_PROVIDER}'");
+        for set in [&USER_WELLNESS_ROWS_SQL[..], &PROVIDER_PURGE_SQL[..]] {
+            let statement = set
+                .iter()
+                .find(|(table, _)| *table == "agent_written_records")
+                .map(|(_, statement)| *statement)
+                .expect("bug: a purge leaves the agent_written_records rows");
+            assert!(statement.contains(&provider), "bug: {statement}");
+        }
+    }
 
     #[test]
     fn the_purge_statements_name_the_lab_document_provider_and_source() {

@@ -15,8 +15,9 @@
 //! athlete to sign in again, and the consent submission refuses.
 //!
 //! The approval records a **child** of the client's live parent grant
-//! ([`ChildGrant`]): the most recent live, non-child grant the athlete gave
-//! the client in the tenant, whatever its scope. None: refused, "step-up
+//! ([`ChildGrant`]): the most recent live, non-child read grant the athlete
+//! gave the client in the tenant, whatever its scope, never an agent-write
+//! profile grant. None: refused, "step-up
 //! needs a live grant"; a plain parent, which no ceiling governs, and a
 //! request asking a scope the parent does not hold are refused too. The
 //! code is minted naming the parent, so the client's token keeps the
@@ -127,6 +128,15 @@ pub(super) fn asks_step_up(details: Option<&ResolvedDetails>) -> bool {
     details.is_some_and(|details| details.preset().requires_step_up())
 }
 
+/// Whether approving `checked` needs a sign-in on Dravr's hosted page at most
+/// [`STEP_UP_MAX_AGE_SECS`] old.
+///
+/// A step-up, and every agent-write grant under either binding (the 2026-11-26 directive, owl
+/// PDPP §4.5).
+pub(super) fn asks_fresh_sign_in(checked: &CheckedAuthorization) -> bool {
+    asks_step_up(checked.details.as_ref()) || checked.agent_write.is_some()
+}
+
 /// A step-up approval to record.
 pub(super) struct StepUpApproval<'req> {
     /// The client approved
@@ -182,7 +192,7 @@ impl OAuth2Routes {
         request: &AuthorizeRequest,
         headers: &HeaderMap,
     ) -> Option<Response> {
-        if !asks_step_up(checked.details.as_ref())
+        if !asks_fresh_sign_in(checked)
             || Self::fresh_sign_in(headers, context, Timestamp::now())
                 .await
                 .is_some()
@@ -275,14 +285,10 @@ impl OAuth2Routes {
             OAuth2Error::server_error(super::consent::CONSENT_NOT_RECORDED)
         };
         let user = user_id.to_string();
-        let parent = context
-            .oauth2_server
-            .list_client_grants(&user, tenant_id)
+        // Never an agent-write profile grant: it reads nothing to step up.
+        let parent = Self::live_read_parent(context, &user, tenant_id, client_id, now)
             .await
             .map_err(failed)?
-            .into_iter()
-            .filter(|grant| grant.client_id == client_id && grant.is_live_at(now))
-            .max_by_key(|grant| grant.granted_at)
             .ok_or_else(|| OAuth2Error::access_denied(STEP_UP_NEEDS_A_GRANT))?;
         // A plain grant runs under no ceiling, so a child of it would open
         // nothing: a step-up stands on a preset grant.
@@ -419,6 +425,38 @@ mod tests {
             basis(ASSESSED_HOSTS, "dcr-client", None, Some(&claimed)),
             Some((HostProfileBasis::DeclaredRequest, "T2".to_owned())),
             "bug: a DCR client's own T2 claim did not stand"
+        );
+    }
+
+    #[test]
+    fn every_agent_write_approval_asks_a_fresh_sign_in() {
+        use pierre_auth::oauth2_server::authorization_details::{ResolvedAgentWrite, Stream};
+        let mcp = "https://mcp.example.test/mcp";
+        let mut checked = CheckedAuthorization {
+            scope: "fitness:read".to_owned(),
+            resource: Some(mcp.to_owned()),
+            client_name: None,
+            consent_every_time: false,
+            unstored_client: None,
+            client_host_profile: None,
+            admin_grantable: false,
+            details: Some(preset_defaults(Preset::TrainingCoach, mcp)),
+            agent_write: None,
+            preset_source: Some(mcp.to_owned()),
+        };
+        assert!(
+            !asks_fresh_sign_in(&checked),
+            "bug: a T1 preset asked a sign-in"
+        );
+        checked.agent_write = Some(ResolvedAgentWrite::for_write_scope(&[Stream::Sleep]).unwrap());
+        assert!(
+            asks_fresh_sign_in(&checked),
+            "bug: a combined write asked none"
+        );
+        checked.details = None;
+        assert!(
+            asks_fresh_sign_in(&checked),
+            "bug: a write alone asked none"
         );
     }
 

@@ -44,14 +44,18 @@ mod device_sql;
 /// The live refresh-token families the one-time grant backfill left unnamed
 pub(crate) mod grant_backfill;
 /// The reads of a consent grant row: lists of parents, step-up children apart
-mod grant_reads;
+pub(crate) mod grant_reads;
 /// Every statement that starts or ends a consent grant, and its receipts
 pub(crate) mod grant_writes;
 /// A public client's declared Host Profile
 pub(crate) mod host_profile;
 /// The RFC 9126 pushed authorization request store
 pub(crate) mod pushed;
+/// The statements that end a client's credentials, whole or of one grant kind
+mod revoke_sql;
 mod rows;
+/// The agent-write child of a package, stored alone or with its parent
+pub(crate) mod write_child;
 
 pub(crate) use device_sql::{
     APPROVE_DEVICE_AUTHORIZATION_SQL, CREATE_DEVICE_AUTHORIZATION_SQL,
@@ -68,11 +72,18 @@ pub(crate) use grant_reads::{
 pub(crate) use grant_writes::impl_client_grant_writes;
 pub(crate) use host_profile::impl_client_host_profile;
 pub(crate) use pushed::impl_pushed_request_store;
+pub(crate) use revoke_sql::{
+    REVOKE_CLIENT_OAUTH2_AUTH_CODES_OF_KIND_SQL, REVOKE_CLIENT_OAUTH2_AUTH_CODES_SQL,
+    REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_OF_KIND_SQL, REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_SQL,
+    REVOKE_OAUTH2_REFRESH_TOKEN_FAMILY_SQL, REVOKE_USER_OAUTH2_REFRESH_TOKENS_SQL,
+    REVOKE_WITHDRAWN_OAUTH2_REFRESH_TOKENS_SQL,
+};
 pub(crate) use rows::{
     child_grant_from_row, client_grant_from_row, device_authorization_from_row,
-    oauth2_auth_code_from_row, oauth2_client_from_row, oauth2_refresh_token_from_row,
-    oauth2_state_from_row,
+    ended_child_from_row, oauth2_auth_code_from_row, oauth2_client_from_row,
+    oauth2_refresh_token_from_row, oauth2_state_from_row,
 };
+pub(crate) use write_child::impl_write_child_grant_writes;
 
 /// Register an RFC 7591 client unless `$12` registrations are already
 /// pending — carrying an expiry and never issued a refresh token. The count
@@ -202,26 +213,6 @@ pub(crate) const CONSUME_OAUTH2_REFRESH_TOKEN_SQL: &str = r"
             RETURNING token, client_id, user_id, tenant_id, scope, created_at, expires_at, revoked, family_id, resource, family_created_at, client_grant_id, dpop_jkt
             ";
 
-/// Revoke every live member of the rotation chain the token (by HMAC)
-/// belongs to.
-pub(crate) const REVOKE_OAUTH2_REFRESH_TOKEN_FAMILY_SQL: &str = r"
-            UPDATE oauth2_refresh_tokens
-            SET revoked = TRUE
-            WHERE revoked = FALSE
-              AND family_id = (
-                  SELECT family_id FROM oauth2_refresh_tokens WHERE token IN ($1, $2)
-              )
-            ";
-
-/// Revoke every live refresh token one user holds in one tenant, through any client.
-pub(crate) const REVOKE_USER_OAUTH2_REFRESH_TOKENS_SQL: &str = r"
-            UPDATE oauth2_refresh_tokens
-            SET revoked = TRUE
-            WHERE tenant_id = $1
-              AND user_id = $2
-              AND revoked = FALSE
-            ";
-
 /// Mint a CSRF state for one authorization round trip.
 pub(crate) const STORE_OAUTH2_STATE_SQL: &str = r"
             INSERT INTO oauth2_states (state, client_id, user_id, tenant_id, redirect_uri, scope, code_challenge, code_challenge_method, created_at, expires_at, used)
@@ -237,51 +228,6 @@ pub(crate) const CONSUME_OAUTH2_STATE_SQL: &str = r"
               AND used = FALSE
               AND expires_at > $3
             RETURNING state, client_id, user_id, tenant_id, redirect_uri, scope, code_challenge, code_challenge_method, created_at, expires_at, used
-            ";
-
-/// Revoke every live refresh token one user holds in one tenant through one
-/// client: every family the revoked grant started.
-pub(crate) const REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_SQL: &str = r"
-            UPDATE oauth2_refresh_tokens
-            SET revoked = TRUE
-            WHERE tenant_id = $1
-              AND user_id = $2
-              AND client_id = $3
-              AND revoked = FALSE
-            ";
-
-/// Burn every unredeemed authorization code one user holds in one tenant
-/// through one client, so a code issued just before a grant is revoked cannot
-/// start a new refresh family after it.
-pub(crate) const REVOKE_CLIENT_OAUTH2_AUTH_CODES_SQL: &str = r"
-            UPDATE oauth2_auth_codes
-            SET used = TRUE
-            WHERE tenant_id = $1
-              AND user_id = $2
-              AND client_id = $3
-              AND used = FALSE
-            ";
-
-/// Revoke the refresh tokens of a consent the user withdrew: the client has a
-/// revoked grant and no active one. A client that never had a grant row is not
-/// a withdrawn one.
-pub(crate) const REVOKE_WITHDRAWN_OAUTH2_REFRESH_TOKENS_SQL: &str = r"
-            UPDATE oauth2_refresh_tokens
-            SET revoked = TRUE
-            WHERE tenant_id = $1
-              AND user_id = $2
-              AND client_id = $3
-              AND revoked = FALSE
-              AND EXISTS (
-                  SELECT 1 FROM oauth_client_grants g
-                  WHERE g.tenant_id = $1 AND g.user_id = $2 AND g.client_id = $3
-                    AND g.revoked_at IS NOT NULL
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM oauth_client_grants g
-                  WHERE g.tenant_id = $1 AND g.user_id = $2 AND g.client_id = $3
-                    AND g.revoked_at IS NULL
-              )
             ";
 
 /// Emit the whole [`OAuth2ServerRepository`](super::OAuth2ServerRepository)
@@ -873,6 +819,25 @@ macro_rules! impl_oauth2_server_repository {
                 self.store_child_rows(child, approval).await
             }
 
+            async fn store_write_child_grant(
+                &self,
+                child: &WriteChildGrant,
+                approval: &GrantApproval,
+            ) -> AppResult<Option<String>> {
+                self.store_write_child_rows(child, approval).await
+            }
+
+            async fn store_package_grant(
+                &self,
+                parent: &OAuthClientGrant,
+                replaces: Option<&str>,
+                write: &OAuthClientGrant,
+                approval: &GrantApproval,
+            ) -> AppResult<String> {
+                self.store_package_rows(parent, replaces, write, approval)
+                    .await
+            }
+
             async fn consume_child_grant(
                 &self,
                 id: &str,
@@ -880,6 +845,26 @@ macro_rules! impl_oauth2_server_repository {
                 tenant_id: &str,
             ) -> AppResult<bool> {
                 self.consume_child_rows(id, user_id, tenant_id).await
+            }
+
+            async fn find_write_child_grant(
+                &self,
+                user_id: &str,
+                tenant_id: &str,
+                parent_grant_id: &str,
+            ) -> AppResult<Option<OAuthClientGrant>> {
+                let row = sqlx::query(
+                    $crate::repositories::tokens::grant_reads::FIND_WRITE_CHILD_GRANT_SQL,
+                )
+                .bind(user_id)
+                .bind(tenant_id)
+                .bind(parent_grant_id)
+                .fetch_optional(self.pool())
+                .await
+                .map_err(|e| {
+                    AppError::database(format!("Failed to read an agent-write child: {e}"))
+                })?;
+                row.map(|row| client_grant_from_row(&row)).transpose()
             }
 
             async fn list_live_child_grants(

@@ -860,30 +860,34 @@ fn spawn_background_workers(
         };
         let repos = &resources.common.repos;
         start_record_log_worker(
-            Arc::new(RecordLogWorker::new(
-                Arc::clone(&barrage.records),
-                Arc::clone(&repos.import_tombstones),
-                Arc::clone(&repos.account_deletion),
-                Arc::clone(&repos.users),
-                // The issuer `/.well-known/did.json` names the key under, so a
-                // receipt's `kid` resolves to the published key.
-                GrantReceiptOutbox {
-                    events: Arc::clone(&repos.oauth_grant_events),
-                    issuer_url: resources.common.config.oauth2_server.issuer_url.clone(),
-                },
-                checkpoint_signer,
-                blobs.map(|blobs| {
-                    let originals = barrage.with_blobs(blobs);
-                    KeyedNameStores {
-                        // Re-keys pre-v0.28 Apple ids and projects them as an
-                        // import does, whether or not imports run here
-                        // (carnet#1550).
-                        apple_rekey: Some(ops::importer_over(&resources, originals.clone())),
-                        originals,
-                        uploads: Arc::clone(&resources.common.originals),
-                    }
-                }),
-            )),
+            Arc::new(
+                RecordLogWorker::new(
+                    Arc::clone(&barrage.records),
+                    Arc::clone(&repos.import_tombstones),
+                    Arc::clone(&repos.account_deletion),
+                    Arc::clone(&repos.users),
+                    // The issuer `/.well-known/did.json` names the key under, so a
+                    // receipt's `kid` resolves to the published key.
+                    GrantReceiptOutbox {
+                        events: Arc::clone(&repos.oauth_grant_events),
+                        issuer_url: resources.common.config.oauth2_server.issuer_url.clone(),
+                    },
+                    checkpoint_signer,
+                    blobs.map(|blobs| {
+                        let originals = barrage.with_blobs(blobs);
+                        KeyedNameStores {
+                            // Re-keys pre-v0.28 Apple ids and projects them as an
+                            // import does, whether or not imports run here
+                            // (carnet#1550).
+                            apple_rekey: Some(ops::importer_over(&resources, originals.clone())),
+                            originals,
+                            uploads: Arc::clone(&resources.common.originals),
+                        }
+                    }),
+                )
+                // Outside clients' proposals: their ingest and review entries.
+                .with_agent_records(Arc::clone(&repos.agent_written_records)),
+            ),
             Arc::clone(&repos.worker_runs),
         );
     }

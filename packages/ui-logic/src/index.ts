@@ -542,6 +542,18 @@ export {
   selfReportValueLabel,
 } from './healthRecordsHook';
 
+export {
+  type AgentDecision,
+  type AgentProposalGroup,
+  type AgentProposalsHooks,
+  AGENT_PROPOSALS_KEYS,
+  agentFieldLabel,
+  agentFieldValue,
+  agentStreamLabelKey,
+  createAgentProposalsHooks,
+  groupByApp,
+} from './agentProposalsHook';
+
 // Composer palettes. Platform-free: each composer reads its own key event and
 // hands the palette the key's name.
 export { PALETTE_KEYS } from './paletteKeys';

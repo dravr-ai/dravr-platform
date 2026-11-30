@@ -85,6 +85,14 @@ export const QUERY_KEYS = {
     documents: () => ['health-records', 'documents'] as const,
   },
 
+  // ==================== AGENT PROPOSALS ====================
+  agentProposals: {
+    /** Every key below; invalidated after any decision, since each moves records between states. */
+    all: ['agent-proposals'] as const,
+    /** The proposed records in one state. */
+    list: (state: string) => ['agent-proposals', state] as const,
+  },
+
   // ==================== DATA ACCESS REQUESTS ====================
   dataAccessRequests: {
     /** Every key below; invalidated after any write, since a step moves a request's state and letter. */

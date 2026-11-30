@@ -801,6 +801,7 @@ async fn test_list_tools_carries_every_declared_output_schema() {
         transport: Some(Transport::McpHttp),
         support_session: false,
         ceiling: None,
+        package: None,
     };
     let mut declared: Vec<&str> = registry
         .tool_names()

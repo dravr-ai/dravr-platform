@@ -12,6 +12,7 @@ use pierre_core::transport::Transport;
 use pierre_mcp_transport::tenant_isolation::extract_tenant_context_internal;
 use pierre_tool_runtime::deployment_tools;
 use pierre_tool_runtime::guardian;
+use pierre_tool_runtime::protocol::executor::agent_write::offered_package;
 use pierre_tool_runtime::support_session::END_TOOL;
 use pierre_tool_runtime::tool_access::{self, Caller, CallerRole};
 use serde_json::to_value;
@@ -57,6 +58,10 @@ impl A2AServer {
             transport: Some(Transport::A2a),
             support_session: acting.support.is_some(),
             ceiling: principal.ceiling.as_ref(),
+            package: offered_package(
+                Some(&principal.credential),
+                resources.tool_runtime.messaging_strings_registry(),
+            ),
         };
         card.skills.retain(|skill| {
             registry.get(&skill.id).is_none_or(|tool| {

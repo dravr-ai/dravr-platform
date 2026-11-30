@@ -66,3 +66,6 @@
 # --- The dravr.ai website, a separate repository
 /admin/website/sign-in-link             The dravr.ai Cloudflare Worker: mails a docs sign-in link
 /admin/website/sign-in-link/consume     The dravr.ai Cloudflare Worker: redeems a docs sign-in link
+
+# --- Outside clients holding an agent-write grant (owl PDPP §5.3, carnet#1544)
+/api/agent-write/v0/records             A PDPP-native outside client under binding A: its agent_write token, under DPoP, proposes records for the athlete's review

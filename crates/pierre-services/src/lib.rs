@@ -271,6 +271,9 @@ pub mod health_sync;
 /// The T2–T3 records an import or a lab document yields, as the platform stores them (carnet#1544)
 pub mod health_records;
 
+/// Outside clients' proposals under an agent-write grant (carnet#1544)
+pub mod agent_writes;
+
 /// The lab reader's configurable model: none by default, else one tool-free HTTP provider or Ollama (carnet#1544)
 pub mod lab_document_model;
 

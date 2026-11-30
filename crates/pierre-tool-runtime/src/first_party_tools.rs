@@ -211,6 +211,7 @@ mod tests {
                 transport: Some(Transport::McpHttp),
                 support_session: false,
                 ceiling: None,
+                package: None,
             };
             let mut schemas = registry.all_schemas();
             retain_offered(&registry, &mut schemas, &athlete);
