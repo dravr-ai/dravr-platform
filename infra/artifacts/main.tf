@@ -182,7 +182,16 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.repository_ref" = "assertion.repository + '/' + assertion.ref"
   }
 
-  attribute_condition = "assertion.repository == '${var.github_org}/${var.github_repo}'"
+  # The owner clause and the repository list, in the dev module's form
+  # (modules/workload_identity): github_repo plus ops_repositories.
+  attribute_condition = format(
+    "assertion.repository_owner == '%s' && (%s)",
+    var.github_org,
+    join(" || ", [
+      for r in concat([var.github_repo], var.ops_repositories) :
+      format("assertion.repository == '%s/%s'", var.github_org, r)
+    ])
+  )
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
@@ -194,6 +203,18 @@ resource "google_service_account_iam_member" "workload_identity_binding" {
   service_account_id = google_service_account.image_publisher.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_org}/${var.github_repo}"
+}
+
+# The image publisher for each ops repository: its deploys check each requested
+# digest exists and move the latest/deployed- tags onto what they shipped.
+# Repository-scoped like the binding above, so a deploy or dry run dispatched
+# from a branch can resolve its images; the publisher holds registry write and
+# tag delete only, with no reach to escalate, unlike the runner below.
+resource "google_service_account_iam_member" "image_publisher_wif_ops" {
+  for_each           = toset(var.ops_repositories)
+  service_account_id = google_service_account.image_publisher.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_org}/${each.key}"
 }
 
 # -----------------------------------------------------------------------------
@@ -269,6 +290,14 @@ resource "google_service_account_iam_member" "terraform_runner_wif_repository_ma
   service_account_id = google_service_account.terraform_runner.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_ref/${var.github_org}/${var.github_repo}/refs/heads/main"
+}
+
+# The same main-only runner reach for each ops repository.
+resource "google_service_account_iam_member" "terraform_runner_wif_ops" {
+  for_each           = toset(var.ops_repositories)
+  service_account_id = google_service_account.terraform_runner.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_ref/${var.github_org}/${each.key}/refs/heads/main"
 }
 
 # -----------------------------------------------------------------------------
@@ -364,10 +393,19 @@ resource "google_project_iam_member" "terraform_planner_iam_reader" {
 # read roles plus objectViewer on state and has no such reach to contain. Planning
 # a branch before it merges is the whole point of a read-only planner — main-only
 # scoping would leave the plan verb usable only after the change had already
-# landed. The provider's attribute_condition still pins the pool to this repo, so
-# the widening is across branches of dravr-ai/dravr-platform, not across repos.
+# landed. The provider's attribute_condition still pins the pool to github_repo
+# and ops_repositories, so the widening is across branches of those repositories,
+# not across the org.
 resource "google_service_account_iam_member" "terraform_planner_wif" {
   service_account_id = google_service_account.terraform_planner.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_org}/${var.github_repo}"
+}
+
+# The planner for each ops repository: read-only, any ref, like the binding above.
+resource "google_service_account_iam_member" "terraform_planner_wif_ops" {
+  for_each           = toset(var.ops_repositories)
+  service_account_id = google_service_account.terraform_planner.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_org}/${each.key}"
 }
