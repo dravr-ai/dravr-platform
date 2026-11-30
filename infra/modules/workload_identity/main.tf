@@ -31,17 +31,18 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.repository_owner" = "assertion.repository_owner"
     # Repository and ref in one value, so the runner binding below names one
     # branch of one repository: a ref alone would also admit the main branch of
-    # every sister repo in additional_repositories.
+    # every other repository the condition below admits.
     "attribute.repository_ref" = "assertion.repository + '/' + assertion.ref"
   }
 
-  # Allow the primary platform repo plus any extra sister repos under the
-  # same org (e.g. dravr-contremaitre's prompt-mirror Action).
+  # Admit github_repo plus additional_repositories and ops_repositories, all
+  # under github_org. distinct() keeps the first occurrence in place, so a
+  # repository named in both lists is listed once and github_repo stays first.
   attribute_condition = format(
     "assertion.repository_owner == '%s' && (%s)",
     var.github_org,
     join(" || ", [
-      for r in concat([var.github_repo], var.additional_repositories) :
+      for r in distinct(concat([var.github_repo], var.additional_repositories, var.ops_repositories)) :
       format("assertion.repository == '%s/%s'", var.github_org, r)
     ])
   )
@@ -73,4 +74,20 @@ resource "google_service_account_iam_member" "terraform_runner_workload_identity
   service_account_id = var.terraform_runner_service_account_name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_ref/${var.github_org}/${var.github_repo}/refs/heads/main"
+}
+
+# The deployer and the main-only runner for each ops repository, scoped as the
+# two bindings above are for github_repo.
+resource "google_service_account_iam_member" "deployer_wif_ops" {
+  for_each           = toset(var.ops_repositories)
+  service_account_id = var.deployer_service_account_name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_org}/${each.key}"
+}
+
+resource "google_service_account_iam_member" "terraform_runner_wif_ops" {
+  for_each           = toset(var.ops_repositories)
+  service_account_id = var.terraform_runner_service_account_name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_ref/${var.github_org}/${each.key}/refs/heads/main"
 }
