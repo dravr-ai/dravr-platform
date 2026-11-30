@@ -32,7 +32,7 @@ use std::fmt;
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
-use pierre_chat_pipeline::hooks::ReplyAdmission;
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_chat_pipeline::stages::platform_grounding;
 use pierre_chat_pipeline::{
     AssistantTurn, CommandPersistence, InputSource, PipelineHooks, ResponsePostProcess,
@@ -124,6 +124,10 @@ pub struct PlatformPostRequest<'a> {
     /// What the reply must have done to be stored: grounded in data, or, for
     /// a routine its owner built to be asked a question, asked one.
     pub admission: ReplyAdmission,
+    /// Whether the turn is offered tools: none for a post written only from
+    /// what the platform read and put in the prompt (a routine about a
+    /// roster), so no tool can put anything else in front of the model.
+    pub tools: ToolOffer,
 }
 
 /// Facts the platform computed for a post: a coach's morning brief (ADR-036).
@@ -167,6 +171,7 @@ impl fmt::Debug for PlatformPostRequest<'_> {
             .field("access", &self.access)
             .field("findings", &self.findings.is_some())
             .field("admission", &self.admission)
+            .field("tools", &self.tools)
             .finish()
     }
 }
@@ -320,6 +325,7 @@ impl PlatformPost for PipelinePlatformPost {
                     .map(|append| -> &dyn ResponsePostProcess { append }),
                 supplied_findings: request.findings.map(|findings| findings.provenance.clone()),
                 admission: request.admission,
+                tools: request.tools,
                 ..PipelineHooks::none()
             },
         };
@@ -404,6 +410,7 @@ mod tests {
             access: PostAccess::SuggestOnly,
             findings: None,
             admission: ReplyAdmission::Grounded,
+            tools: ToolOffer::Offered,
         };
         let printed = format!("{request:?} {request:#?}");
         assert!(!printed.contains(SENTINEL), "the prompt leaked: {printed}");

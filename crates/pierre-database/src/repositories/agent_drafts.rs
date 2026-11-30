@@ -22,6 +22,21 @@ pub const AGENT_PROPOSAL_ACTION: &str = "coach.create_proposal";
 /// `/confirm` and `/deny` leave it waiting and answer as for an unknown code.
 pub const ROUTINE_DRAFT_ACTION: &str = "routine.draft";
 
+/// `tool_name` a parked routine draft about someone other than its owner
+/// carries: one athlete a human coach coaches, or their roster (carnet#1886).
+///
+/// A name of its own, so a binary from before coach routines never reads one
+/// back: it would confirm it as a routine about its owner, which reads the
+/// coach's own data in place of the athlete's. Persisted: rows carry it.
+pub const ROUTINE_COACH_DRAFT_ACTION: &str = "routine.draft.coach";
+
+/// Whether `tool_name` is that of a parked routine draft, about its owner or
+/// about someone else: a row only its card answers.
+#[must_use]
+pub fn is_routine_draft(tool_name: &str) -> bool {
+    tool_name == ROUTINE_DRAFT_ACTION || tool_name == ROUTINE_COACH_DRAFT_ACTION
+}
+
 /// How long an elapsed routine draft that nobody answered is kept, in days.
 ///
 /// A park sweeps every elapsed row, whoever parked it. A routine draft that
@@ -182,12 +197,12 @@ pub(crate) const PENDING_ACTIONS_OF_SQL: &str = r"
                 ORDER BY expires_at ASC, id ASC
                 ";
 
-/// Storage hygiene: drop every elapsed row, but a row of kind `$2` that still
-/// waits only once it elapsed before `$3`.
+/// Storage hygiene: drop every elapsed row, but a row of kind `$2` or `$4`
+/// that still waits only once it elapsed before `$3`.
 pub(crate) const SWEEP_PENDING_ACTIONS_SQL: &str = r"
             DELETE FROM guardian_pending_actions
             WHERE expires_at <= $1
-              AND (status <> 'pending' OR tool_name <> $2 OR expires_at <= $3)
+              AND (status <> 'pending' OR (tool_name <> $2 AND tool_name <> $4) OR expires_at <= $3)
             ";
 
 /// Extract the claimed row's payload via `try_get` (never `Row::get`, which
@@ -379,6 +394,7 @@ macro_rules! impl_agent_drafts_repository {
                     .bind(now.epoch_seconds())
                     .bind(ROUTINE_DRAFT_ACTION)
                     .bind((now - Elapsed::days(ROUTINE_DRAFT_LAPSE_DAYS)).epoch_seconds())
+                    .bind(ROUTINE_COACH_DRAFT_ACTION)
                     .execute(self.pool())
                     .await
                     .map_err(|e| {

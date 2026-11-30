@@ -986,6 +986,22 @@ macro_rules! impl_chat_repository {
                 })
             }
 
+            async fn subject_conversation(
+                &self,
+                user_id: &str,
+                tenant_id: TenantId,
+                athlete: Uuid,
+            ) -> AppResult<Option<ConversationRecord>> {
+                self.find_subject(user_id, tenant_id, athlete).await
+            }
+
+            async fn bind_subject_conversation(
+                &self,
+                binding: &SubjectBinding<'_>,
+            ) -> AppResult<bool> {
+                self.bind_subject(binding).await
+            }
+
             async fn latest_divider_id(
                 &self,
                 conversation_id: &str,

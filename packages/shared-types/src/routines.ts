@@ -7,8 +7,18 @@
 /** What a routine is: the two built-ins, or one the user built with the agent. */
 export type RoutineKind = 'check_in' | 'morning_brief' | 'custom';
 
-/** Who a routine is about. */
+/**
+ * Who a routine is about: its owner, or, for one a human coach built, one
+ * athlete they coach or every athlete on their roster.
+ */
 export type RoutineScope = 'me' | 'athlete' | 'roster';
+
+/** The athlete an `athlete` routine is about. */
+export interface RoutineSubject {
+  athlete_user_id: string;
+  /** Their roster name. */
+  name: string;
+}
 
 export type RoutineState = 'active' | 'paused';
 
@@ -65,6 +75,12 @@ export interface RoutineItem {
   /** Null for a built-in: the client names it from its kind. */
   title: string | null;
   scope: RoutineScope;
+  /**
+   * The athlete an `athlete` routine is about, while they are a live member
+   * of a group the caller coaches; null otherwise. Never whether they share
+   * anything: the roster already shows who is on it, and this says no more.
+   */
+  subject: RoutineSubject | null;
   state: RoutineState;
   trigger: RoutineTriggerKind;
   /** The activities that run it; null for a `schedule` routine. */

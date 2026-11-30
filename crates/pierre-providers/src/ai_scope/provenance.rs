@@ -351,6 +351,20 @@ impl Provenance {
             .collect()
     }
 
+    /// Whether the derivation drew on anyone but `coach` other than through
+    /// `coach`'s own coach view of them: a room's view, another coach's, or
+    /// a member no row names ([`Self::drew_on_unknown_member`]).
+    ///
+    /// Decided per read, as [`Self::members_read_beyond_room`] is: a member
+    /// read both ways was still read the other way.
+    #[must_use]
+    pub fn drew_beyond_coach_view(&self, coach: Uuid) -> bool {
+        self.drew_on_unknown_member()
+            || self.drawn_on().into_iter().any(|read| {
+                read.member != coach && !(read.way == ReadWay::Coach && read.coach == Some(coach))
+            })
+    }
+
     /// The reads the derivation drew on so far, with how each was read.
     fn drawn_on(&self) -> BTreeSet<CarriedRead> {
         self.drawn_on

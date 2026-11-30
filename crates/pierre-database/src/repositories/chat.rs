@@ -18,7 +18,9 @@ use pierre_core::transport::TransportPolicy;
 use uuid::Uuid;
 
 use super::chat_member_rows::{MemberReplay, ReadableReads, RowRead};
-use super::chat_subject::{NewSubjectConversation, OpenedSubjectThread, SubjectThreads};
+use super::chat_subject::{
+    NewSubjectConversation, OpenedSubjectThread, SubjectBinding, SubjectThreads,
+};
 
 /// One assistant reply as the claim-verdict backfill reads it: the message,
 /// where it was said, and who it was said to.
@@ -773,6 +775,19 @@ pub trait ChatRepository: Send + Sync {
         &self,
         new: &NewSubjectConversation<'_>,
     ) -> AppResult<OpenedSubjectThread>;
+
+    /// `user_id`'s thread about `athlete` in `tenant_id` as it stands,
+    /// archived or not, or `None` with none. Nothing is touched.
+    async fn subject_conversation(
+        &self,
+        user_id: &str,
+        tenant_id: TenantId,
+        athlete: Uuid,
+    ) -> AppResult<Option<ConversationRecord>>;
+
+    /// Bind the coach's thread about one athlete to another group, touching
+    /// nothing else of it ([`SubjectBinding`]); `false` when none is bound so.
+    async fn bind_subject_conversation(&self, binding: &SubjectBinding<'_>) -> AppResult<bool>;
 
     /// The id of the newest divider row in `conversation_id` — the row the
     /// current topic of a personal thread opened with — or `None` while the

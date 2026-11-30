@@ -666,6 +666,36 @@ pub const KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT: &str = "platform_post.routine
 /// as [`KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT`] does.
 pub const KEY_PLATFORM_POST_ROUTINE_EVENT_PROMPT: &str = "platform_post.routine.event_prompt";
 
+/// Key: the instruction a routine about one of its owner's athletes runs on
+/// (carnet#1886).
+///
+/// `{0}` = the instruction its owner agreed with the agent, `{1}` = the
+/// athlete's roster name.
+///
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word,
+/// as the answer both when there is nothing to say and when nothing could be
+/// read, so no cause of an unreadable athlete is ever worded.
+pub const KEY_PLATFORM_POST_ROUTINE_ATHLETE_PROMPT: &str = "platform_post.routine.athlete_prompt";
+
+/// Key: the instruction a routine about its owner's roster runs on
+/// (carnet#1886).
+///
+/// `{0}` = the instruction its owner agreed with the agent, `{1}` = one line
+/// per athlete the platform could read, which is all the turn is given.
+///
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word.
+pub const KEY_PLATFORM_POST_ROUTINE_ROSTER_PROMPT: &str = "platform_post.routine.roster_prompt";
+
+/// Key: the line a roster routine's post ends on when athletes were left out
+/// of it, whatever the reason. `{0}` = how many.
+pub const KEY_PLATFORM_POST_ROUTINE_ROSTER_NOT_INCLUDED: &str =
+    "platform_post.routine.roster_not_included";
+
+/// Key: the line a roster routine's post ends on when the roster is longer
+/// than it reads. `{0}` = how many athletes it read, `{1}` = how many the
+/// roster holds.
+pub const KEY_PLATFORM_POST_ROUTINE_ROSTER_CUT: &str = "platform_post.routine.roster_cut";
+
 /// Key: the canonical sentence a routine answers with when it has nothing to
 /// report. A reply that is this sentence is withheld, and the run is recorded
 /// as having found nothing. No placeholders.
@@ -770,6 +800,59 @@ pub const KEY_ROUTINES_CARD_REFUSED_EVENT: &str = "routines.card.refused_event";
 /// activity trigger, or would switch a routine from one to the other. No
 /// placeholders.
 pub const KEY_ROUTINES_CARD_REFUSED_MIXED: &str = "routines.card.refused_mixed";
+
+/// Key: the card's line saying it is about one athlete. `{0}` = their roster
+/// name.
+pub const KEY_ROUTINES_CARD_WHO_ATHLETE: &str = "routines.card.who_athlete";
+
+/// Key: the card's line saying it is about its owner's athletes. `{0}` = the
+/// most athletes one firing reads.
+pub const KEY_ROUTINES_CARD_WHO_ROSTER: &str = "routines.card.who_roster";
+
+/// Key: the card's line saying where a routine about one athlete posts.
+/// `{0}` = their roster name.
+pub const KEY_ROUTINES_CARD_WHERE_ATHLETE: &str = "routines.card.where_athlete";
+
+/// Key: the card's line saying a routine about athletes reads only what each
+/// shares when it runs. No placeholders.
+pub const KEY_ROUTINES_CARD_READS_NOTE: &str = "routines.card.reads_note";
+
+/// Key: the line replacing a card that names nobody on its owner's roster.
+/// `{0}` = the name as written.
+pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_UNKNOWN: &str = "routines.card.refused_athlete_unknown";
+
+/// Key: the line replacing a card whose name several athletes match. `{0}` =
+/// the name as written, `{1}` = the roster names it matches.
+pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS: &str =
+    "routines.card.refused_athlete_ambiguous";
+
+/// Key: the line replacing a card that names its owner as the athlete. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF: &str = "routines.card.refused_athlete_self";
+
+/// Key: the line replacing a card about one athlete that names none. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING: &str = "routines.card.refused_athlete_missing";
+
+/// Key: the line replacing a card drafted in a thread about one athlete that
+/// is about anyone else. `{0}` = the thread's athlete.
+pub const KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE: &str = "routines.card.refused_thread_scope";
+
+/// Key: the line replacing a card about athletes that is built to ask its
+/// owner a question. No placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_COACH_ASK: &str = "routines.card.refused_coach_ask";
+
+/// Key: the line replacing a card about athletes that an activity would
+/// fire. No placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_COACH_EVENT: &str = "routines.card.refused_coach_event";
+
+/// Key: the line replacing a card that would change whom a routine is about.
+/// No placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED: &str = "routines.card.refused_scope_fixed";
+
+/// Key: the answer to a Confirm on a card about an athlete who has since
+/// left its owner's roster. No placeholders.
+pub const KEY_ROUTINES_CARD_ATHLETE_GONE: &str = "routines.card.athlete_gone";
 
 /// Key: the event phrase "after every activity you sync". No placeholders.
 pub const KEY_ROUTINES_EVENT_ANY: &str = "routines.event.any";
@@ -1609,6 +1692,9 @@ pub const KEY_GROUP_READS_SOURCE_PHYSIOLOGY_VIEW: &str =
 /// Key: `/group reads` words, in place of a tool, for a read made by the
 /// human coach's morning brief (carnet#1791). No placeholder.
 pub const KEY_GROUP_READS_SOURCE_MORNING_BRIEF: &str = "commands.group.reads_source_morning_brief";
+/// Key: `/group reads` words for a read a routine the coach built made
+/// (carnet#1886). No placeholders.
+pub const KEY_GROUP_READS_SOURCE_ROUTINE: &str = "commands.group.reads_source_routine";
 /// Key: the `/group join` reply's sharing line when the group has a human
 /// coach. `{0}` = the coach's name.
 pub const KEY_GROUP_COACH_SHARING_NAMED: &str = "commands.group.coach_sharing_named";

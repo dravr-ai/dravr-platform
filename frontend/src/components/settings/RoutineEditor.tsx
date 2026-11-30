@@ -3,6 +3,7 @@
 
 // ABOUTME: The sheet that edits one routine — its days and hour or the activities it runs after, and for one built with the agent its name, what it does and whether it notifies (carnet#1793)
 // ABOUTME: Only the fields the routine's controls allow are drawn; a built-in says it can be paused, never deleted, in place of a delete that would do something else
+// ABOUTME: Who a coach's routine is about is shown and never edited: a routine keeps whom it is about (carnet#1886)
 
 import { useId, useState } from 'react';
 import { useTranslation } from '@pierre/i18n';
@@ -20,10 +21,12 @@ import {
   ROUTINE_TITLE_MAX,
   briefHourLabel,
   collapseInstruction,
+  routineAboutWords,
   routineDayName,
   routineDraft,
   routineDraftProblems,
   routineDraftUpdate,
+  routineInstructionHintKey,
   routineTitle,
   withDay,
   type RoutineDraft,
@@ -64,6 +67,7 @@ export default function RoutineEditor({ routine, onClose }: { routine: RoutineIt
 
   const { controls } = routine;
   const title = routineTitle(t, routine);
+  const who = routineAboutWords(t, routine);
   const problems = routineDraftProblems(routine, draft);
   const change = routineDraftUpdate(routine, draft);
   // A shortest activity that does not read is an edit too, though it is never sent: Save must stay
@@ -126,6 +130,13 @@ export default function RoutineEditor({ routine, onClose }: { routine: RoutineIt
           <p className="m-0 text-sm font-medium text-on-surface" data-testid="routine-editor-routine">
             {title}
           </p>
+        )}
+
+        {who !== null && (
+          <div data-testid="routine-editor-about">
+            <p className={LABEL}>{t(ROUTINE_KEYS.aboutLabel)}</p>
+            <p className="m-0 break-words text-sm text-on-surface">{who}</p>
+          </div>
         )}
 
         {controls.days && (
@@ -207,7 +218,7 @@ export default function RoutineEditor({ routine, onClose }: { routine: RoutineIt
               aria-invalid={instructionRefused ? true : undefined}
               aria-describedby={instructionRefused ? instructionErrorId : undefined}
               className={instructionRefused ? 'boreal-underline-input--error' : ''}
-              helpText={t(ROUTINE_KEYS.instructionHint, bounds)}
+              helpText={t(routineInstructionHintKey(routine), bounds)}
               data-testid="routine-editor-instruction"
             />
             {instructionRefused && (

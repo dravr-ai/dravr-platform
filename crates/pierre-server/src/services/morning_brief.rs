@@ -30,7 +30,7 @@ use std::iter;
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
-use pierre_chat_pipeline::hooks::ReplyAdmission;
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_contremaitre::messaging_strings::{
     format_template, KEY_PLATFORM_POST_MORNING_BRIEF_LINKS,
     KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED, KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING,
@@ -584,6 +584,7 @@ async fn post_brief(
         }),
         push: digest.pending() == 0,
         admission: ReplyAdmission::Grounded,
+        tools: ToolOffer::Offered,
     };
     post_to_one(
         resources,

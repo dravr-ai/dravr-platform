@@ -376,7 +376,9 @@ pub use chat::*;
 pub use chat_member_rows::{
     MemberReplay, ReadableReads, RowRead, AUTHOR_READ_PREFIX, UNATTRIBUTED_READ_KEY,
 };
-pub use chat_subject::{NewSubjectConversation, OpenedSubjectThread, SubjectThreads};
+pub use chat_subject::{
+    NewSubjectConversation, OpenedSubjectThread, SubjectBinding, SubjectThreads,
+};
 pub use check_in_answers::{
     AnswerEdit, CardText, CheckInAnswerRepository, NewCheckInAnswer, StoredCheckInAnswer,
 };

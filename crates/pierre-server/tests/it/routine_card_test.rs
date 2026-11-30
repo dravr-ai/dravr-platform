@@ -54,20 +54,32 @@ use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_EVENT_RUNNING, KEY_ROUTINES_EVENT_RUNNING_MIN, KEY_ROUTINES_EVENT_SWIMMING,
     KEY_ROUTINES_EVENT_SWIMMING_MIN,
 };
+use pierre_contremaitre::messaging_strings::{
+    KEY_ROUTINES_CARD_ATHLETE_GONE, KEY_ROUTINES_CARD_READS_NOTE,
+    KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS, KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING,
+    KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF, KEY_ROUTINES_CARD_REFUSED_ATHLETE_UNKNOWN,
+    KEY_ROUTINES_CARD_REFUSED_COACH_ASK, KEY_ROUTINES_CARD_REFUSED_COACH_EVENT,
+    KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED, KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE,
+    KEY_ROUTINES_CARD_WHERE_ATHLETE, KEY_ROUTINES_CARD_WHO_ATHLETE, KEY_ROUTINES_CARD_WHO_ROSTER,
+};
 use pierre_core::models::messaging::{ChannelType, MessageContent};
 use pierre_core::models::{
-    ActivityFilter, ConversationTurnId, CustomDraft, Routine, RoutineKind, RoutineScope,
-    RoutineState, RoutineTrigger, Schedule, SportFamily, TenantId, Weekdays,
-    MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
+    ActivityFilter, CarriedRead, ConversationSubject, ConversationTurnId, CustomDraft, Routine,
+    RoutineKind, RoutineScope, RoutineState, RoutineTrigger, Schedule, SportFamily, TenantId,
+    Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_database::backends::factory::DatabaseBackend;
-use pierre_database::repositories::ROUTINE_DRAFT_ACTION;
+use pierre_database::repositories::{
+    NewSubjectConversation, ROUTINE_COACH_DRAFT_ACTION, ROUTINE_DRAFT_ACTION,
+};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::messaging_ingress::block_render::render_reply;
 use pierre_mcp_server::services::messaging_ingress::surface::messaging_surface_request;
-use pierre_services::user_routines::{self, Change, Owner, RoutineScheduler, Written};
+use pierre_providers::ai_scope::{self, Provenance};
+use pierre_services::user_routines::{self, About, Change, Owner, RoutineScheduler, Written};
+use pierre_test_support::delegation::{add_group_member, create_coached_group, create_group_agent};
 use uuid::Uuid;
 
 use crate::common;
@@ -108,7 +120,7 @@ fn block(body: &str) -> String {
 }
 
 /// Every string a card renders, with how many placeholders it takes.
-const CARD_STRINGS: [(&str, usize); 49] = [
+const CARD_STRINGS: [(&str, usize); 62] = [
     (KEY_ROUTINES_CARD_HEADING_CREATE, 1),
     (KEY_ROUTINES_CARD_HEADING_CHANGE, 1),
     (KEY_ROUTINES_CARD_WHEN, 3),
@@ -158,6 +170,19 @@ const CARD_STRINGS: [(&str, usize); 49] = [
     (KEY_ROUTINES_EVENT_CYCLING_MIN, 1),
     (KEY_ROUTINES_EVENT_SWIMMING, 0),
     (KEY_ROUTINES_EVENT_SWIMMING_MIN, 1),
+    (KEY_ROUTINES_CARD_WHO_ATHLETE, 1),
+    (KEY_ROUTINES_CARD_WHO_ROSTER, 1),
+    (KEY_ROUTINES_CARD_WHERE_ATHLETE, 1),
+    (KEY_ROUTINES_CARD_READS_NOTE, 0),
+    (KEY_ROUTINES_CARD_REFUSED_ATHLETE_UNKNOWN, 1),
+    (KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS, 2),
+    (KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF, 0),
+    (KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING, 0),
+    (KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE, 1),
+    (KEY_ROUTINES_CARD_REFUSED_COACH_ASK, 0),
+    (KEY_ROUTINES_CARD_REFUSED_COACH_EVENT, 0),
+    (KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED, 0),
+    (KEY_ROUTINES_CARD_ATHLETE_GONE, 0),
 ];
 
 /// What `key` renders to with `args`, as the tests word every string.
@@ -319,6 +344,9 @@ struct Sent<'a> {
     is_direct_message: bool,
     channel: &'static str,
     profile: SurfaceProfile,
+    /// What the turn starts from having drawn on: the reads a topic's
+    /// replayed history would carry into it.
+    drawn: Option<Provenance>,
 }
 
 impl<'a> Sent<'a> {
@@ -330,6 +358,7 @@ impl<'a> Sent<'a> {
             is_direct_message: true,
             channel: "web",
             profile: web(),
+            drawn: None,
         }
     }
 }
@@ -359,7 +388,10 @@ async fn run(desk: &Desk, sent: Sent<'_>) -> ServedTurn {
             transport: Transport::WebApp,
             grant: OAuthScope::self_grant(),
             caller: None,
-            hooks: PipelineHooks::none(),
+            hooks: PipelineHooks {
+                supplied_findings: sent.drawn,
+                ..PipelineHooks::none()
+            },
         },
         &sent.profile,
     )
@@ -518,7 +550,7 @@ async fn existing(desk: &Desk, who: &Person, title: &str, hour: u32) -> Routine 
     )
     .expect("test setup bug: a valid routine was refused");
     let owner = Owner::resolve(repos, who.user, who.tenant).await.unwrap();
-    match user_routines::create(repos, None, owner, &draft, Timestamp::now())
+    match user_routines::create(repos, None, owner, &draft, About::Me, Timestamp::now())
         .await
         .unwrap()
     {
@@ -1901,5 +1933,690 @@ async fn an_event_routine_is_edited_by_its_filter_and_never_given_a_schedule() {
         desk.scheduler.queued().is_empty(),
         "bug: an edit of an event routine queued a wake: {:?}",
         desk.scheduler.queued()
+    );
+}
+
+// ── Routines a human coach builds about their athletes (carnet#1886) ────────
+
+/// What the coach asks for about one athlete.
+const ASK_ABOUT_ALEX: &str = "Every Monday morning, could you please summarise how the last seven \
+                              days of training went for Alex and tell me what to raise with her?";
+const ALEX_INSTRUCTION: &str = "Summarise the last seven days and tell me the one thing to raise.";
+
+/// The desk's owner as a human coach: the group they coach.
+struct Squad {
+    group: Uuid,
+}
+
+/// Make the desk's owner the human coach of a group.
+async fn squad(desk: &Desk) -> Squad {
+    let repos = &desk.res.common.repos;
+    let coach = &desk.owner;
+    let agent = create_group_agent(repos, coach.user, coach.tenant)
+        .await
+        .unwrap();
+    let group = create_coached_group(repos, coach.user, coach.tenant, &agent, "Squad", coach.user)
+        .await
+        .unwrap();
+    Squad { group }
+}
+
+/// An athlete called `name` on the coach's roster, sharing with them or not.
+async fn member(desk: &Desk, squad: &Squad, name: &str, shares: bool) -> Person {
+    let repos = &desk.res.common.repos;
+    let athlete = person(&desk.res).await;
+    repos
+        .users
+        .update_display_name(athlete.user, name)
+        .await
+        .unwrap();
+    add_group_member(repos, squad.group, athlete.user, athlete.tenant)
+        .await
+        .unwrap();
+    if !shares {
+        repos
+            .groups
+            .update_coach_sharing_consent(&squad.group.to_string(), athlete.user, false)
+            .await
+            .unwrap();
+    }
+    athlete
+}
+
+/// The coach, writing in their thread about `athlete`.
+async fn thread_about(desk: &Desk, squad: &Squad, athlete: &Person, name: &str) -> Person {
+    let repos = &desk.res.common.repos;
+    let group = repos
+        .groups
+        .get_group(&squad.group.to_string(), desk.owner.tenant)
+        .await
+        .unwrap()
+        .expect("test setup bug: the squad is gone");
+    let opened = repos
+        .chat
+        .open_subject_conversation(&NewSubjectConversation {
+            user_id: &desk.owner.user.to_string(),
+            tenant_id: desk.owner.tenant,
+            title: name,
+            model: "mock-model",
+            agent_id: &group.agent_id,
+            subject: ConversationSubject {
+                athlete_user_id: athlete.user,
+                group_id: squad.group,
+            },
+        })
+        .await
+        .unwrap();
+    Person {
+        conversation: opened.conversation.id,
+        ..desk.owner.clone()
+    }
+}
+
+/// How many drafts about someone else `who` has waiting.
+async fn coach_drafts_waiting(desk: &Desk, who: &Person) -> usize {
+    desk.res
+        .common
+        .repos
+        .agent_drafts
+        .pending_actions_of(
+            &who.user.to_string(),
+            &who.tenant.to_string(),
+            ROUTINE_COACH_DRAFT_ACTION,
+        )
+        .await
+        .unwrap()
+        .len()
+}
+
+/// The block for a Monday 07:00 routine about the athlete called `name`.
+fn about_block(name: &str) -> String {
+    block(&format!(
+        "title: Weekly look\nscope: athlete\nathlete: {name}\ndays: mon\nhour: 7\n\
+         do: {ALEX_INSTRUCTION}"
+    ))
+}
+
+/// The summary of a card about the athlete the roster calls `name`.
+fn athlete_summary(name: &str) -> String {
+    [
+        rendered(KEY_ROUTINES_CARD_HEADING_CREATE, &["Weekly look"]),
+        rendered(
+            KEY_ROUTINES_CARD_WHEN,
+            &[&rendered(KEY_ROUTINES_DAYS_MON, &[]), "07:00", "UTC"],
+        ),
+        rendered(KEY_ROUTINES_CARD_WHO_ATHLETE, &[name]),
+        rendered(KEY_ROUTINES_CARD_WHAT, &[ALEX_INSTRUCTION]),
+        rendered(KEY_ROUTINES_CARD_WHERE_ATHLETE, &[name]),
+        rendered(KEY_ROUTINES_CARD_READS_NOTE, &[]),
+        rendered(KEY_ROUTINES_CARD_PENDING, &[]),
+    ]
+    .join("\n")
+}
+
+#[tokio::test]
+async fn a_coach_names_an_athlete_and_the_card_says_who() {
+    let desk = desk().await;
+    let coach = desk.owner.clone();
+    let squad = squad(&desk).await;
+    let alex = member(&desk, &squad, "Alex Tremblay", true).await;
+
+    // The coach said "Alex": the roster's own name is what the card prints.
+    let reply = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &about_block("alex"),
+    )
+    .await;
+
+    assert_eq!(
+        reply.content,
+        format!("{PROSE}\n\n{}", athlete_summary("Alex Tremblay")),
+        "bug: the card does not say who it is about, where it posts and that it reads what \
+         the athlete shares when it runs"
+    );
+    assert!(
+        !reply.content.contains(&alex.user.to_string()),
+        "bug: the card shows the athlete's id"
+    );
+    assert_eq!(
+        (
+            coach_drafts_waiting(&desk, &coach).await,
+            drafts_waiting(&desk, &coach).await
+        ),
+        (1, 0),
+        "bug: a draft about an athlete is not parked under its own name alone"
+    );
+
+    let answer = press(&desk, &coach, &reply.confirm()).await;
+
+    assert!(
+        answer.starts_with(&format!("[{KEY_ROUTINES_CARD_CONFIRMED}]")),
+        "bug: Confirm on a card about an athlete was not answered as confirmed: {answer}"
+    );
+    let made = routines(&desk, &coach).await;
+    assert_eq!(made.len(), 1, "bug: Confirm made other than one routine");
+    assert_eq!(
+        (made[0].scope, made[0].subject, made[0].tenant_id),
+        (RoutineScope::Athlete, Some(alex.user), coach.tenant),
+        "bug: the routine is not about the athlete the card named, in the coach's own tenant"
+    );
+    assert!(
+        routines(&desk, &alex).await.is_empty(),
+        "bug: a routine about an athlete was filed on the athlete"
+    );
+}
+
+#[tokio::test]
+async fn a_name_two_athletes_share_gets_a_question_not_a_card() {
+    let desk = desk().await;
+    let coach = desk.owner.clone();
+    let squad = squad(&desk).await;
+    member(&desk, &squad, "Alex Tremblay", true).await;
+    member(&desk, &squad, "Alex Roy", true).await;
+
+    let reply = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &about_block("Alex"),
+    )
+    .await;
+
+    assert_eq!(
+        reply.content,
+        format!(
+            "{PROSE}\n\n{}",
+            rendered(
+                KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS,
+                &["Alex", "Alex Roy, Alex Tremblay"]
+            )
+        ),
+        "bug: a name two athletes share was not answered by asking which one"
+    );
+    assert!(
+        reply.actions.is_empty(),
+        "bug: an ambiguous name earned a card"
+    );
+    assert_eq!(
+        coach_drafts_waiting(&desk, &coach).await,
+        0,
+        "bug: an ambiguous name parked a draft"
+    );
+    // The whole name settles it.
+    let settled = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &about_block("Alex Roy"),
+    )
+    .await;
+    assert!(
+        settled
+            .content
+            .contains(&rendered(KEY_ROUTINES_CARD_WHO_ATHLETE, &["Alex Roy"])),
+        "bug: the whole name did not settle which athlete: {}",
+        settled.content
+    );
+}
+
+#[tokio::test]
+async fn a_name_off_the_roster_gets_no_card() {
+    let desk = desk().await;
+    let coach = desk.owner.clone();
+    let squad = squad(&desk).await;
+    member(&desk, &squad, "Alex Tremblay", true).await;
+    // Someone with an account who is on nobody's roster here.
+    let stranger = person(&desk.res).await;
+    desk.res
+        .common
+        .repos
+        .users
+        .update_display_name(stranger.user, "Zoe Stranger")
+        .await
+        .unwrap();
+    desk.res
+        .common
+        .repos
+        .users
+        .update_display_name(coach.user, "Casey Coach")
+        .await
+        .unwrap();
+
+    for (name, refusal) in [
+        (
+            "Zoe",
+            rendered(KEY_ROUTINES_CARD_REFUSED_ATHLETE_UNKNOWN, &["Zoe"]),
+        ),
+        (
+            "Casey",
+            rendered(KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF, &[]),
+        ),
+    ] {
+        let reply = say(&desk, Sent::by(&coach, ASK_ABOUT_ALEX), &about_block(name)).await;
+        assert_eq!(
+            reply.content,
+            format!("{PROSE}\n\n{refusal}"),
+            "bug: the name {name:?} was not refused in its own line"
+        );
+        assert!(reply.actions.is_empty(), "bug: {name:?} earned a card");
+    }
+    let unnamed = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &block(&format!(
+            "scope: athlete\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        unnamed.content,
+        format!(
+            "{PROSE}\n\n{}",
+            rendered(KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING, &[])
+        ),
+        "bug: a routine about an athlete that names none was not asked which one"
+    );
+    assert_eq!(
+        coach_drafts_waiting(&desk, &coach).await,
+        0,
+        "bug: a refused name parked a draft"
+    );
+}
+
+/// The card never shows a consent state: an athlete on the roster who does
+/// not share earns the same card, word for word, as one who does.
+#[tokio::test]
+async fn a_card_about_an_athlete_who_does_not_share_is_still_offered() {
+    let desk = desk().await;
+    let coach = desk.owner.clone();
+    let squad = squad(&desk).await;
+    member(&desk, &squad, "Alex Tremblay", true).await;
+    let ben = member(&desk, &squad, "Ben Stone", false).await;
+
+    let shares = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &about_block("Alex"),
+    )
+    .await;
+    press(&desk, &coach, &shares.not_now()).await;
+    let does_not = say(&desk, Sent::by(&coach, ASK_ABOUT_ALEX), &about_block("Ben")).await;
+
+    assert_eq!(
+        does_not.content,
+        shares.content.replace("Alex Tremblay", "Ben Stone"),
+        "bug: the card of an athlete who does not share reads differently from one who does"
+    );
+    let answer = press(&desk, &coach, &does_not.confirm()).await;
+    assert!(
+        answer.starts_with(&format!("[{KEY_ROUTINES_CARD_CONFIRMED}]")),
+        "bug: Confirm told the coach something of what the athlete shares: {answer}"
+    );
+    let made = routines(&desk, &coach).await;
+    assert_eq!(
+        made.iter()
+            .map(|routine| routine.subject)
+            .collect::<Vec<_>>(),
+        [Some(ben.user)],
+        "bug: a routine about an athlete who does not share was not created"
+    );
+}
+
+#[tokio::test]
+async fn a_card_drafted_in_an_athlete_thread_is_about_that_athlete_with_no_name() {
+    let desk = desk().await;
+    let squad = squad(&desk).await;
+    let alex = member(&desk, &squad, "Alex Tremblay", true).await;
+    let in_thread = thread_about(&desk, &squad, &alex, "Alex Tremblay").await;
+
+    // No scope and no name: the thread says who.
+    let reply = say(
+        &desk,
+        Sent::by(&in_thread, ASK_ABOUT_ALEX),
+        &block(&format!(
+            "title: Weekly look\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"
+        )),
+    )
+    .await;
+
+    assert_eq!(
+        reply.content,
+        format!("{PROSE}\n\n{}", athlete_summary("Alex Tremblay")),
+        "bug: a card drafted in a thread about an athlete is not about that athlete. The turn \
+         drew on them through the coach's own view, which must not drop the card"
+    );
+    press(&desk, &in_thread, &reply.confirm()).await;
+    let made = routines(&desk, &desk.owner).await;
+    assert_eq!(
+        made.iter()
+            .map(|routine| (routine.scope, routine.subject))
+            .collect::<Vec<_>>(),
+        [(RoutineScope::Athlete, Some(alex.user))],
+        "bug: the confirmed routine is not about the thread's athlete"
+    );
+}
+
+#[tokio::test]
+async fn a_card_in_an_athlete_thread_about_someone_else_is_refused() {
+    let desk = desk().await;
+    let squad = squad(&desk).await;
+    let alex = member(&desk, &squad, "Alex Tremblay", true).await;
+    member(&desk, &squad, "Ben Stone", true).await;
+    let in_thread = thread_about(&desk, &squad, &alex, "Alex Tremblay").await;
+    let refusal = rendered(KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE, &["Alex Tremblay"]);
+
+    for body in [
+        format!("scope: athlete\nathlete: Ben\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"),
+        format!("scope: roster\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"),
+        format!("scope: me\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"),
+    ] {
+        let reply = say(&desk, Sent::by(&in_thread, ASK_ABOUT_ALEX), &block(&body)).await;
+        assert_eq!(
+            reply.content,
+            format!("{PROSE}\n\n{refusal}"),
+            "bug: {body:?} drafted in a thread about Alex was not refused"
+        );
+        assert!(reply.actions.is_empty(), "bug: {body:?} earned a card");
+    }
+    assert_eq!(
+        coach_drafts_waiting(&desk, &in_thread).await + drafts_waiting(&desk, &in_thread).await,
+        0,
+        "bug: a refused block parked a draft"
+    );
+    // Naming the thread's own athlete is not naming someone else.
+    let named = say(
+        &desk,
+        Sent::by(&in_thread, ASK_ABOUT_ALEX),
+        &about_block("Alex"),
+    )
+    .await;
+    assert_eq!(
+        named.card().len(),
+        2,
+        "bug: the thread's own athlete, named, earned no card"
+    );
+}
+
+#[tokio::test]
+async fn someone_who_coaches_nobody_gets_no_card_about_others() {
+    let desk = desk().await;
+    let owner = desk.owner.clone();
+    let refusal = rendered(KEY_ROUTINES_CARD_REFUSED_SCOPE, &[]);
+
+    for body in [
+        format!("scope: roster\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"),
+        format!("scope: athlete\nathlete: Alex\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"),
+        format!("athlete: Alex\ndays: mon\nhour: 7\ndo: {ALEX_INSTRUCTION}"),
+    ] {
+        let reply = say(&desk, Sent::by(&owner, ASK_ABOUT_ALEX), &block(&body)).await;
+        assert_eq!(
+            reply.content,
+            format!("{PROSE}\n\n{refusal}"),
+            "bug: {body:?} from someone who coaches nobody was not refused"
+        );
+        assert!(reply.actions.is_empty(), "bug: {body:?} earned a card");
+    }
+    // A coach whose access was withdrawn reads nobody either.
+    let squad = squad(&desk).await;
+    member(&desk, &squad, "Alex Tremblay", true).await;
+    desk.res
+        .common
+        .repos
+        .users
+        .set_manages_roster(owner.user, false)
+        .await
+        .unwrap();
+    let reply = say(
+        &desk,
+        Sent::by(&owner, ASK_ABOUT_ALEX),
+        &about_block("Alex"),
+    )
+    .await;
+    assert_eq!(
+        reply.content,
+        format!("{PROSE}\n\n{refusal}"),
+        "bug: a coach whose access is off was offered a card about an athlete"
+    );
+}
+
+/// A roster card, and the two things a routine about athletes cannot be.
+#[tokio::test]
+async fn a_roster_card_says_how_many_it_reads_and_one_that_asks_or_follows_an_activity_is_refused()
+{
+    let desk = desk().await;
+    let coach = desk.owner.clone();
+    let squad = squad(&desk).await;
+    member(&desk, &squad, "Alex Tremblay", true).await;
+
+    for (body, refusal) in [
+        (
+            format!("scope: roster\ndays: mon\nhour: 7\nask: yes\ndo: {ALEX_INSTRUCTION}"),
+            KEY_ROUTINES_CARD_REFUSED_COACH_ASK,
+        ),
+        (
+            format!("scope: tous\non: activity\nsport: ride\ndo: {ALEX_INSTRUCTION}"),
+            KEY_ROUTINES_CARD_REFUSED_COACH_EVENT,
+        ),
+    ] {
+        let reply = say(&desk, Sent::by(&coach, ASK_ABOUT_ALEX), &block(&body)).await;
+        assert_eq!(
+            reply.content,
+            format!("{PROSE}\n\n{}", rendered(refusal, &[])),
+            "bug: {body:?} was not refused in its own line"
+        );
+    }
+    let reply = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &block(&format!(
+            "title: Friday roster\nscope: roster\ndays: fri\nhour: 16\ndo: {ALEX_INSTRUCTION}"
+        )),
+    )
+    .await;
+    assert!(
+        reply
+            .content
+            .contains(&rendered(KEY_ROUTINES_CARD_WHO_ROSTER, &["40"]))
+            && reply
+                .content
+                .contains(&rendered(KEY_ROUTINES_CARD_WHERE, &[]))
+            && reply
+                .content
+                .contains(&rendered(KEY_ROUTINES_CARD_READS_NOTE, &[])),
+        "bug: a roster card does not say how many athletes it reads, where it posts, and that \
+         it reads what each shares then: {}",
+        reply.content
+    );
+    press(&desk, &coach, &reply.confirm()).await;
+    let made = routines(&desk, &coach).await;
+    assert_eq!(
+        made.iter()
+            .map(|routine| (routine.scope, routine.subject))
+            .collect::<Vec<_>>(),
+        [(RoutineScope::Roster, None)],
+        "bug: the confirmed routine is not about the roster"
+    );
+
+    // A routine keeps whom it is about: an edit that names someone is refused.
+    let edit = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &block("ref: r1\nscope: athlete\nathlete: Alex"),
+    )
+    .await;
+    assert_eq!(
+        edit.content,
+        format!(
+            "{PROSE}\n\n{}",
+            rendered(KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED, &[])
+        ),
+        "bug: an edit that would change whom a routine is about was not refused"
+    );
+    // An edit that says nothing of it keeps the roster, and says so on its card.
+    let moved = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &block("ref: r1\nhour: 17"),
+    )
+    .await;
+    assert!(
+        moved
+            .content
+            .contains(&rendered(KEY_ROUTINES_CARD_WHO_ROSTER, &["40"])),
+        "bug: an edit of a roster routine lost whom it is about: {}",
+        moved.content
+    );
+}
+
+/// A reads `member` as `through` says, the way a topic's replayed history
+/// carries a read into a turn.
+async fn having_drawn_on(read: CarriedRead) -> Provenance {
+    let provenance = Provenance::new();
+    ai_scope::tracking(provenance.clone(), async {
+        ai_scope::note_member_read(read);
+    })
+    .await;
+    provenance
+}
+
+/// Phil's ruling of 2026-11-29 on carnet#1511 call 12: a card is kept when
+/// every member the turn drew on was read through the coach's own view of
+/// them, for a routine about athletes and for one about the coach. A read
+/// through a room's view still drops it, without a word.
+#[tokio::test]
+async fn a_coach_card_survives_a_roster_read_earlier_in_the_turn() {
+    let desk = desk().await;
+    let coach = desk.owner.clone();
+    let squad = squad(&desk).await;
+    let alex = member(&desk, &squad, "Alex Tremblay", true).await;
+    let as_coach = || CarriedRead::coach(alex.user, squad.group, coach.user).beyond_activities();
+
+    // The coach's morning brief sits in the topic: a routine about the coach.
+    let own = say(
+        &desk,
+        Sent {
+            drawn: Some(having_drawn_on(as_coach()).await),
+            ..Sent::by(&coach, ASK)
+        },
+        &sunday_block(),
+    )
+    .await;
+    assert_eq!(
+        own.card().len(),
+        2,
+        "bug: a coach's card for a routine about themselves vanished because the topic holds \
+         an athlete read through their own coach view"
+    );
+    press(&desk, &coach, &own.not_now()).await;
+
+    // And a routine about the athlete.
+    let about = say(
+        &desk,
+        Sent {
+            drawn: Some(having_drawn_on(as_coach()).await),
+            ..Sent::by(&coach, ASK_ABOUT_ALEX)
+        },
+        &about_block("Alex"),
+    )
+    .await;
+    assert_eq!(
+        about.card().len(),
+        2,
+        "bug: a card about an athlete vanished after a coach read"
+    );
+    press(&desk, &coach, &about.not_now()).await;
+
+    // A member read through a room's view is nobody's coach view.
+    let peer = say(
+        &desk,
+        Sent {
+            drawn: Some(having_drawn_on(CarriedRead::peer(alex.user, Some(squad.group))).await),
+            ..Sent::by(&coach, ASK)
+        },
+        &sunday_block(),
+    )
+    .await;
+    assert_eq!(
+        peer.content, PROSE,
+        "bug: a card was offered on a turn that drew on a member through a room's view"
+    );
+    assert!(peer.actions.is_empty(), "bug: a room read kept the card");
+}
+
+#[tokio::test]
+async fn confirm_after_the_athlete_left_creates_nothing() {
+    let desk = desk().await;
+    let coach = desk.owner.clone();
+    let squad = squad(&desk).await;
+    let alex = member(&desk, &squad, "Alex Tremblay", true).await;
+    let reply = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &about_block("Alex"),
+    )
+    .await;
+
+    desk.res
+        .common
+        .repos
+        .groups
+        .remove_member(&squad.group.to_string(), alex.user)
+        .await
+        .unwrap();
+    let answer = press(&desk, &coach, &reply.confirm()).await;
+
+    assert_eq!(
+        answer,
+        rendered(KEY_ROUTINES_CARD_ATHLETE_GONE, &[]),
+        "bug: Confirm for an athlete who left the roster was not answered as gone"
+    );
+    assert!(
+        routines(&desk, &coach).await.is_empty(),
+        "bug: a routine was created about an athlete who left the roster"
+    );
+    assert!(
+        desk.scheduler.queued().is_empty(),
+        "bug: a wake was queued for a routine that was not created"
+    );
+}
+
+/// The rollback guard: a binary from before coach routines reads back only
+/// drafts parked under `routine.draft`, and would confirm one as a routine
+/// about its owner. A coach's draft is not there for it to read.
+#[tokio::test]
+async fn an_older_reader_does_not_see_a_coach_draft() {
+    let desk = desk().await;
+    let coach = desk.owner.clone();
+    let squad = squad(&desk).await;
+    member(&desk, &squad, "Alex Tremblay", true).await;
+
+    let reply = say(
+        &desk,
+        Sent::by(&coach, ASK_ABOUT_ALEX),
+        &about_block("Alex"),
+    )
+    .await;
+
+    let token = reply.token();
+    let parked = desk
+        .res
+        .common
+        .repos
+        .agent_drafts
+        .pending_action(&token, &coach.user.to_string(), &coach.tenant.to_string())
+        .await
+        .unwrap()
+        .expect("bug: the card's draft was not parked");
+    assert_eq!(
+        parked.tool_name, ROUTINE_COACH_DRAFT_ACTION,
+        "bug: a draft about an athlete is parked under the name an older binary reads back"
+    );
+    assert_eq!(
+        drafts_waiting(&desk, &coach).await,
+        0,
+        "bug: a reader of `routine.draft` alone finds a draft about an athlete"
+    );
+    assert_eq!(
+        parked.arguments["scope"], "athlete",
+        "bug: the parked draft does not say whom it is about"
     );
 }

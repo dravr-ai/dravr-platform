@@ -40,6 +40,7 @@ use pierre_tool_runtime::coach_seat::{self, TurnSeat};
 use tracing::warn;
 use uuid::Uuid;
 
+use crate::hooks::ToolOffer;
 use crate::TurnInput;
 
 /// Who a turn is about, named once from its conversation.
@@ -51,8 +52,10 @@ pub(crate) struct TurnStanding {
     /// The seat the turn's tools are offered and dispatched on: [`Self::seat`],
     /// save in a coach's thread about an athlete whose coach access or
     /// consent is gone at turn start, where it is the coach's private seat
-    /// (carnet#1511 call 30). The prompt still carries nothing of the coach's
-    /// own context or of the athlete there, only why the thread is refused.
+    /// (carnet#1511 call 30), or no tool at all on a turn the platform
+    /// composed ([`thread_tools`]). The prompt still carries nothing of the
+    /// coach's own context or of the athlete there, only why the thread is
+    /// refused.
     pub tools: TurnSeat,
     /// The sender's seat as the coach of the conversation's group, when they
     /// hold it — what prompt assembly tells the agent about the room.
@@ -80,7 +83,7 @@ impl TurnStanding {
     #[must_use]
     pub(crate) const fn files_on_sender(self) -> bool {
         match self.seat {
-            TurnSeat::Subject | TurnSeat::UnreachedThread => true,
+            TurnSeat::Subject | TurnSeat::UnreachedThread | TurnSeat::NoTools => true,
             TurnSeat::Coach => self.walk_bound_to_sender,
             TurnSeat::AthleteThread => false,
         }
@@ -129,13 +132,15 @@ pub(crate) fn member_reads(sender: &str) -> coach_seat::MemberReads {
 /// thread bound to one athlete, or the sender as the turn's own subject.
 ///
 /// A thread bound to an athlete carries no group, so it never holds the
-/// coach's seat as well. The walk binding is read from the walk state the
+/// coach's seat as well. A turn offered no tool (`offer`) keeps its seat and
+/// dispatches on [`TurnSeat::NoTools`]. The walk binding is read from the walk state the
 /// turn starts with, which every guided turn — a probe's answer and the
 /// walk's closing one alike — still carries.
 pub(crate) async fn turn_standing(
     repos: &RepositoryRegistry,
     conv: &ConversationRecord,
     input: &TurnInput,
+    offer: ToolOffer,
 ) -> TurnStanding {
     let coach = coach_seat(repos, conv, input.conversation_tenant_id, &input.user_id).await;
     let (seat, tools) = match (coach, conv.subject()) {
@@ -144,14 +149,16 @@ pub(crate) async fn turn_standing(
             let acts_for_athlete = coaches_thread_athlete(repos, subject, &input.user_id).await;
             (
                 TurnSeat::AthleteThread,
-                if acts_for_athlete {
-                    TurnSeat::AthleteThread
-                } else {
-                    TurnSeat::UnreachedThread
-                },
+                thread_tools(acts_for_athlete, !input.origin.persists_user_row()),
             )
         }
         (None, None) => (TurnSeat::Subject, TurnSeat::Subject),
+    };
+    // A turn handed what the platform read runs no tool, whatever its seat
+    // would offer (carnet#1886).
+    let tools = match offer {
+        ToolOffer::Offered => tools,
+        ToolOffer::None => TurnSeat::NoTools,
     };
     let walk_bound_to_sender = OnboardingState::from_column(conv.onboarding_state.as_deref())
         .and_then(|walk| walk.subject_user_id)
@@ -165,6 +172,23 @@ pub(crate) async fn turn_standing(
             Err(_) => TurnReaders::Others,
         },
         walk_bound_to_sender,
+    }
+}
+
+/// The seat the tools of a turn in a coach's thread about one athlete run
+/// on: the athlete's while the coach acts for them (`acts_for_athlete`).
+///
+/// Once they no longer do, a turn the coach sent runs on their private seat
+/// ([`TurnSeat::UnreachedThread`]), whose refusals tell them why. A turn the
+/// platform composed there (`platform`: a routine about the athlete,
+/// carnet#1886) runs no tool at all: that seat would read the coach's own
+/// data into a post about the athlete, and its refusals name what the
+/// athlete changed, on a post nobody asked for.
+const fn thread_tools(acts_for_athlete: bool, platform: bool) -> TurnSeat {
+    match (acts_for_athlete, platform) {
+        (true, _) => TurnSeat::AthleteThread,
+        (false, false) => TurnSeat::UnreachedThread,
+        (false, true) => TurnSeat::NoTools,
     }
 }
 
@@ -347,6 +371,30 @@ mod tests {
     fn a_coach_seat_files_only_the_walk_the_coach_runs_on_themselves() {
         assert!(standing(TurnSeat::Coach, true).files_on_sender());
         assert!(!standing(TurnSeat::Coach, false).files_on_sender());
+    }
+
+    // carnet#1886: an athlete who stops sharing between a routine's reach
+    // check and its turn leaves that turn with no tool, not with the coach's
+    // own, and with no refusal that says what changed.
+    #[test]
+    fn a_platform_turn_in_a_thread_whose_athlete_is_unreached_runs_no_tool() {
+        assert_eq!(
+            thread_tools(false, true),
+            TurnSeat::NoTools,
+            "bug: a routine's turn about an athlete the coach no longer reaches is offered tools"
+        );
+        assert_eq!(
+            thread_tools(false, false),
+            TurnSeat::UnreachedThread,
+            "bug: a turn the coach sent lost their private seat, whose refusals tell them why"
+        );
+        for platform in [false, true] {
+            assert_eq!(
+                thread_tools(true, platform),
+                TurnSeat::AthleteThread,
+                "bug: a coach who acts for the thread's athlete is not seated on their data"
+            );
+        }
     }
 
     #[test]

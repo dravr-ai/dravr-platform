@@ -3,6 +3,7 @@
 
 // ABOUTME: The Routines section of Settings — every routine a user has, built in or built with the agent: when it runs (on a schedule or after an activity), what it does, its last run, pause and edit (carnet#1793)
 // ABOUTME: Routines are made in chat, so there is no create form; the check-in keeps its cadence choice here, the one writer of that row
+// ABOUTME: A routine a human coach built says who it is about (an athlete by name, their roster), never what that athlete shares (carnet#1886)
 
 import { useState } from 'react';
 import { clsx } from 'clsx';
@@ -15,7 +16,9 @@ import {
   ROUTINE_KEYS,
   customRoutines,
   isRoutineLimitRefusal,
+  listIsCoachs,
   routineAbout,
+  routineAboutWords,
   routineActiveCountWords,
   routineLastRunWords,
   routineTitle,
@@ -115,6 +118,7 @@ function RoutineRow({
   const active = routine.state === 'active';
   const title = routineTitle(t, routine);
   const about = routineAbout(t, routine);
+  const who = routineAboutWords(t, routine);
   const when = routineWhenWords(t, language, routine);
   const { controls } = routine;
   const canEdit = controls.days || controls.hour || controls.event || controls.instruction || controls.push || controls.delete;
@@ -138,6 +142,15 @@ function RoutineRow({
             testId={`routine-state-${routine.id}`}
           />
         </div>
+        {who !== null && (
+          <p
+            className="m-0 mt-0.5 break-words text-sm text-on-surface-variant"
+            data-testid={`routine-who-${routine.id}`}
+            data-scope={routine.scope}
+          >
+            {who}
+          </p>
+        )}
         {when !== null && (
           <p
             className="m-0 mt-0.5 text-sm text-on-surface-variant"
@@ -193,7 +206,8 @@ function RoutineRow({
  * Every routine the user has. The check-in comes first and is always there;
  * then the brief, for a coach; then the ones built with the agent, with
  * where the user stands against the limit on active ones. A user with none
- * of their own is told how one is made: by asking in chat.
+ * of their own is told how one is made: by asking in chat, and a coach that
+ * one can be about their athletes.
  */
 export default function RoutinesSettings() {
   const { t } = useTranslation();
@@ -254,6 +268,7 @@ export default function RoutinesSettings() {
       {list !== undefined && custom.length === 0 && (
         <p className="m-0 max-w-prose border-t ghost-border-faint py-4 text-sm text-on-surface-variant" data-testid="routines-empty">
           {t(ROUTINE_KEYS.empty)}{' '}
+          {listIsCoachs(list) && <span data-testid="routines-empty-coach">{t(ROUTINE_KEYS.emptyCoach)} </span>}
           <a href="#home" className="rounded font-medium text-primary hover:underline focus-ring-visible" data-testid="routines-empty-link">
             {t(ROUTINE_KEYS.emptyLink)}
           </a>
