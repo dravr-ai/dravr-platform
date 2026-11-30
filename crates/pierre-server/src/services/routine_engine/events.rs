@@ -54,7 +54,9 @@ use pierre_services::live_activities::LandedSession;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-use super::report::{record_run, report_empty, report_fired, report_held};
+use super::report::{
+    record_run, report_empty, report_fired, report_held, report_skipped, SkipCause,
+};
 use super::{HoldReason, RoutineEngine, WakeOutcome};
 use crate::mcp::resources::ServerContext;
 use crate::services::activity_landed_post::{
@@ -379,7 +381,14 @@ impl RoutineEngine {
                 let outcome = held(resources, routine, HoldReason::Unattempted, now).await;
                 return (outcome, false);
             }
-            CustomRun::NoData | CustomRun::NothingReadable => WakeOutcome::Skipped,
+            CustomRun::NoData => {
+                report_skipped(routine, SkipCause::NoData);
+                WakeOutcome::Skipped
+            }
+            CustomRun::NothingReadable => {
+                report_skipped(routine, SkipCause::NothingReadable);
+                WakeOutcome::Skipped
+            }
         };
         let recorded = match outcome {
             WakeOutcome::Posted(surface) => {

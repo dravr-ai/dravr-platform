@@ -31,9 +31,9 @@ use pierre_contremaitre::messaging_strings::{
 };
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
-    ConversationSubject, CustomDraft, CustomSettings, LeftOut, PostPurpose, Routine, RoutineScope,
-    RoutineState, RoutineTrigger, RunOutcome, Schedule, Tenant, TenantId, Weekdays,
-    MAX_ACTIVE_CUSTOM_ROUTINES, ROSTER_ROUTINE_ATHLETES, SUPPORTED_LOCALES,
+    ConversationRecord, ConversationSubject, CustomDraft, CustomSettings, LeftOut, PostPurpose,
+    Routine, RoutineScope, RoutineState, RoutineTrigger, RunOutcome, Schedule, Tenant, TenantId,
+    Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, ROSTER_ROUTINE_ATHLETES, SUPPORTED_LOCALES,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
@@ -257,6 +257,45 @@ impl Desk {
             .collect()
     }
 
+    /// Open the coach's thread about `athlete`, as their own route does.
+    async fn open_thread(&self, athlete: &Person) -> String {
+        let repos = &self.res().common.repos;
+        let group = repos
+            .groups
+            .get_group(&self.group.to_string(), self.coach.tenant)
+            .await
+            .unwrap()
+            .expect("test setup bug: the group is gone");
+        repos
+            .chat
+            .open_subject_conversation(&NewSubjectConversation {
+                user_id: &self.coach.id.to_string(),
+                tenant_id: self.coach.tenant,
+                title: "Alex Tremblay",
+                model: "mock-model",
+                agent_id: &group.agent_id,
+                subject: ConversationSubject {
+                    athlete_user_id: athlete.id,
+                    group_id: self.group,
+                },
+            })
+            .await
+            .unwrap()
+            .conversation
+            .id
+    }
+
+    /// The coach's thread about `athlete` as it stands, archived or not.
+    async fn thread(&self, athlete: &Person) -> Option<ConversationRecord> {
+        self.res()
+            .common
+            .repos
+            .chat
+            .subject_conversation(&self.coach.id.to_string(), self.coach.tenant, athlete.id)
+            .await
+            .unwrap()
+    }
+
     /// The coach's threads about athletes, by athlete.
     async fn threads(&self) -> Vec<Uuid> {
         self.res()
@@ -373,8 +412,8 @@ async fn an_athlete_who_stops_sharing_drops_out_of_a_one_athlete_routine_without
 
     assert_eq!(
         outcomes,
-        [WakeOutcome::Skipped],
-        "bug: a routine about an athlete who stopped sharing did something other than skip"
+        [WakeOutcome::Empty],
+        "bug: a routine about an athlete who stopped sharing did something other than run with nothing to report"
     );
     assert!(
         d.fx.post.asked().is_empty(),
@@ -391,8 +430,8 @@ async fn an_athlete_who_stops_sharing_drops_out_of_a_one_athlete_routine_without
     );
     assert_eq!(
         d.last_run(&routine).await,
-        Some((RunOutcome::Skipped, 0, LeftOut::default())),
-        "bug: the run is not a plain skipped run"
+        Some((RunOutcome::Empty, 0, LeftOut::default())),
+        "bug: the run is not a plain run with nothing to report"
     );
     // The day was not claimed: a claim on it is still there to take.
     let free = d
@@ -416,32 +455,82 @@ async fn an_athlete_who_stops_sharing_drops_out_of_a_one_athlete_routine_without
     );
 }
 
-/// What one unreadable athlete leaves behind, cause by cause.
-struct Trace {
-    outcomes: Vec<WakeOutcome>,
+/// Everything a coach can observe of one firing of a routine about an
+/// athlete: through the list, through their threads, through the run on
+/// record.
+#[derive(Debug, PartialEq)]
+struct Observed {
+    /// The run on record: its outcome, what it listed, whom it left out.
     run: Option<(RunOutcome, u32, LeftOut)>,
-    last_run_outcome: Value,
-    skipped_events: Vec<Vec<(String, String)>>,
-    asked: usize,
+    /// `last_run.outcome` as `GET /api/routines` serves it.
+    listed_outcome: Value,
+    /// The row's `state`, as the list serves it.
+    listed_state: Value,
+    /// How many athletes the coach has a thread about, archived or not.
+    threads: usize,
+    /// Whether the thread they archived is still archived, when they had one.
+    thread_archived: Option<bool>,
+    /// When that thread last moved in their list.
+    thread_moved: bool,
 }
 
-impl Trace {
-    /// Everything of it a coach, an analyst or a row could tell apart.
-    fn comparable(&self) -> String {
-        format!(
-            "{:?} | {:?} | {} | {:?} | {}",
-            self.outcomes, self.run, self.last_run_outcome, self.skipped_events, self.asked
-        )
+/// Why a routine about an athlete has nothing to say.
+#[derive(Debug, Clone, Copy)]
+enum Cause {
+    /// The athlete stopped sharing with the coach.
+    StoppedSharing,
+    /// The athlete left the group.
+    LeftTheGroup,
+    /// The athlete's data has no one tenant to be read in.
+    SeveralTenants,
+    /// The athlete shares, and has no data: the turn runs and reports nothing.
+    NoData,
+    /// The athlete shares, and their provider cannot be read: the turn runs,
+    /// its reads come back unreadable, and its reply is withheld.
+    ProviderUnreadable,
+}
+
+impl Cause {
+    /// What the turn answers, when one runs.
+    fn post(self) -> RecordingPost {
+        match self {
+            Self::ProviderUnreadable => RecordingPost::posting(false),
+            _ => RecordingPost::silent(),
+        }
+    }
+
+    /// Whether a model call is spent: only where the athlete can be read.
+    const fn runs_a_turn(self) -> bool {
+        matches!(self, Self::NoData | Self::ProviderUnreadable)
     }
 }
 
-/// Fire a routine about one athlete `unreachable` made unreadable, and
-/// collect every trace the firing left.
-async fn trace_of(tag: &str, cause: Cause) -> Trace {
-    let d = desk(tag).await;
-    let alex = d.sharer("Alex Tremblay").await;
+/// Fire a routine about one athlete who, for `cause`, gives it nothing to
+/// say, for a coach who has `archived` their thread about that athlete or
+/// has none. Returns what the coach can observe, and how many turns ran.
+async fn observed(tag: &str, cause: Cause, archived: bool) -> (Observed, usize) {
+    let d = desk_with(tag, cause.post()).await;
+    let alex = match cause {
+        Cause::NoData => d.athlete("Alex Tremblay", true).await,
+        _ => d.sharer("Alex Tremblay").await,
+    };
     let routine = d.routine(About::Athlete(alex.id), ALEX_WEEK).await;
     let repos = &d.res().common.repos;
+    let coach = d.coach.id.to_string();
+    let before = if archived {
+        let thread = d.open_thread(&alex).await;
+        assert!(
+            repos
+                .chat
+                .archive_conversation(&thread, &coach, d.coach.tenant)
+                .await
+                .unwrap(),
+            "test setup bug: the coach's thread was not archived"
+        );
+        d.thread(&alex).await
+    } else {
+        None
+    };
     match cause {
         Cause::StoppedSharing => d.share(&alex, false).await,
         Cause::LeftTheGroup => {
@@ -469,86 +558,131 @@ async fn trace_of(tag: &str, cause: Cause) -> Trace {
                 .await
                 .unwrap();
         }
+        Cause::NoData | Cause::ProviderUnreadable => {}
     }
-    let (events, _guard) = capture_notify();
-    let outcomes = d.fire(&routine).await;
-    let mut skipped_events: Vec<Vec<(String, String)>> = named(&events, "routine.skipped")
-        .into_iter()
-        .map(|event| {
-            let mut fields: Vec<(String, String)> = event
-                .fields
-                .into_iter()
-                // The ids are this run's own; everything else must match.
-                .filter(|(name, _)| name != "user_id" && name != "tenant_id")
-                .collect();
-            fields.sort();
-            fields
-        })
-        .collect();
-    skipped_events.sort();
-    Trace {
-        outcomes,
-        run: d.last_run(&routine).await,
-        last_run_outcome: d.listed(&routine).await["last_run"]["outcome"].clone(),
-        skipped_events,
-        asked: d.fx.post.asked().len(),
-    }
+
+    d.fire(&routine).await;
+
+    let after = d.thread(&alex).await;
+    let listed = d.listed(&routine).await;
+    (
+        Observed {
+            run: d.last_run(&routine).await,
+            listed_outcome: listed["last_run"]["outcome"].clone(),
+            listed_state: listed["state"].clone(),
+            threads: d.threads().await.len(),
+            thread_archived: after.as_ref().map(|thread| thread.archived_at.is_some()),
+            thread_moved: before.map(|thread| thread.updated_at)
+                != after.map(|thread| thread.updated_at)
+                && archived,
+        },
+        d.fx.post.asked().len(),
+    )
 }
 
-#[derive(Clone, Copy)]
-enum Cause {
-    StoppedSharing,
-    LeftTheGroup,
-    SeveralTenants,
-}
+const CAUSES: [(Cause, &str); 5] = [
+    (Cause::StoppedSharing, "revoked"),
+    (Cause::LeftTheGroup, "left"),
+    (Cause::SeveralTenants, "tenants"),
+    (Cause::NoData, "no-data"),
+    (Cause::ProviderUnreadable, "provider"),
+];
 
-/// The neutrality proof for one athlete: three causes, one trace. The run
-/// row, the line Settings words, and the event are equal across them, and
-/// none ran a turn.
+/// The neutrality proof for one athlete. "Stopped sharing" must not be
+/// tellable from "unreadable": an athlete who stopped sharing, one who left,
+/// one with no tenant to read, one who shares and has no data, and one whose
+/// provider is down all show the coach the same thing, a run with nothing to
+/// report and a thread list left as it was. Only the first three cost no
+/// model call, which the coach cannot see.
 #[tokio::test]
 async fn a_revoked_athlete_an_unreadable_one_and_one_with_no_tenant_leave_the_same_run() {
-    let revoked = trace_of("trace-revoked", Cause::StoppedSharing).await;
-    let left = trace_of("trace-left", Cause::LeftTheGroup).await;
-    let unreachable = trace_of("trace-tenants", Cause::SeveralTenants).await;
+    for archived in [false, true] {
+        let mut seen = Vec::new();
+        for (cause, tag) in CAUSES {
+            let tag = format!("same-{tag}-{archived}");
+            let (observed, turns) = observed(&tag, cause, archived).await;
+            assert_eq!(
+                turns,
+                usize::from(cause.runs_a_turn()),
+                "bug: {cause:?} spent other than its own number of model calls"
+            );
+            seen.push((cause, observed));
+        }
+        let (_, first) = &seen[0];
+        for (cause, observed) in &seen {
+            assert_eq!(
+                observed, first,
+                "bug: a coach can tell {cause:?} from an athlete who stopped sharing \
+                 (thread archived before: {archived})"
+            );
+        }
+        assert_eq!(
+            (
+                first.run,
+                first.listed_outcome.as_str(),
+                first.listed_state.as_str(),
+                first.thread_moved
+            ),
+            (
+                Some((RunOutcome::Empty, 0, LeftOut::default())),
+                Some("empty"),
+                Some("active"),
+                false
+            ),
+            "bug: a routine with nothing to say is not one run with nothing to report, on a \
+             routine still active, with the coach's list left as it was"
+        );
+        assert_eq!(
+            (first.threads, first.thread_archived),
+            if archived { (1, Some(true)) } else { (0, None) },
+            "bug: a run that posted nothing opened a thread, or brought an archived one back"
+        );
+    }
+}
 
-    assert_eq!(
-        revoked.comparable(),
-        left.comparable(),
-        "bug: an athlete who stopped sharing leaves a different trace from one who left"
-    );
-    assert_eq!(
-        revoked.comparable(),
-        unreachable.comparable(),
-        "bug: an athlete who stopped sharing leaves a different trace from one whose data has \
-         no one place to be read"
-    );
-    assert_eq!(
-        (
-            &revoked.outcomes[..],
-            revoked.run,
-            revoked.last_run_outcome.as_str(),
-            revoked.asked
-        ),
-        (
-            &[WakeOutcome::Skipped][..],
-            Some((RunOutcome::Skipped, 0, LeftOut::default())),
-            Some("skipped"),
-            0
-        ),
-        "bug: an unreadable athlete is not one plain skipped run with no turn"
-    );
-    assert_eq!(
-        revoked.skipped_events,
-        [vec![
-            ("event".to_owned(), "routine.skipped".to_owned()),
-            ("kind".to_owned(), "custom".to_owned()),
-            ("message".to_owned(), "routine skipped".to_owned()),
-            ("reason".to_owned(), "nothing_readable".to_owned()),
-            ("scope".to_owned(), "athlete".to_owned()),
-        ]],
-        "bug: the skip is not reported once, under the one reason that names no cause and no \
-         athlete"
-    );
+/// Only a post that is stored brings the coach's archived thread about the
+/// athlete back into their list.
+#[tokio::test]
+async fn a_stored_post_brings_an_archived_thread_back_and_a_silent_run_does_not() {
+    for (post, back) in [
+        (RecordingPost::posting(true), true),
+        (RecordingPost::silent(), false),
+        (RecordingPost::posting(false), false),
+    ] {
+        let d = desk_with(&format!("archived-{back}"), post).await;
+        let alex = d.sharer("Alex Tremblay").await;
+        let routine = d.routine(About::Athlete(alex.id), ALEX_WEEK).await;
+        let thread = d.open_thread(&alex).await;
+        d.res()
+            .common
+            .repos
+            .chat
+            .archive_conversation(&thread, &d.coach.id.to_string(), d.coach.tenant)
+            .await
+            .unwrap();
+
+        d.fire(&routine).await;
+
+        let asked = asked_for(&d.fx, d.coach.id);
+        assert_eq!(
+            asked
+                .iter()
+                .map(|turn| turn.conversation_id.as_str())
+                .collect::<Vec<_>>(),
+            [thread.as_str()],
+            "bug: the turn did not run in the coach's own thread about the athlete"
+        );
+        let after = d
+            .thread(&alex)
+            .await
+            .expect("bug: the coach's thread is gone");
+        assert_eq!(
+            after.archived_at.is_none(),
+            back,
+            "bug: an archived thread is back in the coach's list after a run that posted \
+             nothing, or still archived after one that posted"
+        );
+    }
 }
 
 #[tokio::test]
@@ -557,7 +691,7 @@ async fn an_athlete_who_shares_again_is_read_at_the_next_fire() {
     let alex = d.sharer("Alex Tremblay").await;
     let routine = d.routine(About::Athlete(alex.id), ALEX_WEEK).await;
     d.share(&alex, false).await;
-    assert_eq!(d.fire(&routine).await, [WakeOutcome::Skipped]);
+    assert_eq!(d.fire(&routine).await, [WakeOutcome::Empty]);
 
     d.share(&alex, true).await;
     let outcomes = d.fire(&routine).await;
@@ -592,8 +726,8 @@ async fn an_athlete_who_left_the_group_is_skipped_and_the_routine_stays_active()
 
     assert_eq!(
         (first, second),
-        (vec![WakeOutcome::Skipped], vec![WakeOutcome::Skipped]),
-        "bug: a routine about an athlete who left did something other than skip each fire"
+        (vec![WakeOutcome::Empty], vec![WakeOutcome::Empty]),
+        "bug: a routine about an athlete who left did something other than report nothing each fire"
     );
     let after = d.reread(&routine).await;
     assert_eq!(
@@ -623,7 +757,7 @@ async fn a_coach_whose_access_was_withdrawn_runs_nothing() {
 
     assert_eq!(
         outcomes,
-        [WakeOutcome::Skipped, WakeOutcome::Skipped],
+        [WakeOutcome::Empty, WakeOutcome::Empty],
         "bug: a coach whose access is off still had a routine read their athletes"
     );
     assert!(d.fx.post.asked().is_empty(), "bug: a turn ran");
@@ -633,7 +767,7 @@ async fn a_coach_whose_access_was_withdrawn_runs_nothing() {
     );
     assert_eq!(
         d.last_run(&about_roster).await.map(|run| run.0),
-        Some(RunOutcome::Skipped)
+        Some(RunOutcome::Empty)
     );
 }
 
@@ -860,8 +994,8 @@ async fn a_roster_with_nobody_readable_runs_no_turn() {
 
     assert_eq!(
         outcomes,
-        [WakeOutcome::Skipped],
-        "bug: a roster nobody could be read on did something other than skip"
+        [WakeOutcome::Empty],
+        "bug: a roster nobody could be read on is not a run with nothing to report"
     );
     assert!(
         d.fx.post.asked().is_empty(),
@@ -869,15 +1003,23 @@ async fn a_roster_with_nobody_readable_runs_no_turn() {
     );
     assert_eq!(
         d.last_run(&routine).await,
-        Some((RunOutcome::Skipped, 0, LeftOut::default())),
-        "bug: the skipped run counts who could not be read"
+        Some((RunOutcome::Empty, 0, LeftOut::default())),
+        "bug: the run counts who could not be read"
     );
-    let skipped = named(&events, "routine.skipped");
-    assert_eq!(skipped.len(), 1, "bug: the skip is not reported once");
+    // To the coach it is a run with nothing to report, as a roster whose
+    // athletes were read and gave the routine nothing to say is.
     assert_eq!(
-        (skipped[0].field("reason"), skipped[0].field("scope")),
-        ("nothing_readable", "roster")
+        d.listed(&routine).await["last_run"]["outcome"],
+        "empty",
+        "bug: a roster nobody could be read on is listed apart from a run with nothing to report"
     );
+    assert!(
+        named(&events, "routine.skipped").is_empty(),
+        "bug: a roster nobody could be read on is reported apart from a run with nothing to say"
+    );
+    let empty = named(&events, "routine.empty");
+    assert_eq!(empty.len(), 1, "bug: the run is not reported once");
+    assert_eq!(empty[0].field("scope"), "roster");
 }
 
 #[tokio::test]
@@ -947,7 +1089,7 @@ async fn a_read_that_cannot_be_recorded_is_not_made() {
 
     assert_eq!(
         outcomes,
-        [WakeOutcome::Skipped],
+        [WakeOutcome::Empty],
         "bug: a read that could not be recorded was not refused"
     );
     assert!(
@@ -1053,12 +1195,12 @@ async fn a_routine_never_reads_an_athlete_of_another_coach() {
     let delivered = routine_outcomes(a.fx.run(now, slot).await);
 
     assert!(
-        delivered.contains(&WakeOutcome::Skipped)
+        delivered.contains(&WakeOutcome::Empty)
             && !delivered.iter().any(|outcome| matches!(
                 outcome,
                 WakeOutcome::Posted(_) | WakeOutcome::Withheld(_)
             )),
-        "bug: a routine about another coach's athlete did something other than skip: \
+        "bug: a routine about another coach's athlete did something other than report nothing: \
          {delivered:?}"
     );
     assert!(
@@ -1087,8 +1229,8 @@ async fn a_routine_never_reads_an_athlete_of_another_coach() {
         .expect("bug: the firing recorded no run");
     assert_eq!(
         run.outcome,
-        RunOutcome::Skipped,
-        "bug: the firing was not recorded as skipped"
+        RunOutcome::Empty,
+        "bug: the firing was not recorded as a run with nothing to report"
     );
 }
 

@@ -32,7 +32,9 @@
 //! ## An athlete who cannot be read
 //!
 //! Drops out, and leaves one trace that says nothing of why. A routine about
-//! one athlete runs no turn and ends [`CustomRun::NothingReadable`]. A roster
+//! one athlete runs no turn and ends as a run with nothing to report
+//! ([`NOTHING_TO_REPORT`]), exactly as a turn that read an athlete with no
+//! data ends, with the coach's threads left as they were. A roster
 //! routine counts them in one number with every other athlete it left out:
 //! not sharing, refused by the gate, no source, nothing readable. No log line
 //! a coach sees, no event, no stored column and no string separates the
@@ -50,12 +52,14 @@ use pierre_contremaitre::messaging_strings::{
 };
 use pierre_core::errors::AppError;
 use pierre_core::models::{
-    CarriedRead, ConversationSubject, CustomRoutine, LeftOut, PostPurpose, Routine, RoutineScope,
-    ROSTER_ROUTINE_ATHLETES,
+    CarriedRead, ConversationRecord, ConversationSubject, CustomRoutine, LeftOut, PostPurpose,
+    Routine, RoutineScope, ROSTER_ROUTINE_ATHLETES,
 };
 use pierre_core::transport::Transport;
 use pierre_core::untrusted::{display_line, ROSTER_NAME_MAX_CHARS};
-use pierre_database::repositories::{CoachReadClass, CoachReadSurface, NewSubjectConversation};
+use pierre_database::repositories::{
+    CoachReadClass, CoachReadSurface, NewSubjectConversation, OpenedSubjectThread,
+};
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::coach_roster::{roster_access, RosterAccess, RosterAthleteStatus};
 use pierre_services::coached_athlete::{reach_athlete, CoachedAthleteAccess};
@@ -107,7 +111,7 @@ impl CoachRun {
 /// their roster, at `now` on the owner's clock `zone`.
 ///
 /// A routine about its owner is not run here, and one about an athlete that
-/// names none reads nobody: both end [`CustomRun::NothingReadable`].
+/// names none reads nobody: both end with nothing to report.
 pub(crate) async fn run_coach_routine(
     resources: &Arc<ServerContext>,
     poster: RoutinePoster<'_>,
@@ -130,9 +134,7 @@ pub(crate) async fn run_coach_routine(
     match (routine.scope, routine.subject) {
         (RoutineScope::Athlete, Some(athlete)) => CoachRun::plain(firing.about(athlete).await),
         (RoutineScope::Roster, _) => firing.about_roster().await,
-        (RoutineScope::Me | RoutineScope::Athlete, _) => {
-            CoachRun::plain(CustomRun::NothingReadable)
-        }
+        (RoutineScope::Me | RoutineScope::Athlete, _) => CoachRun::plain(NOTHING_TO_REPORT),
     }
 }
 
@@ -196,7 +198,7 @@ impl Firing<'_> {
         };
         if !self.record_read(&access).await {
             claim.release().await;
-            return CustomRun::NothingReadable;
+            return NOTHING_TO_REPORT;
         }
         let Some(thread) = self.thread_about(&access).await else {
             claim.release().await;
@@ -204,10 +206,8 @@ impl Firing<'_> {
         };
         let outcome = self.post_about(&access, &thread).await;
         let stored = outcome.is_some_and(|(_, end)| end.stored());
-        if thread.created && !stored {
-            self.remove_unused_thread(&thread.id).await;
-        }
-        settle(claim, outcome, self.now).await
+        self.leave_thread(&access, &thread, stored).await;
+        as_the_coach_sees(settle(claim, outcome, self.now).await)
     }
 
     /// The coach's reach of `athlete` right now, or the run to report: one
@@ -224,7 +224,7 @@ impl Firing<'_> {
                     reason = refused.reason(),
                     "Coach routine: its athlete cannot be read now; no turn ran"
                 );
-                Err(CustomRun::NothingReadable)
+                Err(NOTHING_TO_REPORT)
             }
             Err(e) => {
                 warn!(error = %e, routine_id = %self.routine.id, "Coach routine: the coach gates are unreadable");
@@ -290,10 +290,64 @@ impl Firing<'_> {
     }
 
     /// The coach's thread about the athlete `access` names, in the routine's
-    /// tenant: reopened when they have one, opened otherwise, bound to the
-    /// group that lets the coach read them now. `None` (logged) when it
-    /// cannot be opened.
+    /// tenant, for the turn to run in.
+    ///
+    /// The one they have is used as it stands: an archived thread stays
+    /// archived and nothing moves it up their list, since a run that posts
+    /// nothing must leave no trace there ([`Self::leave_thread`]). One bound
+    /// to a group that no longer lets the coach read the athlete is bound to
+    /// the one that does, and a coach with none gets one opened. `None`
+    /// (logged) when it cannot be read or opened.
     async fn thread_about(&self, access: &CoachedAthleteAccess) -> Option<Thread> {
+        let coach = self.coach();
+        let chat = &self.resources.common.repos.chat;
+        let held = chat
+            .subject_conversation(
+                &coach.user_id.to_string(),
+                coach.tenant_id,
+                access.athlete_user_id,
+            )
+            .await;
+        let held = match held {
+            Ok(held) => held,
+            Err(e) => {
+                warn!(error = %e, routine_id = %self.routine.id, "Coach routine: the athlete's thread could not be read");
+                return None;
+            }
+        };
+        let was_archived = held
+            .as_ref()
+            .is_some_and(|thread| thread.archived_at.is_some());
+        let bound_here = |thread: &ConversationRecord| {
+            thread
+                .subject()
+                .is_some_and(|subject| subject.group_id == access.group.id)
+        };
+        if let Some(thread) = held.as_ref().filter(|thread| bound_here(thread)) {
+            return Some(Thread {
+                id: thread.id.clone(),
+                state: if was_archived {
+                    ThreadState::Archived
+                } else {
+                    ThreadState::Live
+                },
+            });
+        }
+        let opened = self.open_thread(access).await?;
+        Some(Thread {
+            id: opened.conversation.id,
+            state: match (opened.created, was_archived) {
+                (true, _) => ThreadState::Created,
+                (false, true) => ThreadState::Unarchived,
+                (false, false) => ThreadState::Live,
+            },
+        })
+    }
+
+    /// Open or reopen the coach's thread about the athlete `access` names,
+    /// bound to the group that lets the coach read them now. `None` (logged)
+    /// when it cannot be opened.
+    async fn open_thread(&self, access: &CoachedAthleteAccess) -> Option<OpenedSubjectThread> {
         let config = &self.resources.common.config;
         let model = match resolve_conversation_model(None, &config.llm_chain) {
             Ok(model) => model,
@@ -321,14 +375,43 @@ impl Firing<'_> {
             })
             .await;
         match opened {
-            Ok(opened) => Some(Thread {
-                id: opened.conversation.id,
-                created: opened.created,
-            }),
+            Ok(opened) => Some(opened),
             Err(e) => {
                 warn!(error = %e, routine_id = %self.routine.id, "Coach routine: the athlete's thread could not be opened");
                 None
             }
+        }
+    }
+
+    /// Leave `thread` as the firing's end calls for.
+    ///
+    /// A post that was `stored` brings an archived thread back, as a message
+    /// in it should. A firing that stored nothing leaves the coach's list as
+    /// it found it: a thread opened for it is removed, and one it had to
+    /// reopen is archived again. So a run with nothing to report shows the
+    /// coach the same list whether the athlete was read or could not be.
+    async fn leave_thread(&self, access: &CoachedAthleteAccess, thread: &Thread, stored: bool) {
+        let coach = self.coach();
+        match (thread.state, stored) {
+            (ThreadState::Archived, true) => {
+                if self.open_thread(access).await.is_none() {
+                    warn!(routine_id = %self.routine.id, "Coach routine: the post is stored and its thread is still archived");
+                }
+            }
+            (ThreadState::Created, false) => self.remove_unused_thread(&thread.id).await,
+            (ThreadState::Unarchived, false) => {
+                let archived = self
+                    .resources
+                    .common
+                    .repos
+                    .chat
+                    .archive_conversation(&thread.id, &coach.user_id.to_string(), coach.tenant_id)
+                    .await;
+                if let Err(e) = archived {
+                    warn!(error = %e, "Coach routine: archiving the thread it reopened failed");
+                }
+            }
+            _ => {}
         }
     }
 
@@ -358,7 +441,7 @@ impl Firing<'_> {
         };
         if lines.readable.is_empty() {
             info!(routine_id = %self.routine.id, "Coach routine: nobody on the roster could be read; no turn ran");
-            return CoachRun::plain(CustomRun::NothingReadable);
+            return CoachRun::plain(NOTHING_TO_REPORT);
         }
         let claim = match self.claim().await {
             Ok(claim) => claim,
@@ -384,7 +467,7 @@ impl Firing<'_> {
         )
         .await;
         CoachRun {
-            run: settle(claim, outcome, self.now).await,
+            run: as_the_coach_sees(settle(claim, outcome, self.now).await),
             covered: lines.readable.len(),
             left_out: lines.left_out(),
         }
@@ -404,7 +487,7 @@ impl Firing<'_> {
             Ok(RosterAccess::Granted(groups)) => groups,
             Ok(RosterAccess::NoCoachAccess(_) | RosterAccess::NotACoach) => {
                 info!(routine_id = %self.routine.id, "Coach routine: its owner reads no roster now; no turn ran");
-                return Err(CustomRun::NothingReadable);
+                return Err(NOTHING_TO_REPORT);
             }
             Err(e) => {
                 warn!(error = %e, "Coach routine: the coach's groups are unreadable");
@@ -447,8 +530,44 @@ impl Firing<'_> {
 struct Thread {
     /// The conversation.
     id: String,
-    /// Whether this firing opened it, and so it held nothing before.
-    created: bool,
+    /// How the firing found it.
+    state: ThreadState,
+}
+
+/// How a firing found the coach's thread about the athlete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThreadState {
+    /// In the coach's list, and left there.
+    Live,
+    /// Archived, and still archived while the turn runs.
+    Archived,
+    /// Archived and bound to another group: reopened to bind it to the one
+    /// that lets the coach read the athlete now.
+    Unarchived,
+    /// Opened by this firing: it held nothing before.
+    Created,
+}
+
+/// What a firing that read nobody ends as: a run with nothing to report.
+///
+/// Not a skipped run. Settings words a skipped run "there was nothing to
+/// work from" and a silent one "nothing to report", and a routine still
+/// reading "About Alex" that showed the first only when Alex could not be
+/// read would say, by elimination, that Alex stopped sharing. So an athlete
+/// who cannot be read, one with no data, and one whose provider is down all
+/// end the same run.
+const NOTHING_TO_REPORT: CustomRun = CustomRun::Silent;
+
+/// `run` as its owner may tell it apart from another: a turn whose reply was
+/// withheld reads as one with nothing to report, since a turn that could
+/// read nothing of an athlete ends either way.
+const fn as_the_coach_sees(run: CustomRun) -> CustomRun {
+    match run {
+        CustomRun::Withheld(_) | CustomRun::NothingReadable | CustomRun::NoData => {
+            NOTHING_TO_REPORT
+        }
+        other => other,
+    }
 }
 
 /// The prompt a routine about `athlete` runs on in `locale`: its instruction

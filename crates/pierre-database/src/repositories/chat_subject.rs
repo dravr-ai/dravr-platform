@@ -187,6 +187,26 @@ macro_rules! impl_chat_subject_open {
                     created: !reopened,
                 }))
             }
+
+            /// [`ChatRepository::subject_conversation`]: the coach's thread
+            /// about the athlete as it stands, read and nothing more.
+            async fn find_subject(
+                &self,
+                user_id: &str,
+                tenant_id: TenantId,
+                athlete: Uuid,
+            ) -> AppResult<Option<ConversationRecord>> {
+                let row = sqlx::query(SUBJECT_CONVERSATION_SQL)
+                    .bind(tenant_id.to_string())
+                    .bind($ids::bind_text(user_id)?)
+                    .bind($ids::bind(athlete))
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read the athlete's thread: {e}"))
+                    })?;
+                row.as_ref().map(conversation_from_row).transpose()
+            }
         }
     };
 }

@@ -774,6 +774,15 @@ pub trait ChatRepository: Send + Sync {
         new: &NewSubjectConversation<'_>,
     ) -> AppResult<OpenedSubjectThread>;
 
+    /// `user_id`'s thread about `athlete` in `tenant_id` as it stands,
+    /// archived or not, or `None` with none. Nothing is touched.
+    async fn subject_conversation(
+        &self,
+        user_id: &str,
+        tenant_id: TenantId,
+        athlete: Uuid,
+    ) -> AppResult<Option<ConversationRecord>>;
+
     /// The id of the newest divider row in `conversation_id` — the row the
     /// current topic of a personal thread opened with — or `None` while the
     /// thread has none.
