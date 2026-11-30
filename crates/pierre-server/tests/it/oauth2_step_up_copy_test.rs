@@ -75,7 +75,7 @@ fn one_off_details_lasting(world: &World, lifetime: &str) -> String {
 /// The step-up screen for `details`, the parent approved and the client a
 /// T2 host, read under a fresh hosted sign-in, with this section's lines
 /// worded.
-async fn step_up_screen(details: &dyn Fn(&World) -> String) -> (World, String) {
+async fn step_up_screen(details: &(dyn Fn(&World) -> String + Sync)) -> (World, String) {
     let world = world().await;
     let client = register(&world).await;
     approve_parent(&world, &client).await;
