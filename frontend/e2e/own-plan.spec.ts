@@ -118,8 +118,8 @@ test.describe('the own Plan tab', () => {
     await expect.poll(() => addedDates(traffic).length).toBe(2);
     const [first, second] = addedDates(traffic);
     const [addOne, addTwo] = traffic.writes.filter((write) => write.path.endsWith('/sessions'));
-    expect(addOne.body).toMatchObject({ build: { family: 'endurance_steady', sport: 'ride' } });
-    expect(addTwo.body).toMatchObject({ build: { family: 'threshold_blocks', sport: 'run' } });
+    expect(addOne.body).toMatchObject({ build: { family: 'endurance_steady', sport: 'ride' }, origin: 'idea' });
+    expect(addTwo.body).toMatchObject({ build: { family: 'threshold_blocks', sport: 'run' }, origin: 'idea' });
     const firstSession = page.getByTestId(`workspace-session-${first}-0`);
     await expect(firstSession).toContainText('Endurance — steady');
     const secondPosition = first === second ? 1 : 0;
@@ -196,7 +196,7 @@ test.describe('the own Plan tab', () => {
     await expect(editor).toHaveCount(0);
     const move = traffic.writes.at(-1);
     expect(move?.path).toBe(`/api/me/plan/days/${from}/0/move`);
-    expect(move?.body).toMatchObject({ to_date: to, expect: { workout: 'Easy run' } });
+    expect(move?.body).toMatchObject({ to_date: to, expect: { workout: 'Easy run' }, origin: 'sheet' });
     await expect(page.getByTestId(`workspace-session-${to}-0`)).toContainText('Easy run');
     await expect(page.getByTestId(`workspace-session-${from}-0`)).toHaveCount(0);
   });
@@ -209,7 +209,7 @@ test.describe('the own Plan tab', () => {
     // Native drag and drop: the drop lands on the date's cell (its « + Séance » sits inside it).
     await page.getByTestId(`workspace-session-${from}-0`).dragTo(page.getByTestId(`workspace-add-${to}`));
     await expect.poll(() => traffic.writes.at(-1)?.path).toBe(`/api/me/plan/days/${from}/0/move`);
-    expect(traffic.writes.at(-1)?.body).toMatchObject({ to_date: to, expect: { workout: 'Easy run' } });
+    expect(traffic.writes.at(-1)?.body).toMatchObject({ to_date: to, expect: { workout: 'Easy run' }, origin: 'drag' });
     await expect(page.getByTestId(`workspace-session-${to}-0`)).toContainText('Easy run');
   });
 
@@ -292,7 +292,7 @@ test.describe('the own Plan tab on a phone', () => {
     expect(traffic.writes.at(-1)).toMatchObject({
       method: 'POST',
       path: `/api/me/plan/days/${date}/sessions`,
-      body: { build: { family: 'endurance_steady', sport: 'run' } },
+      body: { build: { family: 'endurance_steady', sport: 'run' }, origin: 'day_sheet' },
     });
     await expect(page.getByTestId(`workspace-session-${date}-0`)).toContainText('Endurance — steady');
     await expect(page.getByTestId(`plan-session-mark-${date}-0`)).toContainText(i18n.t(SESSION_EDITOR_KEYS.added));

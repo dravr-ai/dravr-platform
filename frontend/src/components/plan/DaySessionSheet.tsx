@@ -40,7 +40,7 @@ export default function DaySessionSheet({ date, weeks, habits, onOpenEditor, onC
   const sport = picked ?? sports.find((own) => own === usual) ?? sports[0] ?? null;
 
   const writeOwn = () => {
-    onOpenEditor(addOpening(weeks, date, { sport: sport ?? usual ?? undefined }));
+    onOpenEditor(addOpening(weeks, date, { sport: sport ?? usual ?? undefined, origin: 'day_sheet' }));
     onClose();
   };
 

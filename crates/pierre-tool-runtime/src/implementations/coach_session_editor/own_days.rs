@@ -31,6 +31,10 @@
 //! the date. A date with no week of the plan is given one, on the plan's own
 //! week grid. Nothing is added or moved onto a date before the athlete's
 //! today.
+//!
+//! Each write the athlete makes here is reported once it is saved, as the
+//! `plan.self.*` event its kind names (carnet#1845, [`own_plan_telemetry`]);
+//! a refused write reports nothing.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -52,13 +56,20 @@ use tracing::info;
 
 use super::day_edits::{
     added, hand_day, hand_edited, next_position, own_called, removed, rest_label, restored,
-    AddedSession, Edited, HandDay,
+    AddedSession, Edited, HandDay, REST_SPORT,
 };
 use super::sessions::{expected_index, placed, stamp_edit, without, SessionAt};
 use super::{
     build_day, sport_label, writer_catalogue, DraftDayOutcome, EditorWords, OwnPlan, SessionBuild,
 };
+use crate::implementations::own_plan_telemetry::{
+    self, AddOrigin, AddSource, MoveOrigin, SessionAdded, SessionChange,
+};
 use crate::runtime::ToolRuntime;
+
+/// What a saved change to a session is reported as: the change, and the
+/// family of the session written, or of the one taken out.
+type Reported = (SessionChange, &'static str);
 
 /// The athlete's live season, or `None` with no plan.
 async fn live_season(
@@ -230,22 +241,71 @@ async fn save_live(
     Ok(())
 }
 
-/// Save `edited` over `week` as the athlete's `kind` of write, or answer the
-/// outcome that leaves nothing written.
+/// Save `edited` over `week` as the athlete's `kind` of write, reported as
+/// `reported` once saved, or answer the outcome that leaves nothing written.
 async fn save_edited(
     repos: &RepositoryRegistry,
     own: &OwnPlan,
     week: &PlanWeek,
     edited: Edited,
     kind: PlanChangeKind,
+    reported: Option<Reported>,
 ) -> AppResult<DraftDayOutcome> {
     match edited {
         Ok(days) => {
             save_live(repos, own, &[WeekWrite::over(week, days)], kind, &[], false).await?;
+            if let Some((change, family)) = reported {
+                own_plan_telemetry::session_changed(own, change, family);
+            }
             Ok(DraftDayOutcome::Saved)
         }
         Err(outcome) => Ok(outcome),
     }
+}
+
+/// The session `at` names on `date` among `days`, while it still stands
+/// there.
+fn session_at<'days>(
+    days: &'days [PlannedDay],
+    date: CivilDate,
+    at: &SessionAt,
+) -> Option<&'days PlannedDay> {
+    let index = expected_index(days, &date.to_string(), at).ok()?;
+    days.get(index)
+}
+
+/// What putting `session` back reports: a session the athlete added is taken
+/// out (`undo_add`, its family), any other is put back as it stood before
+/// their first edit (`undo_edit`, the family of the session put back).
+fn restore_reported(session: &PlannedDay) -> Reported {
+    if session.coach_added {
+        return (
+            SessionChange::UndoAdd,
+            own_plan_telemetry::day_family(session),
+        );
+    }
+    let put_back = session.coach_original.as_deref().unwrap_or(session);
+    (
+        SessionChange::UndoEdit,
+        own_plan_telemetry::day_family(put_back),
+    )
+}
+
+/// What a hand edit of `request` reports once saved: a rest entry when it is
+/// stored as one — asked as rest, or written with the rest sport
+/// ([`PlannedDay::is_rest`]) — else a session written by hand, with its
+/// sport's family.
+fn hand_reported(request: &HandDay) -> Reported {
+    let rest = request.rest || request.sport.eq_ignore_ascii_case(REST_SPORT);
+    let change = if rest {
+        SessionChange::Rest
+    } else {
+        SessionChange::Hand
+    };
+    (
+        change,
+        own_plan_telemetry::sport_family(&request.sport, rest),
+    )
 }
 
 /// Save `build` over the session `at` names on `date` of the athlete's live
@@ -286,8 +346,13 @@ pub async fn save_own_day(
             anchors.as_ref(),
         )?;
         stamp_edit(&mut made.day, replaced);
+        let reported = (
+            SessionChange::Family,
+            own_plan_telemetry::day_family(&made.day),
+        );
         let days = placed(&week.days, Some(index), made.day)?;
-        save_edited(repos, own, &week, Ok(days), PlanChangeKind::DayEdit).await
+        let kind = PlanChangeKind::DayEdit;
+        save_edited(repos, own, &week, Ok(days), kind, Some(reported)).await
     };
     as_own_write(repos, own, write).await
 }
@@ -316,7 +381,9 @@ pub async fn save_own_hand_day(
             Err(outcome) => return Ok(outcome),
         };
         let edited = hand_edited(&week.days, date, at, request, &rest_label)?;
-        save_edited(repos, own, &week, edited, PlanChangeKind::DayEdit).await
+        let reported = hand_reported(request);
+        let kind = PlanChangeKind::DayEdit;
+        save_edited(repos, own, &week, edited, kind, Some(reported)).await
     };
     as_own_write(repos, own, write).await
 }
@@ -342,8 +409,10 @@ pub async fn restore_own_day(
             Ok(week) => week,
             Err(outcome) => return Ok(outcome),
         };
+        let reported = session_at(&week.days, date, at).map(restore_reported);
         let edited = restored(&week.days, &date.to_string(), at)?;
-        save_edited(repos, own, &week, edited, PlanChangeKind::DayRestore).await
+        let kind = PlanChangeKind::DayRestore;
+        save_edited(repos, own, &week, edited, kind, reported).await
     };
     as_own_write(repos, own, write).await
 }
@@ -367,8 +436,15 @@ pub async fn remove_own_day(
             Ok(week) => week,
             Err(outcome) => return Ok(outcome),
         };
+        let reported = session_at(&week.days, date, at).map(|session| {
+            (
+                SessionChange::Removed,
+                own_plan_telemetry::day_family(session),
+            )
+        });
         let edited = removed(&week.days, &date.to_string(), at);
-        save_edited(repos, own, &week, edited, PlanChangeKind::DayRemove).await
+        let kind = PlanChangeKind::DayRemove;
+        save_edited(repos, own, &week, edited, kind, reported).await
     };
     as_own_write(repos, own, write).await
 }
@@ -422,6 +498,8 @@ pub async fn save_own_call(
 /// With no plan yet, the add lays the season — no goal race — and the week
 /// holding the date; a date no week of the plan holds is given a week on the
 /// plan's grid. Nothing is added before `today`, the athlete's civil date.
+/// The add is reported once saved as made from `origin`, where the client
+/// says the athlete added it from.
 ///
 /// # Errors
 ///
@@ -432,6 +510,7 @@ pub async fn add_own_session(
     own: &OwnPlan,
     date: CivilDate,
     session: &AddedSession,
+    origin: AddOrigin,
     words: EditorWords<'_>,
     today: CivilDate,
 ) -> AppResult<DraftDayOutcome> {
@@ -452,20 +531,36 @@ pub async fn add_own_session(
             Ok(position) => position,
             Err(outcome) => return Ok(outcome),
         };
-        let day = match session {
+        let (day, source) = match session {
             AddedSession::Build(build) => {
                 let catalogue = writer_catalogue(runtime, &own.writer()).await?;
                 let anchors = stored_athlete_anchors(repos, own.tenant, own.athlete).await?;
                 let label = build.sport.as_str().to_owned();
-                build_day(&catalogue, build, date, position, label, anchors.as_ref())?.day
+                let made = build_day(&catalogue, build, date, position, label, anchors.as_ref())?;
+                (made.day, AddSource::Family)
             }
             AddedSession::Day(request) => {
-                hand_day(request, date, position, None, &rest_label(words)?)?
+                let day = hand_day(request, date, position, None, &rest_label(words)?)?;
+                let source = if day.is_rest() {
+                    AddSource::Rest
+                } else {
+                    AddSource::Hand
+                };
+                (day, source)
             }
+        };
+        let reported = SessionAdded {
+            origin,
+            source,
+            sport_family: own_plan_telemetry::day_family(&day),
+            started_plan: lay_season,
+            date,
+            today,
         };
         let days = added(&week.days, day)?;
         let week = WeekWrite { days, ..week };
         save_live(repos, own, &[week], PlanChangeKind::DayAdd, &[], lay_season).await?;
+        own_plan_telemetry::session_added(own, reported);
         Ok(DraftDayOutcome::Saved)
     };
     as_own_write(repos, own, write).await
@@ -476,14 +571,17 @@ fn monday_of(date: CivilDate) -> CivilDate {
     date - Elapsed::days(i64::from(date.weekday().num_days_from_monday()))
 }
 
-/// Move the session `at` names on `date` of the athlete's live plan to
-/// `to`, after the entries `to` holds, in one write over the one or two
+/// Move the session `at` names on `date` of the athlete's live plan to `to`.
+///
+/// It lands after the entries `to` holds, in one write over the one or two
 /// weeks it touches.
 ///
 /// The session moves whole; a snapshot of an earlier edit stays behind, as
 /// its date is the old one. `SameDate` for a move onto its own date,
 /// `PastDate` onto a date before `today`, `DateFull` onto a date holding as
-/// many entries as a date holds; nothing is written on any of them.
+/// many entries as a date holds; nothing is written on any of them. The
+/// move is reported once saved as made from `origin`, where the client says
+/// the athlete moved it from.
 ///
 /// # Errors
 ///
@@ -495,6 +593,7 @@ pub async fn move_own_session(
     date: CivilDate,
     at: &SessionAt,
     to: CivilDate,
+    origin: MoveOrigin,
     today: CivilDate,
 ) -> AppResult<DraftDayOutcome> {
     if to == date {
@@ -517,6 +616,7 @@ pub async fn move_own_session(
         let Some(session) = source.days.get(index) else {
             return Ok(DraftDayOutcome::SessionMoved);
         };
+        let family = own_plan_telemetry::day_family(session);
         let moved = PlannedDay {
             date: to.to_string(),
             coach_original: None,
@@ -545,6 +645,7 @@ pub async fn move_own_session(
             ]
         };
         save_live(repos, own, &weeks, PlanChangeKind::DayMove, &[], false).await?;
+        own_plan_telemetry::session_moved(own, origin, date, to, family);
         Ok(DraftDayOutcome::Saved)
     };
     as_own_write(repos, own, write).await
@@ -554,6 +655,7 @@ pub async fn move_own_session(
 mod tests {
     use super::*;
     use pierre_memory::training_plans::WeekStatus;
+    use serde_json::{json, Value};
 
     fn date(text: &str) -> CivilDate {
         parse_plan_date(text).unwrap()
@@ -604,6 +706,29 @@ mod tests {
             new_week_start(&crooked, date("2026-11-22")),
             None,
             "bug: a new week never overlaps a week the plan holds"
+        );
+    }
+
+    fn hand(body: Value) -> HandDay {
+        serde_json::from_value(body).expect("fixture: a hand-written day deserializes")
+    }
+
+    #[test]
+    fn a_hand_edit_reports_what_is_stored_a_rest_sport_as_a_rest_entry() {
+        assert_eq!(
+            hand_reported(&hand(json!({ "rest": false, "sport": "gravel" }))),
+            (SessionChange::Hand, "ride"),
+            "bug: a session written by hand reports its sport's family"
+        );
+        assert_eq!(
+            hand_reported(&hand(json!({ "rest": true, "sport": "run" }))),
+            (SessionChange::Rest, "none"),
+            "bug: a day asked as rest is a rest entry, whatever sport it names"
+        );
+        assert_eq!(
+            hand_reported(&hand(json!({ "rest": false, "sport": "Rest" }))),
+            (SessionChange::Rest, "none"),
+            "bug: a session written with the rest sport is stored as a rest entry, so reported as one"
         );
     }
 }

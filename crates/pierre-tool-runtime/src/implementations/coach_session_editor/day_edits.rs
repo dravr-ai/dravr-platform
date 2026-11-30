@@ -64,7 +64,7 @@ use crate::runtime::ToolRuntime;
 
 /// The sport a rest day is written with, as the agent writes one
 /// ([`PlannedDay::is_rest`]).
-const REST_SPORT: &str = "rest";
+pub(super) const REST_SPORT: &str = "rest";
 
 /// The `details.reason` of a hand-written step whose target the calendar's
 /// intensity grammar does not read; `details.step` (1-based) and

@@ -24,6 +24,9 @@
 //! Every one of them is refused to an outside client (403
 //! `external_transport`) before anything is read. Accept and refuse answer
 //! with the plan as `GET /api/me/plan` reads it after them.
+//!
+//! An answer to a proposal is reported once it lands, and every review and
+//! send once it answers, a refusal with its reason code (carnet#1845).
 
 use std::sync::Arc;
 
@@ -39,8 +42,13 @@ use pierre_memory::training_plans::PlanWeek;
 use pierre_middleware::AuthenticatedUser;
 use pierre_services::athlete_clock::athlete_today;
 use pierre_services::coach_plan_draft::{coach_plan_view, CoachDraftTarget};
-use pierre_services::own_plan::accept_proposal;
-use pierre_tool_runtime::implementations::coach_session_editor::refuse_own_date;
+use pierre_services::own_plan::{accept_proposal, ProposalAccept};
+use pierre_tool_runtime::implementations::coach_session_editor::{
+    refuse_own_date, DraftDayOutcome,
+};
+use pierre_tool_runtime::implementations::own_plan_telemetry::{
+    self, ProposalAnswer, SendReviewed,
+};
 use pierre_tool_runtime::implementations::plan_scope::external_own_write_error;
 use pierre_tool_runtime::implementations::training_plan_push::{
     own_pending_send, review_own_send, send_own_plan, OwnSendRefusal,
@@ -155,7 +163,12 @@ pub(super) async fn accept_own_proposal(
     let caller = own_writer(&resources, &auth).await?;
     let date = plan_date(&raw_date)?;
     let own = caller.own;
-    accept_proposal(&resources.common.repos, own.tenant, own.athlete, date).await?;
+    let repos = &resources.common.repos;
+    if let ProposalAccept::Accepted(group) =
+        accept_proposal(repos, own.tenant, own.athlete, date).await?
+    {
+        own_plan_telemetry::proposal_answered(repos, &own, ProposalAnswer::Accepted, &group).await;
+    }
     let response = own_plan_response(&resources, &caller, query.locale.as_deref()).await?;
     Ok((StatusCode::OK, Json(response)).into_response())
 }
@@ -181,14 +194,24 @@ pub(super) async fn refuse_own_proposal(
         &CoachDraftTarget::own(own.tenant, own.athlete),
     )
     .await?;
-    let dates: Vec<CivilDate> = view
+    let proposal: Option<Vec<CivilDate>> = view
         .proposal_groups()
         .into_iter()
-        .find(|group| group.contains(&date))
-        .unwrap_or_else(|| vec![date]);
+        .find(|group| group.contains(&date));
+    let lone = [date];
+    let dates: &[CivilDate] = proposal.as_deref().unwrap_or(&lone);
     let runtime = into_runtime(&resources);
-    for day in dates {
-        refuse_own_date(&runtime, &own, day).await?;
+    let mut refused = false;
+    for &day in dates {
+        refused |= refuse_own_date(&runtime, &own, day).await? == DraftDayOutcome::Saved;
+    }
+    // Only a date that proposed something is an answer to a proposal.
+    if refused {
+        if let Some(group) = proposal.as_deref() {
+            let repos = &resources.common.repos;
+            own_plan_telemetry::proposal_answered(repos, &own, ProposalAnswer::Refused, group)
+                .await;
+        }
     }
     let response = own_plan_response(&resources, &caller, query.locale.as_deref()).await?;
     Ok((StatusCode::OK, Json(response)).into_response())
@@ -210,7 +233,10 @@ pub(super) async fn review_own_plan_send(
     let today = athlete_today(&resources.common.repos, auth.user_id).await;
     let review = match review_own_send(&caller.context, &weeks, today).await? {
         Ok(review) => review,
-        Err(refused) => return Ok(send_refused(&refused)),
+        Err(refused) => {
+            own_plan_telemetry::send_review_refused(&caller.own, &refused);
+            return Ok(send_refused(&refused));
+        }
     };
     let edited_keys = review.edited_on_provider;
     let mut edited_dates: Vec<CivilDate> = review
@@ -237,6 +263,12 @@ pub(super) async fn review_own_plan_send(
         .iter()
         .map(|key| edited_keys.contains(&key.external_id))
         .collect();
+    let reviewed = SendReviewed {
+        provider: review.pending.destination.as_deref(),
+        count: counted.len(),
+        edited_on_provider: edited_dates.len(),
+    };
+    own_plan_telemetry::send_reviewed(&caller.own, reviewed);
     let mut pending_send = PendingSendResponse::of(review.pending);
     for (entry, edited) in pending_send.entries.iter_mut().zip(keys) {
         entry.edited_on_provider = Some(edited);
@@ -270,7 +302,10 @@ pub(super) async fn send_own_plan_route(
         .collect::<Result<Vec<CivilDate>, AppError>>()?;
     let report = match send_own_plan(&caller.context, &replace_edited).await? {
         Ok(report) => report,
-        Err(refused) => return Ok(send_refused(&refused)),
+        Err(refused) => {
+            own_plan_telemetry::send_refused(&caller.own, &refused);
+            return Ok(send_refused(&refused));
+        }
     };
     for failed in &report.failed {
         warn!(
@@ -284,6 +319,7 @@ pub(super) async fn send_own_plan_route(
     let weeks = live_weeks(&resources, &caller).await?;
     let today = athlete_today(&resources.common.repos, auth.user_id).await;
     let after = own_pending_send(&caller.context, &weeks, today).await?;
+    own_plan_telemetry::sent(&caller.own, &report, &replace_edited, &after);
     let response = SendResponse::of(report, PendingSendResponse::of(after));
     Ok((StatusCode::OK, Json(response)).into_response())
 }

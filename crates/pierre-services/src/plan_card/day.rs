@@ -232,6 +232,16 @@ pub struct DayEvidence {
     pub note_kind: Option<EvidenceNoteKind>,
 }
 
+/// The family preset a day's sport label belongs to: ride, run or swim.
+///
+/// `None` for a sport no family is written for. The card shows it as
+/// [`DayCard::family_sport`], and the athlete's own plan telemetry reports a
+/// session's family with it (carnet#1845).
+#[must_use]
+pub fn family_sport(sport: &str) -> Option<SportFamily> {
+    SportFamily::of(&plan_calendar_push::plan_sport(sport))
+}
+
 /// One stored day as the card shows it, its outside-the-evidence warning,
 /// evidence chip and relabel line in `locale`'s words from the findings, badge
 /// and purpose the save stored.
@@ -298,7 +308,7 @@ pub fn day_card(
         counts_as_purpose: relabelled,
         template_preset: day.template_preset.clone(),
         template_params: day.template_params.as_ref().and_then(TemplateValues::of),
-        family_sport: SportFamily::of(&plan_calendar_push::plan_sport(&day.sport)),
+        family_sport: family_sport(&day.sport),
         edited: day.coach_original.as_deref().map(|original| DayEdit {
             workout: original.workout.clone(),
             rest: original.is_rest(),

@@ -31,7 +31,9 @@
 //!
 //! Every write is refused to an outside client (403 `external_transport`)
 //! before anything is read, and answers with the plan as `GET /api/me/plan`
-//! reads it after the write.
+//! reads it after the write. An add and a move carry an optional `origin`,
+//! where the client says the athlete acted from, which only the write's
+//! telemetry reads (carnet#1845).
 
 use std::sync::Arc;
 
@@ -50,6 +52,7 @@ use pierre_tool_runtime::implementations::coach_session_editor::{
     add_own_session, move_own_session, remove_own_day, restore_own_day, save_own_call,
     save_own_day, save_own_hand_day, DraftDayOutcome, EditorWords, SessionAt,
 };
+use pierre_tool_runtime::implementations::own_plan_telemetry;
 use pierre_tool_runtime::implementations::plan_scope::external_own_write_error;
 
 use crate::mcp::resources::ServerContext;
@@ -57,11 +60,9 @@ use crate::routes::athlete_home::TrainingPlanQuery;
 use crate::tools::runtime_adapter::into_runtime;
 
 use super::common::refusal;
-use super::dto::{
-    AddSessionRequest, CallRequest, DraftSessionRequest, HandSessionRequest, SessionExpectRequest,
-};
+use super::dto::{CallRequest, DraftSessionRequest, HandSessionRequest, SessionExpectRequest};
 use super::own_plan::{athlete_locale, own_caller, own_plan_response, OwnCaller};
-use super::own_plan_dto::MoveSessionRequest;
+use super::own_plan_dto::{MoveSessionRequest, OwnAddSessionRequest};
 use super::subject_session::{answered, plan_date, unprocessable};
 
 /// A write on one day of the athlete's own plan, past the gates every such
@@ -104,9 +105,22 @@ pub(super) async fn own_day_answer(
     outcome: DraftDayOutcome,
     requested: Option<&str>,
 ) -> Result<Response, AppError> {
-    let date = write.date;
-    match outcome {
-        DraftDayOutcome::Saved | DraftDayOutcome::Unchanged => {}
+    if let Some(refused) = own_day_refusal(write.date, outcome)? {
+        return Ok(refused);
+    }
+    let response = own_plan_response(resources, &write.caller, requested).await?;
+    Ok((StatusCode::OK, Json(response)).into_response())
+}
+
+/// The refusal saying why a write on `date` of the athlete's own plan wrote
+/// nothing, or `None` for a write that saved, or found what it asked for
+/// already standing.
+fn own_day_refusal(
+    date: CivilDate,
+    outcome: DraftDayOutcome,
+) -> Result<Option<Response>, AppError> {
+    let refused = match outcome {
+        DraftDayOutcome::Saved | DraftDayOutcome::Unchanged => return Ok(None),
         DraftDayOutcome::NoPlan | DraftDayOutcome::NoDraft => {
             return Err(refusal(
                 ErrorCode::ResourceNotFound,
@@ -114,71 +128,54 @@ pub(super) async fn own_day_answer(
                 "You have no plan yet: add a session to start one",
             ));
         }
-        DraftDayOutcome::NoPlanWeek => {
-            return Ok(unprocessable(
-                "no_plan_week",
-                &format!("No week of your plan holds {date}"),
-            ));
-        }
-        DraftDayOutcome::NothingToRestore => {
-            return Ok(unprocessable(
-                "nothing_to_restore",
-                &format!("You have not edited or added this session of {date}"),
-            ));
-        }
-        DraftDayOutcome::SessionMoved => {
-            return Ok(answered(
-                StatusCode::CONFLICT,
-                refusal(
-                    ErrorCode::InvalidInput,
-                    "session_moved",
-                    &format!("The session you opened on {date} has changed; open the day again"),
-                ),
-            ));
-        }
-        DraftDayOutcome::LastSession => {
-            return Ok(unprocessable(
-                "last_session",
-                &format!("This is the only session on {date}; make it a rest day instead"),
-            ));
-        }
-        DraftDayOutcome::DateFull => {
-            return Ok(unprocessable(
-                "date_full",
-                &format!("That date already holds {MAX_SESSIONS_PER_DATE} sessions"),
-            ));
-        }
-        DraftDayOutcome::PastDate => {
-            return Ok(unprocessable(
-                "past_date",
-                "Sessions are added and moved only from today on",
-            ));
-        }
+        DraftDayOutcome::NoPlanWeek => unprocessable(
+            "no_plan_week",
+            &format!("No week of your plan holds {date}"),
+        ),
+        DraftDayOutcome::NothingToRestore => unprocessable(
+            "nothing_to_restore",
+            &format!("You have not edited or added this session of {date}"),
+        ),
+        DraftDayOutcome::SessionMoved => answered(
+            StatusCode::CONFLICT,
+            refusal(
+                ErrorCode::InvalidInput,
+                "session_moved",
+                &format!("The session you opened on {date} has changed; open the day again"),
+            ),
+        ),
+        DraftDayOutcome::LastSession => unprocessable(
+            "last_session",
+            &format!("This is the only session on {date}; make it a rest day instead"),
+        ),
+        DraftDayOutcome::DateFull => unprocessable(
+            "date_full",
+            &format!("That date already holds {MAX_SESSIONS_PER_DATE} sessions"),
+        ),
+        DraftDayOutcome::PastDate => unprocessable(
+            "past_date",
+            "Sessions are added and moved only from today on",
+        ),
         DraftDayOutcome::SameDate => {
-            return Ok(unprocessable(
-                "same_date",
-                &format!("The session is already on {date}"),
-            ));
+            unprocessable("same_date", &format!("The session is already on {date}"))
         }
-        DraftDayOutcome::CoachCall => {
-            return Ok(answered(
-                StatusCode::CONFLICT,
-                refusal(
-                    ErrorCode::InvalidInput,
-                    "coach_call",
-                    &format!("Your coach made the call on this session of {date}"),
-                ),
-            ));
-        }
-    }
-    let response = own_plan_response(resources, &write.caller, requested).await?;
-    Ok((StatusCode::OK, Json(response)).into_response())
+        DraftDayOutcome::CoachCall => answered(
+            StatusCode::CONFLICT,
+            refusal(
+                ErrorCode::InvalidInput,
+                "coach_call",
+                &format!("Your coach made the call on this session of {date}"),
+            ),
+        ),
+    };
+    Ok(Some(refused))
 }
 
 /// `POST /api/me/plan/days/{date}/sessions`: a session added after the
 /// date's entries of the athlete's live plan, built from a family (`{
 /// "build": … }`) or written by hand (`{ "day": … }`); with no plan yet it
-/// starts the season, with no race, and the week.
+/// starts the season, with no race, and the week. `origin` names where the
+/// athlete added it from, for the add's telemetry.
 ///
 /// 422 `date_full`, `past_date`; 400 `invalid_session` and the build's 400
 /// refusals; 403 `external_transport`. Nothing is written on any of them.
@@ -187,7 +184,7 @@ pub(super) async fn add_own_day_session(
     auth: AuthenticatedUser,
     Path(raw_date): Path<String>,
     Query(query): Query<TrainingPlanQuery>,
-    Json(session): Json<AddSessionRequest>,
+    Json(request): Json<OwnAddSessionRequest>,
 ) -> Result<Response, AppError> {
     let write = own_day_write(&resources, &auth, &raw_date).await?;
     let locale = athlete_locale(&resources, auth.user_id, query.locale.as_deref()).await?;
@@ -197,7 +194,16 @@ pub(super) async fn add_own_day_session(
     };
     let runtime = into_runtime(&resources);
     let own = &write.caller.own;
-    let outcome = add_own_session(&runtime, own, write.date, &session, words, write.today).await?;
+    let outcome = add_own_session(
+        &runtime,
+        own,
+        write.date,
+        &request.session,
+        request.origin,
+        words,
+        write.today,
+    )
+    .await?;
     own_day_answer(&resources, &write, outcome, query.locale.as_deref()).await
 }
 
@@ -313,7 +319,8 @@ pub(super) async fn remove_own_day_session(
 
 /// `POST /api/me/plan/days/{date}/{n}/move`: session n of the date moved to
 /// `to_date` on the athlete's live plan, in one write over the one or two
-/// weeks it touches.
+/// weeks it touches. `origin` names where the athlete moved it from, for the
+/// move's telemetry.
 ///
 /// 409 `session_moved`; 422 `same_date`, `past_date`, `date_full`; 400
 /// `invalid_date` for a `to_date` that is no date; 404 `no_plan`; 403
@@ -333,7 +340,8 @@ pub(super) async fn move_own_day_session(
     };
     let runtime = into_runtime(&resources);
     let own = &write.caller.own;
-    let outcome = move_own_session(&runtime, own, write.date, &at, to, write.today).await?;
+    let origin = request.origin;
+    let outcome = move_own_session(&runtime, own, write.date, &at, to, origin, write.today).await?;
     own_day_answer(&resources, &write, outcome, query.locale.as_deref()).await
 }
 
@@ -348,7 +356,8 @@ pub(super) async fn move_own_day_session(
 /// write makes a call or takes one off: an athlete never replaces or clears
 /// their coach's call. 409 `session_moved`; 404 `no_plan`; 422
 /// `no_plan_week`; 403 `external_transport`. Nothing is written on any of
-/// them.
+/// them. A call made or taken off is reported once saved, with where the
+/// session's evidence stands on the plan it answers with (carnet#1845).
 pub(super) async fn put_own_day_call(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -362,6 +371,15 @@ pub(super) async fn put_own_day_call(
         expect: request.expect,
     };
     let runtime = into_runtime(&resources);
-    let outcome = save_own_call(&runtime, &write.caller.own, write.date, &at, request.on).await?;
-    own_day_answer(&resources, &write, outcome, query.locale.as_deref()).await
+    let own = &write.caller.own;
+    let outcome = save_own_call(&runtime, own, write.date, &at, request.on).await?;
+    if let Some(refused) = own_day_refusal(write.date, outcome)? {
+        return Ok(refused);
+    }
+    let response = own_plan_response(&resources, &write.caller, query.locale.as_deref()).await?;
+    if outcome == DraftDayOutcome::Saved {
+        let live = response.live.as_ref();
+        own_plan_telemetry::call_set(own, request.on, live, write.date, position);
+    }
+    Ok((StatusCode::OK, Json(response)).into_response())
 }

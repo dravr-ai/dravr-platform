@@ -57,7 +57,7 @@ use pierre_core::json_value::to_value_as_written;
 
 mod day;
 
-pub use day::{day_card, DayCard, DayEdit, DayEvidence, TemplateValues};
+pub use day::{day_card, family_sport, DayCard, DayEdit, DayEvidence, TemplateValues};
 
 /// The `type` of a plan card's entry in a `content_blocks` array.
 pub const WORKOUT_PLAN_BLOCK_TYPE: &str = "workout_plan";

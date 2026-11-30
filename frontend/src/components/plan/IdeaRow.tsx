@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, GripVertical, Plus } from 'lucide-react';
 import { useTranslation } from '@pierre/i18n';
+import type { AddOrigin } from '@pierre/shared-types';
 import {
   PLAN_SELF_KEYS,
   ROW_DATE,
@@ -55,13 +56,25 @@ interface IdeaRowProps {
   /** The date the preview is measured for when the row has none. */
   previewDate: string | null;
   onEditFirst: (date: string) => void;
+  /** Where « Ajouter » adds from, for the add's telemetry: an Idées row (`idea`) or the day sheet (`day_sheet`). */
+  origin: AddOrigin;
   /** Called once the idea is on the calendar. */
   onAdded?: () => void;
   /** At `lg`, the row can be dragged onto a date. */
   draggable: boolean;
 }
 
-export function IdeaRow({ idea, title, date, choices, previewDate, onEditFirst, onAdded, draggable }: IdeaRowProps) {
+export function IdeaRow({
+  idea,
+  title,
+  date,
+  choices,
+  previewDate,
+  onEditFirst,
+  origin,
+  onAdded,
+  draggable,
+}: IdeaRowProps) {
   const { t, language } = useTranslation();
   const showSuccess = useSuccessToast();
   const refused = useWriteRefused();
@@ -82,7 +95,7 @@ export function IdeaRow({ idea, title, date, choices, previewDate, onEditFirst, 
   const onAdd = async () => {
     if (target === null) return;
     try {
-      await add.mutateAsync({ date: target, session: { build: idea.build } });
+      await add.mutateAsync({ date: target, session: { build: idea.build }, origin });
       showSuccess(t(PLAN_SELF_KEYS.ideas.added, { session: title, date: named(target) }));
       setPicked(null);
       onAdded?.();

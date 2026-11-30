@@ -128,6 +128,26 @@ describe('the day writes', () => {
     });
   });
 
+  it('adds where the athlete added it from beside the session, and nothing when no origin is named', async () => {
+    const { post, api } = stubOwnPlan(PLAN);
+    await api.addOwnSession('2026-11-30', { build: BUILD }, 'fr', 'idea_dropped');
+    expect(post).toHaveBeenCalledWith(
+      '/api/me/plan/days/2026-11-30/sessions',
+      { build: BUILD, origin: 'idea_dropped' },
+      { params: { locale: 'fr' } },
+    );
+
+    await api.addOwnSession('2026-11-30', { day: { rest: true } }, undefined, 'day_sheet');
+    expect(post).toHaveBeenLastCalledWith(
+      '/api/me/plan/days/2026-11-30/sessions',
+      { day: { rest: true }, origin: 'day_sheet' },
+      { params: undefined },
+    );
+
+    await api.addOwnSession('2026-11-30', { build: BUILD }, 'fr');
+    expect(post.mock.calls[2][1]).not.toHaveProperty('origin');
+  });
+
   it('puts a family build over the session at its position, with the session the card showed', async () => {
     const { put, api } = stubOwnPlan(PLAN);
     await api.saveOwnDay('2026-11-30', 1, BUILD, EXPECT, 'fr');
@@ -186,6 +206,20 @@ describe('the day writes', () => {
       { expect: EXPECT, to_date: '2026-12-02' },
       { params: { locale: 'fr' } },
     );
+  });
+
+  it('posts where the athlete moved it from beside the move, and nothing when no origin is named', async () => {
+    const { post, api } = stubOwnPlan(PLAN);
+    await api.moveOwnSession('2026-11-30', 1, EXPECT, '2026-12-02', 'fr', 'drag');
+    expect(post).toHaveBeenCalledWith(
+      '/api/me/plan/days/2026-11-30/1/move',
+      { expect: EXPECT, to_date: '2026-12-02', origin: 'drag' },
+      { params: { locale: 'fr' } },
+    );
+    await api.moveOwnSession('2026-12-02', 0, EXPECT, '2026-11-30', undefined, 'undo');
+    expect(post.mock.calls[1][1]).toEqual({ expect: EXPECT, to_date: '2026-11-30', origin: 'undo' });
+    await api.moveOwnSession('2026-11-30', 1, EXPECT, '2026-12-02');
+    expect(post.mock.calls[2][1]).not.toHaveProperty('origin');
   });
 
   it('encodes the date as one path segment, so no date reaches another route', async () => {

@@ -7,8 +7,10 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import type {
   AddedSession,
+  AddOrigin,
   FamilyCatalogueResponse,
   HandDayRequest,
+  MoveOrigin,
   OwnPlanResponse,
   SessionBuild,
   SessionPreview,
@@ -54,11 +56,12 @@ export interface EditorBackend {
   families: UseQueryResult<FamilyCatalogueResponse>;
   saveHand: EditorWrite<SessionAt & { day: HandDayRequest }>;
   saveFamily: EditorWrite<SessionAt & { build: SessionBuild }>;
-  add: EditorWrite<{ date: string; session: AddedSession }>;
+  /** An add; `origin`, where the Plan tab opened it from, is read by the own plan's add alone. */
+  add: EditorWrite<{ date: string; session: AddedSession; origin?: AddOrigin }>;
   restore: EditorWrite<SessionAt>;
   remove: EditorWrite<SessionAt>;
   /** Moving a session to another date: the own plan's alone; `null` on a coach's draft. */
-  move: EditorWrite<SessionAt & { toDate: string }> | null;
+  move: EditorWrite<SessionAt & { toDate: string; origin?: MoveOrigin }> | null;
   /** Read the plan again after a refusal found the session elsewhere. */
   reread: () => void;
 }

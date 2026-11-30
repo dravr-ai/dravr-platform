@@ -1,5 +1,5 @@
 // ABOUTME: Request and response DTOs of the athlete's own plan routes under /api/me/plan (carnet#1841)
-// ABOUTME: The read, what « Envoyer » would send and what it sent, a session's move, and the plan thread
+// ABOUTME: The read, what « Envoyer » would send and what it sent, a session's add and move, and the plan thread
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -8,7 +8,10 @@ use dravr_tronc::dates::CivilDate;
 use pierre_core::models::{PlannedSession, PlannedSessionKind};
 use pierre_services::plan_calendar_push::{KeyChange, PushReport, SkipReason};
 use pierre_services::plan_card::PlanCard;
-use pierre_tool_runtime::implementations::coach_session_editor::SessionExpect;
+use pierre_tool_runtime::implementations::coach_session_editor::{
+    AddedSession, HandDay, SessionBuild, SessionExpect,
+};
+use pierre_tool_runtime::implementations::own_plan_telemetry::{AddOrigin, MoveOrigin};
 use pierre_tool_runtime::implementations::training_plan_push::{PendingSend, SendBlocked};
 use serde::{Deserialize, Serialize};
 
@@ -208,6 +211,52 @@ impl SendResponse {
     }
 }
 
+/// `POST /api/me/plan/days/{date}/sessions` body: the coach's add body,
+/// exactly one of `{ "build": … }` or `{ "day": … }`, and where the athlete
+/// added it from (carnet#1845). It is read through [`OwnAddSessionBody`],
+/// so a body naming both or neither is refused before anything is read.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "OwnAddSessionBody")]
+pub(super) struct OwnAddSessionRequest {
+    /// The session added.
+    pub session: AddedSession,
+    /// Where the client says the athlete added it from: `idea`,
+    /// `idea_dropped`, `idea_edited` or `day_sheet`; `unstated` when absent
+    /// or a word this server does not know.
+    pub origin: AddOrigin,
+}
+
+/// The add body as the wire carries it, checked into an
+/// [`OwnAddSessionRequest`]. Flattening the externally tagged
+/// [`AddedSession`] beside `origin` would take the first key naming a
+/// variant, so a body naming both would pass; each key is read here instead.
+#[derive(Debug, Deserialize)]
+struct OwnAddSessionBody {
+    /// A session built from a workout family.
+    build: Option<SessionBuild>,
+    /// A session written by hand, or a rest entry.
+    day: Option<HandDay>,
+    /// Where the client says the athlete added it from.
+    #[serde(default)]
+    origin: AddOrigin,
+}
+
+impl TryFrom<OwnAddSessionBody> for OwnAddSessionRequest {
+    type Error = &'static str;
+
+    fn try_from(body: OwnAddSessionBody) -> Result<Self, Self::Error> {
+        let session = match (body.build, body.day) {
+            (Some(build), None) => AddedSession::Build(build),
+            (None, Some(day)) => AddedSession::Day(day),
+            (Some(_), Some(_)) | (None, None) => return Err("exactly one of `build` or `day`"),
+        };
+        Ok(Self {
+            session,
+            origin: body.origin,
+        })
+    }
+}
+
 /// `POST /api/me/plan/days/{date}/{n}/move` body: session n as the client
 /// last saw it, and the date it moves to (carnet#1841).
 #[derive(Debug, Deserialize)]
@@ -216,6 +265,11 @@ pub(super) struct MoveSessionRequest {
     pub expect: SessionExpect,
     /// The date it moves to, `YYYY-MM-DD`.
     pub to_date: String,
+    /// Where the client says the athlete moved it from: `drag`, `sheet` or
+    /// `undo`; `unstated` when absent or a word this server does not know
+    /// (carnet#1845).
+    #[serde(default)]
+    pub origin: MoveOrigin,
 }
 
 /// `POST /api/me/plan/thread`: the caller's own plan thread, their Plan

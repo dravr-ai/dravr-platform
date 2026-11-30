@@ -7,10 +7,13 @@
 import type { AxiosInstance } from 'axios';
 import type {
   AddedSession,
+  AddOrigin,
   DraftDayRequest,
   FamilyCatalogueResponse,
   HandDayRequest,
+  MoveOrigin,
   MoveSessionRequest,
+  OwnAddSessionRequest,
   OwnCallRequest,
   OwnPlanHistory,
   OwnPlanResponse,
@@ -115,11 +118,19 @@ export function createOwnPlanApi(axios: AxiosInstance) {
     /**
      * `POST /api/me/plan/days/{date}/sessions` — a session added after the
      * date's entries of the live plan, built from a family or written by
-     * hand. With no plan yet it starts the season, with no race.
+     * hand. With no plan yet it starts the season, with no race. `origin`
+     * says where the athlete added it from, for the add's telemetry; left
+     * out, the body carries none and the server reads it as `unstated`.
      */
-    async addOwnSession(date: string, session: AddedSession, locale?: string): Promise<OwnPlanResponse> {
+    async addOwnSession(
+      date: string,
+      session: AddedSession,
+      locale?: string,
+      origin?: AddOrigin,
+    ): Promise<OwnPlanResponse> {
       const endpoint = ENDPOINTS.OWN_PLAN.DAY_SESSIONS(date);
-      const response = await axios.post<unknown>(endpoint, session, localeParams(locale));
+      const body: OwnAddSessionRequest = origin === undefined ? session : { ...session, origin };
+      const response = await axios.post<unknown>(endpoint, body, localeParams(locale));
       return requireShape(parseOwnPlanResponse(response.data), endpoint);
     },
 
@@ -216,7 +227,9 @@ export function createOwnPlanApi(axios: AxiosInstance) {
     /**
      * `POST /api/me/plan/days/{date}/{position}/move` — session `position`
      * moved to `toDate` (`YYYY-MM-DD`), in one write over the one or two
-     * weeks it touches.
+     * weeks it touches. `origin` says where the athlete moved it from, for
+     * the move's telemetry; left out, the body carries none and the server
+     * reads it as `unstated`.
      */
     async moveOwnSession(
       date: string,
@@ -224,9 +237,11 @@ export function createOwnPlanApi(axios: AxiosInstance) {
       expect: SessionExpect,
       toDate: string,
       locale?: string,
+      origin?: MoveOrigin,
     ): Promise<OwnPlanResponse> {
       const endpoint = ENDPOINTS.OWN_PLAN.DAY_MOVE(date, position);
-      const body: MoveSessionRequest = { expect, to_date: toDate };
+      const body: MoveSessionRequest =
+        origin === undefined ? { expect, to_date: toDate } : { expect, to_date: toDate, origin };
       const response = await axios.post<unknown>(endpoint, body, localeParams(locale));
       return requireShape(parseOwnPlanResponse(response.data), endpoint);
     },

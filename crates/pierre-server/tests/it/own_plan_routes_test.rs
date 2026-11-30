@@ -50,7 +50,7 @@ const AGENT: &str = "plan-agent";
 pub(crate) struct Athlete {
     pub(crate) id: Uuid,
     pub(crate) tenant: TenantId,
-    auth: String,
+    pub(crate) auth: String,
 }
 
 pub(crate) struct Fixture {
@@ -249,11 +249,11 @@ impl Fixture {
     }
 
     /// A write on the athlete's own plan, answered with the plan after it.
-    async fn write(&self, request: AxumTestRequest) -> (StatusCode, Value) {
+    pub(crate) async fn write(&self, request: AxumTestRequest) -> (StatusCode, Value) {
         self.request(request).await
     }
 
-    async fn add(&self, date: &str, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn add(&self, date: &str, body: Value) -> (StatusCode, Value) {
         self.write(
             AxumTestRequest::post(&format!("/api/me/plan/days/{date}/sessions?locale=en"))
                 .json(&body),
@@ -261,14 +261,20 @@ impl Fixture {
         .await
     }
 
-    async fn day_post(&self, date: &str, n: u32, action: &str, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn day_post(
+        &self,
+        date: &str,
+        n: u32,
+        action: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
         self.write(
             AxumTestRequest::post(&format!("/api/me/plan/days/{date}/{n}/{action}")).json(&body),
         )
         .await
     }
 
-    async fn hand(&self, date: &str, n: u32, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn hand(&self, date: &str, n: u32, body: Value) -> (StatusCode, Value) {
         self.write(
             AxumTestRequest::put(&format!("/api/me/plan/days/{date}/{n}/session")).json(&body),
         )
@@ -346,7 +352,7 @@ pub(crate) fn expect(workout: &str) -> Value {
     json!({ "sport": "run", "workout": workout })
 }
 
-fn easy(workout: &str) -> Value {
+pub(crate) fn easy(workout: &str) -> Value {
     json!({ "day": {
         "rest": false, "sport": "run", "workout": workout, "duration_min": 40, "intensity": "Z2",
     } })

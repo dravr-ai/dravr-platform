@@ -56,6 +56,7 @@ use serde_json::{json, Value};
 use tracing::info;
 use uuid::Uuid;
 
+use super::own_plan_telemetry;
 use super::plan_scope::{resolve_plan_scope, PlanScope, PlanScopeRequest, PlanSubject};
 use super::training_plan_authorship::load_conversation;
 use super::training_plan_push::{calendar_preview_after_save, push_after_write, AthleteNotice};
@@ -162,6 +163,8 @@ pub(super) async fn save_into_draft(
         };
         record_plan_change(repos, target, change).await;
     }
+    // The athlete's own agent's unasked save is their proposal (carnet#1845).
+    own_plan_telemetry::proposal_made(target, dates.len());
     let safety = draft_plan_safety(state, repos, target, &saved, laid_outline).await;
     let weeks = saved_weeks(&saved.weeks);
     let message = save.athlete.map_or_else(
