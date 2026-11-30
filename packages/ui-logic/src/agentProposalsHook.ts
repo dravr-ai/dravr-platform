@@ -25,7 +25,7 @@ export const AGENT_PROPOSALS_KEYS = {
   rejectAll: 'agentProposals.rejectAll',
   confirmed: 'agentProposals.confirmed',
   rejected: 'agentProposals.rejected',
-  revokedHint: 'oauth.agentWrite.revokedHint',
+  revokedHint: 'agentProposals.revokedHint',
   connectedApp: 'tokens.connectedAppsAgentWrite',
   failed: 'healthRecords.failed',
 } as const;

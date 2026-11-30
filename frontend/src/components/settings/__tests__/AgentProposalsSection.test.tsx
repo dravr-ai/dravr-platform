@@ -79,7 +79,7 @@ describe('AgentProposalsSection', () => {
     const second = screen.getByTestId('agent-proposals-app-c2');
     expect(within(second).getByText(i18n.t('agentProposals.proposedBy', { name: 'c2' }))).toBeInTheDocument();
     expect(within(second).getByTestId('agent-proposals-ended-c2')).toHaveTextContent(
-      i18n.t('oauth.agentWrite.revokedHint'),
+      i18n.t('agentProposals.revokedHint'),
     );
     expect(within(first).queryByTestId('agent-proposals-ended-c1')).toBeNull();
   });
