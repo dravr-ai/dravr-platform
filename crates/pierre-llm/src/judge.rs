@@ -74,9 +74,12 @@ pub async fn ask_for_json<T: DeserializeOwned>(
 pub fn parse_json_response<T: DeserializeOwned>(response: &ChatResponse) -> AppResult<T> {
     let json_str = extract_json(&response.content).inspect_err(|_| {
         // The text can echo the athlete's reply, so only its shape is logged:
-        // enough to tell a cut-off object from prose or a refusal.
+        // enough to tell a cut-off object from prose or a refusal, and, for an
+        // object that is there but is not JSON, where and on what kind of
+        // character the parser stopped (`object_error`).
         let content = &response.content;
         warn!(
+            object_error = %object_error(content).unwrap_or_default(),
             model = %response.model,
             finish_reason = response.finish_reason.as_deref().unwrap_or("none"),
             stop = ?ProviderStop::from_finish_reason(response.finish_reason.as_deref()),
@@ -145,6 +148,56 @@ pub fn extract_json(response: &str) -> AppResult<String> {
     ))
 }
 
+/// Why the span from the first `{` to the last `}` of `content` is not JSON:
+/// serde's error category and position, and the kind of character it stopped
+/// on. `None` when there is no such span, or it parses.
+///
+/// Only the category, the position and a character class are named, never
+/// the text: a judge answer can quote the athlete's reply.
+fn object_error(content: &str) -> Option<String> {
+    let start = content.find('{')?;
+    let end = content.rfind('}')?;
+    let span = content.get(start..=end)?;
+    let error = serde_json::from_str::<serde_json::Value>(span).err()?;
+    // serde counts the column in bytes, so the character is the one whose
+    // bytes hold that column, not the column-th character: a rationale in
+    // French puts multi-byte letters before it.
+    let at = span
+        .lines()
+        .nth(error.line().saturating_sub(1))
+        .and_then(|line| {
+            line.char_indices()
+                .take_while(|&(byte, _)| byte < error.column())
+                .last()
+        })
+        .map(|(_, ch)| ch);
+    Some(format!(
+        "{:?} at line {} column {} on {}",
+        error.classify(),
+        error.line(),
+        error.column(),
+        at.map_or("end of input", char_class)
+    ))
+}
+
+/// The class of the character a parse stopped on: its kind, never itself
+/// unless it is JSON punctuation.
+fn char_class(ch: char) -> &'static str {
+    match ch {
+        '"' => "a double quote",
+        '\'' => "a single quote",
+        ',' => "a comma",
+        ':' => "a colon",
+        '{' | '}' | '[' | ']' => "a bracket",
+        '\u{201c}' | '\u{201d}' | '\u{ab}' | '\u{bb}' => "a typographic quote",
+        c if c.is_control() => "a control character",
+        c if c.is_ascii_digit() => "a digit",
+        c if c.is_alphabetic() => "a letter",
+        c if c.is_whitespace() => "whitespace",
+        _ => "another symbol",
+    }
+}
+
 /// The trimmed body of the first closed `` ``` `` fence, with an optional
 /// `json` language tag dropped.
 fn fenced_body(response: &str) -> Option<&str> {
@@ -183,4 +236,71 @@ fn balanced_object_len(text: &str) -> Option<usize> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_object_with_a_decimal_comma_names_the_comma_not_the_text() {
+        let answer = r#"{"verdict":"supported","confidence":0,8,"rationale":"Zone de 260-275 W."}"#;
+        assert!(extract_json(answer).is_err(), "the fixture is not JSON");
+        let error = object_error(answer).expect("an object that does not parse");
+        assert!(error.starts_with("Syntax at line 1 column"), "{error}");
+        assert!(
+            !error.contains("Zone"),
+            "bug: the answer's text leaked: {error}"
+        );
+    }
+
+    #[test]
+    fn an_unescaped_quote_inside_the_rationale_is_named() {
+        let answer = r#"{"verdict":"supported","confidence":0.8,"rationale":"Both "The Esses" efforts fit."}"#;
+        let error = object_error(answer).expect("an object that does not parse");
+        assert!(
+            error.ends_with("on a letter"),
+            "the parse stops on the word after the quote: {error}"
+        );
+        assert!(
+            !error.contains("Esses"),
+            "bug: the answer's text leaked: {error}"
+        );
+    }
+
+    #[test]
+    fn a_multi_byte_letter_before_the_error_does_not_shift_the_character_named() {
+        let answer = r#"{"verdict":"supported","rationale":"Zone à 260",x}"#;
+        let error = object_error(answer).expect("an object that does not parse");
+        assert!(
+            error.ends_with("on a letter"),
+            "bug: the byte column was read as a character column: {error}"
+        );
+    }
+
+    #[test]
+    fn a_raw_line_break_inside_a_string_is_a_control_character_error() {
+        let answer = "{\"verdict\":\"supported\",\"rationale\":\"one\ntwo\"}";
+        let error = object_error(answer).expect("an object that does not parse");
+        assert!(error.starts_with("Syntax"), "{error}");
+    }
+
+    #[test]
+    fn an_answer_that_parses_or_holds_no_object_has_no_object_error() {
+        assert_eq!(
+            object_error(r#"{"verdict":"supported"}"#),
+            None,
+            "bug: an object that parses was given an error"
+        );
+        assert_eq!(
+            object_error("I cannot judge this claim."),
+            None,
+            "bug: prose with no object was given an object error"
+        );
+        assert_eq!(
+            object_error("} before {"),
+            None,
+            "bug: braces that open no span were given an object error"
+        );
+    }
 }

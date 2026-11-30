@@ -11,9 +11,12 @@
 //! needs to see is an athlete still not connected some time after the last
 //! refusal. So every refusal records itself as the athlete's last one
 //! ([`LastRefusal`], under the user-facing provider) and queues a
-//! [`FollowUp`] for [`FOLLOW_UP_DELAY`] later. Only the follow-up of the
-//! latest refusal acts ([`check`]): it reads whether any backend serving the
-//! provider now holds a live connection, and logs either
+//! [`FollowUp`] for [`FOLLOW_UP_DELAY`] later. A sign-in the athlete then
+//! completes settles the window ([`forget_refusals`]), so its follow-up stays
+//! silent whatever the athlete does with the connection afterwards. Only the
+//! follow-up of the latest unsettled refusal acts ([`check`]): it reads
+//! whether any backend serving the provider now holds a live connection, and
+//! logs either
 //! [`STILL_NOT_CONNECTED`] at WARN, which the ops Slack alert matches, or
 //! [`RECOVERED`] at INFO.
 //!
@@ -152,7 +155,8 @@ pub(crate) fn last_refusal_key(tenant_id: Uuid, user_id: Uuid, provider: &str) -
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FollowUpVerdict {
     /// A later refusal replaced the one it was queued for, or the record is
-    /// gone (it lapsed, or an earlier delivery of this follow-up acted).
+    /// gone (a completed sign-in settled it, it lapsed, or an earlier
+    /// delivery of this follow-up acted).
     Superseded,
     /// No backend serving the provider holds a live connection.
     StillNotConnected,
@@ -229,13 +233,28 @@ pub async fn check(
         Ok(Some(current)) if current.refused_at_ms == refused_at_ms
     );
     if still_ours {
-        for key in [last_key, refusals_key(tenant_id, user_id, backend)] {
-            if let Err(e) = cache.invalidate(&key).await {
-                warn!(user_id = %user_id, error = %e, "Could not clear a sign-in refusal entry; it lapses on its own");
-            }
-        }
+        forget_refusals(cache, tenant_id, user_id, backend).await;
     }
     Ok(verdict)
+}
+
+/// Forget `user_id`'s refusal window for `provider`: its count and its last
+/// refusal, so the next refusal starts a new window.
+///
+/// A sign-in the athlete completed calls it once the session is stored, so
+/// a refusal they got past is settled there: its follow-up then reads
+/// [`FollowUpVerdict::Superseded`] and pages no one, even when the athlete
+/// disconnects the provider again before it is due. A cache that cannot
+/// clear an entry is a warning; the entry lapses on its own.
+pub(crate) async fn forget_refusals(cache: &Cache, tenant_id: Uuid, user_id: Uuid, provider: &str) {
+    for key in [
+        last_refusal_key(tenant_id, user_id, provider),
+        refusals_key(tenant_id, user_id, provider),
+    ] {
+        if let Err(e) = cache.invalidate(&key).await {
+            warn!(user_id = %user_id, error = %e, "Could not clear a sign-in refusal entry; it lapses on its own");
+        }
+    }
 }
 
 /// Log what a follow-up found.

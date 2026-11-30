@@ -1,5 +1,6 @@
 // ABOUTME: carnet#1617 — a provider sign-in run in the athlete's own browser hands Dravr its cookies
-// ABOUTME: Pins the catalogue from the service, the domain check, the read that proves the session, and its storage
+// ABOUTME: Pins the catalogue from the service, the domain check, the read that proves the session, and its storage,
+// ABOUTME: which settles the athlete's earlier sign-in refusals so their follow-up pages no one
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,6 +17,7 @@ use crate::helpers;
 
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
+use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -25,14 +27,17 @@ use axum::{Json, Router};
 use common::{create_test_user_with_email, generate_test_token};
 use dravr_barrage::record_log::entry::{EntryKind, LogEntry};
 use dravr_barrage::{LiveSource, Scope, SourceKey};
+use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
 use helpers::hosted_signin::hosted_signin_session;
 use helpers::impersonation::{assert_refusal_audited, assert_support_refused, impersonation_of};
+use pierre_cache::{CacheKey, CacheResource};
 use pierre_core::constants::oauth::providers::provider_terms_version;
 use pierre_core::constants::oauth_providers::SCIOTTE_GARMIN;
 use pierre_core::models::TenantId;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::MintProviderLinkTokenArgs;
+use pierre_routes_auth::sign_in_follow_up::{self, FollowUp, FollowUpVerdict};
 use pierre_routes_auth::AuthRoutes;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -342,6 +347,82 @@ async fn a_browser_signed_in_to_garmin_connects_it() {
         connect.source,
         SourceKey::Live(LiveSource::SciotteGarmin),
         "bug: the connect was logged under the wrong source"
+    );
+}
+
+/// A password the credential sign-in refused, then a browser hand-over that
+/// connected: the stored session settles the refusal, so its follow-up finds
+/// nothing to follow and cannot page ops if the athlete disconnects first.
+#[tokio::test]
+async fn a_browser_connect_settles_the_refusals_before_it() {
+    let athlete = Athlete::new().await;
+    let cache = &athlete.resources.common.cache;
+    let key = |resource| {
+        CacheKey::new(
+            athlete.tenant_id,
+            athlete.user_id,
+            "garmin".to_owned(),
+            resource,
+        )
+    };
+    let refused_at_ms = Timestamp::now().epoch_millis();
+    let window = Duration::from_secs(3600);
+    cache
+        .set(
+            &key(CacheResource::SignInLastRefusal),
+            &json!({
+                "refused_at_ms": refused_at_ms,
+                "reason": "Invalid password",
+                "method_used": "email",
+                "account": "a***@example.com",
+                "refusals": 1
+            }),
+            window,
+        )
+        .await
+        .unwrap();
+    cache
+        .set(&key(CacheResource::SignInRefusals), &1_u64, window)
+        .await
+        .unwrap();
+
+    let (status, body) = athlete
+        .hand_over("garmin", &garmin_cookies(SIGNED_IN))
+        .await;
+    assert_eq!(
+        body["status"], "connected",
+        "bug: a signed-in hand-over did not connect ({status}): {body}"
+    );
+    let last: Option<Value> = cache
+        .get(&key(CacheResource::SignInLastRefusal))
+        .await
+        .unwrap();
+    let count: Option<u64> = cache
+        .get(&key(CacheResource::SignInRefusals))
+        .await
+        .unwrap();
+    assert!(
+        last.is_none() && count.is_none(),
+        "bug: a browser connect left the refusal window open for its follow-up: {last:?} {count:?}"
+    );
+    let follow_up = FollowUp {
+        tenant_id: athlete.tenant_id.as_uuid(),
+        user_id: athlete.user_id,
+        backend: SCIOTTE_GARMIN.to_owned(),
+        refused_at_ms,
+    };
+    let verdict = sign_in_follow_up::check(
+        cache,
+        &athlete.resources.common.repos,
+        &follow_up,
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        verdict,
+        FollowUpVerdict::Superseded,
+        "bug: the follow-up of a refusal a browser connect settled still acted"
     );
 }
 
