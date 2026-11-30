@@ -1,5 +1,5 @@
 // ABOUTME: The coach digest's 15 h default: every hour, the proposals a coach's silence decided keep the coach's plan
-// ABOUTME: Each date put back is recorded as kept_at_default, and the athlete is told once per date in their room's thread
+// ABOUTME: Each date put back is recorded as kept_at_default; the athlete is told once per sweep that keeps a date, in their room
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -17,6 +17,7 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppResult;
 use pierre_core::models::{NotificationRoom, TenantId};
 use pierre_core::transport::Transport;
+use pierre_database::repositories::OpenDraft;
 use pierre_providers::ai_scope;
 use pierre_services::athlete_clock::athlete_zone;
 use pierre_services::athlete_notices::{tell_coach_silent, ProposalNotice};
@@ -50,9 +51,9 @@ pub(crate) struct DefaultSweep {
 /// The hourly 15 h default (carnet#1856): keep the coach's plan on every
 /// proposed date their silence decided at `now`.
 ///
-/// It reads every open draft of every tenant. Each date put back is recorded in the plan's
-/// history as `kept_at_default`. A draft whose coach may no longer act for
-/// the athlete is left as it stands.
+/// It reads every open draft of every tenant. Each date put back is recorded
+/// in the plan's history as `kept_at_default`. A draft whose coach may no
+/// longer act for the athlete is left as it stands.
 pub(crate) async fn keep_plans_at_default(
     resources: &Arc<ServerContext>,
     now: Timestamp,
@@ -103,13 +104,11 @@ async fn sweep_tenant(
         }
     };
     for draft in drafts {
-        let (Ok(athlete), Ok(coach)) = (
-            Uuid::parse_str(&draft.user_id),
-            Uuid::parse_str(&draft.coach_user_id),
-        ) else {
+        sweep.drafts += 1;
+        let Some((athlete, coach)) = draft_people(&draft, tenant) else {
+            sweep.errors += 1;
             continue;
         };
-        sweep.drafts += 1;
         match keep_one(resources, tenant, athlete, coach, now).await {
             Ok(kept) => sweep.kept += kept,
             Err(e) => {
@@ -118,6 +117,19 @@ async fn sweep_tenant(
             }
         }
     }
+}
+
+/// The athlete and the coach of `draft`; `None` (logged) when either is not
+/// a user id.
+fn draft_people(draft: &OpenDraft, tenant: TenantId) -> Option<(Uuid, Uuid)> {
+    if let (Ok(athlete), Ok(coach)) = (
+        Uuid::parse_str(&draft.user_id),
+        Uuid::parse_str(&draft.coach_user_id),
+    ) {
+        return Some((athlete, coach));
+    }
+    warn!(tenant_id = %tenant, "Coach digest: an open draft names an athlete or coach that is not a user id; the 15 h default skips it");
+    None
 }
 
 /// Keep the coach's plan on the dates `coach`'s silence decided on
@@ -149,13 +161,14 @@ async fn keep_one(
         planned: sessions_on(live, &key),
         proposed: sessions_on(&draft.weeks, &key),
     };
-    // One notice per proposed date the silence decided: the draft lives on
-    // across days, each of its dates is decided on its own day.
+    // One notice per sweep that keeps dates, keyed on the latest of them: the
+    // draft lives on across days, and each of its dates is normally decided
+    // on its own day, so a sweep keeping several (a missed hour) tells once.
     let proposal_id = format!("{}/{key}", draft.plan.id);
     let RosterAccess::Granted(groups) = roster_access(repos, coach).await? else {
         return Ok(0);
     };
-    let Some(access) = gated(resources, coach, athlete, &group_ids(&groups)).await else {
+    let Some(access) = gated(resources, coach, athlete, &group_ids(&groups)).await? else {
         return Ok(0);
     };
     if access.tenant != tenant {

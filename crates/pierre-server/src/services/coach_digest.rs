@@ -32,10 +32,10 @@
 //!
 //! Silence has a default: once the athlete's clock reaches
 //! [`DECISION_HOUR`], a proposal for that day (or an earlier one) is no
-//! longer waited on. The hourly sweep ([`silence::keep_plans_at_default`]) puts it
-//! back to the live plan and records it as `kept_at_default` — the coach's
-//! plan stands (Phil, 2026-11-26) — and tells the athlete so, once per
-//! proposed date.
+//! longer waited on. The hourly sweep ([`silence::keep_plans_at_default`])
+//! puts it back to the live plan and records it as `kept_at_default` — the
+//! coach's plan stands (Phil, 2026-11-26) — and tells the athlete so, once
+//! per draft and latest date it kept.
 //!
 //! The push that says the digest landed names no athlete: « Check-ins de ce
 //! matin · 2 attendent ton avis ». What anyone reported is read once the
@@ -538,25 +538,26 @@ fn group_ids(groups: &[CoachingGroup]) -> Vec<Uuid> {
 }
 
 /// The coaching gates for `athlete` in one of `groups`: the first group
-/// whose gates hold. `None` when none does, or when they cannot be read
-/// (logged).
+/// whose gates hold, `None` when none does.
+///
+/// # Errors
+///
+/// The repository error when the gates cannot be read: an unreadable gate is
+/// not a refusal.
 async fn gated(
     resources: &ServerContext,
     coach: Uuid,
     athlete: Uuid,
     groups: &[Uuid],
-) -> Option<CoachedAthleteAccess> {
+) -> AppResult<Option<CoachedAthleteAccess>> {
     for group in groups {
-        match coached_athlete_access(&resources.common.repos, coach, athlete, *group).await {
-            Ok(Ok(access)) => return Some(access),
-            Ok(Err(_)) => {}
-            Err(e) => {
-                warn!(error = %e, "Coach digest: an athlete's coaching gates are unreadable");
-                return None;
-            }
+        if let Ok(access) =
+            coached_athlete_access(&resources.common.repos, coach, athlete, *group).await?
+        {
+            return Ok(Some(access));
         }
     }
-    None
+    Ok(None)
 }
 
 /// What the digest reads on `rows`, the roster as To handle reads it.
@@ -586,8 +587,13 @@ pub(crate) async fn read_digest(
             .iter()
             .filter_map(|g| Uuid::parse_str(&g.id).ok())
             .collect::<Vec<_>>();
-        let Some(access) = gated(resources, coach, row.user_id, &groups).await else {
-            continue;
+        let access = match gated(resources, coach, row.user_id, &groups).await {
+            Ok(Some(access)) => access,
+            Ok(None) => continue,
+            Err(e) => {
+                warn!(error = %e, "Coach digest: an athlete's coaching gates are unreadable");
+                continue;
+            }
         };
         findings
             .athletes
@@ -743,7 +749,7 @@ pub(crate) async fn decide(
         RosterAccess::Granted(groups) => groups,
         RosterAccess::NoCoachAccess(_) | RosterAccess::NotACoach => return Ok(Decided::NotCoached),
     };
-    let Some(access) = gated(resources, coach, athlete, &group_ids(&groups)).await else {
+    let Some(access) = gated(resources, coach, athlete, &group_ids(&groups)).await? else {
         return Ok(Decided::NotCoached);
     };
     record_coach_read(
