@@ -1021,107 +1021,194 @@ async fn agent_add_in_a_group_thread_by_a_member_is_refused() {
     );
 }
 
-/// `/agent assign` writes a group under the caller's own tenant, as
-/// `PUT /api/groups/{group_id}` does, so an admin who joined from another
-/// tenant is refused not-found on both — never told the group was updated
-/// while its agent stays where it was.
-#[tokio::test]
-async fn agent_assign_by_an_admin_from_another_tenant_is_refused_like_the_rest_route() {
-    let resources = create_test_server_resources().await.unwrap();
-    let (owner_id, owner_tenant, _owner_auth) =
-        seed_user_tenant(&resources, "assign-owner@test.com").await;
-    let first_coach = seed_agent(&resources, owner_id, owner_tenant, "First Coach", "First.").await;
+/// A system agent `user_id` made in `tenant_id`: one every tenant can run,
+/// so a group of any tenant may take it.
+async fn seed_system_agent(
+    resources: &Arc<ServerContext>,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    title: &str,
+) -> String {
+    resources
+        .common
+        .repos
+        .agents
+        .create_system_agent(
+            user_id,
+            tenant_id,
+            &CreateSystemAgentRequest {
+                title: title.to_owned(),
+                description: None,
+                system_prompt: "You coach the group.".to_owned(),
+                category: AgentCategory::Training,
+                tags: vec![],
+                sample_prompts: vec![],
+                visibility: AgentVisibility::Global,
+            },
+        )
+        .await
+        .unwrap()
+        .id
+        .to_string()
+}
+
+/// A group whose owner's tenant owns it, and an admin who joined it from a
+/// tenant of their own: the owner's tenant, the group, and the admin's id,
+/// tenant and bearer.
+struct CrossTenantAdmin {
+    group_tenant: TenantId,
+    group_id: Uuid,
+    admin_id: Uuid,
+    admin_tenant: TenantId,
+    admin_auth: String,
+}
+
+async fn cross_tenant_admin(resources: &Arc<ServerContext>, prefix: &str) -> CrossTenantAdmin {
+    let (owner_id, group_tenant, _owner_auth) =
+        seed_user_tenant(resources, &format!("{prefix}-owner@test.com")).await;
+    let first_coach = seed_agent(resources, owner_id, group_tenant, "First Coach", "First.").await;
     let group_id = seed_group_membership(
-        &resources,
+        resources,
         owner_id,
-        owner_tenant,
+        group_tenant,
         &first_coach,
         GroupRole::Owner,
     )
     .await;
+    let (admin_id, admin_tenant, admin_auth) = seed_admin_from_another_tenant(
+        resources,
+        &format!("{prefix}-admin@test.com"),
+        group_id,
+        group_tenant,
+    )
+    .await;
+    CrossTenantAdmin {
+        group_tenant,
+        group_id,
+        admin_id,
+        admin_tenant,
+        admin_auth,
+    }
+}
 
-    let (admin_id, admin_tenant, admin_auth) =
-        seed_admin_from_another_tenant(&resources, "assign-admin@test.com", group_id, owner_tenant)
-            .await;
-    let installed_id = install_recovery_agent(&resources, admin_id, admin_tenant).await;
+/// An admin's authority over a group is their role in it, whichever tenant
+/// they joined from: `/agent assign` moves the group's agent under the
+/// group's own tenant, as `PUT /api/groups/{group_id}` writes it
+/// (carnet#1205).
+#[tokio::test]
+async fn agent_assign_by_an_admin_from_another_tenant_moves_the_groups_agent() {
+    let resources = create_test_server_resources().await.unwrap();
+    let fx = cross_tenant_admin(&resources, "assign").await;
+    let shared = seed_system_agent(&resources, fx.admin_id, fx.admin_tenant, "Shared Coach").await;
 
     let router = ChatRoutes::routes(Arc::clone(&resources));
-    let conv_id = create_conversation(router.clone(), &admin_auth).await;
+    let conv_id = create_conversation(router.clone(), &fx.admin_auth).await;
     let resp = AxumTestRequest::post(&format!("/api/chat/conversations/{conv_id}/messages"))
-        .header("authorization", &admin_auth)
-        .json(&json!({"content": format!("/agent assign {installed_id} {group_id}")}))
+        .header("authorization", &fx.admin_auth)
+        .json(&json!({"content": format!("/agent assign {shared} {}", fx.group_id)}))
         .send(router)
         .await;
 
-    assert_eq!(
-        resp.status_code(),
-        StatusCode::NOT_FOUND,
-        "a write that matched no row is refused, not reported done: {}",
+    assert!(
+        resp.status_code().is_success(),
+        "the group's admin moves its agent: {}",
         resp.body_text()
     );
     assert_eq!(
-        group_agent(&resources, group_id, owner_tenant).await,
-        first_coach,
-        "the group's agent is untouched"
+        group_agent(&resources, fx.group_id, fx.group_tenant).await,
+        shared,
+        "the group now answers with the assigned agent"
     );
 }
 
-/// `/agent add` in a group room writes under the tenant the room's binding
-/// resolves. In the in-app room of an admin who joined from another tenant
-/// that is the admin's own tenant, which does not own the group: the update
-/// matches no row, and the command answers not-found with nothing moved —
-/// neither the group nor the room — rather than reporting the change made.
+/// The in-app room of an admin who joined from another tenant is filed under
+/// the admin's tenant, which does not own the group. The room's group is
+/// still written where it lives: `/group respond mentions` changes it
+/// (carnet#1205).
 #[tokio::test]
-async fn agent_add_whose_group_update_matches_no_row_is_answered_not_found() {
+async fn a_cross_tenant_admins_in_app_room_writes_the_group_it_names() {
     let resources = create_test_server_resources().await.unwrap();
-    let (owner_id, owner_tenant, _owner_auth) =
-        seed_user_tenant(&resources, "add-owner@test.com").await;
-    let first_coach = seed_agent(&resources, owner_id, owner_tenant, "First Coach", "First.").await;
-    let group_id = seed_group_membership(
-        &resources,
-        owner_id,
-        owner_tenant,
-        &first_coach,
-        GroupRole::Owner,
-    )
-    .await;
-
-    let (admin_id, admin_tenant, admin_auth) =
-        seed_admin_from_another_tenant(&resources, "add-admin@test.com", group_id, owner_tenant)
-            .await;
-    install_recovery_agent(&resources, admin_id, admin_tenant).await;
+    let fx = cross_tenant_admin(&resources, "room").await;
 
     let router = ChatRoutes::routes(Arc::clone(&resources));
     let conv_id = group_conversation(
         &resources,
         router.clone(),
-        &admin_auth,
-        admin_tenant,
-        group_id,
+        &fx.admin_auth,
+        fx.admin_tenant,
+        fx.group_id,
     )
     .await;
-    let bound_before = conversation_agent(&resources, &conv_id, admin_id, admin_tenant).await;
     let resp = AxumTestRequest::post(&format!("/api/chat/conversations/{conv_id}/messages"))
-        .header("authorization", &admin_auth)
-        .json(&json!({"content": "/coach add @recovery-coach"}))
+        .header("authorization", &fx.admin_auth)
+        .json(&json!({"content": "/group respond mentions"}))
         .send(router)
         .await;
 
-    assert_eq!(
-        resp.status_code(),
-        StatusCode::NOT_FOUND,
-        "an update that matched no row is refused, not reported done: {}",
+    assert!(
+        resp.status_code().is_success(),
+        "the admin's room writes its group: {}",
         resp.body_text()
     );
+    let group = resources
+        .common
+        .repos
+        .groups
+        .get_group(&fx.group_id.to_string(), fx.group_tenant)
+        .await
+        .unwrap()
+        .expect("the group exists");
     assert_eq!(
-        group_agent(&resources, group_id, owner_tenant).await,
-        first_coach,
-        "the group's agent is untouched"
+        group.respond_mode,
+        GroupRespondMode::Mentions,
+        "the group now answers only when addressed"
+    );
+}
+
+/// `/group invite` in a cross-tenant admin's in-app room files the invite
+/// under the group's own tenant, which its redemption reads as the group's,
+/// never under the room's (the admin's) tenant (carnet#1205).
+#[tokio::test]
+async fn a_cross_tenant_admins_in_app_room_files_invites_under_the_groups_tenant() {
+    let resources = create_test_server_resources().await.unwrap();
+    let fx = cross_tenant_admin(&resources, "room-invite").await;
+
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+    let conv_id = group_conversation(
+        &resources,
+        router.clone(),
+        &fx.admin_auth,
+        fx.admin_tenant,
+        fx.group_id,
+    )
+    .await;
+    let resp = AxumTestRequest::post(&format!("/api/chat/conversations/{conv_id}/messages"))
+        .header("authorization", &fx.admin_auth)
+        .json(&json!({"content": "/group invite"}))
+        .send(router)
+        .await;
+
+    assert!(
+        resp.status_code().is_success(),
+        "the group's admin invites from their room: {}",
+        resp.body_text()
+    );
+    let invites = resources
+        .common
+        .repos
+        .groups
+        .list_invites(&fx.group_id.to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        invites.len(),
+        1,
+        "exactly one invite was filed: {invites:?}"
     );
     assert_eq!(
-        conversation_agent(&resources, &conv_id, admin_id, admin_tenant).await,
-        bound_before,
-        "the room was not rebound"
+        invites[0].tenant_id,
+        fx.group_tenant.to_string(),
+        "the invite is filed under the group's tenant, not the admin's"
     );
 }
 

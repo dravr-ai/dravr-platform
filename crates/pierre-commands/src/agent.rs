@@ -517,10 +517,10 @@ impl CommandHandler for AgentAssignHandler {
         }
 
         require_athlete_facing(&agent)?;
-        // Written under the caller's own tenant, as
-        // `PUT /api/groups/{group_id}` writes it: an admin who joined the
-        // group from another tenant is refused not-found here and there alike.
-        update_group_agent(ctx, group_id, ctx.tenant_id, agent_id).await?;
+        // Written under the group's own tenant, as `PUT /api/groups/{id}`
+        // writes it: an admin's authority is their role in the group,
+        // whichever tenant they joined from (carnet#1205).
+        update_group_agent(ctx, group_id, group.tenant_id, agent_id).await?;
 
         Ok(CommandResponse::text(reg.render(
             KEY_AGENT_GROUP_UPDATED,
@@ -565,10 +565,9 @@ async fn record_slash_selection(ctx: &PlatformCommandContext, agent_id: &str) {
 
 /// Point a group at `agent_id` and record the selection.
 ///
-/// `group_tenant_id` is the tenant the update filters on: the caller's own
-/// tenant for `/agent assign`, as the REST route writes a group, and the
-/// tenant [`resolve_target_group`] resolved for `/agent add`. A write that
-/// matched no row is answered not-found rather than reported as done.
+/// `group_tenant_id` is the tenant that owns the group's row, which the
+/// update filters on. A write that matched no row is answered not-found
+/// rather than reported as done.
 async fn update_group_agent(
     ctx: &PlatformCommandContext,
     group_id: &str,

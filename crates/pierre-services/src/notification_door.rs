@@ -141,7 +141,7 @@ impl DoorResolver {
         match room {
             NotificationRoom::Personal => Ok(person_tenant),
             NotificationRoom::Group(group_id) => {
-                group_tenant(&self.group(group_id, person_tenant).await?)
+                self.group(group_id, person_tenant).await?.owning_tenant()
             }
         }
     }
@@ -262,7 +262,7 @@ impl DoorResolver {
         let records = self
             .repos
             .notification_doors
-            .room_doors(group_tenant(group)?, room)
+            .room_doors(group.owning_tenant()?, room)
             .await?;
         let mut doors = Vec::with_capacity(members.len());
         for user_id in members {
@@ -402,12 +402,6 @@ async fn linked_channels(repos: &RepositoryRegistry, user_id: Uuid) -> Vec<Chann
 #[cfg(not(feature = "client-messaging"))]
 fn linked_channels(_repos: &RepositoryRegistry, _user_id: Uuid) -> Ready<Vec<ChannelType>> {
     future::ready(Vec::new())
-}
-
-/// The tenant a group's door rows live under: the group's own.
-fn group_tenant(group: &CoachingGroup) -> AppResult<TenantId> {
-    TenantId::parse_str(&group.tenant_id)
-        .map_err(|_| AppError::internal("Group carries no valid tenant_id"))
 }
 
 /// `group`'s chat as it concerns a person, `links` telling whether they link

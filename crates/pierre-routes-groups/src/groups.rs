@@ -207,6 +207,27 @@ impl GroupRoutes {
         GroupResponse::for_reader(repos, group, reader, &locale).await
     }
 
+    /// The tenant that owns group `group_id`'s row, which every write to the
+    /// group filters on.
+    ///
+    /// A group's admins may have joined from other tenants: their authority
+    /// is their role in the group, and the write lands where the group lives,
+    /// never under the caller's own tenant (carnet#1205). `caller_tenant`
+    /// only satisfies the lookup's signature: a group is found by its id.
+    async fn group_tenant<C: GroupsCtx + MiddlewareCtx>(
+        resources: &Arc<C>,
+        group_id: &str,
+        caller_tenant: TenantId,
+    ) -> Result<TenantId, AppError> {
+        resources
+            .repos()
+            .groups
+            .get_group(group_id, caller_tenant)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("Group {group_id}")))?
+            .owning_tenant()
+    }
+
     /// Verify the caller is an admin or owner of the given group.
     ///
     /// Returns the caller's membership record on success.
@@ -526,18 +547,20 @@ impl GroupRoutes {
         Json(body): Json<UpdateGroupRequest>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        let tenant_id = require_tenant(&resources, &auth).await?;
+        let caller_tenant = require_tenant(&resources, &auth).await?;
 
-        authorize_group_update(&resources, &group_id, &auth, tenant_id, &body).await?;
-        // Resolved in the scope the group's turns resolve it in — the
-        // tenant's own agents and system agents — so an admin can still
-        // resend another owner's in-tenant agent, while an id the runtime
-        // could not run is refused and a coach-facing one never binds.
+        // The role check first, so a stranger learns nothing of the group.
+        authorize_group_update(&resources, &group_id, &auth, caller_tenant, &body).await?;
+        let tenant_id = Self::group_tenant(&resources, &group_id, caller_tenant).await?;
+        // Resolved in the caller's tenant — its own agents and system agents
+        // — so an admin can still resend another owner's in-tenant agent,
+        // while an id outside that scope is refused and a coach-facing one
+        // never binds.
         if let Some(agent_id) = body.agent_id.as_deref() {
             let agent = resources
                 .repos()
                 .agents
-                .get_in_tenant(agent_id, tenant_id)
+                .get_in_tenant(agent_id, caller_tenant)
                 .await?
                 .ok_or_else(|| AppError::not_found(format!("Agent {agent_id}")))?;
             require_athlete_facing(&agent)?;
@@ -560,10 +583,11 @@ impl GroupRoutes {
         Path(group_id): Path<String>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        let tenant_id = require_tenant(&resources, &auth).await?;
+        let caller_tenant = require_tenant(&resources, &auth).await?;
 
         // Only owner can delete
         Self::require_owner(&resources, &group_id, auth.user_id).await?;
+        let tenant_id = Self::group_tenant(&resources, &group_id, caller_tenant).await?;
 
         let deleted = resources
             .group_service()
@@ -888,10 +912,13 @@ impl GroupRoutes {
             "create a group invite",
         )
         .await?;
-        let tenant_id = require_tenant(&resources, &auth).await?;
+        let caller_tenant = require_tenant(&resources, &auth).await?;
 
         // Verify admin/owner role
         Self::require_admin(&resources, &group_id, auth.user_id).await?;
+        // Filed under the group's own tenant, which the code's redemption
+        // reads as the group's.
+        let tenant_id = Self::group_tenant(&resources, &group_id, caller_tenant).await?;
 
         let group_uuid = Uuid::parse_str(&group_id)
             .map_err(|_| AppError::invalid_input("Invalid group_id format"))?;
@@ -1098,10 +1125,11 @@ impl GroupRoutes {
         Path(group_id): Path<String>,
     ) -> Result<Response, AppError> {
         let auth = auth.into_inner();
-        let tenant_id = require_tenant(&resources, &auth).await?;
+        let caller_tenant = require_tenant(&resources, &auth).await?;
 
         // Verify admin/owner role
         Self::require_admin(&resources, &group_id, auth.user_id).await?;
+        let tenant_id = Self::group_tenant(&resources, &group_id, caller_tenant).await?;
 
         let cleared = resources
             .group_service()

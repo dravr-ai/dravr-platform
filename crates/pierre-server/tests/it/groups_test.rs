@@ -1318,10 +1318,12 @@ async fn test_full_group_lifecycle() {
     assert_success(&resp, "request");
 }
 
-/// Cross-tenant isolation for the group entity, encoding the documented v1
-/// tenant model (see `crates/pierre-routes-groups/src/groups.rs:1095`):
-/// **athlete membership is cross-tenant by design**, but the group entity
-/// itself (update/delete) is tenant-scoped (`WHERE tenant_id`).
+/// Cross-tenant isolation for the group entity: **athlete membership is
+/// cross-tenant by design**, but the group entity itself (update/delete) is
+/// written only by its own admins, under its own tenant (`WHERE tenant_id`
+/// on the group row's tenant) — an outsider from another tenant writes
+/// nothing. A cross-tenant *admin* is covered by
+/// `a_cross_tenant_admin_writes_the_group_under_its_own_tenant`.
 ///
 /// Every other groups test uses [`setup_two_users`], which deliberately forces
 /// both users into ONE tenant, so the suite never crossed the tenant boundary
@@ -1394,6 +1396,106 @@ async fn cross_tenant_group_entity_isolation() {
         .join(&a2, &invite_code)
         .await
         .expect("cross-tenant athlete join (allowed by design)");
+}
+
+/// A group admin who joined from another tenant writes the group where it
+/// lives (carnet#1205): their authority is their role in the group, never
+/// their tenant. The update lands, and an invite they create is filed under
+/// the group's own tenant, which its redemption reads as the group's.
+#[tokio::test]
+async fn a_cross_tenant_admin_writes_the_group_under_its_own_tenant() {
+    let res = create_test_server_resources().await.unwrap();
+    let (_owner_id, owner, owner_tenant) = create_test_user_with_plan(
+        &res.agent.database,
+        "xt-admin-owner@test.com",
+        "professional",
+    )
+    .await
+    .unwrap();
+    let (admin_id, admin, admin_tenant) =
+        create_test_user_with_plan(&res.agent.database, "xt-admin@test.com", "professional")
+            .await
+            .unwrap();
+    assert_ne!(owner_tenant, admin_tenant, "fixture precondition");
+    let owner_auth = format!("Bearer {}", generate_test_token(&res, &owner).await);
+    let admin_auth = format!("Bearer {}", generate_test_token(&res, &admin).await);
+
+    let router = build_agents_router::<ServerContext>()
+        .with_state(Arc::clone(&res))
+        .merge(GroupRoutes::routes(Arc::clone(&res)))
+        .merge(GroupAnalyticsRoutes::routes(Arc::clone(&res)));
+    let doors = Doors::new(&res);
+    let cid = doors.agent(&owner_auth).await;
+    let (group_id, invite_code) =
+        create_group_with_invite(&doors, &router, &owner_auth, &cid).await;
+    doors
+        .join(&admin_auth, &invite_code)
+        .await
+        .expect("cross-tenant join");
+    let promote = AxumTestRequest::put(&format!("/api/groups/{group_id}/members/{admin_id}/role"))
+        .header("authorization", &owner_auth)
+        .json(&json!({ "role": "admin" }))
+        .send(router.clone())
+        .await;
+    assert_success(&promote, "owner promotes the cross-tenant member to admin");
+
+    let update = AxumTestRequest::put(&format!("/api/groups/{group_id}"))
+        .header("authorization", &admin_auth)
+        .json(&json!({ "name": "Renamed by its admin" }))
+        .send(router.clone())
+        .await;
+    assert_success(&update, "the group's admin updates it from another tenant");
+    let group = res
+        .common
+        .repos
+        .groups
+        .get_group(&group_id, owner_tenant)
+        .await
+        .unwrap()
+        .expect("the group exists");
+    assert_eq!(group.name, "Renamed by its admin", "the update landed");
+    assert_eq!(
+        group.tenant_id,
+        owner_tenant.to_string(),
+        "the group stays its owner's tenant's"
+    );
+
+    let invite = AxumTestRequest::post(&format!("/api/groups/{group_id}/invites"))
+        .header("authorization", &admin_auth)
+        .json(&json!({}))
+        .send(router.clone())
+        .await;
+    assert_eq!(
+        invite.status_code(),
+        StatusCode::CREATED,
+        "the group's admin creates an invite from another tenant: {}",
+        invite.body_text()
+    );
+    let code: Value = invite.json();
+    let stored = res
+        .common
+        .repos
+        .groups
+        .get_invite_by_code(code["code"].as_str().expect("an invite code"))
+        .await
+        .unwrap()
+        .expect("the invite is stored");
+    assert_eq!(
+        stored.tenant_id,
+        owner_tenant.to_string(),
+        "the admin's invite is filed under the group's tenant, not theirs"
+    );
+
+    let detach = AxumTestRequest::delete(&format!("/api/groups/{group_id}/coach"))
+        .header("authorization", &admin_auth)
+        .send(router)
+        .await;
+    assert_eq!(
+        detach.status_code(),
+        StatusCode::NO_CONTENT,
+        "the group's admin detaches its coach from another tenant: {}",
+        detach.body_text()
+    );
 }
 
 // ============================================================================

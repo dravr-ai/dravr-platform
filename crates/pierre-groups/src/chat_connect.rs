@@ -120,12 +120,6 @@ pub enum ChatConnectResult {
     Refused(ChatConnectRefusal),
 }
 
-/// The tenant that owns `group`, which every write to its row is scoped to.
-fn owning_tenant(group: &CoachingGroup) -> AppResult<TenantId> {
-    TenantId::parse_str(&group.tenant_id)
-        .map_err(|_| AppError::internal("Group carries no valid tenant_id"))
-}
-
 impl GroupService {
     /// Mint a code that connects `group` to a chat on `channel_type`, when the
     /// bot of `channel_tenant_id` redeems it there.
@@ -237,7 +231,7 @@ impl GroupService {
             .connect_group_chat(&ConnectGroupChat {
                 code: chat.code,
                 group_id: group.id,
-                group_tenant_id: owning_tenant(&group)?,
+                group_tenant_id: group.owning_tenant()?,
                 channel_type: chat.channel_type,
                 channel_chat_id: chat.channel_chat_id,
                 channel_tenant_id: chat.channel_tenant_id,
@@ -299,7 +293,7 @@ impl GroupService {
         }
         let released = self
             .repo()
-            .disconnect_group_chat(group.id, owning_tenant(group)?, Timestamp::now())
+            .disconnect_group_chat(group.id, group.owning_tenant()?, Timestamp::now())
             .await?;
         if let Some(chat) = released.as_ref() {
             info!(

@@ -41,10 +41,10 @@ pub(crate) struct TargetGroup {
     pub(crate) id: Uuid,
     /// Display name, echoed back in confirmations.
     pub(crate) name: String,
-    /// Tenant that owns the `coaching_groups` row — the conversation tenant
-    /// when the chat binding supplied the group, the caller's own tenant on the
-    /// `list_groups_for_user` path (which reports no tenant), the row's own
-    /// when the command named the group by id.
+    /// Tenant that owns the `coaching_groups` row, read from the row however
+    /// the group was resolved. A group's members and admins may have joined
+    /// from other tenants: their authority is their role in the group, and
+    /// every write lands under the group's own tenant (carnet#1205).
     pub(crate) tenant_id: TenantId,
     /// How the group was resolved, for the admin log line:
     /// `"conversation_group_id"`, `"list_groups_for_user_first"`,
@@ -70,7 +70,9 @@ pub(crate) enum ConsentTargets {
 /// a group that tenant cannot see, is an error: the caller must refuse rather
 /// than pick some other group.
 ///
-/// LIMITATION(registre#1205): `conversation_bound_group` reports the conversation's tenant, which in a cross-tenant member's in-app room is theirs, not the group row's.
+/// The group's tenant is the row's own, not the conversation's: a member's
+/// in-app room is filed under the member's tenant, which need not own the
+/// group.
 async fn conversation_bound_group(
     ctx: &PlatformCommandContext,
     conversation_id: &str,
@@ -102,12 +104,42 @@ async fn conversation_bound_group(
         .await?
         .ok_or_else(|| AppError::not_found(reg.render(KEY_GROUP_NOT_A_MEMBER, locale, &[])))?;
 
-    Ok(Some(TargetGroup {
+    Ok(Some(target_of(group, "conversation_group_id")?))
+}
+
+/// The [`TargetGroup`] for a `coaching_groups` row, under the row's own
+/// tenant.
+fn target_of(group: CoachingGroup, source: &'static str) -> Result<TargetGroup, AppError> {
+    let tenant_id = group.owning_tenant()?;
+    Ok(TargetGroup {
         id: group.id,
         name: group.name,
-        tenant_id: ctx.conversation_tenant_id,
-        source: "conversation_group_id",
-    }))
+        tenant_id,
+        source,
+    })
+}
+
+/// The [`TargetGroup`] for each group `list_groups_for_user` named, read
+/// from its row so it reports the row's own tenant: the summaries carry
+/// none. A group whose row is gone by the second read is skipped.
+async fn targets_of_listed(
+    ctx: &PlatformCommandContext,
+    group_ids: impl IntoIterator<Item = Uuid>,
+    source: &'static str,
+) -> Result<Vec<TargetGroup>, AppError> {
+    let mut targets = Vec::new();
+    for group_id in group_ids {
+        if let Some(group) = ctx
+            .ctx
+            .repos()
+            .groups
+            .get_group(&group_id.to_string(), ctx.tenant_id)
+            .await?
+        {
+            targets.push(target_of(group, source)?);
+        }
+    }
+    Ok(targets)
 }
 
 /// Resolve the coaching group a `/group` subcommand acts on.
@@ -155,23 +187,13 @@ pub(crate) async fn named_group(
     ctx: &PlatformCommandContext,
     group_id: Uuid,
 ) -> Result<Option<TargetGroup>, AppError> {
-    let Some(group) = ctx
-        .ctx
+    ctx.ctx
         .repos()
         .groups
         .get_group(&group_id.to_string(), ctx.tenant_id)
         .await?
-    else {
-        return Ok(None);
-    };
-    let tenant_id = TenantId::parse_str(&group.tenant_id)
-        .map_err(|e| AppError::internal(format!("Invalid group tenant: {e}")))?;
-    Ok(Some(TargetGroup {
-        id: group.id,
-        name: group.name,
-        tenant_id,
-        source: "named_group_id",
-    }))
+        .map(|group| target_of(group, "named_group_id"))
+        .transpose()
 }
 
 /// Resolve the groups a `/group consent` decision may apply to.
@@ -204,20 +226,18 @@ pub(crate) async fn resolve_consent_targets(
         return Err(not_a_member());
     }
 
-    let groups: Vec<TargetGroup> = ctx
+    let listed = ctx
         .ctx
         .repos()
         .groups
         .list_groups_for_user(ctx.user_id)
-        .await?
-        .into_iter()
-        .map(|group| TargetGroup {
-            id: group.id,
-            name: group.name,
-            tenant_id: ctx.tenant_id,
-            source: "list_groups_for_user_all",
-        })
-        .collect();
+        .await?;
+    let groups = targets_of_listed(
+        ctx,
+        listed.into_iter().map(|group| group.id),
+        "list_groups_for_user_all",
+    )
+    .await?;
     if groups.is_empty() {
         return Err(not_a_member());
     }
@@ -251,12 +271,13 @@ async fn find_target_group(ctx: &PlatformCommandContext) -> Result<Option<Target
         .list_groups_for_user(ctx.user_id)
         .await?;
 
-    Ok(groups.first().map(|group| TargetGroup {
-        id: group.id,
-        name: group.name.clone(),
-        tenant_id: ctx.tenant_id,
-        source: "list_groups_for_user_first",
-    }))
+    Ok(targets_of_listed(
+        ctx,
+        groups.first().map(|group| group.id),
+        "list_groups_for_user_first",
+    )
+    .await?
+    .pop())
 }
 
 /// Everything `/help` needs to ask a handler whether it would refuse the
@@ -985,7 +1006,7 @@ async fn digest_status_text(ctx: &PlatformCommandContext, group: &CoachingGroup)
 /// digest ([`tier_enables_digest`], the ceiling the scheduler sweeps by).
 /// A plan that cannot be read adds no note, and the failed read is logged.
 async fn plan_excludes_digest(ctx: &PlatformCommandContext, group: &CoachingGroup) -> bool {
-    let Ok(tenant_id) = TenantId::parse_str(&group.tenant_id) else {
+    let Ok(tenant_id) = group.owning_tenant() else {
         return false;
     };
     match ctx.ctx.repos().tenants.get_by_id(tenant_id).await {

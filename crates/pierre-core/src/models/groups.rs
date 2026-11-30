@@ -15,7 +15,8 @@ use dravr_tronc::dates::{CivilDate, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::CarriedRead;
+use super::{CarriedRead, TenantId};
+use crate::errors::{AppError, AppResult};
 use dravr_cageux::form_reading::FormReading;
 
 mod coach_consents;
@@ -359,6 +360,22 @@ pub struct GroupMember {
 }
 
 impl CoachingGroup {
+    /// The tenant that owns this group's row, which every write to it is
+    /// scoped to. A group's members and admins may have joined from other
+    /// tenants: none of theirs ever stands in for it (carnet#1205).
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::internal`] when the stored tenant id is not one.
+    pub fn owning_tenant(&self) -> AppResult<TenantId> {
+        TenantId::parse_str(&self.tenant_id).map_err(|e| {
+            AppError::internal(format!(
+                "Group {} carries an invalid tenant_id: {e}",
+                self.id
+            ))
+        })
+    }
+
     /// The members an outside client acting for `reader` is never told of:
     /// when `reader` is this group's coach, every other member who stopped
     /// sharing their training with the coach (EFVP 2026-11-17, decision
