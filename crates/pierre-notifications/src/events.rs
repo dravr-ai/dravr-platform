@@ -143,6 +143,10 @@ pub enum NotificationEvent {
     /// Nothing synced after a planned session by the evening: one question,
     /// asked once, naming the watch's own app (carnet#1858).
     SessionNotSynced,
+    /// The human coach's morning digest landed with proposals waiting on
+    /// their call (carnet#1856). Its words are lock-screen safe: how many
+    /// proposals wait, never an athlete or what they reported.
+    CoachDigest,
 }
 
 impl NotificationEvent {
@@ -183,6 +187,7 @@ impl NotificationEvent {
             Self::WatchPushFailed => "watch_push_failed",
             Self::WatchPushFailedCoach => "watch_push_failed_coach",
             Self::SessionNotSynced => "session_not_synced",
+            Self::CoachDigest => "coach_digest",
         }
     }
 
@@ -224,6 +229,7 @@ impl NotificationEvent {
             Self::WatchPushFailed,
             Self::WatchPushFailedCoach,
             Self::SessionNotSynced,
+            Self::CoachDigest,
         ]
         .into_iter()
         .find(|event| event.wire() == wire)
@@ -275,6 +281,7 @@ impl NotificationEvent {
             Self::WatchPushFailed => "notifications.event.watch_push_failed.title",
             Self::WatchPushFailedCoach => "notifications.event.watch_push_failed_coach.title",
             Self::SessionNotSynced => "notifications.event.session_not_synced.title",
+            Self::CoachDigest => "humanCoach.digest.push_title",
         }
     }
 
@@ -327,6 +334,7 @@ impl NotificationEvent {
             Self::WatchPushFailed => "notifications.event.watch_push_failed.body_refused",
             Self::WatchPushFailedCoach => "notifications.event.watch_push_failed_coach.body",
             Self::SessionNotSynced => "notifications.event.session_not_synced.body",
+            Self::CoachDigest => "humanCoach.digest.push_body",
         }
     }
 
@@ -402,6 +410,7 @@ impl NotificationEvent {
             Self::CheckInAlert => &["athlete_name"],
             Self::PlanProposalCoachSilent => &["coach_name"],
             Self::WatchPushFailedCoach => &["athlete_name", "provider_name"],
+            Self::CoachDigest => &["item_count"],
         }
     }
 

@@ -172,7 +172,11 @@ async fn a_new_hour_or_state_unschedules_the_brief_and_new_settings_alone_do_not
         "bug: the settings did not read back"
     );
 
-    let moved = RoutineChange { hour: 9, ..muted };
+    let new_hour = MORNING_BRIEF_HOUR + 1;
+    let moved = RoutineChange {
+        hour: new_hour,
+        ..muted
+    };
     repos
         .routines
         .update_routine(tenant, created.id, &moved, Timestamp::now())
@@ -190,7 +194,7 @@ async fn a_new_hour_or_state_unschedules_the_brief_and_new_settings_alone_do_not
     );
     assert_eq!(
         read.schedule().map(Schedule::hour),
-        Some(9),
+        Some(new_hour),
         "bug: the new hour did not read back"
     );
 }

@@ -429,6 +429,7 @@ mod notification_event_locale_tests {
             NotificationEvent::CoachAccessGranted,
             NotificationEvent::CoachAccessDeclined,
             NotificationEvent::CheckInAlert,
+            NotificationEvent::CoachDigest,
         ] {
             assert_eq!(NotificationEvent::from_wire(event.wire()), Some(event));
         }

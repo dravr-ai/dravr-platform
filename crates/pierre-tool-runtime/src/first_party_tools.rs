@@ -60,7 +60,7 @@ pub const FIRST_PARTY_SURFACE_ERROR_CODE: &str = "first_party_surface";
 
 /// `reason` of that refusal: the same reason a coach's write to a coached
 /// athlete's plan or calendar gives over an external transport.
-pub(crate) const EXTERNAL_TRANSPORT_REASON: &str = "external_transport";
+pub const EXTERNAL_TRANSPORT_REASON: &str = "external_transport";
 
 /// The in-band refusal for `tool_name` when the transport arm of
 /// [`tool_access::withheld`](crate::tool_access::withheld) withholds it.

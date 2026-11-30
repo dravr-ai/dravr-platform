@@ -106,11 +106,14 @@ pub enum PlanChangeKind {
     /// The athlete's live plan sent to their provider calendar with
     /// « Envoyer » (carnet#1841).
     Send,
+    /// A date the coach left undecided past the day's decision hour put back
+    /// to the live plan: the coach's plan stayed (carnet#1856).
+    KeptAtDefault,
 }
 
 impl PlanChangeKind {
     /// Every kind, for a caller that maps each to its words.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::DayEdit,
         Self::DayAdd,
         Self::DayRemove,
@@ -124,6 +127,7 @@ impl PlanChangeKind {
         Self::ProposalAccept,
         Self::AgentSave,
         Self::Send,
+        Self::KeptAtDefault,
     ];
 
     /// The value the `kind` column stores, and the wire carries.
@@ -143,6 +147,7 @@ impl PlanChangeKind {
             Self::ProposalAccept => "proposal_accept",
             Self::AgentSave => "agent_save",
             Self::Send => "send",
+            Self::KeptAtDefault => "kept_at_default",
         }
     }
 

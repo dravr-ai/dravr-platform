@@ -192,12 +192,18 @@ export interface PlanThreadResponse {
 
 /**
  * A kind of change on the athlete's own plan: every kind the coach's history
- * names, and the four only an athlete's own plan records — a session moved
+ * names but `kept_at_default`, which only a coach's undecided draft records,
+ * and the four only an athlete's own plan records — a session moved
  * (`day_move`), a proposal of their agent's accepted (`proposal_accept`),
  * weeks their agent saved on their live plan as they asked (`agent_save`),
  * and a send to their calendar (`send`).
  */
-export type OwnPlanChangeKind = PlanChangeKind | 'day_move' | 'proposal_accept' | 'agent_save' | 'send';
+export type OwnPlanChangeKind =
+  | Exclude<PlanChangeKind, 'kept_at_default'>
+  | 'day_move'
+  | 'proposal_accept'
+  | 'agent_save'
+  | 'send';
 
 /** Who made a change to the athlete's own plan: the athlete from their Plan tab, or their agent. */
 export type OwnPlanChangeSource = 'athlete' | 'agent';
@@ -211,7 +217,7 @@ export interface OwnPlanHistory {
 }
 
 const OWN_PLAN_CHANGE_KINDS: readonly OwnPlanChangeKind[] = [
-  ...PLAN_CHANGE_KINDS,
+  ...PLAN_CHANGE_KINDS.filter((kind): kind is Exclude<PlanChangeKind, 'kept_at_default'> => kind !== 'kept_at_default'),
   'day_move',
   'proposal_accept',
   'agent_save',

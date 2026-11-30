@@ -58,7 +58,7 @@ use pierre_services::plan_card::{PlanCard, PlanSubject};
 use pierre_services::plan_fueling::FuelingDisclosure;
 use pierre_tool_runtime::context::ToolExecutionContext;
 use pierre_tool_runtime::implementations::training_plan_drafts::{
-    publish_draft_live, DraftPublish, DraftPublishOutcome, PublishedDraftReport,
+    publish_draft_live, DraftPublish, DraftPublishOutcome, PublishNotice, PublishedDraftReport,
 };
 use pierre_tool_runtime::read_subject::record_coach_read;
 
@@ -313,6 +313,7 @@ pub(super) async fn publish_subject_plan(
             athlete: None,
             trigger: PUBLISH_TRIGGER,
             source: PlanChangeSource::Coach,
+            notice: PublishNotice::Publish,
         },
     )
     .await?;

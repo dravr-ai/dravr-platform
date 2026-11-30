@@ -125,6 +125,35 @@ pub async fn revert_draft_date(
     thread: &EditorThread,
     date: CivilDate,
 ) -> AppResult<DraftDayOutcome> {
+    revert_recorded_as(runtime, thread, date, PlanChangeKind::DateRevert).await
+}
+
+/// Put the live plan's entries back on `date` of the coach's draft: the
+/// coach's plan stays.
+///
+/// The coach left the date undecided past the day's decision hour
+/// (carnet#1856). Written as [`revert_draft_date`] writes it, and
+/// recorded in the plan's history as kept at default rather than as the
+/// coach's own refusal.
+///
+/// # Errors
+///
+/// As [`revert_draft_date`].
+pub async fn keep_live_at_default(
+    runtime: &Arc<dyn ToolRuntime>,
+    thread: &EditorThread,
+    date: CivilDate,
+) -> AppResult<DraftDayOutcome> {
+    revert_recorded_as(runtime, thread, date, PlanChangeKind::KeptAtDefault).await
+}
+
+/// The revert of `date`, recorded in the plan's history as `kind`.
+async fn revert_recorded_as(
+    runtime: &Arc<dyn ToolRuntime>,
+    thread: &EditorThread,
+    date: CivilDate,
+    kind: PlanChangeKind,
+) -> AppResult<DraftDayOutcome> {
     let repos = runtime.repos();
     let target = &thread.target;
     let write = async {
@@ -133,10 +162,7 @@ pub async fn revert_draft_date(
         let Some(put_back) = date_reverted(view, date) else {
             return Ok(DraftDayOutcome::Unchanged);
         };
-        let change = DayChange {
-            kind: PlanChangeKind::DateRevert,
-            date,
-        };
+        let change = DayChange { kind, date };
         let saved =
             save_days_into_week(repos, thread, &put_back.week, &put_back.days, change).await?;
         info!(
@@ -145,6 +171,7 @@ pub async fn revert_draft_date(
             draft_id = %saved.draft.plan.id,
             date = %date,
             live_entries = put_back.live_entries,
+            kind = kind.as_str(),
             "coach put a date of their draft back to the live plan"
         );
         Ok(DraftDayOutcome::Saved)

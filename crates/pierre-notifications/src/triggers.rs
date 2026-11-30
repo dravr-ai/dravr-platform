@@ -747,6 +747,40 @@ pub fn trigger_check_in_alert(
     spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
 }
 
+/// Trigger the push that the human coach's morning digest landed in their
+/// own thread `conversation_id` with `pending` proposals waiting on their
+/// call (carnet#1856).
+///
+/// Its words are what a lock screen may show: how many proposals wait,
+/// never an athlete's name or what anyone reported; the digest itself is
+/// read once the phone is unlocked. It is a message in the coach's personal
+/// room, so their notification door decides where it goes (carnet#1860).
+pub fn trigger_coach_digest(
+    service: &Arc<NotificationService>,
+    coach_id: Uuid,
+    tenant_id: TenantId,
+    conversation_id: &str,
+    pending: u32,
+) {
+    let dispatch = EventDispatch {
+        user_id: coach_id,
+        tenant_id,
+        category: NotificationCategory::Coach,
+        event: NotificationEvent::CoachDigest,
+        params: json!({ "item_count": pending }),
+        route: conversation_route(conversation_id),
+        actions: None,
+        bypass_frequency_cap: true,
+        transport_policy: TransportPolicy::AnyTransport,
+    };
+    spawn_dispatch_in_room(
+        Arc::clone(service),
+        dispatch,
+        PushTier::P1,
+        RoomDelivery::personal(),
+    );
+}
+
 // ============================================================================
 // Athlete notices of the plan and the watch (carnet#1858)
 // ============================================================================

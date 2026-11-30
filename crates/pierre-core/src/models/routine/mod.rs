@@ -52,7 +52,12 @@ pub const NO_WAKE_BEFORE_HOUR: u32 = 5;
 const SEARCH_DAYS: i64 = 15;
 
 /// The local hour a coach's morning brief fires at until they change it.
-pub const MORNING_BRIEF_HOUR: u32 = 7;
+///
+/// The brief carries the day's check-ins and the proposals they raised
+/// (carnet#1856, whose default is 08:30), so it fires at the first whole
+/// hour after the check-in's own [`CHECK_IN_HOUR`]: routines fire on hours,
+/// never minutes.
+pub const MORNING_BRIEF_HOUR: u32 = 9;
 
 /// How long after its slot a morning brief may still go out: a brief that
 /// could not go out by mid-morning is no longer a morning brief.

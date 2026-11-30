@@ -457,8 +457,10 @@ pub(super) struct SubjectPlanHistoryResponse {
 pub(super) struct PlanChangeEventResponse {
     /// What kind of change: `day_edit`, `day_add`, `day_remove`,
     /// `day_restore`, `day_move`, `date_revert`, `coach_call`,
-    /// `agent_draft`, `publish`, `discard`, and on the athlete's own plan
-    /// `proposal_accept`, `agent_save` and `send`.
+    /// `agent_draft`, `publish`, `discard`, `kept_at_default` — a date left
+    /// undecided past 15:00 on the athlete's clock put back to the live plan
+    /// (carnet#1856) — and on the athlete's own plan `proposal_accept`,
+    /// `agent_save` and `send`.
     pub kind: &'static str,
     /// Who made it: `coach`, `agent`, or `athlete` on their own plan.
     pub source: &'static str,

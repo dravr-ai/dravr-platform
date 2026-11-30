@@ -82,6 +82,7 @@ const CHANGE_KIND_KEY: Record<PlanChangeKind, string> = {
   agent_draft: 'plan.workspace.history.agentDraft',
   publish: 'plan.workspace.history.publish',
   discard: 'plan.workspace.history.discard',
+  kept_at_default: 'plan.workspace.history.keptAtDefault',
 };
 
 /** How many dates a history line names before it counts the rest. */

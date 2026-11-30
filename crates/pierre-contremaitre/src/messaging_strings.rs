@@ -610,6 +610,39 @@ pub const KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED: &str =
 /// No placeholder.
 pub const KEY_PLATFORM_POST_MORNING_BRIEF_LINKS: &str = "platform_post.morning_brief.links";
 
+/// Key: the morning digest's check-in tally (carnet#1856). `{0}` = how many
+/// answered, `{1}` = how many share with the human coach, `{2}` = how many
+/// said the plan works, `{3}` = that answer in the coach's words.
+pub const KEY_HUMAN_COACH_DIGEST_CHECK_INS: &str = "humanCoach.digest.check_ins";
+/// Key: the digest's line naming who has not answered yet. `{0}` = the names.
+pub const KEY_HUMAN_COACH_DIGEST_WAITING: &str = "humanCoach.digest.waiting";
+/// Key: the line introducing the proposals that wait on the human coach. No
+/// placeholder.
+pub const KEY_HUMAN_COACH_DIGEST_DECISIONS: &str = "humanCoach.digest.decisions";
+/// Key: one proposal. `{0}` = the athlete, `{1}` = the date, `{2}` = what the
+/// agent proposes, `{3}` = what the coach planned.
+pub const KEY_HUMAN_COACH_DIGEST_DECISION: &str = "humanCoach.digest.decision";
+/// Key: the night a source measured, as evidence. `{0}` = time asleep,
+/// `{1}` = the source.
+pub const KEY_HUMAN_COACH_DIGEST_NIGHT: &str = "humanCoach.digest.night";
+/// Key: a time asleep. `{0}` = hours, `{1}` = minutes, two digits.
+pub const KEY_HUMAN_COACH_DIGEST_DURATION: &str = "humanCoach.digest.duration";
+/// Key: the word for the athlete's today, in place of the date. No
+/// placeholder.
+pub const KEY_HUMAN_COACH_DIGEST_TODAY: &str = "humanCoach.digest.today";
+/// Key: a date with no session, planned or proposed. No placeholder.
+pub const KEY_HUMAN_COACH_DIGEST_NOTHING: &str = "humanCoach.digest.nothing";
+/// Key: what happens when the coach does not answer. `{0}` = the hour.
+pub const KEY_HUMAN_COACH_DIGEST_DEFAULT_NOTE: &str = "humanCoach.digest.default_note";
+/// Key: the control that takes the proposal. `{0}` = what it proposes.
+pub const KEY_HUMAN_COACH_DIGEST_VALIDATE: &str = "humanCoach.digest.validate";
+/// Key: the control that keeps the coach's plan. `{0}` = what was planned.
+pub const KEY_HUMAN_COACH_DIGEST_KEEP: &str = "humanCoach.digest.keep";
+/// Key: the digest push title, lock-screen safe. No placeholder.
+pub const KEY_NOTIFICATION_COACH_DIGEST_TITLE: &str = "humanCoach.digest.push_title";
+/// Key: the digest push body. `{0}` = how many proposals wait.
+pub const KEY_NOTIFICATION_COACH_DIGEST_BODY: &str = "humanCoach.digest.push_body";
+
 /// Key: the instruction for the coach's reaction to a workout a live sync
 /// just landed (carnet#1486). `{0}` = the workout's local start
 /// (`YYYY-MM-DD HH:MM`), `{1}` = its activity id, `{2}` = its provider key.

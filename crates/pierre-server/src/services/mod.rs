@@ -155,6 +155,11 @@ pub mod check_in_post;
 #[cfg(feature = "client-messaging")]
 pub mod morning_brief;
 
+/// The human coach's morning digest inside the brief: the day's check-ins,
+/// the proposals waiting on their call, and the 15 h default (carnet#1856).
+#[cfg(feature = "client-messaging")]
+pub mod coach_digest;
+
 /// One firing of a routine its owner built with the agent (carnet#1793).
 #[cfg(feature = "client-messaging")]
 pub(crate) mod custom_routine;

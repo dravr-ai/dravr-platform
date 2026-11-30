@@ -342,7 +342,7 @@ fn card_blocks(
 /// The answer in `locale`, one line per part: the canonical answer, or for
 /// the form its legs, energy and pain on one line, then the pause and the
 /// note.
-fn answer_lines(
+pub(crate) fn answer_lines(
     registry: &MessagingStringsRegistry,
     locale: &str,
     answer: &CheckInAnswer,

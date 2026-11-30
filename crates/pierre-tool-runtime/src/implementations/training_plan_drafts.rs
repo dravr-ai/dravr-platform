@@ -279,6 +279,19 @@ pub struct DraftPublish<'req> {
     ///
     /// The coach's own button, or the thread's agent on the coach's word.
     pub source: PlanChangeSource,
+    /// Who tells the athlete the plan changed.
+    pub notice: PublishNotice,
+}
+
+/// Who tells the athlete of a publish: one publish, one notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishNotice {
+    /// The publish's own notice (`coach_plan_published`).
+    Publish,
+    /// The caller, once the publish and its calendar push have landed: the
+    /// coach digest's « Valider » tells the athlete the proposal was approved
+    /// and whether the watch holds it (carnet#1856).
+    Caller,
 }
 
 /// What [`publish_draft_live`] came to.
@@ -298,7 +311,8 @@ pub enum DraftPublishOutcome {
 ///
 /// The rails are the ones every live plan write runs, over what this one
 /// wrote. The athlete is told through the runtime's notification service,
-/// when it has one ([`PublishedCoachDraft::athlete_notified`]). The room of
+/// when it has one and [`DraftPublish::notice`] leaves it to the publish
+/// ([`PublishedCoachDraft::athlete_notified`]). The room of
 /// the group the coach coaches the athlete in gets one line naming the days
 /// the publish changed, and the group's bound chat the same line
 /// ([`post_plan_published`]); it is built from the plans alone. The push
@@ -325,6 +339,7 @@ pub async fn publish_draft_live(
     let notifications = state.notification_service();
     #[cfg(not(feature = "client-notifications"))]
     let notifications = None;
+    let notifications = notifications.filter(|_| publish.notice == PublishNotice::Publish);
     let published = match publish_coach_draft(
         repos,
         notifications,
@@ -358,7 +373,8 @@ pub async fn publish_draft_live(
     )
     .await;
     let push_args = json!({ "athlete": publish.athlete });
-    // The publish's own notice told the athlete; the push adds none.
+    // The publish's own notice, or the caller's, tells the athlete; the push
+    // adds none.
     let calendar_push = Box::pin(push_after_write(
         context,
         &push_args,
@@ -581,6 +597,7 @@ impl McpTool<dyn ToolRuntime> for PublishTrainingPlanTool {
                         athlete,
                         trigger: PUBLISH_TOOL,
                         source: PlanChangeSource::Agent,
+                        notice: PublishNotice::Publish,
                     };
                     let publishing = Box::pin(publish(
                         &context,

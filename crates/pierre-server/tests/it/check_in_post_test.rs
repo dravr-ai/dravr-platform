@@ -19,6 +19,7 @@
 
 use crate::common;
 
+use std::iter;
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
@@ -330,14 +331,11 @@ async fn a_check_in_is_claimed_once_per_day_across_deliveries_and_replicas() {
     let (user_id, _) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
     let replica = fx.replica();
     fx.engine.reconcile(at(0, 0, 0)).await.unwrap();
-    let monday = fx.wakes.take_due(at(0, 8, 0)).expect("Monday's wake");
-    let monday = if matches!(monday, Wake::Routine { .. }) {
-        monday
-    } else {
-        fx.wakes
-            .take_due(at(0, 8, 0))
-            .expect("Monday's routine wake")
-    };
+    // The hourly system jobs are due at 08:00 too; the routine's wake is the
+    // one this test delivers.
+    let monday = iter::from_fn(|| fx.wakes.take_due(at(0, 8, 0)))
+        .find(|wake| matches!(wake, Wake::Routine { .. }))
+        .expect("Monday's routine wake");
 
     let (first, second) = tokio::join!(
         fx.engine.handle(monday, at(0, 8, 0)),

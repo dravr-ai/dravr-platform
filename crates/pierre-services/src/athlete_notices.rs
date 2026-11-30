@@ -132,9 +132,8 @@ async fn claim(
 /// with no notification service, for a proposal already told, or when the
 /// coach's account cannot be read.
 ///
-/// LIMITATION(registre#1899): the pending proposal and the coach's « Valider »
-/// land with carnet#1856, which is what calls this; no path decides a
-/// proposal yet.
+/// The coach digest's « Valider » calls it once the publish and its calendar
+/// push have landed (carnet#1856).
 pub async fn tell_proposal_approved(
     repos: &RepositoryRegistry,
     notifications: Option<&Arc<NotificationService>>,
@@ -178,8 +177,8 @@ pub async fn tell_proposal_approved(
 /// Told once per proposal; a proposal the coach approved before is told no
 /// silence. Returns whether the notice was dispatched.
 ///
-/// LIMITATION(registre#1899): the 15 h default lands with carnet#1856, which
-/// is what calls this; no path times a proposal out yet.
+/// The coach digest's hourly 15 h default calls it once it has kept the
+/// coach's plan on the dates the silence decided (carnet#1856).
 pub async fn tell_coach_silent(
     repos: &RepositoryRegistry,
     notifications: Option<&Arc<NotificationService>>,

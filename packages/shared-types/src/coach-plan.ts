@@ -152,7 +152,9 @@ export type PublishSubjectPlanResult =
  * added, removed or put back as it stood (`day_restore`); a date put back to
  * the live plan (`date_revert`); the coach's call made or taken off; weeks
  * or an outline the agent saved into the draft (`agent_draft`); the draft
- * published or discarded.
+ * published or discarded; a date left undecided past 15:00 on the athlete's
+ * clock put back to the live plan, so the coach's plan stayed
+ * (`kept_at_default`, carnet#1856).
  */
 export type PlanChangeKind =
   | 'day_edit'
@@ -163,7 +165,8 @@ export type PlanChangeKind =
   | 'coach_call'
   | 'agent_draft'
   | 'publish'
-  | 'discard';
+  | 'discard'
+  | 'kept_at_default';
 
 /** Who made a change: the coach, or the thread's agent on the coach's word. */
 export type PlanChangeSource = 'coach' | 'agent';
@@ -207,6 +210,7 @@ export const PLAN_CHANGE_KINDS: readonly PlanChangeKind[] = [
   'agent_draft',
   'publish',
   'discard',
+  'kept_at_default',
 ];
 
 const PLAN_CHANGE_SOURCES: readonly PlanChangeSource[] = ['coach', 'agent'];

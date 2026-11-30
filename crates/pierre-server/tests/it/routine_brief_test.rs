@@ -420,7 +420,10 @@ async fn the_coach_pauses_moves_and_trims_the_brief_from_to_handle() {
         body["state"], "active",
         "bug: the brief is on for every coach: {body:#}"
     );
-    assert_eq!(body["hour"], 7, "{body:#}");
+    assert_eq!(
+        body["hour"], 9,
+        "bug: the brief does not default to the first hour after the check-in: {body:#}"
+    );
 
     let (status, body) = put(
         &router,
@@ -436,14 +439,14 @@ async fn the_coach_pauses_moves_and_trims_the_brief_from_to_handle() {
 
     let change = json!({
         "paused": true,
-        "hour": 9,
+        "hour": 10,
         "reasons_off": ["plan_ended", "plan_ended", "consent_revoked"],
         "muted": [ben.id],
     });
     let (status, body) = put(&router, "/api/coach/brief", &d.coach.auth, &change).await;
     assert_eq!(status, 200, "{body:#}");
     assert_eq!(body["state"], "paused", "{body:#}");
-    assert_eq!(body["hour"], 9, "{body:#}");
+    assert_eq!(body["hour"], 10, "{body:#}");
     assert_eq!(
         body["reasons_off"],
         json!(["plan_ended"]),

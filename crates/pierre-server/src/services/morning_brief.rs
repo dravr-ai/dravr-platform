@@ -26,6 +26,7 @@
 //! brief's control in To handle says it ran with nothing to report.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
@@ -42,6 +43,8 @@ use pierre_core::models::{
 };
 use pierre_core::transport::Transport;
 use pierre_database::repositories::{CoachReadSurface, ListedItem, NewBuiltinRoutine};
+#[cfg(feature = "client-notifications")]
+use pierre_notifications::triggers::trigger_coach_digest;
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::coach_attention::{AttentionHorizon, AttentionKind};
 use pierre_services::coach_roster::{roster_access, RosterAccess, RosterAthleteStatus};
@@ -53,9 +56,10 @@ use uuid::Uuid;
 use crate::mcp::resources::ServerContext;
 use crate::routes::coach_roster::{RosterReader, RosterRow, RosterWindow};
 use crate::services::check_in_post::RoutinePoster;
+use crate::services::coach_digest::{read_digest, DigestFindings, DigestWords};
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    linked_dms, post_to_one, IntentFindings, PostAthlete, PostEnd, PostIntent,
+    linked_dms, personal_thread_id, post_to_one, IntentFindings, PostAthlete, PostEnd, PostIntent,
 };
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 use crate::services::routine_engine::ReconcileOutcome;
@@ -394,11 +398,13 @@ pub(crate) async fn run_morning_brief(
     now: Timestamp,
 ) -> BriefRun {
     let provenance = Provenance::new();
-    let findings = match read_findings(resources, routine, &provenance).await {
-        Ok(findings) => findings,
+    let (findings, digest) = match read_findings(resources, routine, &provenance, now).await {
+        Ok(read) => read,
         Err(run) => return run,
     };
-    if findings.items.is_empty() {
+    // Proposals waiting on the coach are posted even when To handle lists
+    // nobody (carnet#1856); the check-ins ride along, never alone.
+    if findings.items.is_empty() && digest.pending() == 0 {
         info!(
             routine_id = %routine.id,
             not_sharing = findings.not_sharing,
@@ -414,9 +420,12 @@ pub(crate) async fn run_morning_brief(
         Err(ClaimRefusal::AlreadyClaimed) => return BriefRun::AlreadyClaimed,
         Err(ClaimRefusal::Failed) => return BriefRun::Unattempted,
     };
-    let Some((surface, end)) =
-        post_brief(resources, poster, routine, &findings, &provenance, now).await
-    else {
+    let read = BriefRead {
+        findings: &findings,
+        digest: &digest,
+        provenance: &provenance,
+    };
+    let Some((surface, end)) = post_brief(resources, poster, routine, read, now).await else {
         day.release().await;
         return BriefRun::Unattempted;
     };
@@ -427,6 +436,9 @@ pub(crate) async fn run_morning_brief(
         };
     }
     day.mark_posted(now).await;
+    if surface == PostSurface::InApp {
+        push_digest(resources, routine, &digest).await;
+    }
     BriefRun::Posted {
         surface,
         items: findings.listed(),
@@ -445,7 +457,8 @@ async fn read_findings(
     resources: &Arc<ServerContext>,
     routine: &Routine,
     provenance: &Provenance,
-) -> Result<BriefFindings, BriefRun> {
+    now: Timestamp,
+) -> Result<(BriefFindings, DigestFindings), BriefRun> {
     let coach = routine.owner_user_id;
     let groups = match roster_access(&resources.common.repos, coach).await {
         Ok(RosterAccess::Granted(groups)) => groups,
@@ -480,7 +493,23 @@ async fn read_findings(
             );
             ai_scope::note_member_read(read.beyond_activities());
         }
-        Ok::<_, AppError>(findings)
+        // The day's check-ins and the proposals waiting on the coach, read
+        // under the same gate (carnet#1856). Every sharer it names is read
+        // through the coach's view of them.
+        let digest = read_digest(
+            resources,
+            coach,
+            &roster.athletes,
+            &roster.refused,
+            CoachReadSurface::MorningBrief,
+            now,
+        )
+        .await;
+        for athlete in &digest.athletes {
+            let read = CarriedRead::coach(athlete.athlete, athlete.group, coach);
+            ai_scope::note_member_read(read.beyond_activities());
+        }
+        Ok::<_, AppError>((findings, digest))
     };
     let tracked = ai_scope::tracking(provenance.clone(), read);
     ai_scope::serve_over(Transport::PlatformJob, tracked)
@@ -491,28 +520,60 @@ async fn read_findings(
         })
 }
 
-/// Post the brief of `findings` to `routine`'s owner: on the DM they last
-/// wrote from while its window is open, else in the app with a push.
+/// What one firing read: To handle's findings, the digest, and what they
+/// were read under.
+#[derive(Clone, Copy)]
+struct BriefRead<'r> {
+    findings: &'r BriefFindings,
+    digest: &'r DigestFindings,
+    provenance: &'r Provenance,
+}
+
+/// Post the brief of `read` to `routine`'s owner.
+///
+/// It goes on the DM they last wrote from while its window is open, else
+/// in the app. In the app, a brief with
+/// proposals waiting on the coach is pushed by [`push_digest`] once stored;
+/// any other is pushed as the agent's message.
 async fn post_brief(
     resources: &Arc<ServerContext>,
     poster: RoutinePoster<'_>,
     routine: &Routine,
-    findings: &BriefFindings,
-    provenance: &Provenance,
+    read: BriefRead<'_>,
     now: Timestamp,
 ) -> Option<(PostSurface, PostEnd)> {
+    let BriefRead {
+        findings,
+        digest,
+        provenance,
+    } = read;
     let recipient = PostAthlete {
         user_id: routine.owner_user_id,
         tenant_id: routine.tenant_id,
     };
-    let lines = findings_lines(findings);
+    let lines = iter::once(findings_lines(findings))
+        .chain(digest.model_lines())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
     let strings = &resources.mcp.messaging_strings_registry;
     let prompt = |locale: &str| {
         let template = strings.get(KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT, locale);
         (!template.trim().is_empty()).then(|| format_template(&template, &[&lines]))
     };
     let frontend_url = resources.common.config.frontend_url.as_deref();
-    let appended = |locale: &str| appendix(resources, findings, frontend_url, locale);
+    let appended = |locale: &str| {
+        let words = DigestWords { strings, locale };
+        let mut lines = digest.view(words).appendix(words);
+        let brief = appendix(resources, findings, frontend_url, locale);
+        if !brief.is_empty() {
+            if !lines.is_empty() {
+                lines.push(String::new());
+            }
+            lines.push(brief);
+        }
+        lines.join("\n")
+    };
     let dms = linked_dms(resources, recipient, now).await;
     let intent = PostIntent {
         purpose: PostPurpose::Routine,
@@ -521,7 +582,7 @@ async fn post_brief(
             appendix: &appended,
             provenance,
         }),
-        push: true,
+        push: digest.pending() == 0,
         admission: ReplyAdmission::Grounded,
     };
     post_to_one(
@@ -535,6 +596,39 @@ async fn post_brief(
     )
     .await
 }
+
+/// Push the coach that their brief landed with proposals waiting on them.
+///
+/// Its words are what a lock screen may show, never an athlete
+/// (carnet#1856). A brief with none was pushed as the agent's message.
+#[cfg(feature = "client-notifications")]
+async fn push_digest(resources: &ServerContext, routine: &Routine, digest: &DigestFindings) {
+    let pending = u32::try_from(digest.pending()).unwrap_or(u32::MAX);
+    if pending == 0 {
+        return;
+    }
+    let Some(service) = resources.common.notification_service.as_ref() else {
+        return;
+    };
+    let coach = PostAthlete {
+        user_id: routine.owner_user_id,
+        tenant_id: routine.tenant_id,
+    };
+    let Some(thread) = personal_thread_id(resources, coach).await else {
+        return;
+    };
+    trigger_coach_digest(
+        service,
+        coach.user_id,
+        pierre_notifications::TenantId(coach.tenant_id.as_uuid()),
+        &thread,
+        pending,
+    );
+}
+
+/// Without notifications compiled in, a digest pushes nothing.
+#[cfg(not(feature = "client-notifications"))]
+async fn push_digest(_resources: &ServerContext, _routine: &Routine, _digest: &DigestFindings) {}
 
 /// Give every coach who reads a roster their morning brief, active at
 /// [`MORNING_BRIEF_HOUR`] every day, unless they already have one in whatever

@@ -242,6 +242,7 @@ mod coach_calendar_write_test;
 mod coach_consents_migration_test;
 mod coach_consents_test;
 mod coach_data_reads_test;
+mod coach_digest_test;
 mod coach_group_view_reads_test;
 mod coach_groups_tools_gate_test;
 mod coach_home_seed_test;

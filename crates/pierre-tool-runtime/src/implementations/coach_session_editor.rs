@@ -106,7 +106,7 @@ mod own_days;
 mod preview;
 mod sessions;
 
-pub use date_revert::{refuse_own_date, revert_draft_date};
+pub use date_revert::{keep_live_at_default, refuse_own_date, revert_draft_date};
 pub use day_edits::{
     add_draft_session, remove_draft_day, restore_draft_day, save_draft_coach_call,
     save_draft_hand_day, AddedSession, HandDay,
