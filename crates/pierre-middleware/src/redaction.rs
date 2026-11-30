@@ -868,14 +868,14 @@ mod tests {
 
         /// One contract key's clause: the URL field it reads and how it matches.
         fn clause(key: &str, pattern: &str) -> Option<(Field, Matcher)> {
-            let (field, operator) = key.rsplit('.').next()?.rsplit_once('_')?;
+            let (field, comparison) = key.rsplit('.').next()?.rsplit_once('_')?;
             let field = match field {
                 "request_url" => Field::RequestUrl,
                 "referer" => Field::Referer,
                 _ => return None,
             };
             let matcher =
-                match operator {
+                match comparison {
                     "matches" => Matcher::Regex(Regex::new(pattern).unwrap_or_else(|e| {
                         panic!("{pattern:?} is RE2 syntax (no lookaround): {e}")
                     })),
@@ -900,7 +900,7 @@ mod tests {
                     .into_iter()
                     .map(|pattern| {
                         clause(key, pattern)
-                            .unwrap_or_else(|| panic!("{key} is a URL field and operator"))
+                            .unwrap_or_else(|| panic!("{key} is a URL field and comparison"))
                     })
                     .collect();
                 match exclusions.iter_mut().find(|ex| ex.name == name) {

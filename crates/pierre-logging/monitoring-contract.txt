@@ -27,8 +27,8 @@
 # trailing space is kept). A key may repeat to list several values. Lines that
 # are blank or start with `#` are ignored.
 #
-# Keys are `<kind>.<terraform resource name>.<field>_<operator>`, where the
-# operator is the Cloud Logging one the filter uses: `equals` (=), `matches`
+# Keys are `<kind>.<terraform resource name>.<field>_<comparison>`, where the
+# comparison is the Cloud Logging one the filter uses: `equals` (=), `matches`
 # (=~, an RE2 regex) or `has` (:, a substring). `extract` lists the jsonPayload
 # fields a metric or alert extracts as labels.
 
