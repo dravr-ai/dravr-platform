@@ -62,16 +62,7 @@ let tools = client.fetch_tools().await?;
 
 ### 3. Language Diversity Demonstrates Pierre's Flexibility
 
-**Current Example Languages:**
-
-| Example | Language | Protocol | Purpose |
-|---------|----------|----------|---------|
-| **Gemini Fitness Assistant** | **Python** | MCP | Interactive AI assistant |
-| Fitness Analyzer Agent | Rust | A2A | Autonomous analysis |
-| Agent Discovery | Rust | A2A | Capability negotiation |
-| Task Manager | Rust | A2A | Task lifecycle |
-
-**Key Point**: Having a Python MCP client + Rust A2A agents proves Pierre works with **any language**, not just Rust.
+**Key Point**: A Python MCP client talking to a Rust server shows that a client needs no Rust.
 
 **Value Proposition:**
 - "Pierre isn't just for Rust developers"
