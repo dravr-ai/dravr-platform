@@ -55,7 +55,6 @@ mod admin_grant;
 pub use admin_grant::{without_admin, AdminAccess};
 /// Agent-write grants at authorization: the binding a detail asks for
 mod agent_write;
-pub use agent_write::AGENT_WRITE_NOT_OFFERED;
 /// The request's RFC 9396 details, and the details a grant's tokens echo
 mod details;
 pub use details::RequestDetails;

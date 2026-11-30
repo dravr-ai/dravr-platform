@@ -47,7 +47,7 @@ use crate::support_session;
 use crate::tool_data::{ToolData, WriteKind};
 
 /// The tool's name.
-pub const PROPOSE_HEALTH_RECORDS: &str = "propose_health_records";
+const PROPOSE_HEALTH_RECORDS: &str = "propose_health_records";
 
 /// What `propose_health_records` answers with.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]

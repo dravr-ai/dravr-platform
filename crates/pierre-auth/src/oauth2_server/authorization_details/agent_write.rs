@@ -45,7 +45,7 @@ pub use pierre_core::models::AGENT_WRITE_SCOPE;
 /// Whether a stored grant, code or refresh `scope` is an agent-write
 /// grant's.
 #[must_use]
-pub fn is_agent_write_scope(scope: Option<&str>) -> bool {
+pub(crate) fn is_agent_write_scope(scope: Option<&str>) -> bool {
     scope == Some(AGENT_WRITE_SCOPE)
 }
 
@@ -56,7 +56,7 @@ pub const AGENT_WRITE_RESOURCE_PATH: &str = "/api/agent-write/v0";
 /// The records a day, and the lifetime, of a detail the authorization server
 /// builds from a `health:write:<stream>` step-up scope. Owl names no default;
 /// the athlete sees both on the consent screen.
-pub const WRITE_STEP_UP_RECORDS_PER_DAY: u32 = 50;
+const WRITE_STEP_UP_RECORDS_PER_DAY: u32 = 50;
 const WRITE_STEP_UP_LIFETIME: &str = "P30D";
 
 /// The most targets one detail names (PDPP §4.5 schema `maxItems`).
@@ -161,7 +161,7 @@ impl ResolvedAgentWrite {
 
     /// The detail a `health:write:<stream>` step-up asks for: every
     /// proposable field of each stream, bound by the MCP package
-    /// (`sender_constraint: none`), [`WRITE_STEP_UP_RECORDS_PER_DAY`] a day
+    /// (`sender_constraint: none`), `WRITE_STEP_UP_RECORDS_PER_DAY` a day
     /// for 30 days.
     ///
     /// # Errors
@@ -539,17 +539,46 @@ mod tests {
     #[test]
     fn owls_example_parses_with_a_subset_of_fields() {
         let write = parsed(&Value::Null).expect("owl's example");
-        assert_eq!(write.targets().len(), 1);
-        assert_eq!(write.targets()[0].stream, Stream::RecoveryDaily);
+        assert_eq!(
+            write.targets().len(),
+            1,
+            "bug: owl's example names one target"
+        );
+        assert_eq!(
+            write.targets()[0].stream,
+            Stream::RecoveryDaily,
+            "bug: owl's example targets recovery.daily.summary"
+        );
         assert_eq!(
             write.targets()[0].fields,
-            vec!["local_date", "soreness", "fatigue"]
+            vec!["local_date", "soreness", "fatigue"],
+            "bug: the target's fields are not the subset asked"
         );
-        assert_eq!(write.max_tier(), Tier::T1);
-        assert_eq!(write.rate().records_per_day, 5);
-        assert_eq!(write.rate().requests_per_hour, None);
-        assert_eq!(write.sender_constraint(), SenderConstraint::Dpop);
-        assert_eq!(write.lifetime(), Elapsed::seconds(30 * SECONDS_PER_DAY));
+        assert_eq!(
+            write.max_tier(),
+            Tier::T1,
+            "bug: owl's example is a T1 detail"
+        );
+        assert_eq!(
+            write.rate().records_per_day,
+            5,
+            "bug: the records a day are not owl's 5"
+        );
+        assert_eq!(
+            write.rate().requests_per_hour,
+            None,
+            "bug: an hourly rate was read where none was asked"
+        );
+        assert_eq!(
+            write.sender_constraint(),
+            SenderConstraint::Dpop,
+            "bug: owl's example is DPoP-bound"
+        );
+        assert_eq!(
+            write.lifetime(),
+            Elapsed::seconds(30 * SECONDS_PER_DAY),
+            "bug: owl's example lasts 30 days"
+        );
     }
 
     #[test]
@@ -602,9 +631,12 @@ mod tests {
         let eleven: Vec<Value> = (0..11)
             .map(|_| json!({"stream": "health.vault.recovery.daily.summary", "fields": ["local_date"]}))
             .collect();
-        assert!(parsed(&json!({"targets": eleven}))
-            .unwrap_err()
-            .contains("1 to 10 targets"));
+        assert!(
+            parsed(&json!({"targets": eleven}))
+                .unwrap_err()
+                .contains("1 to 10 targets"),
+            "bug: eleven targets were not refused as over ten"
+        );
     }
 
     #[test]
@@ -671,7 +703,10 @@ mod tests {
     fn seventeen_streams_are_writable_and_none_is_t3() {
         let streams: Vec<Stream> = writable_streams().collect();
         assert_eq!(streams.len(), 17, "bug: owl writes 17 streams: {streams:?}");
-        assert!(streams.iter().all(|s| s.tier() <= Tier::T2));
+        assert!(
+            streams.iter().all(|s| s.tier() <= Tier::T2),
+            "bug: a writable stream is T3: {streams:?}"
+        );
     }
 
     #[test]
@@ -690,27 +725,44 @@ mod tests {
             .unwrap();
         assert_eq!(
             expires_at.epoch_seconds(),
-            1_800_000_000 + 30 * SECONDS_PER_DAY
+            1_800_000_000 + 30 * SECONDS_PER_DAY,
+            "bug: the grant does not end 30 days after its approval"
         );
         let document = approved.to_document().unwrap();
         let read = ResolvedAgentWrite::from_document(&document).unwrap();
-        assert_eq!(read, approved);
-        assert!(read.same_terms(&write));
+        assert_eq!(
+            read, approved,
+            "bug: the stored document does not read back as approved"
+        );
+        assert!(
+            read.same_terms(&write),
+            "bug: the sign-in changed the grant's terms"
+        );
         assert_eq!(
             read.step_up_result().map(|r| r.acr.as_str()),
-            Some("owner_verified")
+            Some("owner_verified"),
+            "bug: the sign-in's acr was not kept"
         );
         let value: Value = serde_json::from_str(&document).unwrap();
-        assert_eq!(value[0]["type"], AGENT_WRITE_TYPE);
         assert_eq!(
-            value[0]["targets"][0]["stream"],
-            "health.vault.recovery.daily.summary"
+            value[0]["type"], AGENT_WRITE_TYPE,
+            "bug: the document's type is not agent-write"
         );
-        assert!(ResolvedAgentWrite::from_document("[]").is_err());
-        assert!(ResolvedAgentWrite::from_document(
-            &json!([{"type": "https://pdpp.dev/data-access"}]).to_string()
-        )
-        .is_err());
+        assert_eq!(
+            value[0]["targets"][0]["stream"], "health.vault.recovery.daily.summary",
+            "bug: the stream is not stored under owl's name"
+        );
+        assert!(
+            ResolvedAgentWrite::from_document("[]").is_err(),
+            "bug: an empty document read as an agent-write grant"
+        );
+        assert!(
+            ResolvedAgentWrite::from_document(
+                &json!([{"type": "https://pdpp.dev/data-access"}]).to_string()
+            )
+            .is_err(),
+            "bug: a data-access document read as an agent-write grant"
+        );
     }
 
     #[test]
@@ -728,21 +780,56 @@ mod tests {
             )
             .unwrap();
         let digest = agent_write_review_digest("v1", &write).unwrap();
-        assert_eq!(digest, agent_write_review_digest("v1", &approved).unwrap());
-        assert_ne!(digest, agent_write_review_digest("v1", &wider).unwrap());
-        assert_ne!(digest, agent_write_review_digest("v2", &write).unwrap());
+        assert_eq!(
+            digest,
+            agent_write_review_digest("v1", &approved).unwrap(),
+            "bug: the sign-in moved the review digest"
+        );
+        assert_ne!(
+            digest,
+            agent_write_review_digest("v1", &wider).unwrap(),
+            "bug: wider terms kept the review digest"
+        );
+        assert_ne!(
+            digest,
+            agent_write_review_digest("v2", &write).unwrap(),
+            "bug: another screen version kept the review digest"
+        );
     }
 
     #[test]
     fn a_write_step_up_asks_every_field_under_the_package() {
         let write = ResolvedAgentWrite::for_write_scope(&[Stream::Labs, Stream::Sleep]).unwrap();
-        assert_eq!(write.sender_constraint(), SenderConstraint::None);
-        assert_eq!(write.max_tier(), Tier::T2);
-        assert_eq!(write.rate().records_per_day, WRITE_STEP_UP_RECORDS_PER_DAY);
-        assert_eq!(write.lifetime(), Elapsed::seconds(30 * SECONDS_PER_DAY));
+        assert_eq!(
+            write.sender_constraint(),
+            SenderConstraint::None,
+            "bug: a write step-up is not bound by the MCP package"
+        );
+        assert_eq!(
+            write.max_tier(),
+            Tier::T2,
+            "bug: a write step-up's tier ceiling is not T2"
+        );
+        assert_eq!(
+            write.rate().records_per_day,
+            WRITE_STEP_UP_RECORDS_PER_DAY,
+            "bug: a write step-up's records a day are not its default"
+        );
+        assert_eq!(
+            write.lifetime(),
+            Elapsed::seconds(30 * SECONDS_PER_DAY),
+            "bug: a write step-up does not last 30 days"
+        );
         let labs = write.target(Stream::Labs).unwrap();
         let schema = row_schema(Stream::Labs).unwrap();
-        assert_eq!(labs.fields.len(), schema.fields.len());
-        assert!(ResolvedAgentWrite::for_write_scope(&[Stream::WorkoutRaw]).is_err());
+        assert_eq!(
+            labs.fields.len(),
+            schema.fields.len(),
+            "bug: a write step-up does not ask every proposable field"
+        );
+        assert!(
+            ResolvedAgentWrite::for_write_scope(&[Stream::WorkoutRaw]).is_err(),
+            "bug: a stream no record of which can be proposed was accepted"
+        );
     }
 }

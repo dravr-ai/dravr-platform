@@ -1060,7 +1060,10 @@ mod tests {
             parse_authorization_details(&json!([access(&json!({})), write(sender)]).to_string())
         };
         let parsed = combined("none").expect("bug: combined none refused");
-        assert!(parsed.data_access.is_some() && parsed.agent_write.is_some());
+        assert!(
+            parsed.data_access.is_some() && parsed.agent_write.is_some(),
+            "bug: a combined request lost one of its details"
+        );
         let error = combined("dpop").expect_err("bug: combined dpop accepted");
         assert!(
             error
@@ -1089,15 +1092,21 @@ mod tests {
         ] {
             let error =
                 parse_authorization_details(&details.to_string()).expect_err("bug: accepted");
-            assert_eq!(error.error, "invalid_authorization_details");
+            assert_eq!(
+                error.error, "invalid_authorization_details",
+                "bug: {details} refused with another error"
+            );
         }
         let mut as_set = write("dpop");
         as_set["step_up_result"] = json!({"satisfied_at": "2026-01-01T00:00:00Z", "acr": "x"});
         let error = parse_authorization_details(&json!([as_set]).to_string())
             .expect_err("bug: a client set step_up_result");
-        assert!(error
-            .error_description
-            .unwrap_or_default()
-            .contains("set by the authorization server"));
+        assert!(
+            error
+                .error_description
+                .unwrap_or_default()
+                .contains("set by the authorization server"),
+            "bug: a client's step_up_result refused for another reason"
+        );
     }
 }

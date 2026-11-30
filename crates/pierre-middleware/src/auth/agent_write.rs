@@ -15,7 +15,7 @@
 //! refused before the request reads or spends anything.
 
 use dravr_tronc::dates::{CivilDate, Timestamp, Zone};
-use pierre_auth::auth::{Claims, PDPP_TOKEN_KINDS};
+use pierre_auth::auth::{Claims, AGENT_WRITE_TOKEN_KIND};
 use pierre_auth::dpop::{DpopContext, PresentedScheme};
 use pierre_auth::oauth2_server::authorization_details::{
     athlete_zone, GrantDocument, ResolvedAgentWrite,
@@ -106,7 +106,7 @@ impl McpAuthMiddleware {
         let user_id = token_user_id(&claims).map_err(AuthRefusal::from)?;
         // The kind before the proof: a read token or a session never reaches
         // the binding rules here.
-        if claims.pdpp_token_kind() != Some(PDPP_TOKEN_KINDS[2]) {
+        if claims.pdpp_token_kind() != Some(AGENT_WRITE_TOKEN_KIND) {
             warn!(user_id = %user_id, "Agent-write endpoint refused a token of another kind");
             return Err(AuthRefusal::from(kind_refused()));
         }

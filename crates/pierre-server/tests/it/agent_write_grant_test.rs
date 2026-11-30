@@ -435,7 +435,11 @@ async fn a_write_child_revoked_by_id_or_with_its_client_ends_with_a_receipt() {
         .store_write_child_grant(&child(&first), &GrantApproval::by_user())
         .await
         .unwrap();
-    assert_eq!(stored.as_deref(), Some(first.as_str()));
+    assert_eq!(
+        stored.as_deref(),
+        Some(first.as_str()),
+        "bug: the stored child is not the one sent"
+    );
     assert!(
         repo.revoke_client_grant(
             &first,
@@ -449,7 +453,8 @@ async fn a_write_child_revoked_by_id_or_with_its_client_ends_with_a_receipt() {
     );
     assert_eq!(
         events(&world, &first).await,
-        vec![GrantEvent::Issue, GrantEvent::Revoke]
+        vec![GrantEvent::Issue, GrantEvent::Revoke],
+        "bug: the child's receipts are not its issue then its revoke"
     );
     assert!(
         rows(&world)
@@ -934,7 +939,11 @@ async fn binding_b2_is_a_write_child_of_the_live_read_grant() {
     let child = write_child_of(&world, &parent)
         .await
         .expect("bug: no write child");
-    assert_eq!(events(&world, &child).await, vec![GrantEvent::Issue]);
+    assert_eq!(
+        events(&world, &child).await,
+        vec![GrantEvent::Issue],
+        "bug: the write child has no issue receipt alone"
+    );
     let (access, _) = tokens(&redeem(&world, &client, &code, None).await);
     let claims = insecure_decode::<Claims>(&access).unwrap().claims;
     assert_eq!(
@@ -974,8 +983,16 @@ async fn binding_b1_stores_the_package_and_a_step_up_keeps_its_write_child() {
     let child = write_child_of(&world, &parent)
         .await
         .expect("bug: no write child");
-    assert_eq!(events(&world, &parent).await, vec![GrantEvent::Issue]);
-    assert_eq!(events(&world, &child).await, vec![GrantEvent::Issue]);
+    assert_eq!(
+        events(&world, &parent).await,
+        vec![GrantEvent::Issue],
+        "bug: the parent's receipts are not its issue alone"
+    );
+    assert_eq!(
+        events(&world, &child).await,
+        vec![GrantEvent::Issue],
+        "bug: the write child's receipts are not its issue alone"
+    );
 
     // A second write child replaces the first and leaves the parent.
     let extra = package_request(&world, &[]);
@@ -990,7 +1007,8 @@ async fn binding_b1_stores_the_package_and_a_step_up_keeps_its_write_child() {
     );
     assert_eq!(
         events(&world, &child).await.last(),
-        Some(&GrantEvent::Revoke)
+        Some(&GrantEvent::Revoke),
+        "bug: the replaced write child has no revoke receipt"
     );
 }
 

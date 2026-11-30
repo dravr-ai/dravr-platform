@@ -192,7 +192,7 @@ pub fn split(scope: Option<&str>) -> Result<Option<StepUpScope>, OAuth2Error> {
 /// # Errors
 /// `invalid_scope` for a stream no record of which can be proposed, or a
 /// detail that does not serialize.
-pub fn agent_write_details(step_up: &StepUpScope) -> Result<Option<String>, OAuth2Error> {
+pub(crate) fn agent_write_details(step_up: &StepUpScope) -> Result<Option<String>, OAuth2Error> {
     if step_up.writes.is_empty() {
         return Ok(None);
     }
@@ -318,27 +318,44 @@ mod tests {
     fn a_write_challenge_reads_back_and_builds_an_agent_write_detail() {
         let challenge = write_challenge_scope("fitness:read", &[Stream::Labs, Stream::Sleep]);
         assert_eq!(
-            challenge,
-            "fitness:read health:write:labs.summary health:write:sleep.summary"
+            challenge, "fitness:read health:write:labs.summary health:write:sleep.summary",
+            "bug: the challenge does not name each stream's write scope"
         );
         let step_up = split(Some(&challenge)).unwrap().unwrap();
         assert_eq!(
             step_up.scope, "fitness:read",
             "bug: health:write leaked into the scope"
         );
-        assert_eq!(step_up.writes, vec![Stream::Labs, Stream::Sleep]);
-        assert!(step_up.streams.is_empty());
+        assert_eq!(
+            step_up.writes,
+            vec![Stream::Labs, Stream::Sleep],
+            "bug: the write scopes did not read back as their streams"
+        );
+        assert!(
+            step_up.streams.is_empty(),
+            "bug: a write challenge read as a read step-up"
+        );
         let details = agent_write_details(&step_up).unwrap().unwrap();
         let parsed = parse_authorization_details(&details).unwrap();
-        assert!(parsed.data_access.is_none());
+        assert!(
+            parsed.data_access.is_none(),
+            "bug: a write challenge asked for data access"
+        );
         let write = parsed.agent_write.unwrap();
-        assert!(write.target(Stream::Labs).is_some() && write.target(Stream::Sleep).is_some());
+        assert!(
+            write.target(Stream::Labs).is_some() && write.target(Stream::Sleep).is_some(),
+            "bug: a stream of the challenge is not a target"
+        );
         let read = split(Some(
             "pdpp:preset:one_off_question pdpp:stream:labs.summary",
         ))
         .unwrap()
         .unwrap();
-        assert_eq!(agent_write_details(&read).unwrap(), None);
+        assert_eq!(
+            agent_write_details(&read).unwrap(),
+            None,
+            "bug: a read step-up asked for an agent-write detail"
+        );
     }
 
     #[test]

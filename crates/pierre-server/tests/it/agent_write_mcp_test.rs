@@ -482,19 +482,22 @@ async fn a_revoked_or_expired_write_child_is_typed() {
         "bug: the write child did not admit the call: {content}"
     );
 
-    assert!(world
-        .resources
-        .common
-        .repos
-        .oauth2_server
-        .revoke_client_grant(
-            &child,
-            &world.user.id.to_string(),
-            &world.tenant_id,
-            GrantActor::User
-        )
-        .await
-        .unwrap());
+    assert!(
+        world
+            .resources
+            .common
+            .repos
+            .oauth2_server
+            .revoke_client_grant(
+                &child,
+                &world.user.id.to_string(),
+                &world.tenant_id,
+                GrantActor::User
+            )
+            .await
+            .unwrap(),
+        "bug: the write child could not be revoked"
+    );
     let revoked = mcp(&world, &bearer, None, &call(&proposal(&[recovery(19)]))).await;
     let (content, is_error) = answered(&revoked);
     assert!(is_error, "bug: a revoked child admitted a write: {content}");
@@ -527,7 +530,11 @@ async fn a_revoked_or_expired_write_child_is_typed() {
         !is_error,
         "bug: a new write child did not admit the call: {content}"
     );
-    assert_eq!(pending(&world).await, 2);
+    assert_eq!(
+        pending(&world).await,
+        2,
+        "bug: the admitted call did not store its record"
+    );
 }
 
 /// Approving the read package again ends its write child, so the next call,

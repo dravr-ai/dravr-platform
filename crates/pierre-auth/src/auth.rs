@@ -262,6 +262,10 @@ pub struct Confirmation {
     pub jkt: String,
 }
 
+/// The PDPP kind of a third party's token for proposing records under an
+/// agent-write grant: the only kind the agent-write endpoint admits.
+pub const AGENT_WRITE_TOKEN_KIND: &str = "agent_write";
+
 /// The token kinds (owl PDPP §5.1) this server mints.
 ///
 /// The protected resource metadata lists them: `owner`, a session of Dravr's
@@ -269,7 +273,7 @@ pub struct Confirmation {
 /// a third party's token for proposing records under an agent-write grant
 /// (carnet#1544 slice 4c). owl's `relay_ingest` kind is not minted, so not
 /// listed.
-pub const PDPP_TOKEN_KINDS: [&str; 3] = ["owner", "client", "agent_write"];
+pub const PDPP_TOKEN_KINDS: [&str; 3] = ["owner", "client", AGENT_WRITE_TOKEN_KIND];
 
 impl Claims {
     /// The token's PDPP kind, derived and never stored.
@@ -286,7 +290,7 @@ impl Claims {
         if self.is_session() {
             Some(PDPP_TOKEN_KINDS[0])
         } else if self.is_delegated() && self.scope == AGENT_WRITE_SCOPE {
-            Some(PDPP_TOKEN_KINDS[2])
+            Some(AGENT_WRITE_TOKEN_KIND)
         } else if self.is_delegated() {
             Some(PDPP_TOKEN_KINDS[1])
         } else {

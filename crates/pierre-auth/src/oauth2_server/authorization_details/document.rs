@@ -90,16 +90,24 @@ mod tests {
         let document = read.to_document().unwrap();
         assert_eq!(
             GrantDocument::from_document(&document).unwrap(),
-            GrantDocument::DataAccess(Box::new(read))
+            GrantDocument::DataAccess(Box::new(read)),
+            "bug: a read document did not read as data access"
         );
         let write =
             ResolvedAgentWrite::for_write_scope(&[dravr_barrage::Stream::RecoveryDaily]).unwrap();
         let document = write.to_document().unwrap();
         assert_eq!(
             GrantDocument::from_document(&document).unwrap(),
-            GrantDocument::AgentWrite(write)
+            GrantDocument::AgentWrite(write),
+            "bug: a write document did not read as agent write"
         );
-        assert!(GrantDocument::from_document("not json").is_err());
-        assert!(GrantDocument::from_document("[]").is_err());
+        assert!(
+            GrantDocument::from_document("not json").is_err(),
+            "bug: a document that is not JSON was read"
+        );
+        assert!(
+            GrantDocument::from_document("[]").is_err(),
+            "bug: an empty document was read"
+        );
     }
 }

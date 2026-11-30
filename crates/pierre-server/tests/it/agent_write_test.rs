@@ -211,7 +211,7 @@ fn pending_ids(response: &AxumTestResponse) -> Vec<String> {
 async fn a_proposal_lands_pending_once_and_is_decided_once() {
     let writer = writer().await;
     let ids = pending_ids(&writer.propose(RECOVERY, vec![recovery(20)]).await);
-    assert_eq!(ids.len(), 1);
+    assert_eq!(ids.len(), 1, "bug: one record proposed, {} ids", ids.len());
     assert!(
         ids[0].starts_with("agent-k"),
         "bug: not a keyed id: {ids:?}"
@@ -233,22 +233,54 @@ async fn a_proposal_lands_pending_once_and_is_decided_once() {
 
     let pending = writer.listed("pending").await;
     assert_eq!(pending.len(), 1, "{pending:?}");
-    assert_eq!(pending[0]["stream"], RECOVERY);
-    assert_eq!(pending[0]["review_state"], "pending");
-    assert_eq!(pending[0]["fields"]["soreness"], 2);
-    assert_eq!(pending[0]["client_id"], writer.client.id.as_str());
-    assert_eq!(pending[0]["grant_live"], true);
+    assert_eq!(
+        pending[0]["stream"], RECOVERY,
+        "bug: the pending record is not of its stream"
+    );
+    assert_eq!(
+        pending[0]["review_state"], "pending",
+        "bug: a new record is not pending"
+    );
+    assert_eq!(
+        pending[0]["fields"]["soreness"], 2,
+        "bug: the pending record lost its field"
+    );
+    assert_eq!(
+        pending[0]["client_id"],
+        writer.client.id.as_str(),
+        "bug: the pending record does not name its client"
+    );
+    assert_eq!(
+        pending[0]["grant_live"], true,
+        "bug: a live grant's record reads as ended"
+    );
     assert!(pending[0]["proposed_by"].is_string(), "bug: {pending:?}");
 
     let id = ids[0].as_str();
-    assert_eq!(writer.review(&[id], "confirm").await, vec![id.to_owned()]);
+    assert_eq!(
+        writer.review(&[id], "confirm").await,
+        vec![id.to_owned()],
+        "bug: the confirm did not decide the record"
+    );
     assert!(
         writer.review(&[id], "reject").await.is_empty(),
         "bug: a decided record was decided again"
     );
-    assert_eq!(writer.listed("pending").await, Vec::<Value>::new());
-    assert_eq!(writer.listed("confirmed").await.len(), 1);
-    assert_eq!(writer.listed("rejected").await, Vec::<Value>::new());
+    assert_eq!(
+        writer.listed("pending").await,
+        Vec::<Value>::new(),
+        "bug: a decided record is still pending"
+    );
+    assert_eq!(
+        writer.listed("confirmed").await.len(),
+        1,
+        "bug: the confirmed record is not listed as confirmed"
+    );
+    assert_eq!(
+        writer.listed("rejected").await,
+        Vec::<Value>::new(),
+        "bug: a confirmed record is listed as rejected"
+    );
 }
 
 #[tokio::test]
@@ -364,7 +396,11 @@ async fn a_refused_body_stores_nothing_and_names_why() {
         .propose("health.vault.sleep.summary", vec![recovery(20)])
         .await;
     assert_eq!(not_granted.status(), 403, "{}", not_granted.body_text());
-    assert_eq!(body_of(&not_granted)["error"], "stream_not_granted");
+    assert_eq!(
+        body_of(&not_granted)["error"],
+        "stream_not_granted",
+        "bug: an ungranted stream refused for another reason"
+    );
 
     let cases = [
         (
@@ -412,7 +448,11 @@ async fn a_refused_body_stores_nothing_and_names_why() {
         "bug: a T3-coded condition: {}",
         t3.body_text()
     );
-    assert_eq!(body_of(&t3)["reason"], "tier_t3");
+    assert_eq!(
+        body_of(&t3)["reason"],
+        "tier_t3",
+        "bug: a T3-coded condition refused for another reason"
+    );
 
     assert_eq!(
         writer.stored().await,
@@ -449,16 +489,41 @@ async fn a_clinical_proposal_stores_its_fhir_resource() {
         )
         .await
         .unwrap();
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].id, ids[0]);
-    assert_eq!(stored[0].tier, "T2");
+    assert_eq!(
+        stored.len(),
+        1,
+        "bug: one clinical record proposed, another count stored"
+    );
+    assert_eq!(
+        stored[0].id, ids[0],
+        "bug: the stored id is not the one answered"
+    );
+    assert_eq!(stored[0].tier, "T2", "bug: a condition is not stored as T2");
     let fhir: Value = serde_json::from_str(stored[0].fhir.as_deref().unwrap()).unwrap();
-    assert_eq!(fhir["resourceType"], "Condition");
-    assert_eq!(fhir["id"], json!(ids[0]));
+    assert_eq!(
+        fhir["resourceType"], "Condition",
+        "bug: the condition's FHIR resource is not a Condition"
+    );
+    assert_eq!(
+        fhir["id"],
+        json!(ids[0]),
+        "bug: the FHIR resource is not under the record's id"
+    );
     let provenance: Value = serde_json::from_str(&stored[0].provenance).unwrap();
-    assert_eq!(provenance["lane"], "AG");
-    assert_eq!(provenance["legal_basis"]["ref"], writer.grant_id.as_str());
-    assert_eq!(provenance["author"]["client_id"], writer.client.id.as_str());
+    assert_eq!(
+        provenance["lane"], "AG",
+        "bug: the provenance is not the agent lane"
+    );
+    assert_eq!(
+        provenance["legal_basis"]["ref"],
+        writer.grant_id.as_str(),
+        "bug: the provenance's legal basis is not the grant"
+    );
+    assert_eq!(
+        provenance["author"]["client_id"],
+        writer.client.id.as_str(),
+        "bug: the provenance does not name its client"
+    );
 }
 
 // ============================================================================
@@ -501,7 +566,11 @@ async fn the_day_caps_what_is_stored_even_under_concurrent_requests() {
         400,
         "bug: more records than a day in one request"
     );
-    assert_eq!(writer.stored().await, 5);
+    assert_eq!(
+        writer.stored().await,
+        5,
+        "bug: the day stored other than its 5 records"
+    );
 }
 
 #[tokio::test]
@@ -523,7 +592,11 @@ async fn the_hour_refuses_its_limit_plus_one() {
         "bug: the hour's third request: {}",
         third.body_text()
     );
-    assert_eq!(writer.stored().await, 2);
+    assert_eq!(
+        writer.stored().await,
+        2,
+        "bug: the hour stored other than its 2 records"
+    );
 }
 
 // ============================================================================
@@ -557,7 +630,10 @@ async fn a_revoked_grant_writes_no_more_and_leaves_its_pending_records() {
         1,
         "bug: revocation took the athlete's records"
     );
-    assert_eq!(pending[0]["grant_live"], false);
+    assert_eq!(
+        pending[0]["grant_live"], false,
+        "bug: a revoked grant's record reads as live"
+    );
 }
 
 #[tokio::test]

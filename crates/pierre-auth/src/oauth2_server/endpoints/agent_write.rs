@@ -14,11 +14,11 @@ use crate::oauth2_server::models::OAuth2Error;
 
 /// The refusal of an agent-write request while the consent screen cannot
 /// word one: the catalogue lacks its strings.
-pub const AGENT_WRITE_NOT_OFFERED: &str = "agent writes are not offered yet";
+const AGENT_WRITE_NOT_OFFERED: &str = "agent writes are not offered yet";
 
 impl OAuth2AuthorizationServer {
     /// Offer agent-write grants: an agent-write detail is resolved rather
-    /// than refused [`AGENT_WRITE_NOT_OFFERED`].
+    /// than refused `AGENT_WRITE_NOT_OFFERED`.
     #[must_use]
     pub const fn with_agent_write_offered(mut self, offered: bool) -> Self {
         self.agent_write_offered = offered;

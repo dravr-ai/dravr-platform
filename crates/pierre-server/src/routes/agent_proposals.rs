@@ -45,66 +45,66 @@ const DEFAULT_PAGE: u32 = 100;
 
 /// The query of `GET /api/me/agent-proposals`.
 #[derive(Debug, Deserialize)]
-pub struct ProposalsQuery {
+struct ProposalsQuery {
     /// `pending` (the default), `confirmed` or `rejected`, as `?state=`.
     #[serde(rename = "state")]
-    pub review_state: Option<String>,
+    review_state: Option<String>,
     /// At most this many records, 1 to 200.
-    pub limit: Option<u32>,
+    limit: Option<u32>,
 }
 
 /// One proposed record, as the athlete reviews it.
 #[derive(Debug, Serialize)]
-pub struct ProposalView {
+struct ProposalView {
     /// The record's keyed id.
-    pub id: String,
+    id: String,
     /// owl's stream name, with its `health.vault.` prefix.
-    pub stream: String,
+    stream: String,
     /// The proposed row.
-    pub fields: Value,
+    fields: Value,
     /// The row's time.
-    pub effective_at: Option<Timestamp>,
+    effective_at: Option<Timestamp>,
     /// The stream's tier.
-    pub tier: String,
+    tier: String,
     /// `pending`, `confirmed` or `rejected`.
-    pub review_state: String,
+    review_state: String,
     /// When it was proposed.
-    pub created_at: Timestamp,
+    created_at: Timestamp,
     /// When the athlete decided it.
-    pub decided_at: Option<Timestamp>,
+    decided_at: Option<Timestamp>,
     /// The client that proposed it.
-    pub client_id: String,
+    client_id: String,
     /// The client's registered name; `None` once the client is deleted.
-    pub proposed_by: Option<String>,
+    proposed_by: Option<String>,
     /// Whether the grant it was proposed under is still live.
-    pub grant_live: bool,
+    grant_live: bool,
 }
 
 /// The body of `GET /api/me/agent-proposals`.
 #[derive(Debug, Serialize)]
-pub struct ProposalList {
+struct ProposalList {
     /// The records, newest first.
-    pub records: Vec<ProposalView>,
+    records: Vec<ProposalView>,
 }
 
 /// The body of `POST /api/me/agent-proposals/review`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReviewBody {
+struct ReviewBody {
     /// The records to decide.
-    pub ids: Vec<String>,
+    ids: Vec<String>,
     /// `confirm` or `reject`.
-    pub decision: String,
+    decision: String,
 }
 
 /// The answer of `POST /api/me/agent-proposals/review`.
 #[derive(Debug, Serialize)]
-pub struct ReviewAnswer {
+struct ReviewAnswer {
     /// The ids decided now; one already decided, or not the athlete's, is
     /// left out.
-    pub decided: Vec<String>,
+    decided: Vec<String>,
     /// The state they moved to.
-    pub review_state: &'static str,
+    review_state: &'static str,
 }
 
 /// The agent-proposal routes.
@@ -166,10 +166,7 @@ async fn get_proposals(
                 .oauth2_server
                 .get_client_grant(&record.client_grant_id, &user, &tenant_id)
                 .await?;
-            let is_live = grant.is_some_and(|grant| {
-                grant.revoked_at.is_none()
-                    && grant.expires_at.is_none_or(|expires_at| now < expires_at)
-            });
+            let is_live = grant.is_some_and(|grant| grant.is_live_at(now));
             live.insert(record.client_grant_id.clone(), is_live);
         }
         records.push(ProposalView {

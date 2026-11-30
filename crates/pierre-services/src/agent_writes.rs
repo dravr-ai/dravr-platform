@@ -146,6 +146,7 @@ pub async fn propose(
         proposed_at: proposal.now,
     };
     let provenance = provenance_envelope(stream, &author).to_string();
+    let tier = tier_code(stream)?;
     let mut writes = Vec::with_capacity(count);
     for (index, record) in proposal.records.iter().enumerate() {
         let schema = |field: String, reason: &'static str| ProposalRefusal::Schema {
@@ -176,7 +177,7 @@ pub async fn propose(
             client_grant_id: grant.client_grant_id.to_owned(),
             client_id: grant.client_id.to_owned(),
             stream: stream.name().to_owned(),
-            tier: tier_code(stream),
+            tier: tier.clone(),
             effective_at: row.effective_at().or_else(|| {
                 row.local_date()
                     .and_then(|date| date.and_hms(0, 0, 0).ok()?.and_utc().ok())
@@ -246,9 +247,16 @@ async fn give_back(
         .map(|_| ())
 }
 
-/// The stream's tier as the store's CHECK names it.
-fn tier_code(stream: Stream) -> String {
-    format!("{:?}", stream.tier())
+/// The stream's tier as the store's CHECK names it: barrage's serialized
+/// form (`"T0"` to `"T3"`), the one the executor's join reads back.
+fn tier_code(stream: Stream) -> AppResult<String> {
+    match serde_json::to_value(stream.tier()) {
+        Ok(Value::String(code)) => Ok(code),
+        other => Err(AppError::internal(format!(
+            "agent write: tier of {} serialized as {other:?}",
+            stream.name()
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -259,15 +267,32 @@ mod tests {
     fn a_target_stream_reads_with_or_without_owls_prefix() {
         assert_eq!(
             target_stream("health.vault.labs.summary"),
-            Some(Stream::Labs)
+            Some(Stream::Labs),
+            "bug: owl's prefixed name was not read"
         );
-        assert_eq!(target_stream("labs.summary"), Some(Stream::Labs));
-        assert_eq!(target_stream("health.vault.nothing"), None);
+        assert_eq!(
+            target_stream("labs.summary"),
+            Some(Stream::Labs),
+            "bug: barrage's own name was not read"
+        );
+        assert_eq!(
+            target_stream("health.vault.nothing"),
+            None,
+            "bug: an unknown stream was read as one"
+        );
     }
 
     #[test]
     fn a_tier_is_stored_as_the_check_names_it() {
-        assert_eq!(tier_code(Stream::ActivityDaily), "T0");
-        assert_eq!(tier_code(Stream::Labs), "T2");
+        assert_eq!(
+            tier_code(Stream::ActivityDaily).ok().as_deref(),
+            Some("T0"),
+            "bug: a T0 stream is stored under another code"
+        );
+        assert_eq!(
+            tier_code(Stream::Labs).ok().as_deref(),
+            Some("T2"),
+            "bug: a T2 stream is stored under another code"
+        );
     }
 }

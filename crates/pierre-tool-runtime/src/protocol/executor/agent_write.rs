@@ -55,10 +55,10 @@ use crate::security::{RuntimeTool, ToolReach};
 pub const AGENT_WRITE_PACKAGE_REQUIRED: &str = "agent_write_package_required";
 
 /// `error_code` of a call whose write child the athlete revoked.
-pub const GRANT_REVOKED: &str = "grant_revoked";
+const GRANT_REVOKED: &str = "grant_revoked";
 
 /// `error_code` of a call whose write child expired.
-pub const GRANT_EXPIRED: &str = "grant_expired";
+const GRANT_EXPIRED: &str = "grant_expired";
 
 /// `error_code` of a call naming no stream anyone can propose.
 const STREAM_NOT_GRANTED: &str = "stream_not_granted";
@@ -109,7 +109,7 @@ pub fn offered_package<'a>(
 
 /// The stream named by a call's `target_stream` argument, as it was sent.
 #[must_use]
-pub fn named_stream(args: &Value) -> &str {
+fn named_stream(args: &Value) -> &str {
     args.get("target_stream")
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -188,7 +188,10 @@ pub(super) fn no_package(tool_name: &str) -> UniversalResponse {
 /// The in-band answer of a call `standing` does not admit; `None` when it
 /// is admitted.
 #[must_use]
-pub fn standing_refusal(tool_name: &str, standing: &WriteChild) -> Option<UniversalResponse> {
+pub(crate) fn standing_refusal(
+    tool_name: &str,
+    standing: &WriteChild,
+) -> Option<UniversalResponse> {
     match standing {
         WriteChild::Admitted(_) => None,
         WriteChild::UnknownStream(name) => Some(refusal(
@@ -302,10 +305,14 @@ mod tests {
         )
         .expect("a challenge refuses");
         let result = refused.result.unwrap_or_default();
-        assert_eq!(result["error_code"], STEP_UP_REQUIRED);
+        assert_eq!(
+            result["error_code"], STEP_UP_REQUIRED,
+            "bug: a challenge answered another error code"
+        );
         assert_eq!(
             result["step_up"]["scope"],
-            format!("{WRITE_STREAM_SCOPE}{}", Stream::Sleep.name())
+            format!("{WRITE_STREAM_SCOPE}{}", Stream::Sleep.name()),
+            "bug: the challenge does not name the stream's write scope"
         );
     }
 
@@ -316,7 +323,11 @@ mod tests {
             (WriteChild::Expired, GRANT_EXPIRED),
         ] {
             let refused = standing_refusal("t", &standing).expect("refused");
-            assert_eq!(refused.result.unwrap_or_default()["error_code"], code);
+            assert_eq!(
+                refused.result.unwrap_or_default()["error_code"],
+                code,
+                "bug: {standing:?} answered another error code"
+            );
         }
     }
 
@@ -324,8 +335,13 @@ mod tests {
     fn the_target_stream_is_read_as_sent() {
         assert_eq!(
             named_stream(&json!({"target_stream": "sleep.summary"})),
-            "sleep.summary"
+            "sleep.summary",
+            "bug: the target stream was not read as sent"
         );
-        assert_eq!(named_stream(&json!({})), "");
+        assert_eq!(
+            named_stream(&json!({})),
+            "",
+            "bug: a call naming no stream read one"
+        );
     }
 }

@@ -630,15 +630,27 @@ mod tests {
             AgentReviewState::Confirmed,
             AgentReviewState::Rejected,
         ] {
-            assert_eq!(AgentReviewState::parse(state.as_str()), Some(state));
+            assert_eq!(
+                AgentReviewState::parse(state.as_str()),
+                Some(state),
+                "bug: {state:?} does not read back as itself"
+            );
         }
-        assert_eq!(AgentReviewState::parse("none"), None);
+        assert_eq!(
+            AgentReviewState::parse("none"),
+            None,
+            "bug: an unknown state was read"
+        );
     }
 
     #[test]
     fn a_page_is_kept_within_one_and_the_cap() {
-        assert_eq!(bound_page(0), 1);
-        assert_eq!(bound_page(50), 50);
-        assert_eq!(bound_page(u32::MAX), i64::from(MAX_AGENT_RECORDS_PAGE));
+        assert_eq!(bound_page(0), 1, "bug: a zero page was not raised to one");
+        assert_eq!(bound_page(50), 50, "bug: a page within the cap was changed");
+        assert_eq!(
+            bound_page(u32::MAX),
+            i64::from(MAX_AGENT_RECORDS_PAGE),
+            "bug: a page over the cap was not cut to it"
+        );
     }
 }

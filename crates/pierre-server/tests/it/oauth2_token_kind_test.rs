@@ -398,6 +398,7 @@ async fn an_agent_write_scope_alone_is_the_agent_write_kind() {
     );
     assert_eq!(
         kind_of("some-registered-client", &["fitness:read"]),
-        Some("client")
+        Some("client"),
+        "bug: a read scope was read as another kind"
     );
 }

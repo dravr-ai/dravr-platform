@@ -10,7 +10,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use futures_util::future::BoxFuture;
 use pierre_auth::admin::jwks::JwksManager;
 use pierre_auth::api_keys::ApiKeyManager;
-use pierre_auth::auth::{AuthManager, AuthMethod, AuthResult, Claims, PDPP_TOKEN_KINDS};
+use pierre_auth::auth::{AuthManager, AuthMethod, AuthResult, Claims, AGENT_WRITE_TOKEN_KIND};
 use pierre_auth::dpop::{DpopContext, DpopProofs};
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
 use pierre_auth::rate_limiting::{
@@ -163,7 +163,7 @@ fn policy_admits(
         // reads nothing (owl PDPP §5.1): refused on every scoped path,
         // whatever its audience.
         GrantPolicy::ScopesEnforced { .. }
-            if claims.pdpp_token_kind() == Some(PDPP_TOKEN_KINDS[2]) =>
+            if claims.pdpp_token_kind() == Some(AGENT_WRITE_TOKEN_KIND) =>
         {
             warn!(
                 user_id = %user_id,
