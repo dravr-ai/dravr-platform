@@ -127,6 +127,9 @@ pub mod incomplete_window;
 /// The missed-session check of one coached athlete, read for To handle and the morning brief (carnet#1792)
 #[cfg(feature = "tools-data")]
 pub mod missed_session_check;
+/// An athlete's own break check, read as themselves under their grant (carnet#1793)
+#[cfg(feature = "tools-data")]
+pub mod own_break_check;
 /// The gate streamed reply text crosses on its way to the turn sink: canary
 /// and `<tool_call>` filtering, and the retraction of text that is not the reply
 #[cfg(feature = "client-chat")]
@@ -156,6 +159,9 @@ pub mod scopes;
 /// Guardian security classification: the blast-radius axis every tool declares
 /// (`SecurityLabels` + the `RuntimeTool` supertrait) for the dispatch-time guard.
 pub mod security;
+/// An athlete's recorded training days, read for the checks that score them
+#[cfg(feature = "tools-data")]
+mod session_days;
 /// An admin's support session through their own assistant over MCP and A2A (carnet#1511)
 pub mod support_session;
 /// Cooperative cancel flag for tool calls running behind an MCP task handle.

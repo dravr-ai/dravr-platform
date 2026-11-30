@@ -75,6 +75,9 @@ use crate::ChatPipelineContext;
 
 /// A press on a card's button, answered by the platform.
 mod answer;
+/// The unusual-break routine's card: the consent, and the card that turns
+/// it off.
+mod baseline;
 /// A draft as it waits for its owner's answer.
 mod draft;
 /// Whom a card is about: its sender, an athlete they coach, or their roster.
@@ -83,6 +86,7 @@ mod subject;
 mod wording;
 
 pub(crate) use answer::{answer, CardTap};
+pub(crate) use baseline::breaks_note;
 use draft::parked;
 pub(crate) use draft::ParkedDraft;
 use subject::{about_for, draft_room, drew_beyond_coach_view, Asked};
@@ -378,6 +382,16 @@ pub(crate) async fn card_for_reply(
         append_line(content, &strings.get(KEY_ROUTINES_CARD_NO_BUTTONS, locale));
         return None;
     }
+    // The unusual-break card is the platform's own: only the block's hour
+    // reaches it.
+    if let Ok(asked) = block
+        .as_ref()
+        .map(|block| (block.watches_breaks, block.hour))
+    {
+        if asked.0 {
+            return baseline::card_for_breaks(stage, &room, asked.1, content).await;
+        }
+    }
     match propose(stage, &room, block).await {
         Ok(Proposal::Card(summary, card)) => {
             append_line(content, &summary);
@@ -469,7 +483,7 @@ fn readable(
         Ok(block) => return Ok(block),
         Err(Unreadable::Days) => KEY_ROUTINES_CARD_REFUSED_DAYS,
         Err(Unreadable::Hour) => KEY_ROUTINES_CARD_REFUSED_HOUR,
-        Err(Unreadable::Scope | Unreadable::Ask | Unreadable::Reference) => {
+        Err(Unreadable::Scope | Unreadable::Ask | Unreadable::Reference | Unreadable::Watch) => {
             KEY_ROUTINES_CARD_REFUSED_UNREADABLE
         }
         Err(Unreadable::Event) => {
@@ -663,6 +677,9 @@ async fn propose(
         return Ok(Proposal::Nothing);
     }
     let zone = user_routines::owner_zone(repos, user_id).await?;
+    // One card per conversation: this one replaces an unusual-break card
+    // that waits there.
+    baseline::retire_waiting(repos, &drafter).await?;
     park(repos, &drafter, &card.draft_id, &parked).await?;
     report_offer(repos, &drafter, &parked, waiting.as_ref()).await?;
     let summary = summary(strings, locale, &parked, about.name.as_deref(), &zone);

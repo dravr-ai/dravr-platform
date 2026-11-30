@@ -16,13 +16,15 @@ use pierre_contremaitre::messaging_strings::{
 use pierre_core::errors::AppResult;
 use pierre_core::models::{DraftRefusal, RoutineScope, TenantId, MAX_ACTIVE_CUSTOM_ROUTINES};
 use pierre_core::usage_log::{self, LimitHit};
-use pierre_database::repositories::{is_routine_draft, ClaimOutcome};
+use pierre_database::repositories::{
+    is_routine_draft, ClaimOutcome, ROUTINE_BASELINE_DRAFT_ACTION,
+};
 use pierre_services::user_routines::{self, Change, Owner, Written};
 use tracing::info;
 use uuid::Uuid;
 
 use super::wording::{clock, days_phrase, event_phrase, refusal_line};
-use super::{parked, report_lapsed, CardChoice, Drafter, Offer, ParkedDraft};
+use super::{baseline, parked, report_lapsed, CardChoice, Drafter, Offer, ParkedDraft};
 use crate::ChatPipelineContext;
 
 /// The limit's name in the usage log.
@@ -81,21 +83,11 @@ pub(crate) async fn answer(
         .pending_action(token, &user_id, &tenant_id)
         .await?
     else {
-        // No draft waits under this token for this person: one that elapsed
-        // is flipped and reported here, anything else was answered already,
-        // or was never theirs.
-        let stale = repos
-            .agent_drafts
-            .claim_pending_action(token, &user_id, &tenant_id, "denied")
-            .await?;
-        return Ok(match stale {
-            ClaimOutcome::Expired(action) if is_routine_draft(&action.tool_name) => {
-                report_lapsed(&drafter, &action);
-                line(KEY_ROUTINES_CARD_EXPIRED)
-            }
-            _ => line(KEY_ROUTINES_CARD_GONE),
-        });
+        return unanswerable(ctx, tap, &drafter, token).await;
     };
+    if action.tool_name == ROUTINE_BASELINE_DRAFT_ACTION {
+        return baseline::answer(ctx, tap, choice, &action).await;
+    }
     let Some(draft) = parked(&action) else {
         return Ok(line(KEY_ROUTINES_CARD_GONE));
     };
@@ -136,6 +128,35 @@ pub(crate) async fn answer(
         return Ok(line(KEY_ROUTINES_CARD_DECLINED));
     }
     confirm(ctx, tap, owner, &draft).await
+}
+
+/// The line answering a press on a card no draft waits under: one that
+/// elapsed is flipped and reported here, anything else was answered already,
+/// or was never this person's.
+async fn unanswerable(
+    ctx: &ChatPipelineContext,
+    tap: &CardTap<'_>,
+    drafter: &Drafter<'_>,
+    token: &str,
+) -> AppResult<String> {
+    let line = |key: &str| ctx.messaging_strings_registry.get(key, tap.locale);
+    let (user_id, tenant_id) = (tap.user_id.to_string(), tap.tenant_id.to_string());
+    let stale = ctx
+        .repos
+        .agent_drafts
+        .claim_pending_action(token, &user_id, &tenant_id, "denied")
+        .await?;
+    Ok(match stale {
+        ClaimOutcome::Expired(action) if is_routine_draft(&action.tool_name) => {
+            report_lapsed(drafter, &action);
+            line(KEY_ROUTINES_CARD_EXPIRED)
+        }
+        ClaimOutcome::Expired(action) if action.tool_name == ROUTINE_BASELINE_DRAFT_ACTION => {
+            baseline::report_lapsed(drafter, &action);
+            line(KEY_ROUTINES_CARD_EXPIRED)
+        }
+        _ => line(KEY_ROUTINES_CARD_GONE),
+    })
 }
 
 /// The line answering a Confirm at the limit, logged as a limit reached.
@@ -203,7 +224,10 @@ async fn confirm(
         Written::Refused(refusal) => {
             return Ok(refusal_line(strings, tap.locale, refusal));
         }
-        Written::NotFound | Written::Builtin(_) => {
+        // A routine card changes only a routine built with the agent: the
+        // unusual-break routine has a card of its own, and `r<n>` never
+        // names it.
+        Written::NotFound | Written::Builtin(_) | Written::NeedsCard | Written::NoSuchSetting => {
             return Ok(strings.get(KEY_ROUTINES_CARD_ROUTINE_MISSING, tap.locale));
         }
     };

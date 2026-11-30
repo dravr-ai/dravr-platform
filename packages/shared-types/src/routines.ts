@@ -4,8 +4,13 @@
 // ABOUTME: The wire types of `/api/routines` — every routine a user has, built in or built with the agent, and a change to one (carnet#1793)
 // ABOUTME: `controls` says what each row allows, so a client never decides from the kind what it may offer
 
-/** What a routine is: the two built-ins, or one the user built with the agent. */
-export type RoutineKind = 'check_in' | 'morning_brief' | 'custom';
+/**
+ * What a routine is: the two built-ins, one the user built with the agent, or
+ * the unusual-break routine (`baseline_nudge`), which exists only once its
+ * owner turned it on from its card in chat. That active row is their consent
+ * to the pattern it learns: pausing or deleting it withdraws it.
+ */
+export type RoutineKind = 'check_in' | 'morning_brief' | 'custom' | 'baseline_nudge';
 
 /**
  * Who a routine is about: its owner, or, for one a human coach built, one
@@ -101,6 +106,12 @@ export interface RoutineItem {
   last_run: RoutineLastRun | null;
   /** RFC 3339, or null while nothing is due (a paused routine, an `activity` one). */
   next_run: string | null;
+  /**
+   * The unusual-break routine is on and reading nothing, because its owner
+   * shares their training with a human coach; it resumes when that sharing
+   * ends. False for every other routine.
+   */
+  standing_by: boolean;
 }
 
 /** `GET /api/routines`: every routine, and where the caller stands against the limit. */
@@ -110,6 +121,11 @@ export interface RoutineList {
   active_custom: number;
   /** The most that may be active at once. */
   max_active_custom: number;
+  /**
+   * The caller has no unusual-break routine and could ask their agent for
+   * one: no human coach receives their training.
+   */
+  baseline_available: boolean;
 }
 
 /** `PATCH /api/routines/{id}`: only the fields given move. */

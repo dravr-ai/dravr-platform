@@ -228,6 +228,9 @@ pub mod missed_sessions;
 /// Whether a coached athlete with nothing planned is in a break unusual for them (carnet#1792, P3b)
 pub mod break_baseline;
 
+/// The unusual-break routine's switch: turned on from its card, paused, deleted, its hour moved (carnet#1793)
+pub mod break_nudge;
+
 /// The platform's keys for barrage: the Index-key HMAC and the checkpoint signer (carnet#1542).
 pub mod barrage_keys;
 /// The activity store over dravr-barrage, its record store opener and its projection into the cache (carnet#1482)

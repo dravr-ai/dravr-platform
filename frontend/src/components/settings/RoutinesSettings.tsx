@@ -4,6 +4,7 @@
 // ABOUTME: The Routines section of Settings — every routine a user has, built in or built with the agent: when it runs (on a schedule or after an activity), what it does, its last run, pause and edit (carnet#1793)
 // ABOUTME: Routines are made in chat, so there is no create form; the check-in keeps its cadence choice here, the one writer of that row
 // ABOUTME: A routine a human coach built says who it is about (an athlete by name, their roster), never what that athlete shares (carnet#1886)
+// ABOUTME: The unusual-break routine is a consent: it is paused and deleted here, never resumed, and an athlete without one is pointed to their agent (carnet#1793)
 
 import { useState } from 'react';
 import { clsx } from 'clsx';
@@ -15,11 +16,13 @@ import {
   ROUTINE_BUILT_IN_NAME_KEY,
   ROUTINE_KEYS,
   customRoutines,
+  isBaselineNudge,
   isRoutineLimitRefusal,
   listIsCoachs,
   routineAbout,
   routineAboutWords,
   routineActiveCountWords,
+  routineConsentNote,
   routineLastRunWords,
   routineTitle,
   routineWhenWords,
@@ -120,7 +123,10 @@ function RoutineRow({
   const about = routineAbout(t, routine);
   const who = routineAboutWords(t, routine);
   const when = routineWhenWords(t, language, routine);
+  const consentNote = routineConsentNote(t, routine);
   const { controls } = routine;
+  // A paused unusual-break routine has no switch: turning it back on is a new consent, given in chat.
+  const hasSwitch = active || controls.resume || !isBaselineNudge(routine);
   const canEdit = controls.days || controls.hour || controls.event || controls.instruction || controls.push || controls.delete;
 
   const toggle = (next: boolean) => {
@@ -168,6 +174,15 @@ function RoutineRow({
             {about}
           </p>
         )}
+        {consentNote !== null && (
+          <p
+            className="m-0 mt-1.5 max-w-prose text-sm text-on-surface"
+            data-testid={`routine-consent-note-${routine.id}`}
+            data-standing-by={routine.standing_by}
+          >
+            {consentNote}
+          </p>
+        )}
         <p className="m-0 mt-1.5 text-xs text-outline" data-testid={`routine-last-run-${routine.id}`}>
           {routine.asks ? `${routineLastRunWords(t, language, routine, now)} · ${t(ROUTINE_KEYS.asks)}` : routineLastRunWords(t, language, routine, now)}
         </p>
@@ -190,13 +205,15 @@ function RoutineRow({
             {t('common.edit')}
           </Button>
         )}
-        <Switch
-          checked={active}
-          onChange={toggle}
-          label={t(ROUTINE_KEYS.toggle, { title })}
-          disabled={active ? !controls.pause : !controls.resume}
-          data-testid={`routine-toggle-${routine.id}`}
-        />
+        {hasSwitch && (
+          <Switch
+            checked={active}
+            onChange={toggle}
+            label={t(ROUTINE_KEYS.toggle, { title })}
+            disabled={active ? !controls.pause : !controls.resume}
+            data-testid={`routine-toggle-${routine.id}`}
+          />
+        )}
       </div>
     </li>
   );
@@ -272,6 +289,12 @@ export default function RoutinesSettings() {
           <a href="#home" className="rounded font-medium text-primary hover:underline focus-ring-visible" data-testid="routines-empty-link">
             {t(ROUTINE_KEYS.emptyLink)}
           </a>
+        </p>
+      )}
+
+      {list?.baseline_available === true && (
+        <p className="m-0 max-w-prose border-t ghost-border-faint py-4 text-sm text-on-surface-variant" data-testid="routines-baseline-pointer">
+          {t(ROUTINE_KEYS.baselinePointer)}
         </p>
       )}
 

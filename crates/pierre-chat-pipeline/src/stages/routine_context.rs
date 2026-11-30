@@ -48,6 +48,22 @@
 //! already naming a routine ([`names_a_routine`]), no card waits in the
 //! conversation, none was offered to this person in the last
 //! [`OFFER_QUIET_DAYS`] days, and they are under the limit.
+//!
+//! ## The unusual-break routine
+//!
+//! In the sender's own conversation the message ends on one more line about
+//! the unusual-break routine (carnet#1793), so the model answers "is it on?"
+//! truthfully and knows the one moment it may suggest it:
+//!
+//! ```text
+//! breaks: on
+//! ```
+//!
+//! `breaks: on` or `breaks: paused` while they have the routine;
+//! `breaks: available` when they have none, never answered about one, train
+//! without a human coach, and their own message talks about a break
+//! ([`break_cue`]). The decision is [`crate::routine_card::breaks_note`]'s;
+//! nothing of their training is read for it.
 
 use std::collections::HashMap;
 
@@ -71,7 +87,8 @@ use super::platform_markers::defang_athlete_text;
 use super::routine_draft::{FENCE_INFO, WEEKDAYS, WEEKEND};
 use crate::envelope::ReplyBlockKind;
 use crate::routine_card::{
-    custom_routines, turn_may_draft, waiting_draft, Drafter, ParkedDraft, OFFER_EXPOSURE_ID,
+    breaks_note, custom_routines, turn_may_draft, waiting_draft, Drafter, ParkedDraft,
+    OFFER_EXPOSURE_ID,
 };
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::TurnInput;
@@ -201,6 +218,46 @@ pub(crate) fn keyword_cue(message: &str) -> bool {
         let described =
             quantity(word_at(at + 1)) || (french && quantity(at.checked_sub(1).and_then(word_at)));
         recurs || ((STANDALONE.contains(&word) || french) && !described)
+    })
+}
+
+/// The phrases that say the sender is in a break from training, or coming
+/// back from one, each as the words [`words`] cuts it into.
+const BREAK_TALK: [&[&str]; 16] = [
+    &["break"],
+    &["breaks"],
+    &["time", "off"],
+    &["haven", "t", "trained"],
+    &["stopped", "training"],
+    &["out", "of", "rhythm"],
+    &["getting", "back"],
+    &["pause"],
+    &["pauses"],
+    &["arrêt"],
+    &["pas", "entraîné"],
+    &["pas", "entraînée"],
+    &["plus", "de", "rythme"],
+    &["reprise"],
+    &["reprendre"],
+    &["repris"],
+];
+
+/// Whether `message` talks about a break in training: "I took a break",
+/// "haven't trained in two weeks", « j'ai du mal à reprendre ».
+///
+/// A pre-filter and nothing more: it spares the reads behind
+/// `breaks: available` on every other turn, and the model still judges
+/// whether suggesting the routine fits what was said.
+#[must_use]
+pub(crate) fn break_cue(message: &str) -> bool {
+    let words = words(message);
+    (0..words.len()).any(|at| {
+        BREAK_TALK.iter().any(|phrase| {
+            phrase
+                .iter()
+                .enumerate()
+                .all(|(offset, part)| words.get(at + offset).is_some_and(|word| word == part))
+        })
     })
 }
 
@@ -475,12 +532,31 @@ async fn turn_routines(target: &RoutineContextFor<'_>) -> AppResult<Option<Strin
         && keyword_cue(&input.content)
         && !names_a_routine(&input.content)
         && offer_is_due(ctx, owner).await?;
-    Ok(routines_message(
+    let message = routines_message(
         &routines,
         waiting.as_ref().map(|waiting| &waiting.draft),
         offer,
         &athletes,
-    ))
+    );
+    // The unusual-break routine is an athlete's own: it is spoken of only in
+    // their own conversation.
+    let breaks = if *seat == TurnSeat::Subject {
+        breaks_note(ctx, input, owner).await?
+    } else {
+        None
+    };
+    Ok(with_breaks(message, breaks))
+}
+
+/// `message` ending on the line about the unusual-break routine, when there
+/// is one to write: a message of its own when there was nothing else to
+/// tell.
+fn with_breaks(message: Option<String>, breaks: Option<&str>) -> Option<String> {
+    let Some(breaks) = breaks else {
+        return message;
+    };
+    let lead = message.unwrap_or_else(|| ROUTINES_CONTEXT_LEAD.to_owned());
+    Some(format!("{lead}\n{breaks}"))
 }
 
 /// Whether an unprompted offer may be made to `owner` now: they are under
@@ -553,6 +629,69 @@ mod tests {
             subject: None,
             cue: Cue::Keyword,
         }
+    }
+
+    #[test]
+    fn talk_of_a_break_or_a_reprise_is_a_cue_and_talk_of_a_ride_is_not() {
+        for cue in [
+            "I took a break after the marathon",
+            "I haven't trained in two weeks",
+            "I stopped training in October",
+            "Feeling out of rhythm lately",
+            "How do I go about getting back into it?",
+            "I had some time off with the kids",
+            "J'ai fait une pause depuis la course",
+            "Deux semaines d'arrêt, je repars de zéro",
+            "Je ne me suis pas entraîné depuis dix jours",
+            "Je n'ai plus de rythme",
+            "Comment gérer ma reprise ?",
+            "J'ai du mal à reprendre",
+        ] {
+            assert!(
+                break_cue(cue),
+                "bug: `{cue}` talks about a break and is not read as one"
+            );
+        }
+        for other in [
+            "How was my ride yesterday?",
+            "What should I eat for breakfast before the race?",
+            "Plan my week",
+            "Mon entraînement d'hier était comment ?",
+            "I trained every day this week",
+        ] {
+            assert!(
+                !break_cue(other),
+                "bug: `{other}` says nothing of a break and is read as a cue"
+            );
+        }
+    }
+
+    #[test]
+    fn the_breaks_line_ends_the_message_or_stands_alone() {
+        assert_eq!(
+            with_breaks(None, None),
+            None,
+            "bug: a turn with nothing to tell is sent a routines message"
+        );
+        assert_eq!(
+            with_breaks(None, Some("breaks: available")).as_deref(),
+            Some("Routines for this turn:\nbreaks: available"),
+            "bug: the breaks line alone is not led by the platform's own marker"
+        );
+        assert_eq!(
+            with_breaks(
+                Some("Routines for this turn:\noffer: yes".to_owned()),
+                Some("breaks: on")
+            )
+            .as_deref(),
+            Some("Routines for this turn:\noffer: yes\nbreaks: on"),
+            "bug: the breaks line does not end the routines message"
+        );
+        assert_eq!(
+            with_breaks(Some("Routines for this turn:\noffer: yes".to_owned()), None).as_deref(),
+            Some("Routines for this turn:\noffer: yes"),
+            "bug: a message with no breaks line was changed"
+        );
     }
 
     #[test]

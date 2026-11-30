@@ -32,6 +32,8 @@ use uuid::Uuid;
 use super::check_in::{CheckInCadence, CHECK_IN_HOUR, CHECK_IN_WINDOW_HOURS};
 use super::TenantId;
 
+/// The grant behind the unusual-break routine.
+mod baseline;
 /// A routine its owner built with the agent, and the draft that validates one.
 mod custom;
 /// Which landed activities fire a routine.
@@ -39,6 +41,7 @@ mod event;
 /// What the gates do to each kind's firing.
 mod policy;
 
+pub use baseline::{BaselineGrant, BREAK_BASELINE_PURPOSE};
 pub use custom::{CustomDraft, CustomRoutine, CustomSettings, DraftRefusal};
 pub use event::{ActivityFilter, EVENT_MIN_MINUTES};
 pub use policy::{ConversationReach, DailyCap, GatePolicy, TriggerKind, WhenCaught};
@@ -62,6 +65,18 @@ pub const MORNING_BRIEF_HOUR: u32 = 9;
 /// How long after its slot a morning brief may still go out: a brief that
 /// could not go out by mid-morning is no longer a morning brief.
 const MORNING_BRIEF_WINDOW_HOURS: u32 = 3;
+
+/// The local hour the unusual-break routine checks at until its owner
+/// changes it.
+///
+/// The first whole hour after the check-in's own [`CHECK_IN_HOUR`], so the
+/// two never race for the same minute and the check-in keeps the first place
+/// under the daily cap.
+pub const BASELINE_NUDGE_HOUR: u32 = 9;
+
+/// How long after its slot the unusual-break routine may still speak: a
+/// morning's count told in the afternoon is no longer that morning's.
+const BASELINE_NUDGE_WINDOW_HOURS: u32 = 3;
 
 /// How long after its slot a routine built with the agent may still go out.
 /// Shorter than a built-in's: one set for 23:00 and held back by quiet hours
@@ -105,15 +120,22 @@ pub enum RoutineKind {
     /// The reaction to a workout a live sync just landed, one per athlete
     /// (carnet#1486): fired by the landing, never on a schedule.
     ActivityLanded,
+    /// The unusual-break routine of an athlete with no human coach
+    /// (carnet#1793): every morning it scores their current break against
+    /// their own pattern and tells them, once per break, when it is longer
+    /// than any before it. It exists only once its owner turned it on from
+    /// its card, and its active row is their consent ([`BaselineGrant`]).
+    BaselineNudge,
 }
 
 impl RoutineKind {
     /// Every kind.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::CheckIn,
         Self::MorningBrief,
         Self::Custom,
         Self::ActivityLanded,
+        Self::BaselineNudge,
     ];
 
     /// The stored spelling. Persisted: rows carry it, so it never changes.
@@ -124,6 +146,7 @@ impl RoutineKind {
             Self::MorningBrief => "morning_brief",
             Self::Custom => "custom",
             Self::ActivityLanded => "activity_landed",
+            Self::BaselineNudge => "baseline_nudge",
         }
     }
 
@@ -144,6 +167,7 @@ impl RoutineKind {
             Self::MorningBrief => Elapsed::hours(i64::from(MORNING_BRIEF_WINDOW_HOURS)),
             Self::Custom => Elapsed::hours(i64::from(CUSTOM_WINDOW_HOURS)),
             Self::ActivityLanded => Elapsed::ZERO,
+            Self::BaselineNudge => Elapsed::hours(i64::from(BASELINE_NUDGE_WINDOW_HOURS)),
         }
     }
 
@@ -153,7 +177,7 @@ impl RoutineKind {
     #[must_use]
     pub const fn listed_to_owner(self) -> bool {
         match self {
-            Self::CheckIn | Self::MorningBrief | Self::Custom => true,
+            Self::CheckIn | Self::MorningBrief | Self::Custom | Self::BaselineNudge => true,
             Self::ActivityLanded => false,
         }
     }
@@ -681,6 +705,26 @@ mod tests {
             (RoutineKind::Custom.as_str(), RoutineScope::Athlete.as_str()),
             ("custom", "athlete"),
             "bug: a stored spelling changed under rows that carry it"
+        );
+    }
+
+    #[test]
+    fn the_baseline_nudge_reads_back_its_stored_spelling() {
+        // Persisted: rows carry this spelling, and dravr-contremaitre's
+        // routine events name it.
+        assert_eq!(
+            RoutineKind::parse("baseline_nudge"),
+            Some(RoutineKind::BaselineNudge),
+            "bug: a row of kind `baseline_nudge` no longer reads as the unusual-break routine"
+        );
+        assert_eq!(
+            RoutineKind::BaselineNudge.as_str(),
+            "baseline_nudge",
+            "bug: the stored spelling changed under rows that carry it"
+        );
+        assert!(
+            RoutineKind::BaselineNudge.listed_to_owner(),
+            "bug: the unusual-break routine is hidden from the owner who must be able to stop it"
         );
     }
 

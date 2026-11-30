@@ -129,6 +129,15 @@ pub trait CheckInAnswerRepository: Send + Sync {
         user_id: Uuid,
     ) -> AppResult<Option<StoredCheckInAnswer>>;
 
+    /// `user_id`'s answers for `since` of their calendar and every day after
+    /// it, oldest first.
+    async fn answers_since(
+        &self,
+        tenant_id: TenantId,
+        user_id: Uuid,
+        since: CivilDate,
+    ) -> AppResult<Vec<StoredCheckInAnswer>>;
+
     /// Store the day's first answer. `None` when the day already has one.
     async fn insert_answer(
         &self,
@@ -194,6 +203,15 @@ pub(crate) const LATEST_ANSWER_SQL: &str = concat!(
     answer_columns!(),
     " FROM check_in_answers WHERE tenant_id = $1 AND user_id = $2",
     " ORDER BY local_date DESC LIMIT 1"
+);
+
+/// `$3` the first local day read. `local_date` is an ISO day, so it orders as
+/// text.
+pub(crate) const ANSWERS_SINCE_SQL: &str = concat!(
+    "SELECT ",
+    answer_columns!(),
+    " FROM check_in_answers WHERE tenant_id = $1 AND user_id = $2 AND local_date >= $3",
+    " ORDER BY local_date"
 );
 
 /// `$4` the local day, `$5`–`$10` the answer's columns, `$11` now. The day's
@@ -459,6 +477,28 @@ macro_rules! impl_check_in_answer_repository {
                     .as_ref()
                     .map(check_in_answer_from_row)
                     .transpose()
+            }
+
+            async fn answers_since(
+                &self,
+                tenant_id: TenantId,
+                user_id: Uuid,
+                since: CivilDate,
+            ) -> AppResult<Vec<StoredCheckInAnswer>> {
+                sqlx::query(ANSWERS_SINCE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(user_id))
+                    .bind(since.to_string())
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!(
+                            "Failed to read the check-in answers since a day: {e}"
+                        ))
+                    })?
+                    .iter()
+                    .map(check_in_answer_from_row)
+                    .collect()
             }
 
             async fn insert_answer(

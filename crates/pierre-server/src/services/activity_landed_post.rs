@@ -152,9 +152,10 @@ impl SkipReason {
         match reason {
             HoldReason::QuietHours => Self::QuietHours,
             HoldReason::MidConversation => Self::MidConversation,
-            HoldReason::WindowPassed | HoldReason::DailyCap | HoldReason::Unattempted => {
-                Self::NothingAttempted
-            }
+            HoldReason::WindowPassed
+            | HoldReason::DailyCap
+            | HoldReason::Unattempted
+            | HoldReason::DataNotFresh => Self::NothingAttempted,
         }
     }
 }

@@ -36,17 +36,17 @@ use crate::repositories::{
     PlanChangeEventRepository, PlatformPostClaimRepository, PlaybookRepository,
     PreApprovedEmailRepository, PrescribedWorkoutRepository, ProfileRepository,
     ProviderConnectionRepository, ProviderDataRepository, PushedDataRepository, RecipeRepository,
-    RecoveryRepository, ResumableTurnRepository, RouteSummaryRepository, RoutineRepository,
-    RoutineRunRepository, SecurityRepository, SeederRepository, SessionRefreshTokenRepository,
-    ShortLinkRepository, SignupCodeRepository, SignupCohortRepository, SleepRepository,
-    StoreListingsRepository, StravaSeatReclaimWarningRepository, SubscriptionsRepository,
-    SyncCursorRepository, SystemSettingsRepository, TenantRepository, ToolSelectionRepository,
-    TrainingHistoryRepository, TrainingPlanRepository, UnitPreferencesRepository,
-    UploadedActivityFileRepository, UsageCounterRepository, UsageRepository,
-    UseCaseExposureRepository, UserExportBundleRepository, UserExportRepository,
-    UserInvitationRepository, UserMcpTokenRepository, UserOnboardingRepository,
-    UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository, UserRepository,
-    UserTierOverrideRepository, UserToolOverrideRepository, WeatherCacheRepository,
+    RecoveryRepository, ResumableTurnRepository, RouteSummaryRepository, RoutineConsentRepository,
+    RoutineRepository, RoutineRunRepository, SecurityRepository, SeederRepository,
+    SessionRefreshTokenRepository, ShortLinkRepository, SignupCodeRepository,
+    SignupCohortRepository, SleepRepository, StoreListingsRepository,
+    StravaSeatReclaimWarningRepository, SubscriptionsRepository, SyncCursorRepository,
+    SystemSettingsRepository, TenantRepository, ToolSelectionRepository, TrainingHistoryRepository,
+    TrainingPlanRepository, UnitPreferencesRepository, UploadedActivityFileRepository,
+    UsageCounterRepository, UsageRepository, UseCaseExposureRepository, UserExportBundleRepository,
+    UserExportRepository, UserInvitationRepository, UserMcpTokenRepository,
+    UserOnboardingRepository, UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository,
+    UserRepository, UserTierOverrideRepository, UserToolOverrideRepository, WeatherCacheRepository,
     WebsiteSignInTokenRepository, WorkerRunRepository, WorkoutTemplateRepository,
 };
 use dravr_riviere::TimeSeriesStore;
@@ -177,6 +177,9 @@ pub struct RepositoryRegistry {
     pub routines: Arc<dyn RoutineRepository>,
     /// What each firing of a routine did, and the athletes a brief listed
     pub routine_runs: Arc<dyn RoutineRunRepository>,
+    /// The unusual-break routine's switch and its consent receipts
+    /// (carnet#1793): a grant or a withdrawal moves both in one transaction
+    pub routine_consents: Arc<dyn RoutineConsentRepository>,
     /// The athletes' in-app feedback threads with the Dravr team (carnet#1235)
     pub feedback_messages: Arc<dyn FeedbackMessageRepository>,
     /// The T2–T3 health records imports and lab documents yield (carnet#1544)
@@ -414,6 +417,7 @@ impl RepositoryRegistry {
             athlete_notice_claims: db.clone(),
             routines: db.clone(),
             routine_runs: db.clone(),
+            routine_consents: db.clone(),
             feedback_messages: db.clone(),
             health_records: db.clone(),
             user_onboarding: db.clone(),
@@ -543,6 +547,7 @@ impl RepositoryRegistry {
             athlete_notice_claims: db.clone(),
             routines: db.clone(),
             routine_runs: db.clone(),
+            routine_consents: db.clone(),
             feedback_messages: db.clone(),
             health_records: db.clone(),
             user_onboarding: db.clone(),

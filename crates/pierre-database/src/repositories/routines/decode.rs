@@ -133,7 +133,9 @@ impl RoutineColumns {
                 (kind, trigger),
                 (RoutineKind::Custom, _)
                     | (
-                        RoutineKind::CheckIn | RoutineKind::MorningBrief,
+                        RoutineKind::CheckIn
+                            | RoutineKind::MorningBrief
+                            | RoutineKind::BaselineNudge,
                         TriggerKind::Schedule
                     )
                     | (RoutineKind::ActivityLanded, TriggerKind::ActivityLanded)
@@ -266,6 +268,47 @@ mod tests {
         assert!(
             routine.schedule().is_some(),
             "bug: a daily 08:00 check-in reads back with no schedule"
+        );
+    }
+
+    #[test]
+    fn a_nudge_row_reads_back_with_its_hour() {
+        let columns = RoutineColumns {
+            kind: "baseline_nudge".to_owned(),
+            local_hour: 7,
+            ..check_in_columns()
+        };
+        let DecodedRoutine::Known(routine) = columns.into_routine().unwrap() else {
+            panic!("bug: an unusual-break row was left out of the read");
+        };
+        assert_eq!(
+            routine.kind,
+            RoutineKind::BaselineNudge,
+            "bug: an unusual-break row read back as another kind"
+        );
+        assert_eq!(
+            routine
+                .schedule()
+                .map(|schedule| (schedule.days(), schedule.hour())),
+            Some((Weekdays::EVERY_DAY, 7)),
+            "bug: an unusual-break row lost the hour its owner chose, or its every-day schedule"
+        );
+        assert_eq!(
+            (routine.custom, routine.subject),
+            (None, None),
+            "bug: an unusual-break row read back with an instruction or an athlete"
+        );
+        let on_activity = RoutineColumns {
+            kind: "baseline_nudge".to_owned(),
+            trigger_kind: "activity_landed".to_owned(),
+            ..check_in_columns()
+        };
+        assert!(
+            matches!(
+                on_activity.into_routine().unwrap(),
+                DecodedRoutine::Unknown(_)
+            ),
+            "bug: an unusual-break row an activity fires was read as a routine"
         );
     }
 

@@ -19,7 +19,11 @@
 //!   `<routine id>:<provider>:<activity id>`, owed once: a claim marked
 //!   posted is never retaken, and one that never posted is retaken only by
 //!   a landing of the same activity after [`POST_CLAIM_LEASE`], when the
-//!   firing holding it is presumed gone.
+//!   firing holding it is presumed gone;
+//! - the unusual-break routine claims the break it tells
+//!   ([`RoutineClaim::once`]), keyed by
+//!   `<routine id>:break:<last training day>`, owed once in the same way: a
+//!   break is told once, and a new session starts a new one.
 //!
 //! A turn that ran keeps the claim even when its reply was withheld, so a
 //! wake delivered twice, or an activity landing twice at once, costs one
@@ -121,12 +125,30 @@ impl<'a> RoutineClaim<'a> {
         session: &LandedSession,
         now: Timestamp,
     ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
-        // A routine's id and a provider key never contain ':', so the triple
-        // is unambiguous even when the activity's id carries one.
-        let subject = format!(
-            "{}:{}:{}",
-            routine.id, session.provider, session.activity_id
-        );
+        // A provider key never contains ':', so the pair is unambiguous even
+        // when the activity's id carries one.
+        let key = format!("{}:{}", session.provider, session.activity_id);
+        Self::once(resources, routine, &key, now).await
+    }
+
+    /// Claim `routine`'s one firing for `key`, whatever it names: owed once,
+    /// as [`Self::activity`] is.
+    ///
+    /// The claim is filed under `<routine id>:<key>`. A routine's id never
+    /// contains ':', so its claims cannot be mistaken for another routine's.
+    ///
+    /// # Errors
+    ///
+    /// [`ClaimRefusal::AlreadyClaimed`] when the routine already ran for
+    /// `key` or is running for it, and [`ClaimRefusal::Failed`] when the
+    /// claim could not be attempted.
+    pub(crate) async fn once(
+        resources: &'a ServerContext,
+        routine: &Routine,
+        key: &str,
+        now: Timestamp,
+    ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
+        let subject = format!("{}:{key}", routine.id);
         let claimed = resources
             .common
             .repos
@@ -150,7 +172,7 @@ impl<'a> RoutineClaim<'a> {
             }),
             Ok(None) => Err(ClaimRefusal::AlreadyClaimed),
             Err(e) => {
-                warn!(error = %e, routine_id = %routine.id, "Routine: the activity's claim failed");
+                warn!(error = %e, routine_id = %routine.id, "Routine: the firing's claim failed");
                 Err(ClaimRefusal::Failed)
             }
         }

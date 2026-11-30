@@ -229,6 +229,8 @@ pub mod recipes;
 pub mod resumable_turns;
 /// `RouteSummaryRepository`: cached GPX terrain + climbs JSON per activity
 pub mod route_summaries;
+/// Repository trait for the unusual-break routine's switch and its consent receipts.
+pub mod routine_consent;
 /// Repository trait for what each firing of a routine did (ADR-036).
 pub mod routine_runs;
 /// Repository trait for routines and when each fires next (ADR-036).
@@ -456,6 +458,12 @@ pub use pushed_data::*;
 pub use recipes::*;
 pub use resumable_turns::*;
 pub use route_summaries::*;
+pub use routine_consent::{
+    BaselineWithdrawal, ConsentEvent, ConsentEventKind, Granted, NewBaselineGrant,
+    RoutineConsentRepository, Withdrawal, Withdrawn, CONSENT_SOURCE_ACCOUNT_RESET,
+    CONSENT_SOURCE_CARD, CONSENT_SOURCE_CHAT_CARD, CONSENT_SOURCE_RECONCILE,
+    CONSENT_SOURCE_SETTINGS,
+};
 pub use routine_runs::{ListedItem, NewRoutineRun, RoutineRunRepository};
 pub use routines::{
     Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NextFiring, RoutineChange,
