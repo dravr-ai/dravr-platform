@@ -4206,8 +4206,31 @@
         "fitness": "Estimations de la condition physique",
         "recoveryDaily": "Récupération quotidienne",
         "profile": "Profil",
-        "labs": "Résultats de laboratoire"
-      }
+        "labs": "Résultats de laboratoire",
+        "vitals": "Signes vitaux",
+        "reports": "Rapports cliniques",
+        "medications": "Médicaments",
+        "conditions": "Problèmes de santé",
+        "allergies": "Allergies",
+        "immunizations": "Vaccinations",
+        "procedures": "Interventions"
+      },
+      "lastsHour": "L’accès prend fin {0} heure après votre autorisation.",
+      "lastsDay": "L’accès prend fin {0} jour après votre autorisation.",
+      "express": "Renseignements personnels sensibles demandés : {2}. En choisissant {0}, vous consentez expressément à ce que Dravr les communique à {1}."
+    },
+    "signIn": {
+      "stepUpReason": "{0} a demandé des données de santé sensibles. Connectez-vous pour confirmer qu’il s’agit bien de vous, même si votre session Dravr est déjà ouverte."
+    },
+    "agentWrite": {
+      "title": "{0} demande à vous proposer des données à vérifier",
+      "proposes": "{0} peut vous proposer ces données à vérifier",
+      "review": "Rien de ce qu'il envoie n'est utilisé avant que vous le confirmiez",
+      "rate": "Jusqu'à {0} données par jour",
+      "rateHourly": "et {0} requêtes par heure",
+      "until": "Jusqu'au {0}",
+      "fieldsTitle": "Ce que chaque donnée peut contenir :",
+      "revokedHint": "Cette appli ne peut plus proposer de dossiers. Ce qu’elle a déjà proposé reste ici pour que tu décides."
     }
   },
   "onboarding": {
@@ -5009,7 +5032,8 @@
         "agentBlurb": "Tes dossiers de santé (tes réponses au questionnaire médical, tes blessures, résultats de laboratoire, dossiers cliniques, glycémie), tes dossiers de santé intime (suivi du cycle, santé mentale et reproductive), tes notes et la mémoire de ton agent restent fermés à l’IA, ton agent Dravr compris, tant que tu ne les autorises pas ici. Ton coach humain lit tes dossiers de santé seulement si tu les partages aussi dans ton groupe, et jamais tes dossiers de santé intime. Tu vois toujours tout dans l’application. Retirer l’autorisation arrête l’utilisation par l’IA immédiatement.",
         "agentT2Label": "Autoriser mon agent IA à lire mes dossiers de santé (réponses au questionnaire médical, blessures, résultats de laboratoire, dossiers cliniques, glycémie)",
         "agentT3Label": "Autoriser l’IA à lire mes notes, la mémoire de mon agent et mes dossiers de santé intime (suivi du cycle, santé mentale et reproductive)",
-        "agentT3Hint": "Vaut pour ton agent Dravr et pour les applications d’IA que tu connectes à Dravr, comme Claude ou ChatGPT. Sans cette autorisation, ton agent ne se souvient pas de ce que tu lui as dit dans vos conversations précédentes."
+        "agentT3Hint": "Vaut pour ton agent Dravr et pour les applications d’IA que tu connectes à Dravr, comme Claude ou ChatGPT. Sans cette autorisation, ton agent ne se souvient pas de ce que tu lui as dit dans vos conversations précédentes.",
+        "agentT3HintAgentOnly": "Vaut seulement pour ton agent Dravr. Les applications d’IA que tu connectes à Dravr, comme Claude ou ChatGPT, ne lisent jamais tes notes, la mémoire de ton agent ni tes dossiers de santé intime, quel que soit ton choix ici. Sans cette autorisation, ton agent ne se souvient pas de ce que tu lui as dit dans vos conversations précédentes."
       },
       "agentPrompt": {
         "title": "Ton agent peut-il se souvenir de toi?",
@@ -5019,7 +5043,8 @@
         "save": "Enregistrer mon choix",
         "notNow": "Pas maintenant",
         "saved": "Enregistré. Tu peux changer ce choix en tout temps dans les réglages Confidentialité et données.",
-        "failed": "Impossible d’enregistrer ton choix. Réessaie."
+        "failed": "Impossible d’enregistrer ton choix. Réessaie.",
+        "memoryLabelAgentOnly": "Autoriser mon agent à utiliser sa mémoire et mes notes : ce que je lui ai dit, mes objectifs et mes préférences. Cela permet aussi à mon agent Dravr de lire mes dossiers de santé intime (suivi du cycle, santé mentale et reproductive). Les applications d’IA que je connecte à Dravr, comme Claude ou ChatGPT, n’y ont jamais accès."
       }
     },
     "garminConsent": {
@@ -5844,7 +5869,12 @@
     "grantEventEndedByApp": "Arrêtée par l’application",
     "grantEventEndedByDravr": "Arrêtée par Dravr",
     "grantEventExpired": "Expirée",
-    "connectedAppsStepUpChild": "Ainsi qu’un accès ponctuel à vos dossiers de santé, jusqu’à {{time}}"
+    "connectedAppsStepUpChild": "Ainsi qu’un accès ponctuel à vos dossiers de santé, jusqu’à {{time}}",
+    "connectedAppsStepUpStreams": "Données lisibles : {{streams}}",
+    "connectedAppsStepUpDeclaredRequest": "Seules les requêtes de cette application affirment qu’elle traite les dossiers de santé avec soin. Dravr ne peut pas vérifier cette affirmation.",
+    "connectedAppsStepUpDeclaredCimd": "Les informations publiées par cette application affirment qu’elle traite les dossiers de santé avec soin. Dravr ne peut pas vérifier cette affirmation.",
+    "connectedAppsStepUpAssessed": "Dravr a examiné la façon dont cette application traite les dossiers de santé.",
+    "connectedAppsAgentWrite": "Peut proposer des dossiers que tu examines"
   },
   "usage": {
     "counter": {
@@ -6204,5 +6234,103 @@
       "injury": "blessure",
       "travel": "voyage"
     }
+  },
+  "healthFields": {
+    "abatement_at": "Résolu le",
+    "active_time_s": "Temps actif",
+    "administrative_gender": "Genre",
+    "avg_hr": "Fréquence cardiaque moyenne",
+    "avg_hrv_ms": "VFC moyenne",
+    "avg_power_w": "Puissance moyenne",
+    "avg_resp_rate": "Fréquence respiratoire moyenne",
+    "avg_speed_mps": "Vitesse moyenne",
+    "avg_spo2_pct": "Oxygène sanguin moyen",
+    "awake_s": "Temps éveillé",
+    "awakenings": "Réveils",
+    "birth_year": "Année de naissance",
+    "bmi": "Indice de masse corporelle",
+    "body_fat_pct": "Masse grasse",
+    "category": "Catégorie",
+    "clinical_status": "Statut clinique",
+    "code": "Code",
+    "code_system": "Système de codes",
+    "conclusion_codes": "Codes de conclusion",
+    "criticality": "Gravité",
+    "deep_s": "Sommeil profond",
+    "distance_m": "Distance",
+    "dose_number": "Numéro de dose",
+    "dose_unit": "Unité de dose",
+    "dose_value": "Dose",
+    "duration_s": "Durée",
+    "effective_at": "Date et heure",
+    "effective_end": "Date de fin",
+    "efficiency_pct": "Efficacité du sommeil",
+    "elevation_gain_m": "Dénivelé positif",
+    "energy_active_kcal": "Énergie active",
+    "energy_kcal": "Énergie",
+    "energy_total_kcal": "Énergie totale",
+    "fatigue": "Fatigue",
+    "fitness": "Forme physique",
+    "floors": "Étages montés",
+    "form": "Fraîcheur",
+    "ftp_w": "FTP",
+    "height_m": "Taille",
+    "hrv_method": "Méthode de VFC",
+    "hrv_rmssd_ms": "VFC (RMSSD)",
+    "hrv_sdnn_ms": "VFC (SDNN)",
+    "hrv_window": "Mesure de la VFC",
+    "indoor": "À l’intérieur",
+    "injury": "Blessure",
+    "is_nap": "Sieste",
+    "issued_at": "Émis le",
+    "laps": "Tours",
+    "latency_s": "Temps d’endormissement",
+    "light_s": "Sommeil léger",
+    "load": "Charge d’entraînement",
+    "local_date": "Jour",
+    "lowest_hr": "Fréquence cardiaque la plus basse",
+    "lthr": "Fréquence cardiaque au seuil lactique",
+    "max_hr": "Fréquence cardiaque maximale",
+    "min_hr": "Fréquence cardiaque minimale",
+    "moving_time_s": "Temps en mouvement",
+    "normalized_power_w": "Puissance normalisée",
+    "preferred_units": "Unités préférées",
+    "primary_sports": "Sports principaux",
+    "ramp_rate": "Taux de progression",
+    "reaction_codes": "Réactions",
+    "rem_s": "Sommeil paradoxal",
+    "resource_type": "Type de dossier",
+    "resp_rate": "Fréquence respiratoire",
+    "resting_hr": "Fréquence cardiaque au repos",
+    "route_code": "Voie d’administration",
+    "scheme": "Échelle",
+    "score": "Score",
+    "scores": "Scores",
+    "skin_temp_delta_c": "Variation de la température cutanée",
+    "soreness": "Courbatures",
+    "spo2_pct": "Oxygène sanguin",
+    "sport": "Sport",
+    "status": "Statut",
+    "steps": "Pas",
+    "sub_sport": "Discipline",
+    "threshold_pace_s_per_km": "Allure au seuil",
+    "time_in_bed_s": "Temps au lit",
+    "timing_code": "Moment de la prise",
+    "total_sleep_s": "Sommeil total",
+    "type": "Type",
+    "verification_status": "Statut de vérification",
+    "vo2max_ml_kg_min": "VO2max",
+    "weight_kg": "Poids"
+  },
+  "agentProposals": {
+    "title": "Dossiers proposés",
+    "empty": "Rien n’attend ta vérification.",
+    "proposedBy": "Proposé par {{name}}",
+    "confirm": "Confirmer",
+    "reject": "Rejeter",
+    "confirmAll": "Tout confirmer de {{name}}",
+    "rejectAll": "Tout rejeter de {{name}}",
+    "confirmed": "Confirmé",
+    "rejected": "Rejeté"
   }
 }

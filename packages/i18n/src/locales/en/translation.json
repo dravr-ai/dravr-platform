@@ -4206,8 +4206,31 @@
         "fitness": "Fitness estimates",
         "recoveryDaily": "Daily recovery",
         "profile": "Profile",
-        "labs": "Lab results"
-      }
+        "labs": "Lab results",
+        "vitals": "Vital signs",
+        "reports": "Clinical reports",
+        "medications": "Medications",
+        "conditions": "Conditions",
+        "allergies": "Allergies",
+        "immunizations": "Immunizations",
+        "procedures": "Procedures"
+      },
+      "lastsHour": "Access ends {0} hour after you allow it.",
+      "lastsDay": "Access ends {0} day after you allow it.",
+      "express": "Sensitive personal information requested: {2}. By choosing {0} you expressly consent to Dravr sharing it with {1}."
+    },
+    "signIn": {
+      "stepUpReason": "{0} asked for sensitive health data. Sign in to confirm it is you, even if you are already signed in to Dravr."
+    },
+    "agentWrite": {
+      "title": "{0} asks to propose records for you to review",
+      "proposes": "{0} may propose these records for you to review",
+      "review": "Nothing it sends is used until you confirm it",
+      "rate": "Up to {0} records a day",
+      "rateHourly": "and {0} requests an hour",
+      "until": "Until {0}",
+      "fieldsTitle": "What each record may hold:",
+      "revokedHint": "This app can no longer propose records. What it already proposed stays here for you to decide."
     }
   },
   "onboarding": {
@@ -5009,7 +5032,8 @@
         "agentBlurb": "Your health records (your medical screening answers, injuries, lab results, clinical records, blood glucose), your intimate health records (cycle tracking, mental and reproductive health), your notes and your agent's memory stay off limits to AI, your Dravr agent included, until you allow them here. Your human coach reads your health records only when you also share them in your group, and never your intimate health records. You still see everything in the app. Withdrawing stops AI use at once.",
         "agentT2Label": "Let my AI agent read my health records (medical screening answers, injuries, lab results, clinical records, blood glucose)",
         "agentT3Label": "Let AI read my notes, my agent's memory and my intimate health records (cycle tracking, mental and reproductive health)",
-        "agentT3Hint": "Covers your Dravr agent and the AI apps you connect to Dravr, such as Claude or ChatGPT. Without it, your agent does not remember what you told it in earlier conversations."
+        "agentT3Hint": "Covers your Dravr agent and the AI apps you connect to Dravr, such as Claude or ChatGPT. Without it, your agent does not remember what you told it in earlier conversations.",
+        "agentT3HintAgentOnly": "Covers your Dravr agent only. AI apps you connect to Dravr, such as Claude or ChatGPT, never read your notes, your agent's memory or your intimate health records, whatever you choose here. Without it, your agent does not remember what you told it in earlier conversations."
       },
       "agentPrompt": {
         "title": "Should your agent remember you?",
@@ -5019,7 +5043,8 @@
         "save": "Save my choice",
         "notNow": "Not now",
         "saved": "Saved. You can change this at any time in Privacy & Data settings.",
-        "failed": "Your choice could not be saved. Try again."
+        "failed": "Your choice could not be saved. Try again.",
+        "memoryLabelAgentOnly": "Let my agent use its memory and my notes: what I told it, my goals and preferences. This also lets my Dravr agent read my intimate health records (cycle tracking, mental and reproductive health). AI apps I connect to Dravr, such as Claude or ChatGPT, never read any of these."
       }
     },
     "garminConsent": {
@@ -5844,7 +5869,12 @@
     "grantEventEndedByApp": "Ended by the app",
     "grantEventEndedByDravr": "Ended by Dravr",
     "grantEventExpired": "Expired",
-    "connectedAppsStepUpChild": "Plus a one-off look at your health records, until {{time}}"
+    "connectedAppsStepUpChild": "Plus a one-off look at your health records, until {{time}}",
+    "connectedAppsStepUpStreams": "It can read: {{streams}}",
+    "connectedAppsStepUpDeclaredRequest": "Only this app’s own requests say it handles health records with care. Dravr cannot check that claim.",
+    "connectedAppsStepUpDeclaredCimd": "This app’s published details say it handles health records with care. Dravr cannot check that claim.",
+    "connectedAppsStepUpAssessed": "Dravr has reviewed how this app handles health records.",
+    "connectedAppsAgentWrite": "May propose records for you to review"
   },
   "usage": {
     "counter": {
@@ -6204,5 +6234,103 @@
       "injury": "injury",
       "travel": "travel"
     }
+  },
+  "healthFields": {
+    "abatement_at": "Resolved on",
+    "active_time_s": "Active time",
+    "administrative_gender": "Gender",
+    "avg_hr": "Average heart rate",
+    "avg_hrv_ms": "Average HRV",
+    "avg_power_w": "Average power",
+    "avg_resp_rate": "Average breathing rate",
+    "avg_speed_mps": "Average speed",
+    "avg_spo2_pct": "Average blood oxygen",
+    "awake_s": "Time awake",
+    "awakenings": "Awakenings",
+    "birth_year": "Year of birth",
+    "bmi": "Body mass index",
+    "body_fat_pct": "Body fat",
+    "category": "Category",
+    "clinical_status": "Clinical status",
+    "code": "Code",
+    "code_system": "Code system",
+    "conclusion_codes": "Conclusion codes",
+    "criticality": "Criticality",
+    "deep_s": "Deep sleep",
+    "distance_m": "Distance",
+    "dose_number": "Dose number",
+    "dose_unit": "Dose unit",
+    "dose_value": "Dose",
+    "duration_s": "Duration",
+    "effective_at": "Date and time",
+    "effective_end": "End date",
+    "efficiency_pct": "Sleep efficiency",
+    "elevation_gain_m": "Elevation gain",
+    "energy_active_kcal": "Active energy",
+    "energy_kcal": "Energy",
+    "energy_total_kcal": "Total energy",
+    "fatigue": "Fatigue",
+    "fitness": "Fitness",
+    "floors": "Floors climbed",
+    "form": "Form",
+    "ftp_w": "FTP",
+    "height_m": "Height",
+    "hrv_method": "HRV method",
+    "hrv_rmssd_ms": "HRV (RMSSD)",
+    "hrv_sdnn_ms": "HRV (SDNN)",
+    "hrv_window": "HRV measured",
+    "indoor": "Indoors",
+    "injury": "Injury",
+    "is_nap": "Nap",
+    "issued_at": "Issued on",
+    "laps": "Laps",
+    "latency_s": "Time to fall asleep",
+    "light_s": "Light sleep",
+    "load": "Training load",
+    "local_date": "Day",
+    "lowest_hr": "Lowest heart rate",
+    "lthr": "Lactate threshold heart rate",
+    "max_hr": "Maximum heart rate",
+    "min_hr": "Minimum heart rate",
+    "moving_time_s": "Moving time",
+    "normalized_power_w": "Normalized power",
+    "preferred_units": "Preferred units",
+    "primary_sports": "Main sports",
+    "ramp_rate": "Ramp rate",
+    "reaction_codes": "Reactions",
+    "rem_s": "REM sleep",
+    "resource_type": "Record type",
+    "resp_rate": "Breathing rate",
+    "resting_hr": "Resting heart rate",
+    "route_code": "Route",
+    "scheme": "Scale",
+    "score": "Score",
+    "scores": "Scores",
+    "skin_temp_delta_c": "Skin temperature change",
+    "soreness": "Soreness",
+    "spo2_pct": "Blood oxygen",
+    "sport": "Sport",
+    "status": "Status",
+    "steps": "Steps",
+    "sub_sport": "Discipline",
+    "threshold_pace_s_per_km": "Threshold pace",
+    "time_in_bed_s": "Time in bed",
+    "timing_code": "When taken",
+    "total_sleep_s": "Total sleep",
+    "type": "Type",
+    "verification_status": "Verification status",
+    "vo2max_ml_kg_min": "VO2max",
+    "weight_kg": "Weight"
+  },
+  "agentProposals": {
+    "title": "Proposed records",
+    "empty": "Nothing is waiting for your review.",
+    "proposedBy": "Proposed by {{name}}",
+    "confirm": "Confirm",
+    "reject": "Reject",
+    "confirmAll": "Confirm all from {{name}}",
+    "rejectAll": "Reject all from {{name}}",
+    "confirmed": "Confirmed",
+    "rejected": "Rejected"
   }
 }
