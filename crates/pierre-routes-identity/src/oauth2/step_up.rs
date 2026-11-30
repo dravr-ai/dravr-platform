@@ -232,7 +232,11 @@ impl OAuth2Routes {
         let request = Self::parse_authorize_request(&resolved.params).ok()?;
         let requested =
             parse_authorization_details(request.authorization_details.as_deref()?).ok()?;
-        if !requested.preset().requires_step_up() {
+        // Only a read asks for a step-up: an agent-write detail alone never does.
+        if !requested
+            .data_access
+            .is_some_and(|read| read.preset().requires_step_up())
+        {
             warn!(
                 client_id = %request.client_id,
                 "sign-in marked as a step-up's for a request that is not one"

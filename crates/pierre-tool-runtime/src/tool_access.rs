@@ -762,7 +762,7 @@ mod tests {
             .freeze(Timestamp::now(), &Zone::utc())
             .unwrap()
             .0;
-        let ceiling = GrantCeiling::of_details("g", &details, &Zone::utc()).unwrap();
+        let ceiling = GrantCeiling::of_details("tenant", "g", &details, &Zone::utc()).unwrap();
         for transport in [Transport::McpHttp, Transport::A2a] {
             let package = Caller {
                 package: Some("grant"),
