@@ -118,6 +118,9 @@ module "workload_identity" {
   github_repo                           = var.github_repo
   deployer_service_account_name         = module.service_accounts.deployer_service_account_name
   terraform_runner_service_account_name = module.service_accounts.terraform_runner_service_account_name
+  # dravr-chantier runs this project's terraform and the platform's deploys
+  # (carnet#1908).
+  ops_repositories = ["dravr-chantier"]
 
   depends_on = [module.service_accounts]
 }
