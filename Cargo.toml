@@ -42,7 +42,7 @@ dravr-colleur = { git = "https://github.com/dravr-ai/dravr-colleur.git", tag = "
 dravr-arpenteur = { git = "https://github.com/dravr-ai/dravr-arpenteur.git", tag = "v0.2.0" }
 
 # Messaging types and channel adapters.
-dravr-canot = { git = "https://github.com/dravr-ai/dravr-canot.git", tag = "v0.15.0" }
+dravr-canot = { git = "https://github.com/dravr-ai/dravr-canot.git", tag = "v0.15.1" }
 
 # Activity history: kept originals, archive imports and the one FIT decoder.
 # Its dravr-cageux pin is a companion of this one (see its satellites.toml
