@@ -21,13 +21,12 @@ use std::future::{ready, Future};
 
 use axum::extract::{FromRequestParts, OriginalUri};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderMap};
+use axum::http::HeaderMap;
 use dravr_tronc::mcp::auth::{
     AUTHORIZATION_SCHEME_METADATA, DPOP_PROOFS_METADATA, HTTP_METHOD_METADATA,
 };
 use dravr_tronc::mcp::protocol::JsonRpcRequest;
-use dravr_tronc::mcp::transport::http::forwarded_headers;
-use dravr_tronc::server::auth::{bearer_credential, dpop_credential};
+use dravr_tronc::mcp::transport::http::{forwarded_headers, presented_credential};
 use pierre_auth::config::{self, OAuth2ServerConfig, DIALED_PROTO_HEADER};
 use pierre_auth::dpop::{DpopContext, PresentedProofs, BEARER_SCHEME, DPOP_HEADER, DPOP_SCHEME};
 use pierre_core::auth_header::is_api_key_format;
@@ -64,7 +63,7 @@ impl PresentedCall {
     /// method and path a `DPoP` proof must name.
     #[must_use]
     pub fn from_http(headers: &HeaderMap, method: &str, path: &str) -> Self {
-        let (token, mut metadata) = presented_credential(headers, method);
+        let (token, mut metadata) = presented_credential(headers, method, true);
         metadata.insert(REQUEST_PATH_METADATA.to_owned(), path.to_owned());
         Self {
             token,
@@ -101,48 +100,12 @@ impl<S: Send + Sync> FromRequestParts<S> for PresentedCall {
     }
 }
 
-/// The token the `Authorization` header presents, and the `metadata` that
-/// says how: the scheme, the HTTP method and the number of `DPoP` headers.
-///
-/// A copy of tronc's private `presented_credential`
-/// (`mcp/transport/http.rs`, 7.5.0 and 8.1.0) for a server that accepts the
-/// `DPoP` scheme, so `GET /mcp/tools` and A2A record exactly what `POST /mcp`
-/// does. Tronc branch `feature/export-presented-credential` (off main, the
-/// 8.x line) exports it; this copy is deleted for
-/// `dravr_tronc::mcp::transport::http::presented_credential` when the
-/// platform pins the release that carries it.
-fn presented_credential(
-    headers: &HeaderMap,
-    http_method: &str,
-) -> (Option<String>, HashMap<String, String>) {
-    let mut metadata = HashMap::from([
-        (HTTP_METHOD_METADATA.to_owned(), http_method.to_owned()),
-        (
-            DPOP_PROOFS_METADATA.to_owned(),
-            headers.get_all(DPOP_HEADER).iter().count().to_string(),
-        ),
-    ]);
-    let authorization = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok());
-    let presented = authorization
-        .and_then(|value| bearer_credential(value).map(|token| (BEARER_SCHEME, token)))
-        .or_else(|| {
-            authorization.and_then(|value| dpop_credential(value).map(|token| (DPOP_SCHEME, token)))
-        });
-    let token = presented.map(|(scheme, token)| {
-        metadata.insert(AUTHORIZATION_SCHEME_METADATA.to_owned(), scheme.to_owned());
-        token.to_owned()
-    });
-    (token, metadata)
-}
-
 /// Whether `headers` use `DPoP` (RFC 9449): a proof header, or a token under
 /// the `DPoP` scheme, as [`presented_credential`] reads them. A refusal then
 /// also names that scheme (§7.1).
 #[must_use]
 pub fn used_dpop(headers: &HeaderMap) -> bool {
-    let (_, metadata) = presented_credential(headers, "");
+    let (_, metadata) = presented_credential(headers, "", true);
     metadata
         .get(DPOP_PROOFS_METADATA)
         .is_some_and(|count| count != "0")
