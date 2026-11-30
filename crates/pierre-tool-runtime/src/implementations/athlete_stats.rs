@@ -205,7 +205,7 @@ impl McpTool<dyn ToolRuntime> for GetAthleteTool {
         args: Value,
     ) -> ToolResponse {
         let context = ToolExecutionContext::from_tronc(state, ctx);
-        let result: AppResult<ToolResult> = async move {
+        let result: AppResult<ToolResult> = Box::pin(async move {
             let provider_name = match resolve_provider_for_tool(&args, &context).await {
                 Ok(p) => p,
                 Err(result) => return Ok(result),
@@ -392,7 +392,7 @@ impl McpTool<dyn ToolRuntime> for GetAthleteTool {
                 ai_scope::note_served_from(&provider_name);
             }
             handler_bridge::map_universal_response("get_athlete", Ok(response))
-        }
+        })
         .await;
         tool_result_to_response(result)
     }
