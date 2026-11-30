@@ -70,3 +70,8 @@ shell.intervalsCoachKeyAction
 shell.intervalsConnectAction
 shell.intervalsCredentialsHelp
 shell.sciotteCodeRejected
+
+# The stream labels of the step-up screen, which Connected apps and the access
+# feed repeat under a one-off look (packages/ui-logic/src/grantHistory.ts,
+# stepUpLines).
+oauth.stepUp.stream.*
