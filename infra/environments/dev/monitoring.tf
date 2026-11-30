@@ -345,12 +345,6 @@ resource "google_monitoring_alert_policy" "oauth_launches_abandoned" {
     display_name = "More than one sweep in an hour found abandoned OAuth launches"
 
     condition_threshold {
-      # The threshold sits above a lone report on purpose: a single abandoned
-      # launch inside the window is a user changing their mind, and paging on
-      # it would train everyone to ignore this channel. Separate passes
-      # reporting inside one window is the outage shape. The sweeper's cadence
-      # caps how many lines a window can hold, and the threshold leaves real
-      # headroom under that cap rather than demanding a perfect run of passes.
       filter          = "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/${google_logging_metric.oauth_launches_abandoned.name}\""
       comparison      = "COMPARISON_GT"
       threshold_value = var.alert_thresholds["core.oauth_launches_abandoned.threshold"]

@@ -71,8 +71,8 @@ mcp_resource_url = "https://mcp.dravr.ai/mcp"
 # (b) the in-pod browser sign-in was CPU-hungry — GONE: the pod
 # runs no Chrome since carnet#978 (provider reads run on the session-read service, sized on
 # its own below), and the image ships none (db083300b). Neither reason holds
-# now; what remains on this CPU is the chat turns and, when the LLM chain falls
-# through to Copilot, its runtime. Whether that fits 1 vCPU is unmeasured, so the
+# now; what remains on this CPU is the chat turns and any LLM runtime the chain
+# runs in-pod. Whether that fits 1 vCPU is unmeasured, so the
 # value stands until a turn-latency check on 1 vCPU says otherwise. cpu_idle stays
 # false (ADR-019, whose reopen trigger fired on 2026-10-19 — see main.tf).
 backend_cpu    = "2"
@@ -110,9 +110,9 @@ backend_max_instances = 3
 
 # Request concurrency is 80 (Cloud Run's default), NOT 1. The old "one turn per
 # pod or it OOMs" premise was stale: a coaching turn does NOT hold two fresh
-# heavyweight children. The `copilot --acp` Node process is a single long-lived
-# SINGLETON shared across all turns (built once, kept warm), and the ACP transport
-# mutex already serializes LLM turns onto it — so concurrent chat turns per pod are
+# heavyweight children. An in-pod LLM runtime is a single long-lived process
+# shared across all turns (built once, kept warm), and its transport mutex
+# already serializes LLM turns onto it — so concurrent chat turns per pod are
 # capped by that mutex, NOT by this setting. No headless Chrome runs in this pod:
 # provider reads and their admission control live in the dedicated session-read
 # service (ADR-021 Phase 4).

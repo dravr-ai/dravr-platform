@@ -1221,9 +1221,7 @@ module "sciotte" {
 
   # Every outbound request leaves through the VPC connector and the Cloud NAT,
   # from the project's one reserved address (module.networking nat_egress_ip),
-  # not the shared Cloud Run pool. A stable egress address keeps sign-in
-  # reliable: from the shared pool about 2 of 3 fresh sign-ins did not
-  # complete (2026-11-02). Do not move this off ALL_TRAFFIC.
+  # not the shared Cloud Run pool. Do not move this off ALL_TRAFFIC.
   vpc_connector_id = module.networking.vpc_connector_id
   vpc_egress       = "ALL_TRAFFIC"
 

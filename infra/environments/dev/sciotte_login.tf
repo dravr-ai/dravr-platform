@@ -94,49 +94,36 @@ locals {
     # when a completed read was discarded. 0 disables every detail pass.
     DRAVR_SCIOTTE_MAX_DETAIL_NAVIGATIONS = "10"
 
-    # Hybrid login: selectors first, vision (Copilot screenshot reasoning) on
-    # failure — required for the Strava/Google OAuth path (validated live).
-    # COPILOT_HEADLESS_MODEL is the vision model: the service builds its
-    # analyzer from embacle's CopilotHeadlessConfig::from_env and sends each
-    # screenshot with no per-request model. claude-sonnet-5.5 is the model
-    # the chat chain's copilot_sdk tier runs (2026-10-01).
+    # Hybrid login: selectors first, vision on failure. COPILOT_HEADLESS_MODEL
+    # is the vision model: the service builds its analyzer from embacle's
+    # CopilotHeadlessConfig::from_env and sends each screenshot with no
+    # per-request model.
     DRAVR_SCIOTTE_LOGIN_MODE  = "hybrid"
     COPILOT_HEADLESS_MODEL    = "claude-sonnet-5.5"
     DRAVR_SCIOTTE_SCRIPTS_DIR = "/sciotte-scripts"
 
-    # Same denial as the API pod — embacle defaults to AutoApprove, which
-    # leaves Copilot's shell/file tools live in this container too. The vision
-    # path sends the screenshot as an inline base64 PNG (`analyze_screenshot`),
-    # so the model never needs a tool to read one.
+    # embacle defaults to AutoApprove, which would leave the runtime's
+    # shell/file tools live in this container. The vision path sends the
+    # screenshot as an inline base64 PNG (`analyze_screenshot`), so the model
+    # never needs a tool to read one.
     COPILOT_HEADLESS_PERMISSION_POLICY = "deny_all"
 
     # The browser identification string the sign-in service launches with.
-    # It states what the container runs: Chromium 155 on Linux. Unset,
-    # dravr-browser falls back to a fixed string naming another platform and
-    # version (carnet#1035). Keep the major version in step with the image's
-    # Chromium when it moves.
+    # Keep the major version in step with the image's Chromium when it moves.
     DRAVR_BROWSER_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
 
     # Credential sign-ins launch without a display, because this container
-    # has none. Unset, the service opens a windowed Chrome for them, and the
-    # sign-in page then never became usable here (2026-10-09 to 10-16); with
-    # this set a sign-in reaches the emailed-code step in 1.5 s (carnet#1035).
+    # has none.
     DRAVR_SCIOTTE_CREDENTIAL_LOGIN_HEADLESS = "true"
 
     # The login takeover (ADR-034, carnet#1508) is off: a sign-in that meets
-    # a verification step stops there with login_challenge, and Chrome runs
-    # without the takeover's lockdown policy. Since 2026-11-16 the athlete
-    # completes that step in their own browser: a provider with a sign-in
-    # connects through the sign-in extension first, then the credentials
-    # form, then OAuth when that fails (carnet#1617). Turning this on puts
-    # the verification step back inside the service, where an athlete could
-    # not complete it. Needs the service at >= 3339af3, which reads the flag.
+    # a verification step stops there with login_challenge. Needs the service
+    # at >= 3339af3, which reads the flag.
     DRAVR_SCIOTTE_TAKEOVER = "false"
   }
 
   sciotte_secret_env_vars = {
-    # Vision LLM credential (Copilot CLI), same secret the API pod uses.
-    # Request auth is the Google identity-token gate (DRAVR_SCIOTTE_AUDIENCE
+    # Vision LLM credential. Request auth is the Google identity-token gate (DRAVR_SCIOTTE_AUDIENCE
     # env above) — no shared key since the registre#36 cutover.
     COPILOT_GITHUB_TOKEN = module.secrets.secret_ids["copilot_github_token"]
   }
@@ -172,8 +159,7 @@ module "sciotte_login" {
   # may enter, exactly as on the read service.
   ingress = "INGRESS_TRAFFIC_ALL"
 
-  # A stable egress address keeps sign-in reliable: every sign-in leaves
-  # through the Cloud NAT's one reserved address, like the read service's.
+  # Egress through the VPC connector, like the read service's.
   vpc_connector_id = module.networking.vpc_connector_id
   vpc_egress       = "ALL_TRAFFIC"
 
