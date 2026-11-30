@@ -477,6 +477,29 @@ async fn a_proof_that_does_not_fit_the_request_the_token_or_the_key_is_refused()
     );
 }
 
+/// A `DPoP` header that is sent but is not visible ASCII is a malformed
+/// proof, refused as one, never reported as missing.
+#[tokio::test]
+async fn a_proof_header_that_is_not_ascii_is_refused_as_malformed() {
+    let world = world().await;
+    let client = register(&world).await;
+    let refused = push_with(&world, &client, &["proof-\u{e9}".to_owned()], &[]).await;
+    let body = refused.body_text();
+    assert_eq!(
+        refused.status(),
+        400,
+        "bug: a non-ASCII proof was admitted: {body}"
+    );
+    assert!(
+        body.contains("invalid_dpop_proof"),
+        "bug: a non-ASCII proof is not refused as a DPoP proof error: {body}"
+    );
+    assert!(
+        !body.contains("a DPoP proof is required"),
+        "bug: a non-ASCII proof that was sent is reported as missing: {body}"
+    );
+}
+
 /// A bound code is redeemed only with a proof by its key, and a refused
 /// exchange leaves it unspent; the token endpoint refuses a replayed proof
 /// and two proofs.

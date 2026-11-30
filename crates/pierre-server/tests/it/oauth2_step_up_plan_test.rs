@@ -24,7 +24,7 @@ use crate::oauth2_step_up_test::{
 
 use base64::{engine::general_purpose, Engine as _};
 use dravr_barrage::Stream;
-use dravr_tronc::dates::Zone;
+use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_core::models::{GrantApproval, GrantEvent, OAuthClientGrant};
@@ -149,12 +149,28 @@ async fn a_child_whose_total_rows_are_spent_is_refused_over_mcp() {
     .await
     .unwrap();
 
+    let hour_before = Timestamp::now().epoch_seconds().div_euclid(3600);
     let refused = read_records(&world, &token, "labs", Some("T2")).await;
+    let hour_after = Timestamp::now().epoch_seconds().div_euclid(3600);
     let text = refused.to_string();
     assert!(
         text.contains("health_budget_exhausted") && !text.contains("ferritin"),
         "bug: a child past its total rows read over /mcp: {refused}"
     );
+    for hour in [hour_before, hour_after] {
+        let spent = current_counter(
+            world.resources.common.repos.usage_counters.as_ref(),
+            &world.tenant_id,
+            &world.user.id.to_string(),
+            &format!("grant_child_requests:{child}:{hour}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            spent, 0,
+            "bug: a call refused on its total rows spent one of the hour's requests"
+        );
+    }
     assert!(
         !text.contains("grant_consumed"),
         "premise: the refusal is the budget's, not the single use's: {refused}"
