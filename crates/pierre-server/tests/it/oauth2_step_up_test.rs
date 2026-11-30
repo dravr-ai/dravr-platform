@@ -161,7 +161,11 @@ pub(crate) async fn approve_parent(world: &World, client: &Client) -> String {
 }
 
 /// `GET /oauth2/authorize` for the one-off question, under `cookie`.
-pub(crate) async fn authorize_one_off(world: &World, client: &Client, cookie: &str) -> AxumTestResponse {
+pub(crate) async fn authorize_one_off(
+    world: &World,
+    client: &Client,
+    cookie: &str,
+) -> AxumTestResponse {
     authorize_details(world, client, cookie, &one_off_details(world)).await
 }
 
