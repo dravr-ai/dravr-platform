@@ -18,8 +18,8 @@
 //!   and the athlete's check-in moves to it (carnet#1855).
 //!
 //! - `POST /api/me/session-sync/{date}/answer` with `{"answer":
-//!   "not_done" | "done_without_watch" | "opened_provider_app"}` — the athlete's
-//!   answer to the one question asked when nothing synced after the planned
+//!   "not_done" | "done_without_watch" | "open_provider_app"}` — the id of
+//!   the notification button the athlete tapped, as their answer to the one question asked when nothing synced after the planned
 //!   session of `{date}` (carnet#1858); `{"recorded": true}` for the call that
 //!   recorded it, `false` when it was never asked for that day or was answered.
 //!

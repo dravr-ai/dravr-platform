@@ -42,8 +42,7 @@ mod athlete_notices_tests {
     use pierre_providers::ProviderRegistry;
     use pierre_services::athlete_notices::{
         ask_unsynced_sessions, tell_coach_silent, tell_proposal_approved, tell_watch_push_failed,
-        watch_push_landed, FailedPush, ProposalNotice, PushFailure, ANSWER_NOT_DONE,
-        KIND_SESSION_NOT_SYNCED,
+        watch_push_landed, FailedPush, ProposalNotice, PushFailure, KIND_SESSION_NOT_SYNCED,
     };
     use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
     use pierre_test_support::providers::offline_provider_registry;
@@ -720,7 +719,7 @@ mod athlete_notices_tests {
                 .json(&json!({ "answer": answer }))
         };
 
-        let first = post("2026-11-20", ANSWER_NOT_DONE)
+        let first = post("2026-11-20", ACTION_NOT_DONE)
             .send(router.clone())
             .await;
         assert_eq!(first.status_code(), StatusCode::OK);
@@ -733,7 +732,32 @@ mod athlete_notices_tests {
             json!({ "recorded": false }),
             "bug: a second answer replaced the first"
         );
-        let never = post("2026-11-21", ANSWER_NOT_DONE)
+        // Each button the question carries is an answer the route takes.
+        for (day, tapped) in [
+            ("2026-11-18", ACTION_OPEN_PROVIDER_APP),
+            ("2026-11-19", ACTION_DONE_WITHOUT_WATCH),
+        ] {
+            resources
+                .common
+                .repos
+                .athlete_notice_claims
+                .claim(
+                    tenant,
+                    user_id,
+                    KIND_SESSION_NOT_SYNCED,
+                    day,
+                    Timestamp::now(),
+                )
+                .await
+                .unwrap();
+            let answered = post(day, tapped).send(router.clone()).await;
+            assert_eq!(
+                answered.json::<Value>(),
+                json!({ "recorded": true }),
+                "bug: the button {tapped} is not an answer the route takes"
+            );
+        }
+        let never = post("2026-11-21", ACTION_NOT_DONE)
             .send(router.clone())
             .await;
         assert_eq!(never.json::<Value>(), json!({ "recorded": false }));
@@ -747,7 +771,7 @@ mod athlete_notices_tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(stored.answer.as_deref(), Some(ANSWER_NOT_DONE));
+        assert_eq!(stored.answer.as_deref(), Some(ACTION_NOT_DONE));
     }
 
     /// A claim belongs to one athlete in one tenant: another athlete's

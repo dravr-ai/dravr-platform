@@ -839,7 +839,9 @@ pub(super) async fn push_active_plan_for(
         .await;
         if let Err(error) = &pushed {
             emit_calendar_sync_failed(tenant, user_id, &target, trigger, &error.tool_message());
-            tell_push_failed(context, (tenant, user_id), &target, push_failure(error)).await;
+            if let Some(cause) = push_failure(error) {
+                tell_push_failed(context, (tenant, user_id), &target, cause).await;
+            }
         }
         let mut report = scope.reacting(context, provider.as_ref(), pushed).await?;
         report.calendar_note = calendar_note;
@@ -912,15 +914,25 @@ pub(super) async fn push_active_plan_for(
 }
 
 /// Why a push that errored did not reach the watch: the provider asks the
-/// athlete to sign in again, or refused the write.
-fn push_failure(error: &AppError) -> PushFailure {
+/// athlete to sign in again, or refused the write. `None` when the push
+/// failed on Dravr's side before the provider was asked — no active plan, a
+/// plan the transport may not carry, Dravr's own record — which the provider
+/// did not refuse and the athlete cannot fix, as a per-entry
+/// `FailureCause::Internal` is not told either.
+fn push_failure(error: &AppError) -> Option<PushFailure> {
     match error.code {
         ErrorCode::ProviderAuthRequired
         | ErrorCode::AuthRequired
         | ErrorCode::AuthInvalid
         | ErrorCode::AuthExpired
-        | ErrorCode::ExternalAuthFailed => PushFailure::Reconnect,
-        _ => PushFailure::Refused,
+        | ErrorCode::ExternalAuthFailed => Some(PushFailure::Reconnect),
+        ErrorCode::ResourceNotFound
+        | ErrorCode::UnavailableOverTransport
+        | ErrorCode::InternalError
+        | ErrorCode::DatabaseError
+        | ErrorCode::StorageError
+        | ErrorCode::SerializationError => None,
+        _ => Some(PushFailure::Refused),
     }
 }
 

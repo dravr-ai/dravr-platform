@@ -37,7 +37,10 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{NotificationRoom, TenantId};
 use pierre_database::RepositoryRegistry;
 use pierre_memory::training_plans::parse_plan_date;
-use pierre_notifications::events::{WATCH_PUSH_CAUSE_RECONNECT, WATCH_PUSH_CAUSE_REFUSED};
+use pierre_notifications::events::{
+    ACTION_DONE_WITHOUT_WATCH, ACTION_NOT_DONE, ACTION_OPEN_PROVIDER_APP,
+    WATCH_PUSH_CAUSE_RECONNECT, WATCH_PUSH_CAUSE_REFUSED,
+};
 use pierre_notifications::triggers::{
     trigger_plan_proposal_approved, trigger_plan_proposal_coach_silent, trigger_session_not_synced,
     trigger_watch_push_failed, trigger_watch_push_failed_coach, LinkPlatform, ProposalApproval,
@@ -67,18 +70,12 @@ pub const KIND_SESSION_NOT_SYNCED: &str = "session_not_synced";
 /// is asked about: the evening.
 pub const EVENING_HOUR: i64 = 20;
 
-/// Answer to the unsynced-session question: they did not do it.
-pub const ANSWER_NOT_DONE: &str = "not_done";
-/// Answer: they did it without the watch.
-pub const ANSWER_DONE_WITHOUT_WATCH: &str = "done_without_watch";
-/// Answer: they went to look in the watch's own app.
-pub const ANSWER_OPENED_PROVIDER_APP: &str = "opened_provider_app";
-
-/// The answers the question takes, as the notification's buttons spell them.
+/// The answers the question takes: the ids of the notification's three
+/// buttons, so a client sends back the action the athlete tapped.
 pub const SESSION_SYNC_ANSWERS: [&str; 3] = [
-    ANSWER_NOT_DONE,
-    ANSWER_DONE_WITHOUT_WATCH,
-    ANSWER_OPENED_PROVIDER_APP,
+    ACTION_NOT_DONE,
+    ACTION_DONE_WITHOUT_WATCH,
+    ACTION_OPEN_PROVIDER_APP,
 ];
 
 const MS_PER_HOUR: i64 = 3_600_000;
