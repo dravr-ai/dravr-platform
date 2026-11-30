@@ -430,9 +430,9 @@ pub fn redact_query(query: &str, config: &RedactionConfig) -> String {
 /// `/api/viz/{token}.png` serves an athlete's chart.
 ///
 /// The frontend's nginx `$log_path` map redacts the same prefixes, and
-/// Google's request logs of these routes are dropped by
-/// `infra/environments/dev/log_exclusions.tf`; this module's tests hold all
-/// three to the same list.
+/// Google's request logs of these routes are dropped by the log exclusions
+/// the monitoring contract (`crates/pierre-logging/monitoring-contract.txt`)
+/// lists; this module's tests hold all three to the same list.
 const SECRET_PATH_SEGMENT_PREFIXES: [&str; 6] = [
     "/webhooks/garmin/",
     "/r/",
@@ -707,13 +707,17 @@ mod tests {
     /// must never store one whole (carnet#1873).
     ///
     /// Nothing at runtime joins them: Google's load balancer and Cloud Run
-    /// request logs store the full URL and Referer, and only the exclusions in
-    /// `infra/environments/dev/log_exclusions.tf` keep them out, while our own
-    /// logs redact through the nginx `$log_path` map and `redacted_path`.
+    /// request logs store the full URL and Referer, and only the log
+    /// exclusions keep them out, while our own logs redact through the nginx
+    /// `$log_path` map and `redacted_path`. The exclusions' URL clauses are
+    /// read from the monitoring contract, which dravr-chantier holds its
+    /// terraform exclusions to (each one's scope to Google's request logs
+    /// included).
     mod url_secret_parity {
         use std::fs;
         use std::path::Path;
 
+        use pierre_test_support::monitoring_contract;
         use regex::Regex;
 
         use super::super::SECRET_PATH_SEGMENT_PREFIXES;
@@ -729,7 +733,7 @@ mod tests {
         ///
         /// This is the authoritative list: a route that takes a secret in its
         /// path or query gets a line here, and the test then demands an
-        /// exclusion in `log_exclusions.tf` that drops it. Each entry is the
+        /// log exclusion in the monitoring contract that drops it. Each entry is the
         /// field, a representative URL, and the secret it carries.
         const SECRET_BEARING_URLS: &[(Field, &str, &str)] = &[
             (Field::RequestUrl, "https://app.dravr.ai/webhooks/garmin/T0K3N/sleeps", "Garmin push token"),
@@ -823,9 +827,6 @@ mod tests {
             (Field::Referer, "https://app.dravr.ai/dashboard"),
         ];
 
-        /// The clause every exclusion opens with: Google's own request logs.
-        const REQUEST_LOGS: &str = r#"(resource.type=\"http_load_balancer\" OR log_id(\"run.googleapis.com/requests\")) AND "#;
-
         /// One clause of an exclusion filter on a URL field.
         enum Matcher {
             /// `field=~"re"`: an unanchored RE2 match.
@@ -865,54 +866,53 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()))
         }
 
-        /// Parse one HCL filter string's URL clauses. The patterns hold no
-        /// backslash (`[?]` stands for a literal `?`), so `\"` ends each one.
-        fn clauses(filter: &str) -> Vec<(Field, Matcher)> {
-            let clause = Regex::new(r#"httpRequest\.(requestUrl|referer)(=~|:)\\"(.*?)\\""#)
-                .expect("the clause pattern compiles");
-            clause
-                .captures_iter(filter)
-                .map(|cap| {
-                    let field = if &cap[1] == "referer" {
-                        Field::Referer
-                    } else {
-                        Field::RequestUrl
-                    };
-                    let matcher = if &cap[2] == "=~" {
-                        Matcher::Regex(Regex::new(&cap[3]).unwrap_or_else(|e| {
-                            panic!("{:?} is RE2 syntax (no lookaround): {e}", &cap[3])
-                        }))
-                    } else {
-                        Matcher::Has(cap[3].to_owned())
-                    };
-                    (field, matcher)
-                })
-                .collect()
+        /// One contract key's clause: the URL field it reads and how it matches.
+        fn clause(key: &str, pattern: &str) -> Option<(Field, Matcher)> {
+            let (field, operator) = key.rsplit('.').next()?.rsplit_once('_')?;
+            let field = match field {
+                "request_url" => Field::RequestUrl,
+                "referer" => Field::Referer,
+                _ => return None,
+            };
+            let matcher =
+                match operator {
+                    "matches" => Matcher::Regex(Regex::new(pattern).unwrap_or_else(|e| {
+                        panic!("{pattern:?} is RE2 syntax (no lookaround): {e}")
+                    })),
+                    "has" => Matcher::Has(pattern.to_owned()),
+                    _ => return None,
+                };
+            Some((field, matcher))
         }
 
-        /// Every `google_logging_project_exclusion` in the file, in order.
+        /// Every log exclusion the monitoring contract lists, in order.
         fn exclusions() -> Vec<Exclusion> {
-            let tf = repo_file("infra/environments/dev/log_exclusions.tf");
-            tf.split("resource \"google_logging_project_exclusion\" \"")
-                .skip(1)
-                .map(|block| {
-                    let name = block.split('"').next().unwrap_or_default().to_owned();
-                    let filter = block
-                        .lines()
-                        .find_map(|line| line.trim().strip_prefix("filter"))
-                        .unwrap_or_else(|| panic!("{name} has a filter"));
-                    assert!(
-                        filter.contains(REQUEST_LOGS),
-                        "{name} is scoped to Google's request logs: {filter}"
+            let mut exclusions: Vec<Exclusion> = Vec::new();
+            for key in monitoring_contract::keys_with_prefix("log_exclusion.") {
+                let name = key
+                    .strip_prefix("log_exclusion.")
+                    .and_then(|rest| rest.split_once('.'))
+                    .map_or_else(
+                        || panic!("{key} names its exclusion"),
+                        |(name, _)| name.to_owned(),
                     );
-                    let clauses = clauses(filter);
-                    assert!(
-                        !clauses.is_empty(),
-                        "{name} filters on a URL field: {filter}"
-                    );
-                    Exclusion { name, clauses }
-                })
-                .collect()
+                let clauses: Vec<(Field, Matcher)> = monitoring_contract::values(key)
+                    .into_iter()
+                    .map(|pattern| {
+                        clause(key, pattern)
+                            .unwrap_or_else(|| panic!("{key} is a URL field and operator"))
+                    })
+                    .collect();
+                match exclusions.iter_mut().find(|ex| ex.name == name) {
+                    Some(exclusion) => exclusion.clauses.extend(clauses),
+                    None => exclusions.push(Exclusion { name, clauses }),
+                }
+            }
+            assert!(
+                !exclusions.is_empty(),
+                "the monitoring contract lists the log exclusions"
+            );
+            exclusions
         }
 
         #[test]
@@ -921,7 +921,7 @@ mod tests {
             for (field, url, secret) in SECRET_BEARING_URLS {
                 assert!(
                     exclusions.iter().any(|ex| ex.drops(*field, url)),
-                    "no exclusion in log_exclusions.tf drops the {secret} in {field:?} {url}"
+                    "no log exclusion in the monitoring contract drops the {secret} in {field:?} {url}"
                 );
             }
         }

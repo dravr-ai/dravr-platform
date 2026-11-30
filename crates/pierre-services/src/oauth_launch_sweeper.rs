@@ -50,7 +50,8 @@ const SWEEP_INTERVAL: Duration = Duration::from_mins(15);
 
 /// The marker an alert matches on. Kept as one literal so the string a log
 /// filter greps for and the string this emits cannot drift apart; the
-/// monitoring filter in `infra/environments/dev/monitoring.tf` matches it.
+/// monitoring contract (`crates/pierre-logging/monitoring-contract.txt`,
+/// `metric.oauth_launches_abandoned`) lists the filter that matches it.
 const EXPIRED_LAUNCH_MARKER: &str = "oauth launches expired without completing";
 
 /// Start the background OAuth launch sweeper.

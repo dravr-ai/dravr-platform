@@ -47,6 +47,7 @@ use pierre_database::backends::shared::key_material::KeyStoreQueue;
 use pierre_test_support::db::create_test_db_url;
 use pierre_test_support::db::create_test_db_with_key;
 use pierre_test_support::log_capture::{self, CapturedEvent, CapturedLog};
+use pierre_test_support::monitoring_contract;
 use pierre_test_support::server::create_test_user;
 use regex::Regex;
 use tracing::subscriber::DefaultGuard;
@@ -141,17 +142,17 @@ impl Captured {
 
 /// The `jsonPayload.event` regex the Cloud Monitoring metric filters on.
 ///
-/// This reads the Terraform source on purpose: the log line and the alert
+/// This reads the monitoring contract on purpose: the log line and the alert
 /// filter live on two sides of a boundary no test can cross (the metric runs
 /// in Cloud Logging), and a renamed event would otherwise stop paging in
-/// silence (.savoir/platform/coding-standards.md, Tests).
+/// silence (.savoir/platform/coding-standards.md, Tests). dravr-chantier holds
+/// the terraform filter to the same contract.
 fn alert_filter() -> Regex {
-    let terraform = include_str!("../../../../infra/environments/dev/key_material_monitoring.tf");
-    let pattern = Regex::new(r#"(?m)^\s*jsonPayload\.event=~"([^"]+)"\s*$"#).unwrap();
-    let captures = pattern
-        .captures(terraform)
-        .expect("key_material_monitoring.tf must filter the metric on jsonPayload.event");
-    Regex::new(&captures[1]).unwrap()
+    Regex::new(
+        monitoring_contract::value("metric.key_material_failures.event_matches")
+            .expect("the monitoring contract lists this key once"),
+    )
+    .unwrap()
 }
 
 fn assert_alert_filter_matches(event: &str) {
@@ -764,18 +765,14 @@ async fn failed_ciphertext_count_before_a_keypair_mint_pages() {
 
 /// The event the database-capacity metric matches.
 ///
-/// This reads the Terraform source on purpose, as [`alert_filter`] does: the
+/// This reads the monitoring contract on purpose, as [`alert_filter`] does: the
 /// log line and the metric filter sit on two sides of a boundary no test can
 /// cross (the metric runs in Cloud Logging), and a renamed event would
 /// otherwise stop alerting in silence (.savoir/platform/coding-standards.md,
 /// Tests).
 fn capacity_event() -> String {
-    let terraform =
-        include_str!("../../../../infra/environments/dev/database_capacity_monitoring.tf");
-    let pattern = Regex::new(r#"(?m)^\s*jsonPayload\.event="([^"]+)"\s*$"#).unwrap();
-    pattern
-        .captures(terraform)
-        .expect("database_capacity_monitoring.tf must filter a metric on jsonPayload.event")[1]
+    monitoring_contract::value("metric.key_store_unavailable.event_equals")
+        .expect("the monitoring contract lists this key once")
         .to_owned()
 }
 

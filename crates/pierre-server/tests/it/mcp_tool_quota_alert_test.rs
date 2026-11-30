@@ -1,4 +1,4 @@
-// ABOUTME: The two tool-quota refusals public_mcp_monitoring.tf alerts on are the two the server logs, word for word
+// ABOUTME: The two tool-quota refusals the monitoring alerts on are the two the server logs, word for word
 // ABOUTME: Drives a real /mcp dispatch over a cap and over an unreadable counter table, and pins the fail-closed answer
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -9,7 +9,9 @@
 
 //! A log-based alert reads the words of a log line. Reworded on one side only,
 //! the alert never fires and nothing says so, so each test here reads the
-//! filter out of the Terraform and makes the server log the line.
+//! filter's words from the monitoring contract
+//! (crates/pierre-logging/monitoring-contract.txt) and makes the server log
+//! the line.
 
 use crate::common;
 use dravr_tronc::mcp::tool::ToolContext;
@@ -22,8 +24,8 @@ use pierre_mcp_server::mcp::tool_handlers::ToolHandlers;
 use pierre_runtime_context::default_admin_config;
 use pierre_services::usage_counter::UsageCounterService;
 use pierre_test_support::log_capture::{self, capture_target, drain};
+use pierre_test_support::monitoring_contract;
 use pierre_tool_runtime::runtime::ToolRuntime;
-use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -39,19 +41,14 @@ const OVER_THE_CAP: i64 = 10;
 /// Breaks the read the quota ladder makes, on either backend.
 const DROP_COUNTERS: &str = "DROP TABLE usage_counters";
 
-/// What the metric named `resource` in `public_mcp_monitoring.tf` matches a
-/// message's start against.
+/// What the metric named `resource` matches a message's start against, as the
+/// monitoring contract lists it.
 fn alerted_prefix(resource: &str) -> String {
-    let terraform = include_str!("../../../../infra/environments/dev/public_mcp_monitoring.tf");
-    let filter = Regex::new(&format!(
-        r#"(?s)resource "google_logging_metric" "{resource}" \{{.*?jsonPayload\.message=~"\^([^"]+)""#
-    ))
-    .unwrap();
-    filter
-        .captures(terraform)
-        .unwrap_or_else(|| panic!("public_mcp_monitoring.tf has no message filter on {resource}"))
-        [1]
-    .to_owned()
+    monitoring_contract::value(&format!("metric.{resource}.message_matches"))
+        .expect("the monitoring contract lists this key once")
+        .strip_prefix('^')
+        .unwrap_or_else(|| panic!("the contract anchors {resource} at the message's start"))
+        .to_owned()
 }
 
 async fn athlete() -> (Arc<ServerContext>, Uuid, TenantId) {

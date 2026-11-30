@@ -34,8 +34,7 @@ use pierre_core::permissions::scopes::OAuthScope;
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
-use pierre_test_support::log_capture;
-use regex::Regex;
+use pierre_test_support::{log_capture, monitoring_contract};
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -389,16 +388,19 @@ async fn a_denial_needs_no_token_and_reaches_the_client() {
     );
 }
 
-/// The page `public_mcp_monitoring.tf` sends when a stranger cannot finish
-/// connecting matches on the words of this refusal. Reworded on one side only,
+/// The page the `consent_refused_awaiting_approval` alert sends when a
+/// stranger cannot finish connecting matches on the words of this refusal, as
+/// the monitoring contract lists them. Reworded on one side only,
 /// the page would never fire and nothing else would say so.
 #[tokio::test]
 async fn the_refusal_an_alert_pages_on_is_the_one_the_server_logs() {
-    let terraform = include_str!("../../../../infra/environments/dev/public_mcp_monitoring.tf");
-    let reason = &Regex::new(r#"metric\.labels\.reason=\\"([^"\\]+)\\""#)
-        .unwrap()
-        .captures(terraform)
-        .expect("public_mcp_monitoring.tf pages on one consent refusal reason")[1];
+    let reason =
+        monitoring_contract::value("alert.consent_refused_awaiting_approval.reason_equals")
+            .expect("the monitoring contract lists this key once");
+    let prefix = monitoring_contract::value("metric.consent_refused.message_matches")
+        .expect("the monitoring contract lists this key once")
+        .strip_prefix('^')
+        .expect("the contract anchors the consent refusal at the message's start");
 
     common::init_server_config();
     let resources = common::create_test_server_resources().await.unwrap();
@@ -424,7 +426,7 @@ async fn the_refusal_an_alert_pages_on_is_the_one_the_server_logs() {
 
     let text = page.text();
     assert!(text.contains("en attente d’approbation"), "{text}");
-    let wanted = format!("OAuth authorization refused: {reason}");
+    let wanted = format!("{prefix}{reason}");
     let logged: Vec<String> = capture
         .events()
         .iter()
