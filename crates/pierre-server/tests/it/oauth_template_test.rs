@@ -153,6 +153,7 @@ fn google_login_params(
         default_password: "",
         google_start_url,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     }
 }
@@ -469,6 +470,7 @@ async fn test_generate_login_html() {
         default_password: test_password,
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -589,6 +591,7 @@ async fn test_generate_login_html_empty_scope() {
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -710,6 +713,7 @@ async fn test_templates_use_boreal_design_system() {
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
     let dark_at = html
@@ -873,6 +877,7 @@ async fn test_login_html_escapes_xss_in_state() {
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -909,6 +914,7 @@ async fn test_login_html_escapes_xss_in_redirect_uri() {
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -944,6 +950,7 @@ async fn test_oauth_login_page_integration() {
         default_password: "test123",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -1465,6 +1472,7 @@ async fn the_login_page_carries_the_requests_authorization_details() {
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
     });
     assert!(
         html.contains(&format!(

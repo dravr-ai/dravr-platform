@@ -850,6 +850,9 @@ describe('UserSettings Component', () => {
 
       const details = await screen.findAllByTestId('connected-app-step-up-detail-parent-2');
       expect(details).toHaveLength(2);
+      // i18n.t hands a missing key back as itself, which would match the raw key on screen.
+      expect(i18n.t('tokens.connectedAppsStepUpStreams', { streams: 'x' })).not.toContain('tokens.');
+      expect(i18n.t('tokens.connectedAppsStepUpDeclaredRequest')).not.toEqual('tokens.connectedAppsStepUpDeclaredRequest');
       expect(details[0]).toHaveTextContent(
         i18n.t('tokens.connectedAppsStepUpStreams', { streams: i18n.t('oauth.stepUp.stream.labs') }),
       );

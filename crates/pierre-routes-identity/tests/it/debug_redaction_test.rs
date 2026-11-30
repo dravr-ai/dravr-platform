@@ -41,6 +41,7 @@ fn the_login_page_never_prints_its_state_password_google_link_or_request_uri() {
         default_password: "sentinel-password-7f3a",
         google_start_url: Some("/oauth2/google/start?state=sentinel-google-7f3a"),
         labels: &labels,
+        step_up_reason: None,
         authorization_details: "",
     };
     let printed = printed_without(

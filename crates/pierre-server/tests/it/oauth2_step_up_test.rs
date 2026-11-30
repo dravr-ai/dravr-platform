@@ -103,7 +103,7 @@ pub(crate) async fn declare_t2_host(world: &World, client: &Client) {
 }
 
 /// A one-off question about the athlete's labs.
-fn one_off_details(world: &World) -> String {
+pub(crate) fn one_off_details(world: &World) -> String {
     one_off_details_with(world, &Value::Null)
 }
 
@@ -148,7 +148,7 @@ pub(crate) fn hosted_sign_in(world: &World) -> String {
 }
 
 /// The athlete approves `client`'s parent grant on the picker: training coach.
-async fn approve_parent(world: &World, client: &Client) -> String {
+pub(crate) async fn approve_parent(world: &World, client: &Client) -> String {
     let approved = approve_with(world, client, &[], Some("training_coach")).await;
     assert_eq!(approved.status(), 303, "{}", approved.body_text());
     code_of(&approved);
@@ -161,12 +161,12 @@ async fn approve_parent(world: &World, client: &Client) -> String {
 }
 
 /// `GET /oauth2/authorize` for the one-off question, under `cookie`.
-async fn authorize_one_off(world: &World, client: &Client, cookie: &str) -> AxumTestResponse {
+pub(crate) async fn authorize_one_off(world: &World, client: &Client, cookie: &str) -> AxumTestResponse {
     authorize_details(world, client, cookie, &one_off_details(world)).await
 }
 
 /// `GET /oauth2/authorize` for `details`, under `cookie`.
-async fn authorize_details(
+pub(crate) async fn authorize_details(
     world: &World,
     client: &Client,
     cookie: &str,
