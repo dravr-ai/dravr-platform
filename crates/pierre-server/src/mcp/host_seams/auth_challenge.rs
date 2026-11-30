@@ -7,7 +7,7 @@
 use dravr_tronc::mcp::auth::AuthError;
 use pierre_auth::config::{protected_resource_metadata_url, www_authenticate_challenge};
 use pierre_auth::dpop::dpop_challenge;
-use pierre_core::errors::ErrorCode;
+use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_middleware::auth::AuthRefusal;
 use tracing::{debug, error};
@@ -47,18 +47,16 @@ pub(super) fn step_up_challenge(resource_url: &str, scope: &str) -> String {
 /// server-side failure (a database error reading the user or the usage
 /// counter) is a 500: neither says anything about the credential, and a 401
 /// for either loops the client through re-authorization only to be refused
-/// again. Mirrors `AppError::into_auth_refusal` on the REST routes.
+/// again. An account the status gate refused (pending approval, suspended) is
+/// a 403 naming that state, for the same reason: the token authenticated.
+/// Mirrors `AppError::into_auth_refusal` on the REST routes.
 ///
 /// A refusal of the `DPoP` binding rules adds the `DPoP` challenge naming its
 /// code and the accepted algorithms beside the Bearer one (RFC 9449 §7.1).
 pub(super) fn auth_refusal(refusal: &AuthRefusal, resource_url: &str) -> AuthError {
     let error = &refusal.error;
-    if error.code == ErrorCode::RateLimitExceeded {
-        debug!(error = %error, "MCP request refused: the credential's request budget is spent");
-        return AuthError::RateLimited {
-            retry_after_secs: error.retry_after_secs().unwrap_or(1),
-            reason: error.sanitized_message(),
-        };
+    if let Some(kept) = credential_kept_refusal(error) {
+        return kept;
     }
     if error.is_server_fault() {
         error!(error = %error, "MCP request failed: authentication could not complete");
@@ -73,4 +71,27 @@ pub(super) fn auth_refusal(refusal: &AuthRefusal, resource_url: &str) -> AuthErr
         None => bearer,
     };
     AuthError::Unauthorized { www_authenticate }
+}
+
+/// The refusal for a credential that authenticated.
+///
+/// A spent request budget is a 429 and an account the status gate did not
+/// admit a 403; `None` for any other failure.
+fn credential_kept_refusal(error: &AppError) -> Option<AuthError> {
+    match error.code {
+        ErrorCode::RateLimitExceeded => {
+            debug!(error = %error, "MCP request refused: the credential's request budget is spent");
+            Some(AuthError::RateLimited {
+                retry_after_secs: error.retry_after_secs().unwrap_or(1),
+                reason: error.sanitized_message(),
+            })
+        }
+        ErrorCode::AccountPending | ErrorCode::AccountSuspended => {
+            debug!(error = %error, "MCP request refused: the account is not admitted");
+            Some(AuthError::Forbidden {
+                reason: error.sanitized_message(),
+            })
+        }
+        _ => None,
+    }
 }

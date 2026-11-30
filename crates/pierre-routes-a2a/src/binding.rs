@@ -44,8 +44,8 @@ use axum::{
 };
 use pierre_a2a::{
     protocol_types::{
-        error_info, retry_after_secs, A2ASpecError, StreamResponse, Task, DPOP_ERROR_METADATA,
-        RATE_LIMIT_EXCEEDED_REASON,
+        error_info, retry_after_secs, A2ASpecError, StreamResponse, Task, ACCOUNT_PENDING_REASON,
+        ACCOUNT_SUSPENDED_REASON, DPOP_ERROR_METADATA, RATE_LIMIT_EXCEEDED_REASON,
     },
     A2ARequest, A2AResponse, A2AServer, JsonRpcError, A2A_VERSION, A2A_VERSION_HEADER,
     INVALID_PARAMS, JSONRPC_VERSION, METHOD_NOT_FOUND, PARSE_ERROR, SERVER_ERROR_START,
@@ -171,6 +171,13 @@ fn with_retry_after(mut response: Response, retry_after: Option<u64>) -> Respons
     response
 }
 
+/// Whether the protocol layer refused a pending or suspended account.
+///
+/// A 403, since the credential authenticated.
+fn is_account_refusal(error: &JsonRpcError) -> bool {
+    has_reason(error, ACCOUNT_PENDING_REASON) || has_reason(error, ACCOUNT_SUSPENDED_REASON)
+}
+
 /// Whether a JSON-RPC error carries the given `ErrorInfo` reason.
 fn has_reason(error: &JsonRpcError, reason: &str) -> bool {
     error
@@ -231,13 +238,15 @@ fn sse_task_stream(
 // ============================ JSONRPC binding ============================
 
 /// HTTP status for a JSON-RPC response envelope: authentication failures
-/// surface as 401 and a spent request budget as 429 (auth is
-/// transport-level per spec §4), everything else rides HTTP 200 with the
-/// error inside the envelope.
+/// surface as 401, an account the status gate refused as 403 and a spent
+/// request budget as 429 (auth is transport-level per spec §4), everything
+/// else rides HTTP 200 with the error inside the envelope.
 fn jsonrpc_http_status(response: &A2AResponse) -> StatusCode {
     response.error.as_ref().map_or(StatusCode::OK, |error| {
         if has_reason(error, AUTHENTICATION_REQUIRED) {
             StatusCode::UNAUTHORIZED
+        } else if is_account_refusal(error) {
+            StatusCode::FORBIDDEN
         } else if has_reason(error, RATE_LIMIT_EXCEEDED_REASON) {
             StatusCode::TOO_MANY_REQUESTS
         } else {
@@ -379,6 +388,9 @@ fn rest_error_mapping(error: &JsonRpcError) -> (StatusCode, &'static str) {
         METHOD_NOT_FOUND => (StatusCode::NOT_IMPLEMENTED, "UNIMPLEMENTED"),
         SERVER_ERROR_START if has_reason(error, AUTHENTICATION_REQUIRED) => {
             (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED")
+        }
+        SERVER_ERROR_START if is_account_refusal(error) => {
+            (StatusCode::FORBIDDEN, "PERMISSION_DENIED")
         }
         SERVER_ERROR_START if has_reason(error, RATE_LIMIT_EXCEEDED_REASON) => {
             (StatusCode::TOO_MANY_REQUESTS, "RESOURCE_EXHAUSTED")

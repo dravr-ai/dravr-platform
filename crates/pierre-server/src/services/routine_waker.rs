@@ -54,17 +54,27 @@ pub enum SystemJob {
     /// The persona digest: returns the notifications an armed persona policy
     /// held back from push, on each athlete's daily or weekly cadence.
     PersonaDigest,
+    /// The evening question: asks each athlete whose planned session left
+    /// nothing synced by the evening of their own day, once. Runs every hour,
+    /// because an evening is each athlete's own (carnet#1858).
+    SessionSync,
+    /// The coach digest's 15 h default (carnet#1856): every hour, since 15:00
+    /// comes at a different hour in each athlete's zone, it keeps the coach's
+    /// plan on the proposals their silence decided.
+    CoachDefault,
 }
 
 impl SystemJob {
     /// Every system job.
-    pub const ALL: [Self; 1] = [Self::PersonaDigest];
+    pub const ALL: [Self; 3] = [Self::PersonaDigest, Self::SessionSync, Self::CoachDefault];
 
     /// The job's name in task names and logs.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::PersonaDigest => "persona_digest",
+            Self::SessionSync => "session_sync",
+            Self::CoachDefault => "coach_default",
         }
     }
 
@@ -73,7 +83,32 @@ impl SystemJob {
     const fn utc_hour(self) -> u32 {
         match self {
             Self::PersonaDigest => 11,
+            // Hourly jobs run on the hour; see [`Self::is_hourly`].
+            Self::SessionSync | Self::CoachDefault => 0,
         }
+    }
+
+    /// Whether the job runs every hour, on the hour, rather than once a day.
+    const fn is_hourly(self) -> bool {
+        matches!(self, Self::SessionSync | Self::CoachDefault)
+    }
+
+    /// How long after a run is due a missed one still runs: [`Self::WINDOW`]
+    /// for a daily job, the hour itself for an hourly one.
+    #[must_use]
+    pub const fn catch_up(self) -> Elapsed {
+        if self.is_hourly() {
+            Elapsed::hours(1)
+        } else {
+            Self::WINDOW
+        }
+    }
+
+    /// The top of the hour `at` falls in.
+    fn top_of_hour(at: Timestamp) -> Timestamp {
+        const MS_PER_HOUR: i64 = 3_600_000;
+        let ms = at.epoch_millis();
+        Timestamp::from_epoch_millis(ms - ms.rem_euclid(MS_PER_HOUR)).unwrap_or(at)
     }
 
     /// How long after its hour a missed run still runs. The 3-hourly
@@ -85,6 +120,9 @@ impl SystemJob {
     /// [`Self::WINDOW`], else the next.
     #[must_use]
     pub fn current_or_next(self, now: Timestamp) -> Timestamp {
+        if self.is_hourly() {
+            return Self::top_of_hour(now);
+        }
         let today = now.utc_date();
         let at = |offset: i64| {
             today
@@ -102,6 +140,9 @@ impl SystemJob {
     /// The run after the one at `run`.
     #[must_use]
     pub fn next_after(self, run: Timestamp) -> Timestamp {
+        if self.is_hourly() {
+            return Self::top_of_hour(run) + Elapsed::hours(1);
+        }
         self.current_or_next(run + Self::WINDOW)
     }
 }
@@ -365,6 +406,48 @@ mod tests {
             job.next_after(at("2026-11-25T11:00:00Z")?),
             at("2026-11-26T11:00:00Z")?,
             "bug: the run after today's is not tomorrow's"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_session_question_runs_every_hour_on_the_hour() -> TestResult {
+        let job = SystemJob::SessionSync;
+        assert_eq!(
+            job.current_or_next(at("2026-11-25T21:37:00Z")?),
+            at("2026-11-25T21:00:00Z")?,
+            "bug: the hour's run is not the one on its hour"
+        );
+        assert_eq!(
+            job.next_after(at("2026-11-25T21:00:00Z")?),
+            at("2026-11-25T22:00:00Z")?,
+            "bug: the run after 21:00 is not 22:00"
+        );
+        assert_eq!(
+            job.next_after(at("2026-11-25T23:00:00Z")?),
+            at("2026-11-26T00:00:00Z")?,
+            "bug: the run after 23:00 does not cross midnight"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_coach_default_runs_at_the_top_of_every_hour() -> TestResult {
+        let job = SystemJob::CoachDefault;
+        assert_eq!(
+            job.current_or_next(at("2026-11-25T14:37:12Z")?),
+            at("2026-11-25T14:00:00Z")?,
+            "bug: a wake inside the hour does not belong to that hour's run"
+        );
+        assert_eq!(
+            job.next_after(at("2026-11-25T14:00:00Z")?),
+            at("2026-11-25T15:00:00Z")?,
+            "bug: the run after one hour's is not the next hour's"
+        );
+        assert_eq!(
+            job.catch_up(),
+            Elapsed::hours(1),
+            "bug: a missed hourly default still runs past its own hour"
         );
         Ok(())
     }

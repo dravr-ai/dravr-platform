@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::agents::AgentCategory;
+use crate::models::check_in_answer::CheckInCard;
 use crate::models::room_quote::RoomQuote;
 use crate::models::tenant::TenantId;
 use crate::transport::TransportPolicy;
@@ -535,6 +536,10 @@ pub enum PersistedReplyBlock {
     /// [`RoomQuote`]. Carried by a `user` row beside its
     /// [`Self::TurnAuthor`] entry.
     RoomQuote(RoomQuote),
+    /// The athlete's tap answer to the day's check-in, drawn as a card —
+    /// see [`CheckInCard`]. Carried by the answer's `user` row beside its
+    /// [`Self::TurnAuthor`] entry (carnet#1855).
+    CheckInAnswer(CheckInCard),
 }
 
 /// Where a stopped notice stands with the turn it stopped (carnet#1519).
@@ -706,6 +711,24 @@ impl MessageRecord {
         })
     }
 
+    /// The check-in card this `user` row carries, when it is the athlete's
+    /// tap answer to the day's check-in. A row of any other role, or whose
+    /// blocks do not decode, carries none.
+    #[must_use]
+    pub fn check_in_card(&self) -> Option<CheckInCard> {
+        if self.role != "user" {
+            return None;
+        }
+        let entries: Vec<serde_json::Value> =
+            serde_json::from_str(self.content_blocks.as_deref()?).ok()?;
+        entries.into_iter().find_map(|entry| {
+            match serde_json::from_value::<PersistedReplyBlock>(entry).ok()? {
+                PersistedReplyBlock::CheckInAnswer(card) => Some(card),
+                _ => None,
+            }
+        })
+    }
+
     /// The row's content as it may re-enter a prompt.
     ///
     /// A row stamped [`TRUNCATED_REPLY_FINISH_REASON`] or
@@ -851,6 +874,10 @@ pub struct ConversationSummary {
     /// [`ConversationRecord::personal`]. A personal thread is never shared,
     /// so a list row carrying it is always the caller's own.
     pub personal: bool,
+    /// Whether this is the caller's own plan thread, their Plan tab's Dravr
+    /// tab (carnet#1841): never their personal thread, so a client lists it
+    /// apart from Home's.
+    pub plan_thread: bool,
     /// The athlete a human coach's thread works on — see
     /// [`ConversationRecord::subject_user_id`].
     pub subject_user_id: Option<Uuid>,
@@ -891,6 +918,7 @@ impl fmt::Debug for ConversationSummary {
             .field("channel_type", &self.channel_type)
             .field("archived_at", &self.archived_at)
             .field("personal", &self.personal)
+            .field("plan_thread", &self.plan_thread)
             .field("subject_user_id", &self.subject_user_id)
             .field("subject_group_id", &self.subject_group_id)
             .field("subject_display_name", &self.subject_display_name)

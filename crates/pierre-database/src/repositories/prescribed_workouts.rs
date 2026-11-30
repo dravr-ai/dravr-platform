@@ -49,6 +49,26 @@ pub trait PrescribedWorkoutRepository: Send + Sync {
         from: Option<CivilDate>,
     ) -> AppResult<Vec<PrescribedWorkout>>;
 
+    /// List the rows whose entry is live on any provider (`status = pushed`)
+    /// for `date`, oldest write first: where a day's sessions sit on the
+    /// athlete's calendars right now.
+    async fn list_live_on_date(
+        &self,
+        tenant_id: TenantId,
+        user_id: Uuid,
+        date: CivilDate,
+    ) -> AppResult<Vec<PrescribedWorkout>>;
+
+    /// The athletes — their tenant and their id — who hold a live entry
+    /// (`status = pushed`) planned between `from` and `to` inclusive, on any
+    /// provider. A cross-tenant read for the scheduled sweeps, which then
+    /// read each athlete's own rows under their own tenant.
+    async fn list_athletes_with_live_between(
+        &self,
+        from: CivilDate,
+        to: CivilDate,
+    ) -> AppResult<Vec<(TenantId, Uuid)>>;
+
     /// Move a row to `status` (`replaced` or `withdrawn`), stamping
     /// `updated_at`. Errors when no row matches the (`tenant_id`, `id`) pair.
     async fn set_prescribed_workout_status(
@@ -128,6 +148,26 @@ pub(crate) const LIST_LIVE_CALENDAR_EVENTS_SQL: &str = concat!(
             ORDER BY prescribed_for_date ASC, created_at ASC
             "
 );
+
+/// The rows live on any provider for one date, oldest write first.
+pub(crate) const LIST_LIVE_ON_DATE_SQL: &str = concat!(
+    "
+            SELECT ",
+    prescribed_columns!(),
+    "
+            FROM prescribed_workouts
+            WHERE tenant_id = $1 AND user_id = $2 AND status = $3
+              AND prescribed_for_date = $4
+            ORDER BY created_at ASC, id ASC
+            "
+);
+
+/// The athletes holding a live entry planned in a date range, once each.
+pub(crate) const LIST_ATHLETES_WITH_LIVE_BETWEEN_SQL: &str = r"
+            SELECT DISTINCT tenant_id, user_id
+            FROM prescribed_workouts
+            WHERE status = $1 AND prescribed_for_date >= $2 AND prescribed_for_date <= $3
+            ";
 
 /// Move one row to a new status, stamping `updated_at`.
 pub(crate) const SET_PRESCRIBED_WORKOUT_STATUS_SQL: &str = r"
@@ -316,6 +356,48 @@ macro_rules! impl_prescribed_workout_repository {
                     .await
                     .map_err(|e| AppError::database(format!("list_live_calendar_events: {e}")))?;
                 rows.iter().map(prescribed_from_row).collect()
+            }
+
+            async fn list_live_on_date(
+                &self,
+                tenant_id: TenantId,
+                user_id: Uuid,
+                date: CivilDate,
+            ) -> AppResult<Vec<PrescribedWorkout>> {
+                let rows = sqlx::query(LIST_LIVE_ON_DATE_SQL)
+                    .bind(tenant_id)
+                    .bind(UserId::from_uuid(user_id))
+                    .bind(PrescribedWorkout::STATUS_PUSHED)
+                    .bind(date)
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| AppError::database(format!("list_live_on_date: {e}")))?;
+                rows.iter().map(prescribed_from_row).collect()
+            }
+
+            async fn list_athletes_with_live_between(
+                &self,
+                from: CivilDate,
+                to: CivilDate,
+            ) -> AppResult<Vec<(TenantId, Uuid)>> {
+                let rows = sqlx::query(LIST_ATHLETES_WITH_LIVE_BETWEEN_SQL)
+                    .bind(PrescribedWorkout::STATUS_PUSHED)
+                    .bind(from)
+                    .bind(to)
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("list_athletes_with_live_between: {e}"))
+                    })?;
+                rows.iter()
+                    .map(|row| {
+                        let tenant: TenantId = sqlx::Row::try_get(row, "tenant_id")
+                            .map_err(|e| AppError::database(format!("read tenant_id: {e}")))?;
+                        let user: UserId = sqlx::Row::try_get(row, "user_id")
+                            .map_err(|e| AppError::database(format!("read user_id: {e}")))?;
+                        Ok((tenant, user.as_uuid()))
+                    })
+                    .collect()
             }
 
             async fn set_prescribed_workout_status(

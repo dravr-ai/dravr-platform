@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use futures_util::stream;
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_core::errors::AppError;
 use pierre_core::llm::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, StreamChunk,
@@ -194,8 +195,11 @@ async fn a_platform_posts_turn_runs_its_tool_round_in_background() {
             prompt: "Tell the athlete what their recovery says about this week.",
             access: PostAccess::Owner,
             findings: None,
+            admission: ReplyAdmission::Grounded,
+            tools: ToolOffer::Offered,
         })
-        .await;
+        .await
+        .ok();
 
     // The first two asks are the turn's: the tool call, then the answer the
     // model gives once the tool round is in. Later asks (the memory

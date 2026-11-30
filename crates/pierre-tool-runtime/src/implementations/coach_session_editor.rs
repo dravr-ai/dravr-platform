@@ -44,7 +44,8 @@
 //! The coach also marks a session as their call (carnet#1814), « C'est mon
 //! choix », or takes the mark off ([`save_draft_coach_call`]). It is no edit
 //! of the session: nothing is snapshotted, and the mark goes live with the
-//! draft.
+//! draft. The athlete makes their own call on their live plan the same way
+//! ([`save_own_call`], carnet#1841).
 //!
 //! The coach refuses what the draft proposes on a date by putting the live
 //! plan's entries back on it ([`revert_draft_date`], carnet#1815).
@@ -68,49 +69,54 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use dravr_tronc::dates::CivilDate;
-use pierre_contremaitre::anchor_strings::AnchorReader;
 use pierre_contremaitre::messaging_strings::{envelope_purpose_key, MessagingStringsRegistry};
 use pierre_contremaitre::session_view;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::periodization::{
-    DerivedValues, EnvelopeFinding, FindingCode, Instance, ParamRange, SportFamily, WorkoutFilter,
-    WorkoutParams, WorkoutPreset, WorkoutPurpose, WorkoutTemplate,
+    DerivedValues, Instance, ParamRange, SportFamily, WorkoutFilter, WorkoutParams, WorkoutPreset,
+    WorkoutPurpose, WorkoutTemplate,
 };
-use pierre_core::models::{HeldAnchors, UnitSystem, WorkoutStep};
+use pierre_core::models::HeldAnchors;
 use pierre_database::repositories::training_plans::PlanAuthor;
 use pierre_database::repositories::{
     PlanChangeKind, PlanChangeSource, PlanWeekInput, SaveDraftParams, SavedDraftBundle,
 };
 use pierre_database::RepositoryRegistry;
-use pierre_memory::training_plans::{parse_plan_date, PlanWeek, PlannedDay};
+use pierre_memory::training_plans::{PlanWeek, PlannedDay};
 use pierre_providers::ai_scope;
 use pierre_services::agent_package::{load_agent_package, PackagedCatalogue};
 use pierre_services::athlete_anchors::stored_athlete_anchors;
 use pierre_services::coach_plan_draft::{coach_plan_view, CoachDraftTarget};
 use pierre_services::plan_calendar_push::plan_sport;
-use pierre_services::plan_card::{self, DayEvidence, TemplateValues};
+use pierre_services::plan_card::TemplateValues;
 use pierre_services::plan_change_history::{record_plan_change, PlanChange};
-use pierre_services::plan_fueling::FuelingDisclosure;
 use pierre_services::provider_notice;
-use pierre_services::units::resolve_user_units;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tracing::{info, warn};
+use tracing::info;
 use uuid::Uuid;
 
 use super::plan_scope::PlanWriter;
 use super::training_plan_vision::{check_template_params, instantiate_template_day};
-use crate::envelope_words::{anchor_sentence, finding_sentence, stated_param};
 use crate::runtime::ToolRuntime;
 
 mod date_revert;
 mod day_edits;
+mod own_days;
+mod preview;
 mod sessions;
 
-pub use date_revert::revert_draft_date;
+pub use date_revert::{keep_live_at_default, refuse_own_date, revert_draft_date};
 pub use day_edits::{
     add_draft_session, remove_draft_day, restore_draft_day, save_draft_coach_call,
     save_draft_hand_day, AddedSession, HandDay,
+};
+pub use own_days::{
+    add_own_session, move_own_session, remove_own_day, restore_own_day, save_own_call,
+    save_own_day, save_own_hand_day,
+};
+pub use preview::{
+    preview_session, OwnPlan, PlanEditor, SessionDerived, SessionFinding, SessionPreview,
 };
 use sessions::{expected_index, placed, stamp_edit};
 pub use sessions::{SessionAt, SessionExpect};
@@ -232,110 +238,6 @@ impl PresetRanges {
     }
 }
 
-/// The session a build makes for one of the athlete's days, measured on
-/// their anchors.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SessionPreview {
-    /// The family's slug.
-    pub family: String,
-    /// The preset the session resolved to.
-    pub preset: String,
-    /// The sport it was built for.
-    pub sport: SportFamily,
-    /// Its length in whole minutes.
-    pub duration_min: u32,
-    /// Its structure, the targets written on the athlete's stored anchors.
-    pub steps: Vec<WorkoutStep>,
-    /// What the kernel derives from it, when it derives anything.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub derived: Option<SessionDerived>,
-    /// What the envelope check found, each in the reader's words; empty when
-    /// the session sits inside its family's evidence.
-    pub findings: Vec<SessionFinding>,
-    /// The plan card's "outside the evidence" warning, when a finding fired.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub outside_evidence: Option<String>,
-    /// The plan card's evidence chip, when the evidence is weaker than an
-    /// unqualified trial in this sport.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub evidence: Option<DayEvidence>,
-    /// "Counts as <purpose>", when a rule relabelled the session.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub counts_as: Option<String>,
-    /// The anchor sentence, when the targets rest on one the athlete holds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub anchor: Option<String>,
-}
-
-/// What the kernel derives from a built session, as it derives it.
-/// Percentages are of the athlete's aerobic maximum (`aerobic_max`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SessionDerived {
-    /// Sets of the main cycle.
-    pub sets: u32,
-    /// Reps per set of the main cycle.
-    pub reps: u32,
-    /// Work bout, seconds.
-    pub work_seconds: u32,
-    /// Everything else in one cycle, seconds.
-    pub rest_seconds: u32,
-    /// Work over rest.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ratio: Option<f32>,
-    /// Work target.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub work_pct: Option<f32>,
-    /// Mean rest target.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rest_pct: Option<f32>,
-    /// Time-weighted mean of one cycle.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cycle_mean_pct: Option<f32>,
-    /// Work minus mean rest, in points.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub amplitude_pct: Option<f32>,
-    /// Work time across the main cycle, minutes.
-    pub on_time_minutes: f32,
-    /// The whole session, minutes.
-    pub total_minutes: f32,
-    /// What the aerobic maximum is: `MAP` or `vVO2max`.
-    pub aerobic_max: String,
-}
-
-impl SessionDerived {
-    /// The kernel's derived values, as the editor shows them.
-    fn of(derived: DerivedValues) -> Self {
-        Self {
-            sets: derived.sets,
-            reps: derived.reps,
-            work_seconds: derived.work_seconds,
-            rest_seconds: derived.rest_seconds,
-            ratio: derived.ratio,
-            work_pct: derived.work_pct,
-            rest_pct: derived.rest_pct,
-            cycle_mean_pct: derived.cycle_mean_pct,
-            amplitude_pct: derived.amplitude_pct,
-            on_time_minutes: derived.on_time_minutes,
-            total_minutes: derived.total_minutes,
-            aerobic_max: derived.aerobic_max,
-        }
-    }
-}
-
-/// One envelope finding, worded in the reader's language.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SessionFinding {
-    /// The kernel's finding code.
-    pub code: FindingCode,
-    /// The sentence.
-    pub text: String,
-    /// The stated value the finding is about, when it is one outside its
-    /// preset's range: the editor marks that field from it, so the kernel
-    /// alone decides what is out of range.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub param: Option<&'static str>,
-}
-
 /// What a draft-day write came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftDayOutcome {
@@ -366,6 +268,16 @@ pub enum DraftDayOutcome {
     /// The date already holds as many entries as a date holds. Nothing was
     /// written.
     DateFull,
+    /// The athlete's own add or move named a date before their today
+    /// (carnet#1841). Nothing was written.
+    PastDate,
+    /// The athlete's own move named the date the session is already on.
+    /// Nothing was written.
+    SameDate,
+    /// The athlete's own call named a session whose call their coach made
+    /// (carnet#1841): an athlete never replaces or takes off their coach's
+    /// call. Nothing was written.
+    CoachCall,
 }
 
 /// A build the catalogue cannot make, with the `details.reason` a client
@@ -596,107 +508,6 @@ fn build_day(
     })
 }
 
-/// The preview of a built day: the plan card's own projection of it, the
-/// kernel's derived values, and the findings and anchor in the envelope
-/// notice's words, the anchor named as a coach's thread names it and a
-/// speed written in the coach's `units`.
-fn session_preview(
-    built: BuiltDay,
-    sport: SportFamily,
-    words: EditorWords<'_>,
-    units: UnitSystem,
-) -> SessionPreview {
-    // The day carries no fuelling protocol — the editor builds none — so no
-    // disclosure has anything to decide on it, and the athlete's medical
-    // flag is not read for it.
-    let fueling = FuelingDisclosure::from_gate(None);
-    let card = plan_card::day_card(&built.day, &fueling, words.strings, words.locale);
-    let envelope = built.day.envelope.as_ref();
-    let findings = envelope
-        .map_or_default(|envelope| envelope.findings.as_slice())
-        .iter()
-        .map(|finding| SessionFinding {
-            code: finding.code,
-            text: finding_text(words, finding),
-            param: stated_param(finding),
-        })
-        .collect();
-    let anchor = envelope
-        .and_then(|envelope| envelope.anchor.as_ref())
-        .and_then(|anchor| {
-            anchor_sentence(
-                words.strings,
-                words.locale,
-                AnchorReader::Coach,
-                units,
-                anchor,
-            )
-        });
-    SessionPreview {
-        family: built.day.template_slug.clone().unwrap_or_default(),
-        preset: built.preset,
-        sport,
-        duration_min: card.duration_min.unwrap_or_default(),
-        steps: card.steps,
-        derived: built.derived.map(SessionDerived::of),
-        findings,
-        outside_evidence: card.outside_evidence,
-        evidence: card.evidence,
-        counts_as: card.counts_as,
-        anchor,
-    }
-}
-
-/// A finding in the envelope notice's sentence; the kernel's own message
-/// when the strings have none for it, since a warning is never dropped (D3).
-fn finding_text(words: EditorWords<'_>, finding: &EnvelopeFinding) -> String {
-    finding_sentence(words.strings, words.locale, finding).unwrap_or_else(|| {
-        warn!(
-            code = finding.code.as_str(),
-            locale = words.locale,
-            "family editor: a finding has no sentence; its kernel message is shown"
-        );
-        finding.message.clone()
-    })
-}
-
-/// The session `build` makes on `date` for the thread's athlete, generated
-/// on their stored anchors as the save generates it, read under their AI
-/// consents. Nothing is written.
-///
-/// # Errors
-///
-/// The refusals of [`build_day`], and the repository error from the
-/// package, anchor or unit reads.
-pub async fn preview_session(
-    runtime: &Arc<dyn ToolRuntime>,
-    thread: &EditorThread,
-    date: CivilDate,
-    build: &SessionBuild,
-    words: EditorWords<'_>,
-) -> AppResult<SessionPreview> {
-    let repos = runtime.repos();
-    let target = &thread.target;
-    let preview = async {
-        // What follows reads the athlete's own data (carnet#1174).
-        day_edits::note_coach_read(thread);
-        let catalogue = writer_catalogue(runtime, &thread.writer).await?;
-        let anchors = stored_athlete_anchors(repos, target.tenant(), target.athlete()).await?;
-        let label = build.sport.as_str().to_owned();
-        // A preview is no entry of the week: it is built as the date's first.
-        let day = build_day(&catalogue, build, date, 0, label, anchors.as_ref())?;
-        let units = resolve_user_units(repos.unit_preferences.as_ref(), target.coach()).await;
-        Ok(session_preview(day, build.sport, words, units))
-    };
-    provider_notice::under_subject_ai_consent(
-        repos,
-        target.tenant().as_uuid(),
-        target.athlete(),
-        preview,
-    )
-    .await
-}
-
 /// Save `build` over the session `at` names on `date` of the coach's draft
 /// of the athlete's plan. A position that no longer holds that session
 /// writes nothing ([`DraftDayOutcome::SessionMoved`]).
@@ -807,7 +618,7 @@ async fn week_holding(
     };
     Ok(weeks
         .into_iter()
-        .find(|week| holds(week, date))
+        .find(|week| week.holds(date))
         .ok_or(DraftDayOutcome::NoPlanWeek))
 }
 
@@ -839,11 +650,40 @@ async fn save_days_into_week(
     days: &[PlannedDay],
     change: DayChange,
 ) -> AppResult<SavedDraftBundle> {
+    let author = PlanAuthor::from_agent(thread.writer.agent_id.as_deref());
+    save_draft_week(
+        repos,
+        &thread.target,
+        author,
+        PlanChangeSource::Coach,
+        week,
+        days,
+        change,
+    )
+    .await
+}
+
+/// Save `days` as `week` of `target`'s draft, and only that week, authored by
+/// `author`, and record the write in the plan's change history as `source`'s
+/// `change` ([`record_plan_change`]), which never fails the save.
+///
+/// # Errors
+///
+/// The repository error of the save.
+async fn save_draft_week(
+    repos: &RepositoryRegistry,
+    target: &CoachDraftTarget,
+    author: PlanAuthor<'_>,
+    source: PlanChangeSource,
+    week: &PlanWeek,
+    days: &[PlannedDay],
+    change: DayChange,
+) -> AppResult<SavedDraftBundle> {
     let saved = repos
         .training_plans
         .save_draft_bundle(&SaveDraftParams {
-            owner: thread.target.owner(),
-            author: PlanAuthor::from_agent(thread.writer.agent_id.as_deref()),
+            owner: target.owner(),
+            author,
             goal_fact_id: None,
             outline: None,
             weeks: &[PlanWeekInput {
@@ -857,19 +697,12 @@ async fn save_days_into_week(
         })
         .await?;
     let recorded = PlanChange {
-        source: PlanChangeSource::Coach,
+        source,
         kind: change.kind,
         dates: &[change.date],
     };
-    record_plan_change(repos, &thread.target, recorded).await;
+    record_plan_change(repos, target, recorded).await;
     Ok(saved)
-}
-
-/// Whether `week` holds `date`: its first day or one of the six after it.
-fn holds(week: &PlanWeek, date: CivilDate) -> bool {
-    parse_plan_date(&week.week_start).is_some_and(|start| {
-        start <= date && start.checked_add_days(7).is_some_and(|end| date < end)
-    })
 }
 
 /// The label a built day's sport is written with: the replaced day's own
@@ -886,9 +719,8 @@ mod tests {
     use crate::implementations::tests::{
         catalogue_with_family, catalogue_with_shapes, FAMILY_SLUG, SHAPES_SLUG,
     };
-    use dravr_tronc::dates::Timestamp;
     use pierre_contremaitre::TrainingCatalogueRegistry;
-    use pierre_memory::training_plans::WeekStatus;
+    use pierre_memory::training_plans::parse_plan_date;
     use serde_json::Value;
 
     fn date(text: &str) -> CivilDate {
@@ -899,7 +731,7 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
-    fn built(registry: &TrainingCatalogueRegistry, value: Value) -> AppResult<BuiltDay> {
+    pub(super) fn built(registry: &TrainingCatalogueRegistry, value: Value) -> AppResult<BuiltDay> {
         let catalogue = PackagedCatalogue::catalogue_only(registry);
         build_day(
             &catalogue,
@@ -1049,58 +881,6 @@ mod tests {
     }
 
     #[test]
-    fn a_value_outside_the_preset_is_built_and_worded_as_the_notice_words_it() {
-        let registry = catalogue_with_family();
-        let day = built(
-            &registry,
-            json!({ "family": FAMILY_SLUG, "preset": "fx_30_15", "sport": "ride",
-                    "params": { "reps": 20 } }),
-        )
-        .unwrap();
-        assert!(
-            day.day.steps.iter().any(|step| step.repeat == 20),
-            "bug: the value is built as written (D3): {:?}",
-            day.day.steps
-        );
-        let strings = MessagingStringsRegistry::new();
-        let preview = session_preview(
-            day,
-            SportFamily::Ride,
-            EditorWords {
-                strings: &strings,
-                locale: "en",
-            },
-            UnitSystem::Metric,
-        );
-        let finding = preview
-            .findings
-            .iter()
-            .find(|finding| finding.code == FindingCode::ParamOutOfRange)
-            .expect("the out-of-range value earns a finding");
-        assert_eq!(
-            finding.text, "20 reps per set is outside this format's tested range (limit 13).",
-            "bug: the finding reads as the envelope notice words it"
-        );
-        assert!(
-            preview.outside_evidence.is_some(),
-            "bug: the card's warning goes with a finding"
-        );
-        assert!(
-            preview.derived.as_ref().is_some_and(|d| d.reps == 20),
-            "bug: the derived values are the kernel's for what was built: {:?}",
-            preview.derived
-        );
-        assert_eq!(
-            preview.preset, "fx_30_15",
-            "bug: the preview names the preset it resolved to"
-        );
-        assert_eq!(
-            preview.family, FAMILY_SLUG,
-            "bug: the preview names the family it built"
-        );
-    }
-
-    #[test]
     fn a_build_the_catalogue_cannot_make_is_refused_with_its_reason() {
         let registry = catalogue_with_family();
         let plain = registry
@@ -1146,40 +926,7 @@ mod tests {
     }
 
     #[test]
-    fn a_week_holds_its_seven_days_and_a_label_its_sport_family() {
-        let week = PlanWeek {
-            id: "week".to_owned(),
-            tenant_id: "tenant".to_owned(),
-            user_id: "user".to_owned(),
-            plan_id: "plan".to_owned(),
-            week_start: "2026-11-16".to_owned(),
-            focus: String::new(),
-            phase_index: None,
-            days: Vec::new(),
-            status: WeekStatus::Active,
-            supersedes_id: None,
-            adjustment_reason: String::new(),
-            author_agent_id: None,
-            created_at: Timestamp::now(),
-            updated_at: Timestamp::now(),
-        };
-        assert!(
-            holds(&week, date("2026-11-16")),
-            "bug: a week holds its first day"
-        );
-        assert!(
-            holds(&week, date("2026-11-22")),
-            "bug: a week holds its seventh day"
-        );
-        assert!(
-            !holds(&week, date("2026-11-23")),
-            "bug: a week does not hold the next Monday"
-        );
-        assert!(
-            !holds(&week, date("2026-11-15")),
-            "bug: a week does not hold the day before it"
-        );
-
+    fn a_label_keeps_its_sport_family() {
         let gravel: PlannedDay = serde_json::from_value(
             json!({ "date": "2026-11-18", "sport": "gravel", "workout": "x" }),
         )

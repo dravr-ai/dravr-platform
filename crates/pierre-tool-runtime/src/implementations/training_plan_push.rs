@@ -1,5 +1,5 @@
 // ABOUTME: push_training_plan tool — puts the athlete's active plan on their provider calendar and reconciles the ledger
-// ABOUTME: Also the same push a save or a coach's publish ends with, the calendar block get_training_plan shows and the save's preview
+// ABOUTME: Also the push a coach's publish ends with, the athlete's own « Envoyer » and its review, the calendar block and the publish's preview
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -14,31 +14,41 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use dravr_tronc::dates::CivilDate;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
-use pierre_core::models::TenantId;
+use pierre_core::models::{PrescribedWorkout, TenantId};
+use pierre_database::repositories::{PlanChangeKind, PlanChangeSource};
 use pierre_memory::training_plans::{parse_plan_date, PlanWeek};
 use pierre_services::athlete_clock::athlete_today;
+use pierre_services::athlete_notices::{
+    tell_watch_push_failed, watch_push_landed, FailedPush, PushFailure,
+};
 use pierre_services::coach_plan_draft::{draft_state, CoachDraftTarget};
 use pierre_services::coach_plan_notice::{tell_plan_pushed, CoachCalendarPush};
+use pierre_services::own_plan::clear_sent_marks;
 use pierre_services::plan_calendar_push::{
-    calendar_holds_week_notes, desired_entries, diff_against_ledger, for_calendar,
-    push_active_plan, PushPlanParams, PushReport,
+    calendar_holds_week_notes, desired_entries, diff_against_ledger, edited_on_calendar,
+    for_calendar, push_active_plan, KeyDiff, LedgerDiff, PushPlanParams, PushReport,
 };
+use pierre_services::plan_change_history::{record_plan_change, PlanChange};
 use pierre_services::plan_fueling::FuelingDisclosure;
+use serde::Serialize;
 use serde_json::{json, Value};
 use tracing::warn;
+use uuid::Uuid;
 
 use super::calendar::{
-    calendar_ledger_target, provider_arg, provider_property, CalendarConnections, LedgerCalendar,
-    PassedOver,
+    calendar_ledger_target, holds_only_through_a_link, provider_arg, provider_property,
+    CalendarConnections, LedgerCalendar, PassedOver,
 };
-use super::coach_scope::{athlete_property, resolve_calendar_scope, under_athlete_consents};
+use super::coach_scope::{
+    athlete_property, resolve_calendar_scope, under_athlete_consents, CalendarScope,
+};
 use super::plan_scope::PlanScope;
 use super::training_plan_telemetry::{emit_calendar_sync_completed, emit_calendar_sync_failed};
 use super::training_plans_output::{
     CalendarBlock, CalendarEntry, CalendarPreview, CalendarPushOutcome, CalendarPusher,
     NO_CALENDAR, PUSH_FAILED,
 };
-use crate::context::{DispatchOrigin, ToolExecutionContext};
+use crate::context::ToolExecutionContext;
 use crate::conversions::{
     answers_with, object_schema, ok_typed, task_capable, tool_definition, tool_result_to_response,
 };
@@ -46,7 +56,6 @@ use crate::guardian::{caller_tool_enabled, tenant_disabled_message, TENANT_DISAB
 use crate::runtime::ToolRuntime;
 use crate::security::RuntimeTool;
 use crate::task_cancellation::current_task_cancel_flag;
-use crate::turn_end::{Handoff, TurnEnd, TurnEndDispatch};
 use dravr_tronc::mcp::schema::{Tool, ToolResponse};
 use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
 use pierre_mcp_schema::PropertySchema;
@@ -55,15 +64,412 @@ use pierre_tools_core::ToolResult;
 /// Tool name, as the notify events name the trigger.
 const PUSH_TOOL: &str = "push_training_plan";
 
+/// The athlete's plan weeks against Dravr's push ledger on `backend`, from
+/// `today` on: the live rows the caller may read, and the per-key diff a
+/// push there would act on.
+#[derive(Debug)]
+pub struct LedgerRead {
+    /// The ledger's live rows on the calendar from `today` on, plan days and
+    /// single prescriptions alike, those an external caller may not read
+    /// left out (carnet#769).
+    pub live: Vec<PrescribedWorkout>,
+    /// The plan's wanted entries against the live plan rows, key by key.
+    pub diff: LedgerDiff,
+}
+
+/// The one diff of `weeks` against the ledger on `backend` (carnet#1841).
+///
+/// The calendar block, the publish's preview and the athlete's « Envoyer »
+/// count all read it, so none of them recomputes it its own way.
+///
+/// The days render with the push's own disclosure
+/// ([`FuelingDisclosure::for_athletes_calendar`]), so the pending entries are
+/// what the push would write whoever reads them, and a calendar that holds no
+/// week notes is never counted behind for one.
+///
+/// # Errors
+///
+/// Returns an error when the ledger or the athlete's medical flag cannot be
+/// read.
+pub async fn ledger_diff(
+    context: &ToolExecutionContext,
+    tenant: TenantId,
+    user_id: Uuid,
+    backend: &str,
+    weeks: &[PlanWeek],
+    today: CivilDate,
+) -> AppResult<LedgerRead> {
+    let repos = context.resources.repos();
+    let fueling = FuelingDisclosure::for_athletes_calendar(repos, tenant, user_id).await?;
+    let mut live = repos
+        .prescribed_workouts
+        .list_live_calendar_events(tenant, user_id, backend, Some(today))
+        .await?;
+    // An entry pushed from first-party-only data is withheld from an external
+    // caller; the rest are served (carnet#769).
+    ai_scope::retain_admitted(&mut live, |row| row.transport_policy);
+    let desired = for_calendar(
+        desired_entries(user_id, weeks, today, &fueling),
+        calendar_holds_week_notes(context.resources.provider_registry(), backend),
+    );
+    let diff = diff_against_ledger(&desired, &live)?;
+    Ok(LedgerRead { live, diff })
+}
+
+/// Why the athlete's own « Envoyer » is not offered (carnet#1841).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendBlocked {
+    /// None of the athlete's connections writes a calendar: there is
+    /// nowhere to send.
+    NoProvider,
+    /// Several of their connections write a calendar and none is chosen for
+    /// Dravr's pushes: they choose one first.
+    ChooseCalendar,
+    /// The calendar is theirs only through a human coach's link: only that
+    /// coach writes it.
+    CoachManaged,
+}
+
+impl SendBlocked {
+    /// The reason as the wire carries it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoProvider => "no_provider",
+            Self::ChooseCalendar => "choose_calendar",
+            Self::CoachManaged => "coach_managed",
+        }
+    }
+}
+
+/// What the athlete's own « Envoyer » would send, judged from the ledger
+/// alone — no provider call (carnet#1841).
+#[derive(Debug, Clone, Default)]
+pub struct PendingSend {
+    /// The calendar backend the send would write; `None` when there is no
+    /// calendar to send to, or the athlete must choose one first.
+    pub destination: Option<String>,
+    /// Why the send is not offered; `None` when it is.
+    pub blocked: Option<SendBlocked>,
+    /// The calendars to choose among, when the athlete must choose one.
+    pub calendars: Vec<String>,
+    /// One entry per key the send would create, update or withdraw on
+    /// `destination` ([`ledger_diff`]); empty when there is no destination.
+    pub entries: Vec<KeyDiff>,
+}
+
+impl PendingSend {
+    /// Whether the athlete may send now.
+    #[must_use]
+    pub const fn send_available(&self) -> bool {
+        self.blocked.is_none()
+    }
+}
+
+/// The athlete's own calendar scope, as their own `push_training_plan` with
+/// no argument resolves it.
+///
+/// # Errors
+///
+/// Returns the lookup errors of the resolution, and an internal error for a
+/// refusal, which a call on the caller's own plan with no conversation never
+/// meets.
+async fn own_calendar_scope(context: &ToolExecutionContext) -> AppResult<CalendarScope> {
+    match resolve_calendar_scope(context, &json!({}), None, PUSH_TOOL).await? {
+        Ok(scope) => Ok(scope),
+        Err(refused) => Err(AppError::internal(format!(
+            "the athlete's own calendar scope was refused: {}",
+            refused.content
+        ))),
+    }
+}
+
+/// What the athlete's own « Envoyer » would send of `weeks`, their live plan,
+/// from `today` on, and whether they may send it (carnet#1841).
+///
+/// The destination is the calendar their own push resolves to. With no
+/// calendar to write, or several and none chosen, nothing is pending; one
+/// held only through a human coach's link is diffed but not theirs to send.
+/// Never a provider call: what the athlete edited on the provider is the send
+/// review's to find.
+///
+/// # Errors
+///
+/// Returns the lookup errors of the calendar's resolution and of
+/// [`ledger_diff`].
+pub async fn own_pending_send(
+    context: &ToolExecutionContext,
+    weeks: &[PlanWeek],
+    today: CivilDate,
+) -> AppResult<PendingSend> {
+    let scope = own_calendar_scope(context).await?;
+    let (tenant, user_id) = (scope.tenant, scope.user_id);
+    let target = match scope.target(context, None).await {
+        Ok(Ok(target)) => target,
+        Ok(Err(choose)) => {
+            return Ok(PendingSend {
+                blocked: Some(SendBlocked::ChooseCalendar),
+                calendars: offered_calendars(&choose),
+                ..PendingSend::default()
+            })
+        }
+        Err(error) if error.code == ErrorCode::NoProviderConnected => {
+            return Ok(PendingSend {
+                blocked: Some(SendBlocked::NoProvider),
+                ..PendingSend::default()
+            })
+        }
+        Err(error) => return Err(error),
+    };
+    let backend = target.backend;
+    let coach_managed = holds_only_through_a_link(context, tenant, user_id, &backend).await?;
+    let read = ledger_diff(context, tenant, user_id, &backend, weeks, today).await?;
+    Ok(PendingSend {
+        entries: read.diff.pending().cloned().collect(),
+        destination: Some(backend),
+        blocked: coach_managed.then_some(SendBlocked::CoachManaged),
+        calendars: Vec::new(),
+    })
+}
+
+/// What the notify events name as the trigger of the athlete's own send.
+const OWN_SEND_TRIGGER: &str = "own_plan_send";
+
+/// Why the athlete's own send, or its review, was refused (carnet#1841).
+/// Nothing on their calendar was read or written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnSendRefusal {
+    /// None of their connections writes a calendar.
+    NoCalendar,
+    /// Several of their connections write a calendar and none is chosen:
+    /// the calendars to choose among.
+    ChooseCalendar(Vec<String>),
+    /// The calendar is theirs only through a human coach's link, whom it is
+    /// for to write.
+    CoachManaged,
+    /// Their tenant switched `push_training_plan` off.
+    TenantDisabled,
+    /// They have no plan to send.
+    NoPlan,
+    /// Another gate refused it, with its own reason and words: the Garmin
+    /// send consent, a grant the provider still owes.
+    Refused {
+        /// The gate's reason.
+        reason: String,
+        /// The gate's words.
+        message: String,
+    },
+}
+
+impl OwnSendRefusal {
+    /// The `details.reason` a client branches on.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::NoCalendar => "no_calendar",
+            Self::ChooseCalendar(_) => "choose_calendar",
+            Self::CoachManaged => "coach_managed",
+            Self::TenantDisabled => TENANT_DISABLED_REASON,
+            Self::NoPlan => "no_plan",
+            Self::Refused { reason, .. } => reason,
+        }
+    }
+
+    /// The refusal in words.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::NoCalendar => {
+                "None of your connections takes workouts: connect a calendar to send your plan"
+                    .to_owned()
+            }
+            Self::ChooseCalendar(_) => {
+                "Several of your calendars take workouts: choose the one Dravr sends to".to_owned()
+            }
+            Self::CoachManaged => {
+                "Your calendar is written by your human coach, through their link".to_owned()
+            }
+            Self::TenantDisabled => tenant_disabled_message(PUSH_TOOL),
+            Self::NoPlan => "You have no plan to send yet".to_owned(),
+            Self::Refused { message, .. } => message.clone(),
+        }
+    }
+
+    /// The refusal a blocked pending send names.
+    fn of_blocked(pending: &PendingSend) -> Option<Self> {
+        pending.blocked.map(|blocked| match blocked {
+            SendBlocked::NoProvider => Self::NoCalendar,
+            SendBlocked::ChooseCalendar => Self::ChooseCalendar(pending.calendars.clone()),
+            SendBlocked::CoachManaged => Self::CoachManaged,
+        })
+    }
+
+    /// A gate's in-band refusal of the push.
+    fn of_gate(refused: &ToolResult) -> Self {
+        let field = |key: &str| refused.content.get(key).and_then(Value::as_str);
+        match field("reason") {
+            Some("choose_calendar") => Self::ChooseCalendar(offered_calendars(refused)),
+            Some("human_coach_writes_calendar") => Self::CoachManaged,
+            reason => Self::Refused {
+                reason: reason.unwrap_or(COACHING_GATE).to_owned(),
+                message: field("error").map_or_else(|| refused.content.to_string(), str::to_owned),
+            },
+        }
+    }
+}
+
+/// What « Envoyer » would send, checked against the provider (carnet#1841).
+#[derive(Debug, Clone)]
+pub struct SendReview {
+    /// What the send would change, judged from the ledger.
+    pub pending: PendingSend,
+    /// The keys of `pending` whose entry the athlete changed on the provider
+    /// after Dravr wrote it: the send leaves them alone unless the athlete
+    /// replaces them.
+    pub edited_on_provider: Vec<String>,
+}
+
+/// Review what the athlete's own « Envoyer » would send of `weeks` from `today` on.
+///
+/// `weeks` is their live plan. The review is [`own_pending_send`], with each
+/// update whose
+/// entry the athlete changed on the provider since Dravr wrote it named
+/// (decision 3, Phil 2026-11-26). Reads the provider's calendar; writes
+/// nothing.
+///
+/// # Errors
+///
+/// The lookup errors of [`own_pending_send`], of building the provider and of
+/// reading its calendar.
+pub async fn review_own_send(
+    context: &ToolExecutionContext,
+    weeks: &[PlanWeek],
+    today: CivilDate,
+) -> AppResult<Result<SendReview, OwnSendRefusal>> {
+    let pending = own_pending_send(context, weeks, today).await?;
+    if let Some(refused) = OwnSendRefusal::of_blocked(&pending) {
+        return Ok(Err(refused));
+    }
+    let Some(destination) = pending.destination.clone() else {
+        return Ok(Err(OwnSendRefusal::NoCalendar));
+    };
+    let mut scope = own_calendar_scope(context).await?;
+    let calendar = match scope.calendar_writer(context, &destination).await? {
+        Ok(calendar) => calendar,
+        Err(refused) => return Ok(Err(OwnSendRefusal::of_gate(&refused))),
+    };
+    let (tenant, user_id) = (scope.tenant, scope.user_id);
+    let rows = context
+        .resources
+        .repos()
+        .prescribed_workouts
+        .list_live_calendar_events(tenant, user_id, &destination, Some(today))
+        .await?;
+    let edited = edited_on_calendar(calendar.as_ref(), &rows, &pending.entries).await?;
+    Ok(Ok(SendReview {
+        pending,
+        edited_on_provider: edited,
+    }))
+}
+
+/// The athlete's own « Envoyer » (carnet#1841).
+///
+/// Their live plan is put on their calendar by the push `push_training_plan`
+/// runs, its every gate first, overwriting the entries they edited on the
+/// provider only on the dates `replace_edited` names. The push records the
+/// sessions it wrote as the athlete's `send` and clears their editor marks,
+/// as it does for the agent's push on the athlete's yes.
+///
+/// # Errors
+///
+/// The lookup errors of the gates and of the push.
+pub async fn send_own_plan(
+    context: &ToolExecutionContext,
+    replace_edited: &[CivilDate],
+) -> AppResult<Result<PushReport, OwnSendRefusal>> {
+    let tenant = TenantId::from_uuid(context.require_tenant()?);
+    if !caller_tool_enabled(&context.resources, tenant, context.user_id, PUSH_TOOL).await {
+        return Ok(Err(OwnSendRefusal::TenantDisabled));
+    }
+    let pushed = Box::pin(push_active_plan_for(
+        context,
+        &json!({}),
+        OWN_SEND_TRIGGER,
+        AthleteNotice::Tell,
+        replace_edited,
+    ))
+    .await;
+    let report = match pushed {
+        Ok(PlanPush::Pushed(report)) => report,
+        Ok(PlanPush::Refused(refused)) => return Ok(Err(OwnSendRefusal::of_gate(&refused))),
+        Err(error) if error.code == ErrorCode::NoProviderConnected => {
+            return Ok(Err(OwnSendRefusal::NoCalendar))
+        }
+        Err(error) if error.code == ErrorCode::ResourceNotFound => {
+            return Ok(Err(OwnSendRefusal::NoPlan))
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Ok(report))
+}
+
+/// What the athlete's own send leaves once it wrote their calendar
+/// (carnet#1841): the dates it sent recorded as their `send`, and the editor
+/// marks on those dates cleared (Phil, 2026-11-27).
+///
+/// Best-effort: the calendar write has landed, so a mark that cannot be
+/// cleared is logged, never reported as a failed send.
+async fn own_send_landed(
+    context: &ToolExecutionContext,
+    tenant: TenantId,
+    athlete: Uuid,
+    report: &PushReport,
+) {
+    let mut dates = report.sent_dates.clone();
+    dates.sort_unstable();
+    dates.dedup();
+    if dates.is_empty() {
+        return;
+    }
+    let repos = context.resources.repos();
+    let change = PlanChange {
+        source: PlanChangeSource::Athlete,
+        kind: PlanChangeKind::Send,
+        dates: &dates,
+    };
+    record_plan_change(repos, &CoachDraftTarget::own(tenant, athlete), change).await;
+    if let Err(error) = clear_sent_marks(repos, tenant, athlete, &dates).await {
+        warn!(
+            error = %error,
+            user_id = %athlete,
+            "own send: the sent dates' editor marks could not be cleared"
+        );
+    }
+}
+
+/// The calendars a `choose_calendar` refusal offers, as the push names them.
+fn offered_calendars(choose: &ToolResult) -> Vec<String> {
+    choose
+        .content
+        .get("calendars")
+        .and_then(Value::as_array)
+        .map_or_default(|offered| {
+            offered
+                .iter()
+                .filter_map(|calendar| calendar.get("provider").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect()
+        })
+}
+
 /// The calendar block: every entry Dravr has live on the athlete's calendar
 /// from `today` on, and what a push would change.
 ///
 /// Each entry carries its `prescription_id` so a later turn can name it to
 /// `prescribe_workout`'s `replaces` or to `withdraw_prescribed_workout`, and
 /// its `source` so the model knows which entries belong to the plan instead.
-/// The days render with the push's own disclosure
-/// ([`FuelingDisclosure::for_athletes_calendar`]), so the pending counts match
-/// what the push would write whoever reads them. `scope` is whose plan it is
+/// What a push would change is [`ledger_diff`]'s. `scope` is whose plan it is
 /// and who reads it: an athlete reading the calendar their human coach's link
 /// holds is told the coach pushes it ([`CalendarBlock::pushed_by`]).
 ///
@@ -76,31 +482,21 @@ pub(super) async fn calendar_block(
     active_weeks: &[PlanWeek],
     today: CivilDate,
 ) -> AppResult<CalendarBlock> {
-    let repos = context.resources.repos();
     let (tenant, user_id) = (scope.tenant, scope.user_id);
-    let fueling = FuelingDisclosure::for_athletes_calendar(repos, tenant, user_id).await?;
     let ledger =
         calendar_ledger_target(context, tenant, user_id, ledger_connections(scope)).await?;
     let pushed_by = who_pushes(scope, &ledger);
     let calendar_note = read_note(context, scope, &ledger).await?;
+    let connected = ledger.connected;
     let target = ledger.backend;
-    let mut live = repos
-        .prescribed_workouts
-        .list_live_calendar_events(tenant, user_id, &target, Some(today))
-        .await?;
-    // An entry pushed from first-party-only data is withheld from an external
-    // caller; the rest are served (carnet#769).
-    ai_scope::retain_admitted(&mut live, |row| row.transport_policy);
+    let LedgerRead { live, diff } =
+        ledger_diff(context, tenant, user_id, &target, active_weeks, today).await?;
     // Each entry is a plan day or a prescription an agent wrote, and a result
     // serving one is labelled so.
     if !live.is_empty() {
         ai_scope::note_agent_written();
     }
-    let desired = for_calendar(
-        desired_entries(user_id, active_weeks, today, &fueling),
-        calendar_holds_week_notes(context.resources.provider_registry(), &target),
-    );
-    let pending = diff_against_ledger(&desired, &live)?;
+    let pending = diff.preview();
     let entries: Vec<CalendarEntry> = live
         .iter()
         .map(|row| {
@@ -125,8 +521,20 @@ pub(super) async fn calendar_block(
             }
         })
         .collect();
+    // A calendar nothing backs is said so beside its name, unless the note
+    // already names the calendar the athlete chose and why it was passed over.
+    let calendar_note = calendar_note.or_else(|| {
+        (!connected).then(|| {
+            format!(
+                "{target} is not connected for this athlete, so it is not their active \
+                 calendar: what is listed here is only what Dravr pushed there before, and \
+                 push_training_plan writes nothing there until a calendar is connected."
+            )
+        })
+    });
     let mut block = CalendarBlock {
         provider: target,
+        connected,
         entries,
         pending,
         stale: pending.is_stale(),
@@ -156,13 +564,14 @@ pub(super) async fn calendar_block(
     Ok(block)
 }
 
-/// What a push would change, for the `save_training_plan` reply — only once
-/// the calendar already carries this plan, so an athlete who never pushed is
-/// not nagged about a calendar they do not use.
+/// What a push would change, for a coach's `publish_training_plan` reply
+/// when its push did not run — only once the calendar already carries this
+/// plan, so an athlete who never pushed is not nagged about a calendar they
+/// do not use.
 ///
 /// Best-effort like the ramp check: the plan is already committed, so an
-/// unreadable ledger degrades to `None` rather than failing the save.
-/// The days render with the push's own disclosure, and `scope` says who
+/// unreadable ledger degrades to `None` rather than failing the publish.
+/// What a push would change is [`ledger_diff`]'s, and `scope` says who
 /// pushes it, as [`calendar_block`] does.
 pub(super) async fn calendar_preview_after_save(
     context: &ToolExecutionContext,
@@ -182,17 +591,6 @@ pub(super) async fn calendar_preview_after_save(
         "calendar note unresolved",
     )?;
     let target = ledger.backend;
-    let mut live = best_effort(
-        repos
-            .prescribed_workouts
-            .list_live_calendar_events(tenant, user_id, &target, Some(today))
-            .await,
-        "calendar ledger unreadable",
-    )?;
-    ai_scope::retain_admitted(&mut live, |row| row.transport_policy);
-    if !live.iter().any(|row| row.source.is_plan()) {
-        return None;
-    }
     let weeks = best_effort(
         repos
             .training_plans
@@ -200,18 +598,14 @@ pub(super) async fn calendar_preview_after_save(
             .await,
         "plan weeks unreadable for the calendar preview",
     )?;
-    let fueling = best_effort(
-        FuelingDisclosure::for_athletes_calendar(repos, tenant, user_id).await,
-        "medical flag unreadable for the calendar preview",
-    )?;
-    let desired = for_calendar(
-        desired_entries(user_id, &weeks, today, &fueling),
-        calendar_holds_week_notes(context.resources.provider_registry(), &target),
-    );
-    let pending = best_effort(
-        diff_against_ledger(&desired, &live),
+    let read = best_effort(
+        ledger_diff(context, tenant, user_id, &target, &weeks, today).await,
         "calendar preview could not be computed",
     )?;
+    if !read.live.iter().any(|row| row.source.is_plan()) {
+        return None;
+    }
+    let pending = read.diff.preview();
     Some(CalendarPreview {
         provider: target,
         pending,
@@ -220,76 +614,6 @@ pub(super) async fn calendar_preview_after_save(
         calendar_note,
     })
 }
-
-/// The calendar half of the athlete's own save reply (carnet#1492): the save
-/// put on their chosen calendar as their own push would put it, or why it
-/// was not — and, when nothing was pushed, what a push would now change
-/// ([`calendar_preview_after_save`]).
-///
-/// In a chat turn the push waits for the turn's end (carnet#1702): a plan
-/// written in batches is saved several times in one turn, and the calendar
-/// takes it once, after the reply, with one destructive charge. The save
-/// checks the push's gates now, so a refusal is still relayed in the reply,
-/// and reports the push queued when they pass. A one-shot MCP or A2A save has
-/// no turn end and pushes itself.
-///
-/// Two refusals say nothing at all, since they would repeat on every save: an
-/// athlete with no calendar Dravr writes is not nagged about one, and one
-/// whose tenant switched `push_training_plan` off is not told so each time
-/// (Phil, 2026-11-12). A coach's publish still says both.
-pub(super) async fn calendar_after_own_save(
-    context: &ToolExecutionContext,
-    scope: &PlanScope,
-    plan_id: &str,
-    today: CivilDate,
-) -> (Option<CalendarPushOutcome>, Option<CalendarPreview>) {
-    let turn_end = TurnEnd::here();
-    let step = if turn_end.is_some() {
-        PushStep::CheckOnly
-    } else {
-        PushStep::Run
-    };
-    let pushed = Box::pin(push_after_write(
-        context,
-        &json!({}),
-        SAVE_TOOL,
-        AthleteNotice::Tell,
-        step,
-    ))
-    .await;
-    // In a chat turn the save pushes nothing itself, so its destructive charge
-    // comes back whatever the gates said; the push, when they passed, is the
-    // turn end's.
-    if let Some(end) = &turn_end {
-        let handoff = if matches!(pushed, CalendarPushOutcome::Queued { .. }) {
-            Handoff::CarriedBy(SAVE_PUSH)
-        } else {
-            Handoff::NothingToCarry
-        };
-        end.hand_over(handoff);
-    }
-    let unsaid = [NO_CALENDAR, TENANT_DISABLED_REASON]
-        .iter()
-        .any(|code| pushed.refused_for(code));
-    let calendar_push = (!unsaid).then_some(pushed);
-    let preview = match &calendar_push {
-        Some(CalendarPushOutcome::Pushed { .. } | CalendarPushOutcome::Queued { .. }) => None,
-        Some(CalendarPushOutcome::NotPushed { .. }) | None => {
-            calendar_preview_after_save(context, scope, plan_id, today).await
-        }
-    };
-    (calendar_push, preview)
-}
-
-/// The save whose push a chat turn runs at its end.
-const SAVE_TOOL: &str = "save_training_plan";
-
-/// What an athlete's own save hands its turn's end: one push of their plan,
-/// reported as the save's.
-const SAVE_PUSH: TurnEndDispatch = TurnEndDispatch {
-    tool: PUSH_TOOL,
-    trigger: SAVE_TOOL,
-};
 
 /// The note a read of `ledger` carries when it passed the athlete's chosen
 /// calendar over; `None` when it did not.
@@ -371,9 +695,9 @@ impl McpTool<dyn ToolRuntime> for PushTrainingPlanTool {
             "Put the athlete's active training plan on their calendar provider (Intervals.icu, \
              Wahoo or Garmin): creates missing days, updates changed ones, removes dropped ones, \
              leaves alone any the athlete edited there (Garmin reports no edits). Never touches \
-             dates before today. save_training_plan and publish_training_plan already push \
-             (their calendar_push says what landed): call this only when the athlete or coach \
-             asks, e.g. once what stopped that push is fixed. Needs a saved plan and a connected \
+             dates before today. Call it only on the athlete's yes to sending, or a coach's ask: \
+             a save never sends, and publish_training_plan pushes a coach's publish itself \
+             (its calendar_push says what landed). Needs a saved plan and a connected \
              calendar-writing provider. In Dravr's app or channels a group's human coach can push a \
              consenting athlete's plan through their Intervals.icu link: they must allow \
              calendar writes on it, and Intervals.icu must list the coach as their coach; \
@@ -402,19 +726,12 @@ impl McpTool<dyn ToolRuntime> for PushTrainingPlanTool {
         args: Value,
     ) -> ToolResponse {
         let context = ToolExecutionContext::from_tronc(state, ctx);
-        // A push a turn's end runs for the saves that handed it over is
-        // reported as theirs (carnet#1702).
-        let trigger = DispatchOrigin::current().trigger().unwrap_or(PUSH_TOOL);
-        let result =
-            push_active_plan_for(&context, &args, trigger, AthleteNotice::Tell, PushStep::Run)
-                .await
-                .and_then(|push| match push {
-                    PlanPush::Pushed(report) => ok_typed("push_training_plan", &report),
-                    PlanPush::Refused(refused) => Ok(refused),
-                    PlanPush::Ready { .. } => Err(AppError::internal(
-                        "push_training_plan ran its gates without pushing",
-                    )),
-                });
+        let result = push_active_plan_for(&context, &args, PUSH_TOOL, AthleteNotice::Tell, &[])
+            .await
+            .and_then(|push| match push {
+                PlanPush::Pushed(report) => ok_typed("push_training_plan", &report),
+                PlanPush::Refused(refused) => Ok(refused),
+            });
         tool_result_to_response(result)
     }
 }
@@ -430,25 +747,10 @@ pub(super) enum AthleteNotice {
     ToldByPublish,
 }
 
-/// How far putting an athlete's active plan on their calendar goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PushStep {
-    /// Through the gates and onto the calendar.
-    Run,
-    /// Through the gates only, for a save whose push its turn's end runs.
-    CheckOnly,
-}
-
 /// What putting an athlete's active plan on their calendar came to.
 pub(super) enum PlanPush {
     /// The push ran: what it changed.
     Pushed(PushReport),
-    /// Every gate passed and, as [`PushStep::CheckOnly`] asked, nothing was
-    /// read or written on the calendar `provider` names.
-    Ready {
-        /// The calendar backend the push would write.
-        provider: String,
-    },
     /// A gate refused it before anything on the athlete's calendar was read
     /// or written: the refusal, in the tool's error shape.
     Refused(ToolResult),
@@ -457,15 +759,16 @@ pub(super) enum PlanPush {
 /// Put the active plan of the athlete `args` names — the caller's own when
 /// it names none — on their calendar, for `trigger`.
 ///
-/// The one body behind `push_training_plan`, a coach's publish and an
-/// athlete's own save (carnet#1492). `args` is read as the tool takes it:
+/// The one body behind `push_training_plan` and a coach's publish
+/// (carnet#1492). `args` is read as the tool takes it:
 /// `athlete`, `provider` and `from_date`. The calendar scope's gates
 /// ([`resolve_calendar_scope`]) run on every call under the tool's name, so a
 /// coach writes an athlete's calendar only on Dravr's own surfaces and
 /// outside a room whatever triggered the write, and the athlete's tenant is
 /// held to its own `push_training_plan` setting. The athlete is told when
 /// their coach wrote their calendar, as `notice` says; the notify events
-/// name `trigger`. [`PushStep::CheckOnly`] stops once every gate has passed.
+/// name `trigger`. `replace_edited` names the dates whose entry the athlete
+/// edited on the provider that the push overwrites anyway.
 ///
 /// # Errors
 ///
@@ -477,7 +780,7 @@ pub(super) async fn push_active_plan_for(
     args: &Value,
     trigger: &str,
     notice: AthleteNotice,
-    step: PushStep,
+    replace_edited: &[CivilDate],
 ) -> AppResult<PlanPush> {
     // Whose calendar: the caller's own, or a coached athlete's; the ledger,
     // the plan and "today" are the athlete's.
@@ -512,10 +815,6 @@ pub(super) async fn push_active_plan_for(
             Ok(provider) => provider,
             Err(refused) => return Ok(PlanPush::Refused(refused)),
         };
-        if step == PushStep::CheckOnly {
-            return Ok(PlanPush::Ready { provider: target });
-        }
-
         // When this call runs behind an MCP task handle the dispatcher
         // scoped a cancel flag around it; handing it to the push loop is what
         // lets tasks/cancel stop the calendar writes between entries. An
@@ -534,11 +833,15 @@ pub(super) async fn push_active_plan_for(
                     &target,
                 ),
                 cancel: cancel_flag.as_deref(),
+                replace_edited,
             },
         )
         .await;
         if let Err(error) = &pushed {
             emit_calendar_sync_failed(tenant, user_id, &target, trigger, &error.tool_message());
+            if let Some(cause) = push_failure(error) {
+                tell_push_failed(context, (tenant, user_id), &target, cause).await;
+            }
         }
         let mut report = scope.reacting(context, provider.as_ref(), pushed).await?;
         report.calendar_note = calendar_note;
@@ -594,10 +897,69 @@ pub(super) async fn push_active_plan_for(
         if report.failed.is_empty() || landed > 0 {
             emit_calendar_sync_completed(tenant, user_id, &target, trigger, landed);
         }
+        // The athlete is told once when the session did not reach their
+        // watch, and told again only after a push has landed (carnet#1858).
+        if report.provider_refused() {
+            tell_push_failed(context, (tenant, user_id), &target, PushFailure::Refused).await;
+        } else if report.failed.is_empty() && !report.cancelled {
+            watch_push_landed(repos, tenant, user_id, &target).await;
+        }
         scope.record_coach_write(trigger, attempted);
+        if scope.athlete_name().is_none() {
+            Box::pin(own_send_landed(context, tenant, user_id, &report)).await;
+        }
         Ok(PlanPush::Pushed(report))
     })
     .await
+}
+
+/// Why a push that errored did not reach the watch: the provider asks the
+/// athlete to sign in again, or refused the write. `None` when the push
+/// failed on Dravr's side before the provider was asked — no active plan, a
+/// plan the transport may not carry, Dravr's own record — which the provider
+/// did not refuse and the athlete cannot fix, as a per-entry
+/// `FailureCause::Internal` is not told either.
+fn push_failure(error: &AppError) -> Option<PushFailure> {
+    match error.code {
+        ErrorCode::ProviderAuthRequired
+        | ErrorCode::AuthRequired
+        | ErrorCode::AuthInvalid
+        | ErrorCode::AuthExpired
+        | ErrorCode::ExternalAuthFailed => Some(PushFailure::Reconnect),
+        ErrorCode::ResourceNotFound
+        | ErrorCode::UnavailableOverTransport
+        | ErrorCode::InternalError
+        | ErrorCode::DatabaseError
+        | ErrorCode::StorageError
+        | ErrorCode::SerializationError => None,
+        _ => Some(PushFailure::Refused),
+    }
+}
+
+/// Tell the athlete, and their human coaches, that the session did not reach
+/// their watch through `backend`: once, until a push lands again.
+async fn tell_push_failed(
+    context: &ToolExecutionContext,
+    (tenant, athlete): (TenantId, Uuid),
+    backend: &str,
+    cause: PushFailure,
+) {
+    #[cfg(feature = "client-notifications")]
+    let notifications = context.resources.notification_service();
+    #[cfg(not(feature = "client-notifications"))]
+    let notifications = None;
+    tell_watch_push_failed(
+        context.resources.repos(),
+        context.resources.provider_registry(),
+        notifications,
+        &FailedPush {
+            tenant,
+            athlete,
+            backend,
+            cause,
+        },
+    )
+    .await;
 }
 
 /// The `reason` reported for a refusal by the plan scope's coaching gates,
@@ -605,7 +967,7 @@ pub(super) async fn push_active_plan_for(
 /// act for from here.
 const COACHING_GATE: &str = "coaching_gate";
 
-/// Put the athlete's active plan on their chosen calendar once a save or a
+/// Put the athlete's active plan on their chosen calendar once a coach's
 /// publish wrote it, for `trigger`: the outcome to report beside the write,
 /// never a failure of it (carnet#1492).
 ///
@@ -615,14 +977,12 @@ const COACHING_GATE: &str = "coaching_gate";
 /// tool. A refusal is reported by its gate's reason, an athlete with no
 /// calendar Dravr writes as [`NO_CALENDAR`], and a push that failed as
 /// [`PUSH_FAILED`], each in the words a tool reply would carry. A coach's
-/// push tells the athlete as `notice` says. [`PushStep::CheckOnly`] reports a
-/// push whose gates passed as queued for the turn's end.
+/// push tells the athlete as `notice` says.
 pub(super) async fn push_after_write(
     context: &ToolExecutionContext,
     args: &Value,
     trigger: &str,
     notice: AthleteNotice,
-    step: PushStep,
 ) -> CalendarPushOutcome {
     if let Ok(tenant) = context.require_tenant() {
         let tenant = TenantId::from_uuid(tenant);
@@ -633,14 +993,8 @@ pub(super) async fn push_after_write(
             };
         }
     }
-    match push_active_plan_for(context, args, trigger, notice, step).await {
+    match push_active_plan_for(context, args, trigger, notice, &[]).await {
         Ok(PlanPush::Pushed(report)) => CalendarPushOutcome::Pushed { report },
-        Ok(PlanPush::Ready { provider }) => CalendarPushOutcome::Queued {
-            message: format!(
-                "The plan goes onto the athlete's {provider} calendar once this reply is sent."
-            ),
-            provider,
-        },
         Ok(PlanPush::Refused(refused)) => refused_outcome(&refused),
         Err(error) if error.code == ErrorCode::NoProviderConnected => {
             CalendarPushOutcome::NotPushed {

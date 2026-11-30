@@ -18,7 +18,9 @@ use pierre_core::transport::TransportPolicy;
 use uuid::Uuid;
 
 use super::chat_member_rows::{MemberReplay, ReadableReads, RowRead};
-use super::chat_subject::{NewSubjectConversation, OpenedSubjectThread, SubjectThreads};
+use super::chat_subject::{
+    NewSubjectConversation, OpenedSubjectThread, SubjectBinding, SubjectThreads,
+};
 
 /// One assistant reply as the claim-verdict backfill reads it: the message,
 /// where it was said, and who it was said to.
@@ -76,6 +78,9 @@ pub struct NewConversation<'a> {
     pub agent_id: Option<&'a str>,
     /// Coaching group the thread belongs to, if any.
     pub group_id: Option<&'a str>,
+    /// Whether the row is its owner's plan thread (carnet#1841), set as it is
+    /// written so it is never a plain thread personal adoption could take.
+    pub plan_thread: bool,
 }
 
 /// What [`ChatRepository::create_conversation_within_cap`] did.
@@ -749,6 +754,14 @@ pub trait ChatRepository: Send + Sync {
         tenant_id: TenantId,
     ) -> AppResult<bool>;
 
+    /// `user_id`'s own plan thread in `tenant_id`, or `None` before one is
+    /// designated (carnet#1841).
+    async fn plan_thread_conversation(
+        &self,
+        user_id: &str,
+        tenant_id: TenantId,
+    ) -> AppResult<Option<ConversationRecord>>;
+
     /// Open the coach's thread about one athlete: the one they already have
     /// in this tenant, active again and bound to `new`'s group and agent, or a
     /// new one when they have none (carnet#1070).
@@ -762,6 +775,19 @@ pub trait ChatRepository: Send + Sync {
         &self,
         new: &NewSubjectConversation<'_>,
     ) -> AppResult<OpenedSubjectThread>;
+
+    /// `user_id`'s thread about `athlete` in `tenant_id` as it stands,
+    /// archived or not, or `None` with none. Nothing is touched.
+    async fn subject_conversation(
+        &self,
+        user_id: &str,
+        tenant_id: TenantId,
+        athlete: Uuid,
+    ) -> AppResult<Option<ConversationRecord>>;
+
+    /// Bind the coach's thread about one athlete to another group, touching
+    /// nothing else of it ([`SubjectBinding`]); `false` when none is bound so.
+    async fn bind_subject_conversation(&self, binding: &SubjectBinding<'_>) -> AppResult<bool>;
 
     /// The id of the newest divider row in `conversation_id` — the row the
     /// current topic of a personal thread opened with — or `None` while the
@@ -931,8 +957,8 @@ pub(crate) use participant_scope;
 /// `Timestamp` on both, which sqlx-sqlite writes as the RFC 3339 text
 /// the columns hold there.
 pub(crate) const CREATE_CONVERSATION_SQL: &str = r"
-    INSERT INTO chat_conversations (id, user_id, tenant_id, title, model, agent_id, group_id, total_tokens, created_at, updated_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $8)";
+    INSERT INTO chat_conversations (id, user_id, tenant_id, title, model, agent_id, group_id, total_tokens, created_at, updated_at, plan_thread)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $8, $9)";
 
 /// The owner's participant row, written in the same transaction as the
 /// conversation: every read path answers through the membership predicate,
@@ -1092,12 +1118,13 @@ pub(crate) const GET_RECENT_MESSAGES_SQL: &str = concat!(
 /// slot of the cap they manage (carnet#840). Nor is a coach's thread bound to
 /// one athlete: there is one per athlete they coach, so the roster already
 /// bounds them, and a cap would leave a coach unable to open an athlete's
-/// plan (carnet#1070).
+/// plan (carnet#1070). Nor is the athlete's own plan thread: one per athlete,
+/// opened by their Plan tab (carnet#1841).
 pub(crate) const COUNT_CONVERSATIONS_SQL: &str = r"
     SELECT COUNT(*)
     FROM chat_conversations
     WHERE user_id = $1 AND tenant_id = $2 AND archived_at IS NULL AND personal = FALSE
-      AND subject_user_id IS NULL";
+      AND subject_user_id IS NULL AND plan_thread = FALSE";
 
 /// The owner slot lock: every decision that can take one of a user's
 /// `max_active_conversations` slots runs this first, in its transaction.

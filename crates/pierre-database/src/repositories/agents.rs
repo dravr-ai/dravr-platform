@@ -16,7 +16,8 @@ use pierre_core::models::agents::{
 };
 use pierre_core::models::groups::{
     CoachingGroup, GroupInvite, GroupMember, GroupRole, GroupSetupTimeline, GroupSummary,
-    GroupTranscriptEntry, NewGroupTranscriptEntry, RoomTranscriptEntry, UpdateGroupRequest,
+    GroupTranscriptEntry, MemberGroup, NewGroupTranscriptEntry, RoomTranscriptEntry,
+    UpdateGroupRequest,
 };
 
 use super::coach_assistant::CoachAssistantRepository;
@@ -406,6 +407,16 @@ pub trait CoachingGroupRepository:
     /// Membership-based lookup — no tenant filter since members join cross-tenant.
     async fn list_groups_for_user(&self, user_id: Uuid) -> AppResult<Vec<GroupSummary>>;
 
+    /// List the active groups the user is a live member of under `tenant_id`
+    /// (the membership's tenant), each with the user's role: the read behind
+    /// `GET /api/groups/mine`. Unlike [`Self::list_groups_for_user`] it is
+    /// tenant-scoped.
+    async fn list_member_groups(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+    ) -> AppResult<Vec<MemberGroup>>;
+
     /// List active groups where the given user is the attached human coach
     /// (`coach_user_id`). No tenant filter — groups span tenants and the
     /// agent attachment is the access key.
@@ -568,11 +579,23 @@ pub trait CoachingGroupRepository:
 
     /// The live member `user_id` of `group_id` turns on (`on`) or off their
     /// human coach being told, on To handle and in the morning brief, of the
-    /// planned sessions they missed (carnet#1792), stamped `now` when the
-    /// value changes. Scoped to the member's own row and cross-tenant, as
-    /// [`Self::set_coach_consents`]. Returns the membership as it now stands,
-    /// or `None` when `user_id` is not a live member.
+    /// planned sessions they missed (carnet#1792), stamped `now` on every
+    /// answer, a repeat included. Scoped to the member's own row and
+    /// cross-tenant, as [`Self::set_coach_consents`]. Returns the membership
+    /// as it now stands, or `None` when `user_id` is not a live member.
     async fn set_coach_missed_session_check(
+        &self,
+        group_id: &str,
+        user_id: Uuid,
+        on: bool,
+        now: Timestamp,
+    ) -> AppResult<Option<GroupMember>>;
+
+    /// [`Self::set_coach_missed_session_check`] for routine detection (carnet#1792, P3b).
+    ///
+    /// The coach is told of a break longer than the member's usual ones;
+    /// every answer is stamped `now`, a repeat included.
+    async fn set_coach_routine_detection(
         &self,
         group_id: &str,
         user_id: Uuid,
@@ -867,35 +890,10 @@ macro_rules! agent_columns {
     };
 }
 
-/// Give a user their own row for an agent; the user assigns themselves.
-///
-/// `$5` says whether the row is a team membership. Usage counters and the
-/// favourite flag live on the same row, so usage makes sure a row exists
-/// (`$5 = FALSE`) without ever making the agent a member, while creating,
-/// activating or favouriting an agent is an explicit choice (`$5 = TRUE`)
-/// that turns an existing usage row into a membership, counters kept. A row
-/// that is already a member, or a usage row asked for again as usage, is
-/// left alone, so `rows_affected` is 1 exactly when the row was created or
-/// just became a membership.
-pub(crate) const ENSURE_ASSIGNMENT_SQL: &str = r"
-    INSERT INTO agent_assignments (id, agent_id, user_id, assigned_by, created_at, is_favorite, use_count, last_used_at, is_member)
-    VALUES ($1, $2, $3, $3, $4, FALSE, 0, NULL, $5)
-    ON CONFLICT (agent_id, user_id) DO UPDATE SET is_member = TRUE
-    WHERE agent_assignments.is_member = FALSE AND excluded.is_member = TRUE
-";
-
-/// Whether an agent is a system agent.
-pub(crate) const AGENT_IS_SYSTEM_SQL: &str =
-    "SELECT 1 FROM agents WHERE id = $1 AND is_system = TRUE";
-
-/// Whether an agent of the caller's tenant is on the caller's team. The
-/// tenant join keeps an agent id from another tenant answering the same as a
-/// nonexistent one; a usage-only row is not a membership.
-pub(crate) const AGENT_ASSIGNED_IN_TENANT_SQL: &str = r"
-    SELECT 1 FROM agent_assignments ca
-    INNER JOIN agents c ON c.id = ca.agent_id
-    WHERE ca.agent_id = $1 AND ca.user_id = $2 AND c.tenant_id = $3 AND ca.is_member = TRUE
-";
+mod assignment_sql;
+pub(crate) use assignment_sql::{
+    AGENT_ASSIGNED_IN_TENANT_SQL, AGENT_IS_SYSTEM_SQL, ENSURE_ASSIGNMENT_SQL,
+};
 
 mod insert_sql;
 pub(crate) use insert_sql::{INSERT_AGENT_IF_ABSENT_SQL, INSERT_AGENT_SQL};

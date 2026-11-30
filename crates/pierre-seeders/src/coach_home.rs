@@ -41,6 +41,7 @@
 //! pierre-cli seed coach-home
 //! ```
 
+use dravr_colleur::claims::{ClaimCategory, ClaimStatus, EvidenceStrength, VerdictLayer};
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::groups::{GroupRole, NewGroupTranscriptEntry, TranscriptSpeaker};
@@ -53,7 +54,6 @@ use pierre_database::repositories::{
 };
 use pierre_database::seed_models::SeedSyntheticActivity;
 use pierre_database::RepositoryRegistry;
-use pierre_memory::claims::{ClaimCategory, ClaimStatus, EvidenceStrength, VerdictLayer};
 use pierre_memory::training_plans::{PlannedDay, RacePriority};
 use pierre_middleware::mask_email;
 use pierre_services::live_activities::{LiveActivityStore, WriteOrigin};
@@ -92,6 +92,10 @@ const MISSED_PLAN_DAYS: [i64; 3] = [6, 4, 2];
 /// Their last session, this many days before the seed day: nothing within a
 /// day of a planned ride.
 const MISSED_SINCE_DAYS: i64 = 9;
+
+/// An unusual-break athlete's last session, this many days before the seed
+/// day, after rides every other day: a seven-day break against one-day ones.
+const UNUSUAL_BREAK_SINCE_DAYS: i64 = 8;
 
 /// What one seeded athlete's situation is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +136,11 @@ enum Scenario {
     /// Their plan rode six, four and two days ago; nothing came in since nine
     /// days ago.
     MissedSessions,
+    /// No plan, routine detection granted to the coach, and a break longer
+    /// than any in their last eight weeks (carnet#1792, P3b).
+    ///
+    /// They rode every other day, then nothing for the last week.
+    UnusualBreak,
 }
 
 /// The 45 athletes, in order.
@@ -139,6 +148,7 @@ const SCENARIOS: [Scenario; 45] = {
     use Scenario::{
         Calm, DeadSource, DraftOnly, DraftOverPlan, Fatigue, MissedSessions, NeverShared,
         NewMember, NoARace, NoPlan, NoSource, PlanRanOut, Quiet, RaceRun, Revoked, UnmatchedFigure,
+        UnusualBreak,
     };
     [
         Fatigue,
@@ -184,7 +194,7 @@ const SCENARIOS: [Scenario; 45] = {
         Calm,
         Calm,
         Calm,
-        Calm,
+        UnusualBreak,
         MissedSessions,
     ]
 };
@@ -479,6 +489,17 @@ impl Seeded<'_> {
                 self.plan_with_days(&a_race_season(self.slot, today), today)
                     .await?;
             }
+            Scenario::UnusualBreak => {
+                self.repos
+                    .groups
+                    .set_coach_routine_detection(
+                        &self.group_id.to_string(),
+                        self.athlete.id,
+                        true,
+                        self.now,
+                    )
+                    .await?;
+            }
             Scenario::RaceRun => {
                 self.live_plan(&ended_season(self.slot, today, RacePriority::A))
                     .await?;
@@ -708,6 +729,7 @@ impl Seeded<'_> {
                 content: REPLY,
                 source_conversation_id: Some(&conversation.id),
                 source_message_id: Some(&message.id),
+                origin: None,
                 transport_policy: TransportPolicy::AnyTransport,
                 carried: &[],
             })
@@ -793,6 +815,8 @@ fn sessions(scenario: Scenario) -> Vec<(i64, u64)> {
         Scenario::Quiet(days) => every_other_day(days),
         // Nothing on or around the plan's last three ride days.
         Scenario::MissedSessions => every_other_day(MISSED_SINCE_DAYS),
+        // Their pattern, then a week without a session and nothing planned.
+        Scenario::UnusualBreak => every_other_day(UNUSUAL_BREAK_SINCE_DAYS),
         _ => every_other_day(1),
     }
 }
@@ -810,8 +834,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use dravr_cageux::config::intelligence::AlgorithmConfig;
+    use dravr_cageux::form_reading::FormReading;
     use dravr_cageux::training_load::TrainingLoadCalculator;
-    use pierre_core::models::{FormBand, FormReading};
+    use pierre_core::models::FormBand;
     use pierre_fitness_compute::AthleteInputs;
 
     use super::seasons::DISCIPLINES;
@@ -836,6 +861,7 @@ mod tests {
             Scenario::NoSource,
             Scenario::Calm,
             Scenario::MissedSessions,
+            Scenario::UnusualBreak,
         ] {
             assert!(SCENARIOS.contains(&wanted), "{wanted:?} has no athlete");
         }

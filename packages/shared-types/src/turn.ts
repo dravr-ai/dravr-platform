@@ -134,6 +134,11 @@ export interface TurnTelemetry {
   provider_name: string;
   tool_calls_count: number;
   tools_called: string[];
+  /**
+   * What each of `tools_called` did for the athlete, as its step's catalogue
+   * key (`chat.turn.step.*`), in the same order.
+   */
+  tool_steps: string[];
   execution_time_ms: number;
   /** Request parameters the serving provider reported ignoring; absent when it honored all of them. */
   provider_warnings?: string[];
@@ -212,7 +217,7 @@ export interface TurnProgress {
   kind: 'stage' | 'tool';
   /** Stable id: the stage's name, or the tool call's protocol id. */
   id: string;
-  /** What to name in a status line — the stage name, or the tool's title. */
+  /** The stage name, or the tool's name as the call reports it. Never shown. */
   title: string;
   /**
    * Latest state, in the producer's own vocabulary: `"started"` /
@@ -220,6 +225,12 @@ export interface TurnProgress {
    * `"InProgress"`, `"Completed"`, …) for a tool.
    */
   status: string;
+  /**
+   * For a tool, what the call does for the athlete, as the catalogue key
+   * (`chat.turn.step.*`) the server chose for the tool; absent on a stage.
+   * The one source of a step's words (carnet#1887).
+   */
+  step?: string;
 }
 
 /**

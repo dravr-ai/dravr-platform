@@ -34,7 +34,7 @@ use serde_json::json;
 
 use super::{wellness_data, GrantNamed};
 use crate::context::scoped_read_subject;
-use crate::read_subject::READ_SUBJECT_ERROR_CODE;
+use crate::read_subject::{platform_refusal, READ_SUBJECT_ERROR_CODE};
 
 /// The `reason` of a refusal of a read of what the grant does not name.
 const UNNAMED_REASON: &str = "wellness_not_named";
@@ -282,8 +282,12 @@ fn not_named_note(athlete: &str, health_records: bool) -> String {
 /// What the in-flight read says of the athlete's health the grant does not
 /// name: the note on a coach's read, `None` on the caller's own.
 pub(crate) fn unnamed_wellness_note() -> Option<String> {
-    scoped_read_subject()
-        .map(|subject| not_named_note(&subject.access.display_name, health_records_named()))
+    scoped_read_subject().map(|subject| {
+        platform_refusal::note_or(not_named_note(
+            &subject.access.display_name,
+            health_records_named(),
+        ))
+    })
 }
 
 /// The refusal, on a coach's read, of `tool_name` asked for `asked` (an

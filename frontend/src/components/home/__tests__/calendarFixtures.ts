@@ -4,7 +4,7 @@
 // ABOUTME: Wire-shaped calendar answers for the Home week and month tests, built from the plan and activities the Home fixtures hold
 // ABOUTME: Answers whatever span is asked, the way the server does: the workouts on those days and the plan weeks over them
 
-import type { CalendarResponse, HomeActivity, WorkoutPlan } from '@pierre/shared-types';
+import type { CalendarActivity, CalendarResponse, WorkoutPlan } from '@pierre/shared-types';
 import { addCivilDays } from '@pierre/shared-types';
 import { activity, homePlan, TODAY } from './homeFixtures';
 
@@ -12,18 +12,21 @@ import { activity, homePlan, TODAY } from './homeFixtures';
 export const HISTORY_START = '2026-09-09';
 
 /** Workouts on the strip's past days: two on Tuesday the 22nd, one the Saturday before. */
-export function calendarActivities(): Array<{ date: string; activity: HomeActivity }> {
+export function calendarActivities(): CalendarActivity[] {
   return [
     {
       date: '2026-09-19',
+      family_sport: 'run',
       activity: activity({ id: 'cal-1', name: 'Saturday long run', start_date: '2026-09-19T12:00:00Z', duration_seconds: 5400 }),
     },
     {
       date: '2026-09-22',
+      family_sport: 'run',
       activity: activity({ id: 'cal-2', name: 'Strides session', start_date: '2026-09-22T11:00:00Z', duration_seconds: 2100 }),
     },
     {
       date: '2026-09-22',
+      family_sport: 'ride',
       activity: activity({
         id: 'cal-3',
         provider: 'garmin',
@@ -52,13 +55,14 @@ export function calendarAnswer(
     garminContribution = null,
   }: {
     plan?: WorkoutPlan | null;
-    activities?: Array<{ date: string; activity: HomeActivity }>;
+    activities?: CalendarActivity[];
     historyStart?: string;
     garminContribution?: CalendarResponse['garmin_contribution'];
   } = {},
 ): CalendarResponse {
   return {
     today: TODAY,
+    time_zone: 'America/Toronto',
     from,
     to,
     history_start: historyStart,

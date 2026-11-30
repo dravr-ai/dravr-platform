@@ -91,8 +91,16 @@ pub mod task_reading;
 /// A human coach's draft of an athlete's plan: the view, publish and discard (carnet#1069).
 pub mod coach_plan_draft;
 
+/// The athlete's own live plan written for them, their own overlay rebased over every write (carnet#1841).
+pub mod own_plan;
+
 /// The notices an athlete gets when their human coach publishes or pushes their plan (carnet#1069).
 pub mod coach_plan_notice;
+/// The human coaches an athlete shares their training with (carnet#1858).
+pub mod coach_sharing;
+
+/// The athlete's notices of their plan and their watch, told once (carnet#1858).
+pub mod athlete_notices;
 
 /// The notice an athlete gets when their human coach sets one of their thresholds (carnet#1561).
 pub mod coach_physiology_notice;
@@ -216,6 +224,9 @@ pub mod live_activities;
 
 /// Whether a coached athlete missed planned sessions on consecutive planned days (carnet#1792)
 pub mod missed_sessions;
+
+/// Whether a coached athlete with nothing planned is in a break unusual for them (carnet#1792, P3b)
+pub mod break_baseline;
 
 /// The platform's keys for barrage: the Index-key HMAC and the checkpoint signer (carnet#1542).
 pub mod barrage_keys;
@@ -456,6 +467,9 @@ pub mod pricing_loader;
 /// Prompt exfiltration defense — fingerprint + reply scan for verbatim leaks
 pub mod prompt_leak;
 
+/// The Garmin attribution line a reply closes with, in every supported locale
+pub mod reply_attribution;
+
 /// Detects LLM-provider CLI error text that leaked into assistant replies
 pub mod provider_error_filter;
 
@@ -467,6 +481,10 @@ pub mod notification_channel_sink;
 /// The persona push-policy gate for dispatched notifications — resolves each
 /// recipient's tier floor, digest cadence, and arming flag.
 pub mod persona_notification_policy_gate;
+
+/// Notification doors: where one person is told about one room — the app,
+/// the room's chat app, or both (carnet#1860).
+pub mod notification_door;
 
 /// The exposure-notice version an account must accept before a provider login.
 pub mod provider_notice;
@@ -539,6 +557,9 @@ pub mod usage_counter;
 
 /// Background task for periodic pruning of old usage counter records
 pub mod usage_pruning;
+
+/// The routines a person built with the agent: listed, created, changed, deleted (carnet#1793).
+pub mod user_routines;
 
 /// Account-status authorization gate shared by HTTP middleware and messaging ingress.
 pub mod user_status_gate;

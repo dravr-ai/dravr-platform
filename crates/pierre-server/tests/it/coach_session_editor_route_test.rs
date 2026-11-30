@@ -67,19 +67,19 @@ const COACH_WORKOUT: &str = "coach-drafted tempo";
 const FAMILY: &str = "vo2max_short";
 
 #[derive(Debug, Clone)]
-struct Person {
+pub(crate) struct Person {
     id: Uuid,
     tenant: TenantId,
-    auth: String,
+    pub(crate) auth: String,
 }
 
 /// A group owned by `owner` and coached by `coach`, the subject a consenting
 /// member, and the coach's thread about them.
-struct Fixture {
+pub(crate) struct Fixture {
     res: Arc<ServerContext>,
     owner: Person,
     coach: Person,
-    subject: Person,
+    pub(crate) subject: Person,
     thread: String,
 }
 
@@ -100,13 +100,13 @@ async fn person(res: &Arc<ServerContext>, label: &str, name: &str) -> Person {
     }
 }
 
-fn monday(weeks: i64) -> CivilDate {
+pub(crate) fn monday(weeks: i64) -> CivilDate {
     let today = Timestamp::now().utc_date();
     let this = today - Elapsed::days(i64::from(today.weekday().num_days_from_monday()));
     this + Elapsed::days(7 * weeks)
 }
 
-fn ymd(date: CivilDate) -> String {
+pub(crate) fn ymd(date: CivilDate) -> String {
     date.to_string()
 }
 
@@ -173,7 +173,7 @@ async fn join(repos: &RepositoryRegistry, group: &CoachingGroup, who: &Person) {
 impl Fixture {
     /// The group, the coach's thread about the subject, and — with
     /// `season` — the subject's own season of this week and the next.
-    async fn new(season: bool) -> Self {
+    pub(crate) async fn new(season: bool) -> Self {
         let res = create_test_server_resources().await.unwrap();
         let owner = person(&res, "owner", "Olive Owner").await;
         let coach = person(&res, "coach", "Casey Coach").await;
@@ -264,7 +264,11 @@ impl Fixture {
         &self.res.common.repos
     }
 
-    async fn request(&self, request: AxumTestRequest, auth: &str) -> (StatusCode, Value) {
+    pub(crate) async fn request(
+        &self,
+        request: AxumTestRequest,
+        auth: &str,
+    ) -> (StatusCode, Value) {
         let resp = request
             .header("authorization", auth)
             .send(ChatRoutes::routes(Arc::clone(&self.res)))
@@ -404,7 +408,12 @@ impl Fixture {
 
     /// The coach's own call on session n of their thread, made (`on`) or
     /// taken off.
-    async fn coach_call(&self, at: (&str, u32), on: bool, expect: &Value) -> (StatusCode, Value) {
+    pub(crate) async fn coach_call(
+        &self,
+        at: (&str, u32),
+        on: bool,
+        expect: &Value,
+    ) -> (StatusCode, Value) {
         self.coach_call_as(&self.thread, at, on, expect, &self.coach.auth)
             .await
     }
@@ -472,7 +481,7 @@ impl Fixture {
         changes(&self.history_page("?limit=100").await)
     }
 
-    async fn get_plan(&self) -> Value {
+    pub(crate) async fn get_plan(&self) -> Value {
         let (status, body) = self
             .request(
                 AxumTestRequest::get(&format!("{}?locale=en", Self::base(&self.thread))),
@@ -540,7 +549,7 @@ fn entries_of<'a>(card: &'a Value, date: &str) -> Vec<&'a Value> {
 }
 
 /// The first entry on `date` of `card`'s weeks.
-fn day_of<'a>(card: &'a Value, date: &str) -> &'a Value {
+pub(crate) fn day_of<'a>(card: &'a Value, date: &str) -> &'a Value {
     entries_of(card, date)
         .first()
         .copied()
@@ -555,7 +564,7 @@ fn seen(day: &Value) -> Value {
 
 /// The athlete's own session on any date of their season, as the card shows
 /// it before the coach edits anything.
-fn athletes_session() -> Value {
+pub(crate) fn athletes_session() -> Value {
     json!({ "sport": "run", "workout": ATHLETE_WORKOUT })
 }
 

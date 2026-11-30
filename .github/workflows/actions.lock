@@ -16,9 +16,13 @@ workflows:
         - 'actions/github-script@v9'
     '.github/workflows/build-pointer.yml':
         - 'actions/checkout@v6'
+    '.github/workflows/bump-arpenteur.yml':
+        - 'actions/checkout@v6'
     '.github/workflows/bump-barrage.yml':
         - 'actions/checkout@v6'
     '.github/workflows/bump-canot.yml':
+        - 'actions/checkout@v6'
+    '.github/workflows/bump-colleur.yml':
         - 'actions/checkout@v6'
     '.github/workflows/bump-commere.yml':
         - 'actions/checkout@v6'
@@ -167,44 +171,6 @@ workflows:
     '.github/workflows/messaging-tool-usage-monitor.yml':
         - 'google-github-actions/auth@v3'
         - 'google-github-actions/setup-gcloud@v3'
-    '.github/workflows/mobile-e2e-android.yml':
-        - 'actions/cache@v6'
-        - 'actions/checkout@v6'
-        - 'actions/download-artifact@v4'
-        - 'actions/setup-java@v5'
-        - 'actions/setup-node@v7'
-        - 'actions/upload-artifact@v4'
-        - 'dtolnay/rust-toolchain@1.100.0'
-        - 'oven-sh/setup-bun@v2'
-        - 'reactivecircus/android-emulator-runner@v2'
-    '.github/workflows/mobile-e2e-ios.yml':
-        - 'actions/cache@v6'
-        - 'actions/checkout@v6'
-        - 'actions/download-artifact@v4'
-        - 'actions/setup-node@v7'
-        - 'actions/upload-artifact@v4'
-        - 'dtolnay/rust-toolchain@1.100.0'
-        - 'oven-sh/setup-bun@v2'
-    '.github/workflows/mobile-ios-native-build.yml':
-        - 'actions/checkout@v6'
-        - 'actions/setup-node@v7'
-        - 'actions/upload-artifact@v4'
-        - 'oven-sh/setup-bun@v2'
-    '.github/workflows/mobile-ota.yml':
-        - 'actions/checkout@v6'
-        - 'actions/setup-node@v7'
-        - 'expo/expo-github-action@v9'
-        - 'oven-sh/setup-bun@v2'
-    '.github/workflows/mobile-testflight.yml':
-        - 'actions/checkout@v6'
-        - 'actions/setup-node@v7'
-        - 'expo/expo-github-action@v9'
-        - 'oven-sh/setup-bun@v2'
-    '.github/workflows/mobile-unit-tests.yml':
-        - 'actions/checkout@v6'
-        - 'actions/setup-node@v7'
-        - 'actions/upload-artifact@v4'
-        - 'oven-sh/setup-bun@v2'
     '.github/workflows/monitor-capture-staleness.yml':
         - 'actions/checkout@v6'
         - 'actions/github-script@v9'
@@ -292,6 +258,8 @@ workflows:
         - 'hashicorp/setup-terraform@v4'
     '.github/workflows/tronc-bump.yml': []
     '.github/workflows/tronc-canary.yml': []
+    '.github/workflows/web-shared-mirror.yml':
+        - 'actions/checkout@v6'
 dependencies:
     'actions/cache@v6':
         ref: 'v6'
@@ -318,11 +286,6 @@ dependencies:
         commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
         owner_id: 44036562
         repo_id: 205262760
-    'actions/setup-java@v5':
-        ref: 'v5'
-        commit: 'sha1-b6effb05e454b25005698d916606bdc6ffcbf961'
-        owner_id: 44036562
-        repo_id: 196057608
     'actions/setup-node@v7':
         ref: 'v7'
         commit: 'sha1-949feb2413d6458794dcd2491c4babbbce0c15c1'
@@ -370,11 +333,6 @@ dependencies:
         commit: 'sha1-d5e4d57b030548f435d0befec15ff413a2c60eff'
         owner_id: 1940490
         repo_id: 260749683
-    'expo/expo-github-action@v9':
-        ref: 'v9'
-        commit: 'sha1-5273c2136bd09c2a341fe3340d3e767ce5a13015'
-        owner_id: 12504344
-        repo_id: 161909611
     'github/codeql-action@v4':
         ref: 'v4'
         commit: 'sha1-33d7b85da1a04171e211befe2c739303b9a4c066'
@@ -410,11 +368,6 @@ dependencies:
         commit: 'sha1-0c5077e51419868618aeaa5fe8019c62421857d6'
         owner_id: 108928776
         repo_id: 512644635
-    'reactivecircus/android-emulator-runner@v2':
-        ref: 'v2'
-        commit: 'sha1-a421e43855164a8197daf9d8d40fe71c6996bb0d'
-        owner_id: 51352484
-        repo_id: 219782401
     'swatinem/rust-cache@v2':
         ref: 'v2'
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'

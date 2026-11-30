@@ -36,12 +36,12 @@ git_q() { git -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@"; }
 
 # tree <name> — a minimal workspace every scan of the gate can read: one trait
 # with an implementor, one deserialized config field, one api-client method
-# both clients call, one web service method a component calls, and one /api
+# the web client calls, one web service method a component calls, and one /api
 # route the api-client names.
 tree() {
     local root="$TMP/$1"
     mkdir -p "$root/scripts/ci" "$root/crates/demo/src" \
-             "$root/packages/api-client/src/domains" "$root/frontend/src/services/api" "$root/frontend-mobile/src"
+             "$root/packages/api-client/src/domains" "$root/frontend/src/services/api"
     cp "$UNDER_TEST" "$root/scripts/ci/check-phantom-surfaces.sh"
     cp "$SCRIPT_DIR/backend-routes.py" "$root/scripts/ci/backend-routes.py"
     cp "$SCRIPT_DIR/gate-base-ref.sh" "$root/scripts/ci/gate-base-ref.sh"
@@ -77,7 +77,6 @@ export const createDemoApi = (axios: { get: (url: string) => unknown }) => ({
 });
 TS
     printf 'export const load = (api: any) => api.demo.listThings();\n' > "$root/frontend/src/App.tsx"
-    printf 'export const load = (api: any) => api.demo.listThings();\n' > "$root/frontend-mobile/src/App.tsx"
     web_service "$root" ""
     printf "import { gadgetsApi } from './services/api/gadgets';\nexport const show = () => gadgetsApi.loadGadgets();\n" \
         > "$root/frontend/src/Gadgets.tsx"
@@ -172,6 +171,19 @@ export const forkThing = (axios: { post: (url: string) => unknown }, id: string)
 TS
 commit "$root" "call it"
 expect "a {param} route a client interpolates passes" "$root" 0 HEAD~2
+
+# ...and a route a server-rendered hosted page posts to is called, as the
+# --all-routes mode already counts it.
+root="$(tree hosted)"
+commit "$root" base
+routes "$root" '        .route("/api/hosted/start", post(start))
+'
+mkdir -p "$root/crates/demo/templates"
+cat > "$root/crates/demo/templates/page.html" <<'HTML'
+<form method="post" action="/api/hosted/start"><button>Go</button></form>
+HTML
+commit "$root" "a hosted page posts to a new route"
+expect "a route a hosted template calls passes" "$root" 0 HEAD~1
 
 # ---------------------------------------------------------------------------
 # 3. A router mounted under a .nest prefix through a let binding
@@ -350,6 +362,47 @@ printf 'export const createThingHooks = (api: any) => ({ useCount: () => api.cou
 commit "$root" "add a method only a shared hook calls"
 expect "a method only a shared ui-logic hook calls passes" "$root" 0 HEAD~1
 expect_output "the scan counts it as called" "api-client: all 2 domain methods have a production caller."
+
+# ---------------------------------------------------------------------------
+# 9b. A new trait, config field and method nobody uses, early in a diff larger
+#     than a pipe buffer
+# ---------------------------------------------------------------------------
+# The three added-lines checks used to pipe the whole diff into `grep -q` under
+# pipefail: grep exits at the first match, the writer takes a SIGPIPE (141),
+# and the surface read as not added. It missed whichever methods matched early
+# in a large diff (carnet#1841's client: 2 of 15). Each check is pinned here,
+# since each read the diff through its own pipe.
+root="$(tree pipebuffer)"
+commit "$root" base
+cat >> "$root/crates/demo/src/lib.rs" <<'RS'
+
+pub trait Muffled {
+    fn hush(&self);
+}
+
+#[derive(Deserialize)]
+pub struct QuietConfig {
+    pub volume: u8,
+}
+RS
+cat > "$root/packages/api-client/src/domains/demo.ts" <<'TS'
+export const createDemoApi = (axios: { get: (url: string) => unknown }) => ({
+    async listThings() {
+      return axios.get('/api/things');
+    },
+    async forgetThings() {
+      return axios.get('/api/things');
+    },
+});
+TS
+for i in $(seq 1 8000); do
+    printf '// filler line %05d keeps the added text past the pipe buffer\n' "$i"
+done > "$root/packages/api-client/src/domains/zz-filler.ts"
+commit "$root" "add a trait, a config field and a method nobody uses, then a large diff"
+expect "a new method nobody calls fails even early in a large diff" "$root" 1 HEAD~1
+expect_output "the refusal names the method" "New api-client method with no production caller: forgetThings"
+expect_output "the refusal names the trait" "New trait with no implementor: Muffled"
+expect_output "the refusal names the config field" "New deserialized config field with no read site: volume"
 
 # ---------------------------------------------------------------------------
 # 10. --all-routes: every registered route, whatever the diff

@@ -45,6 +45,8 @@ use pierre_chat_pipeline::turn_stop::TurnStop;
 use pierre_chat_pipeline::{self as pipeline, ServedTurn};
 use pierre_commands::dispatch::command_outliving_support_session;
 use pierre_core::errors::AppError;
+#[cfg(feature = "client-notifications")]
+use pierre_core::models::NotificationRoom;
 use pierre_core::models::TenantId;
 use pierre_core::permissions::impersonation::CallerCredential;
 use pierre_core::permissions::scopes::OAuthScope;
@@ -462,6 +464,7 @@ impl TurnEgress {
                         user_id: self.user_id,
                         tenant_id: self.tenant_id,
                         conversation_id: self.conversation.id.clone(),
+                        room: NotificationRoom::of_conversation(&self.conversation),
                         message_id: envelope.assistant.message.id.clone(),
                     });
                 }
@@ -559,6 +562,7 @@ impl TurnEgress {
                 provider_name: COMMAND_PROVIDER.to_owned(),
                 tool_calls_count: 0,
                 tools_called: Vec::new(),
+                tool_steps: Vec::new(),
                 execution_time_ms: 0,
                 provider_warnings: Vec::new(),
             },
@@ -580,6 +584,7 @@ fn unpersisted_message(role: &str, content: String, created_at: String) -> Messa
         envelope_notice: None,
         channel_type: None,
         quote: None,
+        check_in: None,
         created_at,
         turn_attempted_write: None,
     }
@@ -798,6 +803,9 @@ struct UnseenReply {
     user_id: Uuid,
     tenant_id: TenantId,
     conversation_id: String,
+    /// The room the thread belongs to, whose door decides where the athlete
+    /// is told (carnet#1860).
+    room: NotificationRoom,
     /// The stored assistant row.
     message_id: String,
 }
@@ -856,12 +864,13 @@ fn notify_unseen_reply(mut reply: UnseenReply) {
                 "could not read the read marker; notifying of the reply"
             ),
         }
-        notification_triggers::trigger_agent_message(
+        notification_triggers::trigger_agent_message_in_room(
             &service,
             reply.user_id,
             pierre_notifications::TenantId(reply.tenant_id.as_uuid()),
             &reply.conversation_id,
             &agent_name,
+            reply.room,
         );
     });
 }

@@ -646,6 +646,7 @@ async fn room_entry_written(
             content,
             source_conversation_id: None,
             source_message_id: None,
+            origin: None,
             transport_policy: written.policy,
             carried: &[],
         })

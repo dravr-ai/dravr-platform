@@ -13,7 +13,8 @@
 //!
 //! A cadence posts on fixed weekdays of the athlete's own calendar, so the
 //! spacing is the calendar's: every day, Monday-Wednesday-Friday, or Monday.
-//! On such a day the check-in is due from [`CHECK_IN_HOUR`] local time for
+//! On such a day the check-in is due from the hour the athlete chose
+//! ([`CHECK_IN_HOUR`] until they choose one, carnet#1855) for
 //! [`CHECK_IN_WINDOW_HOURS`] hours — a morning note, never a late-evening one
 //! for a morning the platform missed — and held while the athlete's quiet
 //! hours cover the moment ([`within_quiet_hours`]). The routine engine applies
@@ -24,8 +25,18 @@
 use dravr_tronc::dates::{CivilTime, Weekday};
 use serde::{Deserialize, Serialize};
 
-/// The local hour a check-in becomes due on a day its cadence posts on.
+use super::routine::NO_WAKE_BEFORE_HOUR;
+
+/// The local hour a check-in becomes due on a day its cadence posts on,
+/// until the athlete chooses their own.
 pub const CHECK_IN_HOUR: u32 = 8;
+
+/// Whether the athlete may choose `hour` as the local hour their check-in
+/// goes out: from [`NO_WAKE_BEFORE_HOUR`], before which nothing wakes, to 23.
+#[must_use]
+pub const fn is_check_in_hour(hour: u32) -> bool {
+    hour >= NO_WAKE_BEFORE_HOUR && hour <= 23
+}
 
 /// How many hours after [`CHECK_IN_HOUR`] a due check-in may still go out.
 /// Past it the day's check-in is skipped rather than sent late.
@@ -150,16 +161,57 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_hour_runs_from_the_first_wake_to_the_last_hour_of_the_day() {
+        assert!(
+            !is_check_in_hour(NO_WAKE_BEFORE_HOUR - 1),
+            "bug: !is_check_in_hour(NO_WAKE_BEFORE_HOUR - 1) does not hold"
+        );
+        assert!(
+            is_check_in_hour(NO_WAKE_BEFORE_HOUR),
+            "bug: is_check_in_hour(NO_WAKE_BEFORE_HOUR) does not hold"
+        );
+        assert!(
+            is_check_in_hour(CHECK_IN_HOUR),
+            "bug: is_check_in_hour(CHECK_IN_HOUR) does not hold"
+        );
+        assert!(
+            is_check_in_hour(23),
+            "bug: is_check_in_hour(23) does not hold"
+        );
+        assert!(
+            !is_check_in_hour(24),
+            "bug: !is_check_in_hour(24) does not hold"
+        );
+    }
+
+    #[test]
     fn the_wire_spelling_reads_back_and_nothing_else_does() {
         for cadence in CheckInCadence::ALL {
-            assert_eq!(CheckInCadence::parse(cadence.as_str()), Some(cadence));
+            assert_eq!(
+                CheckInCadence::parse(cadence.as_str()),
+                Some(cadence),
+                "bug: CheckInCadence::parse(cadence.as_str()) read back wrong"
+            );
             assert_eq!(
                 serde_json::to_string(&cadence).ok(),
-                Some(format!("\"{}\"", cadence.as_str()))
+                Some(format!("\"{}\"", cadence.as_str())),
+                "bug: serde_json::to_string(&cadence).ok() read back wrong"
             );
         }
-        assert_eq!(CheckInCadence::parse("Daily"), None);
-        assert_eq!(CheckInCadence::parse("monthly"), None);
-        assert_eq!(CheckInCadence::parse(""), None);
+        assert_eq!(
+            CheckInCadence::parse("Daily"),
+            None,
+            "bug: CheckInCadence::parse('Daily') read back wrong"
+        );
+        assert_eq!(
+            CheckInCadence::parse("monthly"),
+            None,
+            "bug: CheckInCadence::parse('monthly') read back wrong"
+        );
+        assert_eq!(
+            CheckInCadence::parse(""),
+            None,
+            "bug: CheckInCadence::parse('') read back wrong"
+        );
     }
 }

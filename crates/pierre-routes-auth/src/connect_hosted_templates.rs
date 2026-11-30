@@ -1,5 +1,5 @@
 // ABOUTME: HTML rendering for the channel-initiated hosted connect picker page
-// ABOUTME: Embeds the connect link-token + provider catalogue; reuses the sign-in success/error pages
+// ABOUTME: Embeds the connect session + provider catalogue; reuses the sign-in success/error pages
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -31,7 +31,6 @@ use pierre_contremaitre::hosted_strings::{
 };
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use serde_json::{json, Value};
-use urlencoding::encode;
 
 use crate::hosted_page::{script_json, PageStrings};
 use crate::sciotte::{
@@ -47,7 +46,7 @@ const INTERVALS_ICU_TEMPLATE: &str = include_str!("../templates/connect_interval
 const INTERVALS_ICU_LABEL: &str = "Intervals.icu";
 
 /// Render the hosted connect picker in the athlete's locale, embedding the
-/// signed connect link-token, the originating channel, and the provider cards
+/// connect session token, the originating channel, and the provider cards
 /// the page renders.
 ///
 /// `providers` is the array of
@@ -131,11 +130,12 @@ pub(crate) fn render_connect_page(
         .replace("{{PROVIDERS_JSON}}", &script_json(providers))
 }
 
-/// Render the hosted Intervals.icu page for the connect link-token, in the
-/// athlete's locale.
+/// Render the hosted Intervals.icu page for the connect session `link_token`
+/// of picker page `page_id` (where its Back link returns), in the athlete's
+/// locale.
 ///
-/// `offers_authorize` leads the page with the athlete's authorization (the
-/// link-token-authed OAuth init) and makes the API-key form the coach's
+/// `offers_authorize` leads the page with the athlete's authorization (a
+/// form POST of the session to the OAuth start) and makes the API-key form the coach's
 /// path below it; without it the form is the page's only way in.
 /// `athlete_id` refills the athlete id field after a rejected attempt; the API
 /// key is never written back into the page. `error` is the already-localized
@@ -145,6 +145,7 @@ pub(crate) fn render_connect_page(
 pub(crate) fn render_intervals_icu_form(
     strings: &PageStrings<'_>,
     link_token: &str,
+    page_id: &str,
     channel: &str,
     offers_authorize: bool,
     athlete_id: &str,
@@ -176,11 +177,11 @@ pub(crate) fn render_intervals_icu_form(
             "{{ACCOUNT_TITLE}}",
             &strings.html(KEY_HOSTED_COMMON_ACCOUNT_TITLE, &[INTERVALS_ICU_LABEL]),
         )
-        .replace(
-            "{{LINK_TOKEN_QUERY}}",
-            &escape_html_attribute(&encode(link_token)),
-        )
         .replace("{{LINK_TOKEN}}", &escape_html_attribute(link_token))
+        .replace(
+            "{{PAGE_ID}}",
+            &escape_html_attribute(&urlencoding::encode(page_id)),
+        )
         .replace(
             "{{ERROR_HIDDEN}}",
             if error.is_empty() { " hidden" } else { "" },

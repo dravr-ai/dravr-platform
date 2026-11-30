@@ -44,12 +44,16 @@ pub mod app_attest_keys;
 pub mod archive_erasures;
 /// The athlete's gear ledger (`SQLite`) backing `AthleteGearRepository`.
 pub mod athlete_gear;
+/// The notices an athlete is owed exactly once (`SQLite`)
+pub mod athlete_notice_claims;
 /// The places an athlete trains from (`SQLite`) backing `AthletePlaceRepository`.
 pub mod athlete_places;
 /// The calendar an athlete chose for Dravr's pushes (`SQLite`)
 pub mod calendar_preferences;
 /// Chat conversation and message storage
 pub mod chat;
+/// The check-in's tap answers (`SQLite`)
+pub mod check_in_answers;
 /// The check-in cadence each athlete chose (`SQLite`)
 pub mod check_in_preferences;
 /// Claim verdicts from the bullshit detector pipeline
@@ -123,6 +127,8 @@ pub mod messaging_reactions;
 mod migrations;
 /// Mobility features (stretching exercises and yoga poses)
 pub mod mobility;
+/// Each person's notification door per room (`SQLite`)
+pub mod notification_doors;
 /// OAuth client-state persistence (CSRF `state` + PKCE verifier)
 mod oauth_client_state;
 /// OAuth callback notification handling
@@ -159,6 +165,8 @@ pub mod repositories;
 pub mod resumable_turns;
 /// Endurance cached GPX `route_summaries` repository (`SQLite`)
 pub mod route_summaries;
+/// What each firing of a routine did (`SQLite`)
+pub mod routine_runs;
 /// Routines and when each fires next (`SQLite`)
 pub mod routines;
 /// Security repository: the RSA signing keypair and the system secrets

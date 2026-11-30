@@ -17,6 +17,8 @@ export const coachesApi = pierreApi.coaches;
 export const coachRosterApi = pierreApi.coachRoster;
 // The human coach's review of the agent's group replies: the page, a flag, a correction, the weekly count.
 export const coachRepliesApi = pierreApi.coachReplies;
+// Every routine the user has: the built-ins and the ones built with the agent.
+export const routinesApi = pierreApi.routines;
 export const apiKeysApi = pierreApi.apiKeys;
 export const oauthApi = pierreApi.oauth;
 export const storeApi = pierreApi.store;
@@ -40,6 +42,10 @@ export const billingApi = pierreApi.billing;
 // The athlete's own training data for the Home page: recent activities, one
 // activity's route, and the plan for today.
 export const athleteApi = pierreApi.athlete;
+
+// The athlete's own plan as their Plan tab reads and edits it: the day writes, their
+// agent's proposals, « Envoyer », the history and the plan thread (carnet#1841).
+export const ownPlanApi = pierreApi.ownPlan;
 
 // The athlete's shoes, their distance, and the pair each activity was run in.
 export const gearApi = pierreApi.gear;

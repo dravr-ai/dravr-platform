@@ -22,10 +22,10 @@ use super::coaching_groups::person_name_column;
 pub(crate) const INSERT_TRANSCRIPT_ENTRY_SQL: &str = r"INSERT INTO group_transcript_entries
               (id, group_id, tenant_id, author_user_id, speaker, content,
                source_conversation_id, source_message_id, created_at, first_party_only,
-               coach_at_write, audience_recorded)
+               coach_at_write, audience_recorded, origin)
               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
                       (SELECT g.coach_user_id FROM coaching_groups g WHERE g.id = $2),
-                      TRUE)";
+                      TRUE, $11)";
 
 /// What a viewer of a room may read, by key (carnet#1511 call 19), as the
 /// one rule decided it (`pierre_services::member_reads`).
@@ -280,6 +280,7 @@ fn room_entries_sql(visible: &str, filter: &str, tail: &str) -> String {
               CASE WHEN r.visible THEN r.content END AS content,
               CASE WHEN r.visible THEN r.source_conversation_id END AS source_conversation_id,
               CASE WHEN r.visible THEN r.source_message_id END AS source_message_id,
+              CASE WHEN r.visible THEN r.origin END AS origin,
               CASE WHEN r.visible THEN r.corrects_entry_id END AS corrects_entry_id,
               CASE WHEN r.visible THEN ce.source_message_id END AS corrects_message_id,
               CASE WHEN r.visible THEN ce.content END AS corrects_content,
@@ -288,7 +289,7 @@ fn room_entries_sql(visible: &str, filter: &str, tail: &str) -> String {
               FROM (
                 SELECT e.id, e.tenant_id, e.author_user_id, e.speaker, e.content,
                        e.source_conversation_id, e.source_message_id, e.created_at,
-                       e.first_party_only, e.corrects_entry_id,
+                       e.first_party_only, e.corrects_entry_id, e.origin,
                        {visible} AS visible
                 FROM group_transcript_entries e
                 JOIN coaching_groups g ON g.id = e.group_id

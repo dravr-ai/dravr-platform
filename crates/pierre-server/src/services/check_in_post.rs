@@ -22,6 +22,10 @@
 //! [`CHECK_IN_WINDOW_HOURS`](pierre_core::models::check_in::CHECK_IN_WINDOW_HOURS)
 //! hours after its slot is skipped, never sent late.
 //!
+//! An athlete who already answered the day's check-in with a tap
+//! (carnet#1855) — from a widget or a notification before the slot — is not
+//! asked again that day: their answer already had its proposal.
+//!
 //! An account with no data yet — no activity and no sleep or recovery source
 //! (carnet#1099) — is not checked in on: a check-in reads the athlete's own
 //! data, and with none to read its reply could only be withheld. A plan is
@@ -50,6 +54,10 @@
 //! is sent on it, `messaging.proactive_held` says so, and the check-in lands
 //! in the app.
 //!
+//! The athlete's notification door for their own room decides first
+//! (carnet#1860): with the door « app », no DM is a destination and the
+//! check-in lands in the app.
+//!
 //! ## What the turn may do
 //!
 //! Suggest, never act ([`PostAccess::SuggestOnly`]): the athlete did not type
@@ -57,20 +65,24 @@
 //! calendar pushed, nobody else messaged.
 
 use dravr_tronc::dates::{Timestamp, Zone};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_CHECK_IN_DAILY_PROMPT, KEY_PLATFORM_POST_CHECK_IN_THREE_PER_WEEK_PROMPT,
     KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT,
 };
 use pierre_contremaitre::use_case_catalogue::Predicate;
-use pierre_core::models::{CheckInCadence, PostPurpose, TenantId};
+use pierre_core::models::{CheckInCadence, DoorTopic, NotificationRoom, PostPurpose, TenantId};
 use pierre_services::athlete_state::AthleteState;
+use pierre_services::notification_door::DoorResolver;
+use std::sync::Arc;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
+use crate::services::check_in_answer::answered_on;
 use crate::services::platform_post::{PlatformPost, PostAccess, PostSurface};
-use crate::services::post_delivery::{linked_dms, post_to_one, PostAthlete, PostIntent};
+use crate::services::post_delivery::{linked_dms, post_to_one, LinkedDms, PostAthlete, PostIntent};
 
 /// What one check-in did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +95,8 @@ pub(crate) enum CheckInRun {
     Off,
     /// The athlete has no data for a check-in to read yet.
     NoData,
+    /// The athlete already answered today's check-in with a tap.
+    Answered,
     /// Today's check-in was already claimed — posted, withheld, or running.
     AlreadyClaimed,
     /// Nothing could be attempted anywhere; the day's claim was released.
@@ -113,12 +127,8 @@ pub(crate) async fn run_check_in(
         Ok(None) => return CheckInRun::Off,
         Err(run) => return run,
     };
-    if !has_data(resources, athlete.user_id, athlete.tenant_id, now).await {
-        debug!(
-            cadence = cadence.as_str(),
-            "Check-in skipped: no activity or recovery data to read yet"
-        );
-        return CheckInRun::NoData;
+    if let Some(skipped) = nothing_to_ask(resources, athlete, cadence, zone, now).await {
+        return skipped;
     }
     // The athlete's local midnight: a claim taken before it was an earlier day's.
     let Ok(since) = zone.start_of_day(zone.date_at(now)) else {
@@ -131,6 +141,32 @@ pub(crate) async fn run_check_in(
         return CheckInRun::AlreadyClaimed;
     };
     post_claimed(resources, poster, athlete, cadence, &lease, now).await
+}
+
+/// Why the day's check-in asks nothing of `athlete`, if it does not: they
+/// already answered it with a tap, or have no data for it to read yet.
+async fn nothing_to_ask(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+    cadence: CheckInCadence,
+    zone: &Zone,
+    now: Timestamp,
+) -> Option<CheckInRun> {
+    if answered_on(resources, athlete, zone.date_at(now)).await {
+        debug!(
+            cadence = cadence.as_str(),
+            "Check-in skipped: the athlete already answered today's"
+        );
+        return Some(CheckInRun::Answered);
+    }
+    if !has_data(resources, athlete.user_id, athlete.tenant_id, now).await {
+        debug!(
+            cadence = cadence.as_str(),
+            "Check-in skipped: no activity or recovery data to read yet"
+        );
+        return Some(CheckInRun::NoData);
+    }
+    None
 }
 
 /// The cadence the athlete chose, `None` for `off` or no choice;
@@ -164,14 +200,22 @@ async fn post_claimed(
 ) -> CheckInRun {
     let PostAthlete { user_id, tenant_id } = athlete;
     let prompt = |locale: &str| check_in_prompt(resources, cadence, locale);
-    let dms = linked_dms(resources, athlete, now).await;
+    let dms = through_the_door(
+        resources,
+        athlete,
+        linked_dms(resources, athlete, now).await,
+        now,
+    )
+    .await;
     let intent = PostIntent {
         purpose: PostPurpose::CheckIn,
         access: PostAccess::SuggestOnly,
         findings: None,
         push: false,
+        admission: ReplyAdmission::Grounded,
+        tools: ToolOffer::Offered,
     };
-    let Some((surface, stored)) = post_to_one(
+    let Some((surface, end)) = post_to_one(
         resources,
         poster.post,
         poster.resolver,
@@ -185,6 +229,7 @@ async fn post_claimed(
         release_check_in(resources, user_id, tenant_id, lease).await;
         return CheckInRun::Unattempted;
     };
+    let stored = end.stored();
     report_check_in(user_id, tenant_id, cadence, surface, stored);
     if stored {
         mark_check_in_posted(resources, user_id, tenant_id, lease, now).await;
@@ -194,13 +239,46 @@ async fn post_claimed(
     }
 }
 
+/// The DMs a check-in may take, as the athlete's notification door for their
+/// own room allows (carnet#1860): none when the door is the app, every one
+/// otherwise. An unreadable door keeps them all: the check-in still lands.
+async fn through_the_door(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+    dms: LinkedDms,
+    now: Timestamp,
+) -> LinkedDms {
+    let doors = DoorResolver::new(Arc::clone(&resources.common.repos));
+    let room = NotificationRoom::Personal;
+    match doors
+        .reach_at(
+            athlete.user_id,
+            athlete.tenant_id,
+            room,
+            DoorTopic::CheckIn,
+            now,
+        )
+        .await
+    {
+        Ok(reach) if !reach.chat => LinkedDms {
+            open: None,
+            held: Vec::new(),
+        },
+        Ok(_) => dms,
+        Err(e) => {
+            warn!(error = %e, "Check-in: the athlete's notification door is unreadable; every DM stays a destination");
+            dms
+        }
+    }
+}
+
 /// Whether the athlete has data for the check-in to read: activities (or a
 /// connected provider nobody has read yet), or a sleep or recovery source (a
 /// stored night or recovery day, however it arrived) — the catalogue's
 /// `has_activities` and `has_recovery_source`, read as the starters read
 /// them. An unreadable state reads as none (logged): no model call is spent
 /// on a post that cannot ground.
-async fn has_data(
+pub(crate) async fn has_data(
     resources: &ServerContext,
     user_id: Uuid,
     tenant_id: TenantId,

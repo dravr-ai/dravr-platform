@@ -156,6 +156,16 @@ function open(
       (implForWrapper(window.location) as { assign: (url: string) => void }).assign = (url) => {
         navigations.push(url);
       };
+      // A form the script submits navigates too: recorded as its method,
+      // action and fields, so a POST that carries the session in its body
+      // reads as one (carnet#1881).
+      window.HTMLFormElement.prototype.submit = function submit(this: HTMLFormElement) {
+        const fields = new URLSearchParams();
+        for (const input of Array.from(this.elements) as HTMLInputElement[]) {
+          if (input.name) fields.append(input.name, input.value);
+        }
+        navigations.push(`${this.method.toUpperCase()} ${this.getAttribute('action')} ${fields}`);
+      };
       Object.assign(window, {
         fetch: async (
           url: string,
@@ -472,7 +482,8 @@ describe('connect_hosted — a sign-in-first card falls back to its OAuth (carne
       oauth_fallback: fallback,
     },
   ];
-  const OAUTH_INIT = '/api/providers/connect/oauth-init/strava?token=link-token';
+  /** The picker's OAuth start: a form POST carrying its session, no URL token (carnet#1881). */
+  const OAUTH_INIT = 'POST /api/providers/connect/oauth-init token=link-token&provider=strava';
 
   async function signIn(cards: unknown[], answer: Answer) {
     const view = open('connect_hosted', { [LOGIN]: [answer] }, cards);
@@ -550,7 +561,7 @@ describe('a Garmin sign-in ends connected, never on Garmin\'s own sign-in page',
       oauth_fallback: false,
     },
   ];
-  const isOAuth = (url: string) => url.includes('/oauth-init/') || url.includes('oauth2Confirm');
+  const isOAuth = (url: string) => url.includes('/oauth-init') || url.includes('oauth2Confirm');
 
   function submit(view: ReturnType<typeof open>) {
     (view.byId('email') as HTMLInputElement).value = 'athlete@example.com';

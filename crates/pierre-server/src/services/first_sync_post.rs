@@ -76,6 +76,7 @@ use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_FIRST_SYNC_PROMPT;
 use pierre_core::models::{PostPurpose, TenantId};
 use pierre_providers::backend_resolver;
@@ -94,7 +95,7 @@ use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
 use crate::services::platform_post::{PlatformPost, PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    linked_dms, post_in_app, post_to_dm, PostAthlete, PostIntent, POST_CLAIM_LEASE,
+    linked_dms, post_in_app, post_to_dm, PostAthlete, PostEnd, PostIntent, POST_CLAIM_LEASE,
 };
 use crate::services::training_status::request_status_depth;
 
@@ -190,9 +191,12 @@ impl FirstSyncPoster {
                         access: PostAccess::Owner,
                         findings: None,
                         push: false,
+                        admission: ReplyAdmission::Grounded,
+                        tools: ToolOffer::Offered,
                     },
                 )
-                .await;
+                .await
+                .map(PostEnd::stored);
                 if let Some(posted) = posted {
                     report_first_post(&subject, surface, posted);
                 }
@@ -215,9 +219,12 @@ impl FirstSyncPoster {
                     access: PostAccess::Owner,
                     findings: None,
                     push: false,
+                    admission: ReplyAdmission::Grounded,
+                    tools: ToolOffer::Offered,
                 },
             )
             .await
+            .map(PostEnd::stored)
         };
         if let Some(posted) = posted_in_app {
             report_first_post(&subject, PostSurface::InApp, posted);

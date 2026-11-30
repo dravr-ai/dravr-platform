@@ -6,9 +6,8 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { clsx } from 'clsx';
-import { useTranslation, type TFunction } from '@pierre/i18n';
-import type { CoachRosterAthlete, DraftState, PlanSubject, WorkoutPlan } from '@pierre/shared-types';
+import { useTranslation } from '@pierre/i18n';
+import type { CoachRosterAthlete, DraftState, PlanSubject } from '@pierre/shared-types';
 import { PLAN_DRAFT_KEYS, PLAN_THREAD_KEYS, countKey, prePublishChecks } from '@pierre/chat-utils';
 import {
   PLAN_WORKSPACE_KEYS,
@@ -29,11 +28,10 @@ import { PlanDraftActions } from '../../chat/PlanDraftControls';
 import type { SessionEditorOpening } from '../../chat/SessionEditorSheet';
 import type { PendingComposerAction, WorkspacePlanSurface } from '../../chat/types';
 import { AthleteAvatar } from '../parts';
-import { PhaseBand } from '../PhaseBand';
-import { phaseClass } from '../phaseStyle';
 import { coachHomeRoute } from '../coachHomeRoute';
 import type { CoachDestinations } from '../useCoachDestinations';
 import { PrePublishCheck } from './PrePublishCheck';
+import { SeasonBand } from './SeasonBand';
 import { WorkspaceCalendar } from './WorkspaceCalendar';
 import { WorkspacePanel, WorkspacePanelOpeners, type WorkspaceTab } from './WorkspacePanel';
 
@@ -90,51 +88,6 @@ function WorkspacePublish({
       publishLabel={label}
       canPublish={count > 0}
     />
-  );
-}
-
-/** A phase as its band and the caption name it: « Préparation · 2 sem ». */
-function phaseName(phase: WorkoutPlan['phases'][number], t: TFunction): string {
-  return `${t(`plan.card.phase.${phase.kind}`)} · ${t('plan.card.weeksShort', { count: phase.weeks })}`;
-}
-
-/**
- * The season: one band per phase, as long as its weeks, the current one lit,
- * and a caption naming the current one, since a short phase's band is too
- * narrow to carry its own name.
- */
-function SeasonBand({ plan }: { plan: WorkoutPlan }) {
-  const { t } = useTranslation();
-  if (plan.phases.length === 0) return null;
-  const current = plan.phases.find((phase) => phase.current);
-  return (
-    <div className="flex flex-col gap-1.5" data-testid="workspace-season">
-      <div
-        className="flex gap-[3px]"
-        role="img"
-        aria-label={current ? phaseName(current, t) : t('plan.card.season')}
-      >
-        {plan.phases.map((phase) => (
-          <PhaseBand
-            key={`${phase.kind}-${phase.start}`}
-            style={{ flex: `${Math.max(1, phase.weeks)} 1 0` }}
-            className={clsx(
-              'h-[22px] min-w-0 rounded-[5px] text-xs font-medium',
-              phase.current ? 'bg-primary-container text-on-primary-container ring-1 ring-primary' : phaseClass(phase.kind),
-            )}
-            label={phaseName(phase, t)}
-            data-kind={phase.kind}
-          />
-        ))}
-      </div>
-      {current && (
-        <p aria-hidden="true" className="m-0 text-xs text-on-surface-variant">
-          <span className="font-medium text-on-surface">{phaseName(current, t)}</span>
-          {' · '}
-          {t('plan.card.now')}
-        </p>
-      )}
-    </div>
   );
 }
 

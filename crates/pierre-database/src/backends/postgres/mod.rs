@@ -48,12 +48,16 @@ pub mod app_attest_keys;
 pub mod archive_erasures;
 /// The athlete's gear ledger (`Postgres`) backing `AthleteGearRepository`.
 pub mod athlete_gear;
+/// The notices an athlete is owed exactly once (`PostgreSQL`)
+pub mod athlete_notice_claims;
 /// The places an athlete trains from (`Postgres`) backing `AthletePlaceRepository`.
 pub mod athlete_places;
 /// The calendar an athlete chose for Dravr's pushes (Postgres)
 pub mod calendar_preferences;
 /// Chat repository implementation
 pub mod chat;
+/// The check-in's tap answers (`PostgreSQL`)
+pub mod check_in_answers;
 /// The check-in cadence each athlete chose (`PostgreSQL`)
 pub mod check_in_preferences;
 /// Claim verdict repository implementation
@@ -125,6 +129,8 @@ pub mod messaging_link_states;
 pub mod messaging_reactions;
 /// Mobility repository implementation (stretching exercises and yoga poses)
 pub mod mobility;
+/// Each person's notification door per room (`PostgreSQL`)
+pub mod notification_doors;
 /// OAuth client-state repository implementation (CSRF `state` + PKCE verifier)
 mod oauth_client_state;
 /// OAuth completion notification repository implementation
@@ -159,6 +165,8 @@ pub mod recipes;
 pub mod resumable_turns;
 /// Endurance cached GPX `route_summaries` repository (Postgres)
 pub mod route_summaries;
+/// What each firing of a routine did (`PostgreSQL`)
+pub mod routine_runs;
 /// Routines and when each fires next (`PostgreSQL`)
 pub mod routines;
 /// Security and notification repository implementations

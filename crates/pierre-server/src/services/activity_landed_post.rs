@@ -1,32 +1,47 @@
-// ABOUTME: The coach's reaction to a workout a live sync just landed, posted once a day or once per ride
-// ABOUTME: Gates the landing, resolves activity_landed.* for the athlete, claims it, and posts through PlatformPost
+// ABOUTME: The reaction to a workout a live sync just landed, posted once a day or once per ride: the landing kind's action
+// ABOUTME: Resolves activity_landed.* for the athlete, claims the landing, and posts read-only through PlatformPost
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! The coach reacts when a workout syncs (carnet#1486).
+//! The reaction when a workout syncs (carnet#1486).
+//!
+//! It is the routine engine's action for
+//! [`pierre_core::models::RoutineKind::ActivityLanded`] (carnet#1795).
 //!
 //! A live write that lands a workout newer than everything the athlete held,
-//! and no copy of one, reaches [`ActivityLandedPoster::react`] through the
-//! server's [`SessionLandedRouter`](crate::services::session_landed::SessionLandedRouter).
-//! The post is one ordinary verified pipeline turn ([`PlatformPost`]), so it
-//! is grounded or withheld like the check-in and spends the athlete's budget.
+//! and no copy of one, reaches the engine through the server's
+//! [`SessionLandedRouter`](crate::services::session_landed::SessionLandedRouter).
+//! The engine decides whether the reaction runs
+//! ([`crate::services::routine_engine::RoutineEngine::land`]); this module is
+//! what it runs. The post is one ordinary verified pipeline turn
+//! ([`PlatformPost`](crate::services::platform_post::PlatformPost)), so it is
+//! grounded or withheld like the check-in and spends the athlete's budget. It
+//! may suggest, never act ([`PostAccess::SuggestOnly`]): nobody is typing.
 //!
-//! ## Gates, cheap first, no model call before the claim
+//! ## What the engine checks first, cheap first, no model call before the claim
 //!
 //! 0. Not the athlete's first data (that is the first-sync post's), and the
 //!    workout started within [`LANDED_FRESH_FOR`].
-//! 1. The account is active.
-//! 2. The athlete has a coach thread: their personal thread, or a linked
-//!    messaging DM, open or held. Without one the landing goes to the digest.
-//! 3. Their check-in cadence is not `off` (never chosen posts).
-//! 4. They did not write to the coach within [`ACTIVE_CONVERSATION`] in the
-//!    thread or the DM the post could land in.
-//! 5. Their quiet hours for coach notifications do not cover the moment.
+//! 1. The account is active ([`active_zone`]).
+//! 2. The athlete has a coach thread ([`LandingGround`]): their personal
+//!    thread, or a linked messaging DM, open or held. Without one the landing
+//!    goes to the digest.
+//! 3. No routine the athlete built posted for this activity: one that did
+//!    replaces the reaction.
+//! 4. Their check-in cadence is not `off` (never chosen posts,
+//!    [`cadence_is_off`]).
+//! 5. Their quiet hours for coach notifications do not cover the moment, and
+//!    they did not write to the coach lately in the thread or the DM the post
+//!    could land in. Either skips the landing; nothing is deferred.
+//!
+//! ## What [`run_landing`] does
+//!
 //! 6. `activity_landed.frequency` and `.digest` are read for the athlete,
 //!    user → tenant → system-wide → default, once per landing.
-//! 7. The claim: under `per_day` the day's one row (the check-in's day
-//!    claim), under `per_ride` one row per `<provider>:<activity_id>`.
+//! 7. The claim: under `per_day` the day's one row, under `per_ride` one row
+//!    per `<provider>:<activity_id>`. Neither is held by the daily cap; a
+//!    stored post counts toward it for every other sender.
 //!
 //! A skipped gate claims nothing, and since a later copy of the same workout
 //! never lands again, a skipped landing never posts later.
@@ -36,39 +51,29 @@
 //! As the check-in decides it ([`post_to_one`]): the DM the athlete last
 //! wrote from while its window is open, otherwise the app's thread.
 
-use std::fmt;
-use std::sync::{Arc, Weak};
-
+use dravr_tronc::dates::civil_clock::resolve_zone;
+use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_config::activity_landed::{LandingDigest, LandingFrequency, DIGEST_KEY, FREQUENCY_KEY};
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT;
-use pierre_core::civil_time::resolve_zone;
-use pierre_core::civil_time::LOCAL_MINUTE;
-use pierre_core::models::{CheckInCadence, PostPurpose, TenantId, UserStatus};
-use pierre_core::transport::TransportPolicy;
+use pierre_core::models::{CheckInCadence, PostPurpose, UserStatus};
 use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
 use pierre_services::live_activities::LandedSession;
 use pierre_services::personal_thread::find_personal_thread;
-use tracing::{error, info, warn};
-use uuid::Uuid;
+use tracing::{info, warn};
 
 use crate::mcp::resources::ServerContext;
-use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
-use crate::services::platform_post::{PlatformPost, PostAccess, PostSurface};
+use crate::services::check_in_post::RoutinePoster;
+use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    coach_quiet_hours, linked_dms, post_to_one, PostAthlete, PostIntent, POST_CLAIM_LEASE,
+    linked_dms, post_to_one, LinkedDms, PostAthlete, PostIntent, POST_CLAIM_LEASE,
 };
+use crate::services::routine_engine::HoldReason;
 
 /// How old a workout may be when it lands and still be reacted to: past it,
 /// "your ride from last Tuesday" would arrive after a reconnect (OQ4).
 pub const LANDED_FRESH_FOR: Elapsed = Elapsed::hours(48);
-
-/// How recently the athlete wrote to the coach for the landing to count as
-/// mid-conversation: the live reply reads the same store, so no post (OQ5).
-pub const ACTIVE_CONVERSATION: Elapsed = Elapsed::minutes(30);
-
-/// The newest messages read per conversation for the mid-conversation gate.
-const RECENT_MESSAGES: i64 = 10;
 
 /// What one landing came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +112,7 @@ pub enum SkipReason {
     Inactive,
     /// The athlete's check-in cadence is `off`.
     CadenceOff,
-    /// The athlete wrote to the coach within [`ACTIVE_CONVERSATION`].
+    /// The athlete wrote to the coach lately, where the post could land.
     MidConversation,
     /// The athlete's quiet hours cover the moment.
     QuietHours,
@@ -115,11 +120,16 @@ pub enum SkipReason {
     Claimed,
     /// No instruction in the athlete's language, or no thread to post in.
     NothingAttempted,
+    /// A routine the athlete built posted for this activity: it replaces the
+    /// reaction.
+    Superseded,
+    /// The reaction's own routine is paused.
+    Paused,
 }
 
 impl SkipReason {
     /// The reason as the log names it.
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::ShuttingDown => "shutting_down",
             Self::FirstData => "first_data",
@@ -130,6 +140,21 @@ impl SkipReason {
             Self::QuietHours => "quiet_hours",
             Self::Claimed => "claimed",
             Self::NothingAttempted => "nothing_attempted",
+            Self::Superseded => "superseded",
+            Self::Paused => "paused",
+        }
+    }
+
+    /// Why a landing the gates caught posted nothing. Only quiet hours and a
+    /// conversation can catch the reaction: it is exempt from the daily cap
+    /// and has no window to miss.
+    pub(crate) const fn caught_by(reason: HoldReason) -> Self {
+        match reason {
+            HoldReason::QuietHours => Self::QuietHours,
+            HoldReason::MidConversation => Self::MidConversation,
+            HoldReason::WindowPassed | HoldReason::DailyCap | HoldReason::Unattempted => {
+                Self::NothingAttempted
+            }
         }
     }
 }
@@ -162,6 +187,23 @@ impl LandingConfig {
     }
 }
 
+/// Whether a post stored for `athlete`'s landing replaces their per-session
+/// digest: `activity_landed.digest` as resolved for them.
+///
+/// The reaction's own post reads it, and so does the post of a routine the
+/// athlete built to run after an activity, so one setting governs both.
+pub(crate) async fn landing_digest(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+) -> LandingDigest {
+    let config = resources
+        .agent
+        .admin_config
+        .as_deref()
+        .map(|config| -> &dyn AdminConfigLookup { config });
+    LandingConfig::resolve(config, athlete).await.digest
+}
+
 /// `key`'s effective value at `scope`; `None` (logged) when the read failed.
 async fn read_key(
     config: &dyn AdminConfigLookup,
@@ -183,122 +225,24 @@ struct Claim {
     lease: String,
 }
 
-/// The production landing poster.
-pub struct ActivityLandedPoster {
-    /// Weak handle to the composition root, for the reason
-    /// [`crate::services::platform_post::PipelinePlatformPost`] gives.
-    ctx: Weak<ServerContext>,
-    /// Runs each post through the chat pipeline.
-    post: Arc<dyn PlatformPost>,
-    /// Resolves a DM's channel to its adapter and config.
-    resolver: Arc<dyn AdapterResolver>,
+/// Where a post to one athlete could land right now: read once per landing,
+/// for the conversation gate and for the post itself.
+pub(crate) struct LandingGround {
+    /// Their linked DMs, as a post sees them now.
+    pub dms: LinkedDms,
+    /// Their personal thread in the app, when they have one.
+    pub thread: Option<String>,
 }
 
-impl fmt::Debug for ActivityLandedPoster {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ActivityLandedPoster")
-            .field("ctx", &self.ctx)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ActivityLandedPoster {
-    /// A poster over the composition root, posting through `post` and
-    /// delivering DM posts through the adapters `resolver` builds.
-    #[must_use]
-    pub fn new(
-        ctx: Weak<ServerContext>,
-        post: Arc<dyn PlatformPost>,
-        resolver: Arc<dyn AdapterResolver>,
+impl LandingGround {
+    /// `athlete`'s DMs and personal thread at `now`. An unreadable thread
+    /// (logged) reads as none.
+    pub(crate) async fn read(
+        resources: &ServerContext,
+        athlete: PostAthlete,
+        now: Timestamp,
     ) -> Self {
-        Self {
-            ctx,
-            post,
-            resolver,
-        }
-    }
-
-    /// React to `session` on the server's in-flight turn tracker, so a
-    /// shutdown drain awaits the post and a panic in it is logged.
-    pub(crate) async fn react(
-        self: &Arc<Self>,
-        athlete: PostAthlete,
-        session: LandedSession,
-    ) -> Landed {
-        let Some(resources) = self.ctx.upgrade() else {
-            return Landed::Skipped(SkipReason::ShuttingDown);
-        };
-        let tracker = resources.common.turns.tracker();
-        drop(resources);
-        let poster = Arc::clone(self);
-        let handle = tracker.spawn(async move {
-            poster
-                .land(
-                    athlete.user_id,
-                    athlete.tenant_id,
-                    session,
-                    Timestamp::now(),
-                )
-                .await
-        });
-        match handle.await {
-            Ok(landed) => landed,
-            Err(e) => {
-                error!(error = %e, "Landing post: the tracked post did not finish");
-                Landed::Skipped(SkipReason::NothingAttempted)
-            }
-        }
-    }
-
-    /// Run the gates and, past them, the post for `session` at `now`.
-    ///
-    /// Exposed, beside [`Self::react`], so integration tests drive one
-    /// landing at the instant they choose.
-    pub async fn land(
-        &self,
-        user_id: Uuid,
-        tenant_id: TenantId,
-        session: LandedSession,
-        now: Timestamp,
-    ) -> Landed {
-        let athlete = PostAthlete { user_id, tenant_id };
-        let landed = self.gate_and_post(athlete, &session, now).await;
-        match landed {
-            Landed::Skipped(reason) => info!(
-                user_id = %athlete.user_id,
-                provider = %session.provider,
-                activity_id = %session.activity_id,
-                reason = reason.as_str(),
-                "Landing post skipped"
-            ),
-            Landed::Digest => info!(
-                user_id = %athlete.user_id,
-                "Landing post: no coach thread; the landing goes to the digest"
-            ),
-            Landed::Posted(..) | Landed::Withheld => {}
-        }
-        landed
-    }
-
-    async fn gate_and_post(
-        &self,
-        athlete: PostAthlete,
-        session: &LandedSession,
-        now: Timestamp,
-    ) -> Landed {
-        let Some(resources) = self.ctx.upgrade() else {
-            return Landed::Skipped(SkipReason::ShuttingDown);
-        };
-        if session.first_in_store {
-            return Landed::Skipped(SkipReason::FirstData);
-        }
-        if now - session.start > LANDED_FRESH_FOR {
-            return Landed::Skipped(SkipReason::Stale);
-        }
-        let Some(zone) = active_zone(&resources, athlete).await else {
-            return Landed::Skipped(SkipReason::Inactive);
-        };
-        let dms = linked_dms(&resources, athlete, now).await;
+        let dms = linked_dms(resources, athlete, now).await;
         let thread = match find_personal_thread(
             &resources.common.repos,
             &athlete.user_id.to_string(),
@@ -312,75 +256,110 @@ impl ActivityLandedPoster {
                 None
             }
         };
-        if thread.is_none() && dms.open.is_none() && dms.held.is_empty() {
-            return Landed::Digest;
-        }
-        if cadence_is_off(&resources, athlete).await {
-            return Landed::Skipped(SkipReason::CadenceOff);
-        }
-        let mut conversations: Vec<&str> = thread.iter().map(String::as_str).collect();
-        if let Some(dm) = &dms.open {
+        Self { dms, thread }
+    }
+
+    /// Whether the athlete has a coach thread at all: their personal thread,
+    /// or a linked DM, open or held.
+    pub(crate) const fn has_coach_thread(&self) -> bool {
+        self.thread.is_some() || self.dms.open.is_some() || !self.dms.held.is_empty()
+    }
+
+    /// The conversations a post could land in: the personal thread and the
+    /// open DM.
+    pub(crate) fn destinations(&self) -> Vec<&str> {
+        let mut conversations: Vec<&str> = self.thread.iter().map(String::as_str).collect();
+        if let Some(dm) = &self.dms.open {
             conversations.push(dm.conversation_id());
         }
-        if mid_conversation(&resources, athlete, &conversations, now).await {
-            return Landed::Skipped(SkipReason::MidConversation);
+        conversations
+    }
+}
+
+/// What the reaction's own turn came to, and where it ran.
+pub(crate) struct LandingRun {
+    /// What the landing came to.
+    pub landed: Landed,
+    /// The surface the turn ran on; `None` when no turn ran.
+    pub surface: Option<PostSurface>,
+}
+
+/// React to `session` for `athlete`, whose clock is `zone`: resolve
+/// `activity_landed.*`, claim the landing, post read-only on `dms` or in the
+/// app, and mark the claim posted or release it.
+///
+/// The engine ran the gates first; this is the reaction's action only.
+pub(crate) async fn run_landing(
+    resources: &ServerContext,
+    poster: RoutinePoster<'_>,
+    athlete: PostAthlete,
+    zone: &Zone,
+    dms: LinkedDms,
+    session: &LandedSession,
+    now: Timestamp,
+) -> LandingRun {
+    let no_turn = |landed| LandingRun {
+        landed,
+        surface: None,
+    };
+    let config = LandingConfig::resolve(
+        resources
+            .agent
+            .admin_config
+            .as_deref()
+            .map(|config| -> &dyn AdminConfigLookup { config }),
+        athlete,
+    )
+    .await;
+    let Some(claim) = claim(resources, athlete, session, config.frequency, zone, now).await else {
+        return no_turn(Landed::Skipped(SkipReason::Claimed));
+    };
+    let start = zone.format_with(session.start, &LOCAL_MINUTE);
+    let prompt = |locale: &str| landing_prompt(resources, locale, &start, session);
+    let outcome = post_to_one(
+        resources,
+        poster.post,
+        poster.resolver,
+        athlete,
+        dms,
+        &prompt,
+        PostIntent {
+            purpose: PostPurpose::ActivityLanded,
+            // Nobody is typing: the turn reads the workout and writes nothing.
+            access: PostAccess::SuggestOnly,
+            findings: None,
+            push: false,
+            admission: ReplyAdmission::Grounded,
+            tools: ToolOffer::Offered,
+        },
+    )
+    .await;
+    match outcome.map(|(surface, end)| (surface, end.stored())) {
+        Some((surface, true)) => {
+            report_landed(athlete, surface, true);
+            mark_posted(resources, athlete, &claim, now).await;
+            LandingRun {
+                landed: Landed::Posted(surface, config.digest),
+                surface: Some(surface),
+            }
         }
-        if coach_quiet_hours(&resources, athlete.user_id, athlete.tenant_id, now, &zone).await {
-            return Landed::Skipped(SkipReason::QuietHours);
+        Some((surface, false)) => {
+            report_landed(athlete, surface, false);
+            LandingRun {
+                landed: Landed::Withheld,
+                surface: Some(surface),
+            }
         }
-        let config = LandingConfig::resolve(
-            resources
-                .agent
-                .admin_config
-                .as_deref()
-                .map(|config| -> &dyn AdminConfigLookup { config }),
-            athlete,
-        )
-        .await;
-        let Some(claim) = claim(&resources, athlete, session, config.frequency, &zone, now).await
-        else {
-            return Landed::Skipped(SkipReason::Claimed);
-        };
-        let start = zone.format_with(session.start, &LOCAL_MINUTE);
-        let prompt = |locale: &str| landing_prompt(&resources, locale, &start, session);
-        let posted = post_to_one(
-            &resources,
-            self.post.as_ref(),
-            self.resolver.as_ref(),
-            athlete,
-            dms,
-            &prompt,
-            PostIntent {
-                purpose: PostPurpose::ActivityLanded,
-                // The athlete's own workout landing; moves onto the routine
-                // engine, and its read-only grant, with carnet#1795.
-                access: PostAccess::Owner,
-                findings: None,
-                push: false,
-            },
-        )
-        .await;
-        match posted {
-            Some((surface, true)) => {
-                report_landed(athlete, surface, true);
-                mark_posted(&resources, athlete, &claim, now).await;
-                Landed::Posted(surface, config.digest)
-            }
-            Some((surface, false)) => {
-                report_landed(athlete, surface, false);
-                Landed::Withheld
-            }
-            None => {
-                release(&resources, athlete, &claim).await;
-                Landed::Skipped(SkipReason::NothingAttempted)
-            }
+        None => {
+            release(resources, athlete, &claim).await;
+            no_turn(Landed::Skipped(SkipReason::NothingAttempted))
         }
     }
 }
 
 /// The athlete's own zone when their account is active; `None` otherwise,
 /// and when it is unreadable (logged).
-async fn active_zone(resources: &ServerContext, athlete: PostAthlete) -> Option<Zone> {
+pub(crate) async fn active_zone(resources: &ServerContext, athlete: PostAthlete) -> Option<Zone> {
     match resources
         .common
         .repos
@@ -401,7 +380,7 @@ async fn active_zone(resources: &ServerContext, athlete: PostAthlete) -> Option<
 
 /// Whether the athlete chose no check-ins. Never chosen posts (OQ2); an
 /// unreadable choice holds the post (logged), since `off` may be what it says.
-async fn cadence_is_off(resources: &ServerContext, athlete: PostAthlete) -> bool {
+pub(crate) async fn cadence_is_off(resources: &ServerContext, athlete: PostAthlete) -> bool {
     match resources
         .common
         .repos
@@ -415,48 +394,6 @@ async fn cadence_is_off(resources: &ServerContext, athlete: PostAthlete) -> bool
             true
         }
     }
-}
-
-/// Whether the athlete wrote to the coach within [`ACTIVE_CONVERSATION`] in
-/// any of `conversations`, the places the post could land.
-async fn mid_conversation(
-    resources: &ServerContext,
-    athlete: PostAthlete,
-    conversations: &[&str],
-    now: Timestamp,
-) -> bool {
-    let user = athlete.user_id.to_string();
-    for conversation in conversations {
-        // FirstPartyOnly admits every row: the strictest stamp is readable.
-        let messages = match resources
-            .common
-            .repos
-            .chat
-            .get_recent_messages(
-                conversation,
-                &user,
-                athlete.tenant_id,
-                RECENT_MESSAGES,
-                TransportPolicy::FirstPartyOnly,
-            )
-            .await
-        {
-            Ok(messages) => messages,
-            Err(e) => {
-                warn!(error = %e, "Landing post: recent messages unreadable");
-                continue;
-            }
-        };
-        let wrote_lately = messages
-            .iter()
-            .filter(|message| message.role == "user")
-            .filter_map(|message| Timestamp::parse_from_rfc3339(&message.created_at).ok())
-            .any(|at| now - at < ACTIVE_CONVERSATION);
-        if wrote_lately {
-            return true;
-        }
-    }
-    false
 }
 
 /// Take the landing's claim under `frequency`: the day's one row, retaken
@@ -597,24 +534,6 @@ fn report_landed(athlete: PostAthlete, surface: PostSurface, grounded: bool) {
         grounded,
         "coach reaction to a synced workout"
     );
-}
-
-/// Layer the landing poster onto the context's
-/// [`SessionLandedRouter`](crate::services::session_landed::SessionLandedRouter),
-/// now that the composition-root `Arc<ServerContext>` exists. A second call
-/// is a startup logic bug, logged not fatal.
-pub fn install_activity_landed(resources: &Arc<ServerContext>, post: Arc<dyn PlatformPost>) {
-    let poster = Arc::new(ActivityLandedPoster::new(
-        Arc::downgrade(resources),
-        post,
-        config_adapter_resolver(
-            Arc::clone(&resources.common.repos),
-            Arc::clone(&resources.mcp.channel_adapters),
-        ),
-    ));
-    if !resources.mcp.session_landed.install(poster) {
-        warn!("Landing poster already installed; skipping");
-    }
 }
 
 #[cfg(test)]

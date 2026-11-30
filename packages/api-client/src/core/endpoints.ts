@@ -137,6 +137,14 @@ export const ENDPOINTS = {
     BRIEF_OPENED: '/api/coach/brief/opened',
   },
 
+  // ==================== ROUTINES ====================
+  ROUTINES: {
+    /** Every routine the caller has, built in or built with the agent */
+    LIST: '/api/routines',
+    /** One routine: a change to it (PATCH), or its removal (DELETE) */
+    ITEM: (routineId: string) => `/api/routines/${encodeURIComponent(routineId)}`,
+  },
+
   // ==================== COACH REPLIES ====================
   COACH_REPLIES: {
     /** One page of the agent's group replies the human coach reviews */
@@ -215,7 +223,8 @@ export const ENDPOINTS = {
     AGENT_CONSENT_PROMPT: '/api/consents/agent-prompt',
     /**
      * WebSocket of a sign-in parked at a provider's robot check (ADR-034),
-     * opened with `?token=` (the takeover token). Under `/ws`, which the web
+     * opened with the takeover token offered as a subprotocol, never in the
+     * URL (`sciotteTakeoverProtocols`). Under `/ws`, which the web
      * app's nginx and Vite proxy carry as an upgrade.
      */
     SCIOTTE_TAKEOVER_SOCKET: '/ws/providers/sciotte/takeover',
@@ -295,6 +304,8 @@ export const ENDPOINTS = {
     HELD_INVITE: '/api/user/group-invite',
     /** Join the group of the invite the server holds for the caller */
     JOIN_HELD_INVITE: '/api/chat/groups/join',
+    /** The groups the caller is an active member of */
+    MINE: '/api/groups/mine',
     /** Check group creation permissions */
     PERMISSIONS: '/api/groups/permissions',
     /** Leave a group */
@@ -500,6 +511,51 @@ export const ENDPOINTS = {
     PREFERRED_CALENDAR: '/api/me/preferred-calendar',
     /** Cached workouts and the plan's weeks over the athlete's days `?from=&to=` (`YYYY-MM-DD`, at most 42 days) */
     CALENDAR: '/api/me/calendar',
+  },
+  // ==================== OWN PLAN ====================
+  /**
+   * The athlete's own plan as their Plan tab reads and edits it (carnet#1841).
+   * Every write is refused to an outside credential (403 `external_transport`);
+   * a session is addressed by its date and 0-based `position` among the date's entries.
+   */
+  OWN_PLAN: {
+    /** The live plan, their agent's proposals over it, what « Envoyer » would send (`GET`, `?locale=`) */
+    PLAN: '/api/me/plan',
+    /** The workout families « Idées » offers (`GET`, `?locale=`) */
+    FAMILIES: '/api/me/plan/families',
+    /** A family build measured on the athlete's anchors, nothing written (`POST`, `?locale=`) */
+    SESSION_PREVIEW: '/api/me/plan/session-preview',
+    /** The changes made to the plan from the Plan tab and by their agent there, newest first (`GET`, `?before=&limit=`) */
+    HISTORY: '/api/me/plan/history',
+    /** Add (`POST`) a session after a date's entries; the first add starts the season */
+    DAY_SESSIONS: (date: string) => `/api/me/plan/days/${encodeURIComponent(date)}/sessions`,
+    /** Save (`PUT`) a family build over session `position` of a date */
+    DAY: (date: string, position: number) => `/api/me/plan/days/${encodeURIComponent(date)}/${position}`,
+    /** Save (`PUT`) session `position` written by hand, or a rest entry */
+    DAY_HAND: (date: string, position: number) =>
+      `/api/me/plan/days/${encodeURIComponent(date)}/${position}/session`,
+    /** Put (`POST`) session `position` back as it stood, or remove it when the athlete added it */
+    DAY_RESTORE: (date: string, position: number) =>
+      `/api/me/plan/days/${encodeURIComponent(date)}/${position}/restore`,
+    /** Make or take off (`PUT`) the athlete's call on session `position`, « C'est mon choix » */
+    DAY_CALL: (date: string, position: number) =>
+      `/api/me/plan/days/${encodeURIComponent(date)}/${position}/call`,
+    /** Remove (`POST`) session `position`; never the date's last entry */
+    DAY_REMOVE: (date: string, position: number) =>
+      `/api/me/plan/days/${encodeURIComponent(date)}/${position}/remove`,
+    /** Move (`POST`) session `position` to another date */
+    DAY_MOVE: (date: string, position: number) =>
+      `/api/me/plan/days/${encodeURIComponent(date)}/${position}/move`,
+    /** Accept (`POST`) what their agent proposed on a date, and on the other date of a session it moves */
+    PROPOSAL_ACCEPT: (date: string) => `/api/me/plan/proposals/dates/${encodeURIComponent(date)}/accept`,
+    /** Refuse (`POST`) what their agent proposed on a date: the live entries put back in the overlay */
+    PROPOSAL_REFUSE: (date: string) => `/api/me/plan/proposals/dates/${encodeURIComponent(date)}/refuse`,
+    /** What « Envoyer » would send, checked against the provider; nothing written (`POST`) */
+    SEND_REVIEW: '/api/me/plan/send/review',
+    /** « Envoyer »: the live plan put on the athlete's calendar (`POST`) */
+    SEND: '/api/me/plan/send',
+    /** The athlete's own plan thread, the Plan tab's Dravr tab: found or opened (`POST`) */
+    THREAD: '/api/me/plan/thread',
   },
   // ==================== HEALTH RECORDS ====================
   /** The athlete's own health records and lab reports (owl phase 5); session only, an outside credential gets 403 */

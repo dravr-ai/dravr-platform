@@ -351,6 +351,14 @@ describe('parseTrainingPlanResponse', () => {
     expect(parseWorkoutPlan('not json')).toBeNull();
     expect(parseWorkoutPlan(undefined)).toBeNull();
   });
+
+  it("keeps an athlete's own plan that has no race yet, and refuses a race with no name", () => {
+    const noRace = { ...planCard, goal_race: null, phases: [] };
+    expect(parseTrainingPlanResponse({ plan: noRace, today: '2026-09-24' })?.plan).toEqual(noRace);
+    expect(parseWorkoutPlan(JSON.stringify(noRace))).toEqual(noRace);
+    expect(parseWorkoutPlan(JSON.stringify({ ...planCard, goal_race: { date: '2026-11-14' } }))).toBeNull();
+    expect(parseWorkoutPlan(JSON.stringify({ ...planCard, goal_race: undefined }))).toBeNull();
+  });
 });
 
 /** A status as the route serializes it for an athlete with a deep history. */
@@ -476,16 +484,46 @@ describe('parseCalendarResponse', () => {
   };
   const calendar = {
     today: '2026-09-24',
+    time_zone: 'America/Toronto',
     from: '2026-09-14',
     to: '2026-09-27',
     history_start: '2026-03-29',
-    activities: [{ date: '2026-09-20', activity: outdoorRide }],
+    activities: [{ date: '2026-09-20', family_sport: 'ride', activity: outdoorRide }],
     plan_weeks: [week],
     garmin_contribution: null,
   };
 
   it('reads a body with workouts on their days and the plan weeks', () => {
     expect(parseCalendarResponse(calendar)).toEqual(calendar);
+  });
+
+  it('refuses a body that names no time zone', () => {
+    expect(parseCalendarResponse(without(calendar, 'time_zone'))).toBeNull();
+    expect(parseCalendarResponse({ ...calendar, time_zone: '' })).toBeNull();
+    expect(parseCalendarResponse({ ...calendar, time_zone: 5 })).toBeNull();
+  });
+
+  it("keeps each workout's family as the server reads it, and reads none, or an omitted one, as null", () => {
+    const families = ['ride', 'run', 'swim', null].map((family_sport) => ({
+      date: '2026-09-20',
+      family_sport,
+      activity: outdoorRide,
+    }));
+    expect(parseCalendarResponse({ ...calendar, activities: families })?.activities.map((entry) => entry.family_sport)).toEqual([
+      'ride',
+      'run',
+      'swim',
+      null,
+    ]);
+    const omitted = { date: '2026-09-20', activity: outdoorRide };
+    expect(parseCalendarResponse({ ...calendar, activities: [omitted] })?.activities[0].family_sport).toBeNull();
+  });
+
+  it('refuses a workout whose family is not one of the three', () => {
+    for (const family_sport of ['walk', 'Ride', 1]) {
+      const entry = { date: '2026-09-20', family_sport, activity: outdoorRide };
+      expect(parseCalendarResponse({ ...calendar, activities: [entry] })).toBeNull();
+    }
   });
 
   it('reads a null plan_weeks as no plan, and refuses an omitted one', () => {

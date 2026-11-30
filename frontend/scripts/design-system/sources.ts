@@ -78,7 +78,7 @@ function tailwindTheme(): TailwindTheme['theme']['extend'] {
 }
 
 function mobileScale(): Record<string, Step> {
-  const path = resolve(FRONTEND_ROOT, '../frontend-mobile/src/constants/typeScale.js');
+  const path = resolve(FRONTEND_ROOT, 'design-system/sources/typeScale.cjs');
   return (require(path) as { TYPE_SCALE: Record<string, Step> }).TYPE_SCALE;
 }
 
@@ -153,7 +153,7 @@ function typeTokens(notes: TokenNotes) {
       let lineHeight: string;
       if (group.scale === 'mobile') {
         const step = mobile[s.step];
-        if (!step) throw new Error(`typeScale.js has no step "${s.step}"`);
+        if (!step) throw new Error(`typeScale.cjs has no step "${s.step}"`);
         fontSize = `${step.fontSize}px`;
         lineHeight = `${step.lineHeight}px`;
       } else {
@@ -186,6 +186,11 @@ function bubbleRadius(): string {
   return match[1];
 }
 
+/** A scale key as the artifact names it: `xxl` is `2xl`, and a camel-case in-between step (`smPlus`) is kebab-case. */
+function scaleStep(key: string): string {
+  return key === 'xxl' ? '2xl' : key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+}
+
 export interface SourceRef { repo: string; ref: string }
 
 export function buildTokens(source: SourceRef, components: Record<string, string>, synced: string) {
@@ -194,11 +199,11 @@ export function buildTokens(source: SourceRef, components: Record<string, string
   const section = theme.spacing.section;
   if (!section) throw new Error('tailwind.config.cjs has no spacing.section');
   const spacing = [
-    ...Object.entries(SPACING).map(([k, px]) => ({ name: `space-${k === 'xxl' ? '2xl' : k}`, value: `${px}px` })),
+    ...Object.entries(SPACING).map(([k, px]) => ({ name: `space-${scaleStep(k)}`, value: `${px}px` })),
     { name: 'space-section', value: remToPx(section) },
   ];
   const radius = [
-    ...Object.entries(BORDER_RADIUS).filter(([k]) => k !== 'full').map(([k, px]) => ({ name: `radius-${k}`, value: `${px}px` })),
+    ...Object.entries(BORDER_RADIUS).filter(([k]) => k !== 'full').map(([k, px]) => ({ name: `radius-${scaleStep(k)}`, value: `${px}px` })),
     { name: 'radius-bubble', value: bubbleRadius() },
     { name: 'radius-full', value: `${BORDER_RADIUS.full}px` },
   ];
@@ -212,7 +217,7 @@ export function buildTokens(source: SourceRef, components: Record<string, string
       ref: source.ref,
       package: 'frontend',
       paths: {
-        tokens: ['packages/shared-constants/src/design-system.ts', 'frontend/tailwind.config.cjs', 'frontend-mobile/src/constants/typeScale.js'],
+        tokens: ['packages/shared-constants/src/design-system.ts', 'frontend/tailwind.config.cjs', 'frontend/design-system/sources/typeScale.cjs'],
         fonts: ['frontend/index.html'],
         assets: ['frontend/public/brand/', 'frontend/public/favicon.svg'],
         docs: ['frontend/DESIGN.md', 'frontend/BRAND.md', 'frontend/design-system/'],

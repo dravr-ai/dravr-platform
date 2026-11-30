@@ -722,6 +722,20 @@ async fn each_tool_call_of_an_api_turn_rides_the_body_as_a_step_before_the_reply
         ],
         "each call starts, then completes, one after the other: {frames:?}"
     );
+    // Each frame carries the step the server chose for the tool, over HTTP,
+    // so no client maps the tool's name itself (carnet#1887).
+    let step_keys: Vec<Value> = frames
+        .iter()
+        .filter(|frame| frame.event == "progress")
+        .map(|frame| serde_json::from_str::<Value>(&frame.data).expect("progress json"))
+        .filter(|data| data["kind"] == "tool")
+        .map(|data| data["step"].clone())
+        .collect();
+    assert_eq!(
+        step_keys,
+        vec![json!("chat.turn.step.checkConnections"); 4],
+        "every tool frame names its step: {frames:?}"
+    );
     assert_eq!(
         steps[0].1, steps[1].1,
         "the first call closes under the id it started with"

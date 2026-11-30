@@ -26,7 +26,8 @@
 //! publishing drops them.
 //!
 //! The coach marks a session as their call (carnet#1814), « C'est mon
-//! choix », or takes the mark off ([`save_draft_coach_call`]). The call is no
+//! choix », or takes the mark off ([`save_draft_coach_call`]); the athlete
+//! makes the same call on their own plan (carnet#1841). The call is no
 //! edit of the session, so it stamps no snapshot; it is the day's own, so the
 //! agent reads it and publishing keeps it. A hand edit or family build writes
 //! a session without one: a changed session is asked about again.
@@ -131,14 +132,14 @@ pub enum AddedSession {
 
 /// What an edit makes of a week's days, or the outcome that leaves nothing
 /// written.
-type Edited = Result<Vec<PlannedDay>, DraftDayOutcome>;
+pub(super) type Edited = Result<Vec<PlannedDay>, DraftDayOutcome>;
 
 /// The rest-day session's name in the coach's words.
 ///
 /// # Errors
 ///
 /// An internal error when the server strings name none.
-fn rest_label(words: EditorWords<'_>) -> AppResult<String> {
+pub(super) fn rest_label(words: EditorWords<'_>) -> AppResult<String> {
     let label = words.strings.get(KEY_PLAN_REST, words.locale);
     if label.trim().is_empty() {
         return Err(AppError::internal(
@@ -159,7 +160,7 @@ fn rest_label(words: EditorWords<'_>) -> AppResult<String> {
 /// Invalid input with `details.reason` `unresolvable_target` for a step
 /// whose target the calendar does not read, else `invalid_session` for a day
 /// past the bounds the agent's plan save holds a day to, naming the session.
-fn hand_day(
+pub(super) fn hand_day(
     request: &HandDay,
     date: CivilDate,
     position: u32,
@@ -215,7 +216,7 @@ fn hand_day(
 /// # Errors
 ///
 /// The refusals of [`hand_day`] and [`placed`].
-fn hand_edited(
+pub(super) fn hand_edited(
     days: &[PlannedDay],
     date: CivilDate,
     at: &SessionAt,
@@ -240,7 +241,7 @@ fn hand_edited(
 ///
 /// The refusal of [`placed`] when the day put back would be a second rest
 /// entry on its date.
-fn restored(days: &[PlannedDay], date: &str, at: &SessionAt) -> AppResult<Edited> {
+pub(super) fn restored(days: &[PlannedDay], date: &str, at: &SessionAt) -> AppResult<Edited> {
     let index = match expected_index(days, date, at) {
         Ok(index) => index,
         Err(outcome) => return Ok(Err(outcome)),
@@ -259,7 +260,7 @@ fn restored(days: &[PlannedDay], date: &str, at: &SessionAt) -> AppResult<Edited
 
 /// `days` without the session `at` names on `date`; `LastSession` when it is
 /// the date's only entry.
-fn removed(days: &[PlannedDay], date: &str, at: &SessionAt) -> Edited {
+pub(super) fn removed(days: &[PlannedDay], date: &str, at: &SessionAt) -> Edited {
     let index = expected_index(days, date, at)?;
     if entries_on(days, date) <= 1 {
         return Err(DraftDayOutcome::LastSession);
@@ -269,7 +270,7 @@ fn removed(days: &[PlannedDay], date: &str, at: &SessionAt) -> Edited {
 
 /// The position a session added to `date` takes: after every entry the date
 /// holds, or `DateFull` when it holds as many as a date holds.
-fn next_position(days: &[PlannedDay], date: &str) -> Result<u32, DraftDayOutcome> {
+pub(super) fn next_position(days: &[PlannedDay], date: &str) -> Result<u32, DraftDayOutcome> {
     let held = entries_on(days, date);
     if held >= MAX_SESSIONS_PER_DATE {
         return Err(DraftDayOutcome::DateFull);
@@ -283,33 +284,35 @@ fn next_position(days: &[PlannedDay], date: &str) -> Result<u32, DraftDayOutcome
 /// # Errors
 ///
 /// The refusal of [`placed`] for a second rest entry on the date.
-fn added(days: &[PlannedDay], mut day: PlannedDay) -> AppResult<Vec<PlannedDay>> {
+pub(super) fn added(days: &[PlannedDay], mut day: PlannedDay) -> AppResult<Vec<PlannedDay>> {
     day.coach_added = true;
     day.coach_original = None;
     placed(days, None, day)
 }
 
 /// The call a write asking for one (`on`) leaves on a session that carries
-/// `held`, `coach` writing at `now`: the call the coach already made stands
-/// as they made it, another coach's becomes theirs, and none when `on` is
-/// false.
-fn call_for(held: Option<CoachCall>, on: bool, coach: Uuid, now: Timestamp) -> Option<CoachCall> {
+/// `held`, `by` writing at `now` — the coach on their draft, or the athlete
+/// on their own plan (carnet#1841): the call the writer already made stands
+/// as they made it, anyone else's becomes theirs, and none when `on` is
+/// false. The athlete's write never gets here over someone else's call:
+/// [`own_called`] refuses it first.
+fn call_for(held: Option<CoachCall>, on: bool, by: Uuid, now: Timestamp) -> Option<CoachCall> {
     on.then(|| {
-        held.filter(|call| call.by == coach)
-            .unwrap_or(CoachCall { by: coach, at: now })
+        held.filter(|call| call.by == by)
+            .unwrap_or(CoachCall { by, at: now })
     })
 }
 
-/// `days` with the coach's call on the session `at` names on `date` made or
+/// `days` with the call of `by` on the session `at` names on `date` made or
 /// taken off as [`call_for`] says, the session itself and its editor marks
 /// as they stand: the call is no edit of the session, so no snapshot is
 /// stamped. `Unchanged` when the session already carries that call.
-fn called(
+pub(super) fn called(
     days: &[PlannedDay],
     date: &str,
     at: &SessionAt,
     on: bool,
-    coach: Uuid,
+    by: Uuid,
     now: Timestamp,
 ) -> Edited {
     let index = expected_index(days, date, at)?;
@@ -317,7 +320,7 @@ fn called(
         .get(index)
         .map(|day| day.coach_call)
         .ok_or(DraftDayOutcome::SessionMoved)?;
-    let call = call_for(held, on, coach, now);
+    let call = call_for(held, on, by, now);
     if call == held {
         return Err(DraftDayOutcome::Unchanged);
     }
@@ -326,6 +329,30 @@ fn called(
         day.coach_call = call;
     }
     Ok(days)
+}
+
+/// `days` with the athlete's own call on the session `at` names on `date`
+/// made or taken off as [`called`] makes it (carnet#1841). `CoachCall` when
+/// the session carries a call someone else made — their coach's — whether
+/// the write makes a call or takes one off: the athlete never replaces or
+/// clears their coach's call.
+pub(super) fn own_called(
+    days: &[PlannedDay],
+    date: &str,
+    at: &SessionAt,
+    on: bool,
+    athlete: Uuid,
+    now: Timestamp,
+) -> Edited {
+    let index = expected_index(days, date, at)?;
+    let coachs = days
+        .get(index)
+        .and_then(|day| day.coach_call)
+        .is_some_and(|call| call.by != athlete);
+    if coachs {
+        return Err(DraftDayOutcome::CoachCall);
+    }
+    called(days, date, at, on, athlete, now)
 }
 
 /// Run `write` on the athlete's record: tracked so the draft is stamped from
@@ -1021,6 +1048,55 @@ mod tests {
             called(&days, DATE, &at(1, "run", "Brick run 40"), true, coach, now),
             Err(DraftDayOutcome::SessionMoved),
             "bug: a call on a session that moved writes nothing"
+        );
+    }
+
+    #[test]
+    fn the_athletes_own_call_never_replaces_or_clears_their_coachs() {
+        let coach = Uuid::from_u128(1);
+        let athlete = Uuid::from_u128(3);
+        let now = Timestamp::now();
+        let brick = at(1, "run", "Brick run");
+        let coached = called(&brick_week(), DATE, &brick, true, coach, now).unwrap();
+        for on in [true, false] {
+            assert_eq!(
+                own_called(&coached, DATE, &brick, on, athlete, now),
+                Err(DraftDayOutcome::CoachCall),
+                "bug: the athlete's write (on: {on}) replaced or cleared their coach's call"
+            );
+        }
+
+        let days = brick_week();
+        let own = own_called(&days, DATE, &brick, true, athlete, now).unwrap();
+        assert_eq!(
+            own[2].coach_call,
+            Some(CoachCall {
+                by: athlete,
+                at: now
+            }),
+            "bug: the athlete's own call is theirs, made now"
+        );
+        assert_eq!(
+            own_called(&own, DATE, &brick, true, athlete, now + Elapsed::minutes(5)),
+            Err(DraftDayOutcome::Unchanged),
+            "bug: the athlete's own call stands as they made it"
+        );
+        assert_eq!(
+            own_called(&own, DATE, &brick, false, athlete, now).unwrap(),
+            days,
+            "bug: the athlete takes their own call off"
+        );
+        assert_eq!(
+            own_called(
+                &coached,
+                DATE,
+                &at(1, "run", "Brick run 40"),
+                true,
+                athlete,
+                now
+            ),
+            Err(DraftDayOutcome::SessionMoved),
+            "bug: a call on a session that moved is answered as moved first"
         );
     }
 

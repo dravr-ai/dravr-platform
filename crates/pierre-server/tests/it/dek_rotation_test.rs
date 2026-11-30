@@ -10,8 +10,7 @@
 #![allow(missing_docs)]
 
 use crate::common::bootstrap_keys;
-use pierre_database::backends::factory::{Database, DatabaseBackend};
-use pierre_database::backends::shared::encryption::HasEncryption;
+use pierre_database::backends::factory::Database;
 use pierre_test_support::db::create_test_db_with_key;
 use serial_test::serial;
 
@@ -24,11 +23,11 @@ async fn open_db(database_key: Vec<u8>) -> Database {
 
 /// The refresh-token blind index on whichever backend the factory opened.
 fn blind_index(database: &Database, token: &str) -> String {
-    match database.backend() {
-        DatabaseBackend::SQLite(db) => db.hash_token_for_storage(token).unwrap(),
-        #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(db) => db.hash_token_for_storage(token).unwrap(),
-    }
+    database
+        .backend()
+        .encryption_keys()
+        .hash_token_for_storage(token)
+        .unwrap()
 }
 
 #[tokio::test]

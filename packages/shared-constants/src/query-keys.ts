@@ -159,6 +159,8 @@ export const QUERY_KEYS = {
      * plan's flavour in it — a language switch is a different card.
      */
     trainingPlan: (locale: string) => ['home', 'training-plan', locale] as const,
+    /** Every locale's plan for today: the prefix a write on the athlete's own plan invalidates. */
+    trainingPlans: ['home', 'training-plan'] as const,
     /** Form today, its trend and the load against baseline. Numbers and band names only, so no locale. */
     trainingStatus: () => ['home', 'training-status'] as const,
     /** The weekly volume. Numbers and sport keys only, so no locale. */
@@ -182,6 +184,30 @@ export const QUERY_KEYS = {
     calendar: (from: string, to: string, locale: string) => ['home', 'calendar', from, to, locale] as const,
     /** Every calendar span: the prefix a pull to refresh or a return to Home invalidates. */
     calendars: ['home', 'calendar'] as const,
+  },
+
+  // ==================== OWN PLAN ====================
+  /**
+   * The athlete's own plan, as their Plan tab reads it (carnet#1841). Nothing
+   * invalidates `all`: the thread under it is found or opened by a POST,
+   * which a blanket invalidation would send again.
+   */
+  ownPlan: {
+    all: ['own-plan'] as const,
+    /** Every locale's read: the prefix a write that does not answer the plan invalidates. */
+    reads: ['own-plan', 'read'] as const,
+    /** The live plan, the proposals over it and the pending send, worded in `locale`. */
+    read: (locale: string) => ['own-plan', 'read', locale] as const,
+    /** The changes made from the Plan tab and by the agent there, a page at a time. */
+    history: () => ['own-plan', 'history'] as const,
+    /** The workout families « Idées » offers, named in `locale`. */
+    families: (locale: string) => ['own-plan', 'families', locale] as const,
+    /** One build measured for one of the athlete's days, in `locale`. */
+    preview: (date: string, build: unknown, locale: string) => ['own-plan', 'preview', date, build, locale] as const,
+    /** What « Envoyer » would send, checked against the provider while the review is open. */
+    sendReview: () => ['own-plan', 'send-review'] as const,
+    /** The athlete's own plan thread, once found or opened. */
+    thread: () => ['own-plan', 'thread'] as const,
   },
 
   // ==================== GEAR LEDGER ====================
@@ -470,6 +496,8 @@ export const QUERY_KEYS = {
     /** The group chat in a chat app the group's room is connected to (carnet#1683). */
     chatConnection: (groupId: string) => ['groups', groupId, 'chat-connection'] as const,
     permissions: () => ['groups', 'permissions'] as const,
+    /** The groups the caller is an active member of (carnet#1890). */
+    mine: () => ['groups', 'mine'] as const,
   },
 
   // ==================== COACH REVIEW (carnet#847) ====================
@@ -488,6 +516,13 @@ export const QUERY_KEYS = {
     list: () => ['coach-roster', 'list'] as const,
     /** The coach's morning brief: its settings and its last run (carnet#1791). */
     brief: () => ['coach-roster', 'brief'] as const,
+  },
+
+  // ==================== ROUTINES (carnet#1793) ====================
+  routines: {
+    all: ['routines'] as const,
+    /** Every routine the caller has, with the limit they stand against. */
+    list: () => ['routines', 'list'] as const,
   },
 
   // ==================== MESSAGING ====================

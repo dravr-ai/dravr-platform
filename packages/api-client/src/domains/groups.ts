@@ -23,6 +23,7 @@ import type {
   GroupWeeklyReportResponse,
   GroupHealthFlagsResponse,
   GroupPermissionsResponse,
+  MemberGroupsResponse,
   GroupTranscriptEntry,
   GroupTranscriptPage,
   GroupTranscriptResponse,
@@ -68,6 +69,7 @@ export type {
   GroupWeeklyReportResponse,
   GroupHealthFlagsResponse,
   GroupPermissionsResponse,
+  MemberGroupsResponse,
   DelegatedConnection,
   DelegatedConnectionsResponse,
   DelegationRosterResponse,
@@ -390,6 +392,16 @@ export function createGroupsApi(axios: AxiosInstance) {
      */
     async endDelegatedConnection(groupId: string, connectionId: string): Promise<void> {
       await axios.delete(ENDPOINTS.GROUPS.DELEGATED_CONNECTION(groupId, connectionId));
+    },
+
+    /**
+     * The groups the caller is an active member of, each with their role and
+     * human coach: the membership read the native iOS app's Settings coach
+     * section uses (`useMyGroups` in ui-logic binds it).
+     */
+    async getMyGroups(): Promise<MemberGroupsResponse> {
+      const response = await axios.get<MemberGroupsResponse>(ENDPOINTS.GROUPS.MINE);
+      return response.data;
     },
 
     // ==================== PERMISSIONS ====================

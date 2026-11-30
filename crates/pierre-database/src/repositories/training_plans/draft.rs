@@ -280,6 +280,22 @@ pub(crate) const PUBLISHED_DRAFT_SQL: &str = "UPDATE training_plans \
      SET status = 'published', updated_at = $4 \
      WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND status = 'draft'";
 
+/// Every open draft under tenant `$1`: whose plan it is and whose draft. The
+/// one-draft index keeps one row per athlete and coach.
+pub(crate) const OPEN_DRAFTS_SQL: &str = "SELECT user_id, drafted_by_user_id FROM training_plans \
+     WHERE tenant_id = $1 AND status = 'draft' AND drafted_by_user_id IS NOT NULL \
+     ORDER BY user_id ASC, drafted_by_user_id ASC";
+
+/// An open draft of a coach on an athlete's plan, as a sweep over a tenant
+/// lists it ([`list_open_drafts`](super::TrainingPlanRepository::list_open_drafts)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenDraft {
+    /// The athlete whose plan it drafts.
+    pub user_id: String,
+    /// The coach who owns it.
+    pub coach_user_id: String,
+}
+
 /// Throw the coach's open draft away, returning its id.
 pub(crate) const DISCARD_DRAFT_SQL: &str = "UPDATE training_plans \
      SET status = 'discarded', updated_at = $4 \
@@ -586,7 +602,7 @@ macro_rules! impl_training_plan_draft_helpers {
                     user_id: owner.user_id,
                     author: PlanAuthor::from_agent(draft_plan.author_agent_id.as_deref()),
                     goal_fact_id: params.goal_fact_id.or(draft_plan.goal_fact_id.as_deref()),
-                    goal_race: &draft_plan.goal_race,
+                    goal_race: draft_plan.goal_race.as_ref(),
                     races: Some(&draft_plan.races),
                     strategy: &draft_plan.strategy,
                     flavour: draft_plan.flavour.as_ref(),

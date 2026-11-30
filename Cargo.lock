@@ -1134,31 +1134,15 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "4.1.3"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2be"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "curve25519-dalek-derive",
- "digest 0.10.7",
- "fiat-crypto 0.2.9",
- "rustc_version",
- "subtle",
- "zeroize",
-]
-
-[[package]]
-name = "curve25519-dalek"
-version = "5.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "curve25519-dalek-derive",
  "digest 0.11.3",
- "fiat-crypto 0.3.0",
+ "fiat-crypto",
  "rustc_version",
  "subtle",
  "zeroize",
@@ -1453,9 +1437,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
+name = "dravr-arpenteur"
+version = "0.2.0"
+source = "git+https://github.com/dravr-ai/dravr-arpenteur.git?tag=v0.2.0#d8ec76074cca9a96f23ed89330ad0018a99706be"
+dependencies = [
+ "dravr-cageux",
+ "dravr-tronc",
+ "futures-util",
+ "hex",
+ "reqwest",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "dravr-barrage"
-version = "0.35.2"
-source = "git+https://github.com/dravr-ai/dravr-barrage.git?rev=8cd089daca43f2c7b5ed511aa2fc490a6ed89538#8cd089daca43f2c7b5ed511aa2fc490a6ed89538"
+version = "0.36.0"
+source = "git+https://github.com/dravr-ai/dravr-barrage.git?rev=1400a38d082610d8ecf473981fcc270f9f0d8064#1400a38d082610d8ecf473981fcc270f9f0d8064"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1500,8 +1504,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-cageux"
-version = "0.61.0"
-source = "git+https://github.com/dravr-ai/dravr-cageux.git?tag=v0.61.0#6850a51505fc73b32f4cd4c19505d77090be8c22"
+version = "0.63.0"
+source = "git+https://github.com/dravr-ai/dravr-cageux.git?tag=v0.63.0#de6aba5fe38be95c41b2e256b3beef849009af21"
 dependencies = [
  "async-trait",
  "dravr-tronc",
@@ -1519,12 +1523,12 @@ dependencies = [
 
 [[package]]
 name = "dravr-canot"
-version = "0.15.0"
-source = "git+https://github.com/dravr-ai/dravr-canot.git?tag=v0.15.0#c36accc5cad7d53b2eca69a98e06df76a97c6f36"
+version = "0.15.1"
+source = "git+https://github.com/dravr-ai/dravr-canot.git?tag=v0.15.1#2db6ff0bbac709f899555165fd66dbdf019cf623"
 dependencies = [
  "async-trait",
  "dravr-tronc",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek",
  "futures-util",
  "hex",
  "hmac 0.12.1",
@@ -1543,9 +1547,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "dravr-colleur"
+version = "0.3.2"
+source = "git+https://github.com/dravr-ai/dravr-colleur.git?tag=v0.3.2#352a144932c3d28aae871caf995b7ee976b4e370"
+dependencies = [
+ "async-trait",
+ "dravr-cageux",
+ "dravr-tronc",
+ "futures-util",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "dravr-commere"
-version = "0.12.0"
-source = "git+https://github.com/dravr-ai/dravr-commere.git?tag=v0.12.0#7f69369b4347abdd5553dd0f671c6e096cb104d7"
+version = "0.13.0"
+source = "git+https://github.com/dravr-ai/dravr-commere.git?tag=v0.13.0#16ebad2753f81419a723a636641890aed7c777b1"
 dependencies = [
  "async-trait",
  "croner",
@@ -1564,12 +1584,12 @@ dependencies = [
 [[package]]
 name = "dravr-contremaitre"
 version = "0.1.0"
-source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=fae85f9ab76e819172532142a853a4a84e5c687a#fae85f9ab76e819172532142a853a4a84e5c687a"
+source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=aa1089ff24023aab70473c8f14414866c332503c#aa1089ff24023aab70473c8f14414866c332503c"
 
 [[package]]
 name = "dravr-enforme"
-version = "0.24.0"
-source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.24.0#26e8f272c02b891671c51b3d4ee0a87af1e25706"
+version = "0.24.2"
+source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.24.2#151e2844295741a62812706e226658cbec2115ef"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1603,8 +1623,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-meteo"
-version = "0.12.0"
-source = "git+https://github.com/dravr-ai/dravr-meteo.git?tag=v0.12.0#c2a43f612b81358b7a1f211767846b3c9b2391d3"
+version = "0.13.0"
+source = "git+https://github.com/dravr-ai/dravr-meteo.git?tag=v0.13.0#aee72c9f733c8ee3975685092e36df350197cbfd"
 dependencies = [
  "async-trait",
  "dravr-tronc",
@@ -1669,9 +1689,9 @@ dependencies = [
 
 [[package]]
 name = "dravr-tronc"
-version = "8.2.0"
+version = "8.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eef97018f79cd687ed008c14ea568cd6a6dd89710ef2d5ede94310128984a3cb"
+checksum = "85cf599b7f39d27491ea54fdf55e712e9073b89b93e69d926413884e80ff6383"
 dependencies = [
  "async-trait",
  "axum",
@@ -1703,6 +1723,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
  "url",
  "uuid",
  "webpki-roots 1.0.11",
@@ -1740,16 +1761,6 @@ dependencies = [
 
 [[package]]
 name = "ed25519"
-version = "2.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
-dependencies = [
- "pkcs8 0.10.2",
- "signature 2.2.0",
-]
-
-[[package]]
-name = "ed25519"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
@@ -1760,26 +1771,12 @@ dependencies = [
 
 [[package]]
 name = "ed25519-dalek"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
-dependencies = [
- "curve25519-dalek 4.1.3",
- "ed25519 2.2.3",
- "serde",
- "sha2 0.10.9",
- "subtle",
- "zeroize",
-]
-
-[[package]]
-name = "ed25519-dalek"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
- "curve25519-dalek 5.0.0",
- "ed25519 3.0.0",
+ "curve25519-dalek",
+ "ed25519",
  "sha2 0.11.1",
  "subtle",
  "zeroize",
@@ -1994,12 +1991,6 @@ dependencies = [
  "rand_core 0.10.1",
  "subtle",
 ]
-
-[[package]]
-name = "fiat-crypto"
-version = "0.2.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
 name = "fiat-crypto"
@@ -3081,7 +3072,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f347a975eb5fa8f5c4eadce6c1152c11c326cf32cf839fb64ff12d5cb8f4ce8b"
 dependencies = [
  "base64 0.23.1",
- "ed25519-dalek 3.0.0",
+ "ed25519-dalek",
  "getrandom 0.4.3",
  "hmac 0.13.0",
  "js-sys",
@@ -3755,7 +3746,7 @@ checksum = "d17b851e6b3e378ab4ecb07fa2ed23f4d15f075735f8fec9fa1e7bdce5f8301f"
 dependencies = [
  "ecdsa",
  "elliptic-curve",
- "fiat-crypto 0.3.0",
+ "fiat-crypto",
  "primefield",
  "primeorder",
  "sha2 0.11.1",
@@ -3981,7 +3972,9 @@ name = "pierre-chat-pipeline"
 version = "0.3.0"
 dependencies = [
  "async-trait",
+ "dravr-arpenteur",
  "dravr-canot",
+ "dravr-colleur",
  "dravr-contremaitre",
  "dravr-enforme",
  "dravr-tronc",
@@ -3999,8 +3992,6 @@ dependencies = [
  "pierre-contremaitre",
  "pierre-core",
  "pierre-database",
- "pierre-evals",
- "pierre-fitness-compute",
  "pierre-groups",
  "pierre-llm",
  "pierre-logging",
@@ -4011,6 +4002,7 @@ dependencies = [
  "pierre-services",
  "pierre-test-support",
  "pierre-tool-runtime",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-util",
@@ -4027,6 +4019,7 @@ dependencies = [
  "bcrypt",
  "clap",
  "dirs 7.0.0",
+ "dravr-colleur",
  "dravr-sciotte",
  "dravr-tronc",
  "glob",
@@ -4035,11 +4028,10 @@ dependencies = [
  "pierre-auth",
  "pierre-cache",
  "pierre-config",
+ "pierre-contremaitre",
  "pierre-core",
  "pierre-database",
- "pierre-evals",
  "pierre-llm",
- "pierre-memory",
  "pierre-middleware",
  "pierre-providers",
  "pierre-runtime-context",
@@ -4110,14 +4102,13 @@ dependencies = [
  "brotli",
  "brotli-decompressor",
  "dravr-cageux",
+ "dravr-colleur",
  "dravr-contremaitre",
  "dravr-tronc",
  "hex",
  "pierre-core",
  "pierre-database",
- "pierre-evals",
  "pierre-llm",
- "pierre-memory",
  "regex",
  "reqwest",
  "serde",
@@ -4138,6 +4129,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bcrypt",
+ "dravr-arpenteur",
  "dravr-cageux",
  "dravr-canot",
  "dravr-equilibre",
@@ -4168,7 +4160,6 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "unicode-normalization",
  "uuid",
 ]
 
@@ -4178,6 +4169,8 @@ version = "0.3.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "dravr-arpenteur",
+ "dravr-colleur",
  "dravr-riviere",
  "dravr-tronc",
  "hex",
@@ -4201,7 +4194,6 @@ name = "pierre-dev-fixture"
 version = "0.3.0"
 dependencies = [
  "axum",
- "dravr-barrage",
  "dravr-tronc",
  "pierre-config",
  "pierre-core",
@@ -4228,25 +4220,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pierre-evals"
-version = "0.3.0"
-dependencies = [
- "async-trait",
- "dravr-cageux",
- "dravr-contremaitre",
- "dravr-tronc",
- "futures-util",
- "pierre-core",
- "pierre-llm",
- "pierre-memory",
- "serde",
- "serde-saphyr",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "pierre-external"
 version = "0.3.0"
 dependencies = [
@@ -4264,21 +4237,14 @@ name = "pierre-fitness-compute"
 version = "0.3.0"
 dependencies = [
  "async-trait",
- "dravr-barrage",
  "dravr-cageux",
  "dravr-meteo",
  "dravr-tronc",
- "hex",
  "pierre-core",
  "pierre-database",
- "reqwest",
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -4312,6 +4278,7 @@ name = "pierre-llm"
 version = "0.3.0"
 dependencies = [
  "async-trait",
+ "dravr-colleur",
  "dravr-contremaitre",
  "dravr-tronc",
  "embacle",
@@ -4492,6 +4459,7 @@ name = "pierre-routes-admin"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "dravr-colleur",
  "dravr-tronc",
  "pierre-auth",
  "pierre-cache",
@@ -4724,6 +4692,7 @@ dependencies = [
  "bcrypt",
  "clap",
  "dravr-cageux",
+ "dravr-colleur",
  "dravr-tronc",
  "glob",
  "pierre-agent-parser",
@@ -4750,9 +4719,11 @@ dependencies = [
  "base64 0.22.1",
  "bcrypt",
  "dashmap",
+ "dravr-arpenteur",
  "dravr-barrage",
  "dravr-cageux",
  "dravr-canot",
+ "dravr-colleur",
  "dravr-enforme",
  "dravr-equilibre",
  "dravr-meteo",
@@ -4772,7 +4743,6 @@ dependencies = [
  "pierre-core",
  "pierre-database",
  "pierre-email",
- "pierre-evals",
  "pierre-fitness-compute",
  "pierre-groups",
  "pierre-llm",
@@ -4838,8 +4808,10 @@ dependencies = [
  "arc-swap",
  "async-trait",
  "bitflags 2.13.2",
+ "dravr-arpenteur",
  "dravr-barrage",
  "dravr-cageux",
+ "dravr-colleur",
  "dravr-enforme",
  "dravr-meteo",
  "dravr-riviere",
@@ -4855,7 +4827,6 @@ dependencies = [
  "pierre-contremaitre",
  "pierre-core",
  "pierre-database",
- "pierre-evals",
  "pierre-external",
  "pierre-fitness-compute",
  "pierre-formatters",
@@ -4909,9 +4880,11 @@ dependencies = [
  "clap",
  "criterion",
  "dashmap",
+ "dravr-arpenteur",
  "dravr-barrage",
  "dravr-cageux",
  "dravr-canot",
+ "dravr-colleur",
  "dravr-contremaitre",
  "dravr-enforme",
  "dravr-equilibre",
@@ -4920,7 +4893,7 @@ dependencies = [
  "dravr-sciotte",
  "dravr-stripe",
  "dravr-tronc",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek",
  "embacle",
  "embacle-tool-host",
  "futures-util",
@@ -4943,7 +4916,6 @@ dependencies = [
  "pierre-database",
  "pierre-dev-fixture",
  "pierre-email",
- "pierre-evals",
  "pierre-fitness-compute",
  "pierre-formatters",
  "pierre-groups",

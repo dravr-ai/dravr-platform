@@ -75,6 +75,12 @@ pub enum TurnSeat {
     /// thread's athlete (those taking `athlete`): the thread binds them to
     /// that athlete, so every call to one is refused, and none is offered.
     UnreachedThread,
+    /// The platform read everything the turn may know and put it in the
+    /// prompt (a routine about the caller's roster, carnet#1886): no tool is
+    /// offered and any call is refused, so nothing reaches the turn that the
+    /// platform did not read under each athlete's consent. Otherwise the
+    /// caller's own seat.
+    NoTools,
 }
 
 impl TurnSeat {
@@ -88,13 +94,25 @@ impl TurnSeat {
     /// which the chat pipeline's turn standing lets through.
     #[must_use]
     pub const fn sender_is_subject(self) -> bool {
+        matches!(self, Self::Subject | Self::UnreachedThread | Self::NoTools)
+    }
+
+    /// Whether the platform may read the caller's own activities into the
+    /// turn's prompt before the model runs.
+    ///
+    /// On the caller's own seat, and never on [`Self::NoTools`]: that turn
+    /// is handed everything it may know, and the prefetch is a tool run the
+    /// seat refuses, whose refusal would reach the model as loaded data.
+    #[must_use]
+    pub const fn prefetches_callers_activities(self) -> bool {
         matches!(self, Self::Subject | Self::UnreachedThread)
     }
 
     /// Whether `tool_name` is withheld on this seat.
     ///
     /// An unknown tool is not withheld here: the executor already refuses a
-    /// name the registry does not resolve.
+    /// name the registry does not resolve. [`Self::NoTools`] withholds every
+    /// name, known or not.
     #[must_use]
     pub fn withholds(self, registry: &ToolRegistry, tool_name: &str) -> bool {
         match self {
@@ -105,6 +123,7 @@ impl TurnSeat {
                     || reads_callers_own_data(registry, tool_name)
             }
             Self::UnreachedThread => acts_on_the_threads_athlete(registry, tool_name),
+            Self::NoTools => true,
         }
     }
 
@@ -141,6 +160,14 @@ impl TurnSeat {
                 "thread_unreached",
                 unreached_thread_message(tool_name),
             ),
+            Self::NoTools => (
+                NO_TOOLS_ERROR_CODE,
+                "no_tools",
+                format!(
+                    "'{tool_name}' is not available on this turn: no tool is. Answer from what \
+                     the message gives you."
+                ),
+            ),
         };
         Some(UniversalResponse {
             success: false,
@@ -165,6 +192,10 @@ pub const COACH_SEAT_ERROR_CODE: &str = "coach_seat_withheld";
 /// `error_code` of the refusal a tool withheld in a coach's thread about one
 /// athlete returns.
 pub const ATHLETE_THREAD_ERROR_CODE: &str = "athlete_thread_withheld";
+
+/// `error_code` of the refusal every tool call returns on a turn that is
+/// offered none.
+pub const NO_TOOLS_ERROR_CODE: &str = "no_tools_this_turn";
 
 /// Whether `tool_name` is withheld while the sender holds the coach's seat.
 ///
@@ -1051,6 +1082,48 @@ mod tests {
                 );
             }
             assert!(TurnSeat::UnreachedThread.sender_is_subject());
+        }
+
+        // carnet#1886: a turn handed what the platform read is offered no
+        // tool, and a call to any is refused, a roster read included.
+        #[test]
+        fn a_turn_with_no_tools_withholds_every_tool_and_refuses_each_call() {
+            let registry = registry();
+            for tool in ["get_training_plan", "recall_user_memory", "no_such_tool"] {
+                assert!(
+                    TurnSeat::NoTools.withholds(&registry, tool),
+                    "bug: {tool} is offered on a turn that is offered no tool"
+                );
+                let refused = TurnSeat::NoTools
+                    .refusal(&registry, tool)
+                    .expect("bug: a call on a turn with no tools was let through");
+                assert!(!refused.success, "bug: the refusal reads as a success");
+                assert_eq!(
+                    refused.result.expect("bug: the refusal carries no code")["error_code"],
+                    NO_TOOLS_ERROR_CODE,
+                    "bug: {tool} is refused under another seat's code"
+                );
+            }
+            assert!(
+                TurnSeat::NoTools.sender_is_subject(),
+                "bug: the turn is no longer its sender's own"
+            );
+            assert!(
+                !TurnSeat::NoTools.prefetches_callers_activities(),
+                "bug: a turn offered no tool has its sender's activities read into its prompt"
+            );
+            for seat in [TurnSeat::Subject, TurnSeat::UnreachedThread] {
+                assert!(
+                    seat.prefetches_callers_activities(),
+                    "bug: {seat:?} lost the prefetch of its sender's own activities"
+                );
+            }
+            for seat in [TurnSeat::Coach, TurnSeat::AthleteThread] {
+                assert!(
+                    !seat.prefetches_callers_activities(),
+                    "bug: {seat:?} reads its sender's activities into a turn about someone else"
+                );
+            }
         }
 
         // carnet#1511 call 30: the grant taint refuses what a turn's topic

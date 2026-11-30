@@ -33,13 +33,16 @@ use uuid::Uuid;
 pub enum PlanChangeSource {
     /// The coach, from their own day editor or buttons.
     Coach,
-    /// The thread's agent, on the coach's word.
+    /// The thread's agent, on the coach's word; on the athlete's own plan,
+    /// their agent.
     Agent,
+    /// The athlete, from their own Plan tab (carnet#1841).
+    Athlete,
 }
 
 impl PlanChangeSource {
     /// Every source, for a caller that maps each to its words.
-    pub const ALL: [Self; 2] = [Self::Coach, Self::Agent];
+    pub const ALL: [Self; 3] = [Self::Coach, Self::Agent, Self::Athlete];
 
     /// The value the `source` column stores, and the wire carries.
     #[must_use]
@@ -47,6 +50,7 @@ impl PlanChangeSource {
         match self {
             Self::Coach => "coach",
             Self::Agent => "agent",
+            Self::Athlete => "athlete",
         }
     }
 
@@ -82,7 +86,8 @@ pub enum PlanChangeKind {
     DayRestore,
     /// Every entry on a date of the draft replaced by the live plan's.
     DateRevert,
-    /// The coach's call on a session made or taken off.
+    /// The coach's call on a session made or taken off; on the athlete's own
+    /// plan, the athlete's own call (carnet#1841).
     CoachCall,
     /// Weeks or an outline the agent saved into the draft.
     AgentDraft,
@@ -90,11 +95,25 @@ pub enum PlanChangeKind {
     Publish,
     /// The draft thrown away.
     Discard,
+    /// A session moved from one date to another (carnet#1841).
+    DayMove,
+    /// A proposal on the athlete's own plan accepted: its dates moved from
+    /// their overlay onto their live plan (carnet#1841).
+    ProposalAccept,
+    /// Weeks or an outline the athlete's agent saved onto their live plan,
+    /// as the athlete asked (carnet#1841).
+    AgentSave,
+    /// The athlete's live plan sent to their provider calendar with
+    /// « Envoyer » (carnet#1841).
+    Send,
+    /// A date the coach left undecided past the day's decision hour put back
+    /// to the live plan: the coach's plan stayed (carnet#1856).
+    KeptAtDefault,
 }
 
 impl PlanChangeKind {
     /// Every kind, for a caller that maps each to its words.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 14] = [
         Self::DayEdit,
         Self::DayAdd,
         Self::DayRemove,
@@ -104,6 +123,11 @@ impl PlanChangeKind {
         Self::AgentDraft,
         Self::Publish,
         Self::Discard,
+        Self::DayMove,
+        Self::ProposalAccept,
+        Self::AgentSave,
+        Self::Send,
+        Self::KeptAtDefault,
     ];
 
     /// The value the `kind` column stores, and the wire carries.
@@ -119,6 +143,11 @@ impl PlanChangeKind {
             Self::AgentDraft => "agent_draft",
             Self::Publish => "publish",
             Self::Discard => "discard",
+            Self::DayMove => "day_move",
+            Self::ProposalAccept => "proposal_accept",
+            Self::AgentSave => "agent_save",
+            Self::Send => "send",
+            Self::KeptAtDefault => "kept_at_default",
         }
     }
 
@@ -187,6 +216,29 @@ pub struct PlanChangeQuery {
     pub limit: u32,
 }
 
+/// Which publishes a listing reads: the ones that made `date` part of the
+/// athlete's live plan, landed since `since`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublishedOnDate {
+    /// The athlete's tenant.
+    pub tenant: TenantId,
+    /// Whose plan.
+    pub athlete: Uuid,
+    /// The date the publish touched.
+    pub date: CivilDate,
+    /// Only the publishes landed at or after this instant.
+    pub since: Timestamp,
+}
+
+/// One publish of a coach's draft, as the athlete it changed reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublishedChange {
+    /// The coach who published; `None` when their account is gone.
+    pub coach: Option<Uuid>,
+    /// When it landed.
+    pub at: Timestamp,
+}
+
 /// Record and list the changes made to an athlete's plan in a coach's workspace.
 #[async_trait]
 pub trait PlanChangeEventRepository: Send + Sync {
@@ -195,7 +247,18 @@ pub trait PlanChangeEventRepository: Send + Sync {
 
     /// The changes `query` names, newest first.
     async fn list_plan_changes(&self, query: &PlanChangeQuery) -> AppResult<Vec<PlanChangeEvent>>;
+
+    /// The publishes `query` names, oldest first, at most
+    /// [`MAX_PUBLISHED_ON_DATE`]. A publish is the one change the athlete is
+    /// told of; a draft's edits are the coach's own and are never listed here.
+    async fn list_published_on_date(
+        &self,
+        query: &PublishedOnDate,
+    ) -> AppResult<Vec<PublishedChange>>;
 }
+
+/// Most publishes one [`PublishedOnDate`] read returns.
+pub const MAX_PUBLISHED_ON_DATE: u32 = 20;
 
 /// Record one change. `$n` placeholders throughout: sqlx accepts them on
 /// `SQLite` as well as Postgres, so one statement serves both backends. The
@@ -225,6 +288,19 @@ pub(crate) const LIST_PLAN_CHANGES_BEFORE_SQL: &str = r"
               AND created_at < $4
             ORDER BY created_at DESC, id DESC
             LIMIT $5
+            ";
+
+/// The publishes that touched one date of an athlete's plan since an
+/// instant, oldest first. `$3` is the date as it sits inside the `dates`
+/// column's JSON array, quoted and wrapped in `%` for `LIKE`; `$4` the
+/// publish kind; `$5` the earliest landing; `$6` the bound.
+pub(crate) const LIST_PUBLISHED_ON_DATE_SQL: &str = r"
+            SELECT coach_user_id, created_at
+            FROM plan_change_events
+            WHERE tenant_id = $1 AND athlete_user_id = $2
+              AND dates LIKE $3 AND kind = $4 AND created_at >= $5
+            ORDER BY created_at ASC, id ASC
+            LIMIT $6
             ";
 
 /// The error for a read or write of this table that failed.
@@ -314,6 +390,32 @@ macro_rules! impl_plan_change_event_repository {
                     .map_err(|e| plan_change_error("list", e))?;
                 rows.iter().map(plan_change_from_row).collect()
             }
+
+            async fn list_published_on_date(
+                &self,
+                query: &PublishedOnDate,
+            ) -> AppResult<Vec<PublishedChange>> {
+                let rows = sqlx::query(LIST_PUBLISHED_ON_DATE_SQL)
+                    .bind(query.tenant.to_string())
+                    .bind($ids::bind(query.athlete))
+                    .bind(format!("%\"{}\"%", query.date))
+                    .bind(PlanChangeKind::Publish.as_str())
+                    .bind(query.since)
+                    .bind(i64::from(MAX_PUBLISHED_ON_DATE))
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| plan_change_error("list published", e))?;
+                rows.iter()
+                    .map(|row| {
+                        Ok(PublishedChange {
+                            coach: $ids::read_opt(row, "coach_user_id")?,
+                            at: row
+                                .try_get("created_at")
+                                .map_err(|e| plan_change_error("decode", e))?,
+                        })
+                    })
+                    .collect()
+            }
         }
     };
 }
@@ -341,7 +443,7 @@ mod tests {
             );
         }
         assert!(
-            PlanChangeSource::parse("athlete").is_err(),
+            PlanChangeSource::parse("system").is_err(),
             "bug: a source the server never writes is a corrupt row"
         );
         assert!(

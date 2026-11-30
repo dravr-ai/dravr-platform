@@ -1235,7 +1235,7 @@ async fn facts_and_the_plan_derived_from_the_relay_are_withheld_and_the_rest_ser
             goal_fact_id: None,
             replace_season: false,
             outline: Some(PlanOutlineInput {
-                goal_race: &goal,
+                goal_race: Some(&goal),
                 races: Some(&[]),
                 strategy: "built on the relay's rides",
                 phases: &[],
@@ -1647,6 +1647,7 @@ async fn a_room_entry_copied_from_a_stamped_reply_keeps_its_place_withheld_over_
                 content,
                 source_conversation_id: None,
                 source_message_id: None,
+                origin: None,
                 transport_policy,
                 carried: &[],
             })

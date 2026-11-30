@@ -337,6 +337,37 @@ commit_all "$root" "hand copy"
 run "$root"
 expect_output "an edited string copy fails Check 8" "packages/i18n/src/locales/en/translation.json"
 
+# 10b. The server-rendered key list is a copy too: a branch that edits the one
+#      main carries, or drops it, fails Check 8 by naming the file.
+keys_tree() { # <name> — catalogue_tree() whose origin/main already carries the key list copy
+    local root
+    root="$(catalogue_tree "$1")"
+    cp "$CM/strings/server-rendered-keys.txt" "$root/packages/i18n/src/server-rendered-keys.txt"
+    commit_all "$root" "chore(contremaitre): bump"
+    git -C "$root" update-ref refs/remotes/origin/main HEAD
+    echo "$root"
+}
+root="$(keys_tree hand_keys)"
+printf 'common.cancel\n' >> "$root/packages/i18n/src/server-rendered-keys.txt"
+commit_all "$root" "hand key list"
+run "$root"
+expect_output "an edited key list fails Check 8" "packages/i18n/src/server-rendered-keys.txt"
+expect_absent "no clean pin ownership over an edited key list" "Pin ownership: no commit here moves"
+
+root="$(keys_tree dropped_keys)"
+git -C "$root" rm -q packages/i18n/src/server-rendered-keys.txt
+commit_all "$root" "drop key list"
+run "$root"
+expect_output "a dropped key list fails Check 8" "packages/i18n/src/server-rendered-keys.txt"
+
+# 10c. The first copy: a base with no key list at all may gain one, which is
+#      how the list arrived before the lane wrote it. Check 6 holds its bytes.
+root="$(catalogue_tree first_keys)"
+cp "$CM/strings/server-rendered-keys.txt" "$root/packages/i18n/src/server-rendered-keys.txt"
+commit_all "$root" "first key list"
+run "$root"
+expect_output "a first key list on a base without one passes Check 8" "Pin ownership: no commit here moves"
+
 # 11. A commit origin/main already holds — the bump lane's own view — passes.
 root="$(catalogue_tree bot_view)"
 sed -i.bak 's/rev = "aaaaaaaa"/rev = "bbbbbbbb"/' "$root/Cargo.toml" && rm "$root/Cargo.toml.bak"
@@ -408,6 +439,12 @@ commit_all "$root" "hand copy on the stall"
 run "$root"
 expect_output "a copy differing from the stall tip fails Check 8" "string copy differs from origin/contremaitre-bump/bbbbbbbb"
 expect_absent "no exemption over a hand-edited copy" "$STALL_OK"
+
+root="$(stall_tree stall_keys_differ "$BOT_NAME" "$LANE_SUBJECT")"
+printf 'common.cancel\n' > "$root/packages/i18n/src/server-rendered-keys.txt"
+commit_all "$root" "hand key list on the stall"
+run "$root"
+expect_output "a key list differing from the stall tip fails Check 8" "string copy differs from origin/contremaitre-bump/bbbbbbbb"
 
 root="$(stall_tree stall_other_rev "$BOT_NAME" "$LANE_SUBJECT")"
 sed -i.bak 's/bbbbbbbb/cccccccc/g' "$root/Cargo.toml" "$root/Cargo.lock" && rm "$root"/Cargo.*.bak

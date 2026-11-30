@@ -1119,6 +1119,7 @@ mod group_transcript_tests {
                     content: &line,
                     source_conversation_id: None,
                     source_message_id: None,
+                    origin: None,
                     transport_policy: TransportPolicy::AnyTransport,
                     carried: &[],
                 })
@@ -1255,6 +1256,7 @@ mod group_transcript_tests {
                         content,
                         source_conversation_id: None,
                         source_message_id: None,
+                        origin: None,
                         transport_policy: TransportPolicy::AnyTransport,
                         carried: &carried,
                     })
@@ -1378,6 +1380,7 @@ mod group_transcript_tests {
                 content: ALICE_MESSAGE,
                 source_conversation_id: None,
                 source_message_id: None,
+                origin: None,
                 transport_policy: TransportPolicy::AnyTransport,
                 carried: &[],
             })
@@ -1451,6 +1454,7 @@ mod group_transcript_tests {
                 content,
                 source_conversation_id: None,
                 source_message_id: None,
+                origin: None,
                 transport_policy: TransportPolicy::AnyTransport,
                 carried: &carried,
             })
@@ -1642,6 +1646,7 @@ mod group_transcript_tests {
                 content: said,
                 source_conversation_id: Some(&conversation.id),
                 source_message_id: Some(&message.id),
+                origin: None,
                 transport_policy: TransportPolicy::AnyTransport,
                 carried: &[],
             })
@@ -1778,6 +1783,7 @@ mod group_transcript_tests {
                     content,
                     source_conversation_id: None,
                     source_message_id: None,
+                    origin: None,
                     transport_policy: TransportPolicy::AnyTransport,
                     carried: &carried,
                 })

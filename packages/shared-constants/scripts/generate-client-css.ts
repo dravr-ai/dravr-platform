@@ -4,7 +4,7 @@
 // ABOUTME: Generates the Boreal custom-property blocks the web and mobile stylesheets import, light and dark
 // ABOUTME: Reads the shared tokens, measures the pairings the clients draw, and fails closed below a WCAG floor
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +40,12 @@ export type Client = 'web' | 'mobile';
 export const CLIENT_CSS_PATHS: Record<Client, string> = {
   web: 'frontend/src/boreal-tokens.generated.css',
   mobile: 'frontend-mobile/boreal-tokens.generated.css',
+};
+
+/** The file whose presence says a checkout holds a client's source, not a leftover directory. */
+export const CLIENT_MANIFESTS: Record<Client, string> = {
+  web: 'frontend/package.json',
+  mobile: 'frontend-mobile/package.json',
 };
 
 const SCHEMES: readonly ColorScheme[] = ['light', 'dark'];
@@ -245,11 +251,12 @@ function block(client: Client, selector: string, p: ClientPalette, indent: strin
   return `${indent}${selector} {\n${groups.join('\n\n')}\n${indent}}`;
 }
 
-/** One client's stylesheet block, from the palettes. Throws below a contrast floor. */
-export function renderClientCss(
-  client: Client,
-  palettes: Record<ColorScheme, ClientPalette> = sharedPalettes(),
-): string {
+/**
+ * Every pairing both schemes are held to, measured. Throws when one sits below
+ * its floor, so no renderer of these palettes — a client stylesheet or the
+ * native token export — writes a value the clients could not draw legibly.
+ */
+export function pairingsAboveFloor(palettes: Record<ColorScheme, ClientPalette>): Measurement[] {
   const rows = SCHEMES.flatMap((scheme) => measureClientPairings(scheme, palettes[scheme]));
   const failing = rows.filter((r) => r.ratio < r.floor);
   if (failing.length > 0) {
@@ -258,6 +265,15 @@ export function renderClientCss(
       .join('\n  ');
     throw new Error(`the client stylesheets would ship pairings under their WCAG floor:\n  ${detail}`);
   }
+  return rows;
+}
+
+/** One client's stylesheet block, from the palettes. Throws below a contrast floor. */
+export function renderClientCss(
+  client: Client,
+  palettes: Record<ColorScheme, ClientPalette> = sharedPalettes(),
+): string {
+  const rows = pairingsAboveFloor(palettes);
   const weakest = rows.reduce((min, r) => (r.ratio / r.floor < min.ratio / min.floor ? r : min));
 
   const layout = LAYOUT[client];
@@ -299,9 +315,34 @@ function outputRoot(argv: readonly string[]): string {
   return resolve(process.cwd(), target);
 }
 
+/**
+ * The clients this checkout holds. This package is shared: dravr-platform holds the web app and
+ * dravr-pitoune, which mounts the dravr-web-shared mirror of it, holds the mobile one, and both run
+ * this script. A block is written for each client whose manifest is in the checkout, and
+ * `--only <client>` names one explicitly. A checkout holding neither is an error, never a run that
+ * writes nothing.
+ */
+export function selectedClients(argv: readonly string[], root: string = REPO_ROOT): Client[] {
+  const all = Object.keys(CLIENT_CSS_PATHS) as Client[];
+  const at = argv.indexOf('--only');
+  if (at !== -1) {
+    const wanted = all.find((client) => client === argv[at + 1]);
+    if (!wanted) {
+      throw new Error(`--only needs one of: ${all.join(', ')}`);
+    }
+    return [wanted];
+  }
+  const present = all.filter((client) => existsSync(resolve(root, CLIENT_MANIFESTS[client])));
+  if (present.length === 0) {
+    const manifests = all.map((client) => CLIENT_MANIFESTS[client]).join(', ');
+    throw new Error(`no client source in ${root}: expected one of ${manifests}`);
+  }
+  return present;
+}
+
 if (import.meta.main) {
   const root = outputRoot(process.argv.slice(2));
-  for (const client of Object.keys(CLIENT_CSS_PATHS) as Client[]) {
+  for (const client of selectedClients(process.argv.slice(2))) {
     const out = resolve(root, CLIENT_CSS_PATHS[client]);
     const css = renderClientCss(client);
     mkdirSync(dirname(out), { recursive: true });

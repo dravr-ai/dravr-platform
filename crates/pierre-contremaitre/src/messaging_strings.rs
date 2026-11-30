@@ -515,6 +515,74 @@ pub const KEY_PLATFORM_POST_CHECK_IN_THREE_PER_WEEK_PROMPT: &str =
 /// ended. No placeholders.
 pub const KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT: &str = "platform_post.check_in.weekly_prompt";
 
+/// Key: the instruction behind the agent's proposal once a self-coached
+/// athlete answered the day's check-in (carnet#1855). `{0}` = the answer in
+/// the athlete's words.
+pub const KEY_PLATFORM_POST_CHECK_IN_ANSWER_PROMPT: &str = "platform_post.check_in_answer.prompt";
+
+/// Key: the same instruction for an athlete with a human coach, who decides
+/// the proposal and has been told of a pain, an illness or a pause. `{0}` =
+/// the answer in the athlete's words.
+pub const KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_PROMPT: &str =
+    "platform_post.check_in_answer.coached_prompt";
+
+// ── Check-in tap answers (carnet#1855) ───────────────────────────────────
+//
+// The four canonical answers and the form's values, rendered as the text of
+// the card an answer posts into the athlete's thread, and the alert a human
+// coach reads when an answer reports pain, illness or a pause.
+
+/// Key: « Le plan me va ». No placeholders.
+pub const KEY_CHECK_IN_ANSWER_PLAN_OK: &str = "check_in.answer.plan_ok";
+/// Key: « Fatigue : allège un peu ». No placeholders.
+pub const KEY_CHECK_IN_ANSWER_FATIGUE: &str = "check_in.answer.fatigue";
+/// Key: « Douleur ou malade ». No placeholders.
+pub const KEY_CHECK_IN_ANSWER_PAIN_OR_ILL: &str = "check_in.answer.pain_or_ill";
+/// Key: « Je précise… ». No placeholders.
+pub const KEY_CHECK_IN_ANSWER_DETAILED: &str = "check_in.answer.detailed";
+/// Key: the legs line of the form. `{0}` = the legs value.
+pub const KEY_CHECK_IN_LEGS_LABEL: &str = "check_in.legs.label";
+/// Key: fresh legs. No placeholders.
+pub const KEY_CHECK_IN_LEGS_FRESH: &str = "check_in.legs.fresh";
+/// Key: normal legs. No placeholders.
+pub const KEY_CHECK_IN_LEGS_NORMAL: &str = "check_in.legs.normal";
+/// Key: heavy legs. No placeholders.
+pub const KEY_CHECK_IN_LEGS_HEAVY: &str = "check_in.legs.heavy";
+/// Key: the energy line of the form. `{0}` = the energy value.
+pub const KEY_CHECK_IN_ENERGY_LABEL: &str = "check_in.energy.label";
+/// Key: high energy. No placeholders.
+pub const KEY_CHECK_IN_ENERGY_HIGH: &str = "check_in.energy.high";
+/// Key: normal energy. No placeholders.
+pub const KEY_CHECK_IN_ENERGY_NORMAL: &str = "check_in.energy.normal";
+/// Key: low energy. No placeholders.
+pub const KEY_CHECK_IN_ENERGY_LOW: &str = "check_in.energy.low";
+/// Key: the pain line of the form. `{0}` = the pain value.
+pub const KEY_CHECK_IN_PAIN_LABEL: &str = "check_in.pain.label";
+/// Key: no pain. No placeholders.
+pub const KEY_CHECK_IN_PAIN_NONE: &str = "check_in.pain.none";
+/// Key: a light pain. No placeholders.
+pub const KEY_CHECK_IN_PAIN_LIGHT: &str = "check_in.pain.light";
+/// Key: a strong pain. No placeholders.
+pub const KEY_CHECK_IN_PAIN_STRONG: &str = "check_in.pain.strong";
+/// Key: the pause line of the form. `{0}` = why the athlete pauses.
+pub const KEY_CHECK_IN_PAUSE_LABEL: &str = "check_in.pause.label";
+/// Key: a pause for illness. No placeholders.
+pub const KEY_CHECK_IN_PAUSE_ILLNESS: &str = "check_in.pause.illness";
+/// Key: a pause for an injury. No placeholders.
+pub const KEY_CHECK_IN_PAUSE_INJURY: &str = "check_in.pause.injury";
+/// Key: a pause for travel. No placeholders.
+pub const KEY_CHECK_IN_PAUSE_TRAVEL: &str = "check_in.pause.travel";
+/// Key: the athlete's note for their human coach. `{0}` = the note.
+pub const KEY_HUMAN_COACH_CHECK_IN_NOTE: &str = "humanCoach.check_in.note";
+/// Key: the notice in the human coach's copy of the group's chat. `{0}` =
+/// the athlete's name, `{1}` = the answer in the coach's words.
+pub const KEY_HUMAN_COACH_CHECK_IN_ALERT_NOTICE: &str = "humanCoach.check_in.alert_notice";
+/// Key: the human coach's alert push title. `{0}` = the athlete's name.
+pub const KEY_NOTIFICATION_CHECK_IN_ALERT_TITLE: &str = "humanCoach.check_in.alert_title";
+/// Key: the human coach's alert push body, which says nothing of the answer.
+/// `{0}` = the athlete's name.
+pub const KEY_NOTIFICATION_CHECK_IN_ALERT_BODY: &str = "humanCoach.check_in.alert_body";
+
 /// Key: the instruction for a coach's morning brief (carnet#1791). `{0}` =
 /// the findings the engine computed from the coach's To handle queue, one
 /// athlete per line.
@@ -530,25 +598,309 @@ pub const KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING: &str =
 pub const KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE: &str =
     "platform_post.morning_brief.unreadable";
 
-/// Key: the brief's footer line for missed sessions a calendar read kept unchecked.
+/// Key: the brief's footer line for athletes whose missed sessions went unchecked.
 ///
-/// carnet#1792. `{0}` = how many.
-pub const KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNREADABLE: &str =
-    "platform_post.morning_brief.missed_unreadable";
-
-/// Key: the morning brief's footer line for athletes who switched the
-/// missed-session check off for the coach (carnet#1792). `{0}` = how many.
-pub const KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_OFF: &str =
-    "platform_post.morning_brief.missed_off";
+/// carnet#1792. One count, whatever the reason: a coach must not tell an
+/// athlete who switched the check off from one whose calendar could not be
+/// read. `{0}` = how many.
+pub const KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED: &str =
+    "platform_post.morning_brief.missed_unchecked";
 
 /// Key: the line that introduces the morning brief's links into To handle.
 /// No placeholder.
 pub const KEY_PLATFORM_POST_MORNING_BRIEF_LINKS: &str = "platform_post.morning_brief.links";
 
+/// Key: the morning digest's check-in tally (carnet#1856). `{0}` = how many
+/// answered, `{1}` = how many share with the human coach, `{2}` = how many
+/// said the plan works, `{3}` = that answer in the coach's words.
+pub const KEY_HUMAN_COACH_DIGEST_CHECK_INS: &str = "humanCoach.digest.check_ins";
+/// Key: the digest's line naming who has not answered yet. `{0}` = the names.
+pub const KEY_HUMAN_COACH_DIGEST_WAITING: &str = "humanCoach.digest.waiting";
+/// Key: the line introducing the proposals that wait on the human coach. No
+/// placeholder.
+pub const KEY_HUMAN_COACH_DIGEST_DECISIONS: &str = "humanCoach.digest.decisions";
+/// Key: one proposal. `{0}` = the athlete, `{1}` = the date, `{2}` = what the
+/// agent proposes, `{3}` = what the coach planned.
+pub const KEY_HUMAN_COACH_DIGEST_DECISION: &str = "humanCoach.digest.decision";
+/// Key: the night a source measured, as evidence. `{0}` = time asleep,
+/// `{1}` = the source.
+pub const KEY_HUMAN_COACH_DIGEST_NIGHT: &str = "humanCoach.digest.night";
+/// Key: a time asleep. `{0}` = hours, `{1}` = minutes, two digits.
+pub const KEY_HUMAN_COACH_DIGEST_DURATION: &str = "humanCoach.digest.duration";
+/// Key: the word for the athlete's today, in place of the date. No
+/// placeholder.
+pub const KEY_HUMAN_COACH_DIGEST_TODAY: &str = "humanCoach.digest.today";
+/// Key: a date with no session, planned or proposed. No placeholder.
+pub const KEY_HUMAN_COACH_DIGEST_NOTHING: &str = "humanCoach.digest.nothing";
+/// Key: what happens when the coach does not answer. `{0}` = the hour.
+pub const KEY_HUMAN_COACH_DIGEST_DEFAULT_NOTE: &str = "humanCoach.digest.default_note";
+/// Key: the control that takes the proposal. `{0}` = what it proposes.
+pub const KEY_HUMAN_COACH_DIGEST_VALIDATE: &str = "humanCoach.digest.validate";
+/// Key: the control that keeps the coach's plan. `{0}` = what was planned.
+pub const KEY_HUMAN_COACH_DIGEST_KEEP: &str = "humanCoach.digest.keep";
+/// Key: the digest push title, lock-screen safe. No placeholder.
+pub const KEY_NOTIFICATION_COACH_DIGEST_TITLE: &str = "humanCoach.digest.push_title";
+/// Key: the digest push body. `{0}` = how many proposals wait.
+pub const KEY_NOTIFICATION_COACH_DIGEST_BODY: &str = "humanCoach.digest.push_body";
+
 /// Key: the instruction for the coach's reaction to a workout a live sync
 /// just landed (carnet#1486). `{0}` = the workout's local start
 /// (`YYYY-MM-DD HH:MM`), `{1}` = its activity id, `{2}` = its provider key.
 pub const KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT: &str = "platform_post.activity_landed.prompt";
+
+/// Key: the instruction a routine built with the agent runs on
+/// (carnet#1793). `{0}` = the instruction its owner agreed with the agent.
+///
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word as
+/// the answer to give when there is nothing to say.
+pub const KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT: &str = "platform_post.routine.custom_prompt";
+
+/// Key: the instruction a routine runs on when an activity fired it
+/// (carnet#1795).
+///
+/// `{0}` = the instruction its owner agreed with the agent, `{1}` = the
+/// workout's local start (`YYYY-MM-DD HH:MM`), `{2}` = its activity id,
+/// `{3}` = its provider key.
+///
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word,
+/// as [`KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT`] does.
+pub const KEY_PLATFORM_POST_ROUTINE_EVENT_PROMPT: &str = "platform_post.routine.event_prompt";
+
+/// Key: the instruction a routine about one of its owner's athletes runs on
+/// (carnet#1886).
+///
+/// `{0}` = the instruction its owner agreed with the agent, `{1}` = the
+/// athlete's roster name.
+///
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word,
+/// as the answer both when there is nothing to say and when nothing could be
+/// read, so no cause of an unreadable athlete is ever worded.
+pub const KEY_PLATFORM_POST_ROUTINE_ATHLETE_PROMPT: &str = "platform_post.routine.athlete_prompt";
+
+/// Key: the instruction a routine about its owner's roster runs on
+/// (carnet#1886).
+///
+/// `{0}` = the instruction its owner agreed with the agent, `{1}` = one line
+/// per athlete the platform could read, which is all the turn is given.
+///
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word.
+pub const KEY_PLATFORM_POST_ROUTINE_ROSTER_PROMPT: &str = "platform_post.routine.roster_prompt";
+
+/// Key: the line a roster routine's post ends on when athletes were left out
+/// of it, whatever the reason. `{0}` = how many.
+pub const KEY_PLATFORM_POST_ROUTINE_ROSTER_NOT_INCLUDED: &str =
+    "platform_post.routine.roster_not_included";
+
+/// Key: the line a roster routine's post ends on when the roster is longer
+/// than it reads. `{0}` = how many athletes it read, `{1}` = how many the
+/// roster holds.
+pub const KEY_PLATFORM_POST_ROUTINE_ROSTER_CUT: &str = "platform_post.routine.roster_cut";
+
+/// Key: the canonical sentence a routine answers with when it has nothing to
+/// report. A reply that is this sentence is withheld, and the run is recorded
+/// as having found nothing. No placeholders.
+pub const KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT: &str =
+    "platform_post.routine.nothing_to_report";
+
+// ── Routine card keys ─────────────────────────────────────────────────────
+// The card a routine drafted in chat is confirmed with (carnet#1793): its
+// summary lines, its two buttons, and the platform's answer to each press.
+
+/// Key: the first line of a card proposing a routine. `{0}` = its title.
+pub const KEY_ROUTINES_CARD_HEADING_CREATE: &str = "routines.card.heading_create";
+/// Key: the first line of a card proposing a change to a routine. `{0}` = its
+/// title.
+pub const KEY_ROUTINES_CARD_HEADING_CHANGE: &str = "routines.card.heading_change";
+/// Key: the card's schedule line. `{0}` = the days phrase, `{1}` = the hour as
+/// `HH:00`, `{2}` = the owner's zone.
+pub const KEY_ROUTINES_CARD_WHEN: &str = "routines.card.when";
+/// Key: the card's line saying the routine speaks to its owner. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_WHO_ME: &str = "routines.card.who_me";
+/// Key: the card's instruction line. `{0}` = the instruction, in full.
+pub const KEY_ROUTINES_CARD_WHAT: &str = "routines.card.what";
+/// Key: the card's line saying where the routine posts. No placeholders.
+pub const KEY_ROUTINES_CARD_WHERE: &str = "routines.card.where";
+/// Key: the card's line for a routine built to ask a question. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_ASKS: &str = "routines.card.asks";
+/// Key: the card's last line: nothing runs until it is confirmed. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_PENDING: &str = "routines.card.pending";
+/// Key: the label of the card's Confirm button. No placeholders.
+pub const KEY_ROUTINES_CARD_CONFIRM: &str = "routines.card.confirm";
+/// Key: the label of the card's Not now button. No placeholders.
+pub const KEY_ROUTINES_CARD_NOT_NOW: &str = "routines.card.not_now";
+/// Key: the answer to Confirm on a new routine. `{0}` = its title, `{1}` = the
+/// days phrase, `{2}` = the hour, `{3}` = the day of its first firing.
+pub const KEY_ROUTINES_CARD_CONFIRMED: &str = "routines.card.confirmed";
+/// Key: the answer to Confirm on a change. `{0}` = the routine's title, `{1}` =
+/// the days phrase, `{2}` = the hour.
+pub const KEY_ROUTINES_CARD_CHANGED: &str = "routines.card.changed";
+/// Key: the answer to Not now. No placeholders.
+pub const KEY_ROUTINES_CARD_DECLINED: &str = "routines.card.declined";
+/// Key: the answer to a button of a card whose draft lapsed. No placeholders.
+pub const KEY_ROUTINES_CARD_EXPIRED: &str = "routines.card.expired";
+/// Key: the answer to a button of a card already answered or replaced. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_GONE: &str = "routines.card.gone";
+/// Key: the answer to a button pressed outside the conversation the card was
+/// drafted in. No placeholders.
+pub const KEY_ROUTINES_CARD_ELSEWHERE: &str = "routines.card.elsewhere";
+/// Key: the answer to Confirm when its owner already has the most active
+/// routines. `{0}` = how many are active.
+pub const KEY_ROUTINES_CARD_LIMIT: &str = "routines.card.limit";
+/// Key: the answer to Confirm on a change to a routine that no longer exists.
+/// No placeholders.
+pub const KEY_ROUTINES_CARD_ROUTINE_MISSING: &str = "routines.card.routine_missing";
+/// Key: what replaces the card when the drafted hour cannot be one. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_HOUR: &str = "routines.card.refused_hour";
+/// Key: what replaces the card when the draft names no readable day. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_DAYS: &str = "routines.card.refused_days";
+/// Key: what replaces the card when the drafted instruction cannot be one.
+/// `{0}`, `{1}` = the fewest and the most characters it may have.
+pub const KEY_ROUTINES_CARD_REFUSED_INSTRUCTION: &str = "routines.card.refused_instruction";
+/// Key: what replaces the card when the draft is about someone else. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_SCOPE: &str = "routines.card.refused_scope";
+/// Key: what replaces the card when the drafted title is too long. `{0}` =
+/// the most characters it may have.
+pub const KEY_ROUTINES_CARD_REFUSED_TITLE: &str = "routines.card.refused_title";
+/// Key: what replaces the card when a line of the draft cannot be read, or it
+/// refers to no routine its owner has. No placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_UNREADABLE: &str = "routines.card.refused_unreadable";
+/// Key: what replaces the card on a surface that draws no buttons. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_NO_BUTTONS: &str = "routines.card.no_buttons";
+
+/// Key: the card's "when" line for a routine an activity fires. `{0}` = the
+/// event phrase (one of the `routines.event.*` strings).
+pub const KEY_ROUTINES_CARD_WHEN_EVENT: &str = "routines.card.when_event";
+
+/// Key: the card's note under a routine an activity fires: once per activity,
+/// quiet mid-conversation and in quiet hours. No placeholders.
+pub const KEY_ROUTINES_CARD_EVENT_NOTE: &str = "routines.card.event_note";
+
+/// Key: the answer to Confirm on a card that creates a routine an activity
+/// fires. `{0}` = its title, `{1}` = the event phrase.
+pub const KEY_ROUTINES_CARD_CONFIRMED_EVENT: &str = "routines.card.confirmed_event";
+
+/// Key: the answer to Confirm on a card that changes a routine an activity
+/// fires. `{0}` = its title, `{1}` = the event phrase.
+pub const KEY_ROUTINES_CARD_CHANGED_EVENT: &str = "routines.card.changed_event";
+
+/// Key: the line replacing a card whose activity trigger cannot be read or is
+/// out of range. `{0}` and `{1}` = the fewest and the most minutes a shortest
+/// activity may be.
+pub const KEY_ROUTINES_CARD_REFUSED_EVENT: &str = "routines.card.refused_event";
+
+/// Key: the line replacing a card that asks for both a schedule and an
+/// activity trigger, or would switch a routine from one to the other. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_MIXED: &str = "routines.card.refused_mixed";
+
+/// Key: the card's line saying it is about one athlete. `{0}` = their roster
+/// name.
+pub const KEY_ROUTINES_CARD_WHO_ATHLETE: &str = "routines.card.who_athlete";
+
+/// Key: the card's line saying it is about its owner's athletes. `{0}` = the
+/// most athletes one firing reads.
+pub const KEY_ROUTINES_CARD_WHO_ROSTER: &str = "routines.card.who_roster";
+
+/// Key: the card's line saying where a routine about one athlete posts.
+/// `{0}` = their roster name.
+pub const KEY_ROUTINES_CARD_WHERE_ATHLETE: &str = "routines.card.where_athlete";
+
+/// Key: the card's line saying a routine about athletes reads only what each
+/// shares when it runs. No placeholders.
+pub const KEY_ROUTINES_CARD_READS_NOTE: &str = "routines.card.reads_note";
+
+/// Key: the line replacing a card that names nobody on its owner's roster.
+/// `{0}` = the name as written.
+pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_UNKNOWN: &str = "routines.card.refused_athlete_unknown";
+
+/// Key: the line replacing a card whose name several athletes match. `{0}` =
+/// the name as written, `{1}` = the roster names it matches.
+pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS: &str =
+    "routines.card.refused_athlete_ambiguous";
+
+/// Key: the line replacing a card that names its owner as the athlete. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF: &str = "routines.card.refused_athlete_self";
+
+/// Key: the line replacing a card about one athlete that names none. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING: &str = "routines.card.refused_athlete_missing";
+
+/// Key: the line replacing a card drafted in a thread about one athlete that
+/// is about anyone else. `{0}` = the thread's athlete.
+pub const KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE: &str = "routines.card.refused_thread_scope";
+
+/// Key: the line replacing a card about athletes that is built to ask its
+/// owner a question. No placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_COACH_ASK: &str = "routines.card.refused_coach_ask";
+
+/// Key: the line replacing a card about athletes that an activity would
+/// fire. No placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_COACH_EVENT: &str = "routines.card.refused_coach_event";
+
+/// Key: the line replacing a card that would change whom a routine is about.
+/// No placeholders.
+pub const KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED: &str = "routines.card.refused_scope_fixed";
+
+/// Key: the answer to a Confirm on a card about an athlete who has since
+/// left its owner's roster. No placeholders.
+pub const KEY_ROUTINES_CARD_ATHLETE_GONE: &str = "routines.card.athlete_gone";
+
+/// Key: the event phrase "after every activity you sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_ANY: &str = "routines.event.any";
+
+/// Key: the event phrase for any activity of a shortest time. `{0}` = the
+/// minutes.
+pub const KEY_ROUTINES_EVENT_ANY_MIN: &str = "routines.event.any_min";
+
+/// Key: the event phrase "after every run you sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_RUNNING: &str = "routines.event.running";
+
+/// Key: the event phrase for a run of a shortest time. `{0}` = the minutes.
+pub const KEY_ROUTINES_EVENT_RUNNING_MIN: &str = "routines.event.running_min";
+
+/// Key: the event phrase "after every ride you sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_CYCLING: &str = "routines.event.cycling";
+
+/// Key: the event phrase for a ride of a shortest time. `{0}` = the minutes.
+pub const KEY_ROUTINES_EVENT_CYCLING_MIN: &str = "routines.event.cycling_min";
+
+/// Key: the event phrase "after every swim you sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_SWIMMING: &str = "routines.event.swimming";
+
+/// Key: the event phrase for a swim of a shortest time. `{0}` = the minutes.
+pub const KEY_ROUTINES_EVENT_SWIMMING_MIN: &str = "routines.event.swimming_min";
+
+/// Key: the days phrase of a routine that fires every day. No placeholders.
+pub const KEY_ROUTINES_DAYS_EVERY_DAY: &str = "routines.days.every_day";
+/// Key: the days phrase of a routine that fires Monday to Friday. No
+/// placeholders.
+pub const KEY_ROUTINES_DAYS_WEEKDAYS: &str = "routines.days.weekdays";
+/// Key: the days phrase of a routine that fires Saturday and Sunday. No
+/// placeholders.
+pub const KEY_ROUTINES_DAYS_WEEKENDS: &str = "routines.days.weekends";
+/// Key: Monday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_MON: &str = "routines.days.mon";
+/// Key: Tuesday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_TUE: &str = "routines.days.tue";
+/// Key: Wednesday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_WED: &str = "routines.days.wed";
+/// Key: Thursday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_THU: &str = "routines.days.thu";
+/// Key: Friday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_FRI: &str = "routines.days.fri";
+/// Key: Saturday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_SAT: &str = "routines.days.sat";
+/// Key: Sunday, as a days phrase names it. No placeholders.
+pub const KEY_ROUTINES_DAYS_SUN: &str = "routines.days.sun";
 
 // ── Commitment verdict keys ───────────────────────────────────────────────
 // Emitted by the commitment sweep once a promise's window closes. Composed
@@ -1340,6 +1692,9 @@ pub const KEY_GROUP_READS_SOURCE_PHYSIOLOGY_VIEW: &str =
 /// Key: `/group reads` words, in place of a tool, for a read made by the
 /// human coach's morning brief (carnet#1791). No placeholder.
 pub const KEY_GROUP_READS_SOURCE_MORNING_BRIEF: &str = "commands.group.reads_source_morning_brief";
+/// Key: `/group reads` words for a read a routine the coach built made
+/// (carnet#1886). No placeholders.
+pub const KEY_GROUP_READS_SOURCE_ROUTINE: &str = "commands.group.reads_source_routine";
 /// Key: the `/group join` reply's sharing line when the group has a human
 /// coach. `{0}` = the coach's name.
 pub const KEY_GROUP_COACH_SHARING_NAMED: &str = "commands.group.coach_sharing_named";
@@ -1845,6 +2200,11 @@ pub const KEY_NOTIFICATION_COACH_PLAN_PUBLISHED_TITLE: &str =
 /// `{1}` goal race name.
 pub const KEY_NOTIFICATION_COACH_PLAN_PUBLISHED_BODY: &str =
     "notifications.event.coach_plan_published.body";
+/// Key: who published it and where it is, for a plan with no race yet — an
+/// athlete's own plan starts at its first session (carnet#1841). `{0}` coach
+/// name.
+pub const KEY_NOTIFICATION_COACH_PLAN_PUBLISHED_NO_RACE_BODY: &str =
+    "notifications.event.coach_plan_published_no_race.body";
 /// Key: the plan's workouts are on the athlete's provider calendar. `{0}`
 /// coach name, `{1}` provider name.
 pub const KEY_NOTIFICATION_COACH_PLAN_PUSHED_TITLE: &str =

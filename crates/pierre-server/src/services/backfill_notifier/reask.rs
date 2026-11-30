@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_contremaitre::messaging_strings::KEY_LIVE_READ_OVERTAKEN;
 use pierre_core::models::TenantId;
 use pierre_core::transport::TransportPolicy;
@@ -184,7 +185,10 @@ impl ServerBackfillNotifier {
                 // The athlete's own earlier question, answered now.
                 access: PostAccess::Owner,
                 findings: None,
+                admission: ReplyAdmission::Grounded,
+                tools: ToolOffer::Offered,
             })
             .await
+            .ok()
     }
 }

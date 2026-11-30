@@ -81,6 +81,8 @@ export type { ClaimVerdict, ChatVerdictsResponse } from './domains/chat';
 export { createCoachesApi } from './domains/coaches';
 export { createCoachRosterApi } from './domains/coachRoster';
 export type { CoachRosterApi } from './domains/coachRoster';
+export { createRoutinesApi } from './domains/routines';
+export type { RoutinesApi } from './domains/routines';
 export { createCoachRepliesApi } from './domains/coachReplies';
 export type { CoachRepliesApi } from './domains/coachReplies';
 export { createApiKeysApi } from './domains/apiKeys';
@@ -167,6 +169,17 @@ export type {
   TrainingVolumeResponse,
 } from './domains/athlete';
 
+export { createOwnPlanApi } from './domains/ownPlan';
+export type {
+  OwnPlanApi,
+  OwnPlanHistory,
+  OwnPlanResponse,
+  PlanThreadResponse,
+  SendRequest,
+  SendResponse,
+  SendReviewResponse,
+} from './domains/ownPlan';
+
 export { createGearApi } from './domains/gear';
 export type {
   GearApi,
@@ -237,6 +250,7 @@ import { createAuthApi } from './domains/auth';
 import { createChatApi } from './domains/chat';
 import { createCoachesApi } from './domains/coaches';
 import { createCoachRosterApi } from './domains/coachRoster';
+import { createRoutinesApi } from './domains/routines';
 import { createCoachRepliesApi } from './domains/coachReplies';
 import { createApiKeysApi } from './domains/apiKeys';
 import { createOAuthApi } from './domains/oauth';
@@ -247,6 +261,7 @@ import { createNotificationsApi } from './domains/notifications';
 import { createGroupsApi } from './domains/groups';
 import { createFeatureFlagsApi } from './domains/featureFlags';
 import { createAthleteApi } from './domains/athlete';
+import { createOwnPlanApi } from './domains/ownPlan';
 import { createGearApi } from './domains/gear';
 import { createImportsApi } from './domains/imports';
 import { createDataExportApi } from './domains/dataExport';
@@ -288,6 +303,8 @@ export interface PierreApiService {
   coaches: ReturnType<typeof createCoachesApi>;
   /** The human coach's roster for Coach Home */
   coachRoster: ReturnType<typeof createCoachRosterApi>;
+  /** Every routine the caller has: the list, a change, a removal */
+  routines: ReturnType<typeof createRoutinesApi>;
   /** The human coach's review of the agent's group replies */
   coachReplies: ReturnType<typeof createCoachRepliesApi>;
   /** The caller's own API keys */
@@ -308,6 +325,8 @@ export interface PierreApiService {
   featureFlags: ReturnType<typeof createFeatureFlagsApi>;
   /** The athlete's own training data, read for the Home page: recent activities, routes, the plan for today */
   athlete: ReturnType<typeof createAthleteApi>;
+  /** The athlete's own plan as their Plan tab reads and edits it: day writes, their agent's proposals, « Envoyer », history, thread */
+  ownPlan: ReturnType<typeof createOwnPlanApi>;
   /** The athlete's shoes, their distance, and the pair each activity was run in */
   gear: ReturnType<typeof createGearApi>;
   imports: ReturnType<typeof createImportsApi>;
@@ -363,6 +382,7 @@ export function createPierreApi(adapter: PlatformAdapter): PierreApiService {
     chat: createChatApi(axios, adapter),
     coaches: createCoachesApi(axios),
     coachRoster: createCoachRosterApi(axios),
+    routines: createRoutinesApi(axios),
     coachReplies: createCoachRepliesApi(axios),
     apiKeys: createApiKeysApi(axios),
     oauth: createOAuthApi(axios),
@@ -373,6 +393,7 @@ export function createPierreApi(adapter: PlatformAdapter): PierreApiService {
     groups: createGroupsApi(axios),
     featureFlags: createFeatureFlagsApi(axios),
     athlete: createAthleteApi(axios),
+    ownPlan: createOwnPlanApi(axios),
     gear: createGearApi(axios),
     imports: createImportsApi(axios),
     dataExport: createDataExportApi(axios),

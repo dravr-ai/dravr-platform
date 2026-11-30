@@ -1,4 +1,4 @@
-// ABOUTME: One day of the plan card — the session as the card shows it, its evidence, the coach's marks and call, its place on its date
+// ABOUTME: One day of the plan card — the session as the card shows it, its evidence, the coach's marks, whose call it is, its place on its date
 // ABOUTME: The card's days and the coach's family editor preview both project a stored day through day_card
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -9,7 +9,7 @@ use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::models::periodization::serde_num::whole_u32_opt;
 use pierre_core::models::periodization::{SportFamily, WorkoutPurpose, WorkoutStep};
 use pierre_core::models::FuelingProtocol;
-use pierre_memory::training_plans::{PlannedDay, TemplateParams, TemplateSource};
+use pierre_memory::training_plans::{CallBy, PlannedDay, TemplateParams, TemplateSource};
 use serde::{Deserialize, Serialize};
 
 use crate::medical_flag::FiguresWithheld;
@@ -104,12 +104,18 @@ pub struct DayCard {
     /// (carnet#1716): restoring it removes it. Absent otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub added: bool,
-    /// `true` when the coach marked this session as their call (carnet#1814),
-    /// « C'est mon choix »: they saw where its evidence stands and keep it.
-    /// Unlike `edited` and `added` it is the day's own, so a live plan's day
-    /// carries it too. Absent otherwise.
+    /// `true` when the athlete's coach marked this session as their call
+    /// (carnet#1814), « C'est mon choix »: they saw where its evidence stands
+    /// and keep it. Unlike `edited` and `added` it is the day's own, so a live
+    /// plan's day carries it too. Absent otherwise, and on a call the athlete
+    /// made themselves (`athlete_call`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub coach_call: bool,
+    /// `true` when the athlete marked this session as their own call on
+    /// their plan (carnet#1841), « C'est mon choix », the day's own as
+    /// `coach_call` is; never both. Absent otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub athlete_call: bool,
 }
 
 /// The session a coach's edits replaced on a day of their draft: what the
@@ -235,14 +241,19 @@ pub struct DayEvidence {
 /// preview shows is the one the card shows once the day is saved. The card
 /// reads as the first entry on its date; the week's card places each of its
 /// days among its date's entries ([`DayCard::position`]).
+///
+/// `athlete_id` is the athlete whose plan holds the day: a call they made is
+/// their own (`athlete_call`), any other their coach's (`coach_call`).
 #[must_use]
 pub fn day_card(
     day: &PlannedDay,
+    athlete_id: &str,
     fueling: &FuelingDisclosure,
     registry: &MessagingStringsRegistry,
     locale: &str,
 ) -> DayCard {
     let (fueling, fueling_withheld) = fueling.day_fueling(day);
+    let call = day.call_by(athlete_id);
     let envelope = day.envelope.as_ref();
     let evidence = envelope
         .and_then(|envelope| envelope.badge.as_ref())
@@ -294,7 +305,8 @@ pub fn day_card(
         }),
         position: 0,
         added: day.coach_added,
-        coach_call: day.coach_call.is_some(),
+        coach_call: call == Some(CallBy::Coach),
+        athlete_call: call == Some(CallBy::Athlete),
     }
 }
 
@@ -302,6 +314,9 @@ pub fn day_card(
 mod tests {
     use super::*;
     use pierre_contremaitre::evidence_strings::KEY_EVIDENCE_OUTSIDE;
+
+    /// The athlete whose plan holds every day these tests project.
+    const ATHLETE: &str = "3b241101-e2bb-4255-8caf-4136c566a962";
 
     /// A day the envelope check found something on is marked on its card with
     /// the warning in the reader's words; a day it found nothing on, or never
@@ -323,6 +338,7 @@ mod tests {
 
         let outside = day_card(
             &day(serde_json::json!({ "findings": [finding] })),
+            ATHLETE,
             &fueling,
             &strings,
             "en",
@@ -345,6 +361,7 @@ mod tests {
         assert_eq!(
             day_card(
                 &day(serde_json::json!({ "findings": [finding] })),
+                ATHLETE,
                 &fueling,
                 &strings,
                 "fr",
@@ -359,6 +376,7 @@ mod tests {
         blank.update(KEY_EVIDENCE_OUTSIDE, "en", String::new(), String::new());
         let unworded = day_card(
             &day(serde_json::json!({ "findings": [finding] })),
+            ATHLETE,
             &fueling,
             &blank,
             "en",
@@ -377,7 +395,7 @@ mod tests {
             serde_json::json!({ "findings": [] }),
             serde_json::Value::Null,
         ] {
-            let card = day_card(&day(clean), &fueling, &strings, "en");
+            let card = day_card(&day(clean), ATHLETE, &fueling, &strings, "en");
             assert_eq!(
                 card.outside_evidence, None,
                 "bug: a day with no finding is not marked"
@@ -413,6 +431,7 @@ mod tests {
                 "findings": [], "relabelled_purpose": "threshold",
                 "badge": { "status": "transposed", "basis": "Rønnestad 2015 [RCT]" }
             })),
+            ATHLETE,
             &fueling,
             &strings,
             "en",
@@ -441,6 +460,7 @@ mod tests {
 
         let french = day_card(
             &day(serde_json::json!({ "findings": [], "badge": { "status": "convention" } })),
+            ATHLETE,
             &fueling,
             &strings,
             "fr",
@@ -475,6 +495,7 @@ mod tests {
 
         let uncited = day_card(
             &day(serde_json::json!({ "findings": [], "badge": { "status": "transposed" } })),
+            ATHLETE,
             &fueling,
             &strings,
             "en",
@@ -490,7 +511,8 @@ mod tests {
             serde_json::Value::Null,
         ] {
             let wire =
-                serde_json::to_value(day_card(&day(quiet), &fueling, &strings, "en")).unwrap();
+                serde_json::to_value(day_card(&day(quiet), ATHLETE, &fueling, &strings, "en"))
+                    .unwrap();
             assert!(
                 wire.get("evidence").is_none()
                     && wire.get("counts_as").is_none()
@@ -511,7 +533,7 @@ mod tests {
         let strings = MessagingStringsRegistry::new();
         let wire = |day: serde_json::Value| {
             let day: PlannedDay = serde_json::from_value(day).expect("a stored day");
-            serde_json::to_value(day_card(&day, &fueling, &strings, "en")).unwrap()
+            serde_json::to_value(day_card(&day, ATHLETE, &fueling, &strings, "en")).unwrap()
         };
 
         let family = wire(serde_json::json!({
@@ -566,7 +588,7 @@ mod tests {
         let strings = MessagingStringsRegistry::new();
         let wire = |value: serde_json::Value| -> serde_json::Value {
             let day: PlannedDay = serde_json::from_value(value).expect("a stored day");
-            serde_json::to_value(day_card(&day, &fueling, &strings, "en")).expect("a card")
+            serde_json::to_value(day_card(&day, ATHLETE, &fueling, &strings, "en")).expect("a card")
         };
 
         let edited = wire(serde_json::json!({
@@ -611,7 +633,7 @@ mod tests {
         let strings = MessagingStringsRegistry::new();
         let wire = |value: serde_json::Value| -> serde_json::Value {
             let day: PlannedDay = serde_json::from_value(value).expect("a stored day");
-            serde_json::to_value(day_card(&day, &fueling, &strings, "en")).expect("a card")
+            serde_json::to_value(day_card(&day, ATHLETE, &fueling, &strings, "en")).expect("a card")
         };
 
         let added = wire(serde_json::json!({
@@ -636,15 +658,16 @@ mod tests {
         );
     }
 
-    /// A day the coach marked as their call says so on its card; a day they
-    /// did not carries no key (carnet#1814).
+    /// A day the coach marked as their call says so on its card, a day the
+    /// athlete marked as their own says that instead, and a day nobody called
+    /// carries neither key (carnet#1814, carnet#1841).
     #[test]
-    fn only_a_day_the_coach_called_carries_coach_call() {
+    fn a_called_day_says_whether_the_coach_or_the_athlete_made_the_call() {
         let fueling = FuelingDisclosure::from_gate(None);
         let strings = MessagingStringsRegistry::new();
         let wire = |value: serde_json::Value| -> serde_json::Value {
             let day: PlannedDay = serde_json::from_value(value).expect("a stored day");
-            serde_json::to_value(day_card(&day, &fueling, &strings, "en")).expect("a card")
+            serde_json::to_value(day_card(&day, ATHLETE, &fueling, &strings, "en")).expect("a card")
         };
 
         let called = wire(serde_json::json!({
@@ -656,16 +679,33 @@ mod tests {
             "bug: a day the coach called says so on its card: {called}"
         );
         assert!(
+            called.get("athlete_call").is_none(),
+            "bug: a coach's call is not the athlete's: {called}"
+        );
+        assert!(
             !called.to_string().contains("8f6f2a4e"),
             "bug: the card says the day is the coach's call, never who by: {called}"
+        );
+
+        let own = wire(serde_json::json!({
+            "date": "2026-07-14", "sport": "ride", "workout": "Sweet spot 3 × 15",
+            "coach_call": { "by": ATHLETE, "at": "2026-07-10T09:00:00Z" }
+        }));
+        assert_eq!(
+            own["athlete_call"], true,
+            "bug: a day the athlete called on their own plan says so on its card: {own}"
+        );
+        assert!(
+            own.get("coach_call").is_none(),
+            "bug: the athlete's own call never badges as the coach's: {own}"
         );
 
         let uncalled = wire(serde_json::json!({
             "date": "2026-07-14", "sport": "ride", "workout": "Endurance 2 h"
         }));
         assert!(
-            uncalled.get("coach_call").is_none(),
-            "bug: a day the coach did not call carries no coach_call key: {uncalled}"
+            uncalled.get("coach_call").is_none() && uncalled.get("athlete_call").is_none(),
+            "bug: a day nobody called carries neither key: {uncalled}"
         );
     }
 }

@@ -38,7 +38,7 @@ use dravr_barrage::store::memory::MemoryActivityRecordStore;
 use dravr_barrage::BarrageError;
 use pierre_auth::gcp_kms_signer::{GcpKmsEd25519Signer, CHECKPOINT_SIGNING_KEY_ENV};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_database::backends::factory::{Database, DatabaseBackend};
+use pierre_database::backends::factory::Database;
 use pierre_database::backends::shared::encryption::HasEncryption;
 use pierre_database::keyed::{index_identity, index_lookup, index_mac, KeyedDomain as IndexDomain};
 use ring::hmac;
@@ -103,13 +103,8 @@ impl PlatformKeyed {
     /// DEK is installed (after the key manager's initialization).
     #[must_use]
     pub fn of(database: &Database) -> Self {
-        let keys: Arc<dyn HasEncryption + Send + Sync> = match database.backend() {
-            DatabaseBackend::SQLite(db) => db.clone(),
-            #[cfg(feature = "postgresql")]
-            DatabaseBackend::PostgreSQL(db) => db.clone(),
-        };
         Self {
-            keys: IndexKeys::Backend(keys),
+            keys: IndexKeys::Backend(database.backend().encryption_keys()),
         }
     }
 

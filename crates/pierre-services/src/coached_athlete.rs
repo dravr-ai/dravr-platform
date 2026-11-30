@@ -234,6 +234,91 @@ pub async fn coached_athlete_access(
     }))
 }
 
+/// Where an athlete sits on a coach's roster: how the roster names them, and
+/// a group the coach coaches them in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterSeat {
+    /// The athlete's roster name.
+    pub display_name: String,
+    /// A group the coach coaches them in.
+    pub group_id: Uuid,
+}
+
+/// Whether `athlete` is a live member of an active group `coach` coaches
+/// while holding coach access, and how the roster names them.
+///
+/// The athlete's consent is not read: this answers what the roster already
+/// shows the coach, who is on it, and nothing about what they share. A
+/// routine's card and the routines list ask it, so neither can show a
+/// consent state ([`reach_athlete`] is the check that reads one).
+///
+/// # Errors
+///
+/// Returns the repository error from the user, group or member lookups.
+pub async fn on_roster(
+    repos: &RepositoryRegistry,
+    coach: Uuid,
+    athlete: Uuid,
+) -> AppResult<Option<RosterSeat>> {
+    let RosterAccess::Granted(groups) = roster_access(repos, coach).await? else {
+        return Ok(None);
+    };
+    if athlete == coach {
+        return Ok(None);
+    }
+    for group in groups {
+        let member = repos
+            .groups
+            .get_member(&group.id.to_string(), athlete)
+            .await?;
+        if member.is_some() {
+            return Ok(Some(RosterSeat {
+                display_name: fetch_user_display_name(repos, athlete).await,
+                group_id: group.id,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// The first group through which `coach` may act for `athlete` right now.
+///
+/// [`coached_athlete_access`] is asked of each active group the coach is
+/// attached to, so a membership where the athlete shares is found whichever
+/// group it is in.
+///
+/// With none, the refusal is the one that got furthest through the gates,
+/// which is the most specific thing a caller may log. The outer `Err` is a
+/// repository failure; the inner `Err` the refusal.
+///
+/// # Errors
+///
+/// Returns the repository error from the user, group, member or tenant
+/// lookups.
+pub async fn reach_athlete(
+    repos: &RepositoryRegistry,
+    coach: Uuid,
+    athlete: Uuid,
+) -> AppResult<Result<CoachedAthleteAccess, CoachedAthleteRefusal>> {
+    let groups = match roster_access(repos, coach).await? {
+        RosterAccess::Granted(groups) => groups,
+        RosterAccess::NoCoachAccess(_) => return Ok(Err(CoachedAthleteRefusal::NoCoachAccess)),
+        RosterAccess::NotACoach => return Ok(Err(CoachedAthleteRefusal::NotGroupCoach)),
+    };
+    let mut furthest = CoachedAthleteRefusal::NotAMember;
+    for group in groups {
+        match coached_athlete_access(repos, coach, athlete, group.id).await? {
+            Ok(access) => return Ok(Ok(access)),
+            Err(refusal) => {
+                if furthest == CoachedAthleteRefusal::NotAMember {
+                    furthest = refusal;
+                }
+            }
+        }
+    }
+    Ok(Err(furthest))
+}
+
 /// The one athlete of a room its human coach shares with no one else.
 ///
 /// That is `group`'s live members other than its human coach, when they

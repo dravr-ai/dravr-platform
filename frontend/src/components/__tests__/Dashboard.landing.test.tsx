@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, act, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { i18n } from '@pierre/i18n';
 import Dashboard from '../Dashboard';
 
 vi.mock('../dashboard/index', () => ({
@@ -145,8 +146,8 @@ describe('Dashboard landing — regular user', () => {
   });
 
   // Notifications left the rail for the bell at the top right of each
-  // surface (carnet#820).
-  it('offers exactly Home, Groups and Discover in the rail — providers live under Settings', async () => {
+  // surface (carnet#820); the athlete's own Plan sits after Home (carnet#1843).
+  it('offers exactly Home, Plan, Groups and Discover in the rail — providers live under Settings', async () => {
     await act(async () => {
       renderDashboard();
     });
@@ -155,7 +156,7 @@ describe('Dashboard landing — regular user', () => {
     const labels = within(nav)
       .getAllByRole('button')
       .map((button) => button.textContent?.trim());
-    expect(labels).toEqual(['Home', 'Groups', 'Discover']);
+    expect(labels).toEqual(['Home', i18n.t('nav.plan'), 'Groups', 'Discover']);
   });
 
   it('resolves a stale #groups hash typed after load to Home', async () => {

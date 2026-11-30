@@ -119,6 +119,34 @@ pub enum NotificationEvent {
     /// the trend and one line per member drawn from the `trend`, `members`,
     /// `highlights` and `concerns` parameters.
     GroupWeeklyDigest,
+    /// An athlete's answer to the day's check-in reported pain or illness, a
+    /// strong pain, or a pause (carnet#1855): sent at once to each human
+    /// coach they share with. Its words name the athlete and nothing of the
+    /// answer, which the coach reads in the app.
+    CheckInAlert,
+    /// The human coach approved a proposal on the athlete's plan (carnet#1858):
+    /// the session they validated, and whether the athlete's watch already
+    /// holds it. Sent to the athlete; the room's proposal card updates in place.
+    PlanProposalApproved,
+    /// The human coach had not answered a proposal by the hour their silence
+    /// is decided (15 h): the plan stays as it was, and the athlete is told
+    /// once, with what to do if the session does not go well (carnet#1858).
+    PlanProposalCoachSilent,
+    /// The session did not reach the athlete's watch: the provider refused
+    /// the write, or asks the athlete to sign in again (`cause`). The watch
+    /// keeps the session it had (carnet#1858). Sent to the athlete.
+    WatchPushFailed,
+    /// The same failure, told to each human coach the athlete shares with:
+    /// the athlete, and the provider the session did not reach. Sent to the
+    /// coach (carnet#1858).
+    WatchPushFailedCoach,
+    /// Nothing synced after a planned session by the evening: one question,
+    /// asked once, naming the watch's own app (carnet#1858).
+    SessionNotSynced,
+    /// The human coach's morning digest landed with proposals waiting on
+    /// their call (carnet#1856). Its words are lock-screen safe: how many
+    /// proposals wait, never an athlete or what they reported.
+    CoachDigest,
 }
 
 impl NotificationEvent {
@@ -153,6 +181,13 @@ impl NotificationEvent {
             Self::GroupWeeklyDigest => "group_weekly_digest",
             Self::CoachAccessGranted => "coach_access_granted",
             Self::CoachAccessDeclined => "coach_access_declined",
+            Self::CheckInAlert => "check_in_alert",
+            Self::PlanProposalApproved => "plan_proposal_approved",
+            Self::PlanProposalCoachSilent => "plan_proposal_coach_silent",
+            Self::WatchPushFailed => "watch_push_failed",
+            Self::WatchPushFailedCoach => "watch_push_failed_coach",
+            Self::SessionNotSynced => "session_not_synced",
+            Self::CoachDigest => "coach_digest",
         }
     }
 
@@ -188,6 +223,13 @@ impl NotificationEvent {
             Self::GroupWeeklyDigest,
             Self::CoachAccessGranted,
             Self::CoachAccessDeclined,
+            Self::CheckInAlert,
+            Self::PlanProposalApproved,
+            Self::PlanProposalCoachSilent,
+            Self::WatchPushFailed,
+            Self::WatchPushFailedCoach,
+            Self::SessionNotSynced,
+            Self::CoachDigest,
         ]
         .into_iter()
         .find(|event| event.wire() == wire)
@@ -232,6 +274,14 @@ impl NotificationEvent {
             // with every other sentence about the human coach (ADR-026).
             Self::CoachAccessGranted => "humanCoach.access.grantedTitle",
             Self::CoachAccessDeclined => "humanCoach.access.declinedTitle",
+            // Words for a human coach, under `humanCoach.*` (ADR-026).
+            Self::CheckInAlert => "humanCoach.check_in.alert_title",
+            Self::PlanProposalApproved => "notifications.event.plan_proposal_approved.title",
+            Self::PlanProposalCoachSilent => "notifications.event.plan_proposal_coach_silent.title",
+            Self::WatchPushFailed => "notifications.event.watch_push_failed.title",
+            Self::WatchPushFailedCoach => "notifications.event.watch_push_failed_coach.title",
+            Self::SessionNotSynced => "notifications.event.session_not_synced.title",
+            Self::CoachDigest => "humanCoach.digest.push_title",
         }
     }
 
@@ -274,6 +324,17 @@ impl NotificationEvent {
             // Without a reason; the renderer reads `reason` and takes
             // `humanCoach.access.declinedReasonBody` when one was given.
             Self::CoachAccessDeclined => "humanCoach.access.declinedBody",
+            Self::CheckInAlert => "humanCoach.check_in.alert_body",
+            // The plain body; the renderer takes [`PLAN_PROPOSAL_APPROVED_WATCH_BODY_KEY`]
+            // when the watch already holds the session.
+            Self::PlanProposalApproved => "notifications.event.plan_proposal_approved.body",
+            Self::PlanProposalCoachSilent => "notifications.event.plan_proposal_coach_silent.body",
+            // The provider's refusal; the renderer takes
+            // [`WATCH_PUSH_RECONNECT_BODY_KEY`] when the athlete must sign in again.
+            Self::WatchPushFailed => "notifications.event.watch_push_failed.body_refused",
+            Self::WatchPushFailedCoach => "notifications.event.watch_push_failed_coach.body",
+            Self::SessionNotSynced => "notifications.event.session_not_synced.body",
+            Self::CoachDigest => "humanCoach.digest.push_body",
         }
     }
 
@@ -281,14 +342,19 @@ impl NotificationEvent {
     #[must_use]
     pub const fn title_params(self) -> &'static [&'static str] {
         match self {
-            Self::SyncFailure | Self::SeatReleaseWarning => &["provider_name"],
+            Self::SyncFailure
+            | Self::SeatReleaseWarning
+            | Self::WatchPushFailed
+            | Self::SessionNotSynced => &["provider_name"],
             Self::DelegationProposed
             | Self::DelegationConfirmed
             | Self::DelegationDeclined
             | Self::DelegationOffRoster
             | Self::DelegationOffCoachRoster => &["platform_name"],
             Self::GroupWeeklyDigest => &["group_name"],
-            Self::PersonaAthleteDigest => &["athlete_name"],
+            Self::PersonaAthleteDigest | Self::CheckInAlert | Self::WatchPushFailedCoach => {
+                &["athlete_name"]
+            }
             Self::DataAccessRequestDueSoon | Self::DataAccessRequestOverdue => {
                 &[DATA_ACCESS_COMPANY_PARAM]
             }
@@ -296,7 +362,8 @@ impl NotificationEvent {
             // title names only the provider, as `{1}`, so the coach still
             // holds `{0}` there.
             Self::CoachPlanPublished | Self::CoachPlanPushed => self.body_params(),
-            Self::CoachPhysiologySet => &["coach_name"],
+            Self::CoachPhysiologySet | Self::PlanProposalCoachSilent => &["coach_name"],
+            Self::PlanProposalApproved => &["coach_name", PROPOSAL_SESSION_PARAM],
             _ => &[],
         }
     }
@@ -307,11 +374,15 @@ impl NotificationEvent {
         match self {
             Self::TrainingLoadAlert => &["atl_value"],
             Self::LowRecoveryScore => &["score"],
-            Self::OvertrainingWarning | Self::CoachAccessGranted | Self::CoachAccessDeclined => &[],
+            Self::OvertrainingWarning
+            | Self::CoachAccessGranted
+            | Self::CoachAccessDeclined
+            | Self::PlanProposalApproved
+            | Self::SessionNotSynced => &[],
             Self::PersonalRecord => &["distance", "time_display"],
             Self::FitnessImprovement => &["metric_name", "value_display"],
             Self::AgentMessage | Self::AgentUpdated | Self::AgentAssigned => &["agent_name"],
-            Self::SyncFailure => &["provider_name"],
+            Self::SyncFailure | Self::WatchPushFailed => &["provider_name"],
             Self::SeatReleaseWarning => &["idle_days", "provider_name", "days_left"],
             // The due date is stored as an ISO date and written in the
             // reader's language when the body is rendered.
@@ -336,6 +407,10 @@ impl NotificationEvent {
             }
             Self::PersonaAthleteDigest => &["item_count", "athlete_name"],
             Self::GroupWeeklyDigest => &["active_members", "total_members", "avg_volume_km"],
+            Self::CheckInAlert => &["athlete_name"],
+            Self::PlanProposalCoachSilent => &["coach_name"],
+            Self::WatchPushFailedCoach => &["athlete_name", "provider_name"],
+            Self::CoachDigest => &["item_count"],
         }
     }
 
@@ -377,6 +452,35 @@ pub const ACTION_RECONNECT: &str = "reconnect";
 /// Action id: open the coach's Home, which a coach-access grant just opened.
 pub const ACTION_OPEN_COACH_HOME: &str = "open_coach_home";
 
+/// Action id: open the watch's own app (Garmin Connect), where a session that
+/// never synced would show.
+pub const ACTION_OPEN_PROVIDER_APP: &str = "open_provider_app";
+/// Action id: the athlete did not do the session that never synced.
+pub const ACTION_NOT_DONE: &str = "not_done";
+/// Action id: the athlete did the session without their watch.
+pub const ACTION_DONE_WITHOUT_WATCH: &str = "done_without_watch";
+
+/// The parameter an approval carries the validated session under, written as
+/// the proposal wrote it (`3 × 8`).
+pub const PROPOSAL_SESSION_PARAM: &str = "session";
+/// The parameter an approval carries when the athlete's watch already holds
+/// the validated session: the boolean `true`.
+pub const PROPOSAL_WATCH_UPDATED_PARAM: &str = "watch_updated";
+/// The catalogue key of an approval's body when the watch is up to date.
+pub const PLAN_PROPOSAL_APPROVED_WATCH_BODY_KEY: &str =
+    "notifications.event.plan_proposal_approved.body_watch";
+
+/// The parameter a failed watch push carries its cause under.
+pub const WATCH_PUSH_CAUSE_PARAM: &str = "cause";
+/// A failed watch push's cause: the provider asks the athlete to sign in again.
+pub const WATCH_PUSH_CAUSE_RECONNECT: &str = "reconnect";
+/// A failed watch push's cause: the provider refused the write.
+pub const WATCH_PUSH_CAUSE_REFUSED: &str = "refused";
+/// The catalogue key of a failed push's body when the athlete must sign in
+/// again.
+pub const WATCH_PUSH_RECONNECT_BODY_KEY: &str =
+    "notifications.event.watch_push_failed.body_reconnect";
+
 /// The parameter a declined coach-access notice carries the admin's
 /// reason under, when one was given.
 pub const COACH_ACCESS_DECLINE_REASON_PARAM: &str = "reason";
@@ -409,6 +513,9 @@ pub fn action_label_key(id: &str) -> Option<&'static str> {
         ACTION_REPLY => Some("notifications.action.reply"),
         ACTION_RECONNECT => Some("notifications.action.reconnect"),
         ACTION_OPEN_COACH_HOME => Some("humanCoach.access.openHome"),
+        ACTION_OPEN_PROVIDER_APP => Some("notifications.action.open_provider_app"),
+        ACTION_NOT_DONE => Some("notifications.action.not_done"),
+        ACTION_DONE_WITHOUT_WATCH => Some("notifications.action.done_without_watch"),
         _ => None,
     }
 }

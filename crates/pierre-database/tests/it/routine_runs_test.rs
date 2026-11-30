@@ -8,10 +8,12 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::{
-    BriefSettings, LeftOut, Routine, RoutineKind, RoutineScope, RoutineState, RunOutcome, Schedule,
-    TenantId, User, Weekdays, MORNING_BRIEF_HOUR,
+    BriefSettings, LeftOut, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
+    RunOutcome, Schedule, TenantId, User, Weekdays, MORNING_BRIEF_HOUR,
 };
-use pierre_database::repositories::{ListedItem, NewRoutineRun, NextFiring, RoutineChange};
+use pierre_database::repositories::{
+    ListedItem, NewBuiltinRoutine, NewRoutineRun, NextFiring, RoutineChange,
+};
 use pierre_database::RepositoryRegistry;
 use pierre_test_support::db::create_test_db;
 use uuid::Uuid;
@@ -33,14 +35,14 @@ fn every_morning() -> Schedule {
 async fn brief(repos: &RepositoryRegistry, tenant: TenantId, coach: Uuid) -> Routine {
     repos
         .routines
-        .ensure_builtin_routine(
-            tenant,
-            coach,
-            RoutineKind::MorningBrief,
-            RoutineScope::Roster,
-            every_morning(),
-            Timestamp::now(),
-        )
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: tenant,
+            owner: coach,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(every_morning()),
+            at: Timestamp::now(),
+        })
         .await
         .unwrap();
     repos
@@ -86,14 +88,14 @@ async fn a_brief_is_created_once_and_keeps_what_its_owner_set() {
         .unwrap();
     let again = repos
         .routines
-        .ensure_builtin_routine(
-            tenant,
-            coach,
-            RoutineKind::MorningBrief,
-            RoutineScope::Roster,
-            every_morning(),
-            Timestamp::now(),
-        )
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: tenant,
+            owner: coach,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(every_morning()),
+            at: Timestamp::now(),
+        })
         .await
         .unwrap();
     assert!(!again, "bug: a second brief was created for the same coach");
@@ -170,7 +172,11 @@ async fn a_new_hour_or_state_unschedules_the_brief_and_new_settings_alone_do_not
         "bug: the settings did not read back"
     );
 
-    let moved = RoutineChange { hour: 9, ..muted };
+    let new_hour = MORNING_BRIEF_HOUR + 1;
+    let moved = RoutineChange {
+        hour: new_hour,
+        ..muted
+    };
     repos
         .routines
         .update_routine(tenant, created.id, &moved, Timestamp::now())
@@ -188,7 +194,7 @@ async fn a_new_hour_or_state_unschedules_the_brief_and_new_settings_alone_do_not
     );
     assert_eq!(
         read.schedule().map(Schedule::hour),
-        Some(9),
+        Some(new_hour),
         "bug: the new hour did not read back"
     );
 }
@@ -207,7 +213,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
         reason: "nothing_received".to_owned(),
     }];
     repos
-        .routines
+        .routine_runs
         .record_run(&NewRoutineRun {
             routine: &created,
             slot: ran_at,
@@ -224,7 +230,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
         .await
         .unwrap();
     let last = repos
-        .routines
+        .routine_runs
         .last_run(tenant, created.id)
         .await
         .unwrap()
@@ -247,7 +253,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
     let since = ran_at - Elapsed::hours(1);
     let later = ran_at + Elapsed::hours(2);
     let elsewhere = repos
-        .routines
+        .routine_runs
         .mark_listed_acted(
             TenantId::generate(),
             coach,
@@ -263,7 +269,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
         "bug: another tenant's action reached the item"
     );
     let too_late = repos
-        .routines
+        .routine_runs
         .mark_listed_acted(
             tenant,
             coach,
@@ -280,7 +286,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
     );
 
     let first = repos
-        .routines
+        .routine_runs
         .mark_listed_acted(tenant, coach, athlete, since, "treated", later)
         .await
         .unwrap();
@@ -290,7 +296,7 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
         "bug: the listed item did not count"
     );
     let second = repos
-        .routines
+        .routine_runs
         .mark_listed_acted(tenant, coach, athlete, since, "opened", later)
         .await
         .unwrap();

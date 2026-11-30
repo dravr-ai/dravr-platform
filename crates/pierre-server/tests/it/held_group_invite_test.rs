@@ -1572,14 +1572,14 @@ async fn a_pending_account_cannot_redeem_and_keeps_its_hold() {
     );
 
     let (status, body) = join_held(&resources, &user).await;
-    // The bearer path of the auth gate answers a Pending account's token as
-    // invalid credentials (401), as it does on every authenticated route; the
-    // app asks only once the account is active.
+    // The auth gate refuses a Pending account's token with 403 AccountPending,
+    // as on every authenticated route (carnet#1884): the token authenticated,
+    // so the app keeps the session and asks once the account is active.
     assert_eq!(
-        status, 401,
+        status, 403,
         "the auth gate refuses a Pending account: {body}"
     );
-    assert_eq!(body["code"], "AuthInvalid", "{body}");
+    assert_eq!(body["code"], "AccountPending", "{body}");
     assert_eq!(
         held(&resources, user.id).await.unwrap().invite_id,
         invite.id,

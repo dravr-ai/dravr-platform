@@ -177,7 +177,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isSessionSport(value: unknown): value is SessionSport {
+/** Whether `value` is one of the three families a family preset is written for, as the wire spells it. */
+export function isSessionSport(value: unknown): value is SessionSport {
   return typeof value === 'string' && (SESSION_SPORTS as readonly string[]).includes(value);
 }
 
@@ -285,7 +286,8 @@ export function parseFamilyCatalogueResponse(body: unknown): FamilyCatalogueResp
   return { families };
 }
 
-function isPlanStep(value: unknown): value is PlanStep {
+/** Whether a decoded value is a session step: what a preview and a calendar entry (own-plan.ts) both carry. */
+export function isPlanStep(value: unknown): value is PlanStep {
   return (
     isRecord(value) &&
     typeof value.label === 'string' &&

@@ -14,6 +14,7 @@ import {
   describeQuotaRefusal,
   describeSignInFailure,
   refusalReason,
+  accountStatusRefusal,
   refusalCode,
   isProviderAuthRefusal,
   providerAuthRefusalKey,
@@ -302,6 +303,21 @@ describe('isCoachInviteNotForAccount', () => {
     expect(isCoachInviteNotForAccount(responded(403, { message: 'Forbidden' }))).toBe(false);
     expect(isCoachInviteNotForAccount(responded(400, { details: { reason: 'invalid_signup_code' } }))).toBe(false);
     expect(isCoachInviteNotForAccount(new Error('Network Error'))).toBe(false);
+  });
+});
+
+describe('accountStatusRefusal', () => {
+  it('names the account state a 403 refused', () => {
+    const refused = (code: string) => ({ response: { status: 403, data: { code } } });
+    expect(accountStatusRefusal(refused('AccountPending'))).toBe('pending');
+    expect(accountStatusRefusal(refused('AccountSuspended'))).toBe('suspended');
+  });
+
+  it('is null for any other refusal, and for the code under another status', () => {
+    expect(accountStatusRefusal({ response: { status: 403, data: { code: 'PermissionDenied' } } })).toBeNull();
+    expect(accountStatusRefusal({ response: { status: 401, data: { code: 'AccountPending' } } })).toBeNull();
+    expect(accountStatusRefusal(new Error('Network Error'))).toBeNull();
+    expect(accountStatusRefusal(null)).toBeNull();
   });
 });
 

@@ -233,7 +233,7 @@ impl Fixture {
                 goal_fact_id: None,
                 replace_season: false,
                 outline: Some(PlanOutlineInput {
-                    goal_race: &goal,
+                    goal_race: Some(&goal),
                     races: Some(&[]),
                     strategy: "steady base",
                     flavour: None,
@@ -591,6 +591,7 @@ async fn a_subject_thread_holds_no_slot_of_the_conversation_cap() {
                 model: "gemini-2.0-flash",
                 agent_id: None,
                 group_id: None,
+                plan_thread: false,
             },
             Some(1),
         )
@@ -908,7 +909,7 @@ async fn naming_anyone_else_in_a_subject_thread_is_refused() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(other.goal_race.name, "Other Race");
+    assert_eq!(other.goal_race.as_ref().unwrap().name, "Other Race");
 
     // The coach's own plan is never acted on here.
     let refused = fx

@@ -185,7 +185,7 @@ test.describe('Text never paints over text', () => {
     await setupDashboardMocks(page, { role: 'user', language: 'fr' });
     await page.route('**/api/me/check-in', (route) => route.fulfill(json({ cadence: 'off' })));
     await loginToDashboard(page);
-    await go(page, 'settings/profile');
+    await go(page, 'settings/notifications');
     const select = page.getByTestId('check-in-settings-select');
     await expect(select).toBeVisible({ timeout: 15000 });
     const measured = await select.evaluate((el) => {

@@ -27,8 +27,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use futures_util::stream;
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_chat_pipeline::stages::persistence::persist_assistant_response;
 use pierre_chat_pipeline::{
     InputSource, PipelineHooks, QuotaState, ReplyBlock, SurfaceId, SurfaceProfile, SurfaceRequest,
@@ -42,18 +43,20 @@ use pierre_core::llm::{
 };
 use pierre_core::models::agents::{AgentCategory, CreateAgentRequest};
 use pierre_core::models::{
-    AddMessageParams, ConnectionType, ConversationTurnId, DataSource, DeviceType, MessageRecord,
-    StoredRecoveryMetrics, TenantId,
+    AddMessageParams, ConnectionType, ConversationSubject, ConversationTurnId, DataSource,
+    DeviceType, MessageRecord, StoredRecoveryMetrics, TenantId,
 };
 use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
-use pierre_database::repositories::SubjectThreads;
+use pierre_database::repositories::{NewSubjectConversation, SubjectThreads};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::platform_post::{
     PipelinePlatformPost, PlatformPost, PlatformPostRequest, PostAccess, PostSurface,
 };
 use pierre_providers::ai_scope::{self, Provenance};
-use pierre_test_support::delegation::{create_coachless_group, create_group_agent};
+use pierre_test_support::delegation::{
+    add_group_member, create_coached_group, create_coachless_group, create_group_agent,
+};
 use tokio::time::sleep;
 use uuid::Uuid;
 
@@ -273,8 +276,11 @@ async fn post(fx: &Fixture) -> Option<MessageRecord> {
             prompt: INSTRUCTION,
             access: PostAccess::Owner,
             findings: None,
+            admission: ReplyAdmission::Grounded,
+            tools: ToolOffer::Offered,
         })
         .await
+        .ok()
         .map(|posted| posted.assistant.message)
 }
 
@@ -630,6 +636,8 @@ async fn a_stored_post_ends_on_at_most_three_ranked_use_cases() {
             prompt: INSTRUCTION,
             access: PostAccess::Owner,
             findings: None,
+            admission: ReplyAdmission::Grounded,
+            tools: ToolOffer::Offered,
         })
         .await
         .expect("a reply grounded in the athlete's recovery is posted");
@@ -679,4 +687,190 @@ async fn a_stored_post_ends_on_at_most_three_ranked_use_cases() {
         })
         .collect();
     assert_eq!(stored_values, live, "a reload draws the same steps");
+}
+
+// ── A routine's turn in a coach's thread about an athlete (carnet#1886) ─────
+
+/// A coach's thread about an athlete whose WHOOP holds this morning's
+/// recovery, on a server whose model is `model`. The athlete shares their
+/// training with the coach, and their wellness when `wellness` says so.
+async fn coach_thread_fixture(model: ScriptedModel, wellness: bool) -> (Fixture, Uuid) {
+    common::init_server_config();
+    common::init_test_http_clients();
+    let resources = common::create_test_server_resources_with_chat_provider(Arc::new(model))
+        .await
+        .unwrap();
+    let repos = &resources.common.repos;
+    let member = |label: &str| format!("routine-{label}-{}@example.com", Uuid::new_v4());
+    let (coach, _, coach_tenant) = common::create_test_user_with_plan(
+        &resources.agent.database,
+        &member("coach"),
+        "professional",
+    )
+    .await
+    .unwrap();
+    let (athlete, _, athlete_tenant) = common::create_test_user_with_plan(
+        &resources.agent.database,
+        &member("athlete"),
+        "professional",
+    )
+    .await
+    .unwrap();
+    repos
+        .users
+        .update_display_name(athlete, "Mira Subject")
+        .await
+        .unwrap();
+    seed_whoop_morning(&resources, athlete, athlete_tenant).await;
+    let agent = create_group_agent(repos, coach, coach_tenant)
+        .await
+        .unwrap();
+    let group = create_coached_group(repos, coach, coach_tenant, &agent, "Squad", coach)
+        .await
+        .unwrap();
+    add_group_member(repos, group, athlete, athlete_tenant)
+        .await
+        .unwrap();
+    if wellness {
+        repos
+            .groups
+            .set_coach_consents(
+                &group.to_string(),
+                athlete,
+                None,
+                Some(true),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap()
+            .expect("test setup bug: the athlete is no live member");
+    }
+    let thread = repos
+        .chat
+        .open_subject_conversation(&NewSubjectConversation {
+            user_id: &coach.to_string(),
+            tenant_id: coach_tenant,
+            title: "Mira Subject",
+            model: "mock-model",
+            agent_id: &agent,
+            subject: ConversationSubject {
+                athlete_user_id: athlete,
+                group_id: group,
+            },
+        })
+        .await
+        .unwrap()
+        .conversation
+        .id;
+    (
+        Fixture {
+            resources,
+            user_id: coach,
+            tenant_id: coach_tenant,
+            conversation_id: thread,
+        },
+        athlete,
+    )
+}
+
+/// Post `INSTRUCTION` into the coach's thread as a routine does: read-only.
+async fn post_as_routine(fx: &Fixture) -> Option<MessageRecord> {
+    PipelinePlatformPost::new(Arc::downgrade(&fx.resources))
+        .post(PlatformPostRequest {
+            user_id: fx.user_id,
+            tenant_id: fx.tenant_id,
+            conversation_id: &fx.conversation_id,
+            surface: PostSurface::InApp,
+            locale: "en",
+            prompt: INSTRUCTION,
+            access: PostAccess::SuggestOnly,
+            findings: None,
+            admission: ReplyAdmission::Grounded,
+            tools: ToolOffer::Offered,
+        })
+        .await
+        .ok()
+        .map(|posted| posted.assistant.message)
+}
+
+/// No prefetch runs in a coach's thread about an athlete, so a routine's
+/// reply grounds only through a tool that read the athlete: here their
+/// recovery, under the wellness grant they gave the coach. It is stored in
+/// the coach's thread, as the coach's, and ends on no next step ranked from
+/// the coach's own state.
+#[tokio::test]
+async fn a_one_athlete_routine_grounds_on_the_athletes_data_and_is_stored() {
+    let (fx, athlete) =
+        coach_thread_fixture(ScriptedModel::reads_recovery_then(GROUNDED_ANSWER), true).await;
+
+    let posted = post_as_routine(&fx)
+        .await
+        .expect("bug: a routine's reply that read the athlete's recovery was not posted");
+
+    assert_eq!(
+        posted.content, GROUNDED_ANSWER,
+        "bug: the stored reply is not what the model wrote from the athlete's data"
+    );
+    let stored = rows(&fx).await;
+    assert_eq!(
+        stored
+            .iter()
+            .filter(|row| row.role == "assistant" && row.content == GROUNDED_ANSWER)
+            .count(),
+        1,
+        "bug: the reply is not stored once in the coach's thread about the athlete"
+    );
+    assert!(
+        stored.iter().all(|row| row.role != "user"),
+        "bug: the routine's prompt was stored as though the coach had typed it"
+    );
+    // The read is on the athlete's own record, under their own tenant.
+    let athlete_tenant = fx
+        .resources
+        .common
+        .repos
+        .tenants
+        .first_for_user(athlete)
+        .await
+        .unwrap()
+        .expect("test setup bug: the athlete has no tenant");
+    let reads = fx
+        .resources
+        .common
+        .repos
+        .coach_data_reads
+        .list_coach_reads_since(
+            athlete_tenant,
+            athlete,
+            Timestamp::now() - Elapsed::hours(1),
+            50,
+        )
+        .await
+        .unwrap();
+    assert!(
+        reads
+            .iter()
+            .any(|read| read.coach == Some(fx.user_id) && read.tool == "get_recovery_metrics"),
+        "bug: the routine's read of the athlete's recovery is not on their record: {reads:?}"
+    );
+}
+
+/// The same turn for an athlete who has not shared their wellness: the read
+/// is refused below the model, the model's answer grounded in nothing, and
+/// nothing is posted. Nothing stored says why.
+#[tokio::test]
+async fn a_one_athlete_routine_that_could_read_nothing_posts_nothing() {
+    let (fx, _athlete) =
+        coach_thread_fixture(ScriptedModel::reads_recovery_then(GROUNDED_ANSWER), false).await;
+
+    let posted = post_as_routine(&fx).await;
+
+    assert!(
+        posted.is_none(),
+        "bug: a routine posted a reply that read nothing of the athlete"
+    );
+    assert!(
+        rows(&fx).await.is_empty(),
+        "bug: a withheld routine turn left a row in the coach's thread"
+    );
 }

@@ -1,4 +1,4 @@
-// ABOUTME: Hosted Intervals.icu page reached from the chat connect picker, authed by the connect link-token
+// ABOUTME: Hosted Intervals.icu page reached from the chat connect picker, authed by its connect session
 // ABOUTME: GET offers the authorization and the API-key form; POST validates a key live, stores it, and redirects
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -11,16 +11,15 @@
 //! reads the athletes they coach. The picker's card opens this page, which
 //! offers both:
 //!
-//! 1. `GET /providers/connect/intervals_icu?token=...` verifies the same
-//!    connect-scoped link-token the picker does (no nonce burn — the token
-//!    stays usable within its short TTL, so a mistyped key can be retried) and
-//!    renders the page: the authorization first, a link to the picker's
-//!    link-token-authed `oauth-init`, while a client resolves for this
+//! 1. `GET /providers/connect/intervals_icu` opens from the picker's connect
+//!    session cookie ([`crate::connect_session`]), which outlives a mistyped
+//!    key, and renders the page: the authorization first, a form POST of the
+//!    session to the picker's OAuth start, while a client resolves for this
 //!    athlete (`authorizing_client_resolves`); then the two key fields, with
-//!    the token in a hidden field. With no client the key form is all the
+//!    the session in a hidden field. With no client the key form is all the
 //!    page offers.
-//! 2. `POST /providers/connect/intervals_icu` (form-encoded `token`,
-//!    `athlete_id`, `api_key`) verifies the token again, then links the account
+//! 2. `POST /providers/connect/intervals_icu` (form-encoded `token`, the
+//!    session, `athlete_id`, `api_key`) verifies the session again, then links the account
 //!    through [`link_intervals_icu_account`] — the same validation and
 //!    encrypted per-tenant storage the web/mobile Settings form reaches through
 //!    `POST /api/providers/intervals_icu/link-credentials`. On success it
@@ -29,12 +28,12 @@
 //!    key.
 //!
 //! The form, its labels and every reason it shows are written in the locale
-//! of the athlete the token names, from the dravr-contremaitre catalogue —
+//! of the athlete the session names, from the dravr-contremaitre catalogue —
 //! the same keys the web and mobile Intervals.icu dialog reads for the field
 //! names and for where to find them.
 //!
-//! Identity (`user_id` + `tenant_id`) comes from the signed token, never from
-//! the form. The token is also what makes the POST unforgeable cross-site: an
+//! Identity (`user_id` + `tenant_id`) comes from the signed session, never
+//! from the form fields. The session is also what makes the POST unforgeable cross-site: an
 //! HTML form cannot send the `X-CSRF-Token` header, so the path is listed in
 //! `pierre_middleware::csrf`'s exemptions, as the OAuth consent form is.
 
@@ -46,7 +45,8 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Form;
 use pierre_contremaitre::hosted_strings::{
-    KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_MALFORMED_LINK, KEY_HOSTED_ERROR_MISSING_TOKEN,
+    KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
+    KEY_HOSTED_ERROR_MALFORMED_LINK, KEY_HOSTED_ERROR_MISSING_TOKEN,
     KEY_HOSTED_INTERVALS_API_KEY_REQUIRED, KEY_HOSTED_INTERVALS_ATHLETE_ID_REQUIRED,
     KEY_HOSTED_INTERVALS_REJECTED, KEY_HOSTED_INTERVALS_SAVE_FAILED,
     KEY_HOSTED_INTERVALS_TOMBSTONED, KEY_HOSTED_INTERVALS_UNAVAILABLE,
@@ -59,18 +59,26 @@ use tracing::{error, info, warn};
 use urlencoding::encode;
 use uuid::Uuid;
 
-use crate::connect_hosted::{validate_connect_token, ConnectPageQuery};
 use crate::connect_hosted_templates;
+use crate::connect_session::{session_from_cookie, session_from_token};
 use crate::hosted_page::{locale_for_reader, PageStrings};
 use crate::intervals_icu::{link_intervals_icu_account, IntervalsLinkError};
 use crate::oauth::authorizing_client_resolves;
 use crate::short_link::preferred_locale;
 use crate::AuthRoutesContext;
 
+/// Query parameters for the hosted Intervals.icu page.
+#[derive(Debug, Deserialize)]
+pub(crate) struct IntervalsPageQuery {
+    /// The picker page id: which of the browser's connect session cookies
+    /// the page reads. No credential.
+    pub p: Option<String>,
+}
+
 /// The form the hosted Intervals.icu page posts.
 #[derive(Deserialize)]
 pub(crate) struct IntervalsIcuConnectForm {
-    /// The signed connect link-token the page was opened with.
+    /// The connect session the page carries in its hidden field.
     #[serde(default)]
     pub token: String,
     /// Athlete id (e.g. `i123456`).
@@ -95,6 +103,8 @@ struct ConnectIdentity {
     user_id: Uuid,
     tenant_id: Uuid,
     channel: String,
+    /// The picker page the session belongs to, which the Back link returns to.
+    page_id: String,
 }
 
 impl ConnectIdentity {
@@ -120,8 +130,8 @@ impl ConnectIdentity {
     }
 }
 
-/// Verify a connect link-token and read its identity, or the catalogue key
-/// of the message the athlete is shown instead.
+/// Verify a connect session token and read its identity, or the catalogue
+/// key of the message the athlete is shown instead.
 fn connect_identity(
     resources: &AuthRoutesContext,
     token: &str,
@@ -129,11 +139,18 @@ fn connect_identity(
     if token.is_empty() {
         return Err(KEY_HOSTED_ERROR_MISSING_TOKEN);
     }
-    let claims: ProviderLinkTokenClaims =
-        validate_connect_token(resources, token).map_err(|e| {
-            warn!(error = %e, "Rejected hosted Intervals.icu form: invalid link-token");
+    let claims = session_from_token(resources, token)
+        .map_err(|e| {
+            warn!(error = %e, "Rejected hosted Intervals.icu form: no live connect session");
             KEY_HOSTED_ERROR_INVALID_LINK
-        })?;
+        })?
+        .claims;
+    identity_of(&claims)
+}
+
+/// The identity a verified connect session names, or the catalogue key of a
+/// malformed one.
+fn identity_of(claims: &ProviderLinkTokenClaims) -> Result<ConnectIdentity, &'static str> {
     let (Ok(user_id), Ok(tenant_id)) = (Uuid::parse_str(&claims.sub), Uuid::parse_str(&claims.tid))
     else {
         return Err(KEY_HOSTED_ERROR_MALFORMED_LINK);
@@ -141,7 +158,8 @@ fn connect_identity(
     Ok(ConnectIdentity {
         user_id,
         tenant_id,
-        channel: claims.channel,
+        channel: claims.channel.clone(),
+        page_id: claims.jti.clone(),
     })
 }
 
@@ -156,15 +174,27 @@ fn link_error_page(
     connect_hosted_templates::render_connect_error_page(&strings, message_key)
 }
 
-/// GET `/providers/connect/intervals_icu?token=...` — the authorization and
-/// the API-key form.
+/// GET `/providers/connect/intervals_icu` — the authorization and the
+/// API-key form, opened from the connect session cookie of the picker page
+/// `?p=` names.
 pub(crate) async fn handle_intervals_icu_form_page(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
-    Query(query): Query<ConnectPageQuery>,
+    Query(query): Query<IntervalsPageQuery>,
 ) -> Response {
-    let token = query.token.unwrap_or_default();
-    match connect_identity(&resources, token.expose_secret()) {
+    let session = query
+        .p
+        .as_deref()
+        .and_then(|page_id| session_from_cookie(&resources, &headers, page_id));
+    let Some(session) = session else {
+        let message_key = if query.p.is_some() {
+            KEY_HOSTED_ERROR_LINK_ALREADY_OPENED
+        } else {
+            KEY_HOSTED_ERROR_MISSING_TOKEN
+        };
+        return Html(link_error_page(&resources, &headers, message_key)).into_response();
+    };
+    match identity_of(&session.claims) {
         Ok(identity) => {
             let locale = identity.locale(&resources).await;
             let offers_authorize = identity.offers_authorize(&resources).await;
@@ -176,15 +206,19 @@ pub(crate) async fn handle_intervals_icu_form_page(
                 "Rendered hosted Intervals.icu connect form"
             );
             let strings = PageStrings::new(&resources.messaging_strings, locale);
-            Html(connect_hosted_templates::render_intervals_icu_form(
-                &strings,
-                token.expose_secret(),
-                &identity.channel,
-                offers_authorize,
-                "",
-                "",
-            ))
-            .into_response()
+            (
+                [(header::CACHE_CONTROL, "no-store")],
+                Html(connect_hosted_templates::render_intervals_icu_form(
+                    &strings,
+                    session.token.expose_secret(),
+                    &identity.page_id,
+                    &identity.channel,
+                    offers_authorize,
+                    "",
+                    "",
+                )),
+            )
+                .into_response()
         }
         Err(message_key) => {
             Html(link_error_page(&resources, &headers, message_key)).into_response()
@@ -224,13 +258,13 @@ pub(crate) async fn handle_intervals_icu_form_submit(
                 channel = %identity.channel,
                 "Hosted connect: Intervals.icu linked"
             );
-            // The token rides along so the success page is written in the
-            // athlete's locale too.
+            // The athlete's locale rides along so the success page is written
+            // in it too; the token never goes into a URL (carnet#1874).
             let location = format!(
-                "/providers/connect/success?channel={}&target={}&token={}",
+                "/providers/connect/success?channel={}&target={}&locale={}",
                 encode(&identity.channel),
                 INTERVALS_ICU,
-                encode(&form.token)
+                encode(&identity.locale(&resources).await)
             );
             (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
         }
@@ -282,9 +316,13 @@ async fn refused_form(
     let strings = PageStrings::new(&resources.messaging_strings, locale);
     (
         status,
+        // The form embeds the session again: kept out of every cache, as its
+        // first render is.
+        [(header::CACHE_CONTROL, "no-store")],
         Html(connect_hosted_templates::render_intervals_icu_form(
             &strings,
             &form.token,
+            &identity.page_id,
             &identity.channel,
             offers_authorize,
             form.athlete_id.trim(),

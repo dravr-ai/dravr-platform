@@ -317,6 +317,15 @@ export async function applyTestStubs(page: Page) {
       body: JSON.stringify({ units: update?.units === 'imperial' ? 'imperial' : 'metric' }),
     });
   });
+  // The Routines section of Settings (carnet#1793): no routine until a spec
+  // serves its own list with `mockRoutines`.
+  await page.route('**/api/routines', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ routines: [], active_custom: 0, max_active_custom: 3 }),
+    });
+  });
   await page.route('**/api/me/activities/recent**', async (route) => {
     await route.fulfill({
       status: 200,
@@ -327,6 +336,42 @@ export async function applyTestStubs(page: Page) {
   await page.route('**/api/me/calendar**', (route) =>
     fulfillCalendar(route, { today: new Date().toISOString().slice(0, 10), plan: null }),
   );
+  // The athlete's own Plan tab (carnet#1843), which the user sweep opens from
+  // the rail: no plan yet, no service taking workouts, no change made, no
+  // family offered. `own-plan-mocks.ts` serves a whole plan; its routes,
+  // registered later, win.
+  await page.route('**/api/me/plan**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const now = new Date().toISOString();
+    const body =
+      path === '/api/me/plan/families'
+        ? { families: [] }
+        : path === '/api/me/plan/history'
+          ? { events: [] }
+          : path === '/api/me/plan/thread'
+            ? {
+                conversation: {
+                  id: 'conv-own-plan',
+                  title: 'My plan',
+                  agent_id: null,
+                  group_id: null,
+                  plan_thread: true,
+                  message_count: 0,
+                  created_at: now,
+                  updated_at: now,
+                },
+                opened: false,
+              }
+            : {
+                today: now.slice(0, 10),
+                live: null,
+                draft: null,
+                proposed_dates: [],
+                proposals: [],
+                pending_send: { send_available: false, reason: 'no_provider', destination: null, entries: [] },
+              };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
   await page.route('**/api/me/activities/*/*/route', async (route) => {
     await route.fulfill({
       status: 200,
@@ -413,7 +458,12 @@ export async function fulfillCalendar(route: Route, mock: CalendarMock) {
   const to = url.searchParams.get('to') ?? mock.today;
   const historyStart = mock.historyStart ?? civilDaysAfter(mock.today, -180);
   const activities = startedRows(mock.activities)
-    .map((activity) => ({ date: activity.start_date.slice(0, 10), activity }))
+    .map((activity) => {
+      // A mock may name the family the server pairs the activity by; the
+      // server sends it on the entry, null for a sport outside the families.
+      const { family_sport: family = null, ...rest } = activity as typeof activity & { family_sport?: string | null };
+      return { date: activity.start_date.slice(0, 10), activity: rest, family_sport: family };
+    })
     .filter((entry) => entry.date >= from && entry.date <= to && entry.date >= historyStart)
     .sort((a, b) => a.activity.start_date.localeCompare(b.activity.start_date));
   const planWeeks =
@@ -422,7 +472,15 @@ export async function fulfillCalendar(route: Route, mock: CalendarMock) {
   await route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ today: mock.today, from, to, history_start: historyStart, activities, plan_weeks: planWeeks }),
+    body: JSON.stringify({
+      today: mock.today,
+      time_zone: 'America/Toronto',
+      from,
+      to,
+      history_start: historyStart,
+      activities,
+      plan_weeks: planWeeks,
+    }),
   });
 }
 
@@ -686,6 +744,10 @@ export async function setupDashboardMocks(page: Page, userOptions: UserOptions =
   // it. Registered after the list route so it wins the more specific path.
   await page.route('**/api/chat/conversations/*/read', async (route) => {
     await route.fulfill({ status: 204, body: '' });
+  });
+  // The own plan thread the Plan tab's Dravr tab opens (carnet#1843): nothing said yet.
+  await page.route('**/api/chat/conversations/conv-own-plan/messages**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: [] }) });
   });
 
   // Mock user OAuth apps endpoint

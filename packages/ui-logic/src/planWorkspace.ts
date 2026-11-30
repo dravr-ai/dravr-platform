@@ -82,6 +82,7 @@ const CHANGE_KIND_KEY: Record<PlanChangeKind, string> = {
   agent_draft: 'plan.workspace.history.agentDraft',
   publish: 'plan.workspace.history.publish',
   discard: 'plan.workspace.history.discard',
+  kept_at_default: 'plan.workspace.history.keptAtDefault',
 };
 
 /** How many dates a history line names before it counts the rest. */
@@ -180,15 +181,29 @@ export interface PlanHistoryWords {
  * over a fortnight stays one line.
  */
 export function planHistoryLine(event: PlanChangeEvent, words: PlanHistoryWords): PlanHistoryLine {
-  const { t, language, agentName } = words;
+  const who = event.source === 'coach' ? words.t('chat.senderYou') : words.agentName;
+  return historyLine(event, who, words.t(CHANGE_KIND_KEY[event.kind]), words);
+}
+
+/**
+ * A history line once its reader has said who made the change and what it
+ * was — the part a coach's plan and an athlete's own plan word alike: the
+ * time for a change of the reader's today, the short date for an older one,
+ * then the first dates it touched with the rest counted.
+ */
+export function historyLine(
+  event: { created_at: string; dates: readonly string[] },
+  who: string,
+  label: string,
+  words: Pick<PlanHistoryWords, 't' | 'language' | 'now'>,
+): PlanHistoryLine {
+  const { t, language } = words;
   const now = words.now ?? new Date();
   const at = new Date(instantMs(event.created_at));
   const sameDay = !Number.isNaN(at.getTime()) && localToday(at) === localToday(now);
   const when = sameDay
     ? formatInstant(event.created_at, language, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     : formatInstant(event.created_at, language, { day: 'numeric', month: 'short' });
-  const who = event.source === 'coach' ? t('chat.senderYou') : agentName;
-  const label = t(CHANGE_KIND_KEY[event.kind]);
   if (event.dates.length === 0) return { when, who, what: label };
   const named = event.dates
     .slice(0, HISTORY_DATES_NAMED)

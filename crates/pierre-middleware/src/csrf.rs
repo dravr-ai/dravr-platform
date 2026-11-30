@@ -40,9 +40,12 @@ const CSRF_EXEMPT_PATHS: &[&str] = &[
     // carries its own synchronizer token, which the consent handler checks.
     "/oauth2/consent",
     // The hosted Intervals.icu connect form: an HTML form cannot send the
-    // header, and the signed connect link-token it posts in its body is what
+    // header, and the connect session it posts in its body is what
     // authorizes it — a cross-site page cannot hold that token.
     "/providers/connect/intervals_icu",
+    // The hosted connect picker's OAuth start: a form POST authorized by the
+    // connect session in its body, which a cross-site page cannot hold.
+    "/api/providers/connect/oauth-init",
 ];
 
 /// Validate the CSRF token on a state-changing HTTP request.

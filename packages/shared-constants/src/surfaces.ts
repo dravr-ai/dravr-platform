@@ -93,6 +93,19 @@ export const USER_SURFACES: readonly UserSurface[] = [
     blocks: CHAT_BLOCKS,
   },
   {
+    // The athlete's own plan: the fortnight on a calendar, ideas to fill it,
+    // the send to their calendar, and the plan conversation with Dravr beside
+    // it (carnet#1843). A coach who does not train, and an admin in the admin
+    // console, have no own plan and see no « Plan ».
+    id: 'plan',
+    label: 'Plan',
+    web: 'plan',
+    mobile: null,
+    webNav: 'Plan',
+    blocks: CHAT_BLOCKS,
+    why: 'Web first: the phone app (dravr-pitoune) gets its own plan surface in Phase 4 (carnet#1844). Until then the phone shows the plan card on Home.',
+  },
+  {
     // The rooms the athlete shares with other people. Web calls it Groups and
     // keeps the `chat` id and route, so every `#chat/<id>` link still lands;
     // the mobile Chat tab holds every thread, rooms and one-to-one alike.

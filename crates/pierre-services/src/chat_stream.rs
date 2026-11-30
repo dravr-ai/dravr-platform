@@ -64,6 +64,11 @@ pub struct TurnProgress {
     /// `"InProgress"`, `"Completed"`, `"Failed"`) for a tool — plus
     /// [`TOOL_STATUS_NOT_RUN`], which the platform's own tool loops add.
     pub status: String,
+    /// For a tool call, what the step does for the athlete, as a catalogue
+    /// key (`chat.turn.step.*`) the server chose from the tool
+    /// (`pierre_tool_runtime::turn_step::for_tool`); `None` for a stage. A client
+    /// translates it and never maps the tool name itself (carnet#1887).
+    pub step: Option<&'static str>,
 }
 
 impl TurnProgress {
@@ -75,17 +80,20 @@ impl TurnProgress {
             id: name.to_owned(),
             title: name.to_owned(),
             status: status.to_owned(),
+            step: None,
         }
     }
 
-    /// A tool call observed by the tool loop.
+    /// A tool call observed by the tool loop, as step `step` (its catalogue
+    /// key).
     #[must_use]
-    pub const fn tool(id: String, title: String, status: String) -> Self {
+    pub const fn tool(id: String, title: String, status: String, step: &'static str) -> Self {
         Self {
             kind: ProgressKind::Tool,
             id,
             title,
             status,
+            step: Some(step),
         }
     }
 }
@@ -186,16 +194,18 @@ impl TurnEvent {
     #[must_use]
     pub fn frame(self) -> (&'static str, String) {
         match self {
-            Self::Progress(progress) => (
-                "progress",
-                json!({
+            Self::Progress(progress) => {
+                let mut frame = json!({
                     "kind": progress.kind.as_str(),
                     "id": progress.id,
                     "title": progress.title,
                     "status": progress.status,
-                })
-                .to_string(),
-            ),
+                });
+                if let (Some(step), Value::Object(fields)) = (progress.step, &mut frame) {
+                    fields.insert("step".to_owned(), Value::from(step));
+                }
+                ("progress", frame.to_string())
+            }
             Self::ProseDelta(delta) => ("delta", json!({ "delta": delta }).to_string()),
             Self::ProseRetract => ("retract", json!({}).to_string()),
             Self::Block(block) => ("block", block.to_string()),
@@ -222,3 +232,53 @@ impl TurnEvent {
 /// surfaces as a benign send error upstream), and so the terminal event rides
 /// the same ordered channel as everything before it.
 pub type TurnEventSink = mpsc::UnboundedSender<TurnEvent>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn progress_frame(progress: TurnProgress) -> Value {
+        let (name, data) = TurnEvent::Progress(progress).frame();
+        assert_eq!(
+            name, "progress",
+            "a bug: progress rides the `progress` frame"
+        );
+        serde_json::from_str(&data).expect("progress frame is JSON")
+    }
+
+    #[test]
+    fn a_tool_frame_carries_its_step_key_beside_the_tool_name() {
+        let frame = progress_frame(TurnProgress::tool(
+            "call-1".to_owned(),
+            "get_training_plan".to_owned(),
+            TOOL_STATUS_IN_PROGRESS.to_owned(),
+            "chat.turn.step.readPlan",
+        ));
+        assert_eq!(
+            frame,
+            json!({
+                "kind": "tool",
+                "id": "call-1",
+                "title": "get_training_plan",
+                "status": "InProgress",
+                "step": "chat.turn.step.readPlan",
+            }),
+            "a bug: the tool frame carries its step beside the tool id"
+        );
+    }
+
+    #[test]
+    fn a_stage_frame_carries_no_step() {
+        let frame = progress_frame(TurnProgress::stage("prompt_assembly", STAGE_STATUS_STARTED));
+        assert_eq!(
+            frame,
+            json!({
+                "kind": "stage",
+                "id": "prompt_assembly",
+                "title": "prompt_assembly",
+                "status": "started",
+            }),
+            "a bug: a stage frame names no step"
+        );
+    }
+}

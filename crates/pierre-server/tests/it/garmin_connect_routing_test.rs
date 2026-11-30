@@ -181,7 +181,7 @@ async fn picker_page(resources: &Arc<ServerContext>, user_id: Uuid, tenant: Tena
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
     .await;
     assert_eq!(resp.status(), 200);
     resp.text()
@@ -327,8 +327,14 @@ async fn a_garmin_oauth_start_with_1000_seats_used_falls_back_to_the_usr_pwd_con
     );
     let location = resp.header("location").unwrap_or_default();
     assert!(
-        location.contains("/providers/connect?token="),
-        "a full pool sends the athlete back to the picker, not to Garmin: {location}"
+        location.contains("/providers/connect?p=") && !location.contains("token="),
+        "a full pool sends the athlete back to the picker, not to Garmin, with no token: {location}"
+    );
+    assert!(
+        resp.header_all("set-cookie")
+            .iter()
+            .any(|cookie| cookie.starts_with("dravr_connect_")),
+        "the chat-sent start stores the session the picker re-opens from"
     );
     let page = picker_page(&resources, user_id, tenant).await;
     assert!(

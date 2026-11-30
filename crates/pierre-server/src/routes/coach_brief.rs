@@ -14,6 +14,12 @@
 //!   acting on that athlete's item when a brief in the last 24 hours listed
 //!   them. Marking an item Handled counts the same way, from
 //!   `POST /api/coach/attention/dismiss`.
+//! - `GET /api/coach/brief/digest` — the morning digest as it stands now
+//!   (carnet#1856): the day's check-ins and each proposal waiting on the
+//!   coach, with its evidence and its « Valider » / « Garder » labels.
+//! - `POST /api/coach/brief/decisions` — the coach's call on one athlete's
+//!   proposal: `validate` publishes it, `keep` keeps their plan on every
+//!   proposed date.
 //!
 //! Only a coach who may read a roster reaches any of them. The brief is the
 //! built-in routine the engine gives every coach; a coach the engine has not
@@ -27,21 +33,29 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use dravr_tronc::dates::Timestamp;
-use pierre_core::errors::{AppError, AppResult};
+use dravr_tronc::dates::{CivilDate, Timestamp};
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{
     BriefSettings, Routine, RoutineKind, RoutineRun, RoutineScope, RoutineState, RoutineTrigger,
     RunOutcome, Schedule, TenantId, Weekdays, MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR,
 };
-use pierre_database::repositories::RoutineChange;
+use pierre_database::repositories::{CoachReadSurface, NewBuiltinRoutine, RoutineChange};
 use pierre_middleware::AuthenticatedUser;
 use pierre_services::coach_attention::AttentionKind;
+use pierre_services::coach_plan_draft::DraftState;
+use pierre_services::locale::resolve_user_locale;
+use pierre_tool_runtime::first_party_tools::EXTERNAL_TRANSPORT_REASON;
+use pierre_tool_runtime::implementations::training_plans_output::CalendarPushOutcome;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tracing::info;
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
-use crate::routes::coach_roster::roster_groups;
+use crate::routes::coach_roster::{roster_groups, RosterReader, RosterWindow};
+use crate::services::coach_digest::{
+    decide, read_digest, Decided, Decision, DigestView, DigestWords,
+};
 use crate::services::morning_brief::{record_acted, ActedOn};
 
 /// The brief as To handle shows it.
@@ -74,12 +88,10 @@ pub struct BriefRun {
     pub not_sharing: u32,
     /// How many it left out because their data could not be read.
     pub unreadable: u32,
-    /// How many it did not check for missed sessions because a calendar
-    /// could not be read (carnet#1792).
-    pub missed_unreadable: u32,
-    /// How many it did not check for missed sessions because they switched
-    /// the check off.
-    pub missed_off: u32,
+    /// How many it did not check for missed sessions (carnet#1792): one
+    /// count, never split by why, so the coach cannot tell an athlete who
+    /// switched the check off from one whose calendar could not be read.
+    pub missed_unchecked: u32,
 }
 
 impl From<RoutineRun> for BriefRun {
@@ -90,8 +102,7 @@ impl From<RoutineRun> for BriefRun {
             items: run.items,
             not_sharing: run.left_out.not_sharing,
             unreadable: run.left_out.unreadable,
-            missed_unreadable: run.left_out.missed_unreadable,
-            missed_off: run.left_out.missed_off,
+            missed_unchecked: run.left_out.missed_unchecked(),
         }
     }
 }
@@ -117,6 +128,71 @@ pub struct OpenedRequest {
     pub athlete_user_id: Uuid,
 }
 
+/// `POST /api/coach/brief/decisions`.
+#[derive(Debug, Deserialize)]
+pub struct DecisionRequest {
+    /// The athlete whose proposal the coach decides.
+    pub athlete_user_id: Uuid,
+    /// `validate` or `keep`.
+    pub decision: Decision,
+}
+
+/// What a decision did.
+#[derive(Debug, Serialize)]
+pub struct DecisionResponse {
+    /// The decision as it landed: `validate` or `keep`.
+    pub decision: Decision,
+    /// The dates the proposal named, ascending.
+    pub dates: Vec<CivilDate>,
+    /// For `validate`: whether the athlete was told of the published plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub athlete_notified: Option<bool>,
+    /// For `validate`: whether the athlete's room was told.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub posted_in_room: Option<bool>,
+    /// For `validate`: the plan put on the athlete's calendar, or why not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar_push: Option<CalendarPushOutcome>,
+    /// The digest as it stands after the decision.
+    pub digest: DigestView,
+}
+
+/// The 409 of a validation the athlete's plan moved under.
+#[derive(Debug, Serialize)]
+struct DecisionConflict {
+    /// `plan_publish_conflict`.
+    error_code: &'static str,
+    /// The refusal for an API caller.
+    message: &'static str,
+    /// The same code, as every refusal's `details.reason`.
+    details: ConflictReason,
+    /// The draft's standing, as the workspace's publish reports it.
+    #[serde(flatten)]
+    state: DraftState,
+}
+
+/// The `details` of a [`DecisionConflict`].
+#[derive(Debug, Serialize)]
+struct ConflictReason {
+    /// `plan_publish_conflict`.
+    reason: &'static str,
+}
+
+/// The code of a validation refused because the athlete's plan moved under
+/// the draft: the workspace publish's own code.
+const PLAN_PUBLISH_CONFLICT: &str = "plan_publish_conflict";
+
+/// The refusal of the digest to an outside client: it carries athletes'
+/// check-ins, wellness and the coach's drafts, read on Dravr's own surfaces.
+fn digest_outside() -> AppError {
+    let mut error = AppError::new(
+        ErrorCode::PermissionDenied,
+        "The morning digest is read in Dravr's own app or channels, not over this interface.",
+    );
+    error.details = Some(Box::new(json!({ "reason": EXTERNAL_TRANSPORT_REASON })));
+    error
+}
+
 /// Mount-helper for the brief's routes.
 #[derive(Debug)]
 pub struct CoachBriefRoutes;
@@ -128,6 +204,10 @@ impl CoachBriefRoutes {
         Router::new()
             .route("/api/coach/brief", get(handle_get).put(handle_put))
             .route("/api/coach/brief/opened", post(handle_opened))
+            // LIMITATION(registre#1902): /api/coach/brief/digest has no caller in this tree until the native coach shell reads it
+            .route("/api/coach/brief/digest", get(handle_digest))
+            // LIMITATION(registre#1902): /api/coach/brief/decisions has no caller in this tree until the native coach shell sends it
+            .route("/api/coach/brief/decisions", post(handle_decision))
             .with_state(resources)
     }
 }
@@ -160,8 +240,26 @@ pub async fn handle_put(
     Json(change): Json<BriefChange>,
 ) -> Result<Response, AppError> {
     let coach = auth.into_inner().user_id;
-    let repos = &resources.common.repos;
-    roster_groups(repos, coach).await?;
+    roster_groups(&resources.common.repos, coach).await?;
+    let routine = coach_brief(&resources, coach).await?;
+    let updated = change_brief(&resources, &routine, &change).await?;
+    let body = respond(&resources, &updated).await?;
+    Ok((StatusCode::OK, Json(body)).into_response())
+}
+
+/// Apply `change` to the brief `routine` and schedule it afresh when its
+/// state or hour moved: the one path a brief is changed by, from To handle
+/// and from the Routines list alike. The brief as it now stands.
+///
+/// # Errors
+///
+/// Invalid input for an hour before 05:00 or past 23; the repository error
+/// otherwise.
+pub(crate) async fn change_brief(
+    resources: &ServerContext,
+    routine: &Routine,
+    change: &BriefChange,
+) -> AppResult<Routine> {
     if let Some(hour) = change.hour {
         if !(NO_WAKE_BEFORE_HOUR..24).contains(&hour) {
             return Err(AppError::invalid_input(format!(
@@ -169,9 +267,9 @@ pub async fn handle_put(
             )));
         }
     }
-    let routine = coach_brief(&resources, coach).await?;
-    let before = Current::of(&routine);
-    let after = before.changed_by(&change);
+    let repos = &resources.common.repos;
+    let before = Current::of(routine);
+    let after = before.changed_by(change);
     let now = Timestamp::now();
     let applied = RoutineChange {
         state: after.state,
@@ -182,21 +280,24 @@ pub async fn handle_put(
         .routines
         .update_routine(routine.tenant_id, routine.id, &applied, now)
         .await?;
-    report_changes(&routine, &before, &after);
+    report_changes(routine, &before, &after);
     if (after.state, after.hour) != (before.state, before.hour) {
         if let Some(engine) = resources.mcp.routines.get() {
             engine
-                .reschedule(routine.tenant_id, coach, RoutineKind::MorningBrief, now)
+                .reschedule(
+                    routine.tenant_id,
+                    routine.owner_user_id,
+                    RoutineKind::MorningBrief,
+                    now,
+                )
                 .await;
         }
     }
-    let updated = repos
+    repos
         .routines
         .routine(routine.tenant_id, routine.id)
         .await?
-        .ok_or_else(|| AppError::not_found("Morning brief"))?;
-    let body = respond(&resources, &updated).await?;
-    Ok((StatusCode::OK, Json(body)).into_response())
+        .ok_or_else(|| AppError::not_found("Morning brief"))
 }
 
 /// `POST /api/coach/brief/opened` — 204 whether or not a brief listed them.
@@ -215,6 +316,115 @@ pub async fn handle_opened(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+/// `GET /api/coach/brief/digest`: the digest as the brief would carry it
+/// now, in the coach's locale.
+///
+/// # Errors
+///
+/// 403 when the caller may not read a roster or is an outside client; the
+/// repository error otherwise.
+pub async fn handle_digest(
+    State(resources): State<Arc<ServerContext>>,
+    auth: AuthenticatedUser,
+) -> Result<Response, AppError> {
+    let auth = auth.into_inner();
+    if auth.acts_for_outside_client() {
+        return Err(digest_outside());
+    }
+    let digest = current_digest(&resources, auth.user_id).await?;
+    Ok((StatusCode::OK, Json(digest)).into_response())
+}
+
+/// `POST /api/coach/brief/decisions`: the coach's call on one athlete's
+/// proposal, answered with the digest as it stands after it.
+///
+/// # Errors
+///
+/// 403 when the caller may not read a roster, may not act for the athlete,
+/// or is an outside client; 404 `nothing_pending` when no proposal of the
+/// athlete's waits on the coach; 409 `plan_publish_conflict` when the
+/// athlete's plan moved under the draft (nothing published); the repository
+/// and publish errors otherwise.
+pub async fn handle_decision(
+    State(resources): State<Arc<ServerContext>>,
+    auth: AuthenticatedUser,
+    Json(request): Json<DecisionRequest>,
+) -> Result<Response, AppError> {
+    let auth = auth.into_inner();
+    roster_groups(&resources.common.repos, auth.user_id).await?;
+    let decided = decide(&resources, &auth, request.athlete_user_id, request.decision).await?;
+    let (dates, published) = match decided {
+        Decided::Validated { dates, report } => (dates, Some(report)),
+        Decided::Kept { dates } => (dates, None),
+        Decided::Conflict(state) => {
+            let body = DecisionConflict {
+                error_code: PLAN_PUBLISH_CONFLICT,
+                message: "The athlete's plan changed under this draft; open their workspace to \
+                          publish over their changes",
+                details: ConflictReason {
+                    reason: PLAN_PUBLISH_CONFLICT,
+                },
+                state,
+            };
+            return Ok((StatusCode::CONFLICT, Json(body)).into_response());
+        }
+        Decided::NothingPending => {
+            let mut error = AppError::not_found("A proposal waiting on you for this athlete");
+            error.details = Some(Box::new(json!({ "reason": "nothing_pending" })));
+            return Err(error);
+        }
+        Decided::NotCoached => {
+            let mut error = AppError::new(
+                ErrorCode::PermissionDenied,
+                "You do not coach this athlete, or they do not share their training with you",
+            );
+            error.details = Some(Box::new(json!({ "reason": "not_coached" })));
+            return Err(error);
+        }
+    };
+    let digest = current_digest(&resources, auth.user_id).await?;
+    let response = DecisionResponse {
+        decision: request.decision,
+        dates,
+        athlete_notified: published.as_ref().map(|r| r.published.athlete_notified),
+        posted_in_room: published.as_ref().map(|r| r.room_post.in_room),
+        calendar_push: published.map(|r| r.calendar_push),
+        digest,
+    };
+    Ok((StatusCode::OK, Json(response)).into_response())
+}
+
+/// The digest of `coach`'s roster now, in their locale: the roster read as
+/// To handle reads it, under the coach-read gate, recorded on each sharer's
+/// log as Coach Home's.
+async fn current_digest(resources: &Arc<ServerContext>, coach: Uuid) -> AppResult<DigestView> {
+    let repos = &resources.common.repos;
+    let groups = roster_groups(repos, coach).await?;
+    let reader = RosterReader {
+        coach,
+        outside: false,
+        surface: CoachReadSurface::Roster,
+        for_model: false,
+    };
+    let roster = reader.read(resources, &groups, RosterWindow::ALL).await?;
+    let now = Timestamp::now();
+    let findings = read_digest(
+        resources,
+        coach,
+        &roster.athletes,
+        &roster.refused,
+        CoachReadSurface::Roster,
+        now,
+    )
+    .await;
+    let locale = resolve_user_locale(repos.users.as_ref(), coach).await;
+    let words = DigestWords {
+        strings: &resources.mcp.messaging_strings_registry,
+        locale: &locale,
+    };
+    Ok(findings.view(words))
+}
+
 /// What a brief's settings are, before or after a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Current {
@@ -229,9 +439,8 @@ impl Current {
     fn of(routine: &Routine) -> Self {
         let hour = routine
             .trigger
-            .map_or(MORNING_BRIEF_HOUR, |trigger| match trigger {
-                RoutineTrigger::Schedule(schedule) => schedule.hour(),
-            });
+            .and_then(RoutineTrigger::schedule)
+            .map_or(MORNING_BRIEF_HOUR, Schedule::hour);
         Self {
             state: routine.state,
             hour,
@@ -291,14 +500,14 @@ async fn coach_brief(resources: &ServerContext, coach: Uuid) -> AppResult<Routin
     let now = Timestamp::now();
     repos
         .routines
-        .ensure_builtin_routine(
-            home,
-            coach,
-            RoutineKind::MorningBrief,
-            RoutineScope::Roster,
-            schedule,
-            now,
-        )
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: home,
+            owner: coach,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(schedule),
+            at: now,
+        })
         .await?;
     if let Some(engine) = resources.mcp.routines.get() {
         engine
@@ -318,7 +527,7 @@ async fn respond(resources: &ServerContext, routine: &Routine) -> AppResult<Brie
     let last_run = resources
         .common
         .repos
-        .routines
+        .routine_runs
         .last_run(routine.tenant_id, routine.id)
         .await?;
     Ok(BriefResponse {

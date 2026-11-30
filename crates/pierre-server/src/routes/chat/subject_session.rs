@@ -88,7 +88,7 @@ use pierre_services::coach_plan_draft::CoachDraftTarget;
 use pierre_tool_runtime::implementations::coach_session_editor::{
     add_draft_session, preview_session, remove_draft_day, restore_draft_day, revert_draft_date,
     save_draft_coach_call, save_draft_day, save_draft_hand_day, thread_families, DraftDayOutcome,
-    EditorThread, EditorWords, SessionAt,
+    EditorThread, EditorWords, PlanEditor, SessionAt,
 };
 use pierre_tool_runtime::implementations::plan_scope::PlanWriter;
 use uuid::Uuid;
@@ -99,7 +99,7 @@ use crate::tools::runtime_adapter::into_runtime;
 
 use super::common::{get_tenant_id, refusal, refuse_external_coach_write};
 use super::dto::{
-    AddSessionRequest, CoachCallRequest, DraftSessionRequest, FamilyCatalogueResponse,
+    AddSessionRequest, CallRequest, DraftSessionRequest, FamilyCatalogueResponse,
     HandSessionRequest, SessionExpectRequest, SessionPreviewRequest,
 };
 use super::subject_plan::{
@@ -116,7 +116,7 @@ fn invalid_date(raw: &str) -> AppError {
 }
 
 /// `raw` as a plan date, or the 400 naming it.
-fn plan_date(raw: &str) -> Result<CivilDate, AppError> {
+pub(super) fn plan_date(raw: &str) -> Result<CivilDate, AppError> {
     parse_plan_date(raw).ok_or_else(|| invalid_date(raw))
 }
 
@@ -175,7 +175,7 @@ pub(super) async fn preview_subject_session(
     let date = plan_date(&request.date)?;
     record_thread_read(&resources, &thread.access, auth.user_id).await?;
     let locale = coach_locale(&resources, auth.user_id, query.locale.as_deref()).await?;
-    let editor = editor_thread(&resources, &auth, &thread).await?;
+    let editor = PlanEditor::Coach(editor_thread(&resources, &auth, &thread).await?);
     let words = EditorWords {
         strings: &resources.mcp.messaging_strings_registry,
         locale: &locale,
@@ -228,12 +228,12 @@ async fn day_write(
 /// `refused` answered with `status`: a 422 when the request is well formed
 /// and names a real day and the plan has nothing to apply it to, a 409 when
 /// the session it names moved.
-fn answered(status: StatusCode, refused: AppError) -> Response {
+pub(super) fn answered(status: StatusCode, refused: AppError) -> Response {
     (status, Json(ErrorResponse::from(refused))).into_response()
 }
 
 /// A 422 naming `reason`.
-fn unprocessable(reason: &str, message: &str) -> Response {
+pub(super) fn unprocessable(reason: &str, message: &str) -> Response {
     answered(
         StatusCode::UNPROCESSABLE_ENTITY,
         refusal(ErrorCode::InvalidInput, reason, message),
@@ -300,6 +300,14 @@ async fn day_write_answer(
             return Ok(unprocessable(
                 "date_full",
                 &format!("{date} already holds {MAX_SESSIONS_PER_DATE} sessions"),
+            ));
+        }
+        // Only the athlete's own add and move refuse a date by when it is,
+        // and only their own call refuses a call someone else made; the
+        // coach's draft writes never answer any of them.
+        DraftDayOutcome::PastDate | DraftDayOutcome::SameDate | DraftDayOutcome::CoachCall => {
+            return Err(AppError::internal(
+                "a coach's draft write answered an outcome only the athlete's own writes give",
             ));
         }
     }
@@ -469,7 +477,7 @@ pub(super) async fn put_subject_draft_coach_call(
     auth: AuthenticatedUser,
     Path((conversation_id, raw_date, position)): Path<(String, String, u32)>,
     Query(query): Query<TrainingPlanQuery>,
-    Json(request): Json<CoachCallRequest>,
+    Json(request): Json<CallRequest>,
 ) -> Result<Response, AppError> {
     let write = day_write(&resources, &auth, &conversation_id, &raw_date).await?;
     let at = SessionAt {

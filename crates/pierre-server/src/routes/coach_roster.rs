@@ -44,7 +44,6 @@
 //! scoped to the athlete's own tenant by the coaching gate.
 
 use std::collections::{BTreeSet, HashMap};
-use std::iter;
 use std::sync::Arc;
 
 use axum::{
@@ -56,11 +55,12 @@ use axum::{
 };
 use std::time::Duration;
 
+use dravr_colleur::claims::ClaimStatus;
+use dravr_tronc::dates::civil_clock;
 use dravr_tronc::dates::{CivilDate, Timestamp, Zone};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use pierre_config::coach_home::CoachHomeConfig;
 use pierre_core::ai_policy::ProviderTerms;
-use pierre_core::civil_time;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::groups::{CoachingGroup, MemberFitnessSnapshot};
 use pierre_core::models::TenantId;
@@ -68,7 +68,7 @@ use pierre_database::repositories::training_plans::DraftOwner;
 use pierre_database::repositories::CoachReadSurface;
 use pierre_database::RepositoryRegistry;
 use pierre_memory::training_plans::{parse_plan_date, GoalRace, RacePriority, TrainingPlan};
-use pierre_memory::{ClaimStatus, PlanPhase};
+use pierre_memory::PlanPhase;
 use pierre_middleware::AuthenticatedUser;
 use pierre_providers::ai_scope;
 use pierre_services::athlete_clock::athlete_zone;
@@ -88,7 +88,9 @@ use pierre_services::missed_sessions::PlannedVsDone;
 use pierre_tool_runtime::coach_roster::{
     fetch_page_snapshots, gate_page_reads, read_snapshot, RosterReading,
 };
-use pierre_tool_runtime::missed_session_check::{check_missed_sessions, MissedCheckRequest};
+use pierre_tool_runtime::missed_session_check::{
+    check_sessions, MissedCheckRequest, SessionChecks,
+};
 use pierre_tool_runtime::runtime::ToolRuntime;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -147,8 +149,9 @@ pub struct RosterPlan {
     pub week: Option<u32>,
     /// Weeks the season's phases span.
     pub weeks_total: u32,
-    /// The goal race.
-    pub goal_race: RosterRace,
+    /// The goal race; `null` for a season the athlete started with no race
+    /// yet (carnet#1841).
+    pub goal_race: Option<RosterRace>,
     /// The rest of the race calendar, in date order: a second A race is a
     /// second peak; B and C races are context.
     pub races: Vec<RosterRace>,
@@ -556,17 +559,18 @@ struct PageRead<'a> {
 }
 
 impl PageRead<'_> {
-    /// The missed-session check of the sharer `access` names, read under the
-    /// page's AI rules and bounded by [`MISSED_CHECK_TIMEOUT`]. A check that
-    /// fails or runs out of time could not read the athlete's calendars: it
-    /// is unreadable, never a miss and never a failed roster.
-    async fn missed_sessions(
+    /// The session checks of the sharer `access` names, read under the page's
+    /// AI rules and bounded by [`MISSED_CHECK_TIMEOUT`]. Checks that fail or
+    /// run out of time could not read the athlete's calendars or activities:
+    /// each one the athlete keeps on is unreadable, never a finding and never
+    /// a failed roster.
+    async fn session_checks(
         &self,
         access: &CoachedAthleteAccess,
         zone: &Zone,
         today: CivilDate,
         plan_read: bool,
-    ) -> PlannedVsDone {
+    ) -> SessionChecks {
         let request = MissedCheckRequest {
             coach: self.coach,
             access,
@@ -581,7 +585,7 @@ impl PageRead<'_> {
         // Boxed: the calendar reads behind it make a large future.
         let check = time::timeout(
             MISSED_CHECK_TIMEOUT,
-            Box::pin(check_missed_sessions(self.runtime, request)),
+            Box::pin(check_sessions(self.runtime, request)),
         );
         let checked = if self.reader.for_model {
             ai_scope::for_model(check).await
@@ -595,24 +599,24 @@ impl PageRead<'_> {
                     coach = %self.coach,
                     athlete = %access.athlete_user_id,
                     error = %e,
-                    "missed-session check failed; counted as unreadable"
+                    "session checks failed; counted as unreadable"
                 );
-                PlannedVsDone::Unreadable
+                SessionChecks::unreadable(&access.consents)
             }
             Err(_) => {
                 warn!(
                     coach = %self.coach,
                     athlete = %access.athlete_user_id,
-                    "missed-session check ran out of time; counted as unreadable"
+                    "session checks ran out of time; counted as unreadable"
                 );
-                PlannedVsDone::Unreadable
+                SessionChecks::unreadable(&access.consents)
             }
         }
     }
 }
 
-/// How long one athlete's missed-session check may read their calendars
-/// before it counts as unreadable.
+/// How long one athlete's session checks may read their calendars and
+/// activities before they count as unreadable.
 const MISSED_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// One row: name, groups, status and the consent reason for everyone; the
@@ -639,7 +643,7 @@ async fn row(
         missed_sessions: None,
     };
     let zone = athlete_zone(repos, athlete).await;
-    let today = civil_time::clock_date(Timestamp::now(), &zone);
+    let today = civil_clock::clock_date(Timestamp::now(), &zone);
     let snapshot = read.snapshots.get(&athlete);
     let replies = read.replies.signals_for(athlete);
     let plan = if member.member.status == RosterAthleteStatus::Shared {
@@ -657,9 +661,9 @@ async fn row(
         SharedPlan::default()
     };
 
-    let missed = match (member.member.status, read.readable.get(&athlete)) {
+    let checks = match (member.member.status, read.readable.get(&athlete)) {
         (RosterAthleteStatus::Shared, Some(access)) => {
-            Some(read.missed_sessions(access, &zone, today, plan.read).await)
+            Some(read.session_checks(access, &zone, today, plan.read).await)
         }
         _ => None,
     };
@@ -679,11 +683,12 @@ async fn row(
         plan: plan.plan.as_ref(),
         draft: plan.draft.as_ref(),
         replies,
-        missed_sessions: missed.as_ref(),
+        missed_sessions: checks.as_ref().map(|checks| &checks.missed),
+        breaks: checks.as_ref().map(|checks| &checks.breaks),
     };
     row.season = season_view(&inputs, &read.thresholds);
     row.attention = attention_reasons(&inputs, &read.thresholds);
-    row.missed_sessions = missed;
+    row.missed_sessions = checks.map(|checks| checks.missed);
     if let Some(dismissed) = read.dismissals.get(&athlete) {
         apply_dismissals(&mut row.attention, dismissed);
     }
@@ -786,7 +791,9 @@ async fn plan_summary(
         plan_id: plan.id.clone(),
         updated_at: plan.updated_at,
         ends,
-        races: iter::once(&plan.goal_race)
+        races: plan
+            .goal_race
+            .iter()
             .chain(races.iter().copied())
             .filter_map(|race| {
                 Some(SeasonRace {
@@ -801,7 +808,7 @@ async fn plan_summary(
         phase,
         week,
         weeks_total,
-        goal_race: roster_race(&plan.goal_race),
+        goal_race: plan.goal_race.as_ref().map(roster_race),
         races: races.into_iter().map(roster_race).collect(),
         season_end: plan.season_end.clone(),
         ends: ends.map(|day| day.to_string()),
@@ -839,7 +846,8 @@ fn plan_ends(plan: &TrainingPlan) -> Option<CivilDate> {
         .iter()
         .filter_map(PlanPhase::end_exclusive)
         .chain(
-            iter::once(&plan.goal_race)
+            plan.goal_race
+                .iter()
                 .chain(&plan.races)
                 .filter_map(|race| after(&race.date)),
         )
@@ -946,7 +954,7 @@ impl WeekReplies {
 /// Read the reply review newest first, back to this week's Monday, through
 /// the same service and checker rules as `GET /api/coach/replies`.
 async fn replies_this_week(resources: &ServerContext, coach: Uuid) -> AppResult<WeekReplies> {
-    let since = civil_time::monday_of(Timestamp::now().utc_date())
+    let since = civil_clock::monday_of(Timestamp::now().utc_date())
         .at_midnight()
         .and_utc()?;
     let mut week = WeekReplies::default();

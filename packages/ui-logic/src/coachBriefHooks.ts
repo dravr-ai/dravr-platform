@@ -93,7 +93,10 @@ export function createCoachBriefHooks(
         if (lastInFlight() && isCoachBrief(answer)) queryClient.setQueryData(key, answer);
       },
       onSettled: () => {
-        if (lastInFlight()) void queryClient.invalidateQueries({ queryKey: key });
+        if (!lastInFlight()) return;
+        void queryClient.invalidateQueries({ queryKey: key });
+        // The brief is a routine too: its row in the Routines list is read again.
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.routines.all });
       },
     });
     return {

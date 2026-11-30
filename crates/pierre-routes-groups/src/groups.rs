@@ -28,6 +28,7 @@ use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::member_groups::handle_mine;
 use pierre_auth::auth::AuthResult;
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::groups::{
@@ -142,6 +143,8 @@ impl GroupRoutes {
                 "/api/groups/permissions",
                 get(Self::handle_get_permissions::<C>),
             )
+            // The caller's own groups (a static segment beats `{group_id}`)
+            .route("/api/groups/mine", get(handle_mine::<C>))
             // Join / Leave
             .route(
                 "/api/groups/{group_id}/leave",

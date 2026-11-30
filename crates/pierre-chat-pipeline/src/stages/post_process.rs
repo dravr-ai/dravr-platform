@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use pierre_core::models::{AgentRuntimeContext, CoachingPersona, UnitSystem};
+use pierre_core::models::{AgentRuntimeContext, UnitSystem};
 use pierre_database::database::ConversationRecord;
 use pierre_providers::ai_scope;
 use pierre_services::prompt_leak;
@@ -13,16 +13,24 @@ use uuid::Uuid;
 
 use crate::envelope::VerdictChip;
 use crate::hooks::PipelineHooks;
+use crate::next_steps::ModelOffers;
 use crate::recorders::{turn_call_recorder, PERSONA_REWRITE_CALL_TYPE};
+use crate::routine_card::{card_for_reply, CardStage};
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::TurnInput;
 use crate::ChatPipelineContext;
 
-use pierre_contremaitre::messaging_strings::{KEY_EMPTY_REPLY, KEY_REPLY_WITHHELD};
-use pierre_contremaitre::persona_contracts::PersonaContractsSnapshot;
+use dravr_colleur::{
+    apply_isolation_redaction, check_reply_conformance, enforce_conformance, PersonaStyle,
+    RosterScope, StyleContract, StyleEditor, TextModel,
+};
+use pierre_contremaitre::messaging_strings::{
+    KEY_EMPTY_REPLY, KEY_PERSONA_ISOLATION_REDACTED, KEY_REPLY_WITHHELD,
+};
 use pierre_core::narration::{
     scrub_internal_narration, scrub_ungrounded_data_appeals, IdentityLeakMatch,
 };
+use pierre_llm::claim_judge::RecordedJudge;
 use pierre_llm::provider_stop::ProviderStop;
 
 use super::provider_stop;
@@ -30,13 +38,11 @@ use super::provider_stop;
 use super::acronym_expansion::expand_acronyms_first_use;
 use super::envelope_notice::{envelope_notice_block, notice_only_blocks, notice_reader};
 use super::guardrails::apply_text_guardrails;
-use super::persona_conformance::{
-    apply_isolation_redaction, check_reply_conformance, coach_roster_scope, enforce_conformance,
-    RosterScope, StyleEditor,
-};
 use super::plan_block::{append_block, plan_block_for_turn};
 use super::prompt_assembly::resolve_user_persona;
 use super::quick_replies::{lift_quick_replies, QuickReplies};
+use super::roster_reads::coach_roster_scope;
+use super::routine_draft::{lift_routine_block, LiftedRoutine};
 #[cfg(feature = "tools-verification")]
 use super::verification::{
     apply_claim_verification, ClaimVerificationOutcome, ClaimVerificationParams,
@@ -53,14 +59,14 @@ use pierre_tool_runtime::envelope_notices::NoticeDay;
 ///
 /// The `pending_verdicts` field is compiled out when
 /// `tools-verification` is disabled to keep the struct free of
-/// `pierre_evals` types.
+/// `dravr_colleur` types.
 pub(crate) struct PostProcessedReply {
     /// Final assistant content ready to be persisted and returned.
     pub content: String,
     /// Verdicts waiting for their assistant `message_id`. Always empty
     /// when the verification feature is disabled.
     #[cfg(feature = "tools-verification")]
-    pub pending_verdicts: Vec<(pierre_evals::ExtractedClaim, pierre_evals::VerdictOutcome)>,
+    pub pending_verdicts: Vec<(dravr_colleur::ExtractedClaim, dravr_colleur::VerdictOutcome)>,
     /// Ordered visual blocks lifted out of the reply's prose, JSON-encoded,
     /// plus the plan card on a turn that saved a plan.
     /// `Some` only when at least one fenced `dravr-viz` block validated; the
@@ -83,10 +89,11 @@ pub(crate) struct PostProcessedReply {
     /// surface renders chips, which is exactly when the verification stage left
     /// the caveat banner out of `content`.
     pub verdict_chips: Vec<VerdictChip>,
-    /// The replies the model proposed the athlete might send next, lifted out
-    /// of its `dravr-actions` fences (Stage 15.54, carnet#1486). Empty on a
-    /// reply the platform withheld or wrote itself.
-    pub quick_replies: Vec<String>,
+    /// What the model offered beyond its prose: its quick replies (Stage
+    /// 15.54, carnet#1486) and the card of the routine it proposed (Stage
+    /// 18.5, carnet#1793). Empty on a reply the platform withheld or wrote
+    /// itself.
+    pub offers: ModelOffers,
     /// How the provider stopped generating `content`, when `content` is still
     /// the model's reply. [`ProviderStop::Complete`] whenever it is platform
     /// text instead — a withheld reply, an emptied scrub, a deterministic
@@ -160,13 +167,9 @@ pub(crate) struct PostProcessInputs<'a> {
 async fn resolve_roster_scope(
     ctx: &ChatPipelineContext,
     input: &TurnInput,
-    snapshot: &PersonaContractsSnapshot,
-    persona: CoachingPersona,
+    contract: &StyleContract,
 ) -> Option<RosterScope> {
-    if !snapshot
-        .contract(persona)
-        .is_some_and(|c| c.require_tenant_isolation)
-    {
+    if !contract.require_tenant_isolation {
         return None;
     }
     let coach_user_id = Uuid::parse_str(&input.user_id).ok()?;
@@ -213,15 +216,20 @@ async fn apply_style_stages(
 
     // In strict_mode the reply is re-prompted into compliance before
     // verification; otherwise the violations are logged only (shadow mode).
+    // Before the first contremaitre sync there is no contract, and the stage
+    // no-ops rather than blocking chat.
     let persona = resolve_user_persona(ctx.repos.users.as_ref(), &input.user_id).await;
-    let roster = resolve_roster_scope(ctx, input, &contracts_snapshot, persona).await;
-    let conformance_violations = check_reply_conformance(
-        &ctx.persona_contract_registry,
-        persona,
-        &content,
-        roster.as_ref(),
-        roster_data_read,
-    );
+    let Some(contract) = contracts_snapshot.contract(persona) else {
+        return content;
+    };
+    let roster = resolve_roster_scope(ctx, input, &contract.style).await;
+    let style = PersonaStyle {
+        persona: persona.as_str(),
+        contract: &contract.style,
+        glossary: &contracts_snapshot.glossary,
+    };
+    let conformance_violations =
+        check_reply_conformance(style, &content, roster.as_ref(), roster_data_read);
     tracing::debug!(
         persona = persona.as_str(),
         violations = conformance_violations.len(),
@@ -230,24 +238,26 @@ async fn apply_style_stages(
     // Leak repair before style repair: an isolation violation is cut
     // deterministically; only style violations may reach the LLM rewrite.
     let content = apply_isolation_redaction(
-        &ctx.messaging_strings_registry,
-        persona,
+        &ctx.messaging_strings_registry
+            .get(KEY_PERSONA_ISOLATION_REDACTED, locale),
+        persona.as_str(),
         content,
         &conformance_violations,
         roster.as_ref(),
-        locale,
     );
     let recorder = turn_call_recorder(ctx, input, PERSONA_REWRITE_CALL_TYPE);
+    let judge = ctx
+        .chat_provider
+        .as_deref()
+        .map(|provider| RecordedJudge::new(provider, Some(&recorder)));
     let editor = StyleEditor {
-        provider: ctx.chat_provider.as_ref(),
-        prompts: &ctx.prompt_registry,
-        model: active_model,
-        recorder: Some(&recorder),
+        model: judge.as_ref().map(|judge| -> &dyn TextModel { judge }),
+        template: &ctx.prompt_registry.persona_style_editor_prompt(),
+        model_id: active_model,
     };
     enforce_conformance(
         editor,
-        &ctx.persona_contract_registry,
-        persona,
+        style,
         content,
         &conformance_violations,
         roster_data_read,
@@ -460,7 +470,7 @@ pub(crate) async fn post_process_assistant_reply(
             leak_replaced: true,
             identity_leak: None,
             verdict_chips: Vec::new(),
-            quick_replies: Vec::new(),
+            offers: ModelOffers::default(),
             provider_stop: ProviderStop::Complete,
         };
     }
@@ -488,7 +498,7 @@ pub(crate) async fn post_process_assistant_reply(
             leak_replaced: true,
             identity_leak: leak_report.identity_leak,
             verdict_chips: Vec::new(),
-            quick_replies: Vec::new(),
+            offers: ModelOffers::default(),
             provider_stop: ProviderStop::Complete,
         };
     }
@@ -502,6 +512,15 @@ pub(crate) async fn post_process_assistant_reply(
         text: raw_content,
         candidates: quick_replies,
     } = lift_quick_replies(&raw_content);
+
+    // Stage 15.54b: the routine block. Its fence is stripped like the quick
+    // replies', for every agent, on every surface and every kind of turn, so
+    // a block is never shown, stored or verified as the agent's words.
+    // Whether it becomes a card is decided at Stage 18.5.
+    let LiftedRoutine {
+        text: raw_content,
+        block: routine_block,
+    } = lift_routine_block(&raw_content);
 
     // Stage 15.55: Inline visual blocks.
     let (raw_content, content_blocks, block_count) =
@@ -535,7 +554,7 @@ pub(crate) async fn post_process_assistant_reply(
             leak_replaced: true,
             identity_leak: None,
             verdict_chips: Vec::new(),
-            quick_replies: Vec::new(),
+            offers: ModelOffers::default(),
             provider_stop: ProviderStop::Complete,
         };
     }
@@ -558,6 +577,9 @@ pub(crate) async fn post_process_assistant_reply(
     // A stage that swapped the model's words for platform text, or re-asked
     // for new ones, leaves the provider's stop describing nothing delivered.
     let provider_stop = provider_stop::kept_through(provider_stop, &raw_content, &content);
+    // A reply the guardrails replaced or cut is no longer the one that
+    // proposed the routine: it carries no card.
+    let routine_block = routine_block.filter(|_| content == raw_content);
 
     // Stages 16a-16b: acronym gloss, then per-persona output-format conformance.
     // Cloned for the one comparison below — a few KB once per turn.
@@ -571,7 +593,7 @@ pub(crate) async fn post_process_assistant_reply(
     #[cfg(feature = "tools-verification")]
     let (pending_verdicts, verdict_chips, provider_stop) = {
         let verification_config = agent_ctx.map_or_default(|c| {
-            pierre_evals::VerificationConfig::parse_from_system_prompt(&c.system_prompt)
+            dravr_colleur::VerificationConfig::parse_from_system_prompt(&c.system_prompt)
         });
         let judge_recorder = turn_call_recorder(ctx, input, LlmStage::ClaimJudge.call_type());
         let ClaimVerificationOutcome {
@@ -598,6 +620,24 @@ pub(crate) async fn post_process_assistant_reply(
     if let Some(post) = hooks.response_post_process {
         content = post.transform(&content);
     }
+
+    // Stage 18.5: the routine card. The draft is validated and parked, and
+    // its summary ends the reply in the platform's own sentences, after every
+    // stage that reads or rewrites the agent's words. Nothing here makes a
+    // routine: only its owner's Confirm does (`routine_card::answer`).
+    let routine_card = match routine_block {
+        Some(block) => {
+            let stage = CardStage {
+                ctx,
+                input,
+                conv,
+                seat,
+                profile,
+            };
+            card_for_reply(&stage, block, &mut content).await
+        }
+        None => None,
+    };
 
     // Blocks survive only if their markers did. Guardrails, the too-long
     // truncation and the verification fallback each replace the reply wholesale
@@ -646,7 +686,10 @@ pub(crate) async fn post_process_assistant_reply(
         leak_replaced: false,
         identity_leak: None,
         verdict_chips,
-        quick_replies,
+        offers: ModelOffers {
+            quick_replies,
+            routine_card,
+        },
         provider_stop,
     }
 }

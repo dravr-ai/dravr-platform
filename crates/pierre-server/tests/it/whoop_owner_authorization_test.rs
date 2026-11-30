@@ -39,6 +39,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use dravr_tronc::mcp::schema::ToolResponse;
 use dravr_tronc::mcp::tool::{McpTool, ToolContext};
 use helpers::axum_test::AxumTestRequest;
+use helpers::hosted_signin::embedded_page_token;
 use pierre_core::constants::oauth::providers::{
     provider_terms_version, SCIOTTE_COROS, SCIOTTE_TRAININGPEAKS, WHOOP,
 };
@@ -326,7 +327,7 @@ async fn the_hosted_picker_shows_whoops_notice_and_carries_its_acceptance() {
     // The picker's WHOOP card carries the notice to show, in the athlete's
     // locale.
     let page = AxumTestRequest::get(&format!("/providers/connect?token={token}"))
-        .send(routes(&resources))
+        .send_opening_link(routes(&resources))
         .await
         .text();
     assert!(
@@ -337,18 +338,25 @@ async fn the_hosted_picker_shows_whoops_notice_and_carries_its_acceptance() {
     );
     assert!(page.contains("phase-oauth-consent"));
 
+    // The picker starts the OAuth by posting its session, never a URL token.
+    let session = embedded_page_token(&page).to_owned();
+    let init = |accepted: bool| {
+        let mut form = vec![("token", session.clone()), ("provider", "whoop".to_owned())];
+        if accepted {
+            form.push(("tos_consent", "true".to_owned()));
+        }
+        AxumTestRequest::post("/api/providers/connect/oauth-init").form(&form)
+    };
+
     // An init without the acceptance goes back to the picker, not to WHOOP.
-    let init = format!("/api/providers/connect/oauth-init/whoop?token={token}");
-    let resp = AxumTestRequest::get(&init).send(routes(&resources)).await;
+    let resp = init(false).send(routes(&resources)).await;
     assert_eq!(resp.status(), 200, "the refusal is the picker's error page");
     assert_eq!(resp.header("location"), None);
     assert!(resp.text().contains("notice accepted first"));
     assert_eq!(accepted(&resources, user_id).await, None);
 
     // With it, the init records the version and redirects to WHOOP.
-    let resp = AxumTestRequest::get(&format!("{init}&tos_consent=true"))
-        .send(routes(&resources))
-        .await;
+    let resp = init(true).send(routes(&resources)).await;
     assert_eq!(resp.status(), 302);
     assert!(resp
         .header("location")

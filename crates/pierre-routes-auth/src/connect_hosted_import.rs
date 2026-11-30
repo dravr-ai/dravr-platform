@@ -1,5 +1,5 @@
-// ABOUTME: Hosted import page the connect picker opens for a provider's export, authed by the picker's connect link-token
-// ABOUTME: Narrows that token into an import link-token for one source; only an offered source whose link is pasted is taken
+// ABOUTME: Hosted import page the connect picker opens for a provider's export, authed by the picker's connect session
+// ABOUTME: Narrows that session into an import link-token for one source; only an offered source whose link is pasted is taken
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,11 +7,12 @@
 //! The hosted **import page** (carnet#1221).
 //!
 //! A chat user reaches the hosted connect picker
-//! ([`crate::connect_hosted`]) from a connect link-token. Under a card whose
-//! provider's export this page imports, the picker offers "Have an export?
-//! Import it", which opens
-//! `/providers/connect/import?token=<connect token>&source=<source>`: this
-//! page. A link with no `source` is a Strava export's, as the picker's links
+//! ([`crate::connect_hosted`]) from a connect link-token, which the picker
+//! exchanges for a connect session cookie ([`crate::connect_session`]).
+//! Under a card whose provider's export this page imports, the picker offers
+//! "Have an export? Import it", which opens
+//! `/providers/connect/import?source=<source>`: this page, opened from that
+//! cookie. A link with no `source` is a Strava export's, as the picker's links
 //! before it named none.
 //!
 //! The page asks the service for the athlete's export, takes the link the
@@ -19,48 +20,46 @@
 //! server offers ([`AuthRoutesContext::offered_archive_sources`]) whose export
 //! arrives as an emailed link ([`HOSTED_IMPORT_SOURCES`]): an export the
 //! athlete uploads is imported from Dravr's own apps. It does that with an
-//! **import link-token** it mints from the connect token
+//! **import link-token** it mints from the connect session
 //! ([`mint_import_link_token`]): one athlete, one source, at most an hour
-//! and never longer than the connect token. That token starts, follows and
+//! and never longer than the connect link. That token starts, follows and
 //! cancels the import through the routes `pierre-server` serves under
 //! `/providers/connect/import/{source}`; it reads no import report, deletes
 //! no history, and opens no provider login. The report and the delete stay
 //! in Dravr's own apps, behind the athlete's session.
 //!
-//! The page is written in the stored locale of the athlete the token names,
+//! The page is written in the stored locale of the athlete the session names,
 //! like every hosted page ([`crate::hosted_page`]), from strings it shares
 //! with the web and mobile import screens.
 
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap};
 use axum::response::{Html, IntoResponse, Response};
 use pierre_contremaitre::hosted_strings::{
     IMPORT_GARMIN_FAILURES, IMPORT_GARMIN_REFUSALS, IMPORT_STRAVA_FAILURES, IMPORT_STRAVA_REFUSALS,
     KEY_HOSTED_COMMON_LINKED_FROM, KEY_HOSTED_ERROR_GENERIC, KEY_HOSTED_ERROR_INVALID_LINK,
-    KEY_HOSTED_ERROR_MALFORMED_LINK, KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_IMPORT_DONE_TITLE,
-    KEY_HOSTED_IMPORT_NOT_IMPORTED, KEY_HOSTED_IMPORT_PROGRESS, KEY_HOSTED_IMPORT_STOPPED,
-    KEY_IMPORT_GARMIN_INTRO, KEY_IMPORT_GARMIN_IN_PROGRESS, KEY_IMPORT_GARMIN_LINK_HINT,
-    KEY_IMPORT_GARMIN_LINK_LABEL, KEY_IMPORT_GARMIN_PROGRESS_STARTING,
-    KEY_IMPORT_GARMIN_STEP1_BODY, KEY_IMPORT_GARMIN_STEP1_OPEN, KEY_IMPORT_GARMIN_STEP1_TITLE,
-    KEY_IMPORT_GARMIN_STEP2_TITLE, KEY_IMPORT_STATE_AWAITING_LINK, KEY_IMPORT_STATE_DOWNLOADING,
-    KEY_IMPORT_STATE_QUEUED, KEY_IMPORT_STRAVA_GENERIC_ERROR, KEY_IMPORT_STRAVA_INTRO,
-    KEY_IMPORT_STRAVA_IN_PROGRESS, KEY_IMPORT_STRAVA_LINK_LABEL,
-    KEY_IMPORT_STRAVA_PROGRESS_STARTING, KEY_IMPORT_STRAVA_STARTING, KEY_IMPORT_STRAVA_STEP1_BODY,
-    KEY_IMPORT_STRAVA_STEP1_OPEN, KEY_IMPORT_STRAVA_STEP1_TITLE, KEY_IMPORT_STRAVA_STEP2_TITLE,
-    KEY_IMPORT_UNAVAILABLE,
+    KEY_HOSTED_ERROR_LINK_ALREADY_OPENED, KEY_HOSTED_ERROR_MALFORMED_LINK,
+    KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_IMPORT_DONE_TITLE, KEY_HOSTED_IMPORT_NOT_IMPORTED,
+    KEY_HOSTED_IMPORT_PROGRESS, KEY_HOSTED_IMPORT_STOPPED, KEY_IMPORT_GARMIN_INTRO,
+    KEY_IMPORT_GARMIN_IN_PROGRESS, KEY_IMPORT_GARMIN_LINK_HINT, KEY_IMPORT_GARMIN_LINK_LABEL,
+    KEY_IMPORT_GARMIN_PROGRESS_STARTING, KEY_IMPORT_GARMIN_STEP1_BODY,
+    KEY_IMPORT_GARMIN_STEP1_OPEN, KEY_IMPORT_GARMIN_STEP1_TITLE, KEY_IMPORT_GARMIN_STEP2_TITLE,
+    KEY_IMPORT_STATE_AWAITING_LINK, KEY_IMPORT_STATE_DOWNLOADING, KEY_IMPORT_STATE_QUEUED,
+    KEY_IMPORT_STRAVA_GENERIC_ERROR, KEY_IMPORT_STRAVA_INTRO, KEY_IMPORT_STRAVA_IN_PROGRESS,
+    KEY_IMPORT_STRAVA_LINK_LABEL, KEY_IMPORT_STRAVA_PROGRESS_STARTING, KEY_IMPORT_STRAVA_STARTING,
+    KEY_IMPORT_STRAVA_STEP1_BODY, KEY_IMPORT_STRAVA_STEP1_OPEN, KEY_IMPORT_STRAVA_STEP1_TITLE,
+    KEY_IMPORT_STRAVA_STEP2_TITLE, KEY_IMPORT_UNAVAILABLE,
 };
 use pierre_core::constants::oauth_providers::{GARMIN_ARCHIVE, STRAVA_ARCHIVE};
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use pierre_middleware::provider_link_token::{mint_import_link_token, ProviderLinkTokenClaims};
-use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use tracing::{error, info, warn};
-use urlencoding::encode;
 use uuid::Uuid;
 
-use crate::connect_hosted::validate_connect_token;
 use crate::connect_hosted_templates::render_connect_error_page;
+use crate::connect_session::session_from_cookie;
 use crate::hosted_page::{locale_for_reader, script_json, PageStrings};
 use crate::short_link::preferred_locale;
 use crate::AuthRoutesContext;
@@ -70,8 +69,9 @@ const IMPORT_TEMPLATE: &str = include_str!("../templates/connect_import.html");
 /// Query parameters for the hosted import page.
 #[derive(Debug, Deserialize)]
 pub(crate) struct ConnectImportQuery {
-    /// The connect link-token the picker was opened with.
-    pub token: Option<SecretString>,
+    /// The picker page id: which of the browser's connect session cookies
+    /// the page reads. No credential.
+    pub p: Option<String>,
     /// The import source (`strava_archive`, `garmin_archive`). Absent, the
     /// page is the Strava export's.
     pub source: Option<String>,
@@ -168,23 +168,29 @@ fn error_page(resources: &AuthRoutesContext, locale: &str, message_key: &str) ->
     Html(render_connect_error_page(&strings, message_key)).into_response()
 }
 
-/// GET `/providers/connect/import?token=...` — the hosted import page.
+/// GET `/providers/connect/import?source=...` — the hosted import page,
+/// opened from the picker's connect session cookie.
 pub(crate) async fn handle_connect_import_page(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
     Query(query): Query<ConnectImportQuery>,
 ) -> Response {
     let browser_locale = preferred_locale(&headers);
-    let Some(token) = query.token.as_ref().map(ExposeSecret::expose_secret) else {
-        return error_page(&resources, browser_locale, KEY_HOSTED_ERROR_MISSING_TOKEN);
+    let session = query
+        .p
+        .as_deref()
+        .and_then(|page_id| session_from_cookie(&resources, &headers, page_id));
+    let Some(session) = session else {
+        warn!("Rejected hosted import page: no live connect session");
+        let message_key = if query.p.is_some() {
+            KEY_HOSTED_ERROR_LINK_ALREADY_OPENED
+        } else {
+            KEY_HOSTED_ERROR_MISSING_TOKEN
+        };
+        return error_page(&resources, browser_locale, message_key);
     };
-    let claims = match validate_connect_token(&resources, token) {
-        Ok(claims) => claims,
-        Err(e) => {
-            warn!(error = %e, "Rejected hosted import page: invalid link-token");
-            return error_page(&resources, browser_locale, KEY_HOSTED_ERROR_INVALID_LINK);
-        }
-    };
+    let back_url = session.page_url("/providers/connect");
+    let claims = session.claims;
     let (Ok(user_id), Ok(tenant_id)) = (Uuid::parse_str(&claims.sub), Uuid::parse_str(&claims.tid))
     else {
         return error_page(&resources, browser_locale, KEY_HOSTED_ERROR_MALFORMED_LINK);
@@ -202,23 +208,26 @@ pub(crate) async fn handle_connect_import_page(
                 locale = strings.locale(),
                 "Rendered hosted import page"
             );
-            Html(render_import_page(
-                &strings,
-                &ImportPage {
-                    connect_token: token,
-                    import_token: &import_token,
-                    channel: &claims.channel,
-                    source,
-                },
-            ))
-            .into_response()
+            (
+                [(header::CACHE_CONTROL, "no-store")],
+                Html(render_import_page(
+                    &strings,
+                    &ImportPage {
+                        back_url: &back_url,
+                        import_token: &import_token,
+                        channel: &claims.channel,
+                        source,
+                    },
+                )),
+            )
+                .into_response()
         }
         Err(message_key) => error_page(&resources, strings.locale(), message_key),
     }
 }
 
 /// The copy of `requested` and the import token minted for it from the
-/// connect token's `claims`, or the catalogue key of the page that refuses
+/// connect session's `claims`, or the catalogue key of the page that refuses
 /// it: a source this page does not import, or a token that cannot be minted.
 fn import_page_for(
     resources: &AuthRoutesContext,
@@ -239,9 +248,8 @@ fn import_page_for(
 
 /// What one rendering of the import page carries.
 struct ImportPage<'a> {
-    /// The connect token the picker was opened with: the Back link returns
-    /// to the picker with it.
-    connect_token: &'a str,
+    /// The picker page the Back link returns to, by its page id.
+    back_url: &'a str,
     /// The import token the page's script calls the import routes with.
     import_token: &'a str,
     /// The channel the link was sent to.
@@ -282,7 +290,6 @@ fn render_import_page(strings: &PageStrings<'_>, page: &ImportPage<'_>) -> Strin
         "genericError": strings.get(KEY_IMPORT_STRAVA_GENERIC_ERROR),
         "linkExpired": strings.get(KEY_HOSTED_ERROR_INVALID_LINK),
     });
-    let back_url = format!("/providers/connect?token={}", encode(page.connect_token));
     let line = |key: Option<&str>| key.map_or_else(String::new, |key| strings.html(key, &[]));
     strings
         .fill(&with_hosted_page_css(IMPORT_TEMPLATE))
@@ -301,7 +308,8 @@ fn render_import_page(strings: &PageStrings<'_>, page: &ImportPage<'_>) -> Strin
                 &[&strings.channel(page.channel)],
             ),
         )
-        .replace("{{BACK_URL}}", &escape_html_attribute(&back_url))
+        // Back to the picker, which re-opens from its session cookie.
+        .replace("{{BACK_URL}}", &escape_html_attribute(page.back_url))
         .replace("{{EXPORT_PAGE}}", source.export_page)
         .replace(
             "{{IMPORT_TOKEN}}",

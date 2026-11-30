@@ -4,11 +4,61 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use std::str::FromStr;
+
 use dravr_tronc::dates::Timestamp;
 use uuid::Uuid;
 
+use super::conversation::is_in_app_channel;
 use super::groups::TranscriptSpeaker;
+use super::messaging::ChannelType;
 use crate::transport::TransportPolicy;
+
+/// The stored spelling of [`TranscriptOrigin::App`].
+const APP_ORIGIN: &str = "app";
+
+/// Where a room entry was written: Dravr's own app, or a chat app the room is
+/// connected to (carnet#1860), so a reader can show « via Telegram ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscriptOrigin {
+    /// The web or the phone app.
+    App,
+    /// A chat app: the group chat the room is connected to.
+    Chat(ChannelType),
+}
+
+impl TranscriptOrigin {
+    /// The origin of an entry written from a thread whose
+    /// `chat_conversations.channel_type` is `channel_type`: the app for an
+    /// in-app thread, the chat app for a messaging one; `None` for a channel
+    /// this build does not know.
+    #[must_use]
+    pub fn of_thread_channel(channel_type: &str) -> Option<Self> {
+        if is_in_app_channel(channel_type) {
+            return Some(Self::App);
+        }
+        ChannelType::from_str(channel_type).ok().map(Self::Chat)
+    }
+
+    /// The stored and wire spelling: `app`, or the chat app's channel slug
+    /// (`telegram`).
+    #[must_use]
+    pub fn as_stored(self) -> String {
+        match self {
+            Self::App => APP_ORIGIN.to_owned(),
+            Self::Chat(channel) => channel.to_string(),
+        }
+    }
+
+    /// Read a stored spelling back; `None` for one no origin owns.
+    #[must_use]
+    pub fn from_stored(stored: &str) -> Option<Self> {
+        if stored == APP_ORIGIN {
+            return Some(Self::App);
+        }
+        ChannelType::from_str(stored).ok().map(Self::Chat)
+    }
+}
 
 /// One entry of a group's room as one member reads it.
 ///
@@ -59,6 +109,9 @@ pub struct SharedRoomEntry {
     /// Provenance id of the source row (`chat_messages.id` for turn rows,
     /// the channel-native message id for ambient rows)
     pub source_message_id: Option<String>,
+    /// Where the entry was written; `None` for one the platform wrote on its
+    /// own and for one written before origins were recorded.
+    pub origin: Option<TranscriptOrigin>,
     /// The agent reply a [`TranscriptSpeaker::Correction`] entry corrects;
     /// `None` for every other entry.
     pub corrects: Option<CorrectedReply>,

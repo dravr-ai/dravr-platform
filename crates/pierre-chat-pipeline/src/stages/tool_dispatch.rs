@@ -41,6 +41,7 @@ use super::prefetch::{
     inject_startup_context, maybe_refresh_activity_context, turn_history_len,
     ActivityRefreshInputs, PREFETCH_TOOL,
 };
+use super::routine_context::{inject_routines, RoutineContextFor};
 use super::turn_clock::{inject_turn_clock, mark_history_cache_breakpoint};
 
 /// The executor this pipeline dispatches a turn's tool calls through: the
@@ -264,7 +265,9 @@ pub(crate) async fn dispatch_llm_with_tools(
     // Whose activities the prefetches may put in front of the model: the
     // sender's, unless the sender is coaching — a group from its coach's
     // seat, or one athlete in their thread.
-    let sender_is_subject = seat.sender_is_subject();
+    // A turn offered no tool reads none either: its prompt holds what the
+    // platform read for it and nothing else (carnet#1886).
+    let prefetches = seat.prefetches_callers_activities();
     // Stage 9: MCP executor for tool calls, as the agent answering the turn.
     let executor = Arc::new(
         turn_executor(ctx, input, seat).with_turn_agent(turn_agent_id.map(ToOwned::to_owned)),
@@ -278,7 +281,7 @@ pub(crate) async fn dispatch_llm_with_tools(
     // platform-fetched data from anything the model made up. Skipped for the
     // coach's seat and a coach's athlete thread (here and at 12b): the
     // sender's activities are not the group's, nor the athlete's.
-    let mut prefetched_activities = sender_is_subject
+    let mut prefetched_activities = prefetches
         && inject_startup_context(
             &executor,
             llm_messages,
@@ -310,12 +313,24 @@ pub(crate) async fn dispatch_llm_with_tools(
     }
     inject_turn_clock(llm_messages, turn_clock);
 
+    // Stage 12a.1: The sender's routines, the card that waits and the offer
+    // cue (carnet#1793), placed like the clock and for its reasons. Sent only
+    // once the platform contract teaches the routine block.
+    let routines_for = RoutineContextFor {
+        ctx,
+        input,
+        profile,
+        seat,
+        guided_flow_active,
+    };
+    inject_routines(&routines_for, llm_messages).await;
+
     // Stage 12b: Later-turn activity grounding. On any turn past the first,
     // a plan/analysis/recommendation ask must be answered from the athlete's
     // real activities, not the agent persona alone. Runs AFTER compaction so
     // the freshly injected block is never summarized away and cannot desync
     // the `source_ids`/`llm_messages` vectors compaction consumed above.
-    prefetched_activities |= sender_is_subject
+    prefetched_activities |= prefetches
         && maybe_refresh_activity_context(
             ActivityRefreshInputs {
                 executor: &executor,

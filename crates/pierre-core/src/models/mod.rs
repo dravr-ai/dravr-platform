@@ -38,6 +38,8 @@ pub mod athlete_place;
 pub mod calibration;
 /// How often the coach checks in with an athlete on its own (carnet#831).
 pub mod check_in;
+/// The athlete's tap answer to the day's check-in (carnet#1855).
+pub mod check_in_answer;
 /// Whether a served activity window is the whole truth for the window asked.
 pub mod coverage;
 /// A member's provider read through their group coach's session: the
@@ -55,6 +57,8 @@ mod health;
 mod invitation;
 /// Measured-vs-estimated provenance carried by a physiological value.
 pub mod measurement;
+/// Where one person is told about one room: the app, its chat app, or both (carnet#1860)
+pub mod notification_door;
 mod nutrition;
 mod oauth;
 /// Guided-flow state + the two next-topic policies (coverage, calibration list).
@@ -118,14 +122,6 @@ pub use dravr_cageux::models::planned_workout::{PlannedWorkout, PlannedWorkoutBu
 // surface reads the same edges; see `FormBand` for why raw TSB is never banded.
 pub use dravr_cageux::training_load::FormBand;
 
-/// One reading of an athlete's form — the single serializer every TSB surface
-/// renders through, so a bare absolute number cannot reach an agent again.
-pub mod form_reading;
-pub use form_reading::{FormInterpretation, FormReading};
-
-mod sport_type_alias;
-pub use sport_type_alias::{resolve_sport_type, sport_family_head, sport_matches_family};
-
 mod sport_profile;
 pub use sport_profile::SportProfile;
 
@@ -169,10 +165,18 @@ pub use delegated_connection::{
 pub use units::UnitSystem;
 
 // Places of activities (carnet#1484)
-pub use athlete_place::{CachedRowKey, HomeDeclaration, PlaceRef, StoredHome};
+pub use athlete_place::{CachedRowKey, PlaceRef, StoredHome};
 pub use route_geometry::RouteGeometrySource;
 
 pub use check_in::CheckInCadence;
+pub use check_in_answer::{
+    CheckInAnswer, CheckInAnswerKind, CheckInCard, CheckInDetail, CheckInPause, Energy, Legs,
+    PainLevel, CHECK_IN_ANSWER_BLOCK_TYPE,
+};
+pub use notification_door::{
+    DoorFacts, DoorReach, DoorRecord, DoorTopic, NotificationDoor, NotificationRoom,
+    CHAT_ACTIVITY_QUIETS_APP,
+};
 
 // Physiology provenance domain
 pub use measurement::{
@@ -211,8 +215,11 @@ pub use onboarding::{
 pub use pillar::Pillar;
 pub use platform_post::PostPurpose;
 pub use routine::{
-    BriefSettings, LeftOut, Routine, RoutineKind, RoutineRun, RoutineScope, RoutineState,
-    RoutineTrigger, RunOutcome, Schedule, Weekdays, MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR,
+    ActivityFilter, BriefSettings, ConversationReach, CustomDraft, CustomRoutine, CustomSettings,
+    DailyCap, DraftRefusal, GatePolicy, LeftOut, Routine, RoutineKind, RoutineRun, RoutineScope,
+    RoutineState, RoutineTrigger, RunOutcome, Schedule, TriggerKind, Weekdays, WhenCaught,
+    EVENT_MIN_MINUTES, INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
+    NO_WAKE_BEFORE_HOUR, ROSTER_ROUTINE_ATHLETES, TITLE_MAX_CHARS,
 };
 pub use season::{SeasonConditions, SeasonTopic};
 pub use sport_family::SportFamily;

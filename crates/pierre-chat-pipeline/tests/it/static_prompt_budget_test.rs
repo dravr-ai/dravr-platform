@@ -41,16 +41,24 @@ use pierre_contremaitre::PromptRegistry;
 /// 09dfb83, whose saved-recipes rule adds 322 B to that block. Raised to
 /// 44,500 for the 710 B `platform_contract` gained at contremaitre a240d21b
 /// (66321a7): the rule that the athlete's own words about a session and its
-/// moving time change how the day is read — 44,160 B.
-const ALWAYS_ON_CEILING: usize = 44_500;
+/// moving time change how the day is read — 44,160 B, and 44,374 B once
+/// a3536e8 rewrote the calendar rule. Raised to 46,000 for the 1,032 B of
+/// `platform_contract` rule 11 (contremaitre 4991cdc, carnet#1793): the
+/// fenced `dravr-routine` block the agent writes so the platform can show a
+/// routine card, which is the one switch of routines built with the agent —
+/// 45,406 B.
+const ALWAYS_ON_CEILING: usize = 46_000;
 
 /// Ceiling for a messaging turn, which adds the plain-text channel contract.
 ///
 /// Measured 2026-08-30 at contremaitre 28bcc41: 45,853 B — the always-on set
 /// plus `messaging_context` and the plain-text variant. Raised to 53,000 for
 /// the same moved tool-use rules: 51,821 B at contremaitre 79d0c88, 52,143 B
-/// at 09dfb83.
-const MESSAGING_CEILING: usize = 53_000;
+/// at 09dfb83. Raised to 54,000 for the calendar rule contremaitre a3536e8
+/// rewrote in `tool_discipline_shared` (the athlete's own plan reaches their
+/// calendar only on their yes, and is never claimed pushed): 53,136 B.
+/// Raised to 55,000 for the same rule 11 (contremaitre 4991cdc): 54,168 B.
+const MESSAGING_CEILING: usize = 55_000;
 
 /// The widest of the five turn-language directives.
 ///

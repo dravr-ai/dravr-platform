@@ -33,6 +33,8 @@ use tracing::{error, info, info_span, Level, Span};
 
 use crate::constants::service_names::PIERRE_MCP_SERVER;
 use crate::routes::access_feed::AccessFeedRoutes;
+#[cfg(feature = "client-messaging")]
+use crate::routes::check_in_answers::CheckInAnswerRoutes;
 #[cfg(feature = "tools-groups")]
 use crate::routes::coach_attention::CoachAttentionRoutes;
 #[cfg(feature = "client-messaging")]
@@ -45,6 +47,8 @@ use crate::routes::request_support::declare_support_session;
 use crate::routes::request_transport::declare_request_transport;
 #[cfg(feature = "client-messaging")]
 use crate::routes::routines;
+#[cfg(feature = "client-messaging")]
+use crate::routes::user_routines::UserRoutinesRoutes;
 #[cfg(feature = "client-settings")]
 use crate::routes::{
     athlete_gear, athlete_home, device_health, health_records, imports,
@@ -713,6 +717,9 @@ impl ProviderToolRouter {
         let app = app.merge(OnboardingRoutes::routes(Arc::clone(resources)));
         // The check-in cadence: asked during onboarding, changed in Settings.
         let app = app.merge(CheckInRoutes::routes(Arc::clone(resources)));
+        // The check-in's tap answers: the card, the coach's alert, the proposal.
+        #[cfg(feature = "client-messaging")]
+        let app = app.merge(CheckInAnswerRoutes::routes(Arc::clone(resources)));
         // The calendar Dravr's pushes go to: chosen in Connections settings.
         let app = app.merge(CalendarPreferenceRoutes::routes(Arc::clone(resources)));
         // A coach's own coach-access request, decided in the admin console.
@@ -728,6 +735,9 @@ impl ProviderToolRouter {
         // The coach's morning brief: its settings, and athletes opened from it.
         #[cfg(feature = "client-messaging")]
         let app = app.merge(CoachBriefRoutes::routes(Arc::clone(resources)));
+        // A person's routines: the built-ins beside what they built with the agent.
+        #[cfg(feature = "client-messaging")]
+        let app = app.merge(UserRoutinesRoutes::routes(Arc::clone(resources)));
         let app = app.merge(VizRoutes::routes(Arc::clone(resources)));
 
         #[cfg(feature = "client-agents")]

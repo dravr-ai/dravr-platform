@@ -4,9 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use crate::civil_time::{clock_date, resolve_zone};
 use crate::constants::oauth_providers::{combined_garmin_contribution, GarminContribution};
 use crate::transport::TransportPolicy;
+use dravr_tronc::dates::civil_clock::{clock_date, resolve_zone};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -15,7 +15,8 @@ use dravr_tronc::dates::{CivilDate, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{CarriedRead, FormReading};
+use super::CarriedRead;
+use dravr_cageux::form_reading::FormReading;
 
 mod coach_consents;
 
@@ -27,6 +28,7 @@ pub use super::group_chat::{
 };
 pub use super::group_room::{
     CorrectedReply, RoomCorrector, RoomEntryBody, RoomTranscriptEntry, SharedRoomEntry,
+    TranscriptOrigin,
 };
 
 /// Title every group context section in an agent's system prompt opens with
@@ -484,6 +486,10 @@ pub struct NewGroupTranscriptEntry<'a> {
     pub source_conversation_id: Option<&'a str>,
     /// Provenance id of the source row, when any
     pub source_message_id: Option<&'a str>,
+    /// Where the entry was written — the app or a chat app — so a reader can
+    /// show « via Telegram » (carnet#1860); `None` for an entry the platform
+    /// writes on its own.
+    pub origin: Option<TranscriptOrigin>,
     /// The stamp of the message the entry copies (carnet#769).
     pub transport_policy: TransportPolicy,
     /// Every group member other than the author whose data the entry drew
@@ -643,6 +649,15 @@ pub struct GroupSummary {
     pub my_role: GroupRole,
     /// When the group was created
     pub created_at: Timestamp,
+}
+
+/// A group the caller is a live member of, with the caller's role in it.
+#[derive(Debug, Clone)]
+pub struct MemberGroup {
+    /// The group row
+    pub group: CoachingGroup,
+    /// The requesting user's role in the group
+    pub my_role: GroupRole,
 }
 
 // ============================================================================

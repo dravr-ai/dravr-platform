@@ -4,6 +4,7 @@
 import type { RouteView } from '@pierre/scene-types';
 import { isGarminContribution, type GarminContribution } from './garmin-attribution.js';
 import { isInstant } from './instant.js';
+import { isSessionSport, type SessionSport } from './session-editor.js';
 import { isWorkoutPlan, type PlanDay, type PlanWeek, type WorkoutPlan } from './workout-plan.js';
 
 /**
@@ -314,6 +315,14 @@ export interface TrainingPlanResponse {
 export interface CalendarActivity {
   /** The athlete's civil date of the workout's start, `YYYY-MM-DD` in their own timezone. */
   date: string;
+  /**
+   * The family a planned session pairs the workout with — a virtual ride is a
+   * ride, a trail run a run — read from its sport on the server as a plan
+   * day's `family_sport` is; null for a sport outside the three. Pair a
+   * session's `family_sport` with this, never with a family list of the
+   * client's own.
+   */
+  family_sport: SessionSport | null;
   /** The workout exactly as its Home row projects it. */
   activity: HomeActivity;
 }
@@ -327,6 +336,13 @@ export interface CalendarActivity {
 export interface CalendarResponse {
   /** The athlete's today, `YYYY-MM-DD` in their own timezone. */
   today: string;
+  /**
+   * The IANA zone `today` and every workout's day are computed in: the
+   * account's stored zone (UTC when it holds none). Schedule a refresh at
+   * this zone's midnight and format a workout's start time in it, not in the
+   * device's zone.
+   */
+  time_zone: string;
   /** The first day read. */
   from: string;
   /** The last day read, included. */
@@ -892,6 +908,8 @@ export function parseCalendarResponse(body: unknown): CalendarResponse | null {
   if (
     !isRecord(body) ||
     !isCivilDate(body.today) ||
+    typeof body.time_zone !== 'string' ||
+    body.time_zone === '' ||
     !isCivilDate(body.from) ||
     !isCivilDate(body.to) ||
     !isCivilDate(body.history_start) ||
@@ -906,10 +924,11 @@ export function parseCalendarResponse(body: unknown): CalendarResponse | null {
       return null;
     }
     const activity = parseHomeActivity(entry.activity);
-    if (activity === null) {
+    const familySport = nullable(entry.family_sport, isSessionSport);
+    if (activity === null || familySport === undefined) {
       return null;
     }
-    activities.push({ date: entry.date, activity });
+    activities.push({ date: entry.date, family_sport: familySport, activity });
   }
   let planWeeks: PlanWeek[] | null = null;
   if (body.plan_weeks !== null) {
@@ -924,6 +943,7 @@ export function parseCalendarResponse(body: unknown): CalendarResponse | null {
   }
   return {
     today: body.today,
+    time_zone: body.time_zone,
     from: body.from,
     to: body.to,
     history_start: body.history_start,

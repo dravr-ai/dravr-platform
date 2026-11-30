@@ -82,10 +82,13 @@ impl<C: MiddlewareCtx> FromRequestParts<Arc<C>> for AuthenticatedUser {
 /// - No `Authorization` header or web session cookie (`auth_cookie_name()`) is present
 /// - The token is invalid or expired
 /// - The token is a delegated OAuth grant (403 `PermissionDenied`, passed through unchanged)
+/// - The account is pending approval or suspended (403 `AccountPending` /
+///   `AccountSuspended`, passed through unchanged)
 /// - The user lookup or rate limit check fails
 ///
-/// A spent request budget stays a 429 and a server-side failure keeps its
-/// 5xx ([`AppError::into_auth_refusal`]); every other failure is a 401.
+/// A spent request budget stays a 429, an account the status gate refused
+/// its 403 and a server-side failure its 5xx ([`AppError::into_auth_refusal`]);
+/// every other failure is a 401.
 pub async fn extract_auth_from_headers<C: MiddlewareCtx>(
     headers: &HeaderMap,
     resources: &Arc<C>,

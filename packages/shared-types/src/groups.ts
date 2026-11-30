@@ -400,6 +400,23 @@ export interface GroupHealthFlagsResponse {
   scope: GroupAnalyticsScope;
 }
 
+/** One group the caller is an active member of (`GET /api/groups/mine`) */
+export interface MemberGroup {
+  id: string;
+  name: string;
+  /** The caller's role in the group */
+  role: GroupRole;
+  /** The group's attached human coach; null when none */
+  coach_user_id: string | null;
+  /** The coach's display name, else their email; null when no coach */
+  coach_display_name: string | null;
+}
+
+/** Response for `GET /api/groups/mine`: most recently updated group first */
+export interface MemberGroupsResponse {
+  groups: MemberGroup[];
+}
+
 /** Group creation permission check result */
 export interface GroupPermissionsResponse {
   can_create: boolean;
@@ -621,6 +638,13 @@ export interface GroupTranscriptEntry {
    * ambient room chatter and for a withheld entry.
    */
   message_id: string | null;
+  /**
+   * Where the entry was written: `app`, or the chat app the room is connected
+   * to (`telegram`), so a client shows « via Telegram » (carnet#1860). `null`
+   * for a withheld entry, one the platform wrote on its own, and one written
+   * before origins were recorded.
+   */
+  origin?: string | null;
   /** The reply a `correction` entry corrects; `null` or absent on every other entry and on a withheld one. */
   corrects?: CorrectedReply | null;
   /**
@@ -821,10 +845,42 @@ export interface CoachConsentsResponse {
    * On by default under coach sharing; the member turns it off.
    */
   missed_session_check: boolean;
-  /** When the member last turned `missed_session_check` on or off (RFC 3339); `null` while they never did. */
+  /**
+   * When the member last answered for `missed_session_check` (RFC 3339):
+   * turned it on or off, or "Keep on" on the card that says it is on; `null`
+   * while they never did.
+   */
   missed_session_check_at: string | null;
   /** The group has an active human coach other than the member, so the member can turn `missed_session_check` off. */
   missed_session_check_supported: boolean;
+  /**
+   * Both apps tell the member, once, that `missed_session_check` is on: it is
+   * offered, they share with the coach, and they never answered. Any answer,
+   * "Keep on" (`missed_session_check: true` while already on) included,
+   * clears this.
+   */
+  missed_session_notice_due: boolean;
+  /**
+   * The coach is told, on To handle and in the morning brief, when nothing is
+   * planned for the member and their current break is longer than any in
+   * their own last 8 weeks of training. Learning the member's pattern is
+   * profiling, so it is off until the member grants it from Dravr's own app.
+   */
+  routine_detection: boolean;
+  /**
+   * When the member last answered for `routine_detection` (RFC 3339): a grant,
+   * a revoke, or "Not now" on the card that asks for it; `null` while they
+   * never did.
+   */
+  routine_detection_at: string | null;
+  /** The group has an active human coach other than the member, so the member can be asked for `routine_detection`. */
+  routine_detection_supported: boolean;
+  /**
+   * Both apps ask the member, once, for `routine_detection`: it is offered,
+   * they share with the coach, and they never answered. Any answer, "Not now"
+   * (`routine_detection: false`) included, clears this.
+   */
+  routine_detection_notice_due: boolean;
   /**
    * The coach may read the member's health records (lab results, clinical
    * records, blood glucose) now: granted and not lapsed. Its own grant, read
@@ -854,6 +910,12 @@ export interface UpdateCoachConsentsRequest {
   assistant_read?: boolean;
   /** Turn the coach's missed-session check on or off. */
   missed_session_check?: boolean;
+  /**
+   * Grant or revoke the coach being told of a break unusual for the member.
+   * Granted only from Dravr's own app; every answer is stamped, `false` while
+   * already off ("Not now" on the card) included.
+   */
+  routine_detection?: boolean;
   /** Grant or revoke the coach's reads of the member's health records. */
   sensitive_t2_read?: boolean;
   /** How long a `sensitive_t2_read` grant holds: 30 days, or left out for until revoked. */

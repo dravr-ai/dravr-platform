@@ -143,6 +143,10 @@ pub(crate) mod post_delivery;
 #[cfg(all(feature = "client-messaging", feature = "health-sync"))]
 pub mod first_sync_post;
 
+/// The athlete's tap answer to the day's check-in: its card, the human
+/// coach's alert and the agent's proposal (carnet#1855).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod check_in_answer;
 /// The coach's check-in on the cadence the athlete chose (carnet#831).
 #[cfg(feature = "client-messaging")]
 pub mod check_in_post;
@@ -150,6 +154,30 @@ pub mod check_in_post;
 /// The coach's morning brief of the athletes To handle holds (carnet#1791).
 #[cfg(feature = "client-messaging")]
 pub mod morning_brief;
+
+/// The human coach's morning digest inside the brief: the day's check-ins,
+/// the proposals waiting on their call, and the 15 h default (carnet#1856).
+#[cfg(feature = "client-messaging")]
+pub mod coach_digest;
+
+/// One firing of a routine its owner built with the agent (carnet#1793).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod custom_routine;
+
+/// One firing of a routine a human coach built about an athlete or about
+/// their roster (carnet#1886).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod coach_routine;
+
+/// The claim on one firing of a routine: its day, or one landed activity
+/// (ADR-036).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod routine_claim;
+
+/// The gates every unprompted post passes, read per kind and trigger
+/// (ADR-036).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod routine_gates;
 
 /// The one engine that decides when the platform speaks first (ADR-036).
 #[cfg(feature = "client-messaging")]

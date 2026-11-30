@@ -20,7 +20,7 @@
 //! the conversation it was posted into only when it grounded in the athlete's
 //! data and did not refuse
 //! ([`pierre_chat_pipeline::stages::platform_grounding`]); otherwise nothing is
-//! written and [`PlatformPost::post`] answers `None`. A stored reply leaves the
+//! written and [`PlatformPost::post`] answers why ([`Unposted`]). A stored reply leaves the
 //! athlete's read marker where it was, so it badges as unread, and never fans
 //! out to a group room.
 //!
@@ -32,6 +32,8 @@ use std::fmt;
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::stages::platform_grounding;
 use pierre_chat_pipeline::{
     AssistantTurn, CommandPersistence, InputSource, PipelineHooks, ResponsePostProcess,
     ScenePublisher, ServedTurn, SurfaceId, SurfaceProfile, SurfaceRequest, TurnOrigin, TurnRequest,
@@ -119,6 +121,13 @@ pub struct PlatformPostRequest<'a> {
     /// Facts the platform computed and put in the prompt, when it did: a
     /// routine's findings. `None` for a post grounded in the athlete's data.
     pub findings: Option<PostFindings<'a>>,
+    /// What the reply must have done to be stored: grounded in data, or, for
+    /// a routine its owner built to be asked a question, asked one.
+    pub admission: ReplyAdmission,
+    /// Whether the turn is offered tools: none for a post written only from
+    /// what the platform read and put in the prompt (a routine about a
+    /// roster), so no tool can put anything else in front of the model.
+    pub tools: ToolOffer,
 }
 
 /// Facts the platform computed for a post: a coach's morning brief (ADR-036).
@@ -161,6 +170,8 @@ impl fmt::Debug for PlatformPostRequest<'_> {
             .field("prompt_len", &self.prompt.len())
             .field("access", &self.access)
             .field("findings", &self.findings.is_some())
+            .field("admission", &self.admission)
+            .field("tools", &self.tools)
             .finish()
     }
 }
@@ -186,16 +197,33 @@ impl fmt::Debug for PostedReply {
     }
 }
 
+/// Why a platform post stored nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unposted {
+    /// The reply was withheld — ungrounded, or a refusal — or the turn could
+    /// not run.
+    Withheld,
+    /// The turn ran and answered that there is nothing to report: the
+    /// canonical sentence a routine's instruction teaches for a condition
+    /// that is not met.
+    NothingToReport,
+}
+
 /// Makes a platform post through the chat pipeline.
 ///
 /// A trait so the callers' "post, else fall back" branches are testable
 /// against a fake that returns a canned reply without booting the pipeline.
 #[async_trait]
 pub trait PlatformPost: Send + Sync {
-    /// Run the post. `Some` when the reply was stored in the conversation;
-    /// `None` when it was withheld — ungrounded, or a refusal — or when the
-    /// turn could not run. Implementations log their own failures.
-    async fn post(&self, request: PlatformPostRequest<'_>) -> Option<PostedReply>;
+    /// Run the post: the reply once it is stored in the conversation.
+    /// Implementations log their own failures.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was stored: [`Unposted::NothingToReport`] when the turn
+    /// answered that it has nothing to say, [`Unposted::Withheld`] when the
+    /// reply was ungrounded or a refusal, or the turn could not run.
+    async fn post(&self, request: PlatformPostRequest<'_>) -> Result<PostedReply, Unposted>;
 }
 
 /// Production [`PlatformPost`]: drives `pierre_chat_pipeline::execute`
@@ -221,8 +249,8 @@ impl PipelinePlatformPost {
 
 #[async_trait]
 impl PlatformPost for PipelinePlatformPost {
-    async fn post(&self, request: PlatformPostRequest<'_>) -> Option<PostedReply> {
-        let resources = self.ctx.upgrade()?;
+    async fn post(&self, request: PlatformPostRequest<'_>) -> Result<PostedReply, Unposted> {
+        let resources = self.ctx.upgrade().ok_or(Unposted::Withheld)?;
         let (profile, channel_slug) = match request.surface {
             PostSurface::InApp => (
                 SurfaceProfile::resolve(&SurfaceRequest {
@@ -296,6 +324,8 @@ impl PlatformPost for PipelinePlatformPost {
                     .as_ref()
                     .map(|append| -> &dyn ResponsePostProcess { append }),
                 supplied_findings: request.findings.map(|findings| findings.provenance.clone()),
+                admission: request.admission,
+                tools: request.tools,
                 ..PipelineHooks::none()
             },
         };
@@ -306,22 +336,36 @@ impl PlatformPost for PipelinePlatformPost {
         // on it, so the provider reads its tools make count as background
         // (carnet#1661): the turn runs its tool calls in this task.
         match in_background(pierre_chat_pipeline::execute(&ctx, turn, &profile)).await {
-            Ok(ServedTurn::Pipeline(envelope)) if envelope.posted => Some(PostedReply {
+            Ok(ServedTurn::Pipeline(envelope)) if envelope.posted => Ok(PostedReply {
                 assistant: envelope.assistant,
                 answered_by: envelope.answered_by,
             }),
+            // The withheld envelope still carries the reply nobody was shown.
+            Ok(ServedTurn::Pipeline(envelope))
+                if platform_grounding::reports_nothing(
+                    &resources.mcp.messaging_strings_registry,
+                    request.locale,
+                    &envelope.assistant.message.content,
+                ) =>
+            {
+                info!(
+                    destination = %request.surface.destination(),
+                    "Platform post withheld: the turn had nothing to report"
+                );
+                Err(Unposted::NothingToReport)
+            }
             Ok(ServedTurn::Pipeline(_)) => {
                 info!(
                     destination = %request.surface.destination(),
                     "Platform post withheld: the reply did not ground in the athlete's data"
                 );
-                None
+                Err(Unposted::Withheld)
             }
             // The prompt is platform-authored and never a command.
-            Ok(ServedTurn::Command { .. }) => None,
+            Ok(ServedTurn::Command { .. }) => Err(Unposted::Withheld),
             Err(e) => {
                 warn!(error = %e, "Platform post: the pipeline turn failed");
-                None
+                Err(Unposted::Withheld)
             }
         }
     }
@@ -365,6 +409,8 @@ mod tests {
             prompt: &prompt,
             access: PostAccess::SuggestOnly,
             findings: None,
+            admission: ReplyAdmission::Grounded,
+            tools: ToolOffer::Offered,
         };
         let printed = format!("{request:?} {request:#?}");
         assert!(!printed.contains(SENTINEL), "the prompt leaked: {printed}");

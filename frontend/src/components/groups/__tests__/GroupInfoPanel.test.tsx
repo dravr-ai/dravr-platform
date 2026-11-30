@@ -48,6 +48,11 @@ function coachConsents(overrides: Partial<CoachConsentsResponse> = {}): CoachCon
     missed_session_check: true,
     missed_session_check_at: null,
     missed_session_check_supported: false,
+    missed_session_notice_due: false,
+    routine_detection: false,
+    routine_detection_at: null,
+    routine_detection_supported: false,
+    routine_detection_notice_due: false,
     sensitive_t2_read: false,
     sensitive_t2_read_at: null,
     sensitive_t2_read_until: null,
@@ -939,7 +944,10 @@ describe('GroupInfoPanel', () => {
     const row = screen.getByTestId('coach-missed-session-check-row');
     expect(screen.getByTestId('coach-assistant-read-row').nextElementSibling).toBe(row);
     expect(row).toHaveTextContent('Tell Casey Coach when planned sessions are missed');
-    expect(row).toHaveTextContent('Turn this off and Casey Coach sees nothing about missed sessions.');
+    // What the coach is left with once it is off: one count, never who or why.
+    const hint = i18n.t('humanCoach.missedSessionCheck.hint', { coach: 'Casey Coach' });
+    expect(hint, 'bug: the switch hint did not resolve in the catalogue').toContain('Casey Coach');
+    expect(row).toHaveTextContent(hint);
     fireEvent.click(toggle);
 
     await waitFor(() => {
@@ -961,6 +969,306 @@ describe('GroupInfoPanel', () => {
 
     expect(await screen.findByTestId('coach-assistant-read-switch')).toBeInTheDocument();
     expect(screen.queryByTestId('coach-missed-session-check-row')).toBeNull();
+  });
+
+  it('offers routine detection after the missed-session check, off until the member turns it on, and turns it back off', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    const offered = { missed_session_check_supported: true, routine_detection_supported: true };
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(coachConsents(offered));
+    vi.mocked(groupsApi.updateCoachConsents)
+      .mockResolvedValueOnce(
+        coachConsents({ ...offered, routine_detection: true, routine_detection_at: '2026-11-27T09:00:00Z' }),
+      )
+      .mockResolvedValueOnce(
+        coachConsents({ ...offered, routine_detection: false, routine_detection_at: '2026-11-27T09:05:00Z' }),
+      );
+    renderPanel();
+
+    const toggle = (await screen.findByTestId('coach-routine-detection-switch')) as HTMLInputElement;
+    expect(toggle.checked, 'routine detection must be off until the member turns it on').toBe(false);
+    // In the sharing block, right after the missed-session check, naming the coach.
+    const row = screen.getByTestId('coach-routine-detection-row');
+    expect(screen.getByTestId('coach-missed-session-check-row').nextElementSibling).toBe(row);
+    expect(row).toHaveTextContent(i18n.t('humanCoach.routineDetection.label', { coach: 'Casey Coach' }));
+    expect(row).toHaveTextContent(i18n.t('humanCoach.routineDetection.hint', { coach: 'Casey Coach' }));
+    expect(row).toHaveTextContent('Tell Casey Coach when a break is unusual for you');
+
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(groupsApi.updateCoachConsents).toHaveBeenCalledWith(GROUP_ID, { routine_detection: true });
+    });
+    await waitFor(() => expect(toggle.checked, 'the switch does not show the granted answer').toBe(true));
+
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(groupsApi.updateCoachConsents).toHaveBeenLastCalledWith(GROUP_ID, { routine_detection: false });
+    });
+    expect(groupsApi.updateCoachConsents).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(toggle.checked, 'the switch does not show the revoke').toBe(false));
+    // A switch the member turns, with no dialog in between, and coach sharing left alone.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(groupsApi.updateCoachSharing).not.toHaveBeenCalled();
+  });
+
+  it('offers no routine detection where the server says there is no coach to ask for', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(coachConsents({ missed_session_check_supported: true }));
+    renderPanel();
+
+    expect(await screen.findByTestId('coach-missed-session-check-switch')).toBeInTheDocument();
+    expect(screen.queryByTestId('coach-routine-detection-row')).toBeNull();
+    expect(screen.queryByTestId('routine-detection-notice')).toBeNull();
+  });
+
+  it('asks a sharing member once whether the coach may be told of an unusual break, above the switches, and Turn on grants it', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(
+      coachConsents({ routine_detection_supported: true, routine_detection_notice_due: true }),
+    );
+    vi.mocked(groupsApi.updateCoachConsents).mockResolvedValue(
+      coachConsents({
+        routine_detection_supported: true,
+        routine_detection: true,
+        routine_detection_at: '2026-11-27T09:00:00Z',
+        routine_detection_notice_due: false,
+      }),
+    );
+    renderPanel();
+
+    const notice = await screen.findByTestId('routine-detection-notice');
+    expect(notice).toHaveAccessibleName(i18n.t('humanCoach.routineDetectionNotice.title'));
+    expect(notice).toHaveClass('alert-info');
+    expect(notice).toHaveTextContent(i18n.t('humanCoach.routineDetectionNotice.body', { coach: 'Casey Coach' }));
+    // Above the consents it asks about, in the sharing block.
+    const sharing = screen.getByTestId('group-info-sharing');
+    expect(sharing).toContainElement(notice);
+    expect(
+      notice.compareDocumentPosition(screen.getByTestId('coach-routine-detection-row')) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the card is not above the routine-detection switch',
+    ).toBeTruthy();
+    // Nothing is granted while the member decides.
+    expect(screen.getByTestId('coach-routine-detection-switch')).not.toBeChecked();
+
+    const turnOn = within(notice).getByTestId('routine-detection-notice-turn-on');
+    expect(turnOn).toHaveTextContent(i18n.t('humanCoach.routineDetectionNotice.turnOn'));
+    fireEvent.click(turnOn);
+
+    await waitFor(() => expect(groupsApi.updateCoachConsents).toHaveBeenCalledWith(GROUP_ID, { routine_detection: true }));
+    expect(groupsApi.updateCoachConsents).toHaveBeenCalledTimes(1);
+    // The server's reply says the card is no longer due, and the switch shows the grant.
+    await waitFor(() => expect(screen.queryByTestId('routine-detection-notice')).toBeNull());
+    expect(screen.getByTestId('coach-routine-detection-switch')).toBeChecked();
+    expect(groupsApi.updateCoachSharing).not.toHaveBeenCalled();
+  });
+
+  it('answers Not now with routine detection off, and the card goes with the reply while the switch stays off', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(
+      coachConsents({ routine_detection_supported: true, routine_detection_notice_due: true }),
+    );
+    // "Not now" is an answer the server stamps, so the card is no longer due.
+    vi.mocked(groupsApi.updateCoachConsents).mockResolvedValue(
+      coachConsents({
+        routine_detection_supported: true,
+        routine_detection_at: '2026-11-27T09:00:00Z',
+        routine_detection_notice_due: false,
+      }),
+    );
+    renderPanel();
+
+    const notice = await screen.findByTestId('routine-detection-notice');
+    const notNow = within(notice).getByTestId('routine-detection-notice-not-now');
+    expect(notNow).toHaveTextContent(i18n.t('humanCoach.routineDetectionNotice.notNow'));
+    fireEvent.click(notNow);
+
+    await waitFor(() => expect(groupsApi.updateCoachConsents).toHaveBeenCalledWith(GROUP_ID, { routine_detection: false }));
+    expect(groupsApi.updateCoachConsents).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByTestId('routine-detection-notice')).toBeNull());
+    expect(screen.getByTestId('coach-routine-detection-switch')).not.toBeChecked();
+  });
+
+  it('holds both answers of the card while its write is on its way', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(
+      coachConsents({ routine_detection_supported: true, routine_detection_notice_due: true }),
+    );
+    let answer: (consents: CoachConsentsResponse) => void = () => {};
+    vi.mocked(groupsApi.updateCoachConsents).mockImplementation(
+      () =>
+        new Promise<CoachConsentsResponse>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    renderPanel();
+
+    const notice = await screen.findByTestId('routine-detection-notice');
+    const turnOn = within(notice).getByTestId('routine-detection-notice-turn-on');
+    const notNow = within(notice).getByTestId('routine-detection-notice-not-now');
+    fireEvent.click(turnOn);
+
+    await waitFor(() => expect(turnOn, 'Turn on stays live while its write is pending').toBeDisabled());
+    expect(notNow, 'Not now stays live while the Turn on write is pending').toBeDisabled();
+    expect(screen.getByTestId('coach-routine-detection-switch')).toBeDisabled();
+    fireEvent.click(notNow);
+    expect(groupsApi.updateCoachConsents).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      answer(
+        coachConsents({
+          routine_detection_supported: true,
+          routine_detection: true,
+          routine_detection_at: '2026-11-27T09:00:00Z',
+          routine_detection_notice_due: false,
+        }),
+      );
+    });
+    await waitFor(() => expect(screen.queryByTestId('routine-detection-notice')).toBeNull());
+  });
+
+  it('shows no routine-detection card to a member who already answered it', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(
+      coachConsents({ routine_detection_supported: true, routine_detection_at: '2026-11-20T09:00:00Z' }),
+    );
+    renderPanel();
+
+    expect(await screen.findByTestId('coach-routine-detection-switch')).toBeInTheDocument();
+    expect(screen.queryByTestId('routine-detection-notice')).toBeNull();
+  });
+
+  it('tells a sharing member once that the missed-session check is on, above the routine-detection card, and Keep on answers it while the switch stays on', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    const offered = { missed_session_check_supported: true, routine_detection_supported: true, routine_detection_notice_due: true };
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(coachConsents({ ...offered, missed_session_notice_due: true }));
+    // "Keep on" is an answer the server stamps, so the card is no longer due.
+    vi.mocked(groupsApi.updateCoachConsents).mockResolvedValue(
+      coachConsents({ ...offered, missed_session_check_at: '2026-11-28T09:00:00Z', missed_session_notice_due: false }),
+    );
+    renderPanel();
+
+    const notice = await screen.findByTestId('missed-session-notice');
+    expect(notice).toHaveAccessibleName(i18n.t('humanCoach.missedSessionNotice.title'));
+    expect(notice).toHaveClass('alert-info');
+    expect(notice).toHaveTextContent(i18n.t('humanCoach.missedSessionNotice.body', { coach: 'Casey Coach' }));
+    expect(notice.textContent, 'bug: the card prints a raw catalogue key').not.toContain('humanCoach.');
+    // In the sharing block, above the routine-detection card and the switch it is about.
+    expect(screen.getByTestId('group-info-sharing')).toContainElement(notice);
+    expect(
+      notice.compareDocumentPosition(screen.getByTestId('routine-detection-notice')) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'bug: the card is not above the routine-detection card',
+    ).toBeTruthy();
+    expect(
+      notice.compareDocumentPosition(screen.getByTestId('coach-missed-session-check-row')) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'bug: the card is not above the missed-session switch',
+    ).toBeTruthy();
+    // The check is on while the member decides: that is what the card says.
+    expect(screen.getByTestId('coach-missed-session-check-switch')).toBeChecked();
+
+    const keepOn = within(notice).getByTestId('missed-session-notice-keep-on');
+    expect(keepOn).toHaveTextContent(i18n.t('humanCoach.missedSessionNotice.keepOn'));
+    fireEvent.click(keepOn);
+
+    await waitFor(() => expect(groupsApi.updateCoachConsents).toHaveBeenCalledWith(GROUP_ID, { missed_session_check: true }));
+    expect(groupsApi.updateCoachConsents).toHaveBeenCalledTimes(1);
+    // The server's reply says the card is no longer due; the check stays on and the other card stays asked.
+    await waitFor(() => expect(screen.queryByTestId('missed-session-notice')).toBeNull());
+    expect(screen.getByTestId('coach-missed-session-check-switch')).toBeChecked();
+    expect(screen.getByTestId('routine-detection-notice')).toBeInTheDocument();
+    expect(groupsApi.updateCoachSharing).not.toHaveBeenCalled();
+  });
+
+  it('answers Turn off with the missed-session check off, and the card goes with the reply', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(
+      coachConsents({ missed_session_check_supported: true, missed_session_notice_due: true }),
+    );
+    vi.mocked(groupsApi.updateCoachConsents).mockResolvedValue(
+      coachConsents({
+        missed_session_check_supported: true,
+        missed_session_check: false,
+        missed_session_check_at: '2026-11-28T09:00:00Z',
+        missed_session_notice_due: false,
+      }),
+    );
+    renderPanel();
+
+    const notice = await screen.findByTestId('missed-session-notice');
+    const turnOff = within(notice).getByTestId('missed-session-notice-turn-off');
+    expect(turnOff).toHaveTextContent(i18n.t('humanCoach.missedSessionNotice.turnOff'));
+    fireEvent.click(turnOff);
+
+    await waitFor(() => expect(groupsApi.updateCoachConsents).toHaveBeenCalledWith(GROUP_ID, { missed_session_check: false }));
+    expect(groupsApi.updateCoachConsents).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByTestId('missed-session-notice')).toBeNull());
+    expect(screen.getByTestId('coach-missed-session-check-switch'), 'bug: Turn off left the check on').not.toBeChecked();
+  });
+
+  it('holds both answers of the missed-session card while its write is on its way', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(
+      coachConsents({ missed_session_check_supported: true, missed_session_notice_due: true }),
+    );
+    let answer: (consents: CoachConsentsResponse) => void = () => {};
+    vi.mocked(groupsApi.updateCoachConsents).mockImplementation(
+      () =>
+        new Promise<CoachConsentsResponse>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    renderPanel();
+
+    const notice = await screen.findByTestId('missed-session-notice');
+    const keepOn = within(notice).getByTestId('missed-session-notice-keep-on');
+    const turnOff = within(notice).getByTestId('missed-session-notice-turn-off');
+    fireEvent.click(keepOn);
+
+    await waitFor(() => expect(keepOn, 'bug: Keep on stays live while its write is pending').toBeDisabled());
+    expect(turnOff, 'bug: Turn off stays live while the Keep on write is pending').toBeDisabled();
+    expect(screen.getByTestId('coach-missed-session-check-switch')).toBeDisabled();
+    fireEvent.click(turnOff);
+    expect(groupsApi.updateCoachConsents).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      answer(
+        coachConsents({
+          missed_session_check_supported: true,
+          missed_session_check_at: '2026-11-28T09:00:00Z',
+          missed_session_notice_due: false,
+        }),
+      );
+    });
+    await waitFor(() => expect(screen.queryByTestId('missed-session-notice')).toBeNull());
+  });
+
+  it('shows no missed-session card to a member who already answered it, or where the check is not offered', async () => {
+    vi.mocked(groupsApi.getGroup).mockResolvedValue(
+      sampleGroup({ coach_user_id: COACH_ID, coach_display_name: 'Casey Coach' }),
+    );
+    vi.mocked(groupsApi.getCoachConsents).mockResolvedValue(
+      coachConsents({ missed_session_check_supported: true, missed_session_check_at: '2026-11-20T09:00:00Z' }),
+    );
+    renderPanel();
+
+    expect(await screen.findByTestId('coach-missed-session-check-switch')).toBeInTheDocument();
+    expect(screen.queryByTestId('missed-session-notice'), 'bug: an answered card is shown again').toBeNull();
   });
 
   it('offers coach sharing in a group with no coach yet, since joining granted it', async () => {

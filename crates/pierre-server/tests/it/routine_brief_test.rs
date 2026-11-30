@@ -21,9 +21,9 @@ use std::sync::Arc;
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_contremaitre::messaging_strings::{
-    KEY_PLATFORM_POST_MORNING_BRIEF_LINKS, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_OFF,
-    KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNREADABLE, KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING,
-    KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT, KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
+    KEY_PLATFORM_POST_MORNING_BRIEF_LINKS, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
+    KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING, KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
+    KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
 };
 use pierre_core::models::{LeftOut, RoutineKind, RunOutcome, SUPPORTED_LOCALES};
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -45,7 +45,7 @@ use crate::helpers::coach_roster_fixtures::{
 use crate::recording_post::RecordingPost;
 
 /// The brief's words, registered whatever the pinned catalogue carries.
-const BRIEF_STRINGS: [(&str, &str); 6] = [
+const BRIEF_STRINGS: [(&str, &str); 5] = [
     (
         KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
         "Morning brief from these lines:\n{0}",
@@ -60,12 +60,8 @@ const BRIEF_STRINGS: [(&str, &str); 6] = [
     ),
     (KEY_PLATFORM_POST_MORNING_BRIEF_LINKS, "Open in To handle:"),
     (
-        KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNREADABLE,
-        "Missed sessions not checked for {0}: calendar unreadable",
-    ),
-    (
-        KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_OFF,
-        "Missed sessions not checked for {0}: switched off",
+        KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
+        "Missed sessions not checked for {0}",
     ),
 ];
 
@@ -93,6 +89,15 @@ async fn desk(tag: &str) -> Desk {
     let agent = group_agent(res, &coach).await;
     let group = coached_group(res, coach.tenant, coach.id, &agent, "Squad").await;
     Desk { fx, coach, group }
+}
+
+/// The outcomes of the routine wakes among `delivered`.
+fn routine_outcomes(delivered: Vec<(Wake, WakeOutcome)>) -> Vec<WakeOutcome> {
+    delivered
+        .into_iter()
+        .filter(|(wake, _)| matches!(wake, Wake::Routine { .. }))
+        .map(|(_, outcome)| outcome)
+        .collect()
 }
 
 impl Desk {
@@ -138,24 +143,31 @@ impl Desk {
         athlete
     }
 
-    /// Reconcile now, then deliver the brief's wakes up to one daily slot:
-    /// the first slot reconcile queues lies after `now - window` (a slot
-    /// still inside its delivery window is delivered late) and at most a day
-    /// minus the window ahead, and the slot after it a day later, so running
-    /// to `now + 24h - window` delivers exactly one, whatever the hour. A
-    /// 25-hour run delivered two whenever it started from an hour before
-    /// the slot to the end of its window, and the suite failed then.
-    /// Returns what the brief's deliveries did.
+    /// Reconcile now, then deliver the brief's next slot alone: the one still
+    /// open now, else the next to come. Returns what the brief's delivery did.
+    ///
+    /// A fixed window counted the wrong number of mornings at some hours: a
+    /// slot still inside its window is current, so an hour after 07:00 a
+    /// one-day window held today's late slot and tomorrow's. Delivering up
+    /// to the slot the engine scheduled holds exactly one, whatever the hour.
     async fn next_morning(&self) -> Vec<WakeOutcome> {
         let now = Timestamp::now();
-        let one_slot = Elapsed::hours(24) - RoutineKind::MorningBrief.window();
-        self.fx
-            .run(now, now + one_slot)
+        let due_now = routine_outcomes(self.fx.run(now, now).await);
+        if !due_now.is_empty() {
+            return due_now;
+        }
+        let fire = self
+            .res()
+            .common
+            .repos
+            .routines
+            .builtin_routine(self.coach.tenant, self.coach.id, RoutineKind::MorningBrief)
             .await
-            .into_iter()
-            .filter(|(wake, _)| matches!(wake, Wake::Routine { .. }))
-            .map(|(_, outcome)| outcome)
-            .collect()
+            .unwrap()
+            .expect("bug: the engine gave the coach no brief")
+            .next_fire
+            .expect("bug: the brief has no next firing");
+        routine_outcomes(self.fx.run_to(fire).await)
     }
 
     fn router(&self) -> Router {
@@ -173,7 +185,7 @@ impl Desk {
             .unwrap()
             .expect("bug: the engine gave the coach no brief");
         repos
-            .routines
+            .routine_runs
             .last_run(self.coach.tenant, brief.id)
             .await
             .unwrap()
@@ -189,7 +201,7 @@ impl Desk {
             .unwrap()
             .expect("bug: the engine gave the coach no brief");
         repos
-            .routines
+            .routine_runs
             .last_run(self.coach.tenant, brief.id)
             .await
             .unwrap()
@@ -204,7 +216,7 @@ impl Desk {
             .res()
             .common
             .repos
-            .routines
+            .routine_runs
             .mark_listed_acted(
                 self.coach.tenant,
                 self.coach.id,
@@ -408,7 +420,10 @@ async fn the_coach_pauses_moves_and_trims_the_brief_from_to_handle() {
         body["state"], "active",
         "bug: the brief is on for every coach: {body:#}"
     );
-    assert_eq!(body["hour"], 7, "{body:#}");
+    assert_eq!(
+        body["hour"], 9,
+        "bug: the brief does not default to the first hour after the check-in: {body:#}"
+    );
 
     let (status, body) = put(
         &router,
@@ -424,14 +439,14 @@ async fn the_coach_pauses_moves_and_trims_the_brief_from_to_handle() {
 
     let change = json!({
         "paused": true,
-        "hour": 9,
+        "hour": 10,
         "reasons_off": ["plan_ended", "plan_ended", "consent_revoked"],
         "muted": [ben.id],
     });
     let (status, body) = put(&router, "/api/coach/brief", &d.coach.auth, &change).await;
     assert_eq!(status, 200, "{body:#}");
     assert_eq!(body["state"], "paused", "{body:#}");
-    assert_eq!(body["hour"], 9, "{body:#}");
+    assert_eq!(body["hour"], 10, "{body:#}");
     assert_eq!(
         body["reasons_off"],
         json!(["plan_ended"]),
@@ -536,8 +551,12 @@ async fn the_athletes_switch_takes_them_out_of_the_check_and_the_brief_says_so()
         .as_deref()
         .expect("bug: the brief carried no appendix");
     assert!(
-        appendix.contains("Missed sessions not checked for 1: switched off"),
-        "bug: the footer does not say whose missed sessions went unchecked: {appendix}"
+        appendix.contains("Missed sessions not checked for 1"),
+        "bug: the footer does not count the athlete whose missed sessions went unchecked: {appendix}"
+    );
+    assert!(
+        !appendix.contains("switched off") && !appendix.contains("unreadable"),
+        "bug: the footer tells the coach why an athlete went unchecked: {appendix}"
     );
     assert!(
         !asked[0].prompt.contains("planned_sessions_missed"),
@@ -552,8 +571,17 @@ async fn the_athletes_switch_takes_them_out_of_the_check_and_the_brief_says_so()
     );
     let (status, body) = get(&d.router(), "/api/coach/brief", &d.coach.auth).await;
     assert_eq!(status, 200, "{body:#}");
-    assert_eq!(body["last_run"]["missed_off"], 1, "{body:#}");
-    assert_eq!(body["last_run"]["missed_unreadable"], 0, "{body:#}");
+    assert_eq!(
+        body["last_run"]["missed_unchecked"], 1,
+        "bug: the brief does not serve the one count of unchecked athletes: {body:#}"
+    );
+    let served = body["last_run"]
+        .as_object()
+        .expect("bug: the last run is not an object");
+    assert!(
+        !served.contains_key("missed_off") && !served.contains_key("missed_unreadable"),
+        "bug: the brief still tells the coach who switched the check off: {body:#}"
+    );
 }
 
 /// The push half of delivery: compiled only where notifications are.

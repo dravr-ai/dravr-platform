@@ -15,8 +15,9 @@ export interface CheckInPreference {
   /** The cadence the athlete chose, or null when they never chose (never checked in on). */
   cadence: CheckInCadence | null;
   /**
-   * The local hour (0–23) a due check-in goes out from — the server's
-   * `CHECK_IN_HOUR`, sent so no client keeps a copy. Optional because a
+   * The local hour (0–23) a due check-in goes out from — the hour the
+   * athlete chose, else the server's `CHECK_IN_HOUR`, sent so no client
+   * keeps a copy. Optional because a
    * choice is written into the cache before the server answers, and that
    * optimistic entry carries the cadence alone.
    */

@@ -33,7 +33,9 @@ use serde::{Deserialize, Serialize};
 use crate::mcp::resources::ServerContext;
 use pierre_auth::auth::AuthResult;
 use pierre_core::errors::AppError;
-use pierre_core::models::groups::{GroupMember, RoomEntryBody, RoomTranscriptEntry};
+use pierre_core::models::groups::{
+    GroupMember, RoomEntryBody, RoomTranscriptEntry, TranscriptOrigin,
+};
 use pierre_core::models::TenantId;
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_middleware::AuthenticatedUser;
@@ -110,6 +112,11 @@ pub(super) struct TranscriptEntryResponse {
     /// every other entry, for a withheld one, and for a correction whose
     /// coach's account was deleted
     pub corrector: Option<CorrectorResponse>,
+    /// Where the entry was written: `app`, or the chat app the room is
+    /// connected to (`telegram`), so a client shows « via Telegram »
+    /// (carnet#1860); `None` for a withheld entry, one the platform wrote on
+    /// its own, and one written before origins were recorded
+    pub origin: Option<String>,
     /// When the utterance was recorded (RFC 3339)
     pub created_at: String,
 }
@@ -164,6 +171,7 @@ impl TranscriptEntryResponse {
                         user_id: coach.user_id.to_string(),
                         display_name: coach.display_name,
                     }),
+                    origin: shared.origin.map(TranscriptOrigin::as_stored),
                     created_at,
                 }
             }
@@ -178,6 +186,7 @@ impl TranscriptEntryResponse {
                 message_id: None,
                 corrects: None,
                 corrector: None,
+                origin: None,
                 created_at,
             },
         }

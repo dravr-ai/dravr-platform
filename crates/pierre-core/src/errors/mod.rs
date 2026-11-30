@@ -37,6 +37,7 @@ use uuid::Error as UuidError;
 
 #[cfg(feature = "http-response")]
 use axum::response::{IntoResponse, Response};
+use dravr_arpenteur::ArpenteurError;
 use dravr_tronc::dates::{DateError, Timestamp};
 #[cfg(feature = "http-response")]
 use http::{header::RETRY_AFTER, HeaderValue};
@@ -607,11 +608,19 @@ impl AppError {
     /// or mobile client out. A server-side failure raised while
     /// authenticating (any 5xx, such as a database error reading the user or
     /// the usage counter) is returned unchanged for the same reason: it says
-    /// nothing about the credential. Everything else is a refused credential
-    /// and becomes [`ErrorCode::AuthInvalid`], prefixed with `context`.
+    /// nothing about the credential. An account the status gate refused
+    /// ([`ErrorCode::AccountPending`], [`ErrorCode::AccountSuspended`]) keeps
+    /// its 403 and its code: the credential authenticated and the account is
+    /// not admitted, so a client shows that state instead of signing the
+    /// athlete out. Everything else is a refused credential and becomes
+    /// [`ErrorCode::AuthInvalid`], prefixed with `context`.
     #[must_use]
     pub fn into_auth_refusal(self, context: &str) -> Self {
-        if self.code == ErrorCode::RateLimitExceeded || self.is_server_fault() {
+        if matches!(
+            self.code,
+            ErrorCode::RateLimitExceeded | ErrorCode::AccountPending | ErrorCode::AccountSuspended
+        ) || self.is_server_fault()
+        {
             self
         } else {
             Self::auth_invalid(format!("{context}: {self}"))
@@ -862,6 +871,25 @@ impl From<TryFromSliceError> for AppError {
             ErrorCode::InvalidInput,
             format!("Array conversion error: {error}"),
         )
+    }
+}
+
+/// Conversion from `dravr_arpenteur::ArpenteurError` to `AppError`: an
+/// Overpass outage stays an unavailable external service, worded for the
+/// athlete by its cause (overloaded, or a plain failure that may be ours) —
+/// no host, status code or timing, which go to the walk's one structured
+/// warning; a body that is not Overpass JSON and a fault in arpenteur itself
+/// are internal errors.
+impl From<ArpenteurError> for AppError {
+    fn from(error: ArpenteurError) -> Self {
+        match error {
+            ArpenteurError::Unavailable(cause) => {
+                Self::new(ErrorCode::ExternalServiceUnavailable, cause.message())
+            }
+            ArpenteurError::Parse(message) | ArpenteurError::Internal(message) => {
+                Self::internal(message)
+            }
+        }
     }
 }
 

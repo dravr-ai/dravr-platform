@@ -4,7 +4,7 @@
 // ABOUTME: One persisted message as a messenger bubble — one switch over the turn's reply blocks inside it
 // ABOUTME: The server decided what this surface draws; nothing here re-derives it from the reply prose
 
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -67,6 +67,10 @@ import { MARKDOWN_COMPONENTS } from './markdownComponents';
 import { feedbackReplyRoute } from '../feedback/feedbackRoute';
 import { useTranslation } from '@pierre/i18n';
 import { startOAuthInNewTab } from '../../utils/oauthReturn';
+
+// The own Plan tab's line loads with the tab: its strings are the tab's,
+// which the entry does not carry.
+const OwnPlanChangeEntry = lazy(() => import('./OwnPlanChangeEntry'));
 
 interface MessageItemProps {
   /**
@@ -343,7 +347,15 @@ const MessageItem = memo(function MessageItem({
         const plan = parseWorkoutPlan(JSON.stringify(block.plan));
         if (!plan) return null;
         // Beside the athlete workspace's calendar the card is one line: the
-        // calendar draws the plan, and publishing lives in its header.
+        // calendar draws the plan, and publishing lives in its header. On the
+        // athlete's own Plan tab the line reads the own plan again instead.
+        if (planSurface?.kind === 'own') {
+          return (
+            <Suspense key={key} fallback={null}>
+              <OwnPlanChangeEntry onShowCalendar={planSurface.onShowCalendar} />
+            </Suspense>
+          );
+        }
         if (planSurface !== null) {
           return (
             <PlanChangeEntry

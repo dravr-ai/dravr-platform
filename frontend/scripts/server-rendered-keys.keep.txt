@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 dravr.ai
+#
+# The server-rendered keys the web ships anyway, because client code renders
+# them too. The web build strips every key packages/i18n/src/server-rendered-keys.txt
+# lists from the catalogues it bundles (scripts/strip-server-rendered-keys.ts);
+# a key named here stays in.
+#
+# One dotted key per line, or `prefix.*` for a family the client builds by
+# name. scripts/ci/check-server-rendered-keys.sh holds this file to the code in
+# both directions: a listed key a client references must be here, and an entry
+# no client references fails, so the list is only ever as long as its evidence.
+# A new entry costs first-paint bytes in French and should say which file
+# needs it. The cleaner fix for a string both sides word is a client key of its
+# own in dravr-contremaitre, with {{name}} placeholders.
+
+# The domain badge beside each slash-command palette entry, the same words that
+# head the domains in /help (packages/shared-constants/src/commands.ts,
+# COMMAND_DOMAIN_LABEL_KEY).
+commands.help.domain.account
+commands.help.domain.agent
+commands.help.domain.coach
+commands.help.domain.data
+commands.help.domain.discover
+commands.help.domain.general
+commands.help.domain.group
+commands.help.domain.provider
+commands.help.domain.training
+
+# Two sign-in refusals the web words with the server's strings, filling {0}
+# itself (frontend/src/components/SciotteLoginModal.tsx).
+hosted.common.signInChallenged
+hosted.common.signInExpired
+
+# The coach's access-granted notice (packages/shared-constants/src/coach-seat.ts,
+# COACH_SEAT_KEYS: grantedTitle, grantedBody, openHome).
+humanCoach.access.grantedBody
+humanCoach.access.grantedTitle
+humanCoach.access.openHome
+
+# The plan card's "counts as <purpose>" line and its evidence chips, worded on
+# the client from the kind the card carries
+# (packages/chat-utils/src/workout-plan.ts builds both families by name).
+messaging.envelope.purpose.*
+messaging.evidence.*
+
+# Garmin's connect consent dialog (packages/shared-constants/src/providers.ts,
+# GARMIN_CONSENT_KEYS; frontend/src/components/ConnectConsentDialog.tsx).
+providers.garminConsent.aiHint
+providers.garminConsent.aiLabel
+providers.garminConsent.continue
+providers.garminConsent.intro
+providers.garminConsent.privacyLink
+providers.garminConsent.title
+providers.garminConsent.transferHint
+providers.garminConsent.transferLabel
+
+# The archive import flow (packages/ui-logic/src/archiveImport.ts holds the
+# copy tables and builds `providers.import.<service>` keys by name;
+# frontend/src/components/import/ reads the rest).
+providers.import.*
+
+# The intervals.icu link form (frontend/src/components/IntervalsIcuLinkModal.tsx,
+# ProviderConnectionCards.tsx, settings/ProviderRow.tsx) and the rejected
+# sign-in code (frontend/src/components/SciotteLoginModal.tsx).
+shell.intervalsApiKeyLabel
+shell.intervalsAthleteId
+shell.intervalsAuthorizeAction
+shell.intervalsCoachKeyAction
+shell.intervalsConnectAction
+shell.intervalsCredentialsHelp
+shell.sciotteCodeRejected

@@ -6,8 +6,8 @@
 
 //! The hosted import page (carnet#1221).
 //!
-//! A chat's connect picker opens `/providers/connect/import` with its connect
-//! link-token; the page narrows it into an import link-token and calls
+//! A chat's connect picker opens `/providers/connect/import` from its connect
+//! session; the page narrows it into an import link-token and calls
 //! `/providers/connect/import/{source}` with it. These tests drive those
 //! routes on barrage's memory stores and the synthetic export the archive
 //! import tests serve, as the page's script does.
@@ -37,6 +37,7 @@ use crate::archive_import_test::{
 };
 use crate::common;
 use crate::helpers::axum_test::AxumTestRequest;
+use crate::helpers::hosted_signin::opened_connect_page;
 
 /// Where the page's script starts an import of the Strava export.
 const START: &str = "/providers/connect/import/strava_archive";
@@ -419,21 +420,20 @@ async fn a_server_without_imports_says_so_to_the_hosted_page() {
         "/providers/connect?token={}",
         urlencoding::encode(&connect)
     ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
     .await
     .text();
     assert!(
         !picker.contains("\"archive_url\""),
         "no card links an export: {picker}"
     );
-    let page = AxumTestRequest::get(&format!(
-        "/providers/connect/import?token={}",
-        urlencoding::encode(&connect)
-    ))
-    .header("accept-language", "en")
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
-    .await
-    .text();
+    let (url, cookie) = opened_import_page(&resources, &athlete, None);
+    let page = AxumTestRequest::get(&url)
+        .header("cookie", &cookie)
+        .header("accept-language", "en")
+        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .await
+        .text();
     assert!(
         page.contains("Importing your own data isn&#x27;t available here yet."),
         "the page says imports do not run here: {page}"
@@ -462,7 +462,7 @@ async fn the_picker_offers_the_import_beside_the_credential_connect() {
         urlencoding::encode(&connect)
     ))
     .header("accept-language", "en")
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
+    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
     .await;
     assert_eq!(
         picker.status(),
@@ -471,14 +471,24 @@ async fn the_picker_offers_the_import_beside_the_credential_connect() {
     );
     let picker = picker.text();
     // Each card whose provider's export is imported here links the import
-    // page with the picker's own token and the source.
+    // page by its source alone: the page opens from the session cookie, and
+    // no URL the picker builds carries a token (carnet#1881).
+    assert!(
+        !picker.contains("token="),
+        "no URL the picker builds carries a token: {picker}"
+    );
     for source in ["strava_archive", "garmin_archive"] {
-        let archive_url = format!(
-            "\"archive_url\":\"/providers/connect/import?token={}&source={source}\"",
-            urlencoding::encode(&connect)
-        );
+        let cards = picker_cards_of(&picker);
+        let archive_url = cards
+            .iter()
+            .find_map(|card| {
+                card["archive_url"]
+                    .as_str()
+                    .filter(|url| url.ends_with(&format!("&source={source}")))
+            })
+            .unwrap_or_default();
         assert!(
-            picker.contains(&archive_url),
+            archive_url.starts_with("/providers/connect/import?p="),
             "the {source} card links its export's import page: {picker}"
         );
     }
@@ -499,13 +509,16 @@ async fn the_import_page_carries_an_import_token_and_never_the_connect_token_to_
     let resources = importing_server().await;
     let athlete = seed_athlete(&resources, "hosted-page").await;
     let connect = connect_token(&resources, athlete.user_id, athlete.tenant);
+    let (url, cookie) = opened_connect_page(
+        "/providers/connect/import",
+        &connect,
+        &resources.auth.admin_jwt_secret,
+    );
 
-    let page = AxumTestRequest::get(&format!(
-        "/providers/connect/import?token={}",
-        urlencoding::encode(&connect)
-    ))
-    .send(AuthRoutes::routes(resources.auth_routes_context()))
-    .await;
+    let page = AxumTestRequest::get(&url)
+        .header("cookie", &cookie)
+        .send(AuthRoutes::routes(resources.auth_routes_context()))
+        .await;
     assert_eq!(
         page.status(),
         200,
@@ -533,22 +546,37 @@ async fn the_import_page_carries_an_import_token_and_never_the_connect_token_to_
         StatusCode::OK,
         "the page's token follows the import: {body}"
     );
-    // The connect token appears once: in the Back link to the picker.
-    assert_eq!(
-        page.matches(urlencoding::encode(&connect).as_ref()).count(),
-        1,
-        "{page}"
+    // The connect token appears nowhere: the Back link returns to the
+    // picker, which re-opens from the session cookie.
+    assert!(
+        !page.contains(&connect),
+        "the import page never embeds the connect link-token: {page}"
+    );
+    assert!(
+        page.contains(r#"href="/providers/connect?p="#),
+        "the Back link returns to the picker with no token: {page}"
     );
 
-    for refused in ["", "not-a-token"] {
-        let page = AxumTestRequest::get(&format!("/providers/connect/import?token={refused}"))
+    // No page id, a page id this browser holds no session for, a cookie
+    // holding the raw connect link: no import token.
+    let page_id = url.split("?p=").nth(1).expect("a page id").to_owned();
+    for (url, cookie) in [
+        ("/providers/connect/import".to_owned(), cookie.clone()),
+        (
+            format!("/providers/connect/import?p={}", Uuid::new_v4()),
+            cookie.clone(),
+        ),
+        (url.clone(), format!("dravr_connect_{page_id}={connect}")),
+    ] {
+        let page = AxumTestRequest::get(&url)
+            .header("cookie", &cookie)
             .header("accept-language", "en")
             .send(AuthRoutes::routes(resources.auth_routes_context()))
             .await
             .text();
         assert!(
             !page.contains("token: \""),
-            "no token for a refused link: {page}"
+            "no import token for {url}: {page}"
         );
     }
 }
@@ -568,25 +596,12 @@ async fn the_import_page_takes_its_source_from_the_link() {
         .update_locale(athlete.user_id, "en")
         .await
         .expect("store the athlete's locale");
-    let connect = connect_token(&resources, athlete.user_id, athlete.tenant);
     let open = |source: Option<&str>| {
-        let url = source.map_or_else(
-            || {
-                format!(
-                    "/providers/connect/import?token={}",
-                    urlencoding::encode(&connect)
-                )
-            },
-            |source| {
-                format!(
-                    "/providers/connect/import?token={}&source={source}",
-                    urlencoding::encode(&connect)
-                )
-            },
-        );
+        let (url, cookie) = opened_import_page(&resources, &athlete, source);
         let resources = Arc::clone(&resources);
         async move {
             AxumTestRequest::get(&url)
+                .header("cookie", &cookie)
                 .send(AuthRoutes::routes(resources.auth_routes_context()))
                 .await
                 .text()
@@ -652,4 +667,28 @@ async fn the_import_page_takes_its_source_from_the_link() {
             "the {refused} page says it is not imported here: {page}"
         );
     }
+}
+
+/// The cards the picker page embeds, as its script reads them.
+fn picker_cards_of(page: &str) -> Vec<Value> {
+    let start = page.find("providers: ").expect("the page embeds its cards") + "providers: ".len();
+    let json = &page[start..];
+    let end = json.find(",\n").expect("the card list ends its line");
+    serde_json::from_str(&json[..end]).expect("the embedded cards are JSON")
+}
+
+/// The import page for `source` (none: the link names no source) as the
+/// browser that opened `athlete`'s fresh connect link reaches it: its URL,
+/// naming the picker page by `?p=`, and that page's session cookie.
+fn opened_import_page(
+    resources: &ServerContext,
+    athlete: &Athlete,
+    source: Option<&str>,
+) -> (String, String) {
+    let connect = connect_token(resources, athlete.user_id, athlete.tenant);
+    let path = source.map_or_else(
+        || "/providers/connect/import".to_owned(),
+        |source| format!("/providers/connect/import?source={source}"),
+    );
+    opened_connect_page(&path, &connect, &resources.auth.admin_jwt_secret)
 }

@@ -91,6 +91,8 @@ mod connect_hosted_import;
 mod connect_hosted_intervals;
 #[cfg(feature = "provider-sciotte")]
 mod connect_hosted_templates;
+#[cfg(feature = "provider-sciotte")]
+mod connect_session;
 /// The athlete's statutory data access requests and their letters.
 mod data_access_requests;
 mod data_export;
@@ -648,10 +650,16 @@ impl AuthRoutes {
                     .post(connect_hosted_intervals::handle_intervals_icu_form_submit),
             )
             // `provider_link_token::CONNECT_OAUTH_INIT_PATH`, spelled out for
-            // scripts/ci/backend-routes.py as the sign-in path above is.
+            // scripts/ci/backend-routes.py as the sign-in path above is: the
+            // chat-sent start by its link, and the picker's start by a form
+            // POST carrying the connect session (carnet#1881).
             .route(
                 "/api/providers/connect/oauth-init/{provider}",
                 get(connect_hosted::handle_connect_oauth_init),
+            )
+            .route(
+                "/api/providers/connect/oauth-init",
+                post(connect_hosted::handle_connect_oauth_start),
             )
             // The picker's "Import your own data": the hosted import page,
             // opened with the same connect link-token. Its script calls the

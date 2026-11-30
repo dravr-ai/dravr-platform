@@ -14,8 +14,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use dravr_arpenteur::HomeDeclaration;
 use dravr_tronc::dates::{CivilDate, Timestamp};
-use pierre_core::models::{ApiKey, ApiKeyTier, HomeDeclaration, Tenant, TenantId, User};
+use pierre_core::models::{ApiKey, ApiKeyTier, Tenant, TenantId, User};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::repositories::{
     UserExportTable, CREDENTIAL_MARKERS, NOT_CREDENTIAL_COLUMNS, USER_EXPORT_EXCLUDED_TABLES,
@@ -165,6 +166,23 @@ async fn no_credential_or_binary_column_is_read() {
         leaks.is_empty(),
         "these columns look like credentials or bytes and the export reads them: {leaks:?}"
     );
+}
+
+/// A coach is shown one count of athletes whose missed sessions went
+/// unchecked, never which of them switched the check off (carnet#1797): the
+/// two stored counts that tell them apart stay out of the coach's own export.
+#[test]
+fn a_brief_runs_two_unchecked_counts_are_never_exported() {
+    let runs = USER_EXPORT_TABLES
+        .iter()
+        .find(|table| table.name == "routine_runs")
+        .expect("bug: routine_runs left the export without a decision");
+    for column in ["missed_unreadable", "missed_off"] {
+        assert!(
+            runs.excluded.contains(&column),
+            "bug: the export hands a coach routine_runs.{column}, which tells a switched-off check from an unreadable calendar"
+        );
+    }
 }
 
 #[tokio::test]

@@ -34,7 +34,7 @@ use pierre_database::repositories::SubjectThreads;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::first_sync_post::FirstSyncPoster;
 use pierre_mcp_server::services::platform_post::{
-    PlatformPost, PlatformPostRequest, PostSurface, PostedReply,
+    PlatformPost, PlatformPostRequest, PostSurface, PostedReply, Unposted,
 };
 use pierre_mcp_server::services::turn_lifecycle::InFlightTurns;
 use pierre_routes_auth::FirstSyncHook;
@@ -304,7 +304,7 @@ struct OvertakenPost {
 
 #[async_trait]
 impl PlatformPost for OvertakenPost {
-    async fn post(&self, request: PlatformPostRequest<'_>) -> Option<PostedReply> {
+    async fn post(&self, request: PlatformPostRequest<'_>) -> Result<PostedReply, Unposted> {
         let user = request.user_id.to_string();
         self.chat
             .add_message(&AddMessageParams {
@@ -330,7 +330,7 @@ impl PlatformPost for OvertakenPost {
             .lock()
             .unwrap()
             .push(request.conversation_id.to_owned());
-        None
+        Err(Unposted::Withheld)
     }
 }
 
@@ -597,9 +597,9 @@ struct CountingPost {
 
 #[async_trait]
 impl PlatformPost for CountingPost {
-    async fn post(&self, _request: PlatformPostRequest<'_>) -> Option<PostedReply> {
+    async fn post(&self, _request: PlatformPostRequest<'_>) -> Result<PostedReply, Unposted> {
         self.in_flight.lock().unwrap().push(self.turns.len());
-        None
+        Err(Unposted::Withheld)
     }
 }
 

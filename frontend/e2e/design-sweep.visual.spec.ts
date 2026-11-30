@@ -24,6 +24,8 @@ import { describeLayoutFailures, measurePageLayout } from './layout-gate';
 import { mockCoach } from './coach-home-mocks';
 import { PENDING_REQUEST, SEAT_CONVERSATION_ID, setupCoachSeatMocks } from './coach-seat-mocks';
 import { WORKSPACE_ATHLETE_ID, WORKSPACE_ROOM_ID, mockWorkspace, trifectaRoster } from './athlete-workspace-mocks';
+import { OWN_PLAN_FORTNIGHT, mockOwnPlan, openPlanTab, ownPlanDate, type OwnPlanScenario } from './own-plan-mocks';
+import { coachRoutines, mockRoutines } from './routines-mocks';
 
 // A colour or primitive change touches dozens of files at once. Type-checks and
 // lint prove the classes exist; they cannot show that a status chip still reads
@@ -129,6 +131,10 @@ async function sweep(
 // shared pane declaration reaches the sweep without anyone listing it here.
 async function sweepSettings(page: Page, theme: (typeof THEMES)[number]) {
   await setupDashboardMocks(page, { role: 'user' });
+  // The Routines section draws a human coach's list: the built-ins beside a
+  // routine about one athlete, one about the roster, and one whose athlete
+  // left it (carnet#1886), so every "about" line reaches the capture.
+  await mockRoutines(page, coachRoutines());
   // The messaging pane's chat-app groups hold one linked app and one still to
   // link, so both row shapes reach the capture. The onboarding chat-app steps
   // read the same channel list, so the record says they were skipped — else
@@ -297,6 +303,22 @@ async function sweepSettings(page: Page, theme: (typeof THEMES)[number]) {
       await expect(apps.getByTestId('grant-receipt-r4')).toBeVisible();
       await apps.scrollIntoViewIfNeeded();
       await apps.screenshot({ path: `design-sweep/${theme}/user-settings-connected-apps.png` });
+    }
+    if (id === 'notifications') {
+      // The Routines section on its own, at desktop width and at phone
+      // width, where a long name and the "about" line wrap.
+      const routines = page.getByTestId('routines-settings');
+      await expect(page.getByTestId('routine-who-r-alex')).toBeVisible();
+      await routines.scrollIntoViewIfNeeded();
+      await routines.screenshot({ path: `design-sweep/${theme}/user-settings-routines.png` });
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 2400 });
+      await page.waitForTimeout(400);
+      await routines.scrollIntoViewIfNeeded();
+      await routines.screenshot({ path: `design-sweep/${theme}/user-settings-routines-phone.png` });
+      layoutFailures.push(...describeLayoutFailures('user/settings-routines-phone', await measurePageLayout(page)));
+      if (viewport) await page.setViewportSize(viewport);
+      await page.waitForTimeout(400);
     }
     if (id === 'privacy') {
       // The health records block on its own, then the confirmation its
@@ -820,6 +842,86 @@ test.describe('design sweep — athlete workspace', () => {
     test(`an athlete's Groups row and room header render in ${theme}`, async ({ page }) => {
       await sweepGroupsAthleteRow(page, theme);
     });
+  }
+});
+
+// The athlete's own Plan tab (carnet#1843): a fortnight with Dravr's proposal,
+// an unsent edit and add, done, missed and off-plan days, then each panel tab,
+// the review after a failed send and the editor's day field; at a tablet width
+// and on a phone the panel is a sheet and the send a bar. The page owns its
+// scrollers, so the bleed contract holds.
+async function captureOwnPlan(page: Page, theme: (typeof THEMES)[number], name: string) {
+  await page.waitForTimeout(700);
+  await setTheme(page, theme);
+  await page.screenshot({ path: `design-sweep/${theme}/own-plan-${name}.png`, fullPage: true });
+  const failures = describeLayoutFailures(`own-plan/${name}`, await measurePageLayout(page));
+  expect(failures, `layout contract broken:\n${failures.join('\n')}`).toEqual([]);
+}
+
+async function openOwnPlanAt(page: Page, width: number, scenario: OwnPlanScenario) {
+  await page.setViewportSize({ width, height: width < 768 ? 844 : 960 });
+  await setupDashboardMocks(page, { role: 'user', displayName: 'Léa' });
+  await mockOwnPlan(page, scenario);
+  await loginToDashboard(page);
+  page.setDefaultTimeout(5_000);
+  await openPlanTab(page);
+  await expect(page.getByTestId('plan-page')).toBeVisible();
+}
+
+async function sweepOwnPlan(page: Page, theme: (typeof THEMES)[number]) {
+  await openOwnPlanAt(page, 1440, OWN_PLAN_FORTNIGHT);
+  await expect(page.getByTestId('plan-ideas')).toBeVisible();
+  await captureOwnPlan(page, theme, 'ideas');
+  await page.locator('#plan-panel-tab-dravr').click();
+  await expect(page.getByTestId('plan-proposals')).toBeVisible();
+  await captureOwnPlan(page, theme, 'dravr');
+  await page.locator('#plan-panel-tab-history').click();
+  await captureOwnPlan(page, theme, 'history');
+  await page.getByTestId('plan-send').click();
+  await page.getByTestId('plan-review-send').click();
+  await expect(page.getByTestId('plan-review-failed')).toBeVisible();
+  await captureOwnPlan(page, theme, 'review');
+  await page.keyboard.press('Escape');
+  await page.getByTestId(`workspace-session-${ownPlanDate(10)}-0`).click();
+  await expect(page.getByTestId('session-editor-date')).toBeVisible();
+  await captureOwnPlan(page, theme, 'editor');
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 900, height: 900 });
+  await expect(page.getByTestId('plan-open-ideas')).toBeVisible();
+  await captureOwnPlan(page, theme, 'tablet');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId('plan-send-bar')).toBeVisible();
+  await captureOwnPlan(page, theme, 'phone');
+  await page.getByTestId('plan-open-ideas').click();
+  await expect(page.getByTestId('plan-panel-sheet')).toBeVisible();
+  await captureOwnPlan(page, theme, 'phone-ideas');
+  await page.keyboard.press('Escape');
+  await page.getByTestId(`workspace-add-${ownPlanDate(9)}`).click();
+  await expect(page.getByTestId('plan-day-sheet')).toBeVisible();
+  await captureOwnPlan(page, theme, 'phone-day');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('plan-send-bar').getByTestId('plan-send').click();
+  await expect(page.getByTestId('plan-review')).toBeVisible();
+  await captureOwnPlan(page, theme, 'phone-review');
+}
+
+async function sweepOwnPlanEmpty(page: Page, theme: (typeof THEMES)[number], history: boolean) {
+  const name = history ? 'empty' : 'empty-first';
+  await openOwnPlanAt(page, 1440, { plan: false, history, anchors: history, destination: history ? 'intervals_icu' : null });
+  await expect(page.getByTestId('workspace-calendar')).toBeVisible();
+  await captureOwnPlan(page, theme, name);
+  if (history) return;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await captureOwnPlan(page, theme, `${name}-phone`);
+}
+
+test.describe('design sweep — own Plan tab', () => {
+  test.describe.configure({ timeout: 180_000 });
+  for (const theme of THEMES) {
+    test(`the own Plan tab renders in ${theme}`, async ({ page }) => sweepOwnPlan(page, theme));
+    test(`an empty own plan renders in ${theme}`, async ({ page }) => sweepOwnPlanEmpty(page, theme, true));
+    test(`a first visit's empty plan renders in ${theme}`, async ({ page }) => sweepOwnPlanEmpty(page, theme, false));
   }
 });
 

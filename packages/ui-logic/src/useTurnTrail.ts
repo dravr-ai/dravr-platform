@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useReducer, useState } from 'react';
 import { EMPTY_TURN_TRAILS, reduceTurnTrails, turnElapsedMs, type TurnTrails } from '@pierre/chat-utils';
-import type { TurnProgress } from '@pierre/shared-types';
+import type { TurnProgress, TurnTelemetry } from '@pierre/shared-types';
 
 /** How often a running turn's clock re-reads the time. */
 const TURN_CLOCK_TICK_MS = 1_000;
@@ -24,8 +24,10 @@ export interface TurnTrailState extends TurnTrails {
   /**
    * The turn ended. With the reply's id its trail is kept to fold above the
    * reply; without one (a failure, a stop with nothing written) it is dropped.
+   * `telemetry` is the finished turn's: its `tool_steps` add the calls no
+   * progress frame announced.
    */
-  finish: (replyId: string | null, toolsCalled?: readonly string[]) => void;
+  finish: (replyId: string | null, telemetry?: Pick<TurnTelemetry, 'tool_steps'>) => void;
   /** Forget every trail — another thread was opened. */
   reset: () => void;
 }
@@ -42,8 +44,8 @@ export function useTurnTrail(): TurnTrailState {
   const prose = useCallback(() => dispatch({ type: 'event', event: { type: 'prose' } }), []);
   const retract = useCallback(() => dispatch({ type: 'event', event: { type: 'retract' } }), []);
   const finish = useCallback(
-    (replyId: string | null, toolsCalled?: readonly string[]) =>
-      dispatch({ type: 'finish', at: Date.now(), replyId, toolsCalled }),
+    (replyId: string | null, telemetry?: Pick<TurnTelemetry, 'tool_steps'>) =>
+      dispatch({ type: 'finish', at: Date.now(), replyId, toolSteps: telemetry?.tool_steps }),
     [],
   );
   const reset = useCallback(() => dispatch({ type: 'reset' }), []);

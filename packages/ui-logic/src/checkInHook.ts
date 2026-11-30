@@ -70,6 +70,10 @@ export function createCheckInHook(athleteApi: Pick<AthleteApi, 'getCheckIn' | 'u
       onSuccess: (stored) => {
         queryClient.setQueryData(key, stored);
       },
+      // The check-in is a routine too: its row in the Routines list is read again.
+      onSettled: () => {
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.routines.all });
+      },
     });
 
     const { mutate, mutateAsync, isPending, isError: saveFailed } = mutation;

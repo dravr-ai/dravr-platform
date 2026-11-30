@@ -78,6 +78,7 @@ export {
   isInvalidSignupCode,
   COACH_INVITE_NOT_FOR_ACCOUNT_REASON,
   isCoachInviteNotForAccount,
+  accountStatusRefusal,
   refusalProvider,
   providerAuthRefusalKey,
   apiErrorStatus,
@@ -203,6 +204,59 @@ export {
   shownPlan,
   usablePlanThread,
 } from './planWorkspace';
+// The athlete's own Plan tab: its catalogue keys, its fortnight paired with what was done, « Idées »,
+// « Envoyer », the history and the hooks both clients bind (carnet#1843)
+export { PLAN_SELF_KEYS } from './ownPlanKeys';
+export {
+  type OwnCalendarDay,
+  type OwnCalendarWeek,
+  type OwnDateChoice,
+  type OwnSessionStatus,
+  type OwnWas,
+  type PastFold,
+  type WeekTotals,
+  ownDateChoices,
+  ownPlanCalendarWeeks,
+  pastFoldLine,
+  pastFoldSummary,
+  wasLine,
+  weekTotals,
+} from './ownPlanCalendar';
+export {
+  type AthleteHabits,
+  type IdeaGroup,
+  type IdeaRow,
+  type WeekdayHabit,
+  habitsFrom,
+  ideaGroups,
+  ideaSports,
+  ideaTargetLine,
+  nextFreeDay,
+  usualSport,
+} from './ownPlanIdeas';
+export {
+  type OwnSendState,
+  type ReviewRow,
+  type SendRefusal,
+  type SendStatusWords,
+  destinationName,
+  ownSendState,
+  replaceEdited,
+  reviewRows,
+  reviewSendCount,
+  sendRefusal,
+  sendStatusWords,
+  sentChanges,
+  toggleReplace,
+} from './ownPlanSend';
+export { ownPlanHistoryLine } from './ownPlanHistory';
+export {
+  type OwnPlanApis,
+  type OwnWriteRefusal,
+  type UseOwnPlanThreadResult,
+  createOwnPlanHooks,
+  ownWriteRefusal,
+} from './ownPlanHooks';
 // The athlete workspace's two threads, the coach's answers to the draft and which state its plan and tabs are in, one definition both clients bind (carnet#1816, #1818)
 export {
   type WorkspaceAnswers,
@@ -655,6 +709,50 @@ export {
   type BriefStatusWords,
 } from './coachBrief';
 export { createCoachBriefHooks, type CoachBriefHooks, type UseCoachBriefResult } from './coachBriefHooks';
+// Every routine a user has: its words, the limit, the edit a sheet sends, and the hooks (carnet#1793).
+export {
+  ROUTINE_BUILT_IN_ABOUT_KEY,
+  ROUTINE_BUILT_IN_NAME_KEY,
+  ROUTINE_DAYS,
+  ROUTINE_EVENT_KEY,
+  ROUTINE_EVENT_MINUTES_MAX,
+  ROUTINE_EVENT_MINUTES_MIN,
+  ROUTINE_HOURS,
+  ROUTINE_INSTRUCTION_MAX,
+  ROUTINE_INSTRUCTION_MIN,
+  ROUTINE_KEYS,
+  ROUTINE_SPORTS,
+  ROUTINE_SPORT_NAME_KEY,
+  ROUTINE_TITLE_MAX,
+  applyRoutineUpdate,
+  collapseInstruction,
+  customRoutines,
+  draftMinMinutes,
+  isRoutineItem,
+  isRoutineLimitRefusal,
+  listIsCoachs,
+  parseRoutineList,
+  routineAbout,
+  routineAboutWords,
+  routineActiveCountWords,
+  routineDayName,
+  routineDraft,
+  routineDraftProblems,
+  routineDraftUpdate,
+  routineEventWords,
+  routineInstructionHintKey,
+  routineLastRunWords,
+  routineScheduleWords,
+  routineTitle,
+  routineWhenWords,
+  routineZones,
+  withDay,
+  withRoutine,
+  withoutRoutine,
+  type RoutineDraft,
+  type RoutineDraftProblems,
+} from './routines';
+export { createRoutinesHooks, type RoutinesHooks, type UseRoutinesResult } from './routinesHooks';
 // A coach-access grant picked up without signing out, and the list's coach-seat line (carnet#1521).
 export {
   createCoachAccessHooks,

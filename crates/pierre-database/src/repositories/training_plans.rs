@@ -24,11 +24,11 @@ pub(crate) use draft::{
     draft_insert_error, draft_outline_params, impl_training_plan_draft_helpers, CLAIM_DRAFT_SQL,
     DISCARD_DRAFT_SQL, DRAFT_PLAN_SQL, DRAFT_WEEK_CONFLICTS_SQL, INSERT_DRAFT_FROM_LIVE_SQL,
     INSERT_DRAFT_SQL, LAST_PUBLISHED_DRAFT_SQL, LIST_DRAFT_WEEKS_SQL, LIVE_WEEK_ID_SQL,
-    PUBLISHED_DRAFT_SQL, RELAY_DRAFT_OUTLINE_SQL,
+    OPEN_DRAFTS_SQL, PUBLISHED_DRAFT_SQL, RELAY_DRAFT_OUTLINE_SQL,
 };
 pub use draft::{
-    DraftConflicts, DraftOwner, DraftPreview, DraftPublish, PlanDraft, PublishDraftParams,
-    PublishedDraft, SaveDraftParams, SavedDraftBundle,
+    DraftConflicts, DraftOwner, DraftPreview, DraftPublish, OpenDraft, PlanDraft,
+    PublishDraftParams, PublishedDraft, SaveDraftParams, SavedDraftBundle,
 };
 
 /// A new plan outline to persist. Saving supersedes the athlete's current
@@ -44,8 +44,9 @@ pub struct SaveTrainingPlanParams<'a> {
     pub author: PlanAuthor<'a>,
     /// Pillar `Goal` user-fact this plan serves, when linked.
     pub goal_fact_id: Option<&'a str>,
-    /// Snapshot of the goal race at plan time.
-    pub goal_race: &'a GoalRace,
+    /// Snapshot of the goal race at plan time; `None` for a season started
+    /// with no race (carnet#1841).
+    pub goal_race: Option<&'a GoalRace>,
     /// The rest of the race calendar, or `None` to keep the one the plan
     /// being superseded already carried.
     ///
@@ -77,8 +78,9 @@ pub struct SaveTrainingPlanParams<'a> {
 /// and weeks alike.
 #[derive(Debug)]
 pub struct PlanOutlineInput<'a> {
-    /// Snapshot of the goal race at plan time.
-    pub goal_race: &'a GoalRace,
+    /// Snapshot of the goal race at plan time; `None` for a season the
+    /// athlete started by adding a session (carnet#1841).
+    pub goal_race: Option<&'a GoalRace>,
     /// The rest of the race calendar, or `None` to keep the one the plan
     /// being superseded already carried.
     ///
@@ -340,6 +342,9 @@ pub trait TrainingPlanRepository: Send + Sync {
     /// id, or `None` when the coach holds none. The athlete's plan is
     /// untouched.
     async fn discard_draft(&self, owner: DraftOwner<'_>) -> AppResult<Option<String>>;
+    /// Every coach's open draft of an athlete's plan under `tenant_id`, so a
+    /// sweep can act on each one (the 15 h default, carnet#1856). Reads only.
+    async fn list_open_drafts(&self, tenant_id: &str) -> AppResult<Vec<OpenDraft>>;
 }
 
 // ============================================================================
@@ -1171,6 +1176,21 @@ macro_rules! impl_training_plan_repository {
                     .fetch_optional(self.pool())
                     .await
                     .map_err(|e| AppError::database(format!("discard draft: {e}")))
+            }
+
+            async fn list_open_drafts(&self, tenant_id: &str) -> AppResult<Vec<OpenDraft>> {
+                let rows: Vec<(String, String)> = sqlx::query_as(OPEN_DRAFTS_SQL)
+                    .bind(tenant_id)
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| AppError::database(format!("list open drafts: {e}")))?;
+                Ok(rows
+                    .into_iter()
+                    .map(|(user_id, coach_user_id)| OpenDraft {
+                        user_id,
+                        coach_user_id,
+                    })
+                    .collect())
             }
         }
     };

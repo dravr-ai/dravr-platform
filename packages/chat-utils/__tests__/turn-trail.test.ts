@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Tests for the turn trail both chat clients draw while a long turn runs and fold when it ends
-// ABOUTME: Pins the tool → step mapping, the between-tools phase, the thread-level trails, the timer, the fold and the awaited-reply settle
+// ABOUTME: Pins the server's step key as a step's words, the between-tools phase, the thread-level trails, the timer, the fold and the awaited-reply settle
 
 import { describe, it, expect } from 'vitest';
 import type { MessageRole, TurnProgress } from '@pierre/shared-types';
@@ -20,7 +20,7 @@ import {
   reduceTurnTrails,
   runningStep,
   startTurnTrail,
-  toolStepLabel,
+  stepLabel,
   turnCurrentLine,
   turnElapsedMs,
   turnIndicator,
@@ -30,8 +30,17 @@ import {
 
 const T0 = 1_000_000;
 
-function tool(id: string, title: string, status: string): TurnProgress {
-  return { kind: 'tool', id, title, status };
+// The step keys the server sends with these tools' frames (crates/pierre-tool-runtime/src/turn_step.rs).
+const READ_PLAN = 'chat.turn.step.readPlan';
+const SAVE_PLAN = 'chat.turn.step.savePlan';
+const READ_HISTORY = 'chat.turn.step.readHistory';
+const READ_MEMBER_ACTIVITIES = 'chat.turn.step.readMemberActivities';
+const CHOOSE_PLAN_APPROACH = 'chat.turn.step.choosePlanApproach';
+const READ_ACTIVITIES = 'chat.turn.step.readActivities';
+
+/** A tool frame as the server sends it: the tool's name, and the step it is. */
+function tool(id: string, title: string, status: string, step: string): TurnProgress {
+  return { kind: 'tool', id, title, status, step };
 }
 
 function stage(title: string, status = 'started'): TurnProgress {
@@ -42,31 +51,25 @@ function feed(trail: TurnTrail, ...frames: TurnProgress[]): TurnTrail {
   return frames.reduce((acc, progress) => reduceTurnTrail(acc, { type: 'progress', progress }), trail);
 }
 
-describe('toolStepLabel', () => {
-  it('names the plan-building tools in the coach’s words, never by their own name', () => {
-    expect(toolStepLabel('get_group_member_activities')).toEqual({ key: TURN_STEP_KEYS.readMemberActivities });
-    expect(toolStepLabel('recommend_plan_flavour')).toEqual({ key: TURN_STEP_KEYS.choosePlanApproach });
-    expect(toolStepLabel('save_training_plan')).toEqual({ key: TURN_STEP_KEYS.savePlan });
-    expect(toolStepLabel('save_workout_to_library')).toEqual({ key: TURN_STEP_KEYS.saveToLibrary });
-    expect(toolStepLabel('get_training_plan')).toEqual({ key: TURN_STEP_KEYS.readPlan });
-    expect(toolStepLabel('list_workout_templates')).toEqual({ key: TURN_STEP_KEYS.pickWorkouts });
+describe('stepLabel', () => {
+  it('reads the step key the server sent as the step’s words', () => {
+    expect(stepLabel(READ_MEMBER_ACTIVITIES)).toEqual({ key: READ_MEMBER_ACTIVITIES });
+    expect(stepLabel('chat.turn.step.deleteRecipe')).toEqual({ key: 'chat.turn.step.deleteRecipe' });
   });
 
-  it('says a recipe is being deleted, never that recipes are being prepared', () => {
-    expect(toolStepLabel('delete_recipe')).toEqual({ key: TURN_STEP_KEYS.deleteRecipe });
-    expect(toolStepLabel('pierre__delete_recipe')).toEqual({ key: TURN_STEP_KEYS.deleteRecipe });
+  it('falls back to the generic step for an absent key or one outside the step namespace', () => {
+    expect(stepLabel(undefined)).toEqual({ key: TURN_STEP_KEYS.lookingUp });
+    expect(stepLabel(null)).toEqual({ key: TURN_STEP_KEYS.lookingUp });
+    expect(stepLabel('')).toEqual({ key: TURN_STEP_KEYS.lookingUp });
+    // A tool's own name is never its words.
+    expect(stepLabel('get_training_plan')).toEqual({ key: TURN_STEP_KEYS.lookingUp });
+    expect(stepLabel('chat.turn.elapsedSeconds')).toEqual({ key: TURN_STEP_KEYS.lookingUp });
   });
 
-  it('finds a known tool inside a runner-qualified title, the most specific one first', () => {
-    expect(toolStepLabel('pierre__get_group_member_activities')).toEqual({
-      key: TURN_STEP_KEYS.readMemberActivities,
-    });
-    expect(toolStepLabel('mcp/get_activities')).toEqual({ key: TURN_STEP_KEYS.readActivities });
-  });
-
-  it('falls back to a generic step for a tool it does not know', () => {
-    expect(toolStepLabel('frobnicate_widgets')).toEqual({ key: TURN_STEP_KEYS.lookingUp });
-    expect(toolStepLabel('')).toEqual({ key: TURN_STEP_KEYS.lookingUp });
+  it('reads a tool frame that carries no step as the generic step, never as its name', () => {
+    const frame: TurnProgress = { kind: 'tool', id: 'c1', title: 'get_training_plan', status: 'InProgress' };
+    const trail = reduceTurnTrail(startTurnTrail(T0), { type: 'progress', progress: frame });
+    expect(turnCurrentLine(trail)).toEqual({ key: TURN_STEP_KEYS.lookingUp });
   });
 });
 
@@ -87,13 +90,13 @@ describe('reduceTurnTrail', () => {
   it('accumulates one step per call id and checks it off whatever way it ended', () => {
     const trail = feed(
       startTurnTrail(T0),
-      tool('c1', 'get_training_plan', 'Pending'),
-      tool('c1', 'get_training_plan', 'InProgress'),
+      tool('c1', 'get_training_plan', 'Pending', READ_PLAN),
+      tool('c1', 'get_training_plan', 'InProgress', READ_PLAN),
     );
-    expect(trail.steps).toEqual([{ id: 'c1', label: { key: TURN_STEP_KEYS.readPlan }, done: false }]);
-    expect(turnCurrentLine(trail)).toEqual({ key: TURN_STEP_KEYS.readPlan });
+    expect(trail.steps).toEqual([{ id: 'c1', label: { key: READ_PLAN }, done: false }]);
+    expect(turnCurrentLine(trail)).toEqual({ key: READ_PLAN });
 
-    const failed = feed(trail, tool('c1', 'get_training_plan', 'Failed'));
+    const failed = feed(trail, tool('c1', 'get_training_plan', 'Failed', READ_PLAN));
     expect(failed.steps[0].done).toBe(true);
     expect(runningStep(failed)).toBeNull();
   });
@@ -101,51 +104,51 @@ describe('reduceTurnTrail', () => {
   it('takes a call that never ran off the trail instead of checking it off', () => {
     const trail = feed(
       startTurnTrail(T0),
-      tool('c1', 'get_training_plan', 'InProgress'),
-      tool('c1', 'get_training_plan', 'Completed'),
-      tool('c2', 'save_training_plan', 'InProgress'),
+      tool('c1', 'get_training_plan', 'InProgress', READ_PLAN),
+      tool('c1', 'get_training_plan', 'Completed', READ_PLAN),
+      tool('c2', 'save_training_plan', 'InProgress', SAVE_PLAN),
     );
-    expect(turnCurrentLine(trail)).toEqual({ key: TURN_STEP_KEYS.savePlan });
+    expect(turnCurrentLine(trail)).toEqual({ key: SAVE_PLAN });
 
-    const withdrawn = feed(trail, tool('c2', 'save_training_plan', 'NotRun'));
-    expect(withdrawn.steps).toEqual([{ id: 'c1', label: { key: TURN_STEP_KEYS.readPlan }, done: true }]);
+    const withdrawn = feed(trail, tool('c2', 'save_training_plan', 'NotRun', SAVE_PLAN));
+    expect(withdrawn.steps).toEqual([{ id: 'c1', label: { key: READ_PLAN }, done: true }]);
     expect(runningStep(withdrawn)).toBeNull();
 
     const folded = foldTurnTrail(
-      reduceTurnTrail(withdrawn, { type: 'finished', at: T0 + 2_000, toolsCalled: ['get_training_plan'] }),
+      reduceTurnTrail(withdrawn, { type: 'finished', at: T0 + 2_000, toolSteps: [READ_PLAN] }),
       'en',
     );
     expect(folded?.steps.map(step => step.id)).toEqual(['c1']);
   });
 
   it('ignores a never-ran frame for a call it never saw start', () => {
-    const trail = feed(startTurnTrail(T0), tool('c1', 'get_stats', 'Completed'));
-    expect(feed(trail, tool('c9', 'save_training_plan', 'NotRun'))).toBe(trail);
+    const trail = feed(startTurnTrail(T0), tool('c1', 'get_stats', 'Completed', READ_HISTORY));
+    expect(feed(trail, tool('c9', 'save_training_plan', 'NotRun', SAVE_PLAN))).toBe(trail);
   });
 
   it('reads as analysing between tools, never back to the first line', () => {
     const trail = feed(
       startTurnTrail(T0),
       stage('prompt_assembly'),
-      tool('c1', 'get_group_member_activities', 'InProgress'),
-      tool('c1', 'get_group_member_activities', 'Completed'),
+      tool('c1', 'get_group_member_activities', 'InProgress', READ_MEMBER_ACTIVITIES),
+      tool('c1', 'get_group_member_activities', 'Completed', READ_MEMBER_ACTIVITIES),
     );
     expect(turnCurrentLine(trail)).toEqual({ key: TURN_STEP_KEYS.analysing });
 
-    const next = feed(trail, tool('c2', 'recommend_plan_flavour', 'InProgress'));
+    const next = feed(trail, tool('c2', 'recommend_plan_flavour', 'InProgress', CHOOSE_PLAN_APPROACH));
     expect(next.steps.map(s => s.done)).toEqual([true, false]);
-    expect(turnCurrentLine(next)).toEqual({ key: TURN_STEP_KEYS.choosePlanApproach });
+    expect(turnCurrentLine(next)).toEqual({ key: CHOOSE_PLAN_APPROACH });
   });
 
   it('says it is writing once the reply’s words arrive', () => {
-    const trail = reduceTurnTrail(feed(startTurnTrail(T0), tool('c1', 'get_stats', 'Completed')), {
+    const trail = reduceTurnTrail(feed(startTurnTrail(T0), tool('c1', 'get_stats', 'Completed', READ_HISTORY)), {
       type: 'prose',
     });
     expect(turnCurrentLine(trail)).toEqual({ key: TURN_STEP_KEYS.writing });
   });
 
   it('thinks again when the words it was writing are taken back', () => {
-    const writing = reduceTurnTrail(feed(startTurnTrail(T0), tool('c1', 'get_stats', 'Completed')), {
+    const writing = reduceTurnTrail(feed(startTurnTrail(T0), tool('c1', 'get_stats', 'Completed', READ_HISTORY)), {
       type: 'prose',
     });
     const retracted = reduceTurnTrail(writing, { type: 'retract' });
@@ -159,29 +162,29 @@ describe('reduceTurnTrail', () => {
   });
 
   it('ignores a retraction while it is not writing', () => {
-    const thinking = feed(startTurnTrail(T0), tool('c1', 'get_stats', 'Completed'));
+    const thinking = feed(startTurnTrail(T0), tool('c1', 'get_stats', 'Completed', READ_HISTORY));
     expect(reduceTurnTrail(thinking, { type: 'retract' })).toBe(thinking);
   });
 
   it('closes every step when the turn ends and adds the calls no frame announced', () => {
-    const running = feed(startTurnTrail(T0), tool('c1', 'get_training_plan', 'InProgress'));
+    const running = feed(startTurnTrail(T0), tool('c1', 'get_training_plan', 'InProgress', READ_PLAN));
     const done = reduceTurnTrail(running, {
       type: 'finished',
       at: T0 + 5_000,
-      toolsCalled: ['get_training_plan', 'save_training_plan'],
+      toolSteps: [READ_PLAN, SAVE_PLAN],
     });
     expect(done.finishedAt).toBe(T0 + 5_000);
     expect(done.steps).toEqual([
-      { id: 'c1', label: { key: TURN_STEP_KEYS.readPlan }, done: true },
-      { id: 'called-1', label: { key: TURN_STEP_KEYS.savePlan }, done: true },
+      { id: 'c1', label: { key: READ_PLAN }, done: true },
+      { id: 'called-1', label: { key: SAVE_PLAN }, done: true },
     ]);
     // A finished trail takes no more events.
-    expect(feed(done, tool('c9', 'get_stats', 'InProgress'))).toBe(done);
+    expect(feed(done, tool('c9', 'get_stats', 'InProgress', READ_HISTORY))).toBe(done);
   });
 
   it('returns the same trail for a frame that changes nothing', () => {
-    const trail = feed(startTurnTrail(T0), tool('c1', 'get_stats', 'InProgress'));
-    expect(feed(trail, tool('c1', 'get_stats', 'Pending'))).toBe(trail);
+    const trail = feed(startTurnTrail(T0), tool('c1', 'get_stats', 'InProgress', READ_HISTORY));
+    expect(feed(trail, tool('c1', 'get_stats', 'Pending', READ_HISTORY))).toBe(trail);
     expect(feed(trail, stage('dispatch', 'finished'))).toBe(trail);
   });
 });
@@ -219,7 +222,7 @@ describe('the indicator clock', () => {
 describe('foldTurnTrail', () => {
   function finished(steps: number, tookMs: number): TurnTrail {
     let trail = startTurnTrail(T0);
-    for (let i = 0; i < steps; i += 1) trail = feed(trail, tool(`c${i}`, 'get_stats', 'Completed'));
+    for (let i = 0; i < steps; i += 1) trail = feed(trail, tool(`c${i}`, 'get_stats', 'Completed', READ_HISTORY));
     return reduceTurnTrail(trail, { type: 'finished', at: T0 + tookMs });
   }
 
@@ -281,20 +284,20 @@ describe('reduceTurnTrails', () => {
 
   function running(): TurnTrails {
     const begun = reduceTurnTrails(EMPTY_TURN_TRAILS, { type: 'begin', at: T0 });
-    return reduceTurnTrails(begun, progress(tool('call-1', 'get_activities', 'InProgress')));
+    return reduceTurnTrails(begun, progress(tool('call-1', 'get_activities', 'InProgress', READ_ACTIVITIES)));
   }
 
   it('starts a live trail on begin, and feeds it the turn\'s frames', () => {
     const state = running();
     expect(state.live?.startedAt).toBe(T0);
     expect(state.live?.steps.map(step => [step.label.key, step.done])).toEqual([
-      [TURN_STEP_KEYS.readActivities, false],
+      [READ_ACTIVITIES, false],
     ]);
     expect(state.finished.size).toBe(0);
   });
 
   it('changes nothing — the same state — for a frame or a finish with no turn running', () => {
-    expect(reduceTurnTrails(EMPTY_TURN_TRAILS, progress(tool('c', 'get_activities', 'InProgress')))).toBe(
+    expect(reduceTurnTrails(EMPTY_TURN_TRAILS, progress(tool('c', 'get_activities', 'InProgress', READ_ACTIVITIES)))).toBe(
       EMPTY_TURN_TRAILS,
     );
     expect(reduceTurnTrails(EMPTY_TURN_TRAILS, { type: 'finish', at: T0, replyId: 'reply-1' })).toBe(
@@ -312,14 +315,14 @@ describe('reduceTurnTrails', () => {
       type: 'finish',
       at: T0 + 5_000,
       replyId: 'reply-1',
-      toolsCalled: ['get_activities', 'save_training_plan'],
+      toolSteps: [READ_ACTIVITIES, SAVE_PLAN],
     });
     expect(state.live).toBeNull();
     const folded = state.finished.get('reply-1');
     expect(folded?.finishedAt).toBe(T0 + 5_000);
     expect(folded?.steps.map(step => [step.label.key, step.done])).toEqual([
-      [TURN_STEP_KEYS.readActivities, true],
-      [TURN_STEP_KEYS.savePlan, true],
+      [READ_ACTIVITIES, true],
+      [SAVE_PLAN, true],
     ]);
   });
 

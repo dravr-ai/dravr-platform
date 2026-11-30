@@ -15,6 +15,7 @@ macro_rules! impl_chat_repository {
         $crate::repositories::chat_feedback::impl_chat_feedback!($ty, $ids);
         $crate::repositories::chat_participants::impl_chat_participants!($ty, $ids);
         $crate::repositories::chat_archive::impl_chat_archive!($ty, $ids);
+        $crate::repositories::chat_owner_threads::impl_chat_owner_threads!($ty, $ids);
         $crate::repositories::chat_delete::impl_chat_delete!($ty, $row, $ids, $begin, $row_lock);
 
         impl $ty {
@@ -106,6 +107,7 @@ macro_rules! impl_chat_repository {
                     .bind(new.agent_id)
                     .bind(group)
                     .bind(now)
+                    .bind(new.plan_thread)
                     .execute(&mut *tx)
                     .await
                     .map_err(|e| {
@@ -175,6 +177,7 @@ macro_rules! impl_chat_repository {
                     model,
                     agent_id,
                     group_id,
+                    plan_thread: false,
                 };
                 match self.create_conversation_within_cap(&new, None).await? {
                     SlotClaim::Claimed(conversation) => Ok(*conversation),
@@ -940,20 +943,7 @@ macro_rules! impl_chat_repository {
                 user_id: &str,
                 tenant_id: TenantId,
             ) -> AppResult<Option<ConversationRecord>> {
-                // The predicate compares `CAST(user_id AS TEXT)`, so the id
-                // binds as its hyphenated text on both backends.
-                let user_id = Uuid::parse_str(user_id)
-                    .map_err(|e| AppError::invalid_input(format!("Invalid user id: {e}")))?
-                    .to_string();
-                let row = sqlx::query(LATEST_PERSONAL_CONVERSATION_SQL)
-                    .bind(user_id)
-                    .bind(tenant_id.to_string())
-                    .fetch_optional(self.pool())
-                    .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to find the personal conversation: {e}"))
-                    })?;
-                row.as_ref().map(conversation_from_row).transpose()
+                self.latest_personal(user_id, tenant_id).await
             }
 
             async fn personal_conversation(
@@ -961,15 +951,7 @@ macro_rules! impl_chat_repository {
                 user_id: &str,
                 tenant_id: TenantId,
             ) -> AppResult<Option<ConversationRecord>> {
-                let row = sqlx::query(PERSONAL_CONVERSATION_SQL)
-                    .bind($ids::bind_text(user_id)?)
-                    .bind(tenant_id.to_string())
-                    .fetch_optional(self.pool())
-                    .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to read the personal thread: {e}"))
-                    })?;
-                row.as_ref().map(conversation_from_row).transpose()
+                self.read_personal(user_id, tenant_id).await
             }
 
             async fn designate_personal_conversation(
@@ -978,26 +960,16 @@ macro_rules! impl_chat_repository {
                 user_id: &str,
                 tenant_id: TenantId,
             ) -> AppResult<bool> {
-                match sqlx::query(DESIGNATE_PERSONAL_SQL)
-                    .bind(conversation_id)
-                    .bind($ids::bind_text(user_id)?)
-                    .bind(tenant_id.to_string())
-                    .execute(self.pool())
+                self.designate_personal(conversation_id, user_id, tenant_id)
                     .await
-                {
-                    Ok(result) => Ok(result.rows_affected() > 0),
-                    // Another thread holds the designation: the one-per-owner
-                    // index, reported by the driver as such.
-                    Err(e)
-                        if e.as_database_error()
-                            .is_some_and(|db| db.is_unique_violation()) =>
-                    {
-                        Ok(false)
-                    }
-                    Err(e) => Err(AppError::database(format!(
-                        "Failed to designate the personal thread: {e}"
-                    ))),
-                }
+            }
+
+            async fn plan_thread_conversation(
+                &self,
+                user_id: &str,
+                tenant_id: TenantId,
+            ) -> AppResult<Option<ConversationRecord>> {
+                self.read_plan_thread(user_id, tenant_id).await
             }
 
             async fn open_subject_conversation(
@@ -1012,6 +984,22 @@ macro_rules! impl_chat_repository {
                 self.open_subject_once(new).await?.ok_or_else(|| {
                     AppError::internal("the athlete's thread was refused as a duplicate twice")
                 })
+            }
+
+            async fn subject_conversation(
+                &self,
+                user_id: &str,
+                tenant_id: TenantId,
+                athlete: Uuid,
+            ) -> AppResult<Option<ConversationRecord>> {
+                self.find_subject(user_id, tenant_id, athlete).await
+            }
+
+            async fn bind_subject_conversation(
+                &self,
+                binding: &SubjectBinding<'_>,
+            ) -> AppResult<bool> {
+                self.bind_subject(binding).await
             }
 
             async fn latest_divider_id(

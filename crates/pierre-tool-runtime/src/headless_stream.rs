@@ -10,6 +10,7 @@ use pierre_services::chat_stream::{TurnEvent, TurnEventSink, TurnProgress};
 
 use crate::prose_stream::{request_canary, StreamedProse};
 use crate::tool_progress;
+use crate::turn_step;
 
 /// One streamed ACP turn, drained: the response the non-streaming `converse()`
 /// would have produced, and whether any of its prose reached the sink.
@@ -87,9 +88,12 @@ pub async fn forward_headless_stream(
         match event {
             HeadlessStreamEvent::TextDelta(delta) => prose.push(&delta),
             HeadlessStreamEvent::ToolCall(tc) => {
+                // The tool's registered name when the transport carries it,
+                // else the runner's title, which may qualify that name.
+                let step = turn_step::for_tool(tc.name.as_deref().unwrap_or(&tc.title)).key();
                 tool_progress::deliver(
                     sink,
-                    TurnEvent::Progress(TurnProgress::tool(tc.id, tc.title, tc.status)),
+                    TurnEvent::Progress(TurnProgress::tool(tc.id, tc.title, tc.status, step)),
                 );
             }
             HeadlessStreamEvent::Done(response) => {

@@ -115,6 +115,22 @@ pub(crate) const LIST_GROUPS_FOR_USER_SQL: &str = r"SELECT g.id, g.name, g.descr
               WHERE m.user_id = $1 AND m.left_at IS NULL AND g.is_active = TRUE
               ORDER BY g.updated_at DESC";
 
+/// Every active group a user is a live member of under tenant `$2`, each
+/// with the group row and the caller's role, most recently updated first.
+/// Groups are cross-tenant by design, so the tenant is the membership's
+/// (`coaching_group_members.tenant_id`, the tenant the member joined from):
+/// a membership the same account holds under another tenant stays out.
+pub(crate) const LIST_MEMBER_GROUPS_SQL: &str = concat!(
+    "SELECT ",
+    group_columns!("g."),
+    ", m.role
+              FROM coaching_groups g
+              JOIN coaching_group_members m ON m.group_id = g.id
+              WHERE m.user_id = $1 AND m.left_at IS NULL
+                AND m.tenant_id = $2 AND g.is_active = TRUE
+              ORDER BY g.updated_at DESC, g.id"
+);
+
 /// Every active group a human coach holds, across tenants: the coach
 /// attachment is the key.
 pub(crate) const LIST_GROUPS_COACHED_BY_SQL: &str = concat!(

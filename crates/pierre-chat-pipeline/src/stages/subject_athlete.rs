@@ -55,8 +55,8 @@
 
 use std::fmt::Write as _;
 
+use dravr_tronc::dates::civil_clock::UTC_MINUTE;
 use dravr_tronc::dates::{CivilDate, Timestamp};
-use pierre_core::civil_time::UTC_MINUTE;
 use pierre_core::errors::{AppResult, ErrorCode};
 use pierre_core::models::{CarriedRead, ConversationSubject, TenantId};
 use pierre_core::untrusted::{display_line, ROSTER_NAME_MAX_CHARS};
@@ -64,7 +64,7 @@ use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_database::repositories::{CoachReadClass, CoachReadSurface};
 use pierre_database::RepositoryRegistry;
-use pierre_memory::training_plans::{PlanWeek, TrainingPlan};
+use pierre_memory::training_plans::{GoalRace, PlanWeek, TrainingPlan};
 use pierre_providers::backend_resolver::brand_name;
 use pierre_services::athlete_clock::athlete_today;
 use pierre_services::coach_plan_draft::{coach_plan_view, CoachDraftTarget, CoachPlanView};
@@ -82,6 +82,11 @@ use crate::ChatPipelineContext;
 
 /// Heads the block, granted or refused.
 const HEADING: &str = "\n\n## The athlete this thread works on\n\n";
+
+/// What a refused thread's block says on a turn the platform composed: one
+/// sentence for every cause, naming nobody.
+const UNREAD_ON_PLATFORM_TURN: &str =
+    "Nothing of this thread's athlete can be read on this turn: no tool here reads them.";
 
 /// Why the coach may not act for the thread's athlete on this turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,8 +321,14 @@ pub(crate) async fn resolve_withholding_history(
 
 /// The prompt block for the turn: one line when refused, the coach's view of
 /// the athlete when granted.
-pub(crate) async fn block(ctx: &ChatPipelineContext, turn: &SubjectTurn) -> String {
+///
+/// On a turn the platform composed (`platform`: a routine about the athlete,
+/// carnet#1886) the block never says why a thread is refused, nor whether
+/// the athlete shares their wellness: the post lands on the coach's phone
+/// unasked, and would announce a consent the athlete changed.
+pub(crate) async fn block(ctx: &ChatPipelineContext, turn: &SubjectTurn, platform: bool) -> String {
     match turn {
+        SubjectTurn::Refused(_) if platform => format!("{HEADING}{UNREAD_ON_PLATFORM_TURN}"),
         SubjectTurn::Refused(refused) => format!("{HEADING}{}", refused.line()),
         SubjectTurn::Granted(granted) => {
             let training = roster_line(ctx, granted).await;
@@ -334,7 +345,7 @@ pub(crate) async fn block(ctx: &ChatPipelineContext, turn: &SubjectTurn) -> Stri
                 training: registry.chat_callable_of_class(DataClass::Training),
                 wellness: registry.chat_callable_of_class(DataClass::Wellness),
             };
-            granted_block(granted, &training, shown, &readable)
+            granted_block(granted, &training, shown, &readable, platform)
         }
     }
 }
@@ -457,6 +468,15 @@ fn name(raw: &str) -> String {
     display_line(raw, ROSTER_NAME_MAX_CHARS)
 }
 
+/// What a season is aimed at, as the block says it: its race and date, or
+/// that the athlete started it with no race yet (carnet#1841).
+fn aimed_at(race: Option<&GoalRace>) -> String {
+    race.map_or_else(
+        || "no goal race yet".to_owned(),
+        |race| format!("aimed at {} on {}", name(&race.name), race.date),
+    )
+}
+
 /// The block for a granted turn. `wellness` is the linked wellness with the
 /// brand of the platform it came through; `readable` names the tools that
 /// read the athlete in this thread. The wellness ones are named only while
@@ -468,6 +488,7 @@ fn granted_block(
     training: &RosterLine,
     wellness: Option<(&str, &LinkedWellness)>,
     readable: &Readable,
+    platform: bool,
 ) -> String {
     let athlete = name(&granted.access.display_name);
     let group = name(&granted.access.group.name);
@@ -493,7 +514,11 @@ fn granted_block(
          it — facts, notes, follow-ups, commitments, goals, physiology — are not offered in \
          this thread.\n",
         training_reads = readable.training.join(", "),
-        wellness_reads = wellness_reads(&athlete, granted.access.consents.wellness_read, readable),
+        wellness_reads = if platform {
+            platform_wellness_reads(&athlete, granted.access.consents.wellness_read, readable)
+        } else {
+            wellness_reads(&athlete, granted.access.consents.wellness_read, readable)
+        },
     );
     training_section(&mut out, &athlete, training);
     plan_section(&mut out, &athlete, granted.view.as_ref());
@@ -520,6 +545,20 @@ fn wellness_reads(athlete: &str, shared: bool, readable: &Readable) -> String {
              here reads it: say so rather than estimating it, and that only {athlete} can share \
              it, {WELLNESS_GRANT_WHERE}."
         )
+    }
+}
+
+/// [`wellness_reads`] on a turn the platform composed: the tools that read
+/// the athlete's wellness when `shared`, and nothing at all otherwise. The
+/// grant is named in neither case.
+fn platform_wellness_reads(athlete: &str, shared: bool, readable: &Readable) -> String {
+    if shared {
+        format!(
+            "These read {athlete}'s wellness too: {}.",
+            readable.wellness.join(", ")
+        )
+    } else {
+        String::new()
     }
 }
 
@@ -554,9 +593,8 @@ fn plan_section(out: &mut String, athlete: &str, view: Option<&CoachPlanView>) {
         Some(live) => {
             let _ = writeln!(
                 out,
-                "Live season: aimed at {} on {}, {} week(s) stored.",
-                name(&live.plan.goal_race.name),
-                live.plan.goal_race.date,
+                "Live season: {}, {} week(s) stored.",
+                aimed_at(live.plan.goal_race.as_ref()),
                 live.weeks.len()
             );
         }
@@ -579,10 +617,8 @@ fn plan_section(out: &mut String, athlete: &str, view: Option<&CoachPlanView>) {
     };
     let _ = writeln!(
         out,
-        "The coach's draft (unpublished): aimed at {} on {}; last saved {}; weeks drafted: \
-         {drafted}.",
-        name(&draft.plan.goal_race.name),
-        draft.plan.goal_race.date,
+        "The coach's draft (unpublished): {}; last saved {}; weeks drafted: {drafted}.",
+        aimed_at(draft.plan.goal_race.as_ref()),
         draft.state.updated_at.format_with(&UTC_MINUTE),
     );
     let state = &draft.state;
@@ -675,6 +711,40 @@ mod tests {
             );
             assert_eq!(line.lines().count(), 1, "one line: {line}");
         }
+    }
+
+    #[test]
+    fn a_platform_turn_names_the_wellness_tools_and_never_the_grant() {
+        let readable = Readable {
+            training: vec!["get_activities".to_owned()],
+            wellness: vec!["get_sleep_sessions".to_owned()],
+        };
+        let shared = platform_wellness_reads("Mira", true, &readable);
+        assert!(
+            shared.contains("get_sleep_sessions"),
+            "bug: a routine about an athlete who shares their wellness is not told which tools read it: {shared}"
+        );
+        let unshared = platform_wellness_reads("Mira", false, &readable);
+        assert_eq!(
+            unshared, "",
+            "bug: a routine's prompt says something of wellness the athlete has not shared"
+        );
+        for text in [&shared, &unshared, &UNREAD_ON_PLATFORM_TURN.to_owned()] {
+            let lowered = text.to_lowercase();
+            for told in ["share", "grant", "consent", "stopped", "group info"] {
+                assert!(
+                    !lowered.contains(told),
+                    "bug: a platform turn's block words a consent ({told}): {text}"
+                );
+            }
+        }
+        // The coach's own turn is still told who shares it, and where.
+        let live = wellness_reads("Mira", false, &readable);
+        assert!(
+            live.contains("Mira has not shared their wellness")
+                && live.contains(WELLNESS_GRANT_WHERE),
+            "bug: a turn the coach sent lost the wellness explanation: {live}"
+        );
     }
 
     #[test]

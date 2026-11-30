@@ -25,22 +25,26 @@
 //! Nothing listed, nothing posted: the run is recorded as empty, and the
 //! brief's control in To handle says it ran with nothing to report.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
 use pierre_contremaitre::messaging_strings::{
     format_template, KEY_PLATFORM_POST_MORNING_BRIEF_LINKS,
-    KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_OFF, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNREADABLE,
-    KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING, KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
-    KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
+    KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED, KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING,
+    KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT, KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
 };
-use pierre_core::errors::AppError;
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    BriefSettings, CarriedRead, LeftOut, PostPurpose, Routine, RoutineKind, TenantId,
+    BriefSettings, CarriedRead, LeftOut, PostPurpose, Routine, RoutineKind, RoutineScope,
+    RoutineTrigger, Schedule, Tenant, TenantId, Weekdays, MORNING_BRIEF_HOUR,
 };
 use pierre_core::transport::Transport;
-use pierre_database::repositories::{CoachReadSurface, ListedItem};
+use pierre_database::repositories::{CoachReadSurface, ListedItem, NewBuiltinRoutine};
+#[cfg(feature = "client-notifications")]
+use pierre_notifications::triggers::trigger_coach_digest;
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::coach_attention::{AttentionHorizon, AttentionKind};
 use pierre_services::coach_roster::{roster_access, RosterAccess, RosterAthleteStatus};
@@ -52,10 +56,13 @@ use uuid::Uuid;
 use crate::mcp::resources::ServerContext;
 use crate::routes::coach_roster::{RosterReader, RosterRow, RosterWindow};
 use crate::services::check_in_post::RoutinePoster;
+use crate::services::coach_digest::{read_digest, DigestFindings, DigestWords};
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    linked_dms, post_to_one, IntentFindings, PostAthlete, PostIntent,
+    linked_dms, personal_thread_id, post_to_one, IntentFindings, PostAthlete, PostEnd, PostIntent,
 };
+use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
+use crate::services::routine_engine::ReconcileOutcome;
 
 /// What one firing of a coach's brief did.
 #[derive(Debug, PartialEq, Eq)]
@@ -122,6 +129,12 @@ pub(crate) struct BriefFindings {
 }
 
 impl BriefFindings {
+    /// Sharers whose missed sessions went unchecked, whatever the reason:
+    /// the one figure the coach is shown.
+    pub(crate) const fn missed_unchecked(&self) -> usize {
+        self.missed_unreadable.saturating_add(self.missed_off)
+    }
+
     /// The athletes the brief could not judge, as a run records them.
     pub(crate) fn left_out(&self) -> LeftOut {
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
@@ -267,13 +280,11 @@ pub(crate) fn appendix(
             findings.unreadable,
             KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
         ),
+        // One count for both reasons: the coach is never shown which athlete
+        // switched the check off.
         (
-            findings.missed_unreadable,
-            KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNREADABLE,
-        ),
-        (
-            findings.missed_off,
-            KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_OFF,
+            findings.missed_unchecked(),
+            KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
         ),
     ];
     let footer: Vec<String> = left_out
@@ -330,7 +341,7 @@ pub(crate) async fn record_acted(
     let marked = resources
         .common
         .repos
-        .routines
+        .routine_runs
         .mark_listed_acted(
             home,
             coach,
@@ -387,11 +398,13 @@ pub(crate) async fn run_morning_brief(
     now: Timestamp,
 ) -> BriefRun {
     let provenance = Provenance::new();
-    let findings = match read_findings(resources, routine, &provenance).await {
-        Ok(findings) => findings,
+    let (findings, digest) = match read_findings(resources, routine, &provenance, now).await {
+        Ok(read) => read,
         Err(run) => return run,
     };
-    if findings.items.is_empty() {
+    // Proposals waiting on the coach are posted even when To handle lists
+    // nobody (carnet#1856); the check-ins ride along, never alone.
+    if findings.items.is_empty() && digest.pending() == 0 {
         info!(
             routine_id = %routine.id,
             not_sharing = findings.not_sharing,
@@ -402,23 +415,30 @@ pub(crate) async fn run_morning_brief(
         );
         return BriefRun::Empty(findings.left_out());
     }
-    let day = match DayClaim::take(resources, routine, zone, now).await {
+    let day = match RoutineClaim::day(resources, routine, zone, now).await {
         Ok(day) => day,
-        Err(run) => return run,
+        Err(ClaimRefusal::AlreadyClaimed) => return BriefRun::AlreadyClaimed,
+        Err(ClaimRefusal::Failed) => return BriefRun::Unattempted,
     };
-    let Some((surface, stored)) =
-        post_brief(resources, poster, routine, &findings, &provenance, now).await
-    else {
+    let read = BriefRead {
+        findings: &findings,
+        digest: &digest,
+        provenance: &provenance,
+    };
+    let Some((surface, end)) = post_brief(resources, poster, routine, read, now).await else {
         day.release().await;
         return BriefRun::Unattempted;
     };
-    if !stored {
+    if end != PostEnd::Stored {
         return BriefRun::Withheld {
             surface,
             left_out: findings.left_out(),
         };
     }
     day.mark_posted(now).await;
+    if surface == PostSurface::InApp {
+        push_digest(resources, routine, &digest).await;
+    }
     BriefRun::Posted {
         surface,
         items: findings.listed(),
@@ -437,7 +457,8 @@ async fn read_findings(
     resources: &Arc<ServerContext>,
     routine: &Routine,
     provenance: &Provenance,
-) -> Result<BriefFindings, BriefRun> {
+    now: Timestamp,
+) -> Result<(BriefFindings, DigestFindings), BriefRun> {
     let coach = routine.owner_user_id;
     let groups = match roster_access(&resources.common.repos, coach).await {
         Ok(RosterAccess::Granted(groups)) => groups,
@@ -472,7 +493,23 @@ async fn read_findings(
             );
             ai_scope::note_member_read(read.beyond_activities());
         }
-        Ok::<_, AppError>(findings)
+        // The day's check-ins and the proposals waiting on the coach, read
+        // under the same gate (carnet#1856). Every sharer it names is read
+        // through the coach's view of them.
+        let digest = read_digest(
+            resources,
+            coach,
+            &roster.athletes,
+            &roster.refused,
+            CoachReadSurface::MorningBrief,
+            now,
+        )
+        .await;
+        for athlete in &digest.athletes {
+            let read = CarriedRead::coach(athlete.athlete, athlete.group, coach);
+            ai_scope::note_member_read(read.beyond_activities());
+        }
+        Ok::<_, AppError>((findings, digest))
     };
     let tracked = ai_scope::tracking(provenance.clone(), read);
     ai_scope::serve_over(Transport::PlatformJob, tracked)
@@ -483,28 +520,60 @@ async fn read_findings(
         })
 }
 
-/// Post the brief of `findings` to `routine`'s owner: on the DM they last
-/// wrote from while its window is open, else in the app with a push.
+/// What one firing read: To handle's findings, the digest, and what they
+/// were read under.
+#[derive(Clone, Copy)]
+struct BriefRead<'r> {
+    findings: &'r BriefFindings,
+    digest: &'r DigestFindings,
+    provenance: &'r Provenance,
+}
+
+/// Post the brief of `read` to `routine`'s owner.
+///
+/// It goes on the DM they last wrote from while its window is open, else
+/// in the app. In the app, a brief with
+/// proposals waiting on the coach is pushed by [`push_digest`] once stored;
+/// any other is pushed as the agent's message.
 async fn post_brief(
     resources: &Arc<ServerContext>,
     poster: RoutinePoster<'_>,
     routine: &Routine,
-    findings: &BriefFindings,
-    provenance: &Provenance,
+    read: BriefRead<'_>,
     now: Timestamp,
-) -> Option<(PostSurface, bool)> {
+) -> Option<(PostSurface, PostEnd)> {
+    let BriefRead {
+        findings,
+        digest,
+        provenance,
+    } = read;
     let recipient = PostAthlete {
         user_id: routine.owner_user_id,
         tenant_id: routine.tenant_id,
     };
-    let lines = findings_lines(findings);
+    let lines = iter::once(findings_lines(findings))
+        .chain(digest.model_lines())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
     let strings = &resources.mcp.messaging_strings_registry;
     let prompt = |locale: &str| {
         let template = strings.get(KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT, locale);
         (!template.trim().is_empty()).then(|| format_template(&template, &[&lines]))
     };
     let frontend_url = resources.common.config.frontend_url.as_deref();
-    let appended = |locale: &str| appendix(resources, findings, frontend_url, locale);
+    let appended = |locale: &str| {
+        let words = DigestWords { strings, locale };
+        let mut lines = digest.view(words).appendix(words);
+        let brief = appendix(resources, findings, frontend_url, locale);
+        if !brief.is_empty() {
+            if !lines.is_empty() {
+                lines.push(String::new());
+            }
+            lines.push(brief);
+        }
+        lines.join("\n")
+    };
     let dms = linked_dms(resources, recipient, now).await;
     let intent = PostIntent {
         purpose: PostPurpose::Routine,
@@ -513,7 +582,9 @@ async fn post_brief(
             appendix: &appended,
             provenance,
         }),
-        push: true,
+        push: digest.pending() == 0,
+        admission: ReplyAdmission::Grounded,
+        tools: ToolOffer::Offered,
     };
     post_to_one(
         resources,
@@ -527,103 +598,119 @@ async fn post_brief(
     .await
 }
 
-/// The claim on one coach's brief for one local day: one slot never posts
-/// twice, however many wakes deliver it.
-struct DayClaim<'a> {
-    resources: &'a ServerContext,
-    tenant: TenantId,
-    coach: Uuid,
-    /// The routine's id: one claim per brief per day.
-    subject: String,
-    lease: String,
+/// Push the coach that their brief landed with proposals waiting on them.
+///
+/// Its words are what a lock screen may show, never an athlete
+/// (carnet#1856). A brief with none was pushed as the agent's message.
+#[cfg(feature = "client-notifications")]
+async fn push_digest(resources: &ServerContext, routine: &Routine, digest: &DigestFindings) {
+    let pending = u32::try_from(digest.pending()).unwrap_or(u32::MAX);
+    if pending == 0 {
+        return;
+    }
+    let Some(service) = resources.common.notification_service.as_ref() else {
+        return;
+    };
+    let coach = PostAthlete {
+        user_id: routine.owner_user_id,
+        tenant_id: routine.tenant_id,
+    };
+    let Some(thread) = personal_thread_id(resources, coach).await else {
+        return;
+    };
+    trigger_coach_digest(
+        service,
+        coach.user_id,
+        pierre_notifications::TenantId(coach.tenant_id.as_uuid()),
+        &thread,
+        pending,
+    );
 }
 
-impl<'a> DayClaim<'a> {
-    /// Claim `routine`'s day on the coach's clock `zone`; the run to report
-    /// when the day is already claimed or the claim failed.
-    async fn take(
-        resources: &'a ServerContext,
-        routine: &Routine,
-        zone: &Zone,
-        now: Timestamp,
-    ) -> Result<DayClaim<'a>, BriefRun> {
-        // The coach's local midnight: a claim taken before it was an earlier day's.
-        let Ok(since) = zone.start_of_day(zone.date_at(now)) else {
-            warn!("Morning brief: the coach's local midnight is out of range");
-            return Err(BriefRun::Unattempted);
-        };
-        let subject = routine.id.to_string();
-        let claimed = resources
-            .common
-            .repos
-            .platform_post_claims
-            .claim_platform_post_since(
-                routine.tenant_id,
-                routine.owner_user_id,
-                PostPurpose::Routine.as_str(),
-                &subject,
-                since,
-                now,
-            )
-            .await;
-        match claimed {
-            Ok(Some(lease)) => Ok(DayClaim {
-                resources,
-                tenant: routine.tenant_id,
-                coach: routine.owner_user_id,
-                subject,
-                lease,
-            }),
-            Ok(None) => Err(BriefRun::AlreadyClaimed),
+/// Without notifications compiled in, a digest pushes nothing.
+#[cfg(not(feature = "client-notifications"))]
+async fn push_digest(_resources: &ServerContext, _routine: &Routine, _digest: &DigestFindings) {}
+
+/// Give every coach who reads a roster their morning brief, active at
+/// [`MORNING_BRIEF_HOUR`] every day, unless they already have one in whatever
+/// state they left it (Phil, 2026-11-24: on for every coach). The brief lives
+/// in the coach's own home tenant, where their thread and phone are.
+pub(crate) async fn ensure_morning_briefs(
+    resources: &ServerContext,
+    tenants: &[Tenant],
+    now: Timestamp,
+    outcome: &mut ReconcileOutcome,
+) {
+    let Some(schedule) = Schedule::try_new(Weekdays::EVERY_DAY, MORNING_BRIEF_HOUR) else {
+        return;
+    };
+    for coach in roster_coaches(resources, tenants, outcome).await {
+        if let Err(e) = ensure_brief(resources, coach, schedule, now).await {
+            warn!(error = %e, %coach, "Routines: a coach's morning brief was not created");
+            outcome.errors += 1;
+        }
+    }
+}
+
+/// Every coach of an active group in any of `tenants` whose coach access
+/// holds. A tenant whose groups, or a coach whose access, is unreadable
+/// counts an error.
+async fn roster_coaches(
+    resources: &ServerContext,
+    tenants: &[Tenant],
+    outcome: &mut ReconcileOutcome,
+) -> Vec<Uuid> {
+    let repos = &resources.common.repos;
+    let mut coaches = BTreeSet::new();
+    for tenant in tenants {
+        match repos.groups.list_active_groups_for_tenant(tenant.id).await {
+            Ok(groups) => coaches.extend(groups.iter().filter_map(|group| group.coach_user_id)),
             Err(e) => {
-                warn!(error = %e, "Morning brief: the day's claim failed");
-                Err(BriefRun::Unattempted)
+                warn!(error = %e, tenant_id = %tenant.id, "Routines: a tenant's groups are unreadable; its coaches get no new brief");
+                outcome.errors += 1;
             }
         }
     }
-
-    /// Release the day: nothing could be attempted, so a later wake may try.
-    async fn release(self) {
-        let released = self
-            .resources
-            .common
-            .repos
-            .platform_post_claims
-            .release_platform_post(
-                self.tenant,
-                self.coach,
-                PostPurpose::Routine.as_str(),
-                &self.subject,
-                &self.lease,
-            )
-            .await;
-        if let Err(e) = released {
-            warn!(error = %e, "Morning brief: releasing the claim of an unmade brief failed");
+    let mut granted = Vec::new();
+    for coach in coaches {
+        match roster_access(repos, coach).await {
+            Ok(RosterAccess::Granted(_)) => granted.push(coach),
+            Ok(RosterAccess::NoCoachAccess(_) | RosterAccess::NotACoach) => {}
+            Err(e) => {
+                warn!(error = %e, %coach, "Routines: a coach's access is unreadable; they get no new brief");
+                outcome.errors += 1;
+            }
         }
     }
+    granted
+}
 
-    /// Mark the day posted: the brief landed, and the daily cap counts it.
-    async fn mark_posted(self, now: Timestamp) {
-        let marked = self
-            .resources
-            .common
-            .repos
-            .platform_post_claims
-            .mark_platform_post_posted(
-                self.tenant,
-                self.coach,
-                PostPurpose::Routine.as_str(),
-                &self.subject,
-                &self.lease,
-                now,
-            )
-            .await;
-        match marked {
-            Ok(true) => {}
-            Ok(false) => warn!("Morning brief: the claim no longer held the day's row"),
-            Err(e) => warn!(error = %e, "Morning brief: marking the day posted failed"),
-        }
+/// Create `coach`'s brief in their home tenant unless they have one.
+async fn ensure_brief(
+    resources: &ServerContext,
+    coach: Uuid,
+    schedule: Schedule,
+    now: Timestamp,
+) -> AppResult<()> {
+    let repos = &resources.common.repos;
+    let Some(home) = repos.tenants.first_for_user(coach).await? else {
+        return Ok(());
+    };
+    let created = repos
+        .routines
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id: home,
+            owner: coach,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(schedule),
+            at: now,
+        })
+        .await?;
+    if created {
+        info!(%coach, "Routines: a coach's morning brief was created");
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -821,6 +908,11 @@ mod tests {
             "bug: an unchecked athlete was not counted under why"
         );
         assert_eq!(
+            found.missed_unchecked(),
+            2,
+            "bug: the one count the coach is shown is not the sum of both reasons"
+        );
+        assert_eq!(
             found.items.len(),
             1,
             "bug: an unchecked athlete is still listed for another reason"
@@ -830,6 +922,11 @@ mod tests {
             (left_out.missed_off, left_out.missed_unreadable),
             (1, 1),
             "bug: the run records other counts than the findings"
+        );
+        assert_eq!(
+            left_out.missed_unchecked(),
+            2,
+            "bug: the run serves another count than the sum of both reasons"
         );
         let unchecked = BriefSettings {
             reasons_off: vec![AttentionKind::PlannedSessionsMissed.as_str().to_owned()],

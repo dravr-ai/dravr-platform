@@ -9,8 +9,8 @@
 #![allow(missing_docs)]
 
 //! The hosted connect picker a chat's `/connect` opens offers Intervals.icu,
-//! and its card leads to the hosted Intervals.icu page authorized by the same
-//! connect link-token. While the server's Intervals.icu app resolves, the page
+//! and its card leads to the hosted Intervals.icu page, authorized by the
+//! picker's connect session. While the server's Intervals.icu app resolves, the page
 //! leads with the athlete's authorization and keeps the athlete id + API key
 //! form a coach links with; without one, the form is all it offers. The POST
 //! validates the pair against Intervals.icu — stubbed on loopback, as
@@ -29,6 +29,10 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::StatusCode;
 use axum::Router;
 use helpers::axum_test::AxumTestRequest;
+use helpers::hosted_signin::{
+    connect_page_id, connect_session, connect_session_cookie, hidden_form_token,
+    opened_connect_page,
+};
 use helpers::notify_capture::capture_logs;
 use pierre_auth::security::cookies::auth_cookie_name;
 use pierre_config::environment::ServerConfig;
@@ -37,7 +41,8 @@ use pierre_core::models::{ConnectionType, TenantId, UserOAuthToken};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::{
-    mint_connect_link_token, mint_link_token, MintProviderLinkTokenArgs,
+    mint_connect_link_token, mint_link_token, verify_connect_session_token,
+    MintProviderLinkTokenArgs,
 };
 use pierre_routes_auth::AuthRoutes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -163,8 +168,21 @@ fn connect_token(fixture: &Fixture) -> String {
     .expect("mint connect token")
 }
 
-fn form_url(token: &str) -> String {
-    format!("{FORM_PATH}?token={}", urlencoding::encode(token))
+/// The connect session the picker exchanges a fresh connect link for: what
+/// the form posts in its hidden field.
+fn session_token(fixture: &Fixture) -> String {
+    connect_session(
+        &connect_token(fixture),
+        &fixture.resources.auth.admin_jwt_secret,
+    )
+}
+
+/// A GET of the form from the browser that opened the connect link `link`:
+/// the picker page's id in the URL, its session in the cookie.
+fn form_request(fixture: &Fixture, link: &str) -> AxumTestRequest {
+    let (url, cookie) =
+        opened_connect_page(FORM_PATH, link, &fixture.resources.auth.admin_jwt_secret);
+    AxumTestRequest::get(&url).header("cookie", &cookie)
 }
 
 /// The cards the picker page embeds, as the page's script reads them.
@@ -215,7 +233,7 @@ async fn picker_offers_intervals_icu_as_an_api_key_card() {
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(fixture.router.clone())
+    .send_opening_link(fixture.router.clone())
     .await;
     assert_eq!(resp.status(), 200);
     let body = resp.text();
@@ -233,10 +251,25 @@ async fn picker_offers_intervals_icu_as_an_api_key_card() {
     let destination = card["form_url"]
         .as_str()
         .unwrap_or_else(|| panic!("an api_key card names its hosted form: {card}"));
-    assert_eq!(destination, form_url(&token));
-    let form = AxumTestRequest::get(destination)
-        .send(fixture.router.clone())
-        .await;
+    assert!(
+        destination.starts_with(&format!("{FORM_PATH}?p=")) && !destination.contains("token="),
+        "the card's URL names its picker page and carries no token: {destination}"
+    );
+    // The form, from a browser holding a picker session's cookie.
+    let session = connect_session(
+        &connect_token(&fixture),
+        &fixture.resources.auth.admin_jwt_secret,
+    );
+    let form = AxumTestRequest::get(&format!(
+        "{FORM_PATH}?p={}",
+        connect_page_id(&session, &fixture.resources.auth.admin_jwt_secret)
+    ))
+    .header(
+        "cookie",
+        &connect_session_cookie(&session, &fixture.resources.auth.admin_jwt_secret),
+    )
+    .send(fixture.router.clone())
+    .await;
     assert_eq!(form.status(), 200);
     let form = form.text();
     assert!(
@@ -264,7 +297,7 @@ async fn with_a_client_the_page_leads_with_the_authorization_and_keeps_the_key_f
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(fixture.router.clone())
+    .send_opening_link(fixture.router.clone())
     .await
     .text();
     let cards = picker_cards(&body);
@@ -273,29 +306,34 @@ async fn with_a_client_the_page_leads_with_the_authorization_and_keeps_the_key_f
         .find(|c| c["provider"] == INTERVALS_ICU)
         .expect("the picker offers Intervals.icu");
     assert_eq!(card["kind"], "oauth", "the card reads as an authorization");
-    assert_eq!(
-        card["form_url"].as_str(),
-        Some(form_url(&token).as_str()),
+    assert!(
+        card["form_url"]
+            .as_str()
+            .is_some_and(|url| url.starts_with(&format!("{FORM_PATH}?p="))),
         "the card still opens the hosted page, where a coach finds the key form"
     );
 
-    let page = AxumTestRequest::get(&form_url(&token))
+    // The picker's open burned its link: the form opens from a fresh one.
+    let page = form_request(&fixture, &connect_token(&fixture))
         .send(fixture.router.clone())
         .await;
     assert_eq!(page.status(), 200);
     let page = page.text();
-    let start = format!(
-        "/api/providers/connect/oauth-init/{INTERVALS_ICU}?token={}",
-        urlencoding::encode(&token)
-    );
     assert!(
         page.contains(r#"<div id="authorize">"#),
         "the authorization is shown: {page}"
     );
     assert!(
-        page.contains(&format!(r#"id="authorize-intervals" href="{start}""#)),
-        "the authorization links to the link-token-authed start: {page}"
+        page.contains(r#"<form method="post" action="/api/providers/connect/oauth-init">"#)
+            && page.contains(r#"<input type="hidden" name="provider" value="intervals_icu">"#)
+            && page.contains(r#"id="authorize-intervals""#),
+        "the authorization posts the session to the picker's OAuth start: {page}"
     );
+    assert!(
+        !page.contains("token="),
+        "no URL on the page carries a token: {page}"
+    );
+    let session = hidden_form_token(&page).to_owned();
     assert!(
         page.contains(r#"name="athlete_id""#) && page.contains(r#"name="api_key""#),
         "the coach's key form stays"
@@ -306,7 +344,8 @@ async fn with_a_client_the_page_leads_with_the_authorization_and_keeps_the_key_f
     );
     assert!(!page.contains("{{"), "no placeholder survives the render");
 
-    let resp = AxumTestRequest::get(&start)
+    let resp = AxumTestRequest::post("/api/providers/connect/oauth-init")
+        .form(&[("token", session.as_str()), ("provider", INTERVALS_ICU)])
         .send(fixture.router.clone())
         .await;
     assert_eq!(resp.status(), 302, "{}", resp.text());
@@ -334,7 +373,7 @@ async fn without_a_client_the_page_offers_only_the_key_form() {
     let fixture = setup(&base_url).await;
     let token = connect_token(&fixture);
 
-    let page = AxumTestRequest::get(&form_url(&token))
+    let page = form_request(&fixture, &token)
         .send(fixture.router.clone())
         .await
         .text();
@@ -374,7 +413,7 @@ async fn picker_shows_intervals_icu_connected_once_linked() {
         "/providers/connect?token={}",
         urlencoding::encode(&token)
     ))
-    .send(fixture.router.clone())
+    .send_opening_link(fixture.router.clone())
     .await
     .text();
     let cards = picker_cards(&body);
@@ -396,7 +435,7 @@ async fn form_page_renders_the_fields_for_a_valid_connect_token() {
     let fixture = setup(&base_url).await;
     let token = connect_token(&fixture);
 
-    let resp = AxumTestRequest::get(&form_url(&token))
+    let resp = form_request(&fixture, &token)
         .send(fixture.router.clone())
         .await;
     assert_eq!(resp.status(), 200);
@@ -410,12 +449,13 @@ async fn form_page_renders_the_fields_for_a_valid_connect_token() {
         body.contains(r#"<input type="password" id="api_key" name="api_key""#),
         "the API key is a password field"
     );
-    assert!(
-        body.contains(&format!(
-            r#"<input type="hidden" name="token" value="{token}">"#
-        )),
-        "the form carries the connect token it was opened with"
+    let hidden = hidden_form_token(&body);
+    assert_ne!(
+        hidden, token,
+        "the form never carries the connect link-token"
     );
+    verify_connect_session_token(hidden, &fixture.resources.auth.admin_jwt_secret)
+        .expect("the form carries the connect session its open minted");
     assert!(
         body.contains("Linked from Telegram"),
         "the page names the chat"
@@ -451,7 +491,7 @@ async fn form_page_refuses_a_missing_token() {
 }
 
 #[tokio::test]
-async fn form_page_refuses_an_invalid_or_narrow_token() {
+async fn form_page_refuses_a_cookie_that_holds_no_connect_session() {
     let (base_url, stub) = stub_once("HTTP/1.1 200 OK", "{}").await;
     let fixture = setup(&base_url).await;
     // A narrow per-provider token is refused as a forged one is: only the
@@ -469,14 +509,28 @@ async fn form_page_refuses_an_invalid_or_narrow_token() {
     )
     .unwrap();
 
-    for token in ["not-a-jwt", narrow.as_str()] {
-        let body = AxumTestRequest::get(&form_url(token))
+    // Under a page id, a cookie holding anything but that page's connect
+    // session opens no form: a forged value, a narrow link, a raw connect link.
+    let page_id = Uuid::new_v4();
+    for token in [
+        "not-a-jwt",
+        narrow.as_str(),
+        connect_token(&fixture).as_str(),
+    ] {
+        let body = AxumTestRequest::get(&format!("{FORM_PATH}?p={page_id}"))
+            .header("cookie", &format!("dravr_connect_{page_id}={token}"))
             .header("accept-language", "en")
             .send(fixture.router.clone())
             .await
             .text();
-        assert!(body.contains("invalid or has expired"), "{token}: {body}");
-        assert!(!body.contains(r#"name="api_key""#), "{token}: no form");
+        assert!(
+            !body.contains(r#"name="api_key""#),
+            "{token}: no form: {body}"
+        );
+        assert!(
+            !body.contains(r#"name="token""#),
+            "{token}: no session: {body}"
+        );
     }
     stub.abort();
 }
@@ -493,7 +547,7 @@ async fn posting_valid_credentials_links_the_account_and_redirects_to_success() 
     )
     .await;
     let fixture = setup(&base_url).await;
-    let token = connect_token(&fixture);
+    let token = session_token(&fixture);
 
     let (logs, guard) = capture_logs();
     let resp = AxumTestRequest::post(FORM_PATH)
@@ -507,13 +561,18 @@ async fn posting_valid_credentials_links_the_account_and_redirects_to_success() 
     drop(guard);
 
     assert_eq!(resp.status(), StatusCode::SEE_OTHER);
-    // The token rides along, so the success page is written in the athlete's
-    // locale too.
-    let location = format!(
-        "/providers/connect/success?channel=telegram&target=intervals_icu&token={}",
-        urlencoding::encode(&token)
+    // The athlete's locale rides along, so the success page is written in it
+    // too; the token goes into no URL (carnet#1874). The fixture stores the
+    // athlete's locale as "en".
+    let location = resp.header("location").expect("a redirect").to_owned();
+    assert_eq!(
+        location, "/providers/connect/success?channel=telegram&target=intervals_icu&locale=en",
+        "the redirect carries the athlete's stored locale and no token"
     );
-    assert_eq!(resp.header("location"), Some(location.as_str()));
+    assert!(
+        !location.contains(&*urlencoding::encode(&token)),
+        "the connect session goes into no redirect URL: {location}"
+    );
     let success = AxumTestRequest::get(&location)
         .send(fixture.router.clone())
         .await
@@ -577,7 +636,7 @@ async fn the_success_page_names_intervals_icu() {
 async fn posting_rejected_credentials_reshows_the_form_and_stores_nothing() {
     let (base_url, stub) = stub_once("HTTP/1.1 401 Unauthorized", "{}").await;
     let fixture = setup(&base_url).await;
-    let token = connect_token(&fixture);
+    let token = session_token(&fixture);
 
     let (logs, guard) = capture_logs();
     let resp = AxumTestRequest::post(FORM_PATH)
@@ -606,7 +665,7 @@ async fn posting_rejected_credentials_reshows_the_form_and_stores_nothing() {
     );
     assert!(
         body.contains(&format!(r#"name="token" value="{token}""#)),
-        "the retry keeps the connect token"
+        "the retry keeps the connect session"
     );
     assert!(
         !body.contains(SECRET_KEY),
@@ -637,7 +696,7 @@ async fn posting_rejected_credentials_reshows_the_form_and_stores_nothing() {
 async fn posting_an_empty_api_key_is_refused_before_intervals_icu_is_called() {
     let (base_url, stub) = stub_once("HTTP/1.1 200 OK", r#"{"id":"i123456"}"#).await;
     let fixture = setup(&base_url).await;
-    let token = connect_token(&fixture);
+    let token = session_token(&fixture);
 
     let resp = AxumTestRequest::post(FORM_PATH)
         .form(&[
@@ -696,7 +755,7 @@ async fn posting_with_a_bad_token_is_rejected_and_stores_nothing() {
 
 /// An athlete signed in to the web app carries its session cookie to the
 /// hosted form, and an HTML form cannot send `X-CSRF-Token`. The CSRF layer
-/// lets the POST through — the signed connect token in its body is what
+/// lets the POST through — the connect session in its body is what
 /// authorizes it — so the form's own handler answers: here it refuses an
 /// empty key with the form again, where the CSRF layer would answer 401.
 #[tokio::test]
@@ -731,6 +790,7 @@ async fn a_web_app_session_cookie_does_not_refuse_the_form_post() {
         &resources.auth.admin_jwt_secret,
     )
     .expect("mint connect token");
+    let token = connect_session(&token, &resources.auth.admin_jwt_secret);
     // The web app's cookie: the one the CSRF layer demands a header for.
     let cookie = format!("{}={session}", auth_cookie_name());
     let app = ProviderToolRouter::build_http_app(&resources)

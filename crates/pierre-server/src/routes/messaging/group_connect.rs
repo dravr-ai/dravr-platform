@@ -99,7 +99,7 @@ impl fmt::Debug for ChatConnectCodeResponse {
 
 /// The group named by the path, when the caller may read it: a member or its
 /// coach. Anyone else gets the same not-found a missing group gets.
-async fn readable_group(
+pub(super) async fn readable_group(
     resources: &Arc<ServerContext>,
     auth: &AuthResult,
     group_id: &str,

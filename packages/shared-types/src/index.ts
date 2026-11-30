@@ -259,6 +259,39 @@ export {
   parseSessionPreview,
 } from './session-editor.js';
 
+// The athlete's own plan: the read, their agent's proposals, what « Envoyer » sends, the history, the plan thread (carnet#1841)
+export type {
+  SendBlockedReason,
+  PendingSendChange,
+  PendingSendEntryKind,
+  CalendarSport,
+  PlannedCalendarEntry,
+  PendingSendEntry,
+  PendingSend,
+  OwnPlanResponse,
+  SendReviewResponse,
+  SendRequest,
+  SendCounts,
+  SendSkipReason,
+  SendSkipped,
+  SendFailureReason,
+  SendFailed,
+  SendResponse,
+  MoveSessionRequest,
+  OwnCallRequest,
+  PlanThreadResponse,
+  OwnPlanChangeKind,
+  OwnPlanChangeSource,
+  OwnPlanChangeEvent,
+  OwnPlanHistory,
+} from './own-plan.js';
+export {
+  parseOwnPlanResponse,
+  parseSendReviewResponse,
+  parseSendResponse,
+  parseOwnPlanHistory,
+} from './own-plan.js';
+
 // Civil-date reads over a plan card: session, rest day, or a date the plan does not cover
 export type { PlanDayLookup } from './plan-calendar.js';
 export {
@@ -555,6 +588,12 @@ export type {
   UnreadCountResponse,
   MarkAllReadResponse,
   ListNotificationsParams,
+  NotificationDoor,
+  NotificationDoorReach,
+  MyNotificationDoor,
+  ChooseNotificationDoorRequest,
+  RoomMemberDoor,
+  RoomNotificationDoors,
 } from './notifications.js';
 
 // Admin types (admin tokens, A2A protocol)
@@ -616,6 +655,8 @@ export type {
   GroupHealthFlagsResponse,
   GroupAnalyticsScope,
   GroupPermissionsResponse,
+  MemberGroup,
+  MemberGroupsResponse,
   HoldGroupInviteResponse,
   JoinHeldInviteResponse,
   JoinHeldInviteRefusal,
@@ -758,3 +799,21 @@ export type {
   CoachBriefUpdate,
   CoachBriefOpenedRequest,
 } from './coach-brief';
+// Every routine a user has, and a change to one (carnet#1793)
+export type {
+  RoutineKind,
+  RoutineScope,
+  RoutineSubject,
+  RoutineState,
+  RoutineDay,
+  RoutineTriggerKind,
+  RoutineSport,
+  RoutineEvent,
+  RoutineRunOutcome,
+  RoutineLastRun,
+  RoutineControls,
+  RoutineItem,
+  RoutineList,
+  RoutineUpdate,
+  RoutineRemoval,
+} from './routines';

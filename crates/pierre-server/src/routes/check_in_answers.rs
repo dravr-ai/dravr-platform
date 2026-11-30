@@ -1,0 +1,250 @@
+// ABOUTME: The check-in's tap answers over HTTP — today's state, the day's answer, and its change within fifteen minutes
+// ABOUTME: An answer posts its card, alerts the human coach for pain, illness or a pause, then runs the agent's proposal (carnet#1855)
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+//! The athlete answers the check-in in one tap.
+//!
+//! - `GET /api/me/check-in/today` — the athlete's local day, its answer
+//!   (`null` until given), the pause standing from their latest answer, and
+//!   last night as their sources measured it, shown as a fact rather than
+//!   asked. `answered_on_chat` names the chat app the day's check-in was
+//!   already answered on, so the app does not ask it again (carnet#1860);
+//!   `null` when it was not:
+//!
+//!   ```json
+//!   {"date": "2026-11-29",
+//!    "answer": null,
+//!    "answered_on_chat": {"channel": "telegram", "at": "2026-11-29T12:41:00Z"},
+//!    "pause": {"reason": "travel", "since": "2026-11-28"},
+//!    "last_night": {"minutes": 432, "ended_at": "2026-11-29T11:02:00Z", "source": "garmin",
+//!                   "attribution": "Garmin Forerunner 965"}}
+//!   ```
+//!
+//! - `POST /api/me/check-in/answers` — the day's answer: one of the four
+//!   canonical answers, `{"answer": "plan_ok" | "fatigue" | "pain_or_ill"}`,
+//!   or the form, `{"answer": "detailed", "detail": {"legs": "fresh" |
+//!   "normal" | "heavy", "energy": "high" | "normal" | "low", "pain": "none" |
+//!   "light" | "strong", "note": "…", "pause": "illness" | "injury" |
+//!   "travel"}}` (`note` and `pause` optional). `201` with the answer; `409`
+//!   when the day is already answered, which is changed instead; `422` for an
+//!   answer that is not one.
+//! - `PUT /api/me/check-in/answers/{id}` — change it, same body, while its
+//!   fifteen minutes run. `200` with the answer; `404` for an answer that is
+//!   not the caller's; `409` once the window has closed.
+//!
+//! Both answer with the stored answer and its card:
+//!
+//! ```json
+//! {"id": "…", "date": "2026-11-29", "answer": "pain_or_ill",
+//!  "answered_at": "2026-11-29T12:03:00Z", "editable_until": "2026-11-29T12:18:00Z",
+//!  "conversation_id": "…", "message_id": "…", "coach_alerted": true}
+//! ```
+//!
+//! The card is in the thread before the answer returns; the agent's proposal
+//! follows in the same thread once its turn ran. A pause stands from the
+//! answer that started it until an answer without one.
+
+use std::sync::Arc;
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use dravr_tronc::dates::{CivilDate, Timestamp};
+use pierre_core::errors::AppResult;
+use pierre_core::models::messaging::ChannelType;
+use pierre_core::models::{CheckInAnswer, CheckInPause};
+use pierre_database::repositories::StoredCheckInAnswer;
+use pierre_middleware::extractors::AuthenticatedUser;
+use pierre_runtime_context::require_tenant;
+use pierre_services::notification_door::DoorResolver;
+use serde::Serialize;
+use tracing::warn;
+use uuid::Uuid;
+
+use crate::mcp::resources::ServerContext;
+use crate::services::check_in_answer::{
+    answer_check_in, athlete_day, edit_check_in_answer, last_night, propose_for_answer, Answered,
+    MeasuredNight,
+};
+use crate::services::post_delivery::PostAthlete;
+
+/// A stored answer as the API shows it.
+#[derive(Debug, Clone, Serialize)]
+struct AnswerBody {
+    /// The answer's id, which a change names.
+    id: Uuid,
+    /// The athlete's local day it answers.
+    date: CivilDate,
+    /// The answer: `answer`, and `detail` for the form.
+    #[serde(flatten)]
+    answer: CheckInAnswer,
+    /// When it was first given.
+    answered_at: Timestamp,
+    /// Until when it can be changed.
+    editable_until: Timestamp,
+    /// The thread its card is in; `null` when no card could be posted.
+    conversation_id: Option<String>,
+    /// The card's message; `null` when no card could be posted.
+    message_id: Option<String>,
+    /// Whether the athlete's human coach was told of it.
+    coach_alerted: bool,
+}
+
+impl From<StoredCheckInAnswer> for AnswerBody {
+    fn from(stored: StoredCheckInAnswer) -> Self {
+        Self {
+            id: stored.id,
+            date: stored.date,
+            editable_until: stored.editable_until(),
+            answer: stored.answer,
+            answered_at: stored.answered_at,
+            conversation_id: stored.conversation_id,
+            message_id: stored.message_id,
+            coach_alerted: stored.coach_alerted_at.is_some(),
+        }
+    }
+}
+
+/// The pause standing from the athlete's latest answer.
+#[derive(Debug, Clone, Copy, Serialize)]
+struct PauseBody {
+    /// Why they pause.
+    reason: CheckInPause,
+    /// The day of the answer that carries it.
+    since: CivilDate,
+}
+
+/// The day's check-in answered on a chat app rather than in the app.
+#[derive(Debug, Clone, Copy, Serialize)]
+struct ChatAnswerBody {
+    /// The chat app it was answered on (`telegram`).
+    channel: ChannelType,
+    /// When.
+    at: Timestamp,
+}
+
+/// Body of `GET /api/me/check-in/today`.
+#[derive(Debug, Clone, Serialize)]
+struct TodayBody {
+    /// The athlete's local day.
+    date: CivilDate,
+    /// The day's answer, `null` until given.
+    answer: Option<AnswerBody>,
+    /// The day's check-in answered on a chat app, `null` when it was not:
+    /// the app does not ask it again (carnet#1860).
+    answered_on_chat: Option<ChatAnswerBody>,
+    /// The pause standing, `null` when none.
+    pause: Option<PauseBody>,
+    /// Last night as the athlete's sources measured it, `null` when none did.
+    last_night: Option<MeasuredNight>,
+}
+
+/// The caller as the athlete whose check-in it is: their active tenant is
+/// the one their thread lives in.
+async fn caller(
+    resources: &Arc<ServerContext>,
+    auth: &AuthenticatedUser,
+) -> AppResult<PostAthlete> {
+    Ok(PostAthlete {
+        user_id: auth.user_id,
+        tenant_id: require_tenant(resources, auth).await?,
+    })
+}
+
+/// `GET /api/me/check-in/today`.
+async fn get_today(
+    State(resources): State<Arc<ServerContext>>,
+    auth: AuthenticatedUser,
+) -> AppResult<Json<TodayBody>> {
+    let athlete = caller(&resources, &auth).await?;
+    let now = Timestamp::now();
+    let date = athlete_day(&resources, athlete, now).await;
+    let answers = &resources.common.repos.check_in_answers;
+    let answer = answers
+        .answer_on(athlete.tenant_id, athlete.user_id, date)
+        .await?;
+    let latest = answers
+        .latest_answer(athlete.tenant_id, athlete.user_id)
+        .await?;
+    let pause = latest.and_then(|latest| {
+        latest.answer.pause().map(|reason| PauseBody {
+            reason,
+            since: latest.date,
+        })
+    });
+    let answered_on_chat = DoorResolver::new(Arc::clone(&resources.common.repos))
+        .check_in_answered_on_chat(athlete.user_id, athlete.tenant_id, now)
+        .await?
+        .map(|(channel, at)| ChatAnswerBody { channel, at });
+    Ok(Json(TodayBody {
+        date,
+        answer: answer.map(AnswerBody::from),
+        answered_on_chat,
+        pause,
+        last_night: last_night(&resources, athlete, now).await,
+    }))
+}
+
+/// `POST /api/me/check-in/answers`.
+async fn post_answer(
+    State(resources): State<Arc<ServerContext>>,
+    auth: AuthenticatedUser,
+    Json(answer): Json<CheckInAnswer>,
+) -> AppResult<(StatusCode, Json<AnswerBody>)> {
+    let athlete = caller(&resources, &auth).await?;
+    let answered = answer_check_in(&resources, athlete, &answer, Timestamp::now()).await?;
+    let body = AnswerBody::from(answered.stored.clone());
+    spawn_proposal(&resources, athlete, answered);
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+/// `PUT /api/me/check-in/answers/{id}`.
+async fn put_answer(
+    State(resources): State<Arc<ServerContext>>,
+    auth: AuthenticatedUser,
+    Path(id): Path<Uuid>,
+    Json(answer): Json<CheckInAnswer>,
+) -> AppResult<Json<AnswerBody>> {
+    let athlete = caller(&resources, &auth).await?;
+    let answered = edit_check_in_answer(&resources, athlete, id, &answer, Timestamp::now()).await?;
+    let body = AnswerBody::from(answered.stored.clone());
+    if answered.changed {
+        spawn_proposal(&resources, athlete, answered);
+    }
+    Ok(Json(body))
+}
+
+/// Run the agent's proposal for `answered` after the athlete has their
+/// answer back, on the in-flight tracker the shutdown drain awaits. Without
+/// the platform post installed no proposal can run, which is logged.
+fn spawn_proposal(resources: &Arc<ServerContext>, athlete: PostAthlete, answered: Answered) {
+    let Some(post) = resources.mcp.platform_post.get().map(Arc::clone) else {
+        warn!("Check-in answer: no platform post is installed; no proposal follows");
+        return;
+    };
+    let task_resources = Arc::clone(resources);
+    resources.common.turns.clone().spawn(Box::pin(async move {
+        propose_for_answer(&task_resources, post.as_ref(), athlete, &answered).await;
+    }));
+}
+
+/// Mount-helper for the check-in's tap answers.
+#[derive(Debug)]
+pub struct CheckInAnswerRoutes;
+
+impl CheckInAnswerRoutes {
+    /// User-facing routes. Require a valid session; no admin gate.
+    pub fn routes(resources: Arc<ServerContext>) -> Router {
+        Router::new()
+            // LIMITATION(registre#1896): /api/me/check-in/today has no caller in this tree until the native check-in reads it
+            .route("/api/me/check-in/today", get(get_today))
+            // LIMITATION(registre#1896): /api/me/check-in/answers has no caller in this tree until the native check-in sends it
+            .route("/api/me/check-in/answers", post(post_answer))
+            // LIMITATION(registre#1896): /api/me/check-in/answers/{id} has no caller in this tree until the native check-in sends it
+            .route("/api/me/check-in/answers/{id}", put(put_answer))
+            .with_state(resources)
+    }
+}

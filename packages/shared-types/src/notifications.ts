@@ -176,3 +176,83 @@ export interface ListNotificationsParams {
   /** Only return unread notifications */
   unread_only?: boolean;
 }
+
+// ========== NOTIFICATION DOORS (carnet#1860) ==========
+
+/**
+ * Where one person is told about one room: Dravr's app (« Ici »), the room's
+ * chat app (« Telegram »), or both (« Les deux »). With `both`, a message or a
+ * button tap on the chat quiets the app's pushes for that room for 30 minutes,
+ * and a check-in answered on the chat does not come back in the app that day.
+ */
+export type NotificationDoor = 'app' | 'chat' | 'both';
+
+/** Where a message in a room reaches one person right now. */
+export interface NotificationDoorReach {
+  /** Their phone is pushed. The app's notification list holds the row either way. */
+  push: boolean;
+  /** They are told on the chat app. */
+  chat: boolean;
+}
+
+/**
+ * Body of `GET`/`PUT /api/notifications/door` (the caller's own room) and
+ * `GET`/`PUT /api/groups/:id/notification-door` (a group's room): the
+ * caller's door for one room.
+ */
+export interface MyNotificationDoor {
+  /** `personal`, or the group's id. */
+  room: string;
+  /** The door in force. */
+  door: NotificationDoor;
+  /** The door the caller chose; null while they never chose and the default is in force. */
+  chosen: NotificationDoor | null;
+  /** The doors the caller may choose: `app` alone when no chat reaches them. */
+  choices: NotificationDoor[];
+  /** The room's chat app (`telegram`); null when the room has none. */
+  chat_channel: string | null;
+  /** Whether the room's chat app reaches the caller. */
+  chat_reachable: boolean;
+  /** Until when the app stays quiet because the caller is active on the chat (RFC 3339); null when not quiet. */
+  app_quiet_until: string | null;
+  /** Where a message in the room reaches the caller right now. */
+  reach: NotificationDoorReach;
+  /**
+   * The platforms of the app's devices that receive the caller's pushes
+   * (`ios`, `android`); empty when the app door only fills the notification list.
+   */
+  app_devices: string[];
+}
+
+/** Body of `PUT /api/notifications/door` and `PUT /api/groups/:id/notification-door`. */
+export interface ChooseNotificationDoorRequest {
+  door: NotificationDoor;
+}
+
+/** One member's line on a room's info sheet. */
+export interface RoomMemberDoor {
+  user_id: string;
+  /** The member's display name, else their email. */
+  display_name: string | null;
+  /** `owner`, `admin`, `member`, or `coach` for the group's coach. */
+  role: string;
+  /** The member's door in force. */
+  door: NotificationDoor;
+  /**
+   * Where the member reads the room: always `app`, plus the chat app
+   * (`telegram`) when the room's chat reaches them. The chat shows only what
+   * every member of the room may read.
+   */
+  reads_on: string[];
+}
+
+/** Body of `GET /api/groups/:id/notification-doors`: the room's info sheet of doors. */
+export interface RoomNotificationDoors {
+  group_id: string;
+  /** The room's chat app (`telegram`); null when it is connected to none. */
+  chat_channel: string | null;
+  /** The caller's own door. */
+  me: MyNotificationDoor;
+  /** Every live member, and the coach, with their door. */
+  members: RoomMemberDoor[];
+}

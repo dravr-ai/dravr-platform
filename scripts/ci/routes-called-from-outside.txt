@@ -53,6 +53,7 @@
 /providers/signin                       The athlete's browser: the hosted sign-in link the server sends
 /providers/sciotte/login                The athlete's browser: the same page, at the path links already sent carry
 /providers/connect/import               The athlete's browser: the import step the server-rendered connect page links to
+/api/providers/connect/oauth-init/{provider}  The athlete's browser: the OAuth start link a reconnect notice carries (mint_connect_oauth_init_url)
 /admin/device                           The admin's browser: the verification URL a CLI device login prints
 /admin/device/approve-web               The admin's browser: the form of the server-rendered /admin/device page
 

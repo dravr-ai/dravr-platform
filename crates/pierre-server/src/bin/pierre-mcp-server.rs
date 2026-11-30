@@ -714,16 +714,14 @@ fn spawn_background_workers(
     // each athlete chose and the reaction to a workout a live sync landed.
     #[cfg(feature = "client-messaging")]
     {
-        use pierre_mcp_server::services::activity_landed_post::install_activity_landed;
         use pierre_mcp_server::services::platform_post::install_platform_post;
         use pierre_mcp_server::services::routine_engine::install_routine_engine;
         let platform_post = install_platform_post(&resources);
         // The one engine that decides when the platform speaks first
-        // (ADR-036): the check-in and the persona digest fire on its wakes.
+        // (ADR-036): the check-in and the persona digest fire on its wakes,
+        // and the reaction to a synced workout (carnet#1486) on the landing
+        // sink every live write reports to.
         install_routine_engine(&resources, Arc::clone(&platform_post));
-        // The coach's reaction to a synced workout, layered on the landing
-        // sink every live write reports to (carnet#1486).
-        install_activity_landed(&resources, Arc::clone(&platform_post));
         #[cfg(feature = "health-sync")]
         {
             use pierre_mcp_server::services::first_sync_post::install_first_sync_post;

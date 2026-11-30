@@ -131,6 +131,8 @@ use pierre_services::health_sync::{PierreSyncStorage, WellnessOrigins};
 #[cfg(all(feature = "client-notifications", feature = "client-messaging"))]
 use pierre_services::notification_channel_sink::MessagingChannelSink;
 #[cfg(feature = "client-notifications")]
+use pierre_services::notification_door::DoorResolver;
+#[cfg(feature = "client-notifications")]
 use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
 #[cfg(feature = "client-notifications")]
 use pierre_services::persona_notification_policy_gate::PersonaNotificationPolicyGate;
@@ -303,8 +305,8 @@ impl ServerContext {
         // Empty persona-contract registry; the contremaitre sync engine
         // hydrates it from `config/persona_contracts.yaml` either at
         // boot (full sync) or on the next webhook push that touches the
-        // file. While empty, the chat-pipeline `persona_conformance`
-        // stage no-ops cleanly — least-restrictive default per the
+        // file. While empty, the chat-pipeline persona style stage
+        // no-ops cleanly — least-restrictive default per the
         // vault doc.
         let persona_contract_registry = Arc::new(PersonaContractRegistry::new());
 
@@ -718,8 +720,8 @@ impl ServerContext {
 
         // Where a live write's landing goes. Built here, in every build and
         // every test resource, so a landing always reaches the per-session
-        // digest; the landing post is layered on post-`Arc` by
-        // `install_activity_landed`.
+        // digest; the routine engine, which runs the landing post, is
+        // layered on post-`Arc` by `install_routine_engine`.
         #[cfg(feature = "client-notifications")]
         let session_landed = Arc::new(SessionLandedRouter::with_digest(SessionDigest {
             repos: common.repos.clone(),
@@ -937,6 +939,10 @@ impl ServerContext {
             Arc::clone(repos),
             Arc::clone(persona_contracts),
         )));
+        // Every dispatch asks the recipient's notification door for the room
+        // it is about, so nobody is told twice through the app and the chat
+        // app reading the same room (carnet#1860).
+        let service = service.with_door_gate(Arc::new(DoorResolver::new(Arc::clone(repos))));
         // Unconditionally, unlike the messaging sink: an Expo push is read
         // once and cannot be re-rendered, so every deployment needs the
         // recipient's own language on it the first time.

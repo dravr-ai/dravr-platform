@@ -23,39 +23,52 @@ members = ["crates/*"]
 [workspace.dependencies]
 # Shared server/MCP foundation. From crates.io; every consumer moves in lockstep
 # because two tronc versions in the lockfile hard-fail the duplicate gate.
-dravr-tronc = "8.2.0"
+dravr-tronc = "8.3.0"
 
 # Sports science engine -- VDOT, TSS, TRIMP, FTP, VO2max, recovery, nutrition.
-dravr-cageux = { git = "https://github.com/dravr-ai/dravr-cageux.git", tag = "v0.61.0" }
+dravr-cageux = { git = "https://github.com/dravr-ai/dravr-cageux.git", tag = "v0.63.0" }
+
+# Reply claim checking: extraction, the verdict layers and the claim types,
+# and the reply-quality stages (claim density, persona style, peer claims,
+# source attribution).
+# Its dravr-cageux pin is a companion of this one (see its satellites.toml
+# stanza): the two move in one commit or Cargo.lock holds two.
+dravr-colleur = { git = "https://github.com/dravr-ai/dravr-colleur.git", tag = "v0.3.2" }
+
+# Route and place geometry: terrain, endpoint privacy trimming, drawable
+# tracks, route composition, OSM route discovery and place clustering.
+# Its dravr-cageux pin is a companion of this one (see its satellites.toml
+# stanza): the two move in one commit or Cargo.lock holds two.
+dravr-arpenteur = { git = "https://github.com/dravr-ai/dravr-arpenteur.git", tag = "v0.2.0" }
 
 # Messaging types and channel adapters.
-dravr-canot = { git = "https://github.com/dravr-ai/dravr-canot.git", tag = "v0.15.0" }
+dravr-canot = { git = "https://github.com/dravr-ai/dravr-canot.git", tag = "v0.15.1" }
 
 # Activity history: kept originals, archive imports and the one FIT decoder.
 # Its dravr-cageux pin is a companion of this one (see its satellites.toml
 # stanza): the two move in one commit or Cargo.lock holds two.
-# carnet#1544/#1550: pinned to a rev of barrage's unreleased feature/owl-finish-barrage
-# (feature/owl-4b-presets, which carries feature/owl-rekey-apple-main's re-key,
-# merged with v0.35.2) until consolidation swaps it to the next barrage tag.
-dravr-barrage = { git = "https://github.com/dravr-ai/dravr-barrage.git", rev = "8cd089daca43f2c7b5ed511aa2fc490a6ed89538", default-features = false }
+# carnet#1544/#1550: pinned to a rev of barrage's unreleased feature/owl-release-0.37
+# (v0.36.0 with feature/owl-finish-barrage's owl re-key merged in) until landing
+# releases it as v0.37.0 and this line moves back to that tag.
+dravr-barrage = { git = "https://github.com/dravr-ai/dravr-barrage.git", rev = "1400a38d082610d8ecf473981fcc270f9f0d8064", default-features = false }
 
 # Notification transport.
-dravr-commere = { git = "https://github.com/dravr-ai/dravr-commere.git", tag = "v0.12.0" }
+dravr-commere = { git = "https://github.com/dravr-ai/dravr-commere.git", tag = "v0.13.0" }
 
 # Coach catalogue, locale strings and notify-event catalogue. Pinned by rev
 # rather than tag; contremaitre-bump.yml advances it.
-dravr-contremaitre = { git = "https://github.com/dravr-ai/dravr-contremaitre.git", rev = "fae85f9ab76e819172532142a853a4a84e5c687a" }
+dravr-contremaitre = { git = "https://github.com/dravr-ai/dravr-contremaitre.git", rev = "aa1089ff24023aab70473c8f14414866c332503c" }
 
 # Health provider sync. default-features off so each consumer's own
 # provider-* features select the backends.
-dravr-enforme = { version = "0.24.0", git = "https://github.com/dravr-ai/dravr-enforme.git", tag = "v0.24.0", default-features = false }
+dravr-enforme = { version = "0.24.2", git = "https://github.com/dravr-ai/dravr-enforme.git", tag = "v0.24.2", default-features = false }
 
 # Health and wellness domain models.
 dravr-equilibre = { git = "https://github.com/dravr-ai/dravr-equilibre.git", tag = "v0.12.0" }
 dravr-equilibre-sync = { package = "dravr-equilibre", git = "https://github.com/dravr-ai/dravr-equilibre.git", tag = "v0.12.0" }
 
 # Weather vendor logic.
-dravr-meteo = { git = "https://github.com/dravr-ai/dravr-meteo.git", tag = "v0.12.0" }
+dravr-meteo = { git = "https://github.com/dravr-ai/dravr-meteo.git", tag = "v0.13.0" }
 
 # Chart geometry: resolves a persisted dravr-viz spec into a Scene.
 photograveur = { git = "https://github.com/dravr-ai/dravr-photograveur.git", tag = "v0.9.3" }
@@ -73,11 +86,6 @@ dravr-stripe = { git = "https://github.com/dravr-ai/dravr-stripe.git", tag = "v0
 # Secret-holding config fields: Debug prints a redaction and reading the value
 # takes an explicit expose_secret(), so no format of a config struct leaks one.
 secrecy = { version = "0.10.3", features = ["serde"] }
-
-# Canonical decomposition (NFD) for pierre_core::text_fold, the one fold a typed
-# name is matched through. Already in the graph through stringprep; named here
-# so the version every consumer sees is the one the workspace pins.
-unicode-normalization = "0.1.26"
 
 # ============================================================================
 # Build Profiles
@@ -168,6 +176,59 @@ codegen-units = 16
 # drop every other tenant's in-flight work.
 panic = "unwind"
 strip = true
+
+# Crates whose work is waiting on a database, a provider or a socket are
+# compiled for size: the repositories, the route handlers and the tool runtime,
+# plus sqlx-core (pool and query plumbing) and clap_builder (argument parsing,
+# once per start). Their code is large and its time goes to I/O. Measured in CI
+# (carnet#1904, run 46346939545): the default-feature thin `release` binary is
+# 151 MB with these against 158 MB without. The fat-LTO binary and request
+# speed were not measured.
+#
+# The training science (dravr-cageux, pierre-fitness-compute), the crypto and
+# the serde crates are not named, so they keep opt-level 3. Generic code they
+# export is still compiled for size where one of these crates instantiates it.
+#
+# `release-lto`, `flamegraph` and cargo's bench profile inherit `release`, so
+# all three build these crates the same way.
+[profile.release.package.pierre-database]
+opt-level = "s"
+
+[profile.release.package.pierre-tool-runtime]
+opt-level = "s"
+
+[profile.release.package.pierre-routes-a2a]
+opt-level = "s"
+
+[profile.release.package.pierre-routes-admin]
+opt-level = "s"
+
+[profile.release.package.pierre-routes-agents]
+opt-level = "s"
+
+[profile.release.package.pierre-routes-auth]
+opt-level = "s"
+
+[profile.release.package.pierre-routes-billing]
+opt-level = "s"
+
+[profile.release.package.pierre-routes-dashboard]
+opt-level = "s"
+
+[profile.release.package.pierre-routes-groups]
+opt-level = "s"
+
+[profile.release.package.pierre-routes-identity]
+opt-level = "s"
+
+[profile.release.package.pierre-routes-web-admin]
+opt-level = "s"
+
+[profile.release.package.sqlx-core]
+opt-level = "s"
+
+[profile.release.package.clap_builder]
+opt-level = "s"
 
 # What the server image, the release-binary size gate and release.yml build.
 #

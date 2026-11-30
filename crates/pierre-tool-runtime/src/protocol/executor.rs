@@ -29,7 +29,7 @@ use crate::protocol::provider_offer::{
 use crate::protocol::trust_labels;
 use crate::protocol::types::{UniversalRequest, UniversalResponse};
 use crate::protocols::ProtocolError;
-use crate::read_subject::ReadSubject;
+use crate::read_subject::{platform_refusal, ReadSubject};
 use crate::reply_check;
 use crate::runtime::ToolRuntime;
 use crate::scopes::missing_scope;
@@ -631,12 +631,13 @@ impl UniversalExecutor {
         // An outside client's call answered before its body ran (a refusal,
         // a failure) still writes its usage row, marked refused (carnet#1543).
         let call = delegated_read::PreBodyCall::of(&request);
+        let tool_name = request.tool_name.clone();
         let body_answered = AtomicBool::new(false);
         let result = self.execute_traced(request, &body_answered).await;
         if !body_answered.load(Ordering::Relaxed) {
             self.record_refused_outside_call(&call).await;
         }
-        result
+        platform_refusal::answer_for(self.seat, self.served_transport(), &tool_name, result)
     }
 
     /// [`Self::execute_tool`] inside its span and admin audit.
@@ -922,10 +923,10 @@ impl UniversalExecutor {
         });
         let execute = tier_gate::gated(&tool_name, streams, Box::pin(claimed));
         // A call that answers a chat turn under its real turn token may hand
-        // an effect the turn's next call would only repeat to the turn's end
-        // (carnet#1702). A one-shot MCP or A2A call is its own turn, with no
-        // end to hand anything to, and a read of a coached athlete answers into
-        // no conversation.
+        // its effect over, giving its destructive charge back when it wrote
+        // nothing destructive (carnet#1702). A one-shot MCP or A2A call is its
+        // own turn, and a read of a coached athlete answers into no
+        // conversation.
         let handoff = (self.turn_token.is_some() && self.turn_ask.is_some() && in_conversation)
             .then(HandoffSlot::default);
         // Boxed before the scopes wrap it: each wrapper would otherwise carry
@@ -1048,12 +1049,10 @@ impl UniversalExecutor {
                 reservation.refund();
             }
         } else {
-            let handed = handoff.as_ref().and_then(HandoffSlot::handed);
+            let handed = handoff.as_ref().is_some_and(HandoffSlot::handed);
             if let Some(reservation) = reservation {
                 reservation.keep_unless_handed_over(handed);
             }
-            let turn_end = self.resources.turn_end_dispatches();
-            turn_end.record_handoff(&turn_key, handed, self.seat);
             if writes_data || labels.is_irreversible() {
                 turns.record_committed(&turn_key, &tool_name);
             }

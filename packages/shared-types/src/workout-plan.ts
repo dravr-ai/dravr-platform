@@ -142,12 +142,19 @@ export interface PlanDay {
   /** True when the coach added this session to the date in their draft (carnet#1716). */
   added?: boolean;
   /**
-   * True when the coach marked this session as their call, « C'est mon
-   * choix » (carnet#1814): they saw where its evidence stands and keep it.
+   * True when the athlete's coach marked this session as their call, « C'est
+   * mon choix » (carnet#1814): they saw where its evidence stands and keep it.
    * Unlike `edited` and `added` it is the day's own, so a live plan's day
-   * carries it too. Absent otherwise.
+   * carries it too. Absent otherwise, and on a call the athlete made
+   * themselves (`athlete_call`).
    */
   coach_call?: boolean;
+  /**
+   * True when the athlete marked this session as their own call on their
+   * plan, « C'est mon choix » (carnet#1841): the day's own, as `coach_call`
+   * is, and never set with it. Absent otherwise.
+   */
+  athlete_call?: boolean;
 }
 
 /** The session a coach's edits replaced on a day of their draft. */
@@ -198,7 +205,8 @@ export interface PlanWeek {
 
 /** The card: the season and the fortnight the athlete acts on. */
 export interface WorkoutPlan {
-  goal_race: PlanGoalRace;
+  /** Null while the athlete's own plan has no race yet: it starts at the first session they add. */
+  goal_race: PlanGoalRace | null;
   /** The other races on the calendar, in the order the outline stores them. */
   races?: PlanGoalRace[];
   season_start?: string;
@@ -212,18 +220,17 @@ export interface WorkoutPlan {
 }
 
 /**
- * Whether a decoded value has the shape of a card: a named goal race, and
- * phase and week arrays. The one check both the chat block and the Home read
- * make, so the two cannot disagree about what counts as a plan.
+ * Whether a decoded value has the shape of a card: a named goal race or
+ * none yet, and phase and week arrays. The one check both the chat block and
+ * the Home read make, so the two cannot disagree about what counts as a plan.
  */
 export function isWorkoutPlan(value: unknown): value is WorkoutPlan {
   const candidate = value as Partial<WorkoutPlan> | null;
   return (
     typeof candidate === 'object' &&
     candidate !== null &&
-    typeof candidate.goal_race === 'object' &&
-    candidate.goal_race !== null &&
-    typeof candidate.goal_race.name === 'string' &&
+    (candidate.goal_race === null ||
+      (typeof candidate.goal_race === 'object' && typeof candidate.goal_race.name === 'string')) &&
     Array.isArray(candidate.phases) &&
     Array.isArray(candidate.weeks)
   );

@@ -94,7 +94,8 @@ pub struct UserExportTable {
     /// tenant the athlete does not belong to are never read; a row with no
     /// tenant at all is the athlete's own and is.
     pub tenant_column: Option<&'static str>,
-    /// Columns the export never carries: credentials and raw bytes.
+    /// Columns the export never carries: credentials, raw bytes, and a figure
+    /// its owner is never shown.
     pub excluded: &'static [&'static str],
     /// Rows read per page. Tables whose rows carry a document (streams, route
     /// tracks) read few at a time so one page stays small.
@@ -425,8 +426,11 @@ user_export_tables_sql!(
     "user_home_preferences" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },
     "user_unit_preferences" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },
     "user_check_in_preferences" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 5, key: [uuid "tenant_id", uuid "user_id"] },
+    "check_in_answers" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "id"] },
+    "athlete_notice_claims" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "tenant_id", uuid "user_id", text "kind", text "subject"] },
+    "notification_doors" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 50, key: [uuid "tenant_id", uuid "user_id", text "room_key"] },
     "routines" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: [], page: 50, key: [uuid "id"] },
-    "routine_runs" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "id"] },
+    "routine_runs" { rows: [uuid "owner_user_id"], tenant: "tenant_id", except: ["missed_unreadable", "missed_off"], page: 100, key: [uuid "id"] },
     "user_onboarding" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 50, key: [text "user_id", text "step_id"] },
     "calendar_preferences" { rows: [uuid "user_id"], tenant: "tenant_id", except: ["set_by"], page: 5, key: [text "tenant_id", uuid "user_id"] },
     "coach_data_reads" { rows: [uuid "user_id"], tenant: "tenant_id", except: ["coach_user_id", "impersonator_user_id"], page: 200, key: [uuid "id"] },
@@ -434,7 +438,7 @@ user_export_tables_sql!(
     "user_physiological_profiles" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 5, key: [uuid "tenant_id", uuid "user_id"] },
     "user_physiology_sport_anchors" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 50, key: [uuid "tenant_id", uuid "user_id", text "sport", text "anchor"] },
     "fitness_configurations" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 20, key: [text "id"] },
-    "goals" { rows: [uuid "user_id"], tenant: none, except: [], page: 50, key: [text "id"] },
+    "goals" { rows: [uuid "user_id"], tenant: none, except: [], page: 50, key: [uuid "id"] },
     "user_agent_preferences" { rows: [uuid "user_id"], tenant: none, except: [], page: 100, key: [text "id"] },
     "first_run_progress" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "tenant_id", uuid "user_id", text "flow_id", text "local_date"] },
     "use_case_exposures" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [uuid "tenant_id", uuid "user_id", text "use_case_id"] },
@@ -753,6 +757,8 @@ pub const NOT_CREDENTIAL_COLUMNS: &[&str] = &[
     "summary_tokens",
     "original_tokens",
     "counter_key",
+    // The room a notification door is chosen for: `personal` or a group id.
+    "room_key",
     "credential_id",
     // The kind of credential a call came through (`oauth_grant`, `api_key`),
     // a label from a closed list, never the credential itself.

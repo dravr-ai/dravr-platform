@@ -1082,8 +1082,10 @@ async fn a_suspended_athletes_token_is_refused_at_mcp() {
         .await
         .unwrap();
     let refused = mcp_status(&world, &connection.access_token).await;
-    assert!(
-        refused == 401 || refused == 403,
+    // The token authenticated and the account is not admitted: a 403, never
+    // the 401 that sends the client to re-authorize for a grant refused again.
+    assert_eq!(
+        refused, 403,
         "a suspended athlete's token is refused, not served: {refused}"
     );
 

@@ -13,7 +13,10 @@
 //!   on one of the days, on the athlete's own calendar (`local_date`, so a
 //!   21:00 Toronto run is the day it was run and a date-only row keeps its
 //!   day), merged one row per workout exactly as the recent list merges
-//!   them, oldest first;
+//!   them, oldest first, each with the sport family a planned session pairs
+//!   it with, read as a plan day's `family_sport` is (dravr-cageux), so the
+//!   Plan tab pairs a planned ride with a virtual ride without a copy of the
+//!   families of its own;
 //! - **plan weeks** — every week of the athlete's active plan that overlaps
 //!   the span, projected as the plan card projects a week, or `null` when
 //!   there is no active plan, so a client can tell "no plan" from "the plan
@@ -27,16 +30,17 @@
 //! and starts no refresh and no historical backfill. Freshness is the recent
 //! list's job, which every Home load already runs.
 
-use pierre_core::civil_time::day_start_utc;
+use dravr_tronc::dates::civil_clock::day_start_utc;
 use pierre_runtime_context::require_tenant;
 use std::sync::Arc;
 
 use axum::extract::{Query, State};
 use axum::Json;
+use dravr_tronc::dates::civil_clock::{clock_date, local_date, resolve_zone};
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp, Zone};
-use pierre_core::civil_time::{clock_date, local_date, resolve_zone};
 use pierre_core::constants::oauth_providers::{self, GarminContribution};
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::periodization::SportFamily;
 use pierre_database::repositories::CachedRowsQuery;
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_services::locale::user_locale;
@@ -80,6 +84,11 @@ pub struct CalendarQuery {
 pub struct CalendarActivity {
     /// The athlete's civil date of the workout's start, `YYYY-MM-DD`.
     pub date: CivilDate,
+    /// The family a planned session of that family pairs the workout with —
+    /// a virtual ride is a ride, a trail run a run — read from its sport as
+    /// a plan day's `family_sport` is (dravr-cageux's `SportFamily::of`);
+    /// `null` for a sport outside the three.
+    pub family_sport: Option<SportFamily>,
     /// The workout exactly as its Home row projects it.
     pub activity: HomeActivity,
 }
@@ -89,6 +98,11 @@ pub struct CalendarActivity {
 pub struct CalendarResponse {
     /// The athlete's civil today.
     pub today: CivilDate,
+    /// The IANA zone `today` and every workout's day are computed in: the
+    /// zone stored on the account, UTC when it holds none or an unknown one
+    /// (carnet#1891). A client schedules its refresh at this zone's midnight
+    /// and formats a workout's start time in it.
+    pub time_zone: String,
     /// The first day read, as asked.
     pub from: CivilDate,
     /// The last day read, as asked.
@@ -169,6 +183,7 @@ pub(super) async fn get_calendar(
     .await?;
     Ok(Json(CalendarResponse {
         today,
+        time_zone: zone.name().to_owned(),
         from,
         to,
         history_start,
@@ -206,7 +221,7 @@ fn history_start(now: Timestamp, zone: &Zone, retention_days: i64) -> CivilDate 
 /// sides in UTC, which holds every start that falls on one of its days in any
 /// zone, a date-only row at midnight UTC included. [`on_days`] keeps the ones
 /// that do.
-fn read_window(from: CivilDate, to: CivilDate) -> (Timestamp, Timestamp) {
+pub(super) fn read_window(from: CivilDate, to: CivilDate) -> (Timestamp, Timestamp) {
     let utc = Zone::utc();
     let start = from.pred().unwrap_or(from);
     let end = to.checked_add_days(2).unwrap_or(to);
@@ -216,14 +231,14 @@ fn read_window(from: CivilDate, to: CivilDate) -> (Timestamp, Timestamp) {
 /// How many cached rows the read takes: room for
 /// [`ROWS_PER_DAY_PER_CONNECTION`] on each day read (the window's extra day on
 /// either side included) for each connection's copy.
-fn row_limit(from: CivilDate, to: CivilDate, connections: usize) -> i64 {
+pub(super) fn row_limit(from: CivilDate, to: CivilDate, connections: usize) -> i64 {
     let days = (to - from).num_days() + 3;
     days * ROWS_PER_DAY_PER_CONNECTION * copies_per_workout(connections)
 }
 
 /// The workouts that started on a day in `from..=to` on the athlete's
 /// calendar, each with that day, oldest first.
-fn on_days(
+pub(super) fn on_days(
     workouts: Vec<HomeActivity>,
     zone: &Zone,
     from: CivilDate,
@@ -233,9 +248,11 @@ fn on_days(
         .into_iter()
         .filter_map(|activity| {
             let date = local_date(activity.start_date, zone);
-            (from..=to)
-                .contains(&date)
-                .then_some(CalendarActivity { date, activity })
+            (from..=to).contains(&date).then_some(CalendarActivity {
+                date,
+                family_sport: activity.family_sport,
+                activity,
+            })
         })
         .collect();
     days.sort_by_key(|day| day.activity.start_date);
@@ -264,6 +281,7 @@ mod tests {
             summary_polyline: None,
             attribution: None,
             garmin_recorded: false,
+            family_sport: Some(SportFamily::Run),
         }
     }
 

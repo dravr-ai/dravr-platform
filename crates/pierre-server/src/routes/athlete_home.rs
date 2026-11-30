@@ -72,6 +72,10 @@
 //! - `GET /api/me/calendar?from=…&to=…` — the cached workouts and the plan's
 //!   weeks over a span of the athlete's days, for the week strip that pages
 //!   and expands to a month (see [`calendar`]).
+//! - `GET /api/me/today` — the day the native strip, the Today sheet and the
+//!   widgets show: today's planned sessions or, from 18:00 on the athlete's
+//!   own clock, tomorrow's, with where each lives, the day's timeline and the
+//!   sync state (see [`today`]).
 //!
 //! - `GET /api/me/training-volume` — the athlete's distance, time, climbing
 //!   and sessions per sport for each Monday-to-Sunday week of the last
@@ -109,6 +113,8 @@ pub mod home_preferences;
 pub(crate) mod physiology;
 /// The background refresh of stale provider heads Home starts.
 mod stale_refresh;
+/// Today: the day shown, its sessions, its timeline and the sync state.
+pub mod today;
 /// The athlete's units: metric unless they chose imperial in Settings.
 pub mod units;
 /// The upload of a completed workout's `.fit` file.
@@ -125,18 +131,19 @@ use std::sync::Arc;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
+use dravr_arpenteur::track::{trimmed_overview_polyline, RouteTrack, RouteTrackError};
+use dravr_tronc::dates::civil_clock::{clock_date, resolve_zone};
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use photograveur::{RouteBounds as ViewBounds, RouteView};
-use pierre_core::civil_time::{clock_date, resolve_zone};
 use pierre_core::constants::oauth_providers::{garmin_recorded, workout_attribution};
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::periodization::SportFamily;
 use pierre_core::models::{
     Activity, ConnectionStatus, DataFreshness, ProviderConnection, TenantId,
 };
 use pierre_database::repositories::{
     sport_type_string, ActivityFetchFailure, CachedActivityRow, CachedRowsQuery, StoredRouteOutcome,
 };
-use pierre_fitness_compute::route_track::{trimmed_overview_polyline, RouteTrack, RouteTrackError};
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_providers::ai_scope;
 use pierre_providers::backend_resolver::{backend_pair_for, user_facing_name};
@@ -271,6 +278,12 @@ pub struct HomeActivity {
     /// `attribution` already says it for the row itself.
     #[serde(skip)]
     garmin_recorded: bool,
+    /// The family a planned session pairs the workout with — a virtual ride
+    /// is a ride, a trail run a run — or `None` for a sport outside the
+    /// three. Not on Home's list: the calendar carries it beside the workout
+    /// (`CalendarActivity::family_sport`).
+    #[serde(skip)]
+    family_sport: Option<SportFamily>,
 }
 
 impl HomeActivity {
@@ -314,6 +327,7 @@ impl HomeActivity {
             ]),
             garmin_recorded: garmin_recorded(activity.source(), activity.device_name())
                 || garmin_recorded(row.activity.source(), row.activity.device_name()),
+            family_sport: SportFamily::of(activity.sport_type()),
         }
     }
 }
@@ -559,6 +573,8 @@ pub fn athlete_home_routes() -> Router<Arc<ServerContext>> {
     );
     router
         .route("/api/me/calendar", get(calendar::get_calendar))
+        // LIMITATION(registre#1895): /api/me/today has no caller in this tree until the native strip and widgets read it
+        .route("/api/me/today", get(today::get_today))
         .merge(upload::upload_routes())
 }
 

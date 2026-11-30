@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ABOUTME: The contremaitre bump lane's client-test gate: runs the web, shared-package and mobile unit tests
+# ABOUTME: The contremaitre bump lane's client-test gate: runs the web and shared-package unit tests
 # ABOUTME: on a bump's new string copy, and parks a bump that breaks one on contremaitre-bump/<rev8> with a register issue
 #
 # SPDX-License-Identifier: MIT OR Apache-2.0
@@ -68,7 +68,10 @@ STALL_PREFIX="contremaitre-bump"
 BOT="github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
 TITLE_PREFIX="[platform] dravr-contremaitre bump stalled"
 LOCALES="packages/i18n/src/locales"
-SUITES=(web packages mobile mobile-integration)
+# The server-rendered key list travels with the strings: the web build strips
+# the keys it names, so it decides what the web suite's catalogue holds.
+SERVER_KEYS="packages/i18n/src/server-rendered-keys.txt"
+SUITES=(web packages)
 
 die() { echo "::error::$2" >&2; exit "$1"; }
 
@@ -110,25 +113,20 @@ cmd_pin_landed_by_hand() {
 }
 
 # run_suite <name> <log> — the commands the client lanes run: frontend-tests.yml's
-# "Run tests" and "Test shared packages", mobile-unit-tests.yml's "Run unit
-# tests" and "Run app integration specs". --forceExit because a jest worker
-# left open after the run otherwise holds it until the job times out; it
-# changes no verdict.
+# "Run tests" and "Test shared packages".
 run_suite() {
     local rc=0
     case "$1" in
         web) (cd frontend && bun run test -- --run) ;;
         packages) bun run test:packages ;;
-        mobile) (cd frontend-mobile && bun run test -- --forceExit) ;;
-        mobile-integration) (cd frontend-mobile && bunx jest --config integration/jest.config.js --selectProjects app --forceExit) ;;
         *) die 2 "unknown suite $1" ;;
     esac >"$2" 2>&1 || rc=$?
     return "$rc"
 }
 
 # failure_ids <suite> <log>... — one line per failing test file and test, from
-# vitest's "FAIL  file > test" lines and jest's "FAIL file" + "● test" pairs,
-# prefixed with the suite and, under `bun run --filter`, the package.
+# vitest's "FAIL  file > test" lines (a bare "FAIL  file" when a whole file
+# fails), prefixed with the suite and, under `bun run --filter`, the package.
 failure_ids() {
     local suite="$1"
     shift
@@ -137,10 +135,8 @@ import re, sys
 suite, paths = sys.argv[1], sys.argv[2:]
 ansi = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 fail = re.compile(r"^(?:(\S+) test: )?\s*FAIL\s+(\S.*)$")
-bullet = re.compile(r"^(?:\S+ test: )?\s*●\s+(.+)$")
 ids = set()
 for path in paths:
-    current = None
     with open(path, errors="replace") as log:
         for raw in log:
             line = ansi.sub("", raw.rstrip("\n"))
@@ -150,15 +146,7 @@ for path in paths:
                 rest = m.group(2).strip()
                 if " > " in rest:
                     ids.add(f"{suite}: {where}{rest}")
-                    ids.add(f"{suite}: {where}{rest.split(' > ')[0].split()[0]}")
-                    current = None
-                else:
-                    current = f"{where}{rest.split()[0]}"
-                    ids.add(f"{suite}: {current}")
-                continue
-            m = bullet.match(line)
-            if m and current and not m.group(1).startswith("Console"):
-                ids.add(f"{suite}: {current} › {m.group(1).strip()}")
+                ids.add(f"{suite}: {where}{rest.split(' > ')[0].split()[0]}")
 for i in sorted(ids):
     print(i)
 PY
@@ -252,8 +240,14 @@ cmd_test() {
     # Main's own copy, through the same suites: a failure it shares is not the
     # bump's, and parking the bump over a red main would wedge every string
     # behind somebody else's test.
-    trap 'git checkout -q HEAD -- "$LOCALES"' EXIT
-    git checkout -q HEAD~1 -- "$LOCALES"
+    # The key list too, where both commits carry one: a bump across the commit
+    # that first added it compares the strings alone.
+    local copy=("$LOCALES")
+    if git cat-file -e "HEAD~1:${SERVER_KEYS}" 2>/dev/null && git cat-file -e "HEAD:${SERVER_KEYS}" 2>/dev/null; then
+        copy+=("$SERVER_KEYS")
+    fi
+    trap 'git checkout -q HEAD -- "${copy[@]}"' EXIT
+    git checkout -q HEAD~1 -- "${copy[@]}"
     : >"$out/base.ids"
     for suite in "${again[@]}"; do
         echo "::group::${suite} on main's copy"
@@ -263,7 +257,7 @@ cmd_test() {
         echo "::endgroup::"
         base_ids "$suite" "$out/${suite}.base.log" "$rc" >>"$out/base.ids"
     done
-    git checkout -q HEAD -- "$LOCALES"
+    git checkout -q HEAD -- "${copy[@]}"
     trap - EXIT
     sort -u -o "$out/base.ids" "$out/base.ids"
     git diff --quiet HEAD -- || die 2 "the tests rewrote tracked files"
@@ -350,7 +344,7 @@ cmd_file_stall() {
     body="$(cat <<EOF
 The contremaitre bump lane moved the pin from \`${old:0:8}\` to \`${new:0:8}\`, and ${what}. It did not push to main.
 
-**What breaks** (from the vitest/jest output):
+**What breaks** (from the vitest output):
 
 \`\`\`
 $(head -n 40 "$out/failures.txt" 2>/dev/null || true)

@@ -322,6 +322,9 @@ impl ServerContext {
     #[must_use]
     pub fn chat_pipeline_context(self: &Arc<Self>) -> pierre_chat_pipeline::ChatPipelineContext {
         use crate::config::admin::AdminConfigService;
+        #[cfg(feature = "client-messaging")]
+        use crate::services::routine_engine::RoutineEngine;
+        use pierre_services::user_routines::RoutineScheduler;
         use pierre_tool_runtime::runtime::ToolRuntime;
         let tool_runtime: Arc<dyn ToolRuntime> = Arc::<Self>::clone(self);
         let admin_config = self.agent.admin_config.as_ref().map(
@@ -350,6 +353,16 @@ impl ServerContext {
             tool_runtime.clone(),
         )));
         let command_ctx: Arc<dyn pierre_runtime_context::CommandCtx> = Arc::<Self>::clone(self);
+        // The engine is installed once the context is shared, so it is read
+        // each time a pipeline context is built, never captured at startup.
+        #[cfg(feature = "client-messaging")]
+        let routine_scheduler = self
+            .mcp
+            .routines
+            .get()
+            .map(|engine| -> Arc<dyn RoutineScheduler> { Arc::<RoutineEngine>::clone(engine) });
+        #[cfg(not(feature = "client-messaging"))]
+        let routine_scheduler: Option<Arc<dyn RoutineScheduler>> = None;
         pierre_chat_pipeline::ChatPipelineContext {
             repos: self.common.repos.clone(),
             data: self.data(),
@@ -385,6 +398,7 @@ impl ServerContext {
             viz_schemas: Self::viz_schemas(),
             memory_extraction_prompt: self.memory_extraction_prompt(),
             mcp_bridge,
+            routine_scheduler,
         }
     }
 

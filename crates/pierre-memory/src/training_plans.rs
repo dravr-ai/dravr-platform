@@ -35,7 +35,7 @@
 //! A plan is never a playbook (not evidence-scored).
 
 use pierre_core::transport::TransportPolicy;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use dravr_tronc::dates::{CivilDate, Timestamp};
 use pierre_core::models::periodization::serde_num::{whole_u32_opt, whole_u8};
@@ -47,6 +47,9 @@ use pierre_core::models::periodization::{
 use pierre_core::models::{FuelingProtocol, TargetAnchor, WorkoutStep};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+mod changes;
+pub use changes::{changed_dates, training_content};
 
 /// Lifecycle of a [`TrainingPlan`] outline.
 ///
@@ -531,24 +534,28 @@ pub struct PlannedDay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub envelope: Option<DayEnvelope>,
     /// The day as it stood before the coach's first edit in this draft, when
-    /// the coach edited it from their plan thread (carnet#1714). Stamped by the
-    /// coach's day saves only, never taken from an agent payload, never shown
-    /// to the agent, and dropped when the draft is published.
+    /// the coach edited it from their plan thread (carnet#1714), or before the
+    /// athlete's first edit of their own live plan from their Plan tab
+    /// (carnet#1841). Stamped by those editors' day saves only, never taken
+    /// from an agent payload, never shown to the agent, and dropped when a
+    /// coach's draft is published.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub coach_original: Option<Box<Self>>,
     /// Whether the coach added this session to its date from their plan
-    /// thread (carnet#1716): restoring it removes it. Set by the coach's "add
-    /// a session" only, never taken from an agent payload, never shown to the
-    /// agent, and dropped when the draft is published.
+    /// thread (carnet#1716), or the athlete to their own live plan from their
+    /// Plan tab (carnet#1841): restoring it removes it. Set by those editors'
+    /// "add a session" only, never taken from an agent payload, never shown to
+    /// the agent, and dropped when a coach's draft is published.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(skip)]
     pub coach_added: bool,
     /// The coach's call on this session (carnet#1814), « C'est mon choix »:
     /// the coach saw where its evidence stands — a convention, or outside its
-    /// family's evidence — and keeps the session as their choice. Set or
-    /// cleared by the coach's own day write only, never taken from an agent
-    /// payload.
+    /// family's evidence — and keeps the session as their choice. On their
+    /// own plan the athlete makes the same call (carnet#1841), named by
+    /// [`CoachCall::by`]. Set or cleared by the coach's or the athlete's own
+    /// day write only, never taken from an agent payload.
     ///
     /// Unlike the editor marks it describes the day itself, so publishing
     /// keeps it and the agent reads it. A changed session drops it: an
@@ -560,13 +567,23 @@ pub struct PlannedDay {
     pub coach_call: Option<CoachCall>,
 }
 
-/// Who made the coach's call on a plan day, and when (carnet#1814).
+/// Who made the call on a plan day, and when (carnet#1814).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoachCall {
-    /// The coach who made the call.
+    /// Who made the call: the coach, or the athlete themselves on their own
+    /// plan (carnet#1841).
     pub by: Uuid,
     /// When they made it.
     pub at: Timestamp,
+}
+
+/// Who made the call on a plan day ([`PlannedDay::call_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallBy {
+    /// The athlete's coach (carnet#1814).
+    Coach,
+    /// The athlete, on their own plan (carnet#1841).
+    Athlete,
 }
 
 /// The authorship tier a day's template was found in at save time.
@@ -604,6 +621,24 @@ impl PlannedDay {
     #[must_use]
     pub fn is_rest(&self) -> bool {
         self.sport.eq_ignore_ascii_case("rest")
+    }
+
+    /// Who made the call on this day, `None` when it carries none.
+    ///
+    /// `athlete_id` is the athlete whose plan holds the day: a call they made
+    /// is theirs, made on their own plan (carnet#1841), and any other is
+    /// their coach's (carnet#1814). An `athlete_id` that names no user reads
+    /// every call as a coach's.
+    #[must_use]
+    pub fn call_by(&self, athlete_id: &str) -> Option<CallBy> {
+        let athlete = Uuid::parse_str(athlete_id).ok();
+        self.coach_call.map(|call| {
+            if athlete == Some(call.by) {
+                CallBy::Athlete
+            } else {
+                CallBy::Coach
+            }
+        })
     }
 
     /// Whether `other` prescribes the same session as this day: the same
@@ -649,8 +684,10 @@ pub struct TrainingPlan {
     /// living goal; this plan snapshots it. A superseded fact flags the plan
     /// stale on read.
     pub goal_fact_id: Option<String>,
-    /// Snapshot of the goal race taken at plan time.
-    pub goal_race: GoalRace,
+    /// Snapshot of the goal race taken at plan time; `None` for a season the
+    /// athlete started by adding a session, before any race was set
+    /// (carnet#1841). Stored as JSON `null`.
+    pub goal_race: Option<GoalRace>,
     /// The rest of the race calendar beside [`Self::goal_race`]. An entry
     /// at [`RacePriority::A`] is a second peak the season is laid on, with
     /// a transition between the two blocks; B and C entries are context.
@@ -735,10 +772,21 @@ pub struct PlanWeek {
 }
 
 impl PlanWeek {
+    /// Whether the week holds `date`: its first day or one of the six after
+    /// it. A week whose start does not parse holds none.
+    #[must_use]
+    pub fn holds(&self, date: CivilDate) -> bool {
+        parse_plan_date(&self.week_start).is_some_and(|start| {
+            start <= date && start.checked_add_days(7).is_some_and(|end| date < end)
+        })
+    }
+
     /// Drop the coach's editor marks from every day — the pre-edit snapshot
-    /// (carnet#1714) and the added-session flag (carnet#1716): a week that
-    /// goes live, or that an agent reads, carries neither. The coach's call
-    /// on a day (carnet#1814) is no editor mark and stays.
+    /// (carnet#1714) and the added-session flag (carnet#1716): a coach's week
+    /// that goes live, or one an agent or a coach reads, carries neither; the
+    /// athlete's own editor keeps the marks it stamped on their live plan
+    /// (carnet#1841). The coach's call on a day (carnet#1814) is no editor
+    /// mark and stays.
     pub fn drop_coach_marks(&mut self) {
         for day in &mut self.days {
             day.coach_original = None;
@@ -791,59 +839,6 @@ pub fn carry_coach_calls(days: &mut [PlannedDay], prior: &[PlannedDay]) {
             .filter(|before| before.is_same_session(day))
             .and_then(|before| before.coach_call);
         day.coach_call = carried;
-    }
-}
-
-/// The dates whose entries `after` changes over `before`, in date order.
-///
-/// Each week of `after` is compared with the week of `before` that has the
-/// same `week_start`, or with no entries when `before` holds none: weeks that
-/// are not in `after` are not compared. A date counts as changed when its
-/// entries differ, compared in order and in every field — a session
-/// rewritten, added, taken away, or moved within the date (carnet#1716).
-/// What is compared is the session the athlete trains on: the coach's call
-/// (carnet#1814) and the coach's editor marks (carnet#1714, carnet#1716) are
-/// not part of it, so a session that only gained or lost one of them is no
-/// change.
-#[must_use]
-pub fn changed_dates<'a>(before: &'a [PlanWeek], after: &'a [PlanWeek]) -> BTreeSet<&'a str> {
-    let mut changed = BTreeSet::new();
-    for week in after {
-        let prior = before
-            .iter()
-            .find(|held| held.week_start == week.week_start)
-            .map_or(&[][..], |held| held.days.as_slice());
-        let dates: BTreeSet<&str> = prior
-            .iter()
-            .chain(&week.days)
-            .map(|day| day.date.as_str())
-            .collect();
-        for date in dates {
-            let was = prior
-                .iter()
-                .filter(|day| day.date == date)
-                .map(training_content);
-            let is = week
-                .days
-                .iter()
-                .filter(|day| day.date == date)
-                .map(training_content);
-            if !was.eq(is) {
-                changed.insert(date);
-            }
-        }
-    }
-    changed
-}
-
-/// `day` as [`changed_dates`] compares it: without the coach's call and the
-/// coach's editor marks.
-fn training_content(day: &PlannedDay) -> PlannedDay {
-    PlannedDay {
-        coach_original: None,
-        coach_added: false,
-        coach_call: None,
-        ..day.clone()
     }
 }
 
@@ -953,7 +948,7 @@ mod tests {
         }
     }
 
-    fn session(date: &str, workout: &str) -> PlannedDay {
+    pub(super) fn session(date: &str, workout: &str) -> PlannedDay {
         serde_json::from_value(serde_json::json!({
             "date": date, "sport": "ride", "workout": workout, "duration_min": 61,
             "intensity": "100-110% MAP", "template_slug": "vo2max_short",
@@ -963,11 +958,39 @@ mod tests {
         .unwrap()
     }
 
-    fn called(date: &str, workout: &str, by: u128) -> PlannedDay {
+    pub(super) fn called(date: &str, workout: &str, by: u128) -> PlannedDay {
         PlannedDay {
             coach_call: Some(call(by)),
             ..session(date, workout)
         }
+    }
+
+    /// carnet#1841. A call the athlete made on their own plan is theirs, one
+    /// anyone else made their coach's; a day with no call has none, and an
+    /// athlete id that names no user reads every call as a coach's.
+    #[test]
+    fn a_call_is_the_athletes_when_they_made_it_and_the_coachs_otherwise() {
+        let athlete = Uuid::from_u128(1).to_string();
+        assert_eq!(
+            called("2026-11-18", "VO2max — 30/15", 1).call_by(&athlete),
+            Some(CallBy::Athlete),
+            "bug: the athlete's own call is theirs"
+        );
+        assert_eq!(
+            called("2026-11-18", "VO2max — 30/15", 2).call_by(&athlete),
+            Some(CallBy::Coach),
+            "bug: a call someone else made is the coach's"
+        );
+        assert_eq!(
+            session("2026-11-18", "VO2max — 30/15").call_by(&athlete),
+            None,
+            "bug: a day with no call has no caller"
+        );
+        assert_eq!(
+            called("2026-11-18", "VO2max — 30/15", 1).call_by("athlete"),
+            Some(CallBy::Coach),
+            "bug: with no athlete to match, a call reads as a coach's"
+        );
     }
 
     #[test]
@@ -1109,7 +1132,7 @@ mod tests {
         );
     }
 
-    fn week_of(week_start: &str, days: Vec<PlannedDay>) -> PlanWeek {
+    pub(super) fn week_of(week_start: &str, days: Vec<PlannedDay>) -> PlanWeek {
         PlanWeek {
             id: format!("week-{week_start}"),
             tenant_id: "tenant".to_owned(),
@@ -1129,61 +1152,28 @@ mod tests {
     }
 
     #[test]
-    fn the_changed_dates_are_those_whose_sessions_differ_and_never_a_mark_alone() {
-        let before = vec![
-            week_of(
-                "2026-11-16",
-                vec![
-                    session("2026-11-16", "Monday ride"),
-                    session("2026-11-17", "Morning ride"),
-                    session("2026-11-17", "Evening ride"),
-                    session("2026-11-18", "Wednesday ride"),
-                    session("2026-11-19", "Thursday ride"),
-                    session("2026-11-20", "Friday ride"),
-                ],
-            ),
-            week_of("2026-11-23", vec![session("2026-11-24", "Untouched week")]),
-        ];
-        let marked = PlannedDay {
-            coach_original: Some(Box::new(session("2026-11-19", "Older"))),
-            coach_added: true,
-            ..called("2026-11-19", "Thursday ride", 7)
-        };
-        let after = vec![
-            week_of(
-                "2026-11-16",
-                vec![
-                    // Monday unchanged; Tuesday's two sessions swap order.
-                    session("2026-11-16", "Monday ride"),
-                    session("2026-11-17", "Evening ride"),
-                    session("2026-11-17", "Morning ride"),
-                    // Wednesday rewritten; Thursday the same session with a
-                    // call and both editor marks; Friday taken away, and
-                    // Saturday added.
-                    session("2026-11-18", "Hill repeats"),
-                    marked,
-                    session("2026-11-21", "Long ride"),
-                ],
-            ),
-            // A week with no counterpart before: every date it holds.
-            week_of("2026-11-30", vec![session("2026-12-01", "New week")]),
-        ];
-        let changed: Vec<&str> = changed_dates(&before, &after).into_iter().collect();
-        assert_eq!(
-            changed,
-            [
-                "2026-11-17",
-                "2026-11-18",
-                "2026-11-20",
-                "2026-11-21",
-                "2026-12-01"
-            ],
-            "bug: a date counts when its sessions were rewritten, reordered, taken away or added, \
-             never for a call or an editor mark alone, nor in a week the change does not hold"
+    fn a_week_holds_its_seven_days_and_no_other() {
+        let date = |text: &str| parse_plan_date(text).unwrap();
+        let week = week_of("2026-11-16", Vec::new());
+        assert!(
+            week.holds(date("2026-11-16")),
+            "bug: a week holds its first day"
         );
         assert!(
-            changed_dates(&before, &before).is_empty(),
-            "bug: weeks written over themselves change no date"
+            week.holds(date("2026-11-22")),
+            "bug: a week holds its seventh day"
+        );
+        assert!(
+            !week.holds(date("2026-11-23")),
+            "bug: a week does not hold the next Monday"
+        );
+        assert!(
+            !week.holds(date("2026-11-15")),
+            "bug: a week does not hold the day before it"
+        );
+        assert!(
+            !week_of("2026-11-1", Vec::new()).holds(date("2026-11-01")),
+            "bug: a week whose start does not parse holds no date"
         );
     }
 }

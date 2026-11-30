@@ -27,6 +27,7 @@ use uuid::Uuid;
 use crate::database::Database;
 use crate::repositories::chat::personal_sql::{
     DESIGNATE_PERSONAL_SQL, LATEST_PERSONAL_CONVERSATION_SQL, PERSONAL_CONVERSATION_SQL,
+    PLAN_THREAD_CONVERSATION_SQL,
 };
 use crate::repositories::chat::{
     owner_slot_lock_sql, AssistantMessage, ChatRepository, GroupRoomClaim, NewConversation,
@@ -66,7 +67,8 @@ use crate::repositories::chat_participants::{
 use crate::repositories::chat_rows::{chat_column_error, instant_from_rfc3339, stamp_column};
 use crate::repositories::chat_stop_notice::SET_STOPPED_NOTICE_BLOCKS_SQL;
 use crate::repositories::chat_subject::{
-    NewSubjectConversation, OpenedSubjectThread, SubjectThreads, CREATE_SUBJECT_CONVERSATION_SQL,
+    NewSubjectConversation, OpenedSubjectThread, SubjectBinding, SubjectThreads,
+    BIND_SUBJECT_CONVERSATION_SQL, CREATE_SUBJECT_CONVERSATION_SQL,
     REOPEN_SUBJECT_CONVERSATION_SQL, SUBJECT_CONVERSATION_SQL,
 };
 use crate::repositories::memory::consent_sources_column_of;

@@ -66,6 +66,12 @@ describe('home query keys', () => {
   it('keys the plan by locale, since the server names the flavour in it', () => {
     expect(QUERY_KEYS.home.trainingPlan('fr')).toEqual(['home', 'training-plan', 'fr']);
     expect(QUERY_KEYS.home.trainingPlan('en')).not.toEqual(QUERY_KEYS.home.trainingPlan('fr'));
+    for (const locale of ['fr', 'en']) {
+      const key = QUERY_KEYS.home.trainingPlan(locale);
+      expect(key.slice(0, QUERY_KEYS.home.trainingPlans.length), 'bug: trainingPlans is no prefix of a locale\'s plan').toEqual([
+        ...QUERY_KEYS.home.trainingPlans,
+      ]);
+    }
   });
 });
 

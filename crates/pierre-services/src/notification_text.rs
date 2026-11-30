@@ -31,14 +31,16 @@ use pierre_contremaitre::messaging_strings::{
     KEY_GROUP_DIGEST_MEMBER_DISTANCE_LINE_PREV, KEY_GROUP_DIGEST_ROOM_SCOPE,
     KEY_GROUP_DIGEST_SUMMARY_DISTANCE, KEY_GROUP_DIGEST_TREND_DECLINING,
     KEY_GROUP_DIGEST_TREND_IMPROVING, KEY_GROUP_DIGEST_TREND_STABLE, KEY_NOTIFICATION_CHANNEL_BODY,
-    KEY_NOTIFICATION_PR_DISTANCE_10K, KEY_NOTIFICATION_PR_DISTANCE_5K,
-    KEY_NOTIFICATION_PR_DISTANCE_HALF_MARATHON, KEY_NOTIFICATION_PR_DISTANCE_MARATHON,
-    KEY_REPLY_GARMIN_ATTRIBUTION,
+    KEY_NOTIFICATION_COACH_PLAN_PUBLISHED_NO_RACE_BODY, KEY_NOTIFICATION_PR_DISTANCE_10K,
+    KEY_NOTIFICATION_PR_DISTANCE_5K, KEY_NOTIFICATION_PR_DISTANCE_HALF_MARATHON,
+    KEY_NOTIFICATION_PR_DISTANCE_MARATHON, KEY_REPLY_GARMIN_ATTRIBUTION,
 };
 use pierre_core::models::{SportAnchorName, UnitSystem};
 use pierre_notifications::events::{
     action_label_key, NotificationEvent, COACH_ACCESS_DECLINE_REASON_PARAM,
     DATA_ACCESS_COMPANY_PARAM, DATA_ACCESS_DUE_ON_PARAM, DATA_ACCESS_REFERENCE_PARAM,
+    PLAN_PROPOSAL_APPROVED_WATCH_BODY_KEY, PROPOSAL_WATCH_UPDATED_PARAM, WATCH_PUSH_CAUSE_PARAM,
+    WATCH_PUSH_CAUSE_RECONNECT, WATCH_PUSH_RECONNECT_BODY_KEY,
 };
 use serde_json::{Map, Value};
 
@@ -134,7 +136,10 @@ impl<'a> NotificationTextRenderer<'a> {
             NotificationEvent::GroupWeeklyDigest => self.group_digest_body(params),
             NotificationEvent::PersonalRecord => self.personal_record_body(params),
             NotificationEvent::CoachAccessDeclined => self.coach_access_declined_body(params),
+            NotificationEvent::CoachPlanPublished => self.coach_plan_published_body(params),
             NotificationEvent::CoachPhysiologySet => self.coach_physiology_set_body(params),
+            NotificationEvent::PlanProposalApproved => self.approved_body(params),
+            NotificationEvent::WatchPushFailed => self.watch_push_failed_body(params),
             NotificationEvent::DataAccessRequestDueSoon
             | NotificationEvent::DataAccessRequestOverdue => self.data_access_body(event, params),
             _ => self.render(event.body_key(), event.body_params(), params),
@@ -165,9 +170,13 @@ impl<'a> NotificationTextRenderer<'a> {
 
     /// The label of the action button `id`, or `None` for an id the catalogue
     /// has no word for — that button keeps the label it was stored with.
+    ///
+    /// A label that names the provider (`Open {0}`) takes the notification's
+    /// `provider_name`; the others have no slot for it.
     #[must_use]
-    pub fn action_title(&self, id: &str) -> Option<String> {
-        action_label_key(id).map(|key| self.strings.render(key, self.locale, &[]))
+    pub fn action_title(&self, id: &str, params: &Map<String, Value>) -> Option<String> {
+        let provider = param_text(params.get("provider_name"));
+        action_label_key(id).map(|key| self.strings.render(key, self.locale, &[&provider]))
     }
 
     /// Fill `key`'s template with the named parameters, in declaration order.
@@ -212,6 +221,51 @@ impl<'a> NotificationTextRenderer<'a> {
         } else {
             self.line(KEY_COACH_ACCESS_DECLINED_REASON_BODY, &[reason.trim()])
         }
+    }
+
+    /// The published-plan body: the coach and the plan's race, or the coach
+    /// alone for a plan with no race yet (carnet#1841) — never a sentence with
+    /// an empty slot where the race would be.
+    fn coach_plan_published_body(&self, params: &Map<String, Value>) -> String {
+        let race = param_text(params.get("race_name"));
+        if race.trim().is_empty() {
+            self.line(
+                KEY_NOTIFICATION_COACH_PLAN_PUBLISHED_NO_RACE_BODY,
+                &[&param_text(params.get("coach_name"))],
+            )
+        } else {
+            let event = NotificationEvent::CoachPlanPublished;
+            self.render(event.body_key(), event.body_params(), params)
+        }
+    }
+
+    /// The approval's body: the watch is up to date when the notice says it
+    /// already holds the session, the plan alone otherwise.
+    fn approved_body(&self, params: &Map<String, Value>) -> String {
+        let watch = params
+            .get(PROPOSAL_WATCH_UPDATED_PARAM)
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let key = if watch {
+            PLAN_PROPOSAL_APPROVED_WATCH_BODY_KEY
+        } else {
+            NotificationEvent::PlanProposalApproved.body_key()
+        };
+        self.line(key, &[])
+    }
+
+    /// The failed push's body: sign in again when the provider asked for it,
+    /// the provider's refusal otherwise. Both name the provider and say what
+    /// the watch keeps.
+    fn watch_push_failed_body(&self, params: &Map<String, Value>) -> String {
+        let key = if params.get(WATCH_PUSH_CAUSE_PARAM).and_then(Value::as_str)
+            == Some(WATCH_PUSH_CAUSE_RECONNECT)
+        {
+            WATCH_PUSH_RECONNECT_BODY_KEY
+        } else {
+            NotificationEvent::WatchPushFailed.body_key()
+        };
+        self.line(key, &[&param_text(params.get("provider_name"))])
     }
 
     /// The body telling an athlete their coach set a threshold: the coach,

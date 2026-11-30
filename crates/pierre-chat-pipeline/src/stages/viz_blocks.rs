@@ -34,7 +34,7 @@
 //! thousands of points, so the block names one — a recorded activity by its
 //! `activity_id`, or a route the coach proposes by its `route_ref` — and the
 //! platform reads its geometry ([`read_route_tracks`]) and carries it on the
-//! block ([`RouteTrack`](pierre_fitness_compute::route_track::RouteTrack)).
+//! block ([`RouteTrack`](dravr_arpenteur::track::RouteTrack)).
 //! Coordinates the model produced itself would be
 //! invented ones, which is why the schema gives it nowhere to put them.
 
@@ -44,8 +44,8 @@ use std::fmt;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
-use super::quick_replies;
 use super::viz_route::{hydrate_route, RouteTracks};
+use super::{quick_replies, routine_draft};
 use serde_json::Value;
 use tracing::warn;
 
@@ -469,7 +469,11 @@ pub fn extract_viz_blocks(
 /// what a fence looks like is how the two drift apart.
 #[must_use]
 pub fn strip_fences(text: &str) -> Cow<'_, str> {
-    let infos = [FENCE_INFO, quick_replies::FENCE_INFO];
+    let infos = [
+        FENCE_INFO,
+        quick_replies::FENCE_INFO,
+        routine_draft::FENCE_INFO,
+    ];
     if !infos.iter().any(|info| text.contains(info)) {
         return Cow::Borrowed(text);
     }

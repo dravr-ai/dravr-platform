@@ -56,6 +56,8 @@ pub mod app_attest_keys;
 pub mod archive_erasures;
 /// Repository trait, statements and shared body for the athlete's gear ledger (carnet#711).
 pub mod athlete_gear;
+/// Repository trait for the notices an athlete is owed exactly once (carnet#1858).
+pub mod athlete_notice_claims;
 /// `AthletePlaceRepository`: the places an athlete trains from, clustered from trimmed starts.
 pub mod athlete_places;
 /// Repository trait and shared body for the calendar an athlete chose for Dravr's pushes (carnet#1393).
@@ -75,6 +77,8 @@ pub(crate) mod chat_list;
 pub(crate) mod chat_member_rows;
 /// A chat row written with the members it is about, in one transaction (carnet#1422).
 pub(crate) mod chat_message_write;
+/// An owner's personal and plan threads: their reads and designations (carnet#840, carnet#1841).
+pub(crate) mod chat_owner_threads;
 /// Who belongs to a conversation: its membership statements and the bodies behind them.
 pub(crate) mod chat_participants;
 /// The row parsers `chat_backend` emits per backend.
@@ -85,6 +89,8 @@ pub(crate) mod chat_stop_notice;
 pub mod chat_subject;
 /// A thread read in windows, and the topics its dividers open.
 pub(crate) mod chat_windows;
+/// Repository trait for the check-in's tap answers (carnet#1855).
+pub mod check_in_answers;
 /// Repository trait for the check-in cadence each athlete chose.
 pub mod check_in_preferences;
 /// Statements and decoders for the blind-grading pool of claim verdicts.
@@ -185,6 +191,8 @@ pub mod messaging_reactions;
 pub mod messaging_session_chat;
 /// Repository traits for mobility (yoga and stretching) persistence.
 pub mod mobility;
+/// Repository trait for each person's notification door per room (carnet#1860).
+pub mod notification_doors;
 /// Repository traits for `OAuth` and system notification persistence.
 pub mod notifications;
 /// Repository traits for `OAuth` tokens, `OAuth2` server state, `OAuth` client state, provider connections.
@@ -223,6 +231,8 @@ pub mod recipes;
 pub mod resumable_turns;
 /// `RouteSummaryRepository`: cached GPX terrain + climbs JSON per activity
 pub mod route_summaries;
+/// Repository trait for what each firing of a routine did (ADR-036).
+pub mod routine_runs;
 /// Repository trait for routines and when each fires next (ADR-036).
 pub mod routines;
 /// Repository traits for security/audit/key-version persistence.
@@ -359,6 +369,7 @@ pub use api_keys::*;
 pub use app_attest_keys::AppAttestKeyRepository;
 pub use archive_erasures::{ArchiveErasureRepository, PendingArchiveErasure};
 pub use athlete_gear::{AthleteGearRepository, GearDeletion};
+pub use athlete_notice_claims::{AthleteNoticeClaimRepository, NoticeClaim};
 pub use athlete_places::{
     AthletePlace, AthletePlaceRepository, CachedRowsStamp, PlaceNameSource, PlaceRun,
 };
@@ -367,7 +378,12 @@ pub use chat::*;
 pub use chat_member_rows::{
     MemberReplay, ReadableReads, RowRead, AUTHOR_READ_PREFIX, UNATTRIBUTED_READ_KEY,
 };
-pub use chat_subject::{NewSubjectConversation, OpenedSubjectThread, SubjectThreads};
+pub use chat_subject::{
+    NewSubjectConversation, OpenedSubjectThread, SubjectBinding, SubjectThreads,
+};
+pub use check_in_answers::{
+    AnswerEdit, CardText, CheckInAnswerRepository, NewCheckInAnswer, StoredCheckInAnswer,
+};
 pub use check_in_preferences::CheckInPreferenceRepository;
 pub use claim_verdicts::*;
 pub use coach_access_requests::CoachAccessRequestRepository;
@@ -423,6 +439,7 @@ pub use memory_extraction_jobs::*;
 pub use messaging::*;
 pub use messaging_proactive::{ProactiveNotice, ProactiveNoticePart};
 pub use mobility::*;
+pub use notification_doors::NotificationDoorRepository;
 pub use notifications::*;
 pub use oauth::*;
 pub use peer_data_reads::{NewPeerDataRead, PeerDataRead, PeerDataReadRepository};
@@ -431,7 +448,7 @@ pub use personal_bests::{PersonalBest, PersonalBestRepository};
 pub use personal_bests::{PersonalBestSeed, PersonalBestSeedCandidate};
 pub use plan_change_events::{
     NewPlanChangeEvent, PlanChangeEvent, PlanChangeEventRepository, PlanChangeKind,
-    PlanChangeQuery, PlanChangeSource,
+    PlanChangeQuery, PlanChangeSource, PublishedChange, PublishedOnDate,
 };
 pub use platform_post_claims::PlatformPostClaimRepository;
 pub use playbooks::*;
@@ -442,7 +459,11 @@ pub use pushed_data::*;
 pub use recipes::*;
 pub use resumable_turns::*;
 pub use route_summaries::*;
-pub use routines::{ListedItem, NewRoutineRun, NextFiring, RoutineChange, RoutineRepository};
+pub use routine_runs::{ListedItem, NewRoutineRun, RoutineRunRepository};
+pub use routines::{
+    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NextFiring, RoutineChange,
+    RoutineRepository,
+};
 pub use security::*;
 pub use seeder::*;
 pub use short_links::*;

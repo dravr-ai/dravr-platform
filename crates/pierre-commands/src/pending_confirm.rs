@@ -23,7 +23,9 @@ use pierre_contremaitre::messaging_strings::{
     KEY_AGENT_CREATE_DISCARDED, KEY_GUARDIAN_CONFIRM_ELSEWHERE, KEY_GUARDIAN_CONFIRM_EXPIRED,
     KEY_GUARDIAN_CONFIRM_NOT_FOUND, KEY_GUARDIAN_CONFIRM_TYPE_IN_THREAD,
 };
-use pierre_database::repositories::{ClaimOutcome, AGENT_PROPOSAL_ACTION};
+use pierre_database::repositories::{
+    is_routine_draft, ClaimOutcome, PendingAgentDraft, AGENT_PROPOSAL_ACTION,
+};
 
 use crate::agent_create::{confirmed_where_drafted, create_from_claimed_proposal};
 use crate::{CommandHandler, PlatformCommandContext};
@@ -60,6 +62,33 @@ impl CommandHandler for DenyHandler {
     }
 }
 
+/// Whether the waiting row is a routine draft, which only its card answers.
+fn left_to_its_card(ctx: &PlatformCommandContext, waiting: Option<&PendingAgentDraft>) -> bool {
+    let routine_draft = waiting.is_some_and(|action| is_routine_draft(&action.tool_name));
+    if routine_draft {
+        info!(
+            user_id = %ctx.user_id,
+            "an agent-draft command named a routine draft; it was left waiting"
+        );
+    }
+    routine_draft
+}
+
+/// What a confirm typed outside the draft's own conversation is answered.
+fn elsewhere_refusal(ctx: &PlatformCommandContext, id: &str) -> String {
+    let reg = ctx.ctx.messaging_strings_registry();
+    let locale = ctx.locale.as_str();
+    if ctx.conversation_id.is_some() {
+        reg.render(KEY_GUARDIAN_CONFIRM_ELSEWHERE, locale, &[])
+    } else {
+        reg.render(
+            KEY_GUARDIAN_CONFIRM_TYPE_IN_THREAD,
+            locale,
+            &[&format!("/agent create confirm {id}")],
+        )
+    }
+}
+
 /// Claim the pending draft `id` for the calling user and act on the outcome.
 ///
 /// The one claim behind `/confirm`, `/deny` and `/agent create confirm`.
@@ -80,22 +109,30 @@ pub(crate) async fn resolve_pending(
         return Ok(not_found());
     }
 
+    let waiting = ctx
+        .ctx
+        .repos()
+        .agent_drafts
+        .pending_action(id, &ctx.user_id.to_string(), &ctx.tenant_id.to_string())
+        .await?;
+
+    // A routine draft shares this store and is answered by its card's two
+    // buttons, never by these commands: typed on its token they spend
+    // nothing, so the card still waits, and the code is answered as an
+    // unknown one.
+    if left_to_its_card(ctx, waiting.as_ref()) {
+        return Ok(not_found());
+    }
+
     // Only the draft's owner reaches this answer (the read is owner-scoped),
     // so it says plainly where the draft can be confirmed; anyone else is
     // answered as for an unknown code. A surface that names no conversation
     // (a card button in a chat that holds no session) is told what to type
-    // in the draft's own conversation.
-    if resolution == "confirmed" && confirmed_elsewhere(ctx, id).await? {
-        let refusal = if ctx.conversation_id.is_some() {
-            reg.render(KEY_GUARDIAN_CONFIRM_ELSEWHERE, locale, &[])
-        } else {
-            reg.render(
-                KEY_GUARDIAN_CONFIRM_TYPE_IN_THREAD,
-                locale,
-                &[&format!("/agent create confirm {id}")],
-            )
-        };
-        return Ok(CommandResponse::rich_text(refusal));
+    // in the draft's own conversation. Read before the claim, so a confirm
+    // typed elsewhere spends nothing: the draft still waits in its own
+    // thread. A row that no longer waits is the claim's to answer.
+    if resolution == "confirmed" && confirmed_elsewhere(ctx, waiting.as_ref()) {
+        return Ok(CommandResponse::rich_text(elsewhere_refusal(ctx, id)));
     }
 
     let outcome = ctx
@@ -155,25 +192,16 @@ pub(crate) async fn resolve_pending(
     create_from_claimed_proposal(ctx, &action).await
 }
 
-/// Whether `/confirm <id>` runs outside the conversation the draft `id` was
-/// proposed in ([`confirmed_where_drafted`]).
-///
-/// Read before the claim, so a confirm typed elsewhere spends nothing: the
-/// draft still waits in its own thread. A row that no longer waits is the
-/// claim's to answer.
-async fn confirmed_elsewhere(ctx: &PlatformCommandContext, id: &str) -> Result<bool, AppError> {
-    let waiting = ctx
-        .ctx
-        .repos()
-        .agent_drafts
-        .pending_action(id, &ctx.user_id.to_string(), &ctx.tenant_id.to_string())
-        .await?;
-    let elsewhere = waiting.is_some_and(|action| !confirmed_where_drafted(ctx, &action));
+/// Whether `/confirm` runs outside the conversation the draft `waiting` was
+/// proposed in ([`confirmed_where_drafted`]). A code no draft waits under is
+/// not elsewhere: the claim answers it.
+fn confirmed_elsewhere(ctx: &PlatformCommandContext, waiting: Option<&PendingAgentDraft>) -> bool {
+    let elsewhere = waiting.is_some_and(|action| !confirmed_where_drafted(ctx, action));
     if elsewhere {
         info!(
             user_id = %ctx.user_id,
             "agent draft confirm refused outside the conversation it was drafted in"
         );
     }
-    Ok(elsewhere)
+    elsewhere
 }

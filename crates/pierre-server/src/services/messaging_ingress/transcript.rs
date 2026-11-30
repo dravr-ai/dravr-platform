@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{content_body_text, ResolvedSession};
 use crate::mcp::resources::ServerContext;
-use pierre_core::models::groups::{NewGroupTranscriptEntry, TranscriptSpeaker};
+use pierre_core::models::groups::{NewGroupTranscriptEntry, TranscriptOrigin, TranscriptSpeaker};
 use pierre_core::models::messaging::IncomingMessage;
 use pierre_core::models::TenantId;
 
@@ -73,6 +73,7 @@ pub(super) async fn append_ambient_transcript_entry(
         source_message_id: Some(&message.channel_message_id),
         // A member's own words in the room, derived from no provider data
         // and drawn from no other member's.
+        origin: TranscriptOrigin::of_thread_channel(&conversation.channel_type),
         transport_policy: TransportPolicy::AnyTransport,
         carried: &[],
     };

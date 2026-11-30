@@ -43,7 +43,6 @@
 [gates]
 backend  = "ci-backend.yml ci-postgres.yml server-e2e.yml"
 frontend = "frontend-tests.yml"
-mobile   = "mobile-unit-tests.yml"
 
 # ---------------------------------------------------------------------------
 # Satellites with a lane today
@@ -68,9 +67,7 @@ companions = "dravr-sciotte:from-manifest dravr-equilibre:from-manifest dravr-ca
 [photograveur]
 repo          = "dravr-photograveur"
 source        = "git-tag"
-# mobile: the rewrite regenerates packages/scene-types, which the mobile app
-# imports (@pierre/scene-types) as well as the web one.
-gates         = "backend frontend mobile"
+gates         = "backend frontend"
 after_rewrite = "scripts/ci/regen-scene-types.sh"
 
 # ---------------------------------------------------------------------------
@@ -106,12 +103,33 @@ source = "git-tag"
 # the tag barrage's manifest names. barrage also pins dravr-equilibre, whose diamond is owned by
 # dravr-enforme below; a barrage release has to pin the same equilibre tag as the
 # enforme the platform pins, or the duplicate gate refuses the bump.
-# Owl slice 4b (carnet#1544) pins barrage's unreleased feature/owl-finish-barrage
-# by rev (feature/owl-4b-presets with carnet#1550's re-key, merged with v0.35.2);
-# the pin returns to git-tag when JF releases barrage at consolidation.
+# Owl slice 4b (carnet#1544) pins barrage's unreleased feature/owl-release-0.37
+# by rev (v0.36.0 with carnet#1550's re-key merged in); the pin returns to
+# git-tag when JF releases barrage v0.37.0 at landing.
 [dravr-barrage]
 repo       = "dravr-barrage"
 source     = "git-rev"
+companions = "dravr-cageux:from-manifest"
+
+# Reply claim checking (carnet#1839): extraction, the verdict layers and the
+# claim types, compiled into the platform, and the reply-quality stages a coach
+# reply passes (claim density, persona style, peer claims, source attribution).
+# Its own manifest pins dravr-cageux for the form reading, the sport aliases and
+# the plausibility bounds, so the two move in one commit at the tag colleur's
+# manifest names, as barrage's do.
+[dravr-colleur]
+repo       = "dravr-colleur"
+source     = "git-tag"
+companions = "dravr-cageux:from-manifest"
+
+# Route and place geometry (terrain, privacy trimming, drawable tracks, route
+# composition, OSM route discovery, place clustering), compiled into the
+# platform. Its own manifest pins dravr-cageux for the sport vocabulary, the
+# stream type and the unit constants, so the two move in one commit at the tag
+# arpenteur's manifest names, as barrage's and colleur's do.
+[dravr-arpenteur]
+repo       = "dravr-arpenteur"
+source     = "git-tag"
 companions = "dravr-cageux:from-manifest"
 
 # ---------------------------------------------------------------------------

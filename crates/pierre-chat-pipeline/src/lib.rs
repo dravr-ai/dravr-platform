@@ -54,6 +54,8 @@ pub mod recorders;
 pub(crate) mod recovery;
 /// Relaying a web or mobile turn into its group's connected chat (carnet#1683, D2).
 pub mod room_relay;
+/// The card a routine drafted in chat is confirmed with (carnet#1793).
+pub(crate) mod routine_card;
 pub mod stages;
 pub mod suggestions;
 /// Detached work, spawned with a watcher that reports how it failed.
@@ -109,8 +111,11 @@ use turn_frames::{
     answered_turn, dispatch_llm, recovered_and_post_processed, scoped_turn, BoxedStage,
 };
 
+use dravr_colleur::attribute_reply;
 use dravr_tronc::dates::Timestamp;
 use pierre_agui::AgUiEvent;
+use pierre_contremaitre::messaging_strings::KEY_REPLY_GARMIN_ATTRIBUTION;
+use pierre_core::constants::oauth_providers::GARMIN_ATTRIBUTION;
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
     AddMessageParams, AgentRuntimeContext, CoachingPersona, MemberFitnessSnapshot,
@@ -122,6 +127,7 @@ use pierre_llm::ChatMessage;
 use pierre_providers::ai_scope;
 use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_services::provider_notice;
+use pierre_services::reply_attribution::garmin_attribution_lines;
 use pierre_tool_runtime::chat_catalogue::{self, SwitchedOff, TurnReaders};
 use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::context::TURN_ASK;
@@ -132,6 +138,7 @@ use stages::agent_session::{ensure_agent_session_attached, finalize_session_stat
 use stages::deterministic_reply::PLATFORM_REPLY_TRANSCRIPT_MARKER;
 use stages::persistence::append_platform_prompt;
 use stages::provider_stop;
+use stages::reply_locale::resolve_banner_locale;
 use tool_budget::resolve_max_iterations;
 use turn_prompt::{store_turn_prompt, turn_ask};
 
@@ -552,13 +559,10 @@ async fn run_turn(
     // dispatches then knows the message it answers ([`TURN_ASK`]).
     let msg_result = store_turn_prompt(ctx, &input, profile, hooks).await?;
     let ask = turn_ask(&input, &msg_result.message);
-    // What the turn's calls hand to its end runs once the turn is answered,
-    // however it was: the writes that handed it over landed (carnet#1702).
-    let turn_end = stages::turn_end::TurnEndRun::of(&input);
     TURN_ASK
         .scope(
             Some(ask),
-            answered_turn(ctx, input, profile, hooks, msg_result, turn_end),
+            answered_turn(ctx, input, profile, hooks, msg_result),
         )
         .await
 }
@@ -597,7 +601,7 @@ async fn answer_stored_turn(
     // loopback listing all leave out as `tools/list` does, and whether the
     // tools beyond the loaded core go out deferred.
     let (standing, (switched_off, defer_tools)) = tokio::join!(
-        stages::group_subject::turn_standing(&ctx.repos, &conv, &input),
+        stages::group_subject::turn_standing(&ctx.repos, &conv, &input, hooks.tools),
         turn_tool_offer(ctx, &input, &active_model),
     );
     let seat = standing.seat;
@@ -805,16 +809,23 @@ async fn answer_stored_turn(
     );
     // A reply derived in part from Garmin device-sourced data says so, in the
     // platform's words on every surface (carnet#521).
-    let persisted_assistant_content = stages::source_attribution::attribute_reply(
-        ctx,
+    let strings = &ctx.messaging_strings_registry;
+    let persisted_assistant_content = attribute_reply(
         persisted_assistant_content,
-        &stages::source_attribution::owed_attributions(
+        &garmin_attribution_lines(strings),
+        stages::source_attribution::owed_attributions(
             seat,
             parse_uuid(&input.user_id).ok(),
             &cards_carried,
-        ),
+        )
+        .contains(GARMIN_ATTRIBUTION),
         stages::source_attribution::model_answered(&result),
-        &profile.locale,
+        |reply| {
+            strings.get(
+                KEY_REPLY_GARMIN_ATTRIBUTION,
+                &resolve_banner_locale(reply, &profile.locale),
+            )
+        },
     );
     // A reply the platform composed on its own initiative is posted only when
     // it grounded in the athlete's data and did not refuse (carnet#831).
@@ -830,7 +841,7 @@ async fn answer_stored_turn(
             active_model: &active_model,
             provider_name: &provider_name,
             activities_prefetched,
-            findings_supplied: hooks.supplied_findings.is_some(),
+            hooks,
             identity_leak,
             answered_by: answered_by.clone(),
         },
@@ -846,7 +857,7 @@ async fn answer_stored_turn(
         &conv,
         plan_was_saved,
         leak_replaced,
-        post_processed.quick_replies,
+        post_processed.offers,
     )
     .await;
     let content_blocks = next_steps

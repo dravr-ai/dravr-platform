@@ -5,6 +5,7 @@
 // Copyright (c) 2026 dravr.ai
 
 use pierre_core::models::{ConversationRecord, ConversationSubject, TenantId};
+use uuid::Uuid;
 
 use super::chat::conversation_columns;
 
@@ -51,6 +52,31 @@ pub struct NewSubjectConversation<'a> {
     pub subject: ConversationSubject,
 }
 
+/// The binding [`ChatRepository::bind_subject_conversation`] writes on a
+/// coach's thread about one athlete: the thread bound to `from_group_id` now
+/// is bound to `group_id` and that group's agent.
+///
+/// Nothing else of the thread moves: it keeps its place in the coach's list
+/// and stays archived when it was. No thread is bound when the coach holds
+/// none about that athlete bound to `from_group_id` in the tenant.
+///
+/// [`ChatRepository::bind_subject_conversation`]: super::chat::ChatRepository::bind_subject_conversation
+#[derive(Debug, Clone, Copy)]
+pub struct SubjectBinding<'a> {
+    /// The coach who owns the thread.
+    pub user_id: &'a str,
+    /// The coach's tenant, which owns the row.
+    pub tenant_id: TenantId,
+    /// The athlete the thread is about.
+    pub athlete_user_id: Uuid,
+    /// The group the thread is bound to now.
+    pub from_group_id: Uuid,
+    /// The group to bind it to.
+    pub group_id: Uuid,
+    /// That group's agent.
+    pub agent_id: Option<&'a str>,
+}
+
 /// What [`ChatRepository::open_subject_conversation`] did.
 ///
 /// [`ChatRepository::open_subject_conversation`]: super::chat::ChatRepository::open_subject_conversation
@@ -85,6 +111,18 @@ pub(crate) const REOPEN_SUBJECT_CONVERSATION_SQL: &str = r"
     UPDATE chat_conversations
     SET updated_at = $6, archived_at = NULL, subject_group_id = $1, agent_id = $2
     WHERE tenant_id = $3 AND user_id = $4 AND subject_user_id = $5";
+
+/// Bind a coach's thread about one athlete to a group and that group's agent,
+/// and touch nothing else: it keeps its place in the coach's list, and stays
+/// archived when it was. `$1` is the group, `$2` the agent, `$3` the tenant,
+/// `$4` the coach, `$5` the athlete, `$6` the group it is bound to now, so a
+/// thread its coach opened from another group meanwhile stays as they bound
+/// it.
+pub(crate) const BIND_SUBJECT_CONVERSATION_SQL: &str = r"
+    UPDATE chat_conversations
+    SET subject_group_id = $1, agent_id = $2
+    WHERE tenant_id = $3 AND user_id = $4 AND subject_user_id = $5
+      AND subject_group_id = $6";
 
 /// Insert a coach's thread about one athlete. It is bound to no room and is
 /// not the coach's personal thread, which is what keeps the row inside the
@@ -186,6 +224,45 @@ macro_rules! impl_chat_subject_open {
                     conversation,
                     created: !reopened,
                 }))
+            }
+
+            /// [`ChatRepository::subject_conversation`]: the coach's thread
+            /// about the athlete as it stands, read and nothing more.
+            async fn find_subject(
+                &self,
+                user_id: &str,
+                tenant_id: TenantId,
+                athlete: Uuid,
+            ) -> AppResult<Option<ConversationRecord>> {
+                let row = sqlx::query(SUBJECT_CONVERSATION_SQL)
+                    .bind(tenant_id.to_string())
+                    .bind($ids::bind_text(user_id)?)
+                    .bind($ids::bind(athlete))
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read the athlete's thread: {e}"))
+                    })?;
+                row.as_ref().map(conversation_from_row).transpose()
+            }
+
+            /// [`ChatRepository::bind_subject_conversation`]: the group and
+            /// agent of the coach's thread about the athlete, and no other
+            /// column.
+            async fn bind_subject(&self, binding: &SubjectBinding<'_>) -> AppResult<bool> {
+                let bound = sqlx::query(BIND_SUBJECT_CONVERSATION_SQL)
+                    .bind($ids::bind(binding.group_id))
+                    .bind(binding.agent_id)
+                    .bind(binding.tenant_id.to_string())
+                    .bind($ids::bind_text(binding.user_id)?)
+                    .bind($ids::bind(binding.athlete_user_id))
+                    .bind($ids::bind(binding.from_group_id))
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to bind the athlete's thread: {e}"))
+                    })?;
+                Ok(bound.rows_affected() > 0)
             }
         }
     };

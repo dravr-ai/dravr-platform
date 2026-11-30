@@ -52,16 +52,25 @@ export interface PendingComposerAction {
 
 /**
  * A thread drawn beside a calendar that already shows the plan: a coach's
- * athlete workspace (carnet#1816). There each plan card is one line saying a
- * plan was proposed, with a way to the calendar, and the coach's open draft
- * is not drawn at the end of the thread — the calendar beside it is that
- * draft. Every other host leaves it out and draws the cards in full.
+ * athlete workspace (carnet#1816), or the athlete's own Plan tab
+ * (carnet#1843). There each plan card is one line saying the plan changed,
+ * with a way to the calendar, and the coach's open draft is not drawn at the
+ * end of the thread — the calendar beside it is that draft. Every other host
+ * leaves it out and draws the cards in full.
  */
-export interface WorkspacePlanSurface {
-  kind: 'workspace';
-  /** "See it on the calendar": bring the workspace's calendar into view. */
-  onShowCalendar: () => void;
-}
+export type WorkspacePlanSurface =
+  | {
+      /** A coach's athlete workspace: « Plan proposé », the coach's subject plan read again. */
+      kind: 'workspace';
+      /** "See it on the calendar": bring the workspace's calendar into view. */
+      onShowCalendar: () => void;
+    }
+  | {
+      /** The athlete's own Plan tab: « Plan mis à jour », the own plan read again. */
+      kind: 'own';
+      /** "See it on the calendar": bring the Plan tab's calendar into view. */
+      onShowCalendar: () => void;
+    };
 
 // Re-export for convenience
 export type { Conversation, Agent, Message };

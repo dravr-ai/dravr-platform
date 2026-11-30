@@ -124,10 +124,12 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 #[cfg(feature = "client-notifications")]
+use pierre_core::models::{DoorTopic, NotificationRoom};
+#[cfg(feature = "client-notifications")]
 use pierre_core::transport::TransportPolicy;
 #[cfg(feature = "client-notifications")]
 use pierre_notifications::{
-    models::NotificationCategory, EventDispatch, NotificationService, PushTier,
+    models::NotificationCategory, EventDispatch, NotificationService, PushTier, RoomDelivery,
     TenantId as CommTenantId,
 };
 #[cfg(feature = "client-notifications")]
@@ -927,12 +929,18 @@ async fn dispatch_to_managers<C>(
             transport_policy: delivery.derived_from,
         };
         // P3: a weekly roll-up is ambient by construction — any persona floor
-        // below "everything" prefers it in the in-app list over a push.
-        let dispatched = if delivery.posted_to_room {
-            service.dispatch_event_in_app(&dispatch, PushTier::P3).await
-        } else {
-            service.dispatch_event(&dispatch, PushTier::P3).await
+        // below "everything" prefers it in the in-app list over a push. The
+        // manager's door for the group's room decides the rest (carnet#1860):
+        // a copy the group's chat already received is never repeated in a
+        // DM, and a manager on the chat's door is not pushed for it.
+        let room = RoomDelivery {
+            room: NotificationRoom::Group(group.id),
+            topic: DoorTopic::Message,
+            posted_in_chat: delivery.posted_to_room,
         };
+        let dispatched = service
+            .dispatch_event_in_room(&dispatch, PushTier::P3, room)
+            .await;
         if let Err(e) = dispatched {
             warn!(
                 group_id = %group.id,

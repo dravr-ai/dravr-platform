@@ -50,8 +50,7 @@ export function isCoachBrief(value: unknown): value is CoachBrief {
       typeof run.items === 'number' &&
       typeof run.not_sharing === 'number' &&
       typeof run.unreadable === 'number' &&
-      typeof run.missed_unreadable === 'number' &&
-      typeof run.missed_off === 'number' &&
+      typeof run.missed_unchecked === 'number' &&
       BRIEF_OUTCOMES.includes(run.outcome as CoachBriefOutcome));
   return (
     BRIEF_STATES.includes(brief.state as CoachBriefState) &&
@@ -79,16 +78,15 @@ export interface BriefStatusWords {
 }
 
 /**
- * The athletes a run did not check for missed planned sessions, as the clauses
- * its status line closes on: those whose calendar could not be read, then
- * those who switched the check off. They are not left out of the brief (any
- * other reason still lists them), so they never join its left-out count.
+ * The athletes a run did not check for missed planned sessions, as the clause
+ * its status line closes on: one count, never why, so an athlete who switched
+ * the check off reads as one whose calendar could not be read. They are not
+ * left out of the brief (any other reason still lists them), so they never
+ * join its left-out count.
  */
-function missedCheckClauses(t: Translate, run: CoachBriefRun): string {
-  const clauses: string[] = [];
-  if (run.missed_unreadable > 0) clauses.push(t('coachHome.brief.missed_unreadable', { count: run.missed_unreadable }));
-  if (run.missed_off > 0) clauses.push(t('coachHome.brief.missed_off', { count: run.missed_off }));
-  return clauses.map((clause) => ` · ${clause}`).join('');
+function missedCheckClause(t: Translate, run: CoachBriefRun): string {
+  if (run.missed_unchecked <= 0) return '';
+  return ` · ${t('coachHome.brief.missed_unchecked', { count: run.missed_unchecked })}`;
 }
 
 /**
@@ -114,11 +112,11 @@ export function briefStatusWords(t: Translate, language: string, brief: CoachBri
         leftOut > 0
           ? t('coachHome.brief.status_empty_left_out', { time, count: leftOut })
           : t('coachHome.brief.status_empty', { time });
-      return { status: `${status}${missedCheckClauses(t, run)}`, schedule };
+      return { status: `${status}${missedCheckClause(t, run)}`, schedule };
     }
     case 'posted':
       return {
-        status: `${t('coachHome.brief.status_posted', { time, count: run.items })}${missedCheckClauses(t, run)}`,
+        status: `${t('coachHome.brief.status_posted', { time, count: run.items })}${missedCheckClause(t, run)}`,
         schedule,
       };
     case 'held':

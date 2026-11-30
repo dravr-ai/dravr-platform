@@ -29,8 +29,8 @@ pub(crate) use sql::{
     DEACTIVATE_GROUP_INVITES_SQL, FIND_GROUPS_FOR_USER_AND_AGENT_SQL, GET_GROUP_BY_CHANNEL_SQL,
     GET_GROUP_SQL, INSERT_GROUP_IF_ABSENT_SQL, INSERT_GROUP_SQL, LIST_ACTIVE_GROUPS_FOR_TENANT_SQL,
     LIST_ATHLETES_COACHED_BY_SQL, LIST_COACHLESS_GROUPS_OWNED_BY_SQL, LIST_GROUPS_COACHED_BY_SQL,
-    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, RELEASE_GROUP_MEMBERS_SQL,
-    SET_GROUP_COACH_USER_SQL, UPDATE_GROUP_SQL,
+    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, LIST_MEMBER_GROUPS_SQL,
+    RELEASE_GROUP_MEMBERS_SQL, SET_GROUP_COACH_USER_SQL, UPDATE_GROUP_SQL,
 };
 
 use dravr_tronc::dates::Timestamp;
@@ -162,6 +162,8 @@ macro_rules! impl_coaching_group_repository {
                     assistant_read_at: column(r, "coach_assistant_read_at")?,
                     missed_session_check: column(r, "coach_missed_session_check")?,
                     missed_session_check_at: column(r, "coach_missed_session_check_at")?,
+                    routine_detection: column(r, "coach_routine_detection")?,
+                    routine_detection_at: column(r, "coach_routine_detection_at")?,
                     sensitive_t2_read: column(r, "coach_sensitive_t2_read")?,
                     sensitive_t2_read_at: column(r, "coach_sensitive_t2_read_at")?,
                     sensitive_t2_read_until: column(r, "coach_sensitive_t2_read_until")?,
@@ -215,6 +217,7 @@ macro_rules! impl_coaching_group_repository {
                     None => None,
                 };
                 let corrected_content: Option<String> = column(r, "corrects_content")?;
+                let origin: Option<String> = column(r, "origin")?;
                 let corrects = match ($ids::read_opt(r, "corrects_entry_id")?, corrected_content) {
                     (Some(entry_id), Some(content)) => Some(CorrectedReply {
                         entry_id,
@@ -229,6 +232,7 @@ macro_rules! impl_coaching_group_repository {
                     content: column(r, "content")?,
                     source_conversation_id: column(r, "source_conversation_id")?,
                     source_message_id: column(r, "source_message_id")?,
+                    origin: origin.as_deref().and_then(TranscriptOrigin::from_stored),
                     corrects,
                     corrected_by,
                 }))
@@ -385,6 +389,31 @@ macro_rules! impl_coaching_group_repository {
                     .map_err(|e| AppError::database(format!("Failed to list groups: {e}")))?;
 
                 rows.iter().map(row_to_summary).collect()
+            }
+
+            async fn list_member_groups(
+                &self,
+                user_id: Uuid,
+                tenant_id: TenantId,
+            ) -> AppResult<Vec<MemberGroup>> {
+                let rows = sqlx::query(LIST_MEMBER_GROUPS_SQL)
+                    .bind($ids::bind(user_id))
+                    .bind(tenant_id.to_string())
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to list member groups: {e}"))
+                    })?;
+
+                rows.iter()
+                    .map(|r| {
+                        let role: String = column(r, "role")?;
+                        Ok(MemberGroup {
+                            group: row_to_group(r)?,
+                            my_role: parse_role(&role),
+                        })
+                    })
+                    .collect()
             }
 
             async fn list_groups_coached_by(
@@ -742,6 +771,31 @@ macro_rules! impl_coaching_group_repository {
                 self.get_member(group_id, user_id).await
             }
 
+            async fn set_coach_routine_detection(
+                &self,
+                group_id: &str,
+                user_id: Uuid,
+                on: bool,
+                now: Timestamp,
+            ) -> AppResult<Option<GroupMember>> {
+                let result = sqlx::query(SET_COACH_ROUTINE_DETECTION_SQL)
+                    .bind(on)
+                    .bind(now)
+                    .bind($ids::bind_text(group_id)?)
+                    .bind($ids::bind(user_id))
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!(
+                            "Failed to set a member's routine detection: {e}"
+                        ))
+                    })?;
+                if result.rows_affected() == 0 {
+                    return Ok(None);
+                }
+                self.get_member(group_id, user_id).await
+            }
+
             async fn count_members(&self, group_id: &str) -> AppResult<i64> {
                 let row = sqlx::query(COUNT_MEMBERS_SQL)
                     .bind($ids::bind_text(group_id)?)
@@ -946,6 +1000,7 @@ macro_rules! impl_coaching_group_repository {
                     .bind(entry.source_message_id)
                     .bind(Timestamp::now())
                     .bind(entry.transport_policy.is_first_party_only())
+                    .bind(entry.origin.map(TranscriptOrigin::as_stored))
                     .execute(&mut *tx)
                     .await
                     .map_err(|e| {

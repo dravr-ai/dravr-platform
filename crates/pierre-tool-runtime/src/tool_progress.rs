@@ -20,6 +20,8 @@ use tracing::trace;
 
 #[cfg(feature = "client-chat")]
 use crate::protocol::types::{guardian_block_reason, UniversalResponse};
+#[cfg(feature = "client-chat")]
+use crate::turn_step;
 
 /// Send one event, tracing a receiver that has gone away.
 ///
@@ -47,8 +49,8 @@ pub(crate) fn closing_status(tool_response: &UniversalResponse) -> &'static str 
 }
 
 /// Report call `call_id` of `tool_name` in `status` to the turn's sink, when
-/// the turn has one. The title is the tool's name: the client maps it to the
-/// step's words, never shows it raw.
+/// the turn has one. The title is the tool's name; the frame's step is what
+/// the call does for the athlete ([`turn_step::for_tool`]), the words a client shows.
 #[cfg(feature = "client-chat")]
 pub(crate) fn report_call(
     sink: Option<&TurnEventSink>,
@@ -63,6 +65,7 @@ pub(crate) fn report_call(
                 call_id.to_owned(),
                 tool_name.to_owned(),
                 status.to_owned(),
+                turn_step::for_tool(tool_name).key(),
             )),
         );
     }

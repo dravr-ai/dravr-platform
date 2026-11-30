@@ -18,7 +18,6 @@
       "types": "./src/common.ts",
       "import": "./src/common.ts"
     },
-    "./chat-callable-tools.json": "./src/chat-callable-tools.json",
     "./proposed-route-tools.json": "./src/proposed-route-tools.json"
   },
   "scripts": {

@@ -391,14 +391,16 @@ async fn analytics_say_what_garmin_contributed_to_the_members_sessions() {
 async fn stats_aggregate_only_the_members_the_caller_may_see() {
     let fx = Box::pin(owner_with_group()).await;
     let group_uuid = Uuid::parse_str(&fx.group_id).unwrap();
+    // A ride a day, with one now: the week the stats read starts on Monday,
+    // so rides from yesterday back alone leave it empty just after midnight
+    // on a Monday.
+    let daily_and_now = |secs: u32| {
+        let mut rides = daily_rides(secs, secs, 0);
+        rides.push(ride(0, secs));
+        rides
+    };
     // The owner does not share (the default); half an hour a day.
-    seed_rides(
-        &fx.res,
-        fx.owner_id,
-        fx.tenant_id,
-        &daily_rides(1_800, 1_800, 0),
-    )
-    .await;
+    seed_rides(&fx.res, fx.owner_id, fx.tenant_id, &daily_and_now(1_800)).await;
 
     let mut riders = Vec::new();
     for (email, secs, shares) in [
@@ -409,7 +411,7 @@ async fn stats_aggregate_only_the_members_the_caller_may_see() {
             create_test_user_with_plan(&fx.res.agent.database, email, "professional")
                 .await
                 .unwrap();
-        seed_rides(&fx.res, id, tenant, &daily_rides(secs, secs, 0)).await;
+        seed_rides(&fx.res, id, tenant, &daily_and_now(secs)).await;
         add_member_sharing(
             &fx.res,
             group_uuid,

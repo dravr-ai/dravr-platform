@@ -15,6 +15,7 @@ import {
   patchCachedConversation,
   useConversationList,
   useConversationMutations,
+  useConversationScope,
   usePersonalConversation,
   useUnreadConversationTotal,
 } from '../useConversationList';
@@ -154,6 +155,45 @@ describe('useConversationList', () => {
 
     expect(cachedConversations(client)[0].unread_count).toBe(0);
     await waitFor(() => expect(result.current.rows[0].unreadCount).toBe(0));
+  });
+});
+
+describe("the athlete's own plan thread", () => {
+  // Bound to the personal agent, it derives as a Home thread; the Plan tab is
+  // the only place that opens it (carnet#1843).
+  const personalThread = conversation({ id: 'personal', agent_id: 'agent-dravr', personal: true, unread_count: 1 });
+  const planThread = conversation({ id: 'plan-thread', agent_id: 'agent-dravr', plan_thread: true, unread_count: 3 });
+  const room = conversation({ id: 'room', group_id: 'group-1', unread_count: 2 });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getConversations.mockResolvedValue(page([planThread, personalThread, room]));
+  });
+
+  it('draws no row for it in any list, and keeps it loaded for the open thread to read', async () => {
+    const { result } = renderHook(() => useConversationList(), { wrapper: wrapperFor(newClient()) });
+
+    await waitFor(() => expect(result.current.rows).toHaveLength(2));
+    expect(result.current.rows.map((row) => row.id).sort()).toEqual(['personal', 'room']);
+    expect(result.current.conversations.map((c) => c.id)).toContain('plan-thread');
+  });
+
+  it("counts none of its unread messages in Home's badge", async () => {
+    const client = newClient();
+    const personal = renderHook(() => useUnreadConversationTotal('personal'), { wrapper: wrapperFor(client) });
+    const groups = renderHook(() => useUnreadConversationTotal('groups'), { wrapper: wrapperFor(client) });
+
+    await waitFor(() => expect(groups.result.current).toBe(2));
+    expect(personal.result.current).toBe(1);
+  });
+
+  it('sends a link that names it to the Plan tab, never to Home', async () => {
+    const client = newClient();
+    const plan = renderHook(() => useConversationScope('plan-thread'), { wrapper: wrapperFor(client) });
+    const home = renderHook(() => useConversationScope('personal'), { wrapper: wrapperFor(client) });
+
+    await waitFor(() => expect(plan.result.current).toBe('plan'));
+    expect(home.result.current).toBe('personal');
   });
 });
 

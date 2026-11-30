@@ -1,0 +1,201 @@
+// ABOUTME: The claim on one firing of a routine: one local day of its owner, or one landed activity
+// ABOUTME: Taken before any model call, released when nothing could be attempted, marked posted when the reply landed
+
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+//! Once per firing, across replicas (ADR-036).
+//!
+//! Cloud Tasks may deliver a wake twice, two replicas may run it at once, and
+//! one activity may land more than once. Before a routine's turn runs, its
+//! firing is claimed in `platform_post_claims` under
+//! [`PostPurpose::Routine`]:
+//!
+//! - a scheduled routine claims its day ([`RoutineClaim::day`]), keyed by
+//!   the routine's id and retaken only once the last claim predates its
+//!   owner's local midnight;
+//! - a routine an activity fires claims that activity
+//!   ([`RoutineClaim::activity`]), keyed by
+//!   `<routine id>:<provider>:<activity id>`, owed once: a claim marked
+//!   posted is never retaken, and one that never posted is retaken only by
+//!   a landing of the same activity after [`POST_CLAIM_LEASE`], when the
+//!   firing holding it is presumed gone.
+//!
+//! A turn that ran keeps the claim even when its reply was withheld, so a
+//! wake delivered twice, or an activity landing twice at once, costs one
+//! model call; only a firing nothing could be attempted for releases it. A
+//! claim marked posted is what the daily cap counts.
+//!
+//! The morning brief and the routines people build with the agent claim their
+//! day here. The check-in claims its own, under its own purpose, because an
+//! athlete's reply that day is read as answering it.
+
+use dravr_tronc::dates::{Timestamp, Zone};
+use pierre_core::models::{PostPurpose, Routine, TenantId};
+use pierre_services::live_activities::LandedSession;
+use tracing::warn;
+use uuid::Uuid;
+
+use crate::mcp::resources::ServerContext;
+use crate::services::post_delivery::POST_CLAIM_LEASE;
+
+/// Why a routine's firing could not be claimed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClaimRefusal {
+    /// The firing is already claimed: posted, withheld or running.
+    AlreadyClaimed,
+    /// The claim could not be taken (logged): the owner's local midnight is
+    /// out of range, or the store failed.
+    Failed,
+}
+
+/// The claim on one firing of a routine.
+pub(crate) struct RoutineClaim<'a> {
+    resources: &'a ServerContext,
+    tenant: TenantId,
+    owner: Uuid,
+    /// What is claimed: the routine's id for its day, or the routine and the
+    /// activity for a landing.
+    subject: String,
+    lease: String,
+}
+
+impl<'a> RoutineClaim<'a> {
+    /// Claim `routine`'s day on its owner's clock `zone`.
+    ///
+    /// # Errors
+    ///
+    /// [`ClaimRefusal::AlreadyClaimed`] when the day is taken, and
+    /// [`ClaimRefusal::Failed`] when the claim could not be attempted.
+    pub(crate) async fn day(
+        resources: &'a ServerContext,
+        routine: &Routine,
+        zone: &Zone,
+        now: Timestamp,
+    ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
+        // The owner's local midnight: a claim taken before it was an earlier day's.
+        let Ok(since) = zone.start_of_day(zone.date_at(now)) else {
+            warn!(routine_id = %routine.id, "Routine: its owner's local midnight is out of range");
+            return Err(ClaimRefusal::Failed);
+        };
+        let subject = routine.id.to_string();
+        let claimed = resources
+            .common
+            .repos
+            .platform_post_claims
+            .claim_platform_post_since(
+                routine.tenant_id,
+                routine.owner_user_id,
+                PostPurpose::Routine.as_str(),
+                &subject,
+                since,
+                now,
+            )
+            .await;
+        match claimed {
+            Ok(Some(lease)) => Ok(RoutineClaim {
+                resources,
+                tenant: routine.tenant_id,
+                owner: routine.owner_user_id,
+                subject,
+                lease,
+            }),
+            Ok(None) => Err(ClaimRefusal::AlreadyClaimed),
+            Err(e) => {
+                warn!(error = %e, routine_id = %routine.id, "Routine: the day's claim failed");
+                Err(ClaimRefusal::Failed)
+            }
+        }
+    }
+
+    /// Claim `routine`'s one firing for the activity `session` landed.
+    ///
+    /// # Errors
+    ///
+    /// [`ClaimRefusal::AlreadyClaimed`] when the routine already ran for that
+    /// activity or is running for it, and [`ClaimRefusal::Failed`] when the
+    /// claim could not be attempted.
+    pub(crate) async fn activity(
+        resources: &'a ServerContext,
+        routine: &Routine,
+        session: &LandedSession,
+        now: Timestamp,
+    ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
+        // A routine's id and a provider key never contain ':', so the triple
+        // is unambiguous even when the activity's id carries one.
+        let subject = format!(
+            "{}:{}:{}",
+            routine.id, session.provider, session.activity_id
+        );
+        let claimed = resources
+            .common
+            .repos
+            .platform_post_claims
+            .claim_platform_post_once(
+                routine.tenant_id,
+                routine.owner_user_id,
+                PostPurpose::Routine.as_str(),
+                &subject,
+                now - POST_CLAIM_LEASE,
+                now,
+            )
+            .await;
+        match claimed {
+            Ok(Some(lease)) => Ok(RoutineClaim {
+                resources,
+                tenant: routine.tenant_id,
+                owner: routine.owner_user_id,
+                subject,
+                lease,
+            }),
+            Ok(None) => Err(ClaimRefusal::AlreadyClaimed),
+            Err(e) => {
+                warn!(error = %e, routine_id = %routine.id, "Routine: the activity's claim failed");
+                Err(ClaimRefusal::Failed)
+            }
+        }
+    }
+
+    /// Release the claim: nothing could be attempted, so a later firing may try.
+    pub(crate) async fn release(self) {
+        let released = self
+            .resources
+            .common
+            .repos
+            .platform_post_claims
+            .release_platform_post(
+                self.tenant,
+                self.owner,
+                PostPurpose::Routine.as_str(),
+                &self.subject,
+                &self.lease,
+            )
+            .await;
+        if let Err(e) = released {
+            warn!(error = %e, "Routine: releasing the claim of a firing nothing was attempted for failed");
+        }
+    }
+
+    /// Mark the firing posted: the reply landed, and the daily cap counts it.
+    pub(crate) async fn mark_posted(self, now: Timestamp) {
+        let marked = self
+            .resources
+            .common
+            .repos
+            .platform_post_claims
+            .mark_platform_post_posted(
+                self.tenant,
+                self.owner,
+                PostPurpose::Routine.as_str(),
+                &self.subject,
+                &self.lease,
+                now,
+            )
+            .await;
+        match marked {
+            Ok(true) => {}
+            Ok(false) => warn!("Routine: the claim no longer held its row"),
+            Err(e) => warn!(error = %e, "Routine: marking the firing posted failed"),
+        }
+    }
+}

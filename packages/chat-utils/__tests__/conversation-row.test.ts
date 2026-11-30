@@ -14,6 +14,7 @@ import {
   filterRows,
   formatListTimestamp,
   initialsFor,
+  listsConversation,
   previewFor,
   scopeOfKind,
   sortRowsByActivity,
@@ -85,6 +86,22 @@ describe('scopeOfKind', () => {
     expect(
       scopeOfKind(deriveKind(conversation({ subject_user_id: 'user-alice', subject_group_id: 'g1', agent_id: 'c1' }))),
     ).toBe('groups');
+  });
+});
+
+describe('listsConversation', () => {
+  it("draws no row for the athlete's own plan thread, which only the Plan tab opens", () => {
+    // Bound to the personal agent, it derives as a Home thread: the list rule is what keeps it out.
+    const planThread = conversation({ agent_id: 'c1', plan_thread: true });
+    expect(scopeOfKind(deriveKind(planThread))).toBe('personal');
+    expect(listsConversation(planThread)).toBe(false);
+  });
+
+  it('draws every other thread, the personal one and the server rows that never say', () => {
+    expect(listsConversation(conversation({ agent_id: 'c1', personal: true, plan_thread: false }))).toBe(true);
+    expect(listsConversation(conversation({ group_id: 'g1' }))).toBe(true);
+    expect(listsConversation(conversation({ subject_user_id: 'user-alice', subject_group_id: 'g1' }))).toBe(true);
+    expect(listsConversation(conversation())).toBe(true);
   });
 });
 

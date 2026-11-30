@@ -1363,7 +1363,8 @@
       "newMemberNoPlan": "A rejoint le groupe le {{date}}, pas encore de plan",
       "planEnded": "Plan terminé le {{date}}, rien ne le remplace",
       "plannedSessionsMissed": "Aucune activité correspondante sur {{count}} jours planifiés de suite",
-      "plannedSessionsMissedOne": "Aucune activité correspondante le dernier jour planifié"
+      "plannedSessionsMissedOne": "Aucune activité correspondante le dernier jour planifié",
+      "unusualBreak": "Aucune séance depuis {{days}}, plus longtemps que toute pause précédente"
     },
     "reasonTitle": {
       "consentRevoked": "{{name}} a coupé le partage de ses données avec toi.",
@@ -1385,7 +1386,8 @@
       "newMemberNoPlan": "{{name}} a rejoint le groupe le {{date}} et n’a pas encore de plan.",
       "planEnded": "Le plan de {{name}} s’est terminé le {{date}} et rien ne le remplace.",
       "plannedSessionsMissed": "Aucune activité de {{name}} ne correspond aux séances planifiées sur ses {{count}} derniers jours planifiés.",
-      "plannedSessionsMissedOne": "Aucune activité de {{name}} ne correspond aux séances planifiées sur son dernier jour planifié."
+      "plannedSessionsMissedOne": "Aucune activité de {{name}} ne correspond aux séances planifiées sur son dernier jour planifié.",
+      "unusualBreak": "{{name}} n’a fait aucune séance depuis {{days}}, plus longtemps que toutes ses pauses des {{weeks}} semaines précédentes."
     },
     "evidence": {
       "sharingStopped": "Partage coupé le {{at}}",
@@ -1412,7 +1414,11 @@
       "planEndedAfterRace": "Plan terminé le {{date}}, avec {{race}}",
       "plannedSessionsUnmatched": "{{missed}} des {{planned}} séances planifiées depuis le {{date}} n’ont aucune activité correspondante",
       "plannedSessionUnmatched": "Prévu le {{date}} : {{sport}}, aucune activité correspondante",
-      "wellnessNote": "Dernière note de bien-être ({{date}}) : « {{note}} »"
+      "wellnessNote": "Dernière note de bien-être ({{date}}) : « {{note}} »",
+      "breakLongestBefore": "Plus longue pause des {{weeks}} semaines précédentes : {{days}}",
+      "trainingDaysPerWeek": "S’entraîne d’habitude {{count}} jours par semaine",
+      "trainingDaysPerWeekOne": "S’entraîne d’habitude un jour par semaine",
+      "lastTrainingDay": "Dernier jour d’entraînement : {{date}}"
     },
     "roster": {
       "title": "Mes athlètes",
@@ -1497,8 +1503,9 @@
       "status_never": "Pas encore passé",
       "status_empty": "Passé à {{time}} : rien à signaler",
       "status_empty_left_out": "Passé à {{time}} : rien à signaler · {{count}} non inclus",
-      "missed_unreadable": "séances manquées non vérifiées pour {{count}} : un calendrier n’a pas pu être lu",
+      "missed_unreadable": "séances manquées non vérifiées pour {{count}} : leur calendrier ou leurs activités n’ont pas pu être lus",
       "missed_off": "séances manquées non vérifiées pour {{count}} : désactivé de leur côté",
+      "missed_unchecked": "séances manquées non vérifiées pour {{count}}",
       "status_posted": "Envoyé à {{time}} : {{count}} à traiter",
       "status_held": "Retenu à {{time}}",
       "status_paused": "En pause",
@@ -1520,7 +1527,8 @@
         "planDraftWaiting": "Un brouillon de plan en attente",
         "newMemberNoPlan": "Nouveau membre sans plan",
         "planEnded": "Plan terminé",
-        "plannedSessionsMissed": "Séances planifiées manquées"
+        "plannedSessionsMissed": "Séances planifiées manquées",
+        "unusualBreak": "Une pause plus longue que d’habitude"
       }
     }
   },
@@ -1751,7 +1759,8 @@
       "reads_source_group_health": "les signaux de santé du groupe",
       "reads_source_weekly_digest": "son résumé hebdomadaire du groupe",
       "reads_source_physiology_view": "tes seuils, depuis Infos du groupe",
-      "reads_source_morning_brief": "son brief du matin"
+      "reads_source_morning_brief": "son brief du matin",
+      "reads_source_routine": "une de ses routines"
     },
     "group-agent": {
       "description": "Choisir l'agent Dravr de ce groupe, ou détacher son coach humain"
@@ -3200,7 +3209,8 @@
       "dayReads_other": "{{count}} lectures dans {{group}}",
       "dayViews_one": "{{count}} consultation dans {{group}}",
       "dayViews_other": "{{count}} consultations dans {{group}}",
-      "unknownGroup": "un groupe qui n’existe plus"
+      "unknownGroup": "un groupe qui n’existe plus",
+      "sourceRoutine": "Une de ses routines"
     },
     "shareTraining": "Partager mon entraînement avec mon coach",
     "shareTrainingHint": "Ton coach voit ton entraînement, ton plan et tes messages dans la discussion de ce groupe. Les outils d’IA que ton coach connecte à Dravr, comme Claude, peuvent aussi lire ton entraînement et ton plan. Désactiver ce partage arrête les deux. Ne s’applique qu’à ce groupe.",
@@ -3217,7 +3227,23 @@
     },
     "missedSessionCheck": {
       "label": "Prévenir {{coach}} quand des séances planifiées sont manquées",
-      "hint": "Quand aucune des séances planifiées sur des jours planifiés consécutifs n’a d’activité correspondante, À traiter et le brief du matin de {{coach}} le signalent, avec les chiffres. Dravr compare seulement ce qui était prévu à ce qui a été enregistré ; il ne devine jamais pourquoi. Désactive-le et {{coach}} ne voit plus rien des séances manquées."
+      "hint": "Quand aucune des séances planifiées sur des jours planifiés consécutifs n’a d’activité correspondante, À traiter et le brief du matin de {{coach}} le signalent, avec les chiffres. Dravr compare seulement ce qui était prévu à ce qui a été enregistré ; il ne devine jamais pourquoi. Désactive-le et Dravr arrête de vérifier : {{coach}} voit seulement que les séances manquées n’ont pas été vérifiées pour l’un de ses athlètes, jamais pourquoi."
+    },
+    "missedSessionNotice": {
+      "title": "Séances planifiées manquées",
+      "body": "Tant que tu partages ton entraînement avec {{coach}}, Dravr compare tes séances planifiées à ce que tu as enregistré. Quand aucune des séances planifiées sur des jours planifiés consécutifs n’a d’activité correspondante, À traiter et le brief du matin de {{coach}} le signalent, avec les chiffres. Dravr ne devine jamais pourquoi. C’est activé tant que tu ne le désactives pas, et tu peux le changer à tout moment ci-dessous.",
+      "keepOn": "Laisser activé",
+      "turnOff": "Désactiver"
+    },
+    "routineDetection": {
+      "label": "Prévenir {{coach}} quand une pause sort de tes habitudes",
+      "hint": "Dravr apprend tes habitudes à partir de tes 8 dernières semaines d’entraînement : à quelle fréquence tu t’entraînes et combien de temps durent tes pauses. Quand rien n’est planifié pour toi et que ta pause actuelle dépasse toutes celles de ces habitudes, À traiter et le brief du matin de {{coach}}, rédigé par l’agent de Dravr, le signalent, avec les chiffres. Il ne devine jamais pourquoi, et il lui faut au moins 4 semaines de ton entraînement avant de dire quoi que ce soit. Désactivé tant que tu ne l’actives pas."
+    },
+    "routineDetectionNotice": {
+      "title": "Pauses inhabituelles",
+      "body": "Dravr peut prévenir {{coach}} quand une pause dans ton entraînement est plus longue que d’habitude pour toi. Pour cela, Dravr apprend tes habitudes à partir de tes 8 dernières semaines d’entraînement (à quelle fréquence tu t’entraînes, combien de temps durent tes pauses) et y compare ta pause actuelle quand rien n’est planifié pour toi. {{coach}} voit les chiffres, jamais une supposition sur la raison. C’est désactivé tant que tu ne l’actives pas, et tu peux le désactiver à tout moment ci-dessous.",
+      "turnOn": "Activer",
+      "notNow": "Pas maintenant"
     },
     "seat": {
       "title": "Tu n'es pas encore le coach de ce groupe",
@@ -3438,6 +3464,32 @@
         "connectFailed": "Le code n’a pas pu être créé. Réessaie.",
         "disconnectFailed": "La discussion n’a pas pu être déconnectée. Réessaie."
       }
+    },
+    "threadHeader": "{{coach}}, coach · {{agent}}, agent",
+    "threadByline": "coach",
+    "ownPlan": {
+      "coachManaged": "C'est ton coach qui envoie les séances sur ton calendrier."
+    },
+    "check_in": {
+      "note": "Note pour mon coach : {0}",
+      "alert_notice": "Point du jour de {0} : {1}",
+      "alert_title": "Point du jour de {0}",
+      "alert_body": "{0} a signalé quelque chose dans son point du jour. Ouvre Dravr pour le lire."
+    },
+    "digest": {
+      "push_title": "Check-ins de ce matin",
+      "push_body": "{0} attendent ton avis",
+      "check_ins": "Check-ins de ce matin : {0} sur {1}, dont {2} « {3} »",
+      "waiting": "Pas encore répondu : {0}",
+      "decisions": "En attente de ton avis :",
+      "decision": "- {0}, {1} : {2} au lieu de {3}",
+      "night": "nuit {0}, {1}",
+      "duration": "{0} h {1}",
+      "today": "aujourd’hui",
+      "nothing": "rien de prévu",
+      "default_note": "Sans réponse à {0} h, ton plan reste.",
+      "validate": "Valider {0}",
+      "keep": "Garder {0}"
     }
   },
   "messaging": {
@@ -3849,6 +3901,7 @@
     "groups": "Groupes",
     "home": "Accueil",
     "notifications": "Notifications",
+    "plan": "Plan",
     "settings": "Réglages",
     "usage": "Utilisation"
   },
@@ -3880,6 +3933,9 @@
   },
   "notifications": {
     "action": {
+      "done_without_watch": "Fait sans montre…",
+      "not_done": "Pas fait ce soir",
+      "open_provider_app": "Ouvrir {0}",
       "reconnect": "Reconnecter",
       "reply": "Répondre"
     },
@@ -3919,6 +3975,9 @@
       "coach_plan_published": {
         "body": "{0} a publié ton plan d’entraînement pour {1}. Tu le retrouves sur l’Accueil.",
         "title": "Plan publié par {0}"
+      },
+      "coach_plan_published_no_race": {
+        "body": "{0} a publié ton plan d’entraînement. Tu le retrouves sur l’Accueil."
       },
       "coach_plan_pushed": {
         "body": "{0} a ajouté les séances de ton plan à ton calendrier {1}.",
@@ -3985,6 +4044,28 @@
       "coach_physiology_set": {
         "title": "{0} a mis à jour tes seuils",
         "body": "{0} a modifié une de tes valeurs : {1}. Tu la retrouves dans Réglages › Physiologie."
+      },
+      "plan_proposal_approved": {
+        "body": "Ton plan est à jour.",
+        "body_watch": "Ta montre est à jour.",
+        "title": "{0} a validé {1}"
+      },
+      "plan_proposal_coach_silent": {
+        "body": "Sans réponse à 15 h, ton plan reste tel quel. Si la séance se passe mal, arrête-la et dis-le à {0}.",
+        "title": "{0} n’a pas encore répondu"
+      },
+      "watch_push_failed": {
+        "body_refused": "{0} a refusé la séance. Ta montre garde la séance qu’elle avait déjà ; la prochaine mise à jour de ton plan réessaie.",
+        "body_reconnect": "{0} demande de te reconnecter. Ta montre garde la séance qu’elle avait déjà ; une fois reconnecté, la prochaine mise à jour de ton plan la renvoie.",
+        "title": "Ta séance n’est pas arrivée sur {0}"
+      },
+      "watch_push_failed_coach": {
+        "body": "Une séance du plan de {0} n’est pas arrivée sur {1}. {0} sait quoi faire.",
+        "title": "La montre de {0} a manqué une séance"
+      },
+      "session_not_synced": {
+        "body": "Une séance était prévue aujourd’hui et rien n’est arrivé. Elle a eu lieu ?",
+        "title": "Rien de synchronisé depuis {0}"
       }
     },
     "group_digest": {
@@ -4590,13 +4671,180 @@
         "dateRevert": "Proposition refusée",
         "agentDraft": "Brouillon enregistré",
         "publish": "Plan publié",
-        "discard": "Brouillon abandonné"
+        "discard": "Brouillon abandonné",
+        "keptAtDefault": "Sans réponse à 15 h : ton plan est resté"
       },
       "noRoom": "{{name}} n'a pas de salon à deux avec toi : ses groupes comptent d'autres athlètes.",
       "noPlan": "{{name}} n'a pas encore de plan.",
       "loadFailed": "Impossible de lire le plan de {{name}}.",
       "changeEntry": "Plan proposé",
       "showOnCalendar": "Voir sur le calendrier"
+    },
+    "self": {
+      "title": "Mon plan",
+      "noGoal": "Pas encore d'objectif",
+      "addRace": "Ajouter une course",
+      "addRaceDraft": "J'aimerais viser une course :",
+      "planStart": "Ces séances commencent ton plan",
+      "loadFailed": "Impossible de lire ton plan.",
+      "emptyIntro": "Tes séances faites restent visibles ; remplis les jours à venir avec des idées, ou écris ta séance.",
+      "firstVisit": "Pas encore de repère ni d'historique : les idées sont écrites en zones et en RPE.",
+      "buildWithDravr": "Demander à {{agent}} de bâtir un plan",
+      "buildWithDravrMessage": "Bâtis-moi un plan d'entraînement à partir de mon entraînement récent et de mes objectifs. Dis-moi ce que tu supposes là où mes données manquent.",
+      "panel": "Idées, conversation et historique",
+      "tabs": {
+        "ideas": "Idées"
+      },
+      "send": {
+        "waitingOne": "{{destination}} attend {{count}} changement",
+        "waitingN": "{{destination}} attend {{count}} changements",
+        "upToDate": "À jour",
+        "upToDateLong": "{{destination}} est à jour",
+        "button": "Envoyer sur {{destination}} ({{count}})",
+        "buttonShort": "Envoyer ({{count}})",
+        "choose": "Choisir un calendrier",
+        "chooseCalendar": "Plusieurs de tes calendriers acceptent les séances : choisis celui où {{agent}} les envoie.",
+        "useCalendar": "Utiliser {{destination}}",
+        "noProvider": "Aucun de tes services n'accepte les séances : ton plan reste ici.",
+        "connect": "Connecter un calendrier",
+        "tenantDisabled": "L'envoi vers un calendrier est désactivé dans ton espace.",
+        "refused": "{{destination}} n'a pas accepté l'envoi."
+      },
+      "review": {
+        "title": "Avant d'envoyer sur {{destination}}",
+        "intro": "Ce qui partira sur {{destination}}, date par date.",
+        "loading": "Lecture de {{destination}}…",
+        "failed": "Impossible de lire {{destination}}.",
+        "empty": "Rien à envoyer : {{destination}} est à jour.",
+        "create": "Nouvelle",
+        "update": "Modifiée",
+        "withdraw": "Retirée",
+        "beforeAfter": "Avant : {{before}}. Après : {{after}}.",
+        "nothing": "rien",
+        "weekNote": "Note de la semaine",
+        "editedOnProvider": "Modifiée sur {{destination}}",
+        "editedHint": "Tu l'as changée sur {{destination}} : elle n'est pas envoyée, sauf si tu la remplaces.",
+        "replace": "Remplacer",
+        "replaceLabel": "Remplacer la version de {{destination}} du {{date}}",
+        "sending": "Envoi en cours…",
+        "sentOne": "Envoyé : {{destination}} a reçu {{count}} changement.",
+        "sentN": "Envoyé : {{destination}} a reçu {{count}} changements.",
+        "skippedOne": "{{count}} date modifiée sur {{destination}} est restée telle quelle.",
+        "skippedN": "{{count}} dates modifiées sur {{destination}} sont restées telles quelles.",
+        "failedOne": "{{count}} date n'est pas partie.",
+        "failedN": "{{count}} dates ne sont pas parties.",
+        "reason": {
+          "provider_refused": "{{destination}} a refusé cette séance.",
+          "provider_unreachable": "{{destination}} ne répond pas pour le moment.",
+          "internal": "{{agent}} n'a pas pu enregistrer cet envoi."
+        },
+        "retryHint": "Réessayer renvoie ce qui attend encore."
+      },
+      "check": {
+        "title": "Avant d'envoyer",
+        "convention": "{{session}}, {{date}} : suit une convention d'entraînement plutôt que tes données.",
+        "keep": "C'est mon choix",
+        "keepHint": "Tu gardes cette séance telle quelle : {{agent}} la décrira comme ton choix, sans la contester.",
+        "keepFailed": "Impossible d'enregistrer ton choix."
+      },
+      "status": {
+        "doneFor": "Faite · {{duration}}",
+        "missed": "Pas faite",
+        "offPlan": "Faite, hors plan",
+        "offPlanLabel": "{{activity}}, faite hors plan, {{duration}}"
+      },
+      "mark": {
+        "edited": "Modifiée",
+        "unsent": "à envoyer"
+      },
+      "undo": "Annuler",
+      "undoEdit": "Annuler la modification de {{session}}, {{date}}",
+      "undoAdd": "Annuler l'ajout de {{session}}, {{date}}",
+      "undoneEdit": "{{session}} est revenue comme avant.",
+      "undoneAdd": "{{session}} n'est plus au {{date}}.",
+      "undoFailed": "Impossible d'annuler ce changement.",
+      "viewSession": "Voir {{session}}, {{date}}",
+      "week": {
+        "planned": "Prévu : {{duration}}",
+        "done": "Fait : {{duration}}"
+      },
+      "fold": {
+        "doneOne": "{{count}} faite",
+        "doneN": "{{count}} faites",
+        "missedOne": "{{count}} pas faite",
+        "missedN": "{{count}} pas faites",
+        "offPlanOne": "{{count}} hors plan",
+        "offPlanN": "{{count}} hors plan",
+        "show": "Afficher les jours passés de la semaine",
+        "hide": "Masquer les jours passés"
+      },
+      "accepted": "Accepté : le {{date}} est dans ton plan.",
+      "refused": "Refusé : le {{date}} reste comme avant.",
+      "acceptFailed": "Impossible d'accepter ce changement.",
+      "proposalPair": "Va avec le {{date}}",
+      "proposalLocked": "Accepte ou refuse d'abord la proposition.",
+      "was": "était {{value}}",
+      "pastDate": "Ce jour est passé : choisis aujourd'hui ou plus tard.",
+      "lastSession": "C'est la seule séance du {{date}} : fais-en plutôt un jour de repos.",
+      "drag": {
+        "dropHere": "Déposer ici",
+        "over": "Déposer ici : {{date}}",
+        "blocked": "Pas ici : {{date}} est passé ou complet.",
+        "hint": "Glisse pour déplacer, ou ouvre la séance pour choisir un autre jour.",
+        "ideaHint": "Glisse sur un jour pour l'ajouter, ou choisis le jour avec « Ajouter »."
+      },
+      "moved": "{{session}} déplacée au {{date}}.",
+      "moveFailed": "Impossible de déplacer cette séance.",
+      "editor": {
+        "saved": "Enregistrée dans ton plan, à envoyer.",
+        "savedNoSend": "Enregistrée dans ton plan.",
+        "addedNote": "Tu as ajouté cette séance ; elle n'est pas encore envoyée.",
+        "editedNote": "Tu as modifié cette séance ; elle n'est pas encore envoyée.",
+        "removeBody": "{{workout}} quitte le {{date}} de ton plan.",
+        "removed": "{{workout}} n'est plus au {{date}}.",
+        "restored": "{{date}} est revenu comme avant.",
+        "noFamilies": "Aucune famille de séances n'est disponible.",
+        "date": "Jour",
+        "moveTo": "Déplacer au {{date}}",
+        "moveHint": "La séance garde son contenu ; seul le jour change.",
+        "saveBeforeMove": "Enregistre tes changements avant de déplacer la séance.",
+        "dateFullOption": "{{date}} · complet",
+        "todayOption": "{{date}} · aujourd'hui"
+      },
+      "day": {
+        "title": "Une séance pour {{date}}",
+        "noIdeas": "Pas d'idée pour ce sport : écris ta séance."
+      },
+      "ideas": {
+        "intro": "Des séances des familles étayées, écrites sur tes repères : {{anchors}}.",
+        "anchor": "{{anchor}} {{value}}",
+        "noAnchors": "Pas encore de repère : ces séances sont écrites en zones et en RPE.",
+        "anchorPending": "repère en attente · un test le fixerait",
+        "filter": "Sport des idées",
+        "addOn": "Ajouter le {{date}}",
+        "pickDay": "Choisir un autre jour pour {{session}}",
+        "editFirst": "Modifier avant d'ajouter",
+        "writeOwn": "Écrire ma propre séance",
+        "added": "{{session}} ajoutée le {{date}}.",
+        "addFailed": "Impossible d'ajouter cette séance.",
+        "noFreeDay": "Plus de jour libre dans tes deux semaines.",
+        "otherPurpose": "Autres séances"
+      },
+      "dravr": {
+        "intro": "Ta conversation avec {{agent}} sur ton plan. Ce qu'il propose de lui-même arrive sur le calendrier, « Proposé ».",
+        "openFailed": "Impossible d'ouvrir ta conversation de plan.",
+        "proposals": "{{agent}} propose, à toi d'accepter",
+        "proposedOn": "Proposé sur {{dates}}",
+        "planUpdated": "Plan mis à jour"
+      },
+      "history": {
+        "intro": "Ce qui a changé dans ton plan, et qui l'a changé.",
+        "dayMove": "Séance déplacée",
+        "proposalAccept": "Proposition acceptée",
+        "agentSave": "Plan mis à jour à ta demande",
+        "agentProposal": "Changement proposé",
+        "send": "Envoyé sur ton calendrier"
+      }
     }
   },
   "platform_post": {
@@ -4614,10 +4862,33 @@
     "morning_brief": {
       "links": "Ouvrir dans À traiter :",
       "missed_off": "Séances manquées non vérifiées pour {0} : désactivé de leur côté",
-      "missed_unreadable": "Séances manquées non vérifiées pour {0} : un calendrier n’a pas pu être lu",
+      "missed_unchecked": "Séances manquées non vérifiées pour {0}",
+      "missed_unreadable": "Séances manquées non vérifiées pour {0} : leur calendrier ou leurs activités n’ont pas pu être lus",
       "not_sharing": "{0} non inclus : partage désactivé",
       "prompt": "Brief du matin. Voici les athlètes de ma liste qui ont besoin de moi ce matin, tirés de ma file À traiter, un par ligne avec ce qui les a signalés :\n{0}\nÉcris-moi un court brief du matin à partir de ces lignes seulement : d’abord ce qui est pour aujourd’hui, puis pour cette semaine, une courte ligne par athlète dans l’ordre donné, en disant quoi regarder. Garde les chiffres et le contexte que portent les lignes ; jamais de pourcentage, jamais de supposition sur la santé de quelqu’un ou sur comment il se sent. N’ajoute aucun athlète, chiffre ou conseil que les lignes ne portent pas, et ne mets aucun lien : ils suivent ton texte. Pas de titres, moins de 120 mots.",
       "unreadable": "{0} non inclus : leurs données n’ont pas pu être lues"
+    },
+    "routine": {
+      "custom_prompt": "C’est une routine que j’ai mise en place avec toi. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Lis ce qu’il te faut dans mes services connectés et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si elle te dit de me demander quelque chose, demande-le simplement et arrête-toi là. Si elle te demande seulement de me prévenir si quelque chose est le cas, vérifie, et quand ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
+      "nothing_to_report": "Rien à signaler.",
+      "event_prompt": "C’est une routine que j’ai mise en place avec toi, pour quand une séance se synchronise. Une séance vient d’arriver : elle a commencé le {1} ; son identifiant est {2} sur {3}. Fais ce que dit la routine, pour cette séance : « {0} ». Lis ce qu’il te faut dans mes services connectés et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si elle te dit de me demander quelque chose, demande-le simplement et arrête-toi là. Si elle te demande seulement de me prévenir si quelque chose est le cas, vérifie, et quand ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
+      "athlete_prompt": "C’est une routine que j’ai mise en place avec toi, au sujet de {1}, l’un de mes athlètes. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Lis ce qu’il te faut dans les données de {1} et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à son niveau habituel, jamais comme un risque. Si tu n’as pas pu lire ce qu’il lui faut, ou si elle te demande seulement de me prévenir si quelque chose est le cas et que ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
+      "roster_prompt": "C’est une routine que j’ai mise en place avec toi, au sujet de mes athlètes. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Voici ce que Dravr vient de lire pour chaque athlète qu’il a pu lire :\n{1}\nSers-toi de ces lignes seulement : ne cite aucun chiffre qui n’y figure pas et ne nomme aucun athlète qui n’y figure pas. Décris la charge par rapport au niveau habituel de chaque athlète, jamais comme un risque. Si rien dans ces lignes ne correspond à ce que la routine demande, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
+      "roster_not_included": "{0} de tes athlètes non inclus.",
+      "roster_cut": "Ceci couvre {0} de tes {1} athlètes : ceux qui sont restés le plus longtemps sans séance passent en premier."
+    },
+    "check_in_answer": {
+      "prompt": "Ma réponse au point du jour : {0}. Lis ma séance prévue aujourd'hui, si j'en ai une, et ce que mes services connectés ont enregistré récemment (séances, sommeil, récupération), puis propose en deux ou trois phrases ce que je fais aujourd'hui : garder la séance, l'alléger ou me reposer, avec uniquement des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si j'ai signalé une douleur ou une maladie, ne pose pas de diagnostic : propose du repos ou du mouvement léger, et de consulter un professionnel de la santé si ça persiste. Si je suis en voyage, adapte la journée à ce que je peux faire loin de chez moi. Sans titres, moins de 90 mots.",
+      "coached_prompt": "Ma réponse au point du jour : {0}. Lis la séance que mon coach humain a prévue aujourd'hui et ce que mes services connectés ont enregistré récemment (séances, sommeil, récupération), puis propose en deux ou trois phrases ce que je fais aujourd'hui : garder la séance, l'alléger ou me reposer, avec uniquement des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Dis clairement que c'est une proposition que mon coach humain décide, et que son plan tient tant qu'il n'a pas répondu. Si j'ai signalé une douleur, une maladie ou une pause, mon coach humain est déjà prévenu : ne pose pas de diagnostic, propose du repos ou du mouvement léger en attendant sa réponse. Sans titres, moins de 90 mots."
+    },
+    "baseline_nudge": {
+      "message": "Tu n’as pas eu de séance depuis {0}. C’est plus long que toutes tes pauses des {1} semaines précédentes : la plus longue a duré {2}. Ta dernière séance remonte au {3}.",
+      "message_no_break": "Tu n’as pas eu de séance depuis {0}. Dans les {1} semaines précédentes, tu n’as jamais passé une journée entière sans séance. Ta dernière séance remonte au {2}.",
+      "days": "{0} jours",
+      "days_one": "1 jour",
+      "rate": "D’habitude, tu t’entraînes {0} jours par semaine.",
+      "rate_one": "D’habitude, tu t’entraînes 1 jour par semaine.",
+      "close": "C’est un décompte, pas un jugement, et je ne cherche pas à deviner pourquoi. Si tu veux t’y remettre, dis-le-moi et on trouvera une façon simple de reprendre. Pour arrêter ces messages, dis-le-moi, ou mets « Pauses inhabituelles » en pause dans Réglages, sous Routines."
     }
   },
   "profile": {
@@ -4986,6 +5257,198 @@
       "countEntries_other": "{{count}} entrées",
       "nothingArrived": "Rien n’est encore arrivé de {{name}}. Si tu as laissé certains types désactivés, tu peux les autoriser dans les réglages de {{name}}.",
       "permissionCopy": "Dravr lit tes entraînements, ton sommeil, ta fréquence cardiaque, ton poids, ton suivi du cycle, ta glycémie et ton état d’esprit pour que ton agent adapte ton entraînement. Dravr n’écrit jamais dans Santé."
+    }
+  },
+  "routines": {
+    "card": {
+      "heading_create": "Routine à confirmer : {0}",
+      "heading_change": "Changement à confirmer : {0}",
+      "when": "Quand : {0} à {1} ({2})",
+      "who_me": "Qui : toi",
+      "what": "Quoi : {0}",
+      "where": "Où : la conversation d’où tu as écrit à Dravr en dernier, sinon ton fil Dravr dans l’app",
+      "asks": "Elle te pose une question, donc elle t’écrit à chaque fois.",
+      "pending": "Rien ne se lance tant que tu n’as pas confirmé.",
+      "confirm": "Confirmer",
+      "not_now": "Pas maintenant",
+      "confirmed": "C’est fait. {0} se lance {1} à {2}. Prochaine fois : {3}. Tu peux la mettre en pause ou la modifier dans Réglages, sous Routines.",
+      "changed": "C’est fait. {0} se lance maintenant {1} à {2}.",
+      "declined": "Pas de souci. Rien n’a été mis en place.",
+      "expired": "Cette carte a expiré. Redemande-moi et je la préparerai.",
+      "gone": "Cette carte a déjà reçu une réponse.",
+      "elsewhere": "Cette carte appartient à une autre conversation. Réponds-y là-bas.",
+      "limit": "Tu as déjà {0} routines actives, le maximum possible. Mets-en une en pause ou supprimes-en une dans Réglages, sous Routines, puis appuie de nouveau sur Confirmer.",
+      "routine_missing": "Cette routine n’existe plus, il n’y a donc rien à modifier.",
+      "refused_hour": "Je ne peux pas mettre celle-là en place : les routines se lancent à l’heure pile, entre 05:00 et 23:00.",
+      "refused_days": "Je ne peux pas mettre celle-là en place : il lui faut au moins un jour de la semaine.",
+      "refused_instruction": "Je ne peux pas mettre celle-là en place : ce qu’elle doit faire doit tenir entre {0} et {1} caractères.",
+      "refused_title": "Je ne peux pas mettre celle-là en place : son nom doit faire au plus {0} caractères.",
+      "refused_unreadable": "Je n’ai pas pu lire cette routine. Redemande-moi et je la préparerai.",
+      "refused_scope": "Une routine sur des athlètes demande des athlètes dans ta liste sur Dravr.",
+      "no_buttons": "Les routines se confirment avec un bouton. Ouvre cette conversation dans l’app Dravr pour en mettre une en place.",
+      "when_event": "Quand : {0}",
+      "event_note": "Elle se lance une fois par activité, et reste silencieuse quand tu es en pleine conversation ou pendant tes heures de silence.",
+      "confirmed_event": "C’est fait. {0} se lance {1}. Tu peux la mettre en pause ou la modifier dans Réglages, sous Routines.",
+      "changed_event": "C’est fait. {0} se lance maintenant {1}.",
+      "refused_event": "Je ne peux pas mettre celle-là en place : une routine après une activité prend un sport (course à pied, vélo ou natation) et une durée minimale de {0} à {1} minutes.",
+      "refused_mixed": "Je ne peux pas mettre celle-là en place : une routine se lance soit selon un horaire, soit après une activité, pas les deux.",
+      "who_athlete": "Qui : {0}, l’un de tes athlètes",
+      "who_roster": "Qui : tes athlètes, jusqu’à {0} à chaque fois",
+      "where_athlete": "Où : ton fil au sujet de {0} dans l’app, et la conversation d’où tu as écrit à Dravr en dernier",
+      "reads_note": "Elle lit seulement ce que chaque athlète partage avec toi au moment où elle se lance. Un athlète qu’elle ne peut pas lire est laissé de côté.",
+      "refused_athlete_unknown": "Je ne trouve pas « {0} » parmi tes athlètes, je ne peux donc pas mettre celle-là en place.",
+      "refused_athlete_ambiguous": "Plus d’un de tes athlètes correspond à « {0} » : {1}. Dis-moi lequel.",
+      "refused_athlete_self": "Ce nom est le tien. Pour une routine à ton sujet, demande-la sans nommer d’athlète.",
+      "refused_athlete_missing": "Dis-moi quel athlète elle concerne et je la préparerai.",
+      "refused_thread_scope": "Depuis ce fil, je peux seulement mettre en place une routine au sujet de {0}. Pour le reste, demande depuis ta propre conversation avec Dravr.",
+      "refused_coach_ask": "Une routine au sujet de tes athlètes te rend compte ; elle ne peut pas te poser une question.",
+      "refused_coach_event": "Une routine au sujet de tes athlètes se lance selon un horaire, pas après une activité.",
+      "refused_scope_fixed": "Une routine garde la personne qu’elle concerne. Supprime-la dans Réglages, sous Routines, et demande-m’en une nouvelle.",
+      "athlete_gone": "Cet athlète n’est plus dans ta liste d’athlètes, donc rien n’a été mis en place."
+    },
+    "days": {
+      "every_day": "tous les jours",
+      "weekdays": "en semaine",
+      "weekends": "le week-end",
+      "mon": "lun",
+      "tue": "mar",
+      "wed": "mer",
+      "thu": "jeu",
+      "fri": "ven",
+      "sat": "sam",
+      "sun": "dim"
+    },
+    "settings": {
+      "title": "Routines",
+      "description": "Ce que Dravr fait de lui-même, selon un horaire. Pour en ajouter une, demande-le dans la discussion.",
+      "activeCount": "{{active}} sur {{max}} actives",
+      "loading": "Chargement de tes routines",
+      "loadFailed": "Impossible de charger tes routines.",
+      "retry": "Réessayer",
+      "empty": "Tu n’as pas encore mis en place de routine à toi. Demande à Dravr dans la discussion, par exemple : « Chaque dimanche soir, fais le bilan de ma semaine. »",
+      "emptyLink": "Ouvrir la discussion",
+      "zone": "Les heures sont dans ton fuseau horaire, {{zone}}.",
+      "name": {
+        "checkIn": "Point régulier",
+        "morningBrief": "Brief du matin",
+        "untitled": "Routine sans titre",
+        "baselineNudge": "Pauses inhabituelles"
+      },
+      "about": {
+        "checkIn": "Un court mot sur ton entraînement récent, dans ton propre fil.",
+        "morningBrief": "Qui a besoin de ton attention aujourd’hui, d’après ta file À traiter.",
+        "athlete": "Au sujet de {{name}}",
+        "roster": "Au sujet de tes athlètes",
+        "formerAthlete": "Au sujet d’un athlète qui n’est plus dans ta liste",
+        "baselineNudge": "Te prévient quand une pause est plus longue que d’habitude pour toi, à partir de tes 8 dernières semaines de séances."
+      },
+      "state": {
+        "active": "Active",
+        "paused": "En pause",
+        "off": "Désactivée"
+      },
+      "schedule": "{{days}} à {{time}}",
+      "days": {
+        "everyDay": "Tous les jours",
+        "weekdays": "En semaine",
+        "weekends": "Le week-end"
+      },
+      "asks": "Elle te pose une question, donc elle t’écrit à chaque fois.",
+      "lastRun": {
+        "never": "Pas encore lancée",
+        "posted": "Envoyée {{when}}",
+        "empty": "Lancée {{when}} : rien à signaler",
+        "held": "Retenue {{when}} pour ne pas t’interrompre",
+        "skipped": "Pas lancée {{when}} : rien sur quoi s’appuyer"
+      },
+      "when": {
+        "today": "aujourd’hui à {{time}}",
+        "yesterday": "hier à {{time}}",
+        "date": "le {{date}} à {{time}}"
+      },
+      "toggle": "{{title}} : active",
+      "editLabel": "Modifier {{title}}",
+      "limitReached": "Tu as déjà {{max}} routines actives, le maximum possible. Mets-en une en pause ou supprimes-en une, puis reprends celle-ci.",
+      "saveFailed": "Impossible d’enregistrer. Réessaie.",
+      "editor": {
+        "title": "Modifier la routine",
+        "nameLabel": "Nom",
+        "daysLabel": "Jours",
+        "hourLabel": "Heure",
+        "instructionLabel": "Ce qu’elle fait",
+        "instructionHint": "Entre {{min}} et {{max}} caractères. Une routine peut lire tes données, jamais les modifier.",
+        "pushLabel": "Me notifier quand elle m’écrit",
+        "noDay": "Choisis au moins un jour.",
+        "instructionLength": "Écris entre {{min}} et {{max}} caractères.",
+        "briefMore": "Ce que le brief vérifie et qui il exclut se règlent depuis la ligne du brief, au-dessus de ta file À traiter.",
+        "builtIn": "Cette routine est intégrée. Tu peux la mettre en pause, pas la supprimer.",
+        "delete": "Supprimer la routine",
+        "sportLabel": "Sport",
+        "minLabel": "Durée minimale (minutes)",
+        "anySport": "Tous les sports",
+        "sportRunning": "Course à pied",
+        "sportCycling": "Vélo",
+        "sportSwimming": "Natation",
+        "minRange": "Indique de {{min}} à {{max}} minutes, ou laisse le champ vide.",
+        "aboutLabel": "Au sujet de",
+        "coachInstructionHint": "Entre {{min}} et {{max}} caractères. Elle lit ce que tes athlètes partagent avec toi, et ne modifie jamais rien."
+      },
+      "delete": {
+        "title": "Supprimer {{title}} ?",
+        "body": "Elle ne se lance plus et son historique est supprimé. Tu peux demander à Dravr de la remettre en place."
+      },
+      "deleteFailed": "Impossible de supprimer. Réessaie.",
+      "deleted": "Routine supprimée",
+      "event": {
+        "any": "Après chaque activité",
+        "anyMin": "Après chaque activité de {{minutes}} min ou plus",
+        "running": "Après chaque sortie de course à pied",
+        "runningMin": "Après chaque sortie de course à pied de {{minutes}} min ou plus",
+        "cycling": "Après chaque sortie à vélo",
+        "cyclingMin": "Après chaque sortie à vélo de {{minutes}} min ou plus",
+        "swimming": "Après chaque séance de natation",
+        "swimmingMin": "Après chaque séance de natation de {{minutes}} min ou plus"
+      },
+      "emptyCoach": "Tu peux aussi en demander une au sujet de tes athlètes, par exemple : « Chaque lundi matin, dis-moi qui s’est entraîné moins que d’habitude. »",
+      "baseline": {
+        "paused": "En pause. Dravr ne lit rien pour cela. Pour la réactiver, demande à ton agent.",
+        "standingBy": "En attente tant que tu partages ton entraînement avec un coach humain. Dravr ne lit rien pour cela.",
+        "pointer": "Dravr peut aussi te prévenir quand une pause est plus longue que d’habitude pour toi. Demande à ton agent.",
+        "deleteConfirm": "Supprimer Pauses inhabituelles ? Dravr cesse de lire tes habitudes pour cela."
+      }
+    },
+    "event": {
+      "any": "après chaque activité que tu synchronises",
+      "any_min": "après chaque activité de {0} minutes ou plus",
+      "running": "après chaque sortie de course à pied que tu synchronises",
+      "running_min": "après chaque sortie de course à pied de {0} minutes ou plus",
+      "cycling": "après chaque sortie à vélo que tu synchronises",
+      "cycling_min": "après chaque sortie à vélo de {0} minutes ou plus",
+      "swimming": "après chaque séance de natation que tu synchronises",
+      "swimming_min": "après chaque séance de natation de {0} minutes ou plus"
+    },
+    "baseline": {
+      "card": {
+        "heading": "Routine à confirmer : Pauses inhabituelles",
+        "what": "Quoi : Dravr te prévient quand une pause dans ton entraînement est plus longue que d’habitude pour toi.",
+        "how": "Comment : Dravr apprend tes habitudes à partir des dates de tes séances enregistrées sur tes 8 dernières semaines (à quelle fréquence tu t’entraînes, combien de temps durent tes pauses) et y compare ta pause actuelle chaque matin.",
+        "declared": "Les matins où ta pause est inhabituelle, Dravr lit aussi tes réponses au point du jour depuis ta dernière séance : si tu y as signalé une maladie, une blessure ou un voyage, il ne dit rien pour cette pause. Il ne lit rien d’autre pour cela.",
+        "profiling": "Il s’agit de profilage au sens de la loi québécoise sur la vie privée : c’est désactivé tant que tu ne l’actives pas ici.",
+        "effect": "Il t’écrit au plus une fois par pause, avec les chiffres et jamais une supposition sur la raison. Il lui faut au moins 4 semaines de ton entraînement avant de dire quoi que ce soit.",
+        "who": "Qui le voit : toi seulement. Le message est rédigé par Dravr à partir des chiffres, pas par un modèle d’IA. Il arrive dans ta conversation avec ton agent, qui peut l’y lire comme n’importe quel autre message.",
+        "stop": "Pour arrêter : mets-la en pause ou supprime-la dans Réglages, sous Routines, ou dis-le-moi. Dravr cesse alors de lire tes habitudes pour cela.",
+        "policy": "Tes droits et plus de détails : {0}",
+        "turn_on": "Activer",
+        "no_thanks": "Non merci",
+        "confirmed": "C’est fait. Pauses inhabituelles est activée. Elle vérifie chaque matin à {0} ({1}). Mets-la en pause ou supprime-la dans Réglages, sous Routines, ou dis-moi de la désactiver.",
+        "declined": "Pas de souci. Elle reste désactivée, et Dravr ne lit rien pour cela. Demande-moi si tu changes d’avis.",
+        "status_on": "Pauses inhabituelles est activée. Elle vérifie chaque matin à {0} ({1}).",
+        "turn_off": "Désactiver",
+        "keep_on": "Garder activée",
+        "turned_off": "C’est fait. Pauses inhabituelles est désactivée, et Dravr ne lit plus tes habitudes pour cela.",
+        "kept_on": "Elle reste activée.",
+        "coached": "Celle-ci est pour les athlètes qui s’entraînent sans coach humain sur Dravr. Tu partages ton entraînement avec un coach humain. Qu’il soit prévenu ou non des pauses inhabituelles, c’est ton choix, dans les réglages de ce groupe."
+      }
     }
   },
   "settings": {
@@ -5519,6 +5982,227 @@
       "configure": "Configurer {{app}}",
       "notNow": "Pas maintenant",
       "notNowFailed": "Ton choix n’a pas été enregistré. Réessaie."
+    }
+  },
+  "companion": {
+    "session": {
+      "signedOutTitle": "Connecte-toi pour retrouver ton fil et ton plan.",
+      "continueWithEmail": "Continuer avec mon courriel",
+      "signingIn": "Connexion…",
+      "signInCancelled": "Connexion annulée.",
+      "signInFailed": "La connexion n'a pas abouti. Réessaie.",
+      "pendingBody": "Ton compte n'est pas encore actif. Dès qu'il l'est, ton fil s'ouvre ici.",
+      "pendingCheckAgain": "Vérifier à nouveau",
+      "expiredAction": "Se reconnecter",
+      "offlineBanner": "Hors ligne · ton plan reste lisible",
+      "signOutConfirm": "Te déconnecter de cet appareil ?",
+      "deviceNotVerified": "Dravr n'a pas pu vérifier cet iPhone, la connexion s'est donc arrêtée. Mets à jour iOS et Dravr, puis réessaie.",
+      "storageUnavailable": "Ta connexion n'a pas pu être lue sur cet iPhone. Déverrouille-le, puis rouvre Dravr.",
+      "stillPending": "Toujours en attente. Ton fil s'ouvre ici dès que ton compte est actif.",
+      "signIn": "Se connecter"
+    },
+    "rooms": {
+      "title": "Fils",
+      "empty": "Aucun fil pour l'instant.",
+      "loadFailed": "Tes fils n'ont pas pu être chargés.",
+      "previewOwn": "Toi : {{preview}}",
+      "previewOther": "{{name}} : {{preview}}",
+      "unread_one": "{{count}} non lu",
+      "unread_other": "{{count}} non lus",
+      "openProfile": "Profil et réglages",
+      "noResults": "Aucun fil ne correspond à « {{query}} »."
+    },
+    "thread": {
+      "agentByline": "agent",
+      "you": "Toi",
+      "dayToday": "Aujourd'hui",
+      "dayYesterday": "Hier",
+      "backToRooms": "Retour aux fils",
+      "openPlan": "Plan de la semaine",
+      "via": "via {{channel}}",
+      "composer": {
+        "placeholder": "Écris à {{name}}",
+        "placeholderGroup": "Écris au groupe",
+        "label": "Message à {{name}}",
+        "labelGroup": "Message au groupe",
+        "send": "Envoyer",
+        "dictate": "Dicter"
+      },
+      "sending": "Envoi…",
+      "queuedOffline": "Pas encore envoyée · partira toute seule dès que tu as du réseau",
+      "sendFailed": "Message non envoyé",
+      "awaitingReply": "{{name}} répond…",
+      "stop": "Arrêter",
+      "replyFailed": "La réponse n'est pas arrivée. Réessaie.",
+      "loadEarlier": "Messages précédents",
+      "loadFailed": "Ce fil n'a pas pu être chargé.",
+      "empty": "Rien ici pour l'instant. Écris le premier message.",
+      "headerAgent": "{{agent}}, agent",
+      "headerMembers_one": "{{count}} membre",
+      "headerMembers_other": "{{count}} membres",
+      "jumpToLatest": "Derniers messages",
+      "stepFailed": "n'a pas marché",
+      "replyInterrupted": "La connexion a coupé pendant que la réponse arrivait. Elle peut encore arriver ici.",
+      "route": {
+        "privacy": "Apple Maps dessine cette carte et reçoit la zone affichée. Dravr ne demande jamais ta position.",
+        "open": "Ouvre le parcours sur une carte en plein écran",
+        "profile": "Profil d'altitude",
+        "distance": "Distance : {{distance}}",
+        "climbs_one": "{{count}} montée",
+        "climbs_other": "{{count}} montées",
+        "elevation": "Altitude de {{low}} à {{high}}",
+        "climb": "Montée {{number}}",
+        "climbGradient": "Pente moyenne : {{gradient}}"
+      }
+    },
+    "today": {
+      "tabToday": "Aujourd'hui",
+      "tabWeek": "Semaine",
+      "viewPicker": "Vue",
+      "dismiss": "OK",
+      "strip": {
+        "today": "Aujourd'hui",
+        "tomorrow": "Demain · {{weekday}}",
+        "a11yToday": "Aujourd'hui : {{session}}. Ouvrir Aujourd'hui.",
+        "a11yTomorrow": "Demain {{weekday}} : {{session}}. Ouvrir le plan."
+      },
+      "sessionLine": "{{title}} · {{duration}}",
+      "session": "Séance",
+      "sessions_one": "{{count}} séance",
+      "sessions_other": "{{count}} séances",
+      "rest": "Repos",
+      "noPlan": "Pas encore de plan",
+      "nothingPlanned": "Rien de prévu",
+      "steps": "Étapes",
+      "stepRepeat": "{{count}} × {{step}}",
+      "done": "fait",
+      "a11yDone": "Fait : {{title}}",
+      "a11yUpcoming": "À venir : {{title}}",
+      "askChange": "Demander un changement pour cette séance",
+      "week": {
+        "title": "Cette semaine · {{range}}",
+        "empty": "Le plan ne dit rien pour ces jours."
+      },
+      "loadFailed": "Ton plan n'a pas pu être chargé.",
+      "structure": "Structure",
+      "askChangeDraft": "On peut changer ma séance du {{date}} : {{workout}} ?"
+    },
+    "sources": {
+      "title": "D'où viennent tes séances ?",
+      "intro": "Une seule source suffit pour commencer. C'est là que Dravr lit ton sommeil et tes séances, et que ton plan arrive.",
+      "settingsRow": "Sources de données",
+      "connect": "Connecter",
+      "connectProvider": "Connecter {{provider}}",
+      "reconnect": "Reconnecter {{provider}}",
+      "connected": "Connecté",
+      "needsReconnect": "À reconnecter",
+      "disconnect": "Déconnecter {{provider}}",
+      "disconnectConfirm": "Déconnecter {{provider}} ?",
+      "connecting": "Connexion à {{provider}}…",
+      "connectFailed": "{{provider}} n'a pas pu être connecté. Réessaie.",
+      "activitiesOnly": "séances seulement, pas de plan",
+      "appleHealthName": "Santé (Apple)",
+      "appleHealthDescription": "sommeil et entraînements de ta montre",
+      "later": "Plus tard",
+      "loadFailed": "Tes sources n'ont pas pu être chargées.",
+      "planChanged": "La connexion à {{provider}} a changé. Touche Connecter à nouveau."
+    },
+    "settings": {
+      "signedInAs": "Connecté en tant que {{email}}",
+      "version": "Version {{version}}",
+      "briefWithheld": "Retenue {{when}} : une vérification a relevé un point qu’elle n’a pas pu confirmer",
+      "languageHint": "Dravr suit la langue de ton iPhone. Ton agent te répond aussi dans cette langue."
+    },
+    "errors": {
+      "rateLimited": "Trop de demandes d'un coup. Réessaie dans un instant.",
+      "notInApp": "Ce n'est pas disponible dans l'app. Ouvre Dravr sur le web pour t'en servir."
+    },
+    "channels": {
+      "telegram": "Telegram",
+      "whatsapp": "WhatsApp",
+      "slack": "Slack",
+      "discord": "Discord",
+      "messenger": "Messenger",
+      "imessage": "iMessage",
+      "sms": "SMS"
+    },
+    "deletion": {
+      "blockerOther": "Autre chose dépend encore de ton compte : {{detail}}",
+      "doneTitle": "Ton compte est supprimé",
+      "doneBody": "Tout ce qu’il contenait a été effacé, tes fournisseurs ont été déconnectés et cet iPhone n’est plus connecté.",
+      "receipt": "Reçu de suppression {{id}}"
+    },
+    "widget": {
+      "todayDescription": "Ta séance du jour, tirée de ton plan.",
+      "signedOut": "Ouvre Dravr pour te connecter."
+    },
+    "plan": {
+      "evidence": {
+        "convention": "Convention d'entraînement",
+        "transposed": "Transposé d'un autre sport",
+        "acute_only": "Données à court terme seulement",
+        "uncontrolled_only": "Essais sans groupe témoin seulement",
+        "acute_uncontrolled": "Études d'une seule séance, sans groupe témoin",
+        "counts_as": "Compte comme {{purpose}}",
+        "outside": "Hors des données probantes",
+        "no_basis_convention": "Aucun essai ne couvre cette séance ; elle suit la pratique courante de l'entraînement.",
+        "no_basis_transposed": "Ses essais ont porté sur un autre sport ; elle arrive dans celui-ci par les règles de transposition."
+      },
+      "purpose": {
+        "anaerobic_capacity": "une séance de capacité anaérobie",
+        "brick": "un enchaînement",
+        "downhill": "une séance de descente",
+        "endurance": "une séance d'endurance",
+        "endurance_long": "une sortie longue d'endurance",
+        "mobility": "une séance de mobilité",
+        "neuromuscular": "une séance neuromusculaire",
+        "plyometric": "une séance de pliométrie",
+        "race_prep": "une préparation de course",
+        "race_specific": "une séance spécifique à la course",
+        "recovery": "une séance de récupération",
+        "sprint": "une séance de sprint",
+        "strength_aa": "une séance de renforcement d'adaptation anatomique",
+        "strength_maint": "une séance d'entretien de la force",
+        "strength_max": "une séance de force maximale",
+        "sweet_spot": "une séance de sweet spot",
+        "tempo": "une séance de tempo",
+        "threshold": "une séance au seuil",
+        "uphill": "une séance en côte",
+        "vo2max_long": "une séance de VO2max en intervalles longs",
+        "vo2max_short": "une séance de VO2max en intervalles courts"
+      }
+    }
+  },
+  "check_in": {
+    "answer": {
+      "plan_ok": "Le plan me va",
+      "fatigue": "Fatigue : allège un peu",
+      "pain_or_ill": "Douleur ou malade",
+      "detailed": "Je précise…"
+    },
+    "legs": {
+      "label": "Jambes : {0}",
+      "fresh": "fraîches",
+      "normal": "normales",
+      "heavy": "lourdes"
+    },
+    "energy": {
+      "label": "Énergie : {0}",
+      "high": "haute",
+      "normal": "normale",
+      "low": "basse"
+    },
+    "pain": {
+      "label": "Douleur : {0}",
+      "none": "aucune",
+      "light": "légère",
+      "strong": "forte"
+    },
+    "pause": {
+      "label": "Pause : {0}",
+      "illness": "maladie",
+      "injury": "blessure",
+      "travel": "voyage"
     }
   }
 }

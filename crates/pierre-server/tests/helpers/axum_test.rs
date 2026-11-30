@@ -142,6 +142,43 @@ impl AxumTestRequest {
         AxumTestResponse::from_response(response).await
     }
 
+    /// Execute the request, following the redirect a hosted connect page
+    /// answers its first open with: the page burns the link-token, stores the
+    /// connect session cookie and redirects to itself without the token
+    /// (carnet#1881). The follow-up GET carries the request's headers and that
+    /// cookie, as the browser would. Any other response is returned as is.
+    #[allow(dead_code)]
+    pub(crate) async fn send_opening_link(self, app: Router) -> AxumTestResponse {
+        let headers = self.headers.clone();
+        let first = self.send(app.clone()).await;
+        let session_cookie = first
+            .header_all("set-cookie")
+            .into_iter()
+            .find(|cookie| cookie.starts_with("dravr_connect_"))
+            .and_then(|cookie| cookie.split(';').next())
+            .map(str::to_owned);
+        let (Some(cookie), Some(location)) = (session_cookie, first.header("location")) else {
+            return first;
+        };
+        assert_eq!(first.status(), 303, "a connect link's open redirects");
+        assert!(
+            !location.contains("token="),
+            "the redirect after a connect link's open carries no token: {location}"
+        );
+        // A browser sends one `Cookie` header: the session joins the cookies
+        // the request already carried.
+        let mut jar = vec![cookie];
+        let mut follow = Self::get(location);
+        for (key, value) in headers {
+            if key.eq_ignore_ascii_case("cookie") {
+                jar.insert(0, value);
+            } else {
+                follow = follow.header(&key, &value);
+            }
+        }
+        follow.header("cookie", &jar.join("; ")).send(app).await
+    }
+
     /// Execute request for SSE endpoints - only reads headers, not streaming body
     ///
     /// SSE endpoints return infinite streams, so we can't read the full body.
