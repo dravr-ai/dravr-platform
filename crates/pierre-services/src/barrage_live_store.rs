@@ -1086,7 +1086,7 @@ mod tests {
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use uuid::Uuid;
 
-    use super::{live_source, sqlite_file_dir, sqlite_stores, stamped_after};
+    use super::{sqlite_file_dir, sqlite_stores, stamped_after};
     use crate::barrage_keys::PlatformKeyed;
 
     #[test]
