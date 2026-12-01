@@ -1200,6 +1200,17 @@ routines.card.where_athlete
 routines.card.who_athlete
 routines.card.who_me
 routines.card.who_roster
+routines.change.card.already_paused
+routines.change.card.delete
+routines.change.card.deleted
+routines.change.card.expired
+routines.change.card.how
+routines.change.card.how_event
+routines.change.card.keep
+routines.change.card.kept
+routines.change.card.lead
+routines.change.card.pause
+routines.change.card.paused
 routines.days.every_day
 routines.days.fri
 routines.days.mon

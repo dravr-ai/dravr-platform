@@ -5475,6 +5475,21 @@
         "kept_on": "It stays on.",
         "coached": "This one is for athletes who train without a human coach on Dravr. You share your training with one. Whether they are told about unusual breaks is your choice, in that group’s settings."
       }
+    },
+    "change": {
+      "card": {
+        "lead": "I’ve written to you for “{0}” {1} times since you last wrote to me.",
+        "how": "If another time or fewer days would suit you better, tell me and I’ll redraft it. Otherwise it’s one tap.",
+        "how_event": "If it should run after different activities, tell me and I’ll redraft it. Otherwise it’s one tap.",
+        "pause": "Pause it",
+        "keep": "Keep it",
+        "delete": "Delete it",
+        "paused": "Done. “{0}” is paused. You can turn it back on in Settings, under Routines.",
+        "deleted": "Done. “{0}” is deleted. Ask me if you want it back.",
+        "kept": "It stays as it is. I won’t ask about this one again.",
+        "already_paused": "“{0}” is already paused.",
+        "expired": "That card has expired. You can still pause, change or delete it in Settings, under Routines."
+      }
     }
   },
   "settings": {

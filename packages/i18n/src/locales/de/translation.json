@@ -5475,6 +5475,21 @@
         "kept_on": "Sie bleibt eingeschaltet.",
         "coached": "Diese Routine ist für Athleten, die auf Dravr ohne menschlichen Coach trainieren. Du teilst dein Training mit einem menschlichen Coach. Ob er über ungewöhnliche Pausen informiert wird, entscheidest du in den Einstellungen dieser Gruppe."
       }
+    },
+    "change": {
+      "card": {
+        "lead": "Ich habe dir {1}-mal zu „{0}“ geschrieben, seit du mir zuletzt geschrieben hast.",
+        "how": "Wenn dir eine andere Uhrzeit oder weniger Tage besser passen, sag es mir, dann entwerfe ich sie neu. Sonst genügt ein Tipp.",
+        "how_event": "Wenn sie nach anderen Aktivitäten laufen soll, sag es mir, dann entwerfe ich sie neu. Sonst genügt ein Tipp.",
+        "pause": "Pausieren",
+        "keep": "Behalten",
+        "delete": "Löschen",
+        "paused": "Erledigt. „{0}“ ist pausiert. Du kannst sie in den Einstellungen unter Routinen wieder einschalten.",
+        "deleted": "Erledigt. „{0}“ ist gelöscht. Frag mich, wenn du sie zurückhaben willst.",
+        "kept": "Sie bleibt, wie sie ist. Zu dieser frage ich nicht mehr nach.",
+        "already_paused": "„{0}“ ist schon pausiert.",
+        "expired": "Diese Karte ist abgelaufen. Du kannst die Routine weiterhin in den Einstellungen unter Routinen pausieren, ändern oder löschen."
+      }
     }
   },
   "settings": {

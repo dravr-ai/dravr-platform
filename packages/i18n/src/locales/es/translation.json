@@ -5475,6 +5475,21 @@
         "kept_on": "Sigue activada.",
         "coached": "Esta es para atletas que entrenan sin entrenador humano en Dravr. Tú compartes tu entrenamiento con un entrenador humano. Que se le avise o no de las pausas inusuales es tu decisión, en los ajustes de ese grupo."
       }
+    },
+    "change": {
+      "card": {
+        "lead": "Te he escrito {1} veces por «{0}» desde la última vez que me escribiste.",
+        "how": "Si te viene mejor otra hora o menos días, dímelo y la preparo de nuevo. Si no, basta un toque.",
+        "how_event": "Si debe ejecutarse después de otras actividades, dímelo y la preparo de nuevo. Si no, basta un toque.",
+        "pause": "Pausarla",
+        "keep": "Mantenerla",
+        "delete": "Eliminarla",
+        "paused": "Hecho. «{0}» está en pausa. Puedes reactivarla en Ajustes, en Rutinas.",
+        "deleted": "Hecho. «{0}» se ha eliminado. Pídemelo si quieres recuperarla.",
+        "kept": "Se queda como está. No volveré a preguntarte por esta.",
+        "already_paused": "«{0}» ya está en pausa.",
+        "expired": "Esa tarjeta ha caducado. Aún puedes pausar, cambiar o eliminar la rutina en Ajustes, en Rutinas."
+      }
     }
   },
   "settings": {

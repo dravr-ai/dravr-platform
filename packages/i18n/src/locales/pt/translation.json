@@ -5475,6 +5475,21 @@
         "kept_on": "Fica ligada.",
         "coached": "Esta é para atletas que treinam sem treinador humano no Dravr. Tu partilhas o teu treino com um treinador humano. Se ele é avisado das pausas invulgares é uma escolha tua, nas definições desse grupo."
       }
+    },
+    "change": {
+      "card": {
+        "lead": "Escrevi-te {1} vezes por «{0}» desde a última vez que me escreveste.",
+        "how": "Se outra hora ou menos dias te servirem melhor, diz-me e eu preparo-a de novo. Caso contrário, basta um toque.",
+        "how_event": "Se deve correr depois de outras atividades, diz-me e eu preparo-a de novo. Caso contrário, basta um toque.",
+        "pause": "Pausar",
+        "keep": "Manter",
+        "delete": "Eliminar",
+        "paused": "Feito. «{0}» está em pausa. Podes voltar a ligá-la nas Definições, em Rotinas.",
+        "deleted": "Feito. «{0}» foi eliminada. Pede-me se a quiseres de volta.",
+        "kept": "Fica como está. Não volto a perguntar por esta.",
+        "already_paused": "«{0}» já está em pausa.",
+        "expired": "Esse cartão expirou. Ainda podes pausar, alterar ou eliminar a rotina nas Definições, em Rotinas."
+      }
     }
   },
   "settings": {
