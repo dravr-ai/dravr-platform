@@ -4226,7 +4226,7 @@
     },
     "agentWrite": {
       "title": "{0} pide proponerte registros para que los revises",
-      "proposes": "{0} puede proponerte estos registros para que los revises",
+      "proposes": "Los tipos de registros que puede proponer:",
       "review": "Nada de lo que envíe se usa hasta que lo confirmes",
       "rate": "Hasta {0} registros al día",
       "rateHourly": "y {0} solicitudes por hora",

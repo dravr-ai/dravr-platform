@@ -175,14 +175,13 @@ impl ClientRegistrationManager {
         // The grant this client may ever be issued, persisted exactly as the
         // response advertises it (RFC 7591 §3.2.1): the scope it asked for,
         // every name checked against the vocabulary and `admin` refused, or
-        // the read-only default when it asked for none. The authorization
-        // endpoint checks every request against this row, so what is stored
-        // here is the ceiling of every grant the client can obtain.
-        // A client that names no scope gets every scope a third party can be
-        // delegated as its ceiling: what each authorization grants is still
-        // what it asks for (defaulting to the read-only grant), and the
-        // consent screen shows it, so a client asking for write scopes is not
-        // refused `invalid_scope` at authorize.
+        // every scope a third party can be delegated when it asked for none.
+        // The authorization endpoint checks every request against this row,
+        // so what is stored here is the ceiling of every grant the client can
+        // obtain: what each authorization grants is still what it asks for
+        // (defaulting to the read-and-write default grant), and the consent
+        // screen shows it, so a client asking for write scopes is not refused
+        // `invalid_scope` at authorize.
         let named_scope = request
             .scope
             .as_deref()
@@ -285,9 +284,8 @@ impl ClientRegistrationManager {
             // Provide actual server URL when not specified by the client
             client_uri: request.client_uri.or(Some(default_client_uri)),
             // What was persisted above. RFC 7591 §3.1.1: a client that
-            // requests no scope gets the server's default — read-only, and
-            // read-only deliberately: a client that never asked for anything
-            // has not been consented to writing.
+            // requests no scope gets the server's default, every delegable
+            // scope; the athlete still consents to each grant it is issued.
             scope: Some(scope),
         })
     }
@@ -299,8 +297,9 @@ impl ClientRegistrationManager {
     /// The secret is generated and Argon2-hashed exactly as a dynamic
     /// registration's is, so `/oauth2/token` verifies it through
     /// [`Self::authenticate_client`] like any other. The registration may use no
-    /// other grant and has no redirect URI, and its scope ceiling is the
-    /// read-only default a client that asks for nothing is given. It carries
+    /// other grant and has no redirect URI, and its scope ceiling is
+    /// read access only: it acts for itself, with no athlete behind it to
+    /// consent to writing. It carries
     /// no `expires_at`: it lives as long as the client that owns it, which
     /// deletes it through [`Self::delete_client`], so neither the pending
     /// ceiling nor the retention sweep ever counts or deletes it.
@@ -319,7 +318,7 @@ impl ClientRegistrationManager {
                 "client_id and client_name must not contain control characters",
             ));
         }
-        let scope = OAuthScope::render_granted(&OAuthScope::default_grant());
+        let scope = OAuthScope::render_granted(&OAuthScope::read_only_grant());
         let client_secret = self
             .store_client_credentials_client(client_id, client_name, scope)
             .await?;

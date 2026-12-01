@@ -4226,7 +4226,7 @@
     },
     "agentWrite": {
       "title": "{0} demande à vous proposer des données à vérifier",
-      "proposes": "{0} peut vous proposer ces données à vérifier",
+      "proposes": "Les types de dossiers qu’elle peut proposer :",
       "review": "Rien de ce qu'il envoie n'est utilisé avant que vous le confirmiez",
       "rate": "Jusqu'à {0} données par jour",
       "rateHourly": "et {0} requêtes par heure",

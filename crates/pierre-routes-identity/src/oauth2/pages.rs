@@ -287,11 +287,11 @@ impl OAuth2Routes {
     #[must_use]
     pub fn generate_login_html(params: LoginHtmlParams<'_>) -> String {
         // Use embedded template - zero filesystem IO, guaranteed to exist at compile-time
-        let displayed_scope = if params.scope.is_empty() {
-            OAuth2AuthorizationServer::default_scope_display()
-        } else {
-            params.scope.to_owned()
-        };
+        // The form echoes the scope the client asked for, verbatim: an empty
+        // one stays empty, so the authorization server narrows its default to
+        // the client's registration instead of reading the default as a request
+        // the client made (a read-only client would then be refused).
+        let echoed_scope = params.scope;
         let labels = params.labels;
         let google_sign_in = params.google_start_url.map_or_else(String::new, |url| {
             Self::GOOGLE_SIGN_IN_BLOCK
@@ -318,7 +318,7 @@ impl OAuth2Routes {
                 &escape_html_attribute(params.response_type),
             )
             .replace("{{STATE}}", &escape_html_attribute(params.state))
-            .replace("{{SCOPE}}", &escape_html_attribute(&displayed_scope))
+            .replace("{{SCOPE}}", &escape_html_attribute(echoed_scope))
             .replace(
                 "{{CODE_CHALLENGE}}",
                 &escape_html_attribute(params.code_challenge),

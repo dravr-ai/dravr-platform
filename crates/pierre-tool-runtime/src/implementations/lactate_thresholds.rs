@@ -382,8 +382,8 @@ impl McpTool<dyn ToolRuntime> for EstimateLactateThresholdsTool {
         // The analysis itself is pure arithmetic over what the athlete typed,
         // but the reply echoes their stored FTP, threshold pace and max HR, so
         // the call reads the profile and must carry `profile:read`. Declaring
-        // only the runtime requirements would let a client holding the
-        // read-only default grant (`fitness:read`) read identity data the
+        // only the runtime requirements would let a client holding
+        // `fitness:read` alone read identity data the
         // scope split exists to keep separate.
         ToolCapabilities::REQUIRES_AUTH
             | ToolCapabilities::REQUIRES_TENANT

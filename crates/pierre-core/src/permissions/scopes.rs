@@ -106,15 +106,25 @@ impl OAuthScope {
     }
 
     /// The grant a client gets when it registers or authorizes without asking
-    /// for one (RFC 7591 §3.1.1, RFC 6749 §3.3).
+    /// for one (RFC 7591 §3.1.1, RFC 6749 §3.3), and the grant the `/mcp` 401
+    /// challenge names.
     ///
-    /// Read-only, and read-only deliberately: a client that never asked for
-    /// anything has not been consented to writing. The consent screen renders
-    /// this same list, so what the athlete is shown and what the client is
-    /// issued cannot disagree — they were two literals before, and the literals
-    /// still named `activities:read`, a scope nothing checked.
+    /// Read and write, never `admin` (JF, 2026-11-30): an assistant
+    /// the athlete adds is asked once, on the consent screen, for everything it
+    /// needs to act for them, so `connect_provider`, `set_goal` and the other
+    /// writes are listed from its first connection. A read-only first grant
+    /// hid those tools, and no host could then ask for more. The consent screen
+    /// renders this same list, so what the athlete is shown and what the
+    /// client is issued cannot disagree.
     #[must_use]
     pub fn default_grant() -> Vec<Self> {
+        Self::delegable_grant()
+    }
+
+    /// Read access only: what a server-to-server client registered by the
+    /// platform holds, and what a turn that may only suggest runs under.
+    #[must_use]
+    pub fn read_only_grant() -> Vec<Self> {
         vec![Self::FitnessRead, Self::ProfileRead]
     }
 
@@ -333,6 +343,26 @@ mod tests {
             "asking for nothing but offline_access is asking for the default grant"
         );
         Ok(())
+    }
+
+    #[test]
+    fn the_default_grant_reads_and_writes_but_never_administers() {
+        let default = OAuthScope::default_grant();
+        for scope in [
+            OAuthScope::FitnessRead,
+            OAuthScope::FitnessWrite,
+            OAuthScope::ProfileRead,
+            OAuthScope::ProfileWrite,
+        ] {
+            assert!(default.contains(&scope), "the default lacks {scope}");
+        }
+        assert!(!default.contains(&OAuthScope::Admin));
+        assert!(
+            !OAuthScope::read_only_grant()
+                .iter()
+                .any(|scope| matches!(scope, OAuthScope::FitnessWrite | OAuthScope::ProfileWrite)),
+            "the read-only grant writes"
+        );
     }
 
     #[test]

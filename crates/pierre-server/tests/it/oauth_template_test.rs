@@ -571,7 +571,7 @@ async fn test_generate_login_html() {
     );
 }
 
-/// Test OAuth login HTML generation with empty scope (should use default)
+/// Test OAuth login HTML generation with empty scope (echoed empty)
 #[tokio::test]
 async fn test_generate_login_html_empty_scope() {
     common::init_server_config();
@@ -596,16 +596,18 @@ async fn test_generate_login_html_empty_scope() {
         authorization_details: "",
     });
 
-    // An empty request renders the grant it will actually be ISSUED —
-    // `OAuthScope::default_grant`, the same list the registration endpoint
-    // applies — so the athlete consents to what the client receives. Asserted
-    // against the vocabulary rather than a literal: the two were separate
-    // literals before, and both still named `activities:read`, a scope this
-    // server never checked.
-    let expected = OAuthScope::render_granted(&OAuthScope::default_grant());
+    // An empty request is echoed empty: the authorization server then grants
+    // its default narrowed to what the client registered. Echoing the default
+    // instead turned it into a request the client never made, and refused a
+    // client registered read-only (the web app's own sign-in).
     assert!(
-        html.contains(&expected),
-        "an empty scope must render the default grant, expected {expected:?}"
+        html.contains(r#"name="scope" value="""#),
+        "an empty scope must be echoed empty"
+    );
+    let default = OAuthScope::render_granted(&OAuthScope::default_grant());
+    assert!(
+        !html.contains(&default),
+        "the login form must not ask for the default on the client's behalf"
     );
     assert!(
         !html.contains("activities:read"),

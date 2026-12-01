@@ -305,7 +305,7 @@ async fn an_unbound_executor_grants_nothing() {
 ///
 /// The server instructions and every data result's `_reply_verification` tell
 /// an external client to call it before stating a figure about the athlete,
-/// and the Claude directory connects with only `fitness:read profile:read`.
+/// and a client may connect with only `fitness:read profile:read`.
 /// Declared as a write, it would be hidden from that listing and refused at
 /// the call (carnet#1510). The listing and the call read the same derivation,
 /// so both halves are pinned here: the requirement, and the dispatch.

@@ -85,14 +85,14 @@ pub fn protected_resource_metadata_url(resource: &str) -> String {
     format!("{origin}{PROTECTED_RESOURCE_WELL_KNOWN}{path}")
 }
 
-/// The scopes a 401 challenge asks a client to request: the default grant, the
-/// read-only scopes any member holds without a step-up.
+/// The scopes a 401 challenge asks a client to request: the default grant,
+/// read and write, never `admin`.
 ///
-/// A client that finds no `scope` in the challenge requests every entry of
-/// `scopes_supported`, write scopes included, and the consent screen then asks
-/// the athlete for all of them. Naming the default grant (MCP authorization,
-/// "Scope Selection Strategy") makes the first connection read-only; a write
-/// tool that needs more answers `insufficient_scope` naming the one it lacks.
+/// Naming it (MCP authorization, "Scope Selection Strategy") keeps a client
+/// from asking for `offline_access` or anything else it reads off
+/// `scopes_supported`, and asks the athlete once for what the assistant needs
+/// to act for them: a read-only first grant hid the write tools, so no host
+/// could connect a provider or set a goal (JF, 2026-11-30).
 fn challenge_scope() -> String {
     OAuthScope::default_grant()
         .iter()
@@ -443,8 +443,8 @@ mod tests {
     /// no bearer itself (docker/images/frontend/nginx.conf, location
     /// `/__mcp_unauthenticated_401`), so the API is not woken for it. Real MCP
     /// clients start their OAuth sign-in from that answer, so its challenge
-    /// must be exactly the one this module builds: a copy without the scope
-    /// would have every new athlete asked for write scopes at consent.
+    /// must be exactly the one this module builds: a stale copy would have
+    /// every new athlete asked for a grant other than the default.
     #[test]
     fn nginx_answers_with_this_challenge() {
         // A parity check between two artefacts nothing at runtime joins: the

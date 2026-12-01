@@ -430,7 +430,7 @@ fn refused_calls() -> Vec<(&'static str, AxumTestRequest)> {
 async fn every_refusal_on_either_binding_carries_the_challenge() {
     let resources = resources().await;
     let expected = "Bearer resource_metadata=\"https://mcp.example.test/.well-known/oauth-protected-resource/a2a\", \
-                    scope=\"fitness:read profile:read\"";
+                    scope=\"fitness:read fitness:write profile:read profile:write\"";
 
     for (name, request) in refused_calls() {
         let response = request
@@ -461,7 +461,7 @@ async fn a_credential_that_was_sent_and_refused_is_named_invalid() {
             response.header("www-authenticate"),
             Some(
                 "Bearer resource_metadata=\"https://mcp.example.test/.well-known/oauth-protected-resource/a2a\", \
-                 error=\"invalid_token\", scope=\"fitness:read profile:read\""
+                 error=\"invalid_token\", scope=\"fitness:read fitness:write profile:read profile:write\""
             ),
             "{name}"
         );

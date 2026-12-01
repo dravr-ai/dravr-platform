@@ -4226,7 +4226,7 @@
     },
     "agentWrite": {
       "title": "{0} pede para propor registos para você rever",
-      "proposes": "{0} pode propor estes registos para você rever",
+      "proposes": "Os tipos de registos que pode propor:",
       "review": "Nada do que enviar é usado até você confirmar",
       "rate": "Até {0} registos por dia",
       "rateHourly": "e {0} pedidos por hora",

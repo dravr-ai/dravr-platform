@@ -160,7 +160,7 @@ async fn a_path_this_server_publishes_no_resource_under_is_not_found() {
 }
 
 #[tokio::test]
-async fn the_401_points_at_the_suffixed_document_and_asks_for_the_default_grant() {
+async fn the_401_points_at_the_suffixed_document_and_asks_for_read_and_write() {
     let resources = resources_with(path_bearing()).await;
     let expected_pointer =
         format!("resource_metadata=\"{MCP_ORIGIN}/.well-known/oauth-protected-resource/mcp\"");
@@ -169,8 +169,8 @@ async fn the_401_points_at_the_suffixed_document_and_asks_for_the_default_grant(
     assert_eq!(missing.status(), 401);
     assert_eq!(
         missing.header("www-authenticate"),
-        Some(format!("Bearer {expected_pointer}, scope=\"fitness:read profile:read\"").as_str()),
-        "the scope is what keeps a first connection read-only"
+        Some(format!("Bearer {expected_pointer}, scope=\"fitness:read fitness:write profile:read profile:write\"").as_str()),
+        "a first connection asks for read and write, never admin"
     );
 
     let invalid = tools_list(&resources, Some("not-a-token")).await;
@@ -180,7 +180,7 @@ async fn the_401_points_at_the_suffixed_document_and_asks_for_the_default_grant(
         Some(
             format!(
                 "Bearer {expected_pointer}, error=\"invalid_token\", \
-                 scope=\"fitness:read profile:read\""
+                 scope=\"fitness:read fitness:write profile:read profile:write\""
             )
             .as_str()
         )

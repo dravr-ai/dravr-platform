@@ -169,11 +169,12 @@ async fn a_registered_client_gets_a_token_at_the_card_token_url_and_calls_a2a_wi
     assert_eq!(response.status(), 200);
     let token: Value = response.json();
     assert_eq!(token["token_type"], "Bearer");
-    // The read-only default a client that asks for nothing is granted, which
-    // carries the `fitness:read` the card's security requirement names.
+    // A client acting for itself that asks for nothing is granted read
+    // access only, which carries the `fitness:read` the card's security
+    // requirement names.
     assert_eq!(
         token["scope"],
-        OAuthScope::render_granted(&OAuthScope::default_grant())
+        OAuthScope::render_granted(&OAuthScope::read_only_grant())
     );
     assert!(token["scope"]
         .as_str()

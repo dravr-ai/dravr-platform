@@ -35,7 +35,7 @@ use base64::{engine::general_purpose, Engine as _};
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use grant_checks::require_refresh_dpop_binding;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::permissions::scopes::OAuthScope;
+use pierre_core::permissions::scopes::{OAuthScope, OFFLINE_ACCESS};
 use pierre_core::redaction;
 use pierre_database::backends::{OAuth2ServerRepository, TenantRepository, UserRepository};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -61,6 +61,8 @@ pub use details::RequestDetails;
 /// Access-token validation with refresh, `validate_and_refresh`
 mod first_party_code;
 mod grant_checks;
+/// The scope an authorization or client-credentials request is granted
+mod granted_scope;
 /// The resource servers this server mints for, and their builders
 mod resource_servers;
 pub use grant_checks::TokenGrant;
@@ -861,7 +863,17 @@ impl OAuth2AuthorizationServer {
     ) -> Result<TokenResponse, OAuth2Error> {
         let audience = self.audience(request.resource.as_deref(), None)?;
 
-        let scope = Self::authorized_scope(client, request.scope.as_deref())?;
+        // A client acting for itself, with no athlete behind it, that names no
+        // scope gets read access only: the read-and-write default is what an
+        // athlete consents to for an assistant acting for them. A request
+        // naming only `offline_access` names no scope either.
+        let read_only = OAuthScope::render_granted(&OAuthScope::read_only_grant());
+        let named = request
+            .scope
+            .as_deref()
+            .filter(|scope| scope.split_whitespace().any(|name| name != OFFLINE_ACCESS))
+            .unwrap_or(&read_only);
+        let scope = Self::authorized_scope(client, Some(named))?;
         let granted = OAuthScope::parse_granted(&scope);
         let access_token = self
             .generate_access_token(
@@ -1098,42 +1110,6 @@ impl OAuth2AuthorizationServer {
         requested.map_or(Ok(()), |requested| {
             bound_audience(&self.served(), requested).map(|_| ())
         })
-    }
-
-    /// Resolve the scope an authorization request is granted, or refuse it.
-    ///
-    /// The requested scope, or the default grant when the client named none —
-    /// the same default the consent screen shows, so what the athlete approves
-    /// is what the code carries. Every name must be in the vocabulary and
-    /// delegable, and the whole grant must sit inside what the client
-    /// registered.
-    fn authorized_scope(
-        client: &OAuth2Client,
-        requested: Option<&str>,
-    ) -> Result<String, OAuth2Error> {
-        let granted = OAuthScope::requested_grant(requested)
-            .map_err(|e| OAuth2Error::invalid_scope(&e.message))?;
-        let registered = Self::registered_scope(client);
-        if let Some(outside) = granted.iter().find(|scope| !registered.contains(scope)) {
-            return Err(OAuth2Error::invalid_scope(&format!(
-                "Client is not authorized for scope '{outside}'"
-            )));
-        }
-        Ok(OAuthScope::render_granted(&granted))
-    }
-
-    /// The scope a client registered.
-    ///
-    /// Registration persists the default grant when a client asks for none. A
-    /// row that holds NULL reads as that same default — the grant the
-    /// registration response told the client it had — and never as "no
-    /// restriction": an anonymously registered client is not authorized
-    /// beyond what it was told.
-    fn registered_scope(client: &OAuth2Client) -> Vec<OAuthScope> {
-        client
-            .scope
-            .as_deref()
-            .map_or_else(OAuthScope::default_grant, OAuthScope::parse_granted)
     }
 
     /// A grant in the token response's `scope` form: absent when empty.

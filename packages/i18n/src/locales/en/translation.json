@@ -4226,7 +4226,7 @@
     },
     "agentWrite": {
       "title": "{0} asks to propose records for you to review",
-      "proposes": "{0} may propose these records for you to review",
+      "proposes": "The kinds of records it may propose:",
       "review": "Nothing it sends is used until you confirm it",
       "rate": "Up to {0} records a day",
       "rateHourly": "and {0} requests an hour",
