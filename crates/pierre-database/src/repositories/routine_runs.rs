@@ -42,6 +42,17 @@ pub trait RoutineRunRepository: Send + Sync {
         routine_id: Uuid,
     ) -> AppResult<Option<RoutineRun>>;
 
+    /// When the routine's latest posts ran, newest first: its runs that
+    /// ended `posted` after `since` (every one, with no `since`), at most
+    /// `limit`. A run that posted nothing is never among them.
+    async fn recent_posts(
+        &self,
+        tenant_id: TenantId,
+        routine_id: Uuid,
+        since: Option<Timestamp>,
+        limit: u32,
+    ) -> AppResult<Vec<Timestamp>>;
+
     /// Mark acted on, by `action`, every item a run of `owner_user_id`'s
     /// listed for `athlete_user_id` since `since` and not yet acted on. The
     /// attention reasons of the items it marked: each is acted on once.
@@ -106,6 +117,13 @@ pub(crate) const LAST_ROUTINE_RUN_SQL: &str = r"
                    missed_off FROM routine_runs
             WHERE tenant_id = $1 AND routine_id = $2
             ORDER BY ran_at_ms DESC LIMIT 1
+            ";
+
+/// `$3` the instant posts are counted after, `$4` how many at most.
+pub(crate) const RECENT_POSTS_SQL: &str = r"
+            SELECT ran_at_ms FROM routine_runs
+            WHERE tenant_id = $1 AND routine_id = $2 AND outcome = 'posted' AND ran_at_ms > $3
+            ORDER BY ran_at_ms DESC LIMIT $4
             ";
 
 /// `$4` the earliest listing that still counts, `$5` the action.
@@ -275,6 +293,39 @@ macro_rules! impl_routine_run_repository {
                     )
                 })
                 .transpose()
+            }
+
+            async fn recent_posts(
+                &self,
+                tenant_id: TenantId,
+                routine_id: Uuid,
+                since: Option<Timestamp>,
+                limit: u32,
+            ) -> AppResult<Vec<Timestamp>> {
+                let rows = sqlx::query(RECENT_POSTS_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(routine_id))
+                    .bind(since.map_or(i64::MIN, Timestamp::epoch_millis))
+                    .bind(i64::from(limit))
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read a routine's posts: {e}"))
+                    })?;
+                rows.iter()
+                    .map(|row| {
+                        let ms: i64 = row.try_get("ran_at_ms").map_err(|e| {
+                            AppError::database(format!(
+                                "Invalid routine_runs.ran_at_ms column: {e}"
+                            ))
+                        })?;
+                        Timestamp::from_epoch_millis(ms).map_err(|_| {
+                            AppError::database(format!(
+                                "routine_runs.ran_at_ms {ms} is not readable"
+                            ))
+                        })
+                    })
+                    .collect()
             }
 
             async fn mark_listed_acted(

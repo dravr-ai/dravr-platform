@@ -198,6 +198,7 @@ async fn a_platform_posts_turn_runs_its_tool_round_in_background() {
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
             stored_as: StoredAs::Turn,
+            closing: None,
         })
         .await
         .ok();

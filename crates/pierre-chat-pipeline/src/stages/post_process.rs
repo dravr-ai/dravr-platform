@@ -15,7 +15,7 @@ use crate::envelope::VerdictChip;
 use crate::hooks::PipelineHooks;
 use crate::next_steps::ModelOffers;
 use crate::recorders::{turn_call_recorder, PERSONA_REWRITE_CALL_TYPE};
-use crate::routine_card::{card_for_reply, CardStage};
+use crate::routine_card::{card_for_reply, closing, CardStage};
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::TurnInput;
 use crate::ChatPipelineContext;
@@ -625,7 +625,7 @@ pub(crate) async fn post_process_assistant_reply(
     // its summary ends the reply in the platform's own sentences, after every
     // stage that reads or rewrites the agent's words. Nothing here makes a
     // routine: only its owner's Confirm does (`routine_card::answer`).
-    let routine_card = match routine_block {
+    let (routine_card, closing_text) = match routine_block {
         Some(block) => {
             let stage = CardStage {
                 ctx,
@@ -634,9 +634,13 @@ pub(crate) async fn post_process_assistant_reply(
                 seat,
                 profile,
             };
-            card_for_reply(&stage, block, &mut content).await
+            (card_for_reply(&stage, block, &mut content).await, None)
         }
-        None => None,
+        // A post the platform composed may end on a card of the platform's
+        // own: the offer to change the routine that is posting. Never on a
+        // reply that says there is nothing to report, which must stay that
+        // sentence alone to be withheld.
+        None => closing(ctx, input, profile, hooks, &mut content).unzip(),
     };
 
     // Blocks survive only if their markers did. Guardrails, the too-long
@@ -689,6 +693,7 @@ pub(crate) async fn post_process_assistant_reply(
         offers: ModelOffers {
             quick_replies,
             routine_card,
+            closing_text,
         },
         provider_stop,
     }

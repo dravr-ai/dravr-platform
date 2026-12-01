@@ -64,15 +64,15 @@ use pierre_contremaitre::messaging_strings::{
 };
 use pierre_core::models::messaging::{ChannelType, MessageContent};
 use pierre_core::models::{
-    ActivityFilter, CarriedRead, ConversationSubject, ConversationTurnId, CustomDraft, Routine,
-    RoutineKind, RoutineScope, RoutineState, RoutineTrigger, Schedule, SportFamily, TenantId,
-    Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
+    ActivityFilter, CarriedRead, ConversationSubject, ConversationTurnId, CustomDraft,
+    CustomRoutine, Review, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
+    Schedule, SportFamily, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::{
-    NewSubjectConversation, ROUTINE_COACH_DRAFT_ACTION, ROUTINE_DRAFT_ACTION,
+    NewSubjectConversation, PendingAgentDraft, ROUTINE_COACH_DRAFT_ACTION, ROUTINE_DRAFT_ACTION,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::messaging_ingress::block_render::render_reply;
@@ -80,6 +80,7 @@ use pierre_mcp_server::services::messaging_ingress::surface::messaging_surface_r
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::user_routines::{self, About, Change, Owner, RoutineScheduler, Written};
 use pierre_test_support::delegation::{add_group_member, create_coached_group, create_group_agent};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::common;
@@ -535,6 +536,15 @@ async fn lapse_since(desk: &Desk, token: &str, ago: Elapsed) {
         DatabaseBackend::PostgreSQL(db) => expire!(db.pool(), past),
     };
     assert_eq!(moved, 1, "test setup bug: no draft waits under that token");
+}
+
+/// What `routine` runs, without its review: a confirmed change restarts the
+/// count of its unanswered posts, which is not something the change moved.
+fn unreviewed(routine: &Routine) -> Option<CustomRoutine> {
+    routine.custom.clone().map(|custom| CustomRoutine {
+        review: Review::default(),
+        ..custom
+    })
 }
 
 /// A routine `who` already confirmed, created the way a card creates one.
@@ -1132,9 +1142,9 @@ async fn an_edit_names_its_routine_by_reference_and_changes_only_what_was_asked(
             after[0].id,
             schedule.hour(),
             schedule.days(),
-            &after[0].custom
+            unreviewed(&after[0])
         ),
-        (legs.id, 6, was.days(), &legs.custom),
+        (legs.id, 6, was.days(), unreviewed(&legs)),
         "bug: the change moved more than the hour it was asked to"
     );
     assert_eq!(
@@ -1886,14 +1896,19 @@ async fn an_event_routine_is_edited_by_its_filter_and_never_given_a_schedule() {
     );
     let after = routines(&desk, &owner).await;
     assert_eq!(
-        (after.len(), after[0].id, after[0].trigger, &after[0].custom),
+        (
+            after.len(),
+            after[0].id,
+            after[0].trigger,
+            unreviewed(&after[0])
+        ),
         (
             1,
             fuelling.id,
             Some(RoutineTrigger::ActivityLanded(
                 ActivityFilter::try_new(Some(SportFamily::Cycling), Some(60)).unwrap()
             )),
-            &fuelling.custom
+            unreviewed(&fuelling)
         ),
         "bug: the change moved more than the shortest activity it was asked to"
     );
@@ -2618,5 +2633,50 @@ async fn an_older_reader_does_not_see_a_coach_draft() {
     assert_eq!(
         parked.arguments["scope"], "athlete",
         "bug: the parked draft does not say whom it is about"
+    );
+}
+
+/// The rollback note of change offers (carnet#1793): a reader that does not
+/// know the name a card was parked under answers its Confirm and Not now as
+/// already answered, and spends nothing. That is what a binary from before
+/// change offers does with a change card still on screen. Its third button,
+/// `rt:rm`, is no postback that binary knows, so it reaches it as typed text.
+#[tokio::test]
+async fn an_older_reader_answers_a_change_card_as_already_answered() {
+    let desk = desk().await;
+    let owner = desk.owner.clone();
+    let token = Uuid::new_v4().simple().to_string();
+    let parked = PendingAgentDraft {
+        id: token.clone(),
+        tenant_id: owner.tenant.to_string(),
+        user_id: owner.user.to_string(),
+        tool_name: "routine.card_from_a_newer_binary".to_owned(),
+        arguments: json!({ "routine_id": Uuid::new_v4(), "title": "Legs check" }),
+        deny_reason: "awaiting_confirmation".to_owned(),
+    };
+    let drafts = &desk.res.common.repos.agent_drafts;
+    drafts
+        .create_pending_action(&parked, Timestamp::now() + Elapsed::days(7))
+        .await
+        .unwrap();
+
+    for choice in ["ok", "no", "rm"] {
+        assert_eq!(
+            press(&desk, &owner, &format!("rt:{choice}:{token}")).await,
+            rendered(KEY_ROUTINES_CARD_GONE, &[]),
+            "bug: a card of a kind this reader does not know was not answered as already answered"
+        );
+    }
+    let still = drafts
+        .pending_action(&token, &owner.user.to_string(), &owner.tenant.to_string())
+        .await
+        .unwrap();
+    assert!(
+        still.is_some(),
+        "bug: a press on a card this reader does not know spent it"
+    );
+    assert!(
+        routines(&desk, &owner).await.is_empty(),
+        "bug: a card this reader does not know made a routine"
     );
 }

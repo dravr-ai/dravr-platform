@@ -286,6 +286,7 @@ async fn post_stored_as(fx: &Fixture, stored_as: StoredAs) -> Option<MessageReco
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
             stored_as,
+            closing: None,
         })
         .await
         .ok()
@@ -764,6 +765,7 @@ async fn a_stored_post_ends_on_at_most_three_ranked_use_cases() {
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
             stored_as: StoredAs::Turn,
+            closing: None,
         })
         .await
         .expect("a reply grounded in the athlete's recovery is posted");
@@ -914,6 +916,7 @@ async fn post_as_routine(fx: &Fixture) -> Option<MessageRecord> {
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
             stored_as: StoredAs::Turn,
+            closing: None,
         })
         .await
         .ok()
