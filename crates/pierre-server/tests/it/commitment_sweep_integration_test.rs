@@ -12,7 +12,10 @@
 #![allow(missing_docs)]
 
 use pierre_core::transport::TransportPolicy;
+use std::future;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::time::timeout;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
@@ -90,7 +93,7 @@ impl WarmingRefresher {
 
 #[async_trait]
 impl ActivityRefresher for WarmingRefresher {
-    async fn request_refresh(
+    async fn refresh_window(
         &self,
         user_id: Uuid,
         tenant_id: &TenantId,
@@ -111,6 +114,35 @@ impl ActivityRefresher for WarmingRefresher {
             .await
             .unwrap();
         true
+    }
+}
+
+/// A refresher whose fetch for one athlete never returns — a session read
+/// hung at its provider — and warms everyone else's cache, with a short
+/// timeout so the sweep cuts the stuck one inside the test.
+struct StuckForOne {
+    warming: WarmingRefresher,
+    stuck: Uuid,
+}
+
+#[async_trait]
+impl ActivityRefresher for StuckForOne {
+    async fn refresh_window(
+        &self,
+        user_id: Uuid,
+        tenant_id: &TenantId,
+        window_start: Timestamp,
+    ) -> bool {
+        if user_id == self.stuck {
+            future::pending::<()>().await;
+        }
+        self.warming
+            .refresh_window(user_id, tenant_id, window_start)
+            .await
+    }
+
+    fn refresh_timeout(&self) -> Duration {
+        Duration::from_millis(200)
     }
 }
 
@@ -500,7 +532,7 @@ async fn a_cold_cache_is_warmed_by_the_refresh_and_the_verdict_lands() {
         .await
         .unwrap();
     assert_eq!(first.deferred, 1, "the cold window was not read as a miss");
-    assert_eq!(first.refreshes, 1, "and a refresh was started for it");
+    assert_eq!(first.refreshes, 1, "and a refresh ran for it");
     assert_eq!(first.labeled, 0);
     assert_eq!(reporter.delivered(), []);
 
@@ -693,4 +725,60 @@ async fn a_ride_held_live_and_in_the_export_counts_once() {
         Some(CommitmentOutcome::Partial),
         "one workout of two committed is partial"
     );
+}
+
+/// One athlete whose refresh hangs must not stall the batch: the sweep cuts
+/// that refresh at its timeout, keeps the row deferred, and still refreshes
+/// the next athlete inside the same tick.
+#[tokio::test]
+async fn a_stuck_refresh_is_cut_and_the_next_athlete_is_still_refreshed() {
+    let db = create_test_db().await;
+    let repos: Arc<RepositoryRegistry> = Arc::clone(db.repositories());
+    let (stuck_user, stuck_tenant) = seed_user(&db).await;
+    let (user, tenant) = seed_user(&db).await;
+
+    for (t, u) in [(stuck_tenant, stuck_user), (tenant, user)] {
+        repos
+            .commitments
+            .insert_commitment(&closed_window_commitment(t, u, Some("run"), 3, 7))
+            .await
+            .unwrap();
+    }
+
+    let refresher = StuckForOne {
+        warming: WarmingRefresher::returning(Arc::clone(&repos), Vec::new()),
+        stuck: stuck_user,
+    };
+    let reporter = RecordingReporter::open();
+    let swept = tick(
+        &repos,
+        Some(&reporter),
+        Some(&refresher),
+        Timestamp::now(),
+        50,
+    );
+    let outcome = timeout(Duration::from_secs(30), swept)
+        .await
+        .expect("bug: a stuck refresh stalled the sweep tick")
+        .unwrap();
+
+    assert_eq!(
+        outcome.deferred, 2,
+        "both cold windows deferred: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.refreshes_cut, 1,
+        "bug: the stuck refresh was not cut: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.refreshes, 1,
+        "bug: the stuck athlete kept the next one from being refreshed: {outcome:?}"
+    );
+    let requests = refresher.warming.requests();
+    assert_eq!(
+        requests.len(),
+        1,
+        "only the healthy athlete's fetch finished"
+    );
+    assert_eq!(requests[0].0, user, "bug: the wrong athlete was refreshed");
 }

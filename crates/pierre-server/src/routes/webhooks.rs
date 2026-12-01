@@ -4,6 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+/// The owner sync a push starts, queued as a Cloud Tasks delivery.
+pub(super) mod owner_sync;
+
 use std::collections::HashMap;
 use std::future::ready;
 use std::sync::Arc;
@@ -16,11 +19,10 @@ use axum::routing::get;
 use axum::routing::post;
 use axum::{Json, Router};
 use dravr_enforme::error::EnformeError;
-use dravr_enforme::models::webhook::WebhookEvent;
 use dravr_enforme::SyncOrchestrator;
 use dravr_tronc::dates::Timestamp;
 use secrecy::ExposeSecret;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -45,6 +47,11 @@ use crate::routes::strava_webhook_gate::{subscription_refusal, STRAVA_OWNER_FETC
 use crate::routes::wahoo_webhook::wahoo_event;
 use crate::services::grant_withdrawal::GrantWithdrawal;
 use crate::services::personal_best_seed::exact_provider;
+use owner_sync::OwnerSync;
+
+/// The header carrying the time WHOOP signed a payload at, which names the
+/// owner sync it queues.
+const WHOOP_SIGNATURE_TIMESTAMP_HEADER: &str = "x-whoop-signature-timestamp";
 
 /// How far before the announced event a Strava webhook-triggered fetch reads.
 ///
@@ -64,17 +71,19 @@ const STRAVA_WEBHOOK_FETCH_LIMIT: usize = 50;
 /// Webhook routes for provider push notifications.
 ///
 /// WHOOP pushes a signed event per changed record; Strava pushes an id-only
-/// event per activity change. Both routes answer the provider at once and do
-/// the sync on the drain-tracked spawner, so a SIGTERM waits for it.
+/// event per activity change; Wahoo posts a workout summary. Each route
+/// answers the provider at once and starts the owner's sync through
+/// [`owner_sync::start`]: a Cloud Tasks delivery that runs it inside a
+/// request of its own, or, with no queue, the drain-tracked spawner.
 #[derive(Debug)]
 pub struct WebhookRoutes;
 
 impl WebhookRoutes {
     /// Mount webhook routes for all supported providers.
     ///
-    /// The verification handlers and the Strava event handler do no async
-    /// work themselves (the Strava sync is spawned), so they are plain
-    /// functions wrapped in [`ready`]; only the WHOOP event handler awaits.
+    /// The verification handlers do no async work, so they are plain
+    /// functions wrapped in [`ready`]. Where Cloud Tasks delivers, the
+    /// owner-sync deliveries are mounted beside the pushes.
     pub fn routes(resources: Arc<ServerContext>) -> Router {
         let router = Router::new()
             .route(
@@ -113,15 +122,19 @@ impl WebhookRoutes {
         #[cfg(feature = "provider-wahoo")]
         let router = router.route(
             "/webhooks/wahoo/workouts",
-            post(|State(resources): State<Arc<ServerContext>>, body: Bytes| {
-                ready(wahoo_event(&resources, &body))
-            }),
+            post(
+                |State(resources): State<Arc<ServerContext>>, body: Bytes| async move {
+                    wahoo_event(&resources, &body).await
+                },
+            ),
         );
         // Garmin posts every summary type to its own sub-path, under the
         // path token its developer portal is configured with.
         #[cfg(feature = "provider-garmin")]
         let router = router.merge(garmin_webhook::routes(&resources));
-        router.with_state(resources)
+        router
+            .merge(owner_sync::routes(&resources))
+            .with_state(resources)
     }
 
     /// WHOOP webhook verification challenge (GET).
@@ -142,8 +155,9 @@ impl WebhookRoutes {
     /// timestamp outside its replay window, and parses the body into events.
     /// Each event names the WHOOP-side user id; that id is mapped to the one
     /// platform user whose WHOOP token carries it (captured at token exchange
-    /// and on refresh), and that user's health sync runs on the drain-tracked
-    /// spawner. Several events for one user in a payload run one sync.
+    /// and on refresh), and that user's health sync is started through
+    /// [`owner_sync::start`]. Several events for one user in a payload run one
+    /// sync.
     ///
     /// A body that fails validation is refused with 401 and nothing is
     /// synced; an unparseable one with 400; a missing secret with 503.
@@ -176,17 +190,13 @@ impl WebhookRoutes {
             }
         };
 
-        // Run past the 200 on purpose (carnet#1352): with CPU only while a
-        // request is in flight the sync may stall or die with the instance,
-        // and that is accepted as delayed, never lost — WHOOP still holds the
-        // data, and the home stale refresh or the scheduled refresh reads it
-        // again.
-        for provider_user_id in distinct_owners(&events) {
-            let resources = Arc::clone(&resources);
-            let orchestrator = Arc::clone(&orchestrator);
-            resources.common.turns.clone().spawn(Box::pin(async move {
-                sync_whoop_owner(&resources, &orchestrator, &provider_user_id).await;
-            }));
+        // The orchestrator verified this header under the signature.
+        let sent_at = headers
+            .get(WHOOP_SIGNATURE_TIMESTAMP_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        for sync in OwnerSync::whoop(&events, sent_at) {
+            owner_sync::start(&resources, sync).await;
         }
 
         StatusCode::OK
@@ -247,8 +257,10 @@ impl WebhookRoutes {
     ///
     /// The payload only carries ids. For an activity create or update, the
     /// owner is resolved from the Strava athlete id and their recent
-    /// activities are fetched through the platform's OAuth activity path on
-    /// the drain-tracked spawner (see [`sync_strava_owner`]); the fetch writes
+    /// activities are fetched through the platform's OAuth activity path by
+    /// the sync [`owner_sync::start`] starts (see [`sync_strava_owner`]),
+    /// inside a Cloud Tasks delivery of its own where turns run on Cloud
+    /// Tasks; the fetch writes
     /// through to the activity cache with the freshness mark. A delete
     /// evicts the activity's cached row ([`evict_deleted_strava_activity`])
     /// and fetches nothing. An athlete event whose `updates` carry
@@ -306,15 +318,7 @@ impl WebhookRoutes {
             return StatusCode::OK;
         }
 
-        // Run past the 200 on purpose (carnet#1352): with CPU only while a
-        // request is in flight the sync may stall or die with the instance,
-        // and that is accepted as delayed, never lost — Strava still holds the
-        // activity, and the home stale refresh or the next read fetches it.
-        let resources = Arc::clone(resources);
-        resources.common.turns.clone().spawn(Box::pin(async move {
-            sync_strava_owner(&resources, &event).await;
-        }));
-
+        owner_sync::start(resources, OwnerSync::strava(event)).await;
         StatusCode::OK
     }
 }
@@ -351,20 +355,6 @@ fn whoop_refusal_status(error: &EnformeError) -> StatusCode {
         EnformeError::SerializationError { .. } => StatusCode::BAD_REQUEST,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     }
-}
-
-/// The provider-side user ids named by a payload, first occurrence first.
-///
-/// One WHOOP payload can carry several events for the same user; each user
-/// is synced once per payload, in the order the provider listed them.
-fn distinct_owners(events: &[WebhookEvent]) -> Vec<String> {
-    let mut owners: Vec<String> = Vec::with_capacity(events.len());
-    for event in events {
-        if !owners.contains(&event.user_id) {
-            owners.push(event.user_id.clone());
-        }
-    }
-    owners
 }
 
 /// Resolve the platform user a Strava or WHOOP push event names.
@@ -770,8 +760,8 @@ async fn land_whoop_records(
 ///
 /// Strava sends minimal event data — only IDs and event type.
 /// The activities themselves are fetched separately via the API.
-#[derive(Debug, Deserialize)]
-struct StravaWebhookEvent {
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct StravaWebhookEvent {
     /// Type of object: "activity" or "athlete"
     object_type: String,
     /// Strava resource ID (`activity_id` or `athlete_id`)
@@ -816,6 +806,16 @@ impl StravaWebhookEvent {
     /// Whether the event announces an activity the athlete deleted on Strava.
     fn is_activity_delete(&self) -> bool {
         self.object_type == "activity" && self.aspect_type == "delete"
+    }
+
+    /// The owner and the event, as they name the owner sync it queues: a
+    /// resent event reads the same, an update of the same activity at
+    /// another time does not.
+    fn identity(&self) -> String {
+        format!(
+            "{}/{}/{}/{}/{}",
+            self.owner_id, self.object_type, self.object_id, self.aspect_type, self.event_time
+        )
     }
 
     /// Unix timestamp where the fetch window for this event opens.

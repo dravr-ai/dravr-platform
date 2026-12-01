@@ -53,6 +53,8 @@ use std::sync::Arc;
 
 use crate::mcp::resources::ServerContext;
 #[cfg(feature = "protocol-rest")]
+use crate::routes::coach_access_probe;
+#[cfg(feature = "protocol-rest")]
 use crate::routes::connect_follow_up;
 use crate::routes::routines;
 #[cfg(all(feature = "protocol-rest", feature = "provider-sciotte"))]
@@ -101,6 +103,25 @@ fn mount_connect_follow_up(router: Router<Arc<ServerContext>>) -> Router<Arc<Ser
 /// follow-up.
 #[cfg(not(feature = "protocol-rest"))]
 fn mount_connect_follow_up(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
+    router
+}
+
+/// Mount an Intervals.icu key link's roster probe (carnet#1920), delivered by
+/// Cloud Tasks right after the link answered.
+///
+/// The path is `coach_access_probe::COACH_ACCESS_PROBE_PATH`, spelled out: the
+/// route scan reads only literal paths.
+#[cfg(feature = "protocol-rest")]
+fn mount_coach_access_probe(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
+    router.route(
+        "/internal/intervals-icu/coach-access-probe",
+        post(coach_access_probe::deliver),
+    )
+}
+
+/// A build without the auth routes links no key, so it mounts no probe.
+#[cfg(not(feature = "protocol-rest"))]
+fn mount_coach_access_probe(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
     router
 }
 
@@ -160,7 +181,9 @@ impl MessagingRoutes {
                 // `routine_waker::WAKE_PATH`, spelled out: the route scan
                 // reads only literal paths.
                 .route("/internal/routines/wake", post(routines::wake));
-            mount_unseen_reply(mount_connect_follow_up(mount_sign_in_follow_up(router)))
+            mount_unseen_reply(mount_coach_access_probe(mount_connect_follow_up(
+                mount_sign_in_follow_up(router),
+            )))
         } else {
             router
         };

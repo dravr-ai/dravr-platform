@@ -60,9 +60,13 @@ use tracing::info;
 #[cfg(feature = "protocol-rest")]
 use crate::services::archive_import::ops::OFFERED_SOURCES;
 #[cfg(feature = "protocol-rest")]
+use crate::services::coach_access_probe::coach_access_probes;
+#[cfg(feature = "protocol-rest")]
 use crate::services::connect_follow_up::connect_follow_ups;
 #[cfg(all(feature = "protocol-rest", feature = "provider-sciotte"))]
 use crate::services::sign_in_follow_up::sign_in_follow_ups;
+#[cfg(feature = "protocol-rest")]
+use pierre_routes_auth::coach_access_probe::CoachAccessProbeRunner;
 #[cfg(feature = "protocol-rest")]
 use pierre_routes_auth::connect_follow_up::ConnectFollowUpRunner;
 
@@ -239,6 +243,19 @@ impl ServerContext {
         runner
     }
 
+    /// What runs an Intervals.icu key link's roster probe on this server
+    /// (carnet#1920): its read goes through this server's data context, its
+    /// admin email through this server's mailer. The in-process queue and the
+    /// Cloud Tasks delivery route both run on it.
+    #[must_use]
+    pub(crate) fn coach_access_probe_runner(&self) -> CoachAccessProbeRunner {
+        CoachAccessProbeRunner::new(
+            self.data(),
+            self.common.email_service.clone(),
+            Arc::clone(&self.common.config),
+        )
+    }
+
     /// Build an [`pierre_routes_auth::AuthRoutesContext`] view over this `ServerContext`.
     ///
     /// Collects every Arc handle the auth route group needs (auth manager, JWKS, CSRF, repos,
@@ -308,6 +325,11 @@ impl ServerContext {
             connect_follow_ups: connect_follow_ups(
                 &self.common.turn_runner,
                 self.connect_follow_up_runner(),
+                self.common.turns.tracker(),
+            ),
+            coach_access_probes: coach_access_probes(
+                &self.common.turn_runner,
+                self.coach_access_probe_runner(),
                 self.common.turns.tracker(),
             ),
         }

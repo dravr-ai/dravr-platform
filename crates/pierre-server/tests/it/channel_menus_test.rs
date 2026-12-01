@@ -1,5 +1,5 @@
 // ABOUTME: The startup menu publish sends the catalogue to the bot and the page it is handed, and to no one otherwise
-// ABOUTME: Runs the publish the binary spawns against a local stand-in for the Bot API and the Graph API
+// ABOUTME: Runs the publish the binary awaits at boot against a local stand-in for the Bot API and the Graph API
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -21,7 +21,9 @@ mod channel_menu_publish {
     use axum::http::Uri;
     use axum::Router;
     use pierre_core::models::SUPPORTED_LOCALES;
-    use pierre_mcp_server::services::channel_menus::{channel_menu_publish, ChannelMenuTargets};
+    use pierre_mcp_server::services::channel_menus::{
+        channel_menu_publish, publish_channel_menus, ChannelMenuTargets,
+    };
     use pierre_services::messenger_persistent_menu::MessengerPage;
     use pierre_services::telegram_bot_commands::{
         telegram_description_calls, TelegramBot, PERSONAL_MARKER,
@@ -167,6 +169,36 @@ mod channel_menu_publish {
                 .as_array()
                 .is_some_and(|actions| !actions.is_empty()),
             "the persistent menu carries the catalogue"
+        );
+    }
+
+    /// The boot awaits the publish before it binds, rather than detaching it:
+    /// when the call returns, every menu call has been made.
+    #[tokio::test]
+    async fn the_boot_publish_has_made_every_call_when_it_returns() {
+        let (origin, received) = channel_api_stand_in().await;
+        let resources = create_test_server_resources().await.unwrap();
+
+        publish_channel_menus(
+            &resources,
+            ChannelMenuTargets {
+                telegram: Some(TelegramBot::at(&origin, SecretString::from(BOT_TOKEN))),
+                messenger: Some(MessengerPage::at(&origin, SecretString::from(PAGE_TOKEN))),
+            },
+        )
+        .await;
+
+        // Two menu lists per locale and two fallback lists, the description
+        // calls, then the one Messenger call.
+        let descriptions = telegram_description_calls(
+            &resources.mcp.messaging_strings_registry,
+            &SUPPORTED_LOCALES,
+        );
+        let expected = 2 * (SUPPORTED_LOCALES.len() + 1) + descriptions.len() + 1;
+        assert_eq!(
+            received.lock().unwrap().len(),
+            expected,
+            "the publish ran to its end before the boot step returned"
         );
     }
 

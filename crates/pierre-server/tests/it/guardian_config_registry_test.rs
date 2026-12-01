@@ -1,4 +1,4 @@
-// ABOUTME: Guardian config registry tests — defaults ← stored document resolution, install hot-swap, DB load, poll convergence
+// ABOUTME: Guardian config registry tests — defaults ← stored document resolution, install hot-swap, DB load, request-driven convergence
 // ABOUTME: A corrupt row and a read failure are each kept out; a row in an earlier binary's shape still loads
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -11,21 +11,24 @@
 
 use crate::common;
 
-use std::sync::Arc;
 use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::Request;
+use axum::Router;
 
 use common::create_test_database;
 use pierre_contremaitre::harness_config_document::{
     HarnessConfigDocument, HARNESS_CONFIG_SETTING_KEY,
 };
-use pierre_contremaitre::harness_config_registry::HarnessConfigRegistry;
 use pierre_database::backends::factory::{Database, DatabaseBackend};
-use pierre_mcp_server::{settings_poll_interval, start_settings_poll, SettingsPollTargets};
+use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_tool_runtime::guardian::{
     parse_persisted_document, validate_document, GuardianConfigDocument, GuardianConfigRegistry,
     GuardianPolicy, GuardianReloadOutcome, GUARDIAN_CONFIG_SETTING_KEY,
 };
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
+use tower::ServiceExt;
 
 /// The caps a stored row sets in these tests: both away from the defaults, so a
 /// test can tell the row in force from the defaults.
@@ -215,23 +218,29 @@ async fn two_instances_over_one_database_converge_through_the_poll_tick() {
     );
 }
 
-/// The spawned loop, not only its tick: the wiring that makes the convergence
-/// above happen on its own.
+/// The served app, not only the reload: the first request through it after the
+/// instance's copy passes its bound re-reads both rows, so a save made on
+/// another instance reaches this one without a timer, and `/health` never waits
+/// on that read.
 #[tokio::test]
-async fn the_started_poll_converges_both_registries_on_its_own() {
-    let db = create_test_database().await.expect("test database");
-    let guardian = Arc::new(GuardianConfigRegistry::from_database(&db).await);
-    let harness = Arc::new(HarnessConfigRegistry::from_database(&db).await);
-    start_settings_poll(
-        SettingsPollTargets {
-            database: Arc::clone(&db),
-            guardian: Arc::clone(&guardian),
-            harness: Arc::clone(&harness),
-        },
-        Duration::from_millis(20),
+async fn a_request_past_the_bound_converges_both_registries() {
+    let mut config = common::test_server_config();
+    config.timeouts.settings_poll_interval_secs = Some(1);
+    let resources = common::create_test_server_resources_with_config(config)
+        .await
+        .expect("test server");
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let db = &resources.agent.database;
+    let guardian = &resources.fitness.guardian_config_registry;
+    let harness = &resources.fitness.harness_config_registry;
+    let booted_cap = destructive_cap(guardian);
+    assert_ne!(
+        booted_cap, 1,
+        "the test row must differ from the boot policy"
     );
 
-    write_row(&db, &stored_document()).await;
+    // Another instance's save: the rows change, this instance is not told.
+    write_row(db, &stored_document()).await;
     let mut topics = HarnessConfigDocument::default();
     topics.guardrails.blocked_topics = vec!["doping".to_owned()];
     db.set_system_setting(
@@ -240,23 +249,38 @@ async fn the_started_poll_converges_both_registries_on_its_own() {
     )
     .await
     .expect("row written");
+    sleep(Duration::from_millis(1100)).await;
 
-    timeout(Duration::from_secs(10), async {
-        while destructive_cap(&guardian) != 1
-            || harness.current_guardrails().blocked_topics.is_empty()
-        {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the poll installs both rows without being asked");
-
+    send(&app, "/health").await;
     assert_eq!(
-        settings_poll_interval(None),
-        Duration::from_secs(30),
-        "the default interval"
+        destructive_cap(guardian),
+        booted_cap,
+        "the health probe never reads the rows"
     );
-    assert_eq!(settings_poll_interval(Some(5)), Duration::from_secs(5));
+
+    send(&app, "/mcp").await;
+    assert_eq!(
+        destructive_cap(guardian),
+        1,
+        "the request past the bound installed the Guardian row before it ran"
+    );
+    assert_eq!(
+        harness.current_guardrails().blocked_topics,
+        vec!["doping".to_owned()],
+        "the same request installed the harness row"
+    );
+}
+
+/// One GET through the served app; any status, since only its passage matters.
+async fn send(app: &Router, path: &str) {
+    app.clone()
+        .oneshot(
+            Request::get(path)
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("the app answers");
 }
 
 /// A row that goes bad under a running instance must not take the policy with it.

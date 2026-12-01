@@ -14,12 +14,12 @@
 //! `user_oauth_tokens.provider_user_id`, and a `Manual` provider connection is
 //! registered so the resolver treats it like any other connected backend.
 //!
-//! Once a key is stored, its roster is read off the request: a key whose
-//! account coaches active athletes files its owner's coach-access request
-//! for an admin to decide, and never grants coach access itself.
+//! Once a key is stored, its roster is read in a request of its own
+//! ([`crate::coach_access_probe`]): a key whose account coaches active
+//! athletes files its owner's coach-access request for an admin to decide,
+//! and never grants coach access itself.
 
 use secrecy::{ExposeSecret, SecretString};
-use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -35,8 +35,6 @@ use pierre_core::models::{
 use pierre_database::RepositoryRegistry;
 use pierre_providers::{CredentialKind, OAuth2Credentials};
 use pierre_runtime_context::require_tenant_in;
-use pierre_services::coach_access::email_admins;
-use pierre_services::coach_access_evidence::probe_intervals_icu_roster;
 use pierre_services::delegated_connections::{forget_coach_roster, supersede_delegated_link};
 use pierre_services::import_tombstones::{provider_account_tombstone, refuse_provider_account};
 use pierre_services::oauth_flow::OAuthService;
@@ -46,6 +44,7 @@ use serde::Deserialize;
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::coach_access_probe::CoachAccessProbe;
 #[cfg(feature = "health-sync")]
 use crate::connect_follow_up::{queue_connect_follow_up, ConnectFollowUp, ConnectedBy};
 use crate::AuthRoutesContext;
@@ -290,7 +289,7 @@ pub(crate) async fn link_intervals_icu_account(
         scope: None,
         // The athlete id addresses the athlete-scoped API path — not secret,
         // stored plaintext.
-        provider_user_id: Some(athlete_id),
+        provider_user_id: Some(athlete_id.clone()),
         oauth_app_client_id: None,
         created_at: now,
         updated_at: now,
@@ -356,7 +355,12 @@ pub(crate) async fn link_intervals_icu_account(
         ConnectFollowUp::now(user_id, INTERVALS_ICU, ConnectedBy::ApiKey),
     )
     .await;
-    spawn_coach_access_probe(resources, user_id, tenant);
+    // Its roster is read in a request of its own, never past this one's
+    // answer (carnet#1920).
+    resources
+        .coach_access_probes
+        .queue(CoachAccessProbe::new(user_id, tenant, &athlete_id))
+        .await;
 
     Ok(athlete)
 }
@@ -400,50 +404,6 @@ async fn record_reported_sex(
     {
         warn!(user_id = %user_id, error = %e, "linked Intervals.icu: recording the reported sex failed");
     }
-}
-
-/// After a key is linked, read its roster off the request and file the
-/// coach-access request it is evidence for
-/// ([`probe_intervals_icu_roster`]), emailing every admin about a
-/// request it opens as a tapped request does.
-///
-/// The link answers as soon as the key is stored: the roster read is a
-/// second request to Intervals.icu, and a failed one only waits for the next
-/// live roster read to file the request.
-///
-/// Left on a task past the response on purpose (carnet#1352): with CPU only
-/// while a request is in flight it may stall or die with the instance, and
-/// that is accepted as delayed, never lost — the next live roster read probes
-/// again and files the same request.
-fn spawn_coach_access_probe(resources: &AuthRoutesContext, user_id: Uuid, tenant: TenantId) {
-    let repos = Arc::clone(&resources.repos);
-    let purge = resources.data.provider_purge().map(Arc::clone);
-    let registry = Arc::clone(&resources.provider_registry);
-    let email = resources.email_service.clone();
-    let config = Arc::clone(&resources.config);
-    tokio::spawn(async move {
-        let probed = async {
-            probe_intervals_icu_roster(&repos, purge?.as_ref(), &registry, user_id, tenant).await
-        };
-        match probed.await {
-            Ok(Some(filed)) => {
-                email_admins(
-                    &repos,
-                    email.as_deref(),
-                    config.frontend_url.as_deref(),
-                    &filed.request,
-                    filed.origin(),
-                )
-                .await;
-            }
-            Ok(None) => {}
-            Err(e) => warn!(
-                user_id = %user_id,
-                error = %e,
-                "Intervals.icu roster probe failed; the next live roster read files any coach access request"
-            ),
-        }
-    });
 }
 
 /// `DELETE /api/providers/intervals_icu/disconnect`

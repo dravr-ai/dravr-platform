@@ -1,5 +1,5 @@
 // ABOUTME: Admin-tunable time bounds on request paths, read from the environment once at startup
-// ABOUTME: MCP task fast path, messaging turn watchdog, Home route reads, background revalidation, settings poll
+// ABOUTME: MCP task fast path, messaging turn watchdog, Home route reads, background revalidation, settings staleness bound
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -30,8 +30,9 @@ pub struct ServerTimeouts {
     /// `PIERRE_REVALIDATION_TIMEOUT_SECS`: the bound a background revalidation
     /// runs under (positive).
     pub revalidation_timeout_secs: Option<u64>,
-    /// `PIERRE_SETTINGS_POLL_INTERVAL_SECS`: how often each instance re-reads the
-    /// runtime policy rows an admin edit changes (positive).
+    /// `PIERRE_SETTINGS_POLL_INTERVAL_SECS`: how old an instance's copy of the
+    /// runtime policy rows an admin edit changes may get before the next request
+    /// re-reads them (positive).
     pub settings_poll_interval_secs: Option<u64>,
 }
 

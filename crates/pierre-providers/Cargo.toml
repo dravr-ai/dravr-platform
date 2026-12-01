@@ -70,7 +70,8 @@ dravr-sciotte = { workspace = true, optional = true, features = ["client"] }
 [dev-dependencies]
 # `net` + `io-util` back the loopback HTTP stub in tests/it/intervals_icu_provider_test.rs,
 # which pins the bytes we put on the wire (the HTTP Basic username in particular).
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util"] }
+# `test-util` pauses the clock for connect_prefetch's wait-cap test.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "test-util"] }
 base64 = "0.22"
 # The request budget suite counts in a real usage_counters table.
 pierre-test-support = { version = "0.3.0", path = "../pierre-test-support", features = ["providers"] }

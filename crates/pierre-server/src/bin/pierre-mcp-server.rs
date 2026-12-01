@@ -570,21 +570,6 @@ async fn create_server(
     )
     .await?;
 
-    // Push the catalogue this context dispatches to the bot and the page the
-    // configuration names. A step of this binary's boot and of nothing else:
-    // a context built anywhere else publishes to no one. Detached; it no-ops
-    // for a channel the deployment does not run.
-    #[cfg(feature = "client-messaging")]
-    {
-        use pierre_mcp_server::services::channel_menus::{
-            spawn_channel_menu_publish, ChannelMenuTargets,
-        };
-        spawn_channel_menu_publish(
-            &resources_instance,
-            ChannelMenuTargets::from_config(&config.channels),
-        );
-    }
-
     // Every published tool definition is signed by the checkpoint key
     // (`def_sig`, carnet#1543), installed before the first request; without a
     // signer, none is.
@@ -597,7 +582,7 @@ async fn create_server(
 
     let resources =
         spawn_background_workers(resources_instance, &barrage, blobs.ok(), checkpoint_signer);
-    probe_llm_before_bind(&resources).await;
+    run_boot_steps_before_bind(&resources).await;
 
     server_lifecycle::notify_started();
 
@@ -637,6 +622,34 @@ async fn select_original_stores(
     }
     let archive_imports = ArchiveImports::from_env(barrage, blobs.clone());
     (blobs, archive_imports)
+}
+
+/// The boot steps that reach outside the process, awaited before `run_server`
+/// binds the listener: the LLM probe and, with messaging, the publish of the
+/// slash-command menus.
+///
+/// Startup is the one time Cloud Run guarantees this instance CPU under
+/// `cpu_idle` (ADR-037); a task left running past it only progresses while
+/// some later request is served. The two run concurrently, so the boot waits
+/// for the slower one rather than for both in turn, and each carries its own
+/// bound: neither can keep the server from binding.
+async fn run_boot_steps_before_bind(resources: &ServerContext) {
+    #[cfg(feature = "client-messaging")]
+    {
+        use pierre_mcp_server::services::channel_menus::{
+            publish_channel_menus, ChannelMenuTargets,
+        };
+        // A step of this binary's boot and of nothing else: a context built
+        // anywhere else publishes to no one. It no-ops for a channel the
+        // deployment does not run.
+        let targets = ChannelMenuTargets::from_config(&resources.common.config.channels);
+        tokio::join!(
+            probe_llm_before_bind(resources),
+            publish_channel_menus(resources, targets),
+        );
+    }
+    #[cfg(not(feature = "client-messaging"))]
+    probe_llm_before_bind(resources).await;
 }
 
 /// The LLM boot probe, awaited before `run_server` binds the listener.
@@ -730,22 +743,6 @@ fn spawn_background_workers(
     {
         use pierre_mcp_server::services::messaging_ingress::workers::start_background_workers;
         start_background_workers(Arc::clone(&resources));
-    }
-
-    // Keep this instance's Guardian and harness policy converged on the rows an
-    // admin save writes. The save installs on one instance; the deployment runs
-    // several with no session affinity. Per-instance by design, so not a leased
-    // periodic worker.
-    {
-        use pierre_mcp_server::{settings_poll_interval, start_settings_poll, SettingsPollTargets};
-        start_settings_poll(
-            SettingsPollTargets {
-                database: Arc::clone(&resources.agent.database),
-                guardian: Arc::clone(&resources.fitness.guardian_config_registry),
-                harness: Arc::clone(&resources.fitness.harness_config_registry),
-            },
-            settings_poll_interval(resources.common.config.timeouts.settings_poll_interval_secs),
-        );
     }
 
     // Start the short-link sweeper (deletes expired reconnect/connect links

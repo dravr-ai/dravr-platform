@@ -705,6 +705,7 @@ mod own_plan_call_test;
 mod own_plan_routes_test;
 mod own_plan_telemetry_test;
 mod own_plan_thread_test;
+mod owner_sync_cloud_tasks_test;
 mod pagination_test;
 mod parq_gate_test;
 mod parq_rescreen_test;

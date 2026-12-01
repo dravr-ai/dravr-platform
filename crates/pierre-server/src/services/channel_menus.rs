@@ -11,13 +11,16 @@
 //! inside the context constructor with a token the publishers read from the
 //! process environment, so every test that built a context on a developer's
 //! machine republished the real bot's menu (carnet#1600). Now the binary
-//! calls [`spawn_channel_menu_publish`] once, with the [`ChannelMenuTargets`]
-//! its configuration names, and nothing else does.
+//! awaits [`publish_channel_menus`] once, before it binds, with the
+//! [`ChannelMenuTargets`] its configuration names, and nothing else does.
 
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::time::Duration;
 
 use dravr_canot::commands::CommandDefinition;
+use futures_util::FutureExt;
 use pierre_config::environment::ChannelCredentials;
 use pierre_core::models::SUPPORTED_LOCALES;
 use pierre_services::messenger_persistent_menu::{publish_messenger_menu, MessengerPage};
@@ -25,7 +28,8 @@ use pierre_services::telegram_bot_commands::{
     publish_telegram_commands, publish_telegram_descriptions, telegram_description_calls,
     CommandScope, TelegramBot, PERSONAL_MARKER,
 };
-use tracing::warn;
+use tokio::time;
+use tracing::{error, info, warn};
 
 use crate::mcp::resources::ServerContext;
 
@@ -61,23 +65,53 @@ impl ChannelMenuTargets {
     }
 }
 
-/// Start the publish of the catalogue `resources` dispatches to `targets`,
-/// detached: a slow or unreachable channel API must not stall the boot.
+/// How long the boot waits for the menu publish before binding without it.
 ///
-/// Does nothing when there is nothing to publish (see
-/// [`channel_menu_publish`]).
-pub fn spawn_channel_menu_publish(resources: &ServerContext, targets: ChannelMenuTargets) {
+/// A full publish is about a dozen sequential calls to the Bot API and one to
+/// the Graph API, a few seconds when both answer; twenty seconds leaves room
+/// for a slow channel API without letting an unreachable one hold the boot
+/// near Cloud Run's startup deadline.
+const BOOT_MENU_PUBLISH_BUDGET: Duration = Duration::from_secs(20);
+
+/// Publish the catalogue `resources` dispatches to `targets`, awaited within
+/// [`BOOT_MENU_PUBLISH_BUDGET`].
+///
+/// The server binary awaits this before it binds: startup is the one time
+/// Cloud Run guarantees the instance CPU under `cpu_idle` (ADR-037), so a
+/// publish detached past it would only progress while later requests are
+/// served, and die with an instance reaped first. A publish past its budget is
+/// dropped with a warning and the boot continues on the menus the channels
+/// already show; each call that fails is logged by its publisher. Does
+/// nothing when there is nothing to publish (see [`channel_menu_publish`]).
+pub async fn publish_channel_menus(resources: &ServerContext, targets: ChannelMenuTargets) {
     let Some(publish) = channel_menu_publish(resources, targets) else {
         return;
     };
-    let publish = tokio::spawn(publish);
-    // A panic in a detached task is otherwise swallowed, leaving a
-    // stale menu with nothing in the logs to explain it.
-    tokio::spawn(async move {
-        if let Err(e) = publish.await {
-            warn!(error = %e, "Telegram command-menu publish task failed");
+    if publish_within(publish, BOOT_MENU_PUBLISH_BUDGET).await {
+        info!("Channel command menus published");
+    }
+}
+
+/// Run `publish` to completion within `budget`; `false`, logged, when it ran
+/// out or panicked.
+///
+/// A panic is caught: the menus are not worth a boot, and the server binds
+/// whatever a channel API answered.
+async fn publish_within(publish: impl Future<Output = ()>, budget: Duration) -> bool {
+    match time::timeout(budget, AssertUnwindSafe(publish).catch_unwind()).await {
+        Ok(Ok(())) => true,
+        Ok(Err(_)) => {
+            error!("Channel command-menu publish panicked; booting without it");
+            false
         }
-    });
+        Err(_) => {
+            warn!(
+                budget_secs = budget.as_secs(),
+                "Channel command-menu publish ran past its boot budget; booting without it"
+            );
+            false
+        }
+    }
 }
 
 /// The publish of the catalogue `resources` dispatches to `targets`: every
@@ -170,4 +204,41 @@ pub fn channel_menu_publish(
             publish_messenger_menu(page, &messenger_commands).await;
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_publish_that_finishes_within_its_budget_is_reported_done() {
+        assert!(
+            publish_within(async {}, Duration::from_secs(5)).await,
+            "a publish that completes is reported done"
+        );
+    }
+
+    /// What a publisher that panics does; returning `()` gives the publish
+    /// future its output type.
+    fn publisher_panics() {
+        panic!("fixture: a publisher panics");
+    }
+
+    #[tokio::test]
+    async fn a_publish_that_panics_lets_the_boot_continue() {
+        assert!(
+            !publish_within(async { publisher_panics() }, Duration::from_secs(5)).await,
+            "bug: a panicking publish took the boot down or was reported done"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_publish_that_never_answers_lets_the_boot_continue() {
+        assert!(
+            !publish_within(future::pending(), Duration::from_millis(20)).await,
+            "a publish past its budget is dropped, not awaited forever"
+        );
+    }
 }

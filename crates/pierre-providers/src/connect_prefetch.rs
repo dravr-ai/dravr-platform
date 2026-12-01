@@ -21,6 +21,11 @@
 //! and then after the pre-fetch, never beside it. The health backfill waits on
 //! the same pre-fetch before its first read ([`PrefetchTicket::wait`]).
 //!
+//! The health backfill then holds the same key for as long as it reads the
+//! session ([`ConnectPrefetches::begin_after`]): it publishes no window, so a
+//! list read that arrives meanwhile waits for it and then reads live, after
+//! the backfill, never beside it (carnet#1920).
+//!
 //! The registry is per process, which is where the burst happens: the connect
 //! and the reads that follow it are one athlete's requests to one instance.
 
@@ -31,7 +36,7 @@ use std::time::Duration;
 
 use pierre_core::models::{Activity, TenantId};
 use tokio::sync::watch;
-use tokio::time;
+use tokio::{task, time};
 use uuid::Uuid;
 
 use crate::core::ActivityQueryParams;
@@ -195,6 +200,36 @@ impl ConnectPrefetches {
             key,
             sender,
         })
+    }
+
+    /// Register a read of `key` that must not run beside the one holding it,
+    /// once that one has finished.
+    ///
+    /// For a reader that publishes no window (the health backfill): while it
+    /// holds the ticket, a list read of the key waits for it, then reads live.
+    /// `None` when the holder is still running after [`PREFETCH_WAIT_CAP`]:
+    /// it is wedged, and the caller reads without the key, as a list read
+    /// does past the cap.
+    pub async fn begin_after(&self, key: PrefetchKey) -> Option<PrefetchTicket> {
+        let deadline = time::Instant::now() + PREFETCH_WAIT_CAP;
+        loop {
+            if let Some(ticket) = self.begin(key.clone()) {
+                return Some(ticket);
+            }
+            if time::Instant::now() >= deadline {
+                return None;
+            }
+            // `None` here: the key was freed between the two looks, and the
+            // next turn takes it.
+            if let Some(holder) = self.in_flight(&key) {
+                if time::timeout_at(deadline, holder.finished()).await.is_err() {
+                    return None;
+                }
+                // The holder publishes before it frees the key: a wait that
+                // returns at once yields until the key is free.
+                task::yield_now().await;
+            }
+        }
     }
 
     /// The pre-fetch of `key` still running, to wait on; `None` when none is.
@@ -379,6 +414,92 @@ mod tests {
         assert!(
             registry.begin(key).is_some(),
             "the key is free for the next connect"
+        );
+    }
+
+    /// The backfill takes the key only once the pre-fetch holding it has
+    /// finished, and a list read arriving while the backfill reads waits for
+    /// it and is then sent live, after it (carnet#1920).
+    #[tokio::test]
+    async fn a_list_read_waits_for_the_backfill_that_follows_the_prefetch() {
+        let registry = Arc::new(ConnectPrefetches::new());
+        let key = key();
+        let order = Arc::new(StdMutex::new(Vec::new()));
+        let log = |step: &'static str| {
+            order
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(step);
+        };
+
+        let prefetch = registry.begin(key.clone()).unwrap();
+        let backfill = tokio::spawn({
+            let (registry, key) = (Arc::clone(&registry), key.clone());
+            async move { registry.begin_after(key).await }
+        });
+        task::yield_now().await;
+        assert!(
+            !backfill.is_finished(),
+            "bug: the backfill took the key while the pre-fetch read the session"
+        );
+        log("prefetch finished");
+        prefetch.finish(Some(PrefetchedWindow::new(Vec::new(), 30, true)));
+        let held = backfill
+            .await
+            .unwrap()
+            .expect("bug: the backfill never took the freed key");
+        log("backfill took the key");
+
+        let reader = registry
+            .in_flight(&key)
+            .expect("bug: a list read finds no read in flight while the backfill reads");
+        let list_read = tokio::spawn({
+            let order = Arc::clone(&order);
+            async move {
+                let window = reader.finished().await;
+                order
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push("list read went live");
+                window
+            }
+        });
+        task::yield_now().await;
+        log("backfill finished");
+        drop(held);
+
+        assert!(
+            list_read.await.unwrap().is_none(),
+            "bug: the backfill handed the list read a window it never read"
+        );
+        assert_eq!(
+            *order.lock().unwrap_or_else(PoisonError::into_inner),
+            [
+                "prefetch finished",
+                "backfill took the key",
+                "backfill finished",
+                "list read went live"
+            ],
+            "bug: the list read and the backfill read the session together"
+        );
+        assert!(registry.in_flight(&key).is_none(), "the key is freed");
+    }
+
+    /// A holder wedged past the cap does not hold the backfill forever: it
+    /// reads without the key, as a list read does.
+    #[tokio::test(start_paused = true)]
+    async fn a_wedged_holder_releases_the_backfill_at_the_cap() {
+        let registry = ConnectPrefetches::new();
+        let key = key();
+        let wedged = registry.begin(key.clone()).unwrap();
+        assert!(
+            registry.begin_after(key.clone()).await.is_none(),
+            "bug: the backfill took a key a live holder still held"
+        );
+        drop(wedged);
+        assert!(
+            registry.begin_after(key).await.is_some(),
+            "bug: a freed key was refused"
         );
     }
 }

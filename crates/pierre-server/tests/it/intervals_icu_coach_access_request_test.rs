@@ -51,8 +51,10 @@ use pierre_core::models::{
 use pierre_email::templates::CoachAccessOrigin;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_providers::ProviderRegistry;
+use pierre_routes_auth::coach_access_probe::{CoachAccessProbeRunner, InProcessCoachAccessProbes};
 use pierre_routes_auth::AuthRoutes;
 use pierre_routes_groups::GroupRoutes;
+use pierre_runtime_context::DataContext;
 use pierre_services::admin_ops::set_user_manages_roster;
 use pierre_services::analytics::resolve_user_email;
 use pierre_services::coach_access::{decline, grant, request_access, RequestOutcome};
@@ -63,6 +65,7 @@ use pierre_test_support::delegation::{create_coachless_group, create_group_agent
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::time::sleep;
+use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 /// The coach's own Intervals.icu athlete id.
@@ -173,6 +176,8 @@ struct Person {
 struct World {
     res: Arc<ServerContext>,
     registry: Arc<ProviderRegistry>,
+    /// Where a link's probe runs, reading through `registry`.
+    probe_tracker: TaskTracker,
     api: Api,
 }
 
@@ -187,6 +192,7 @@ impl World {
         Self {
             res: create_test_server_resources().await.unwrap(),
             registry: Arc::new(registry),
+            probe_tracker: TaskTracker::new(),
             api,
         }
     }
@@ -334,6 +340,22 @@ impl World {
             .unwrap();
         let mut context = self.res.auth_routes_context();
         context.provider_registry = Arc::clone(&self.registry);
+        // The probe a link queues reads through the server's data context,
+        // which is the same registry in production; here it must read the
+        // stand-in too.
+        let mut data = DataContext::new(
+            Arc::clone(context.data.database()),
+            Arc::clone(context.data.repos()),
+            Arc::clone(context.data.cache()),
+            Arc::clone(&self.registry),
+        );
+        if let Ok(purge) = context.data.provider_purge() {
+            data = data.with_provider_purge(Arc::clone(purge));
+        }
+        context.coach_access_probes = Arc::new(InProcessCoachAccessProbes::new(
+            CoachAccessProbeRunner::new(data, None, Arc::clone(&context.config)),
+            self.probe_tracker.clone(),
+        ));
         (AuthRoutes::routes(context), format!("Bearer {token}"))
     }
 

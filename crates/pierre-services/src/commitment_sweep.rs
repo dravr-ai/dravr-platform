@@ -25,11 +25,17 @@
 //!   fetches. An athlete who promised something and then never opened the app
 //!   has an empty window that means "we do not know", not "they did nothing".
 //!   A shortfall is only labeled once a successful fetch has covered the
-//!   window's end — otherwise the row defers, an [`ActivityRefresher`] is
-//!   asked to fetch the window from the athlete's connected providers, and
-//!   the next tick reads the warmed cache. A row whose data never catches up
-//!   (a dead provider connection, say) expires unlabeled after
-//!   [`SWEEP_STALENESS_SECS`] rather than guessing.
+//!   window's end — otherwise the row defers, an [`ActivityRefresher`]
+//!   fetches the window from the athlete's connected providers inside the
+//!   tick, and the next tick reads the warmed cache. The refresh is awaited,
+//!   never spawned, so it ends with the tick that asked for it, under that
+//!   tick's ledger lease and panic catch: a detached task outliving the tick
+//!   is what an instance billed for CPU only while it serves a request
+//!   (ADR-037) leaves stalled and loses with the instance. Each refresh is bounded by
+//!   [`ActivityRefresher::refresh_timeout`] and the tick by
+//!   [`TICK_REFRESH_BUDGET`], so one slow athlete cannot stall the batch. A
+//!   row whose data never catches up (a dead provider connection, say)
+//!   expires unlabeled after [`SWEEP_STALENESS_SECS`] rather than guessing.
 //! - **Cadence.** One verdict per athlete per [`REPORT_CADENCE_SECS`]. A message
 //!   for every missed commitment is a reason to mute the agent; the value is in
 //!   being noticed, not in being scolded.
@@ -43,6 +49,8 @@
 use std::env;
 use std::sync::Arc;
 use std::time::Duration;
+
+use tokio::time::{self, Instant};
 
 use crate::periodic::spawn_periodic;
 use crate::provider_notice::under_ai_consent;
@@ -82,6 +90,29 @@ const ACTIVITY_SCAN_LIMIT: i64 = 200;
 /// fresh data — typically a dead provider connection — and closing out
 /// unlabeled is then honest, not impatient.
 pub const SWEEP_STALENESS_SECS: i64 = 7 * 24 * 3600;
+
+/// How long one athlete's refresh may run inside a tick unless its
+/// [`ActivityRefresher`] says otherwise.
+///
+/// A refresh walks every provider the athlete has connected, and a session
+/// read signs in as the athlete, so a healthy one takes seconds and a stuck
+/// one can hang for as long as the provider lets it. Past this the refresh is
+/// dropped (its in-flight slot is released with it), the row stays deferred,
+/// and the next athlete's turn comes. It sits above the session-read client's
+/// own 330 s bound on one list read, so a slow but healthy browser-session
+/// read finishes instead of being cut on every tick until its commitment
+/// expires unlabeled; [`TICK_REFRESH_BUDGET`] still bounds the tick as a whole.
+pub const DEFAULT_REFRESH_TIMEOUT: Duration = Duration::from_secs(360);
+
+/// How much time one tick may spend on refreshes in all.
+///
+/// The tick holds its ledger lease for 15 minutes (`periodic::TICK_LEASE`),
+/// and a batch of [`DEFAULT_BATCH_SIZE`] cold athletes at
+/// [`DEFAULT_REFRESH_TIMEOUT`] each would outlast it, letting a second
+/// instance start the same tick. Once this is spent, the remaining
+/// deferrals defer without a refresh and are refreshed on a later tick: the
+/// due scan is oldest-first, so each tick works further down the queue.
+pub const TICK_REFRESH_BUDGET: Duration = Duration::from_mins(10);
 
 /// How long a labeled verdict may wait for a delivery route before it is
 /// dropped. "You missed two runs" is worth saying on Monday and embarrassing a
@@ -154,9 +185,12 @@ pub struct SweepOutcome {
     pub reported: usize,
     /// Verdicts held back by the cadence cap or a closed delivery route.
     pub held: usize,
-    /// Background activity refreshes started for athletes whose data had not
+    /// Activity refreshes this tick ran for athletes whose data had not
     /// caught up with a closed window.
     pub refreshes: usize,
+    /// Refreshes cut short by their timeout, or not run because the tick's
+    /// [`TICK_REFRESH_BUDGET`] was spent. Each row stays deferred.
+    pub refreshes_cut: usize,
     /// Per-row failures — each is logged and skipped, never fatal to the tick.
     pub errors: usize,
 }
@@ -176,27 +210,74 @@ pub trait CommitmentReporter: Send + Sync {
     async fn report(&self, commitment: &Commitment) -> Option<String>;
 }
 
-/// Requests a background refresh of an athlete's activity data when the sweep
-/// finds their cache has not caught up with a closed commitment window.
+/// Refreshes an athlete's activity data when the sweep finds their cache has
+/// not caught up with a closed commitment window.
 ///
 /// Implemented in `pierre-server`, where the provider fetch machinery lives;
 /// this crate can read the activity cache but cannot reach a provider. The
 /// implementation fetches the window from **every** provider the athlete has
-/// connected through the same authenticated path a chat turn uses, starts no
+/// connected through the same authenticated path a chat turn uses, runs no
 /// second refresh while one runs, and writes through to the cache — the warmed cache
 /// (and its fetch-freshness mark) is what lets a later tick label the row
 /// instead of deferring it into expiry.
 #[async_trait]
 pub trait ActivityRefresher: Send + Sync {
-    /// Request a refresh of the athlete's activity data covering the window
-    /// that starts at `window_start`. Returns `true` when a new background
-    /// refresh was started, `false` when one was already in flight.
-    async fn request_refresh(
+    /// Refresh the athlete's activity data covering the window that starts at
+    /// `window_start`, returning once the fetch is done. Returns `true` when
+    /// this call ran the refresh, `false` when one was already in flight for
+    /// the athlete.
+    ///
+    /// The sweep drops the future at [`Self::refresh_timeout`], so whatever
+    /// the refresh holds (its in-flight slot above all) must be released on
+    /// drop.
+    async fn refresh_window(
         &self,
         user_id: Uuid,
         tenant_id: &TenantId,
         window_start: Timestamp,
     ) -> bool;
+
+    /// The longest one refresh may run inside a tick — the implementation
+    /// knows how slow its providers can be.
+    fn refresh_timeout(&self) -> Duration {
+        DEFAULT_REFRESH_TIMEOUT
+    }
+}
+
+/// The refresher a tick runs, and when its refresh time is spent.
+struct RefreshPass<'tick> {
+    refresher: &'tick dyn ActivityRefresher,
+    deadline: Instant,
+}
+
+impl RefreshPass<'_> {
+    /// Refresh the athlete's window inside the tick, bounded by the
+    /// refresher's timeout and what is left of the tick's budget.
+    async fn run(
+        &self,
+        commitment: &Commitment,
+        user_id: Uuid,
+        tenant_id: &TenantId,
+        outcome: &mut SweepOutcome,
+    ) {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            debug!(commitment_id = %commitment.id, "tick refresh budget spent; refreshing on a later tick");
+            outcome.refreshes_cut += 1;
+            return;
+        }
+        let refresh = self
+            .refresher
+            .refresh_window(user_id, tenant_id, commitment.window_start);
+        match time::timeout(self.refresher.refresh_timeout().min(left), refresh).await {
+            Ok(true) => outcome.refreshes += 1,
+            Ok(false) => {}
+            Err(_) => {
+                warn!(commitment_id = %commitment.id, "commitment refresh timed out; the row stays deferred");
+                outcome.refreshes_cut += 1;
+            }
+        }
+    }
 }
 
 /// Run one sweep + report pass.
@@ -215,7 +296,11 @@ pub async fn tick(
     batch_size: i64,
 ) -> AppResult<SweepOutcome> {
     let mut outcome = SweepOutcome::default();
-    sweep_due(repos, refresher, now, batch_size, &mut outcome).await?;
+    let refresh = refresher.map(|refresher| RefreshPass {
+        refresher,
+        deadline: Instant::now() + TICK_REFRESH_BUDGET,
+    });
+    sweep_due(repos, refresh.as_ref(), now, batch_size, &mut outcome).await?;
     report_labeled(repos, reporter, now, batch_size, &mut outcome).await?;
     Ok(outcome)
 }
@@ -223,7 +308,7 @@ pub async fn tick(
 /// Pass 1 — count due commitments and record their verdicts.
 async fn sweep_due(
     repos: &RepositoryRegistry,
-    refresher: Option<&dyn ActivityRefresher>,
+    refresh: Option<&RefreshPass<'_>>,
     now: Timestamp,
     batch_size: i64,
     outcome: &mut SweepOutcome,
@@ -249,7 +334,7 @@ async fn sweep_due(
                 tenant_id.as_uuid(),
                 user_id,
                 sweep_one(
-                    repos, refresher, commitment, user_id, &tenant_id, now, outcome,
+                    repos, refresh, commitment, user_id, &tenant_id, now, outcome,
                 ),
             ),
         )
@@ -383,7 +468,7 @@ async fn write_verdict(
 /// Count one commitment and write its verdict, or leave it open to retry.
 async fn sweep_one(
     repos: &RepositoryRegistry,
-    refresher: Option<&dyn ActivityRefresher>,
+    refresh: Option<&RefreshPass<'_>>,
     commitment: &Commitment,
     user_id: Uuid,
     tenant_id: &TenantId,
@@ -404,15 +489,10 @@ async fn sweep_one(
             Shortfall::Defer => {
                 outcome.deferred += 1;
                 // Nothing else warms the cache for an athlete who never opens
-                // a chat — ask for the window to be fetched so the next tick
-                // can label instead of deferring into expiry.
-                if let Some(refresher) = refresher {
-                    if refresher
-                        .request_refresh(user_id, tenant_id, commitment.window_start)
-                        .await
-                    {
-                        outcome.refreshes += 1;
-                    }
+                // a chat — fetch the window so the next tick can label
+                // instead of deferring into expiry.
+                if let Some(refresh) = refresh {
+                    refresh.run(commitment, user_id, tenant_id, outcome).await;
                 }
                 return;
             }
@@ -660,6 +740,7 @@ pub fn spawn_commitment_sweep(
                         reported = outcome.reported,
                         held = outcome.held,
                         refreshes = outcome.refreshes,
+                        refreshes_cut = outcome.refreshes_cut,
                         errors = outcome.errors,
                         "commitment sweep tick complete"
                     );

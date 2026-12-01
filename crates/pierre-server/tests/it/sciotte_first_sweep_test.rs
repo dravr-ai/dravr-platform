@@ -57,18 +57,17 @@ use pierre_routes_auth::FirstSyncHook;
 use pierre_tool_runtime::capture_sweep::{
     refresh_captures, ConnectionRefresh, RefreshOutcome, SweepBudget, SweepSelection,
 };
-use pierre_tool_runtime::commitment_refresh::spawn_commitment_activity_refresh;
+use pierre_tool_runtime::commitment_refresh::refresh_commitment_activities;
 use pierre_tool_runtime::group_fitness::fetch_member_snapshots;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use secrecy::SecretString;
 use serde_json::json;
 use tokio::net::TcpListener;
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::common;
-use crate::helpers::notify_capture::{capture_logs, named};
 use crate::helpers::sciotte_mock::seed_sciotte_session;
 use crate::messaging_fixtures::{CapturingChannel, FakeResolver};
 use crate::recording_post::RecordingPost;
@@ -674,10 +673,6 @@ async fn a_group_member_read_reads_the_session_once_and_never_writes_it_under_th
     );
 }
 
-/// The line the commitment refresh logs once it walked every connection.
-const COMMITMENT_REFRESH_DONE: &str =
-    "Commitment refresh: fetched the commitment window across connected providers";
-
 /// A commitment refresh of an athlete holding both reads the session alone:
 /// the grant's name resolves to the session, so walking it too read the
 /// session a second time. The session is read once, Strava's API is never
@@ -687,24 +682,17 @@ async fn a_commitment_refresh_reads_the_session_once_and_never_the_api() {
     let w = world().await;
     let (user_id, tenant) = athlete_with_both(&w.resources).await;
     let runtime: Arc<dyn ToolRuntime> = w.resources.clone();
-    let (events, _guard) = capture_logs();
 
     assert!(
-        spawn_commitment_activity_refresh(
-            Arc::clone(&runtime),
+        refresh_commitment_activities(
+            &runtime,
             user_id,
             tenant,
             (Timestamp::now() - Elapsed::days(7)).epoch_seconds(),
-        ),
+        )
+        .await,
         "fixture: no refresh is in flight for this athlete"
     );
-    let finished = timeout(StdDuration::from_secs(20), async {
-        while named(&events, COMMITMENT_REFRESH_DONE).is_empty() {
-            sleep(StdDuration::from_millis(20)).await;
-        }
-    })
-    .await;
-    assert!(finished.is_ok(), "the refresh walked every connection");
 
     assert_eq!(
         w.reader.reads(),

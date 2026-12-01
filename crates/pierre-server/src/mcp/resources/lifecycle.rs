@@ -314,8 +314,8 @@ impl ServerContext {
         // Falls back to compile-time defaults if the row is absent or invalid;
         // the chat pipeline reads compaction + Tier 6 guardrails through this
         // registry, `PUT /admin/settings/harness` calls `install` on it after
-        // persisting a new document, and `start_settings_poll` keeps every other
-        // instance converged on the row.
+        // persisting a new document, and `SettingsFreshness` keeps every other
+        // instance converged on the row, re-read by the first request past its bound.
         let harness_config_registry =
             Arc::new(HarnessConfigRegistry::from_database(&database_arc).await);
 
@@ -324,7 +324,7 @@ impl ServerContext {
         // Every dispatch point reads the effective Arc<Guardian> through the
         // ServerContext ToolRuntime override, `PUT /admin/settings/guardian` calls
         // `install` on it after persisting a new document, and
-        // `start_settings_poll` keeps every other instance converged on the row.
+        // `SettingsFreshness` keeps every other instance converged on the row.
         let guardian_config_registry =
             Arc::new(GuardianConfigRegistry::from_database(&database_arc).await);
 

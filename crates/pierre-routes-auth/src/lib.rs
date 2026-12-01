@@ -80,6 +80,9 @@ mod card_backend;
 /// Where a provider card's history stands.
 mod card_history;
 mod card_seats;
+/// The roster probe an Intervals.icu key link owes, queued to run in a request
+/// of its own (carnet#1920).
+pub mod coach_access_probe;
 /// The `provider.connect_failed` event every sign-in path reports through.
 mod connect_failure;
 /// What a provider connect owes after it answers, queued to run in a request
@@ -307,6 +310,10 @@ pub struct AuthRoutesContext {
     /// Cloud Tasks delivery where turns run on Cloud Tasks, a task in the
     /// process elsewhere.
     pub connect_follow_ups: Arc<dyn connect_follow_up::ConnectFollowUps>,
+    /// Queues the roster probe an Intervals.icu key link owes (carnet#1920):
+    /// a Cloud Tasks delivery where turns run on Cloud Tasks, a task in the
+    /// process elsewhere and wherever the queue refuses it.
+    pub coach_access_probes: Arc<dyn coach_access_probe::CoachAccessProbes>,
 }
 
 impl fmt::Debug for AuthRoutesContext {
@@ -340,6 +347,7 @@ impl fmt::Debug for AuthRoutesContext {
         #[cfg(feature = "provider-sciotte")]
         debug.field("sign_in_follow_ups", &self.sign_in_follow_ups);
         debug.field("connect_follow_ups", &self.connect_follow_ups);
+        debug.field("coach_access_probes", &self.coach_access_probes);
         debug.finish_non_exhaustive()
     }
 }

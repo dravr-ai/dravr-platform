@@ -212,6 +212,10 @@ pub mod sign_in_follow_up;
 #[cfg(feature = "protocol-rest")]
 pub mod connect_follow_up;
 
+/// Queues the roster probe an Intervals.icu key link owes (carnet#1920).
+#[cfg(feature = "protocol-rest")]
+pub(crate) mod coach_access_probe;
+
 /// Queues the website's docs sign-in link as a Cloud Tasks delivery
 /// (carnet#1352).
 #[cfg(feature = "client-admin-api")]
@@ -258,8 +262,8 @@ pub mod seat_reclaim_worker;
 /// Assembles and starts the one retention sweep of provider data (carnet#1482).
 pub mod retention_sweep_worker;
 
-/// Per-instance poll that keeps the Guardian and harness policy converged on the database
-pub mod settings_poll;
+/// Request-driven re-read that keeps the Guardian and harness policy converged on the database
+pub mod settings_freshness;
 
 /// The periodic walk of each Strava athlete's history that seeds their
 /// all-time best efforts before any is announced (carnet#582).

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use dravr_enforme::{EnformeError, SyncOrchestrator};
 use pierre_database::RepositoryRegistry;
 use pierre_providers::backend_resolver;
+use pierre_providers::connect_prefetch::{ConnectPrefetches, PrefetchKey, PrefetchTicket};
 use pierre_providers::request_budget::in_background;
 use pierre_services::health_sync::{sync_error_is_push_stand_down, wellness_pull_stands_down};
 use pierre_services::provider_refresh::token_tenant;
@@ -34,7 +35,12 @@ use crate::first_sync::{backfill_verdict, BackfillVerdict, FirstSyncSlot};
 /// A sign-in connect queues its follow-up only once the activity pre-fetch it
 /// started on the same session has finished, so the backfill never reads the
 /// session beside it: each read is a browser on the session-read service, and
-/// a connect that fires both at once sheds its own reads (carnet#736).
+/// a connect that fires both at once sheds its own reads (carnet#736). For
+/// as long as it reads a session, the backfill holds the connection's key in
+/// the same per-connection registry the pre-fetch held
+/// ([`ConnectPrefetches::begin_after`]), so a list read that arrives after the
+/// pre-fetch has finished waits for the backfill and reads after it, never
+/// beside it (carnet#1920).
 ///
 /// A backfill that lands records is reported to the [`crate::FirstSyncHook`]
 /// as the athlete's data landing (carnet#831); whether it is their first is
@@ -95,6 +101,7 @@ impl HealthBackfill {
         if wellness_pull_stands_down(&self.repos, &self.user_id, &self.provider).await {
             return;
         }
+        let session = self.hold_session().await;
         info!(
             user_id = %self.user_id,
             provider = %self.provider,
@@ -104,12 +111,31 @@ impl HealthBackfill {
             .orchestrator
             .sync_user(&self.user_id, &self.provider)
             .await;
+        // The session is free before the report: the history walk it starts
+        // reads the session next.
+        drop(session);
         self.report(outcome.as_ref().map(|landed| {
             landed
                 .records_created
                 .saturating_add(landed.records_updated)
         }))
         .await;
+    }
+
+    /// Hold the connection's key in the connect registry while the backfill
+    /// reads its session, once any read holding it has finished; `None` when
+    /// the sync reads an API rather than a session (an API serves reads side
+    /// by side), the connection has no token row, or the holder is wedged.
+    async fn hold_session(&self) -> Option<PrefetchTicket> {
+        let backend = backend_resolver::sync_backend(&self.provider);
+        if !backend_resolver::is_mirror_backend(&backend) {
+            return None;
+        }
+        let user_id = Uuid::parse_str(&self.user_id).ok()?;
+        let tenant = token_tenant(&self.repos.auth_repos(), user_id, &backend).await?;
+        ConnectPrefetches::global()
+            .begin_after(PrefetchKey::new(tenant, user_id, backend))
+            .await
     }
 
     /// Report a finished backfill, `Ok` with the records it landed: a failure
@@ -276,6 +302,67 @@ mod tests {
             settle_failed_backfill(&repos, &session_only.to_string(), "garmin", &push_fed).await,
             FailedBackfill::Failed(BackfillVerdict::FailedUntold),
             "bug: no grant serves this athlete, so the error is a failure, and an untold one"
+        );
+    }
+
+    /// carnet#1920: a session backfill holds the connection's key in the
+    /// connect registry, so a list read of that session finds a read in
+    /// flight and waits for it; the key is free once the backfill lets go.
+    #[tokio::test]
+    async fn a_session_backfill_holds_the_connection_a_list_read_waits_on() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let (athlete, tenant) = create_athlete(&repos).await.unwrap();
+        connect_garmin_session(&repos, athlete, tenant)
+            .await
+            .unwrap();
+        let backfill = HealthBackfill {
+            orchestrator: Arc::new(PierreSyncStorage::new(&repos))
+                .build_orchestrator(None, WellnessOrigins::default(), None)
+                .unwrap(),
+            repos: Arc::clone(&repos),
+            notices: SyncFailureNotices::new(Arc::clone(&repos.provider_connections), None),
+            first_sync: FirstSyncSlot::default(),
+            user_id: athlete.to_string(),
+            provider: "garmin".to_owned(),
+        };
+        let key = PrefetchKey::new(tenant, athlete, SESSION_BACKEND);
+
+        let held = backfill
+            .hold_session()
+            .await
+            .expect("bug: the session backfill read without holding its connection");
+        assert!(
+            ConnectPrefetches::global().in_flight(&key).is_some(),
+            "bug: a list read of the session finds nothing to wait on during the backfill"
+        );
+        drop(held);
+        assert!(
+            ConnectPrefetches::global().in_flight(&key).is_none(),
+            "bug: the backfill pinned the connection after it finished"
+        );
+    }
+
+    /// An API's backfill holds nothing: an API serves reads side by side, and
+    /// a list read must not wait on it.
+    #[tokio::test]
+    async fn an_api_backfill_holds_no_connection() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let (athlete, _) = create_athlete(&repos).await.unwrap();
+        let backfill = HealthBackfill {
+            orchestrator: Arc::new(PierreSyncStorage::new(&repos))
+                .build_orchestrator(None, WellnessOrigins::default(), None)
+                .unwrap(),
+            repos: Arc::clone(&repos),
+            notices: SyncFailureNotices::new(Arc::clone(&repos.provider_connections), None),
+            first_sync: FirstSyncSlot::default(),
+            user_id: athlete.to_string(),
+            provider: "whoop".to_owned(),
+        };
+        assert!(
+            backfill.hold_session().await.is_none(),
+            "bug: an API backfill made list reads wait on it"
         );
     }
 }

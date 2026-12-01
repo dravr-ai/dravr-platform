@@ -440,7 +440,7 @@ export const SCREEN_THEORY: Readonly<Record<string, ScreenTheory>> = {
       'The document is one row, system_settings harness_config. "persisted" means the row exists; "default" means it does not and the compiled defaults apply. A row that does not parse shows this instance\'s copy with the reason.',
       "Compaction: summarize when the conversation exceeds max_messages or its estimated tokens reach warn; drop the oldest turns with no summary when they reach emergency.",
       "Guardrails: a blocked topic found anywhere in a reply (case-insensitive) replaces the whole reply; a disclaimer trigger word in the reader's locale prepends that locale's disclaimer.",
-      "Save: validated, then written by compare-and-set on the last updated_at; a stale save gets a 409 and writes nothing. The instance that saves applies it at once; the others on their settings poll, 30 seconds by default.",
+      "Save: validated, then written by compare-and-set on the last updated_at; a stale save gets a 409 and writes nothing. The instance that saves applies it at once; the others on the first request each serves once its copy is 30 seconds old, by default.",
       "Reading needs configuration rights and saving needs the right to manage configuration; every admin holds both. A service token also needs the super-admin flag or no tenant binding: one scoped to a tenant is refused. Per-tenant overrides do not exist. Every save is recorded in the audit trail.",
     ],
     since: BEFORE_IMPORT,

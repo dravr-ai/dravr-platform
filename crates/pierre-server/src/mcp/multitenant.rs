@@ -59,6 +59,7 @@ use crate::routes::{
     coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes, onboarding::OnboardingRoutes,
     session_landings::internal_landing_routes, viz::VizRoutes,
 };
+use crate::services::settings_freshness::{settings_freshness_middleware, SettingsFreshness};
 #[cfg(feature = "client-messaging")]
 use crate::services::user_approval_notifier::ApprovalNotifier;
 use axum::body::Body;
@@ -419,8 +420,10 @@ impl ProviderToolRouter {
         // HEALTH ROUTES - Always enabled
         // ═══════════════════════════════════════════════════════════════
 
+        // Merged last, below the settings freshness layer: the startup probe
+        // and uptime checks never wait on a database read.
         let health_routes = Self::create_axum_health_routes();
-        let app = Router::new().merge(health_routes);
+        let app = Router::new();
 
         // ═══════════════════════════════════════════════════════════════
         // CLIENT-ADMIN-API ROUTES
@@ -840,6 +843,20 @@ impl ProviderToolRouter {
             use pierre_routes_groups::NotificationRoutes;
             app.merge(NotificationRoutes::routes(Arc::clone(resources)))
         };
+
+        // ═══════════════════════════════════════════════════════════════
+        // SETTINGS FRESHNESS LAYER
+        // ═══════════════════════════════════════════════════════════════
+        // The first request to find this instance's Guardian and harness
+        // policy older than its bound re-reads both rows before it runs, so
+        // an admin save on another instance reaches this one without a timer
+        // that would not tick between requests under `cpu_idle` (ADR-037).
+        let app = app
+            .layer(from_fn_with_state(
+                Arc::new(SettingsFreshness::of(resources)),
+                settings_freshness_middleware,
+            ))
+            .merge(health_routes);
 
         // ═══════════════════════════════════════════════════════════════
         // CSRF PROTECTION LAYER

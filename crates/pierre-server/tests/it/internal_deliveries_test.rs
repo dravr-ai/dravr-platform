@@ -56,9 +56,13 @@ mod delivered {
 
     impl Instance {
         async fn boot(label: &str) -> Self {
+            Self::boot_on(label, QueueStub::accepting()).await
+        }
+
+        /// The same instance, on `queue`.
+        async fn boot_on(label: &str, queue: Arc<QueueStub>) -> Self {
             let signer = Arc::new(TestSigner::generate());
             let jwks = signer.serve_jwks().await;
-            let queue = QueueStub::accepting();
             let runner =
                 cloud_tasks_turn_runner(&queue.serve().await, &jwks.url, Duration::from_secs(1));
             let resources = create_test_server_resources_with_chat_provider_and_runner(
@@ -529,4 +533,252 @@ mod delivered {
             "a token for another identity"
         );
     }
+
+    /// Await every task this instance spawned on its in-flight tracker.
+    #[cfg(feature = "protocol-rest")]
+    async fn drained(resources: &ServerContext) {
+        use tokio::time::{sleep, timeout};
+
+        timeout(Duration::from_secs(10), async {
+            while !resources.common.turns.is_empty() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the in-process work did not finish");
+    }
+
+    /// An Intervals.icu key link's roster probe is one task on the turns
+    /// queue, named for the athlete, the tenant and the account, so a double
+    /// submit is one task; nothing runs in the linking process, and the
+    /// delivery runs the probe inside its own request.
+    #[cfg(feature = "protocol-rest")]
+    #[tokio::test]
+    async fn a_coach_access_probe_is_queued_once_per_link_and_runs_when_delivered() {
+        use pierre_mcp_server::routes::messaging::MessagingRoutes;
+        use pierre_routes_auth::coach_access_probe::{CoachAccessProbe, COACH_ACCESS_PROBE_PATH};
+
+        let instance = Instance::boot("probe").await;
+        let probe = CoachAccessProbe::new(instance.user_id, instance.tenant, "i4242");
+        let probes = instance.resources.auth_routes_context().coach_access_probes;
+        probes.queue(probe.clone()).await;
+        probes.queue(probe.clone()).await;
+
+        let received = instance.queue.received();
+        assert_eq!(received.len(), 2, "each submit asks the queue");
+        for task in &received {
+            assert_eq!(
+                task.name(),
+                format!("{QUEUE}/tasks/{}", probe.task_id()),
+                "bug: a double submit of one link names two tasks"
+            );
+            assert_eq!(
+                task.url(),
+                format!("{TARGET}{COACH_ACCESS_PROBE_PATH}"),
+                "bug: the probe is not queued to its internal route"
+            );
+        }
+        assert!(
+            instance.resources.common.turns.is_empty(),
+            "bug: a queued probe also ran in the linking process"
+        );
+        let body = received[0].delivery_body();
+        let delivered: CoachAccessProbe = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(delivered, probe, "bug: the delivery carries another probe");
+
+        let router = MessagingRoutes::routes(Arc::clone(&instance.resources));
+        let (status, _) = instance
+            .deliver(router.clone(), COACH_ACCESS_PROBE_PATH, &body, false)
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "bug: an unsigned probe delivery runs"
+        );
+        let (status, answer) = instance
+            .deliver(router, COACH_ACCESS_PROBE_PATH, &body, true)
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "bug: a signed probe delivery is refused"
+        );
+        assert_eq!(
+            answer["status"], "done",
+            "bug: the probe delivery does not report done"
+        );
+    }
+
+    /// A probe the queue refuses is not lost: it runs in this process, on the
+    /// in-flight tracker the shutdown drain awaits.
+    #[cfg(feature = "protocol-rest")]
+    #[tokio::test]
+    async fn a_coach_access_probe_the_queue_refuses_runs_in_this_process() {
+        use pierre_routes_auth::coach_access_probe::CoachAccessProbe;
+
+        let instance = Instance::boot_on("probe-refused", QueueStub::refusing()).await;
+        instance
+            .resources
+            .auth_routes_context()
+            .coach_access_probes
+            .queue(CoachAccessProbe::new(
+                instance.user_id,
+                instance.tenant,
+                "i4242",
+            ))
+            .await;
+
+        assert_eq!(
+            instance.queue.received().len(),
+            1,
+            "the queue was asked first"
+        );
+        assert_eq!(
+            instance.resources.common.turns.len(),
+            1,
+            "bug: a probe the queue refused is dropped, or runs off the in-flight tracker"
+        );
+        drained(&instance.resources).await;
+    }
+
+    /// A contremaitre push is answered with its sync queued as one task per
+    /// push, named for its head commit so a GitHub redelivery is the same
+    /// task; nothing syncs in the answering request, and the delivery is
+    /// verified like every internal one.
+    #[tokio::test]
+    async fn a_contremaitre_push_queues_its_sync_once_per_head_commit() {
+        use pierre_contremaitre::config::ContremaitreConfig;
+        use pierre_mcp_server::mcp::resources::ServerContext as Context;
+        use pierre_mcp_server::routes::contremaitre_webhook::routes;
+        use ring::hmac;
+
+        const SECRET: &str = "contremaitre-webhook-secret";
+        const HEAD: &str = "6113728f27ae82c7b1a177c8d03f9e96e0adf246";
+        const SYNC_PATH: &str = "/internal/contremaitre/sync";
+
+        let instance = Instance::boot("contremaitre").await;
+        let mut configured: Context = (*instance.resources).clone();
+        configured.mcp.contremaitre_config = Some(ContremaitreConfig {
+            repo: "dravr-ai/dravr-contremaitre".to_owned(),
+            branch: "main".to_owned(),
+            github_pat: "unused-by-a-queued-sync".to_owned(),
+            webhook_secret: SECRET.to_owned(),
+        });
+        let router = routes(Arc::new(configured));
+
+        let push = serde_json::to_string(&json!({
+            "ref": "refs/heads/main",
+            "after": HEAD,
+            "commits": [
+                { "added": ["prompts/system/a.md"], "modified": ["README.md"], "removed": [] },
+            ],
+        }))
+        .unwrap();
+        let key = hmac::Key::new(hmac::HMAC_SHA256, SECRET.as_bytes());
+        let signature = format!(
+            "sha256={}",
+            hex::encode(hmac::sign(&key, push.as_bytes()).as_ref())
+        );
+        // GitHub's first delivery and a redelivery of the same push.
+        for _ in 0..2 {
+            let status = AxumTestRequest::post("/webhooks/contremaitre")
+                .header("x-hub-signature-256", &signature)
+                .text(&push)
+                .send(router.clone())
+                .await
+                .status_code();
+            assert_eq!(status, StatusCode::OK, "bug: a signed push is refused");
+        }
+
+        let received = instance.queue.received();
+        assert_eq!(received.len(), 2, "each delivery asks the queue");
+        for task in &received {
+            assert_eq!(
+                task.name(),
+                format!("{QUEUE}/tasks/contremaitre-sync-{HEAD}"),
+                "bug: a redelivery of one push names another task"
+            );
+            assert_eq!(
+                task.url(),
+                format!("{TARGET}{SYNC_PATH}"),
+                "bug: the sync is not queued to its internal route"
+            );
+            assert_eq!(
+                task.delivery_body(),
+                json!({ "paths": ["prompts/system/a.md"] }),
+                "bug: the sync carries a path outside the catalogue, or loses one"
+            );
+        }
+        assert!(
+            instance.resources.common.turns.is_empty(),
+            "bug: a queued sync also ran in the answering process"
+        );
+
+        let body = received[0].delivery_body();
+        let (status, _) = instance.deliver(router, SYNC_PATH, &body, false).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "bug: an unsigned sync delivery runs"
+        );
+        // An instance with contremaitre off closes the task: nothing to sync.
+        let (status, answer) = instance
+            .deliver(
+                routes(Arc::clone(&instance.resources)),
+                SYNC_PATH,
+                &body,
+                true,
+            )
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "bug: a signed sync delivery is refused"
+        );
+        assert_eq!(
+            answer["status"], "unconfigured",
+            "bug: a delivery to an instance without contremaitre reports a sync"
+        );
+    }
+}
+
+/// Where work runs in-process (locally), a key link's roster probe runs on
+/// the in-flight tracker the shutdown drain awaits.
+#[cfg(feature = "protocol-rest")]
+#[tokio::test]
+async fn a_coach_access_probe_runs_in_process_where_turns_do() {
+    use pierre_core::models::TenantId;
+    use pierre_routes_auth::coach_access_probe::CoachAccessProbe;
+    use std::time::Duration;
+    use tokio::time::{sleep, timeout};
+    use uuid::Uuid;
+
+    use crate::common::create_test_server_resources;
+
+    let resources = create_test_server_resources().await.unwrap();
+    assert!(
+        resources.common.turn_runner.cloud_tasks().is_none(),
+        "the test server runs turns in-process"
+    );
+    resources
+        .auth_routes_context()
+        .coach_access_probes
+        .queue(CoachAccessProbe::new(
+            Uuid::new_v4(),
+            TenantId::from_uuid(Uuid::new_v4()),
+            "i4242",
+        ))
+        .await;
+    assert_eq!(
+        resources.common.turns.len(),
+        1,
+        "bug: the in-process probe did not start, or runs off the in-flight tracker"
+    );
+    timeout(Duration::from_secs(10), async {
+        while !resources.common.turns.is_empty() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the in-process probe did not finish");
 }

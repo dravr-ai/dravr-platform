@@ -1,5 +1,5 @@
 // ABOUTME: Pins that a Wahoo workout_summary webhook fetches the owner's workouts into the cache through the OAuth path
-// ABOUTME: and that the body's webhook_token gates it; drives /webhooks/wahoo/workouts against a mock Cloud API
+// ABOUTME: and that the body's webhook_token gates it; where Cloud Tasks delivers, the fetch runs in its own delivery
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -15,6 +15,10 @@
 #![allow(missing_docs)]
 
 use crate::common;
+use crate::helpers::cloud_tasks_stub::{
+    cloud_tasks_turn_runner, QueueStub, ReceivedTask, SERVICE_ACCOUNT, TARGET,
+};
+use crate::helpers::google_token::{GoogleClaims, TestSigner};
 use secrecy::SecretString;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -100,6 +104,50 @@ async fn context_pointed_at(api_base: &str, token: Option<&str>) -> Arc<ServerCo
     common::create_test_server_resources_with_config(config)
         .await
         .unwrap()
+}
+
+/// The same server, with turns on a Cloud Tasks runner over `queue` whose
+/// deliveries `signer` signs.
+async fn context_on_queue(
+    api_base: &str,
+    queue: &Arc<QueueStub>,
+    signer: &TestSigner,
+) -> Arc<ServerContext> {
+    let jwks = signer.serve_jwks().await;
+    let runner = cloud_tasks_turn_runner(&queue.serve().await, &jwks.url, Duration::from_secs(1));
+    let mut config = common::test_server_config_with_api_base("wahoo", api_base);
+    common::set_server_app(&mut config, "wahoo", "test_client", "test_secret");
+    config.webhooks.wahoo_token = Some(SecretString::from(PORTAL_TOKEN));
+    common::create_test_server_resources_with_config_and_runner(config, runner)
+        .await
+        .unwrap()
+}
+
+/// Deliver `task` to the webhook router as Cloud Tasks would, with a token
+/// minted for this service when `signer` is given.
+async fn deliver(
+    resources: &Arc<ServerContext>,
+    task: &ReceivedTask,
+    signer: Option<&TestSigner>,
+) -> StatusCode {
+    let path = task.url().trim_start_matches(TARGET).to_owned();
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(signer) = signer {
+        let token = signer.mint(&GoogleClaims::cloud_tasks(TARGET, SERVICE_ACCOUNT));
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    WebhookRoutes::routes(Arc::clone(resources))
+        .oneshot(
+            request
+                .body(Body::from(task.delivery_body().to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
 }
 
 /// Seed an OAuth-connected Wahoo athlete whose token carries `WAHOO_USER_ID`.
@@ -297,5 +345,139 @@ async fn a_malformed_body_is_a_bad_request() {
     assert_eq!(
         post_body(&resources, "not json".to_owned()).await,
         StatusCode::BAD_REQUEST
+    );
+}
+
+/// Where Cloud Tasks delivers, a summary queues the owner's fetch and runs
+/// none on the instance that answered Wahoo; a resent summary of the same
+/// workout names the same task, so the queue holds one; the delivery is
+/// refused without a token minted for this service, and a signed one fetches
+/// inside its own request.
+#[tokio::test]
+#[serial]
+async fn on_cloud_tasks_the_fetch_runs_in_its_own_delivery() {
+    let (api_base, hits) = mock_wahoo().await;
+    let queue = QueueStub::accepting();
+    let signer = TestSigner::generate();
+    let resources = context_on_queue(&api_base, &queue, &signer).await;
+    let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+
+    let summary = summary_event(PORTAL_TOKEN).to_string();
+    assert_eq!(post_body(&resources, summary.clone()).await, StatusCode::OK);
+    assert_eq!(post_body(&resources, summary).await, StatusCode::OK);
+    assert!(
+        resources.common.turns.is_empty(),
+        "bug: the answering instance spawned the fetch instead of queuing it"
+    );
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "bug: fetched before the delivery"
+    );
+
+    let received = queue.received();
+    assert_eq!(received.len(), 2, "one create per summary");
+    assert_eq!(
+        received[0].url(),
+        format!("{TARGET}/internal/provider-sync/wahoo"),
+        "bug: the fetch is not queued to its delivery route"
+    );
+    assert_eq!(
+        received[0].name(),
+        received[1].name(),
+        "bug: a resent summary of one workout queues a second fetch"
+    );
+    assert!(
+        !received[0].name().contains(&WAHOO_USER_ID.to_string()),
+        "bug: the task name carries the Wahoo user id"
+    );
+
+    assert_eq!(
+        deliver(&resources, &received[0], None).await,
+        StatusCode::UNAUTHORIZED,
+        "bug: a delivery without a token runs the fetch"
+    );
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "bug: a refused delivery fetched"
+    );
+
+    assert_eq!(
+        deliver(&resources, &received[0], Some(&signer)).await,
+        StatusCode::OK,
+        "a signed delivery closes its task"
+    );
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "bug: the delivery answered before its fetch ran"
+    );
+    assert_eq!(
+        cached_wahoo_ids(&resources, user_id, &tenant_id).await,
+        vec![WORKOUT_ID.to_string()],
+        "the delivered fetch writes the workout through to the cache"
+    );
+}
+
+/// A queue that refuses the enqueue leaves the fetch to this instance: the
+/// workout still lands, fetched on the drain-tracked spawner.
+#[tokio::test]
+#[serial]
+async fn a_refused_enqueue_fetches_on_this_instance() {
+    let (api_base, hits) = mock_wahoo().await;
+    let queue = QueueStub::refusing();
+    let signer = TestSigner::generate();
+    let resources = context_on_queue(&api_base, &queue, &signer).await;
+    let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+
+    let status = post_body(&resources, summary_event(PORTAL_TOKEN).to_string()).await;
+    assert_eq!(status, StatusCode::OK, "Wahoo is acknowledged all the same");
+    await_spawned_turns(&resources).await;
+
+    // The landed workout queues its own landing too, on the same queue.
+    let sync_creates = queue
+        .received()
+        .iter()
+        .filter(|task| task.url() == format!("{TARGET}/internal/provider-sync/wahoo"))
+        .count();
+    assert_eq!(sync_creates, 1, "the enqueue of the sync was tried once");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "bug: a refused enqueue lost the fetch"
+    );
+    assert_eq!(
+        cached_wahoo_ids(&resources, user_id, &tenant_id).await,
+        vec![WORKOUT_ID.to_string()],
+        "the workout lands through the in-process fetch"
+    );
+}
+
+/// With no Cloud Tasks runner the delivery route is not mounted: the fetch
+/// runs on the instance that answered, and nothing can be delivered.
+#[tokio::test]
+#[serial]
+async fn in_process_no_delivery_route_is_mounted() {
+    let (api_base, _hits) = mock_wahoo().await;
+    let resources = context_pointed_at(&api_base, Some(PORTAL_TOKEN)).await;
+    let status = WebhookRoutes::routes(Arc::clone(&resources))
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/internal/provider-sync/wahoo")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "owner_id": "1", "after": 0 }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "bug: a delivery route without a queue"
     );
 }

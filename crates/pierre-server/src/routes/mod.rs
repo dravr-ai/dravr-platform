@@ -123,6 +123,9 @@ pub mod api_keys;
 #[cfg(feature = "client-mcp-tokens")]
 pub mod user_mcp_tokens;
 
+/// An Intervals.icu key link's roster probe, as Cloud Tasks delivers it (carnet#1920)
+#[cfg(all(feature = "client-messaging", feature = "protocol-rest"))]
+pub(crate) mod coach_access_probe;
 /// A provider connect's follow-up, as Cloud Tasks delivers it (carnet#1352)
 #[cfg(all(feature = "client-messaging", feature = "protocol-rest"))]
 pub mod connect_follow_up;
