@@ -868,7 +868,7 @@ async fn answer_stored_turn(
         leak_replaced,
         post_processed
             .offers
-            .worded_in(&persisted_assistant_content),
+            .worded_in(&persisted_assistant_content, hooks.closing_card),
     )
     .await;
     let content_blocks = next_steps

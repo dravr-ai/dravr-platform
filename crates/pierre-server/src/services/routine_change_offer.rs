@@ -299,3 +299,106 @@ async fn release(resources: &ServerContext, routine: &Routine, lease: &str) {
         warn!(error = %e, routine_id = %routine.id, "Change offer: the week's claim was not released; no offer is made for a week");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use pierre_core::models::{BriefSettings, CustomRoutine, RoutineScope};
+    use uuid::Uuid;
+
+    use super::*;
+
+    /// A routine of `kind` in `state`, carrying a stored instruction and
+    /// `review` whatever its kind: the rule must turn a built-in away by its
+    /// kind, not because it happens to carry no instruction.
+    fn routine(kind: RoutineKind, state: RoutineState, review: Review) -> Routine {
+        Routine {
+            id: Uuid::new_v4(),
+            tenant_id: TenantId::generate(),
+            owner_user_id: Uuid::new_v4(),
+            kind,
+            scope: RoutineScope::Me,
+            trigger: None,
+            state,
+            next_slot: None,
+            next_fire: None,
+            deferrals: 0,
+            last_fired_at: None,
+            brief: BriefSettings::default(),
+            subject: None,
+            custom: Some(CustomRoutine {
+                instruction: "Tell me how my HRV moved this week.".to_owned(),
+                title: "HRV".to_owned(),
+                asks: false,
+                push: true,
+                review,
+            }),
+        }
+    }
+
+    #[test]
+    fn only_an_active_routine_built_with_the_agent_is_offered_a_change() {
+        let untouched = Review::default();
+        assert_eq!(
+            eligible(&routine(
+                RoutineKind::Custom,
+                RoutineState::Active,
+                untouched
+            )),
+            Some(untouched),
+            "bug: an active routine built with the agent is never offered a change"
+        );
+        for kind in RoutineKind::ALL {
+            if kind == RoutineKind::Custom {
+                continue;
+            }
+            assert_eq!(
+                eligible(&routine(kind, RoutineState::Active, untouched)),
+                None,
+                "bug: the built-in {kind:?} routine is offered a change"
+            );
+        }
+        assert_eq!(
+            eligible(&routine(
+                RoutineKind::Custom,
+                RoutineState::Paused,
+                untouched
+            )),
+            None,
+            "bug: a paused routine is offered a change"
+        );
+        let mut plain = routine(RoutineKind::Custom, RoutineState::Active, untouched);
+        plain.custom = None;
+        assert_eq!(
+            eligible(&plain),
+            None,
+            "bug: a routine with no stored instruction is offered a change"
+        );
+    }
+
+    #[test]
+    fn a_keep_and_three_offers_left_unanswered_end_the_offers() {
+        let offered = |offers: u8, open: bool, keep: bool| {
+            let review = Review {
+                since_ms: Some(1_800_000_000_000),
+                open,
+                offers,
+                keep,
+            };
+            eligible(&routine(RoutineKind::Custom, RoutineState::Active, review)).is_some()
+        };
+        assert!(
+            !offered(0, false, true) && !offered(1, true, true),
+            "bug: a routine its owner asked to keep is looked at for another offer"
+        );
+        // The third offer still waiting is looked at once more, so that its
+        // lapse is reported; once it is closed the offers have ended.
+        assert!(
+            offered(MAX_CHANGE_OFFERS - 1, false, false) && offered(MAX_CHANGE_OFFERS, true, false),
+            "bug: a routine under its three offers, or whose third still waits, is not looked at"
+        );
+        assert!(
+            !offered(MAX_CHANGE_OFFERS, false, false),
+            "bug: a fourth offer may be made after three were left unanswered"
+        );
+    }
+}
