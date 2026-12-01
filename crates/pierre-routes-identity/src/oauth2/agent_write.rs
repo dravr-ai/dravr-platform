@@ -166,7 +166,7 @@ fn target_html(target: &AgentWriteTarget, text: &ConsentText<'_>) -> String {
         .map(|field| text.html(&health_field_key(field), &[]))
         .collect();
     format!(
-        r#"<li><span class="grant-label">{label}</span> <span class="agent-write-fields">{} {}</span></li>"#,
+        r#"<li><span><span class="grant-label">{label}</span> <span class="agent-write-fields">{} {}</span></span></li>"#,
         text.html(KEY_AGENT_WRITE_FIELDS_TITLE, &[]),
         fields.join(", ")
     )
