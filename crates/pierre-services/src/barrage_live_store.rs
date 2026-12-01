@@ -58,6 +58,9 @@ use uuid::Uuid;
 use crate::activity_cache_sink::LiveCacheSink;
 use crate::barrage_keys::{memory_records, PlatformKeyed};
 
+mod source_kind;
+use source_kind::live_source;
+
 /// Records a termination walk reads per page of a source's athletes.
 const SOURCE_WALK_PAGE: u32 = 500;
 
@@ -266,27 +269,6 @@ struct Written<'write> {
     tenant_id: TenantId,
     provider: &'write str,
     activities: &'write [Activity],
-}
-
-/// `provider` as the live source its records are kept under.
-fn live_source(provider: &str) -> AppResult<LiveSource> {
-    match SourceKey::parse(provider)
-        .map_err(|e| AppError::invalid_input(format!("activity source {provider}: {e}")))?
-    {
-        SourceKey::Live(live) => Ok(live),
-        SourceKey::StravaArchive
-        | SourceKey::GarminArchive
-        | SourceKey::AppleHealthArchive
-        | SourceKey::CorosArchive
-        | SourceKey::WhoopArchive => Err(AppError::invalid_input(format!(
-            "{provider} is an archive: its records arrive through an import"
-        ))),
-        // A consent grant's log entries, an outside client's proposals, or
-        // an uploaded lab report's reviews: never an activity.
-        SourceKey::OAuthGrant | SourceKey::AgentWrite | SourceKey::LabDocument => Err(
-            AppError::invalid_input(format!("{provider} is not an activity source")),
-        ),
-    }
 }
 
 /// `activity_id` as an id barrage holds.
@@ -1128,31 +1110,6 @@ mod tests {
         assert!(
             stamped_after(written + Elapsed::microseconds(1), written),
             "bug: a copy stamped a microsecond later read as the write's own"
-        );
-    }
-
-    #[test]
-    fn only_a_live_source_keeps_live_records() {
-        assert!(
-            live_source("strava").is_ok(),
-            "bug: a live provider is refused"
-        );
-        let archive = live_source("strava_archive").map(|_| ()).unwrap_err();
-        assert!(
-            archive.to_string().contains("is an archive"),
-            "bug: an archive is not refused as one: {archive}"
-        );
-        let grant = live_source("oauth_grant").map(|_| ()).unwrap_err();
-        assert!(
-            grant.to_string().contains("not an activity source"),
-            "bug: a consent grant's log source is not refused as a non-activity source: {grant}"
-        );
-        let proposals = live_source("agent_write").map(|_| ()).unwrap_err();
-        assert!(
-            proposals
-                .to_string()
-                .contains("an outside client's proposals"),
-            "bug: an agent's proposals are not refused as a non-activity source: {proposals}"
         );
     }
 
