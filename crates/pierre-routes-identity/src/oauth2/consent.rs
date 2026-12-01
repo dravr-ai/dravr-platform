@@ -136,6 +136,23 @@ impl OAuth2Routes {
             Ok(user) => user,
             Err(answer) => return *answer,
         };
+        // The write step-up's detail the screen showed: over the client's
+        // live write child, as the screen resolved it.
+        let checked = match Self::over_live_write_child(
+            &context,
+            checked,
+            &request,
+            user_id,
+            tenant_id.clone(),
+        )
+        .await
+        {
+            Ok(checked) => checked,
+            Err(error) => {
+                let text = Self::reader_text(&context, &headers).await;
+                return Self::render_oauth_error_response(&error, &text);
+            }
+        };
         // The text the screen was rendered in for this user, which the
         // approval is recorded under.
         let text = ConsentText::for_reader(&context.strings, Some(&user.locale), &headers);

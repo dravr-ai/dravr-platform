@@ -159,15 +159,30 @@ impl ResolvedAgentWrite {
         Self::checked(wire)
     }
 
-    /// The detail a `health:write:<stream>` step-up asks for: every
-    /// proposable field of each stream, bound by the MCP package
-    /// (`sender_constraint: none`), `WRITE_STEP_UP_RECORDS_PER_DAY` a day
-    /// for 30 days.
+    /// The detail a `health:write:<stream>` step-up asks for, bound by the
+    /// MCP package (`sender_constraint: none`) for 30 days.
+    ///
+    /// The approved child replaces the client's `live` one, when it holds
+    /// one: its targets, with their own fields, and its rate are kept as the
+    /// athlete approved them, and only a stream it does not name is added,
+    /// with every proposable field. With no live child, each stream asks
+    /// every proposable field at `WRITE_STEP_UP_RECORDS_PER_DAY` a day. So an
+    /// approval never widens what the athlete approved, nor drops it.
     ///
     /// # Errors
-    /// `invalid_scope` for a stream no record of which can be proposed.
-    pub fn for_write_scope(streams: &[Stream]) -> Result<Self, OAuth2Error> {
-        let mut targets = Vec::with_capacity(streams.len());
+    /// `invalid_scope` for a stream no record of which can be proposed;
+    /// `invalid_authorization_details` when the union names more targets
+    /// than a detail may.
+    pub fn for_write_scope(streams: &[Stream], live: Option<&Self>) -> Result<Self, OAuth2Error> {
+        let kept = live.map_or(&[][..], |live| live.targets.as_slice());
+        let mut named: Vec<Stream> = kept.iter().map(|target| target.stream).collect();
+        let mut targets: Vec<TargetWire> = kept
+            .iter()
+            .map(|target| TargetWire {
+                stream: format!("{STREAM_NAME_PREFIX}{}", target.stream.name()),
+                fields: target.fields.iter().map(|f| (*f).to_owned()).collect(),
+            })
+            .collect();
         for stream in streams {
             let schema = row_schema(*stream).ok_or_else(|| {
                 OAuth2Error::invalid_scope(&format!(
@@ -175,12 +190,16 @@ impl ResolvedAgentWrite {
                     stream.name()
                 ))
             })?;
+            if named.contains(stream) {
+                continue;
+            }
+            named.push(*stream);
             targets.push(TargetWire {
                 stream: format!("{STREAM_NAME_PREFIX}{}", stream.name()),
                 fields: schema.fields.iter().map(|f| f.name.to_owned()).collect(),
             });
         }
-        let max_tier = streams
+        let max_tier = named
             .iter()
             .map(|stream| stream.tier())
             .max()
@@ -190,10 +209,13 @@ impl ResolvedAgentWrite {
             token_kind: "agent_write".to_owned(),
             targets,
             max_tier,
-            rate: AgentWriteRate {
-                records_per_day: WRITE_STEP_UP_RECORDS_PER_DAY,
-                requests_per_hour: None,
-            },
+            rate: live.map_or(
+                AgentWriteRate {
+                    records_per_day: WRITE_STEP_UP_RECORDS_PER_DAY,
+                    requests_per_hour: None,
+                },
+                Self::rate,
+            ),
             lifetime: WRITE_STEP_UP_LIFETIME.to_owned(),
             review: "owner_confirm".to_owned(),
             sender_constraint: SenderConstraint::None,
@@ -798,7 +820,8 @@ mod tests {
 
     #[test]
     fn a_write_step_up_asks_every_field_under_the_package() {
-        let write = ResolvedAgentWrite::for_write_scope(&[Stream::Labs, Stream::Sleep]).unwrap();
+        let write =
+            ResolvedAgentWrite::for_write_scope(&[Stream::Labs, Stream::Sleep], None).unwrap();
         assert_eq!(
             write.sender_constraint(),
             SenderConstraint::None,
@@ -827,8 +850,41 @@ mod tests {
             "bug: a write step-up does not ask every proposable field"
         );
         assert!(
-            ResolvedAgentWrite::for_write_scope(&[Stream::WorkoutRaw]).is_err(),
+            ResolvedAgentWrite::for_write_scope(&[Stream::WorkoutRaw], None).is_err(),
             "bug: a stream no record of which can be proposed was accepted"
+        );
+    }
+
+    #[test]
+    fn a_write_step_up_over_a_live_child_keeps_its_terms_and_adds_the_new_stream() {
+        let mut live = ResolvedAgentWrite::for_write_scope(&[Stream::Labs], None).unwrap();
+        live.targets[0].fields.truncate(3);
+        live.rate = AgentWriteRate {
+            records_per_day: 7,
+            requests_per_hour: Some(2),
+        };
+        let write =
+            ResolvedAgentWrite::for_write_scope(&[Stream::Labs, Stream::Sleep], Some(&live))
+                .unwrap();
+        assert_eq!(
+            write.target(Stream::Labs),
+            live.target(Stream::Labs),
+            "bug: the live child's labs fields were not kept"
+        );
+        assert_eq!(
+            write.target(Stream::Sleep).unwrap().fields.len(),
+            row_schema(Stream::Sleep).unwrap().fields.len(),
+            "bug: the new stream is not asked at every field"
+        );
+        assert_eq!(
+            write.rate(),
+            live.rate(),
+            "bug: the live child's rate was not kept"
+        );
+        let only_new = ResolvedAgentWrite::for_write_scope(&[Stream::Sleep], Some(&live)).unwrap();
+        assert!(
+            only_new.target(Stream::Labs).is_some(),
+            "bug: a step-up naming only the new stream dropped the live child's"
         );
     }
 }

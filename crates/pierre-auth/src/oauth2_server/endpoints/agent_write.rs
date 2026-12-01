@@ -1,16 +1,21 @@
 // ABOUTME: An authorization request's agent-write detail checked against the binding it asks for (owl PDPP §4.5, §5.1, §7.3)
-// ABOUTME: DPoP: its own profile grant bound to the agent-write resource; none: a child of the MCP package bound to /mcp or /a2a
+// ABOUTME: DPoP: its own profile grant; none: a child of the MCP package, a write step-up resolved over the live child it replaces
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use tracing::warn;
+use dravr_tronc::dates::Timestamp;
+use pierre_core::errors::AppResult;
+use pierre_core::models::OAuthClientGrant;
+use tracing::{error, warn};
+use uuid::Uuid;
 
-use super::OAuth2AuthorizationServer;
+use super::{CheckedAuthorization, OAuth2AuthorizationServer};
 use crate::oauth2_server::authorization_details::{
-    ResolvedAgentWrite, ResolvedDetails, SenderConstraint, AGENT_WRITE_SCOPE,
+    GrantDocument, ResolvedAgentWrite, ResolvedDetails, SenderConstraint, AGENT_WRITE_SCOPE,
 };
-use crate::oauth2_server::models::OAuth2Error;
+use crate::oauth2_server::models::{AuthorizeRequest, OAuth2Error};
+use crate::oauth2_server::step_up_scope;
 
 /// The refusal of an agent-write request while the consent screen cannot
 /// word one: the catalogue lacks its strings.
@@ -92,6 +97,109 @@ impl OAuth2AuthorizationServer {
             }
         }
         Ok(Some(write))
+    }
+
+    /// `checked`, the request `request` checked, with a write step-up's
+    /// detail resolved over the client's live write child of `user_id` in
+    /// `tenant_id`, once the athlete is known: the detail the consent screen
+    /// shows and the new child is minted with.
+    ///
+    /// The step-up's scope names only streams, and the child it approves
+    /// replaces the live one, so the live child's targets, fields and rate
+    /// are kept as approved and only a stream it does not name is asked at
+    /// the defaults ([`ResolvedAgentWrite::for_write_scope`]). A request that
+    /// is no write step-up, or a client with no live write child, is left as
+    /// checked.
+    ///
+    /// # Errors
+    /// `server_error` when the client's grants cannot be read;
+    /// `invalid_scope`, `invalid_authorization_details` or `invalid_target`
+    /// as the scope's own resolution refuses the detail.
+    pub async fn over_live_write_child(
+        &self,
+        mut checked: CheckedAuthorization,
+        request: &AuthorizeRequest,
+        user_id: Uuid,
+        tenant_id: &str,
+    ) -> Result<CheckedAuthorization, OAuth2Error> {
+        let Some(step_up) = step_up_scope::split(request.scope.as_deref())? else {
+            return Ok(checked);
+        };
+        if step_up.writes.is_empty() {
+            return Ok(checked);
+        }
+        let live = self
+            .live_write_child(&user_id.to_string(), tenant_id, &request.client_id)
+            .await
+            .map_err(|e| {
+                error!(user_id = %user_id, error = %e, "The live write child could not be read for a write step-up");
+                OAuth2Error::server_error("Failed to read the app's agent-write grant")
+            })?;
+        let Some(live) = live else {
+            return Ok(checked);
+        };
+        let write = ResolvedAgentWrite::for_write_scope(&step_up.writes, Some(&live))?;
+        checked.agent_write = self.bind_agent_write(
+            Some(write),
+            checked.details.is_some(),
+            checked.resource.as_deref(),
+            request.dpop_jkt.as_deref(),
+        )?;
+        Ok(checked)
+    }
+
+    /// The agent-write detail of the live write child under the client's
+    /// live read grant, `None` when it holds none.
+    async fn live_write_child(
+        &self,
+        user_id: &str,
+        tenant_id: &str,
+        client_id: &str,
+    ) -> AppResult<Option<ResolvedAgentWrite>> {
+        let now = Timestamp::now();
+        let Some(parent) = self
+            .live_read_parent(user_id, tenant_id, client_id, now)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let child = self
+            .oauth2_server
+            .find_write_child_grant(user_id, tenant_id, &parent.id)
+            .await?
+            .filter(|child| child.is_live_at(now));
+        Ok(child
+            .and_then(|child| child.authorization_details)
+            .as_deref()
+            .map(GrantDocument::from_document)
+            .transpose()?
+            .and_then(GrantDocument::agent_write))
+    }
+
+    /// The client's live read grant the athlete gave in `tenant_id`, most
+    /// recent first: the parent a step-up or a write child sits under. An
+    /// agent-write profile grant is never one.
+    ///
+    /// # Errors
+    /// A database error when the grants cannot be read.
+    pub async fn live_read_parent(
+        &self,
+        user_id: &str,
+        tenant_id: &str,
+        client_id: &str,
+        now: Timestamp,
+    ) -> AppResult<Option<OAuthClientGrant>> {
+        Ok(self
+            .oauth2_server
+            .list_client_grants(user_id, tenant_id)
+            .await?
+            .into_iter()
+            .filter(|grant| {
+                grant.client_id == client_id
+                    && grant.scope != AGENT_WRITE_SCOPE
+                    && grant.is_live_at(now)
+            })
+            .max_by_key(|grant| grant.granted_at))
     }
 
     /// The scope an authorization asking `details` and `write` carries.

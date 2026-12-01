@@ -868,3 +868,144 @@ async fn a_chat_turn_never_writes_under_a_package() {
     );
     assert_eq!(pending(&world).await, 0, "bug: a chat turn stored a record");
 }
+
+// ============================================================================
+// A write step-up over a live child keeps what the athlete approved
+// ============================================================================
+
+const SLEEP: &str = "health.vault.sleep.summary";
+
+/// The fields a write child's stored detail grants for `stream`, and its
+/// records a day.
+async fn child_terms(world: &World, parent: &str, stream: &str) -> (Vec<String>, u64) {
+    let child = world
+        .resources
+        .common
+        .repos
+        .oauth2_server
+        .find_write_child_grant(&world.user.id.to_string(), &world.tenant_id, parent)
+        .await
+        .unwrap()
+        .expect("a live write child");
+    let detail: Value =
+        serde_json::from_str(child.authorization_details.as_deref().unwrap()).unwrap();
+    let fields = detail[0]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["stream"] == stream)
+        .unwrap_or_else(|| panic!("bug: the child names no {stream}: {detail}"))["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field.as_str().unwrap().to_owned())
+        .collect();
+    (
+        fields,
+        detail[0]["rate"]["records_per_day"].as_u64().unwrap(),
+    )
+}
+
+/// Every proposable field of `stream`, as a write step-up asks it.
+fn every_field(stream: dravr_barrage::Stream) -> Vec<String> {
+    dravr_barrage::agent_write::row_schema(stream)
+        .unwrap()
+        .fields
+        .iter()
+        .map(|field| field.name.to_owned())
+        .collect()
+}
+
+/// Challenge a proposal into sleep under `bearer`, then approve the
+/// challenged scope after a fresh sign-in: the consent page.
+async fn step_up_for_sleep(world: &World, client: &Client, bearer: &str) -> String {
+    let arguments = json!({"target_stream": SLEEP, "records": [{}]});
+    let challenged = mcp(world, bearer, None, &call(&arguments)).await;
+    assert_eq!(challenged.status(), 403, "{}", challenged.body_text());
+    let scope = challenged_scope(challenged.header("www-authenticate").unwrap_or_default());
+    let extra = vec![
+        ("scope".to_owned(), scope),
+        ("resource".to_owned(), mcp_resource(world)),
+    ];
+    let page = screen(world, client, &extra).await;
+    let approved = approve(world, client, &hosted_sign_in(world), &page, &extra).await;
+    assert!(
+        param(&approved, "error").is_empty(),
+        "bug: the write step-up was refused: {:?}",
+        approved.header("location")
+    );
+    page
+}
+
+/// A child approved for labs with three fields at 7 records a day, then a
+/// challenge for sleep: the consent page shows labs with its three fields,
+/// and the new child keeps labs and its rate as approved and adds sleep
+/// with every field. The step-up never widens labs.
+#[tokio::test]
+async fn a_write_step_up_over_a_live_child_keeps_its_fields_and_rate() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let (parent, token) = read_package(&world, &client).await;
+    let narrow = ["effective_at", "code_system", "code"];
+    let labs = json!({
+        "type": "https://dravr.ai/pdpp/health-profile/v0/agent-write",
+        "critical": true,
+        "token_kind": "agent_write",
+        "targets": [{"stream": "health.vault.labs.summary", "fields": narrow}],
+        "max_tier": "T2",
+        "rate": {"records_per_day": 7},
+        "lifetime": "P30D",
+        "review": "owner_confirm",
+        "sender_constraint": "none",
+    });
+    store_write_child_with(&world, (&client, &parent), labs, None).await;
+
+    let page = step_up_for_sleep(&world, &client, &format!("Bearer {token}")).await;
+    let label = |field: &str| format!("{} (test label)", health_field_key(field));
+    assert!(
+        page.contains(&label("code_system")),
+        "bug: the page dropped the live child's labs: {page}"
+    );
+    assert!(
+        !page.contains(&label("unit")),
+        "bug: the page widened labs past the fields the athlete approved: {page}"
+    );
+    assert!(
+        page.contains(&label("total_sleep_s")),
+        "bug: the page does not ask sleep's fields: {page}"
+    );
+
+    let (labs_fields, per_day) = child_terms(&world, &parent, "health.vault.labs.summary").await;
+    assert_eq!(labs_fields, narrow, "bug: the new child widened labs");
+    assert_eq!(per_day, 7, "bug: the new child dropped the approved rate");
+    let (sleep_fields, _) = child_terms(&world, &parent, SLEEP).await;
+    assert_eq!(
+        sleep_fields,
+        every_field(dravr_barrage::Stream::Sleep),
+        "bug: the new stream is not asked at the defaults"
+    );
+}
+
+/// With no live child the step-up asks the named stream alone, every field
+/// at the default rate, as before.
+#[tokio::test]
+async fn a_write_step_up_with_no_live_child_asks_the_defaults() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let (parent, token) = read_package(&world, &client).await;
+
+    step_up_for_sleep(&world, &client, &format!("Bearer {token}")).await;
+
+    let (sleep_fields, per_day) = child_terms(&world, &parent, SLEEP).await;
+    assert_eq!(
+        sleep_fields,
+        every_field(dravr_barrage::Stream::Sleep),
+        "bug: a first step-up does not ask every field"
+    );
+    assert_eq!(
+        per_day, 50,
+        "bug: a first step-up's rate is not the default"
+    );
+}

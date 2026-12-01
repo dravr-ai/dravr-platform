@@ -358,6 +358,24 @@ impl OAuth2Routes {
             return Redirect::to(&login_url).into_response();
         };
 
+        // A write step-up's detail keeps what the client's live write child
+        // was approved for, now the athlete is known.
+        let checked = match Self::over_live_write_child(
+            &context,
+            checked,
+            &request,
+            authenticated_user_id,
+            tenant_id.clone(),
+        )
+        .await
+        {
+            Ok(checked) => checked,
+            Err(error) => {
+                let text = Self::reader_text(&context, &headers).await;
+                return Self::render_oauth_error_response(&error, &text);
+            }
+        };
+
         // A step-up is approved only after a sign-in on this page at most
         // five minutes old: any other session signs in again first
         // (carnet#1544 slice 4b).

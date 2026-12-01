@@ -298,7 +298,8 @@ impl OAuth2Routes {
         };
         let user = user_id.to_string();
         // Never an agent-write profile grant: it reads nothing to step up.
-        let parent = Self::live_read_parent(context, &user, tenant_id, client_id, now)
+        let parent = Self::authorization_server(context)
+            .live_read_parent(&user, tenant_id, client_id, now)
             .await
             .map_err(failed)?
             .ok_or_else(|| OAuth2Error::access_denied(STEP_UP_NEEDS_A_GRANT))?;
@@ -460,7 +461,8 @@ mod tests {
             !asks_fresh_sign_in(&checked),
             "bug: a T1 preset asked a sign-in"
         );
-        checked.agent_write = Some(ResolvedAgentWrite::for_write_scope(&[Stream::Sleep]).unwrap());
+        checked.agent_write =
+            Some(ResolvedAgentWrite::for_write_scope(&[Stream::Sleep], None).unwrap());
         assert!(
             asks_fresh_sign_in(&checked),
             "bug: a combined write asked none"

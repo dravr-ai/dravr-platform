@@ -20,7 +20,10 @@
 //! A write step-up (owl §7.4, last bullet) names `health:write:<stream>`
 //! instead ([`WRITE_STREAM_SCOPE`], [`write_challenge_scope`]): the server
 //! asks for an agent-write detail over those streams
-//! ([`ResolvedAgentWrite::for_write_scope`]), a child of the MCP package. A
+//! ([`ResolvedAgentWrite::for_write_scope`]), a child of the MCP package,
+//! resolved again over the client's live write child once the athlete is
+//! known, so its fields and rate are kept as approved
+//! (`OAuth2AuthorizationServer::over_live_write_child`). A
 //! request names reading or writing, never both, and never
 //! [`AGENT_WRITE_SCOPE`], which only the server sets.
 //!
@@ -196,7 +199,7 @@ pub(crate) fn agent_write_details(step_up: &StepUpScope) -> Result<Option<String
     if step_up.writes.is_empty() {
         return Ok(None);
     }
-    ResolvedAgentWrite::for_write_scope(&step_up.writes)?
+    ResolvedAgentWrite::for_write_scope(&step_up.writes, None)?
         .to_document()
         .map(Some)
         .map_err(|_| OAuth2Error::server_error("Failed to build the write step-up's details"))

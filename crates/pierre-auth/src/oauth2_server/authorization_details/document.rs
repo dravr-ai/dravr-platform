@@ -94,7 +94,8 @@ mod tests {
             "bug: a read document did not read as data access"
         );
         let write =
-            ResolvedAgentWrite::for_write_scope(&[dravr_barrage::Stream::RecoveryDaily]).unwrap();
+            ResolvedAgentWrite::for_write_scope(&[dravr_barrage::Stream::RecoveryDaily], None)
+                .unwrap();
         let document = write.to_document().unwrap();
         assert_eq!(
             GrantDocument::from_document(&document).unwrap(),

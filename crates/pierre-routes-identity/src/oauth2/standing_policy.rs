@@ -242,7 +242,7 @@ mod tests {
         let strings = MessagingStringsRegistry::new();
         let terms = preset_defaults(Preset::TrainingCoach, SOURCE);
         let policies = [policy(&strings, &terms)];
-        let write = ResolvedAgentWrite::for_write_scope(&[Stream::RecoveryDaily]).unwrap();
+        let write = ResolvedAgentWrite::for_write_scope(&[Stream::RecoveryDaily], None).unwrap();
         for details in [Some(terms), None] {
             let mut asking = checked(details);
             asking.agent_write = Some(write.clone());

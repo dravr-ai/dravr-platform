@@ -35,7 +35,7 @@ use pierre_auth::oauth2_server::authorization_details::{
 use pierre_auth::oauth2_server::endpoints::{
     AdminAccess, CheckedAuthorization, OAuth2AuthorizationServer,
 };
-use pierre_auth::oauth2_server::models::OAuth2Error;
+use pierre_auth::oauth2_server::models::{AuthorizeRequest, OAuth2Error};
 use pierre_contremaitre::consent_strings::{
     health_field_key, KEY_AGENT_WRITE_FIELDS_TITLE, KEY_AGENT_WRITE_PROPOSES, KEY_AGENT_WRITE_RATE,
     KEY_AGENT_WRITE_RATE_HOURLY, KEY_AGENT_WRITE_REVIEW, KEY_AGENT_WRITE_TITLE,
@@ -437,16 +437,13 @@ impl OAuth2Routes {
             error!(client_id = %client_id, error = %e, "Failed to record an agent-write child");
             OAuth2Error::server_error(CONSENT_NOT_RECORDED)
         };
-        let parent = Self::live_read_parent(
-            context,
-            &grant.user_id,
-            &grant.tenant_id,
-            &grant.client_id,
-            now,
-        )
-        .await
-        .map_err(failed)?
-        .ok_or_else(|| OAuth2Error::invalid_authorization_details(AGENT_WRITE_NEEDS_A_PACKAGE))?;
+        let parent = Self::authorization_server(context)
+            .live_read_parent(&grant.user_id, &grant.tenant_id, &grant.client_id, now)
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| {
+                OAuth2Error::invalid_authorization_details(AGENT_WRITE_NEEDS_A_PACKAGE)
+            })?;
         let held: Vec<&str> = parent.scope.split_whitespace().collect();
         if !scope.split_whitespace().all(|asked| held.contains(&asked)) {
             return Err(OAuth2Error::access_denied(AGENT_WRITE_WIDER_SCOPE));
@@ -483,29 +480,26 @@ impl OAuth2Routes {
             .await
     }
 
-    /// The client's live read grant the athlete gave in `tenant_id`, most
-    /// recent first: the parent a step-up or a write child sits under. An
-    /// agent-write profile grant is never one.
+    /// `checked` with a write step-up resolved over the client's live write
+    /// child, for `user_id` signed in
+    /// ([`OAuth2AuthorizationServer::over_live_write_child`]): what the
+    /// consent screen shows and the approval mints. Without a tenant to read
+    /// the child in, `checked` as it is; the approval then refuses.
     ///
     /// # Errors
-    /// A database error when the grants cannot be read.
-    pub(super) async fn live_read_parent(
+    /// As [`OAuth2AuthorizationServer::over_live_write_child`].
+    pub(super) async fn over_live_write_child(
         context: &OAuth2Context,
-        user_id: &str,
-        tenant_id: &str,
-        client_id: &str,
-        now: Timestamp,
-    ) -> AppResult<Option<OAuthClientGrant>> {
-        Ok(context
-            .oauth2_server
-            .list_client_grants(user_id, tenant_id)
-            .await?
-            .into_iter()
-            .filter(|grant| {
-                grant.client_id == client_id
-                    && grant.scope != AGENT_WRITE_SCOPE
-                    && grant.is_live_at(now)
-            })
-            .max_by_key(|grant| grant.granted_at))
+        checked: CheckedAuthorization,
+        request: &AuthorizeRequest,
+        user_id: Uuid,
+        tenant_id: Option<String>,
+    ) -> Result<CheckedAuthorization, OAuth2Error> {
+        let Some(tid) = Self::resolve_grant_tenant(context, user_id, tenant_id).await else {
+            return Ok(checked);
+        };
+        Self::authorization_server(context)
+            .over_live_write_child(checked, request, user_id, &tid)
+            .await
     }
 }
