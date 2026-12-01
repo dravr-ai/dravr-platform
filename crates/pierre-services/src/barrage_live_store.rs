@@ -281,15 +281,11 @@ fn live_source(provider: &str) -> AppResult<LiveSource> {
         | SourceKey::WhoopArchive => Err(AppError::invalid_input(format!(
             "{provider} is an archive: its records arrive through an import"
         ))),
-        SourceKey::OAuthGrant => Err(AppError::invalid_input(format!(
-            "{provider} is not an activity source: it names a consent grant's log entries"
-        ))),
-        SourceKey::AgentWrite => Err(AppError::invalid_input(format!(
-            "{provider} is not an activity source: it names an outside client's proposals"
-        ))),
-        SourceKey::LabDocument => Err(AppError::invalid_input(format!(
-            "{provider} is not an activity source: it names an uploaded lab report's reviews"
-        ))),
+        // A consent grant's log entries, an outside client's proposals, or
+        // an uploaded lab report's reviews: never an activity.
+        SourceKey::OAuthGrant | SourceKey::AgentWrite | SourceKey::LabDocument => Err(
+            AppError::invalid_input(format!("{provider} is not an activity source")),
+        ),
     }
 }
 
