@@ -64,8 +64,9 @@ pub trait AgentsRepository: Send + Sync {
     /// an agent in, with no user in it.
     ///
     /// For naming an agent a tenant's resource points at to someone who
-    /// need not own, install or share a tenant with it: a coaching group's
-    /// AI agent, read by a member who joined from another tenant.
+    /// need not own or install it: a conversation's bound agent. A coaching
+    /// group's own agent may live in another tenant, so
+    /// [`Self::get_group_agent`] reads that one.
     async fn get_in_tenant(&self, agent_id: &str, tenant_id: TenantId) -> AppResult<Option<Agent>>;
     /// Resolve an agent on the user's team by its catalogue handle.
     ///

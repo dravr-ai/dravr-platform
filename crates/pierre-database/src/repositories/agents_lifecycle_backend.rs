@@ -136,6 +136,15 @@ macro_rules! impl_agent_lifecycle {
                     return Ok(false);
                 };
                 let origin: Option<String> = column(&row, "forked_from")?;
+                // A coach-facing origin takes the owner's conversations and
+                // never a group, whose athletes it cannot answer (carnet#910).
+                let group_origin = match origin.as_deref() {
+                    Some(id) => AgentsRepository::get_in_tenant(self, id, tenant_id)
+                        .await?
+                        .filter(|agent| !agent.is_coach_facing())
+                        .map(|agent| agent.id.to_string()),
+                    None => None,
+                };
 
                 // What ran on the agent moves to its origin, or lets go of it.
                 let mut tx = self
@@ -154,7 +163,7 @@ macro_rules! impl_agent_lifecycle {
                     })?;
                 sqlx::query(REPOINT_AGENT_GROUPS_SQL)
                     .bind(agent_id)
-                    .bind(origin.as_deref())
+                    .bind(group_origin.as_deref())
                     .bind(tenant_id.to_string())
                     .bind(tenant_id)
                     .execute(&mut *tx)
@@ -164,7 +173,6 @@ macro_rules! impl_agent_lifecycle {
                     })?;
                 let stranded = sqlx::query(AGENT_GROUPS_LEFT_SQL)
                     .bind(agent_id)
-                    .bind(tenant_id.to_string())
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(|e| {

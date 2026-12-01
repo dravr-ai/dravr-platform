@@ -422,21 +422,24 @@ pub(crate) const HAND_ON_AGENT_CONVERSATIONS_SQL: &str =
      (SELECT o.id FROM agents o WHERE o.id = $2 AND (o.tenant_id = $3 OR o.is_system = TRUE)) \
      WHERE agent_id = $1";
 
-/// Before an agent is deleted, hand the coaching groups of its tenant that
-/// run on it to the agent it was forked from (`$2`), when that tenant can run
-/// the origin: `coaching_groups.agent_id` is `NOT NULL` with no `ON DELETE`
+/// Before an agent is deleted, hand the coaching groups that run on it to the
+/// agent it was forked from (`$2`): those of its own tenant when that tenant
+/// can run the origin, those of any other tenant (carnet#1919) only when the
+/// origin is a system agent, so none is moved onto an agent private to a
+/// tenant its admins never chose. Keyed by the agent id, which only its owner
+/// can delete: `coaching_groups.agent_id` is `NOT NULL` with no `ON DELETE`
 /// rule, so a group can neither keep the agent nor go without one. `$3` is
 /// the tenant as `coaching_groups` stores it (TEXT on both engines), `$4` the
 /// same tenant as `agents` stores it.
 pub(crate) const REPOINT_AGENT_GROUPS_SQL: &str = "UPDATE coaching_groups SET agent_id = $2 \
-     WHERE agent_id = $1 AND tenant_id = $3 \
-     AND EXISTS (SELECT 1 FROM agents o WHERE o.id = $2 AND (o.tenant_id = $4 OR o.is_system = TRUE))";
+     WHERE agent_id = $1 AND EXISTS (SELECT 1 FROM agents o WHERE o.id = $2 \
+     AND (o.is_system = TRUE OR (o.tenant_id = $4 AND coaching_groups.tenant_id = $3)))";
 
-/// Groups of the tenant (`$2`, as TEXT) still running on the agent `$1` once
+/// Groups of any tenant still running on the agent `$1` once
 /// [`REPOINT_AGENT_GROUPS_SQL`] ran: nothing they can move to, so the agent
 /// cannot be deleted from under them.
 pub(crate) const AGENT_GROUPS_LEFT_SQL: &str =
-    "SELECT id FROM coaching_groups WHERE agent_id = $1 AND tenant_id = $2 LIMIT 1";
+    "SELECT id FROM coaching_groups WHERE agent_id = $1 LIMIT 1";
 
 /// The copy just installed, owner-scoped.
 pub(crate) const INSTALLED_AGENT_SQL: &str = concat!(

@@ -12,10 +12,12 @@
 //! holds only their ids, so every surface that tells a member who is who
 //! resolves them here, once, the same way.
 //!
-//! The agent is read in the group's tenant, where its chat runs it — its own
-//! agents and every system agent — and never in the reader's: members join
+//! The agent is read as the group's own, in whichever tenant holds it, as its
+//! chat runs it (carnet#1909) — never in the reader's tenant: members join
 //! across tenants, and one who joined from elsewhere must read the same agent
-//! its chat answers with. Its title is the `agent_translations` overlay for
+//! its chat answers with. A manager from another tenant may choose an agent of
+//! their own, and choosing it shows its title and handle to the group
+//! (carnet#1919). Its title is the `agent_translations` overlay for
 //! the reader's locale, the title the store and the chat's introduction show
 //! them. The coach is named by [`person_name`].
 
@@ -29,11 +31,11 @@ use crate::delegated_connections::person_name;
 /// Who runs a coaching group besides its members, named for one reader.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupStaff {
-    /// The AI agent's title in the reader's locale; `None` when the agent
-    /// cannot be read in the group's tenant (it was deleted).
+    /// The AI agent's title in the reader's locale; `None` when the group's
+    /// row does not run the agent (it changed since the group was read).
     pub agent_title: Option<String>,
     /// The AI agent's `@handle`, without the `@`; `None` when it has none or
-    /// cannot be read.
+    /// the title is `None`.
     pub agent_handle: Option<String>,
     /// The human coach's display name, else their email; `None` when no coach
     /// is attached or the coach's account cannot be read.
@@ -44,18 +46,16 @@ pub struct GroupStaff {
 ///
 /// # Errors
 ///
-/// Returns an error when the group's tenant id is malformed, or when the
-/// agent, its translation overlay or the coach's account cannot be read.
+/// Returns an error when the agent, its translation overlay or the coach's
+/// account cannot be read.
 pub async fn resolve_group_staff(
     repos: &RepositoryRegistry,
     group: &CoachingGroup,
     locale: &str,
 ) -> AppResult<GroupStaff> {
-    let tenant_id = group.owning_tenant()?;
-
     let mut agent = repos
         .agents
-        .get_in_tenant(&group.agent_id, tenant_id)
+        .get_group_agent(&group.agent_id, &group.id.to_string())
         .await?;
     if let Some(agent) = agent.as_mut() {
         repos

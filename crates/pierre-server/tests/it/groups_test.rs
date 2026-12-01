@@ -27,6 +27,7 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_agents::build_agents_router;
 use pierre_routes_groups::group_analytics::GroupAnalyticsRoutes;
 use pierre_routes_groups::GroupRoutes;
+use pierre_services::group_staff::{self, GroupStaff};
 use pierre_test_support::log_capture::{capture_target, drain};
 
 use axum::http::StatusCode;
@@ -2094,8 +2095,8 @@ async fn setup_roster() -> RosterFixture {
 
 /// A plain member who joined from another tenant reads the group's agent by
 /// its title in their own language and by its handle, and the human coach by
-/// name — the agent is resolved in the group's tenant, where it runs, not in
-/// the reader's. Every route that answers with a group names them the same
+/// name — the agent is resolved as the group's own, not in the reader's
+/// tenant. Every route that answers with a group names them the same
 /// way: create, read, update and the coach's own list.
 #[tokio::test]
 async fn test_cross_tenant_member_reads_the_agent_and_coach_by_name() {
@@ -2147,9 +2148,7 @@ async fn test_cross_tenant_member_reads_the_agent_and_coach_by_name() {
     assert_eq!(updated["coach_display_name"], "Karine Tremblay");
 }
 
-/// Point the fixture's group at `agent_id` straight through the repository:
-/// the create route does not check that an agent id belongs to the group's
-/// tenant, so a row naming a foreign agent is a state the read must handle.
+/// Point the fixture's group at `agent_id` straight through the repository.
 async fn repoint_group_agent(fx: &RosterFixture, agent_id: &str) {
     let updated = fx
         .res
@@ -2179,22 +2178,89 @@ async fn repoint_group_agent(fx: &RosterFixture, agent_id: &str) {
     );
 }
 
-/// A group row naming a third tenant's private agent reads as an agent that
-/// cannot be resolved: its title and handle stay private to that tenant,
-/// while the rest of the group, the human coach included, still reads.
+/// An admin who joined from another tenant chooses their own private agent
+/// for the group: every reader sees it by its title and handle, the owner in
+/// the group's tenant included, while its prompt stays out of the body.
+/// Another private agent of theirs, which the group's row does not run, stays
+/// unnamed while the human coach still reads (carnet#1919).
 #[tokio::test]
-async fn test_a_third_tenants_private_agent_is_never_named() {
+async fn test_the_agent_a_cross_tenant_admin_chose_is_named_to_the_group() {
     let fx = Box::pin(setup_roster()).await;
-    let db = &fx.res.agent.database;
-    let (_, stranger, stranger_tenant) =
-        create_test_user_with_plan(db, "roster-stranger@test.com", "professional")
+    let repos = fx.res.agent.database.repositories();
+    let doors = Doors::new(&fx.res);
+    let (_, admin_tenant) = doors.caller(&fx.member_auth);
+    assert_ne!(admin_tenant, fx.owner_tenant, "fixture precondition");
+
+    let private_agent = doors.agent(&fx.member_auth).await;
+    let handle = repos
+        .store_listings
+        .assign_catalogue_handle(&private_agent, admin_tenant)
+        .await
+        .unwrap();
+    assert!(
+        repos
+            .agents
+            .get_in_tenant(&private_agent, fx.owner_tenant)
             .await
-            .unwrap();
-    assert_ne!(stranger_tenant, fx.owner_tenant, "fixture precondition");
-    let stranger_auth = format!("Bearer {}", generate_test_token(&fx.res, &stranger).await);
-    let private_agent = Doors::new(&fx.res).agent(&stranger_auth).await;
-    repoint_group_agent(&fx, &private_agent).await;
-    let repos = db.repositories();
+            .unwrap()
+            .is_none(),
+        "fixture precondition: the group's tenant cannot read the agent"
+    );
+
+    // Before the promotion the same request is refused, so the choice below
+    // is a manager's.
+    let choice = json!({ "agent_id": private_agent });
+    let (refused, _) = put_group(&fx.router, &fx.member_auth, &fx.group_id, choice.clone()).await;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    let promoted = AxumTestRequest::put(&format!(
+        "/api/groups/{}/members/{}/role",
+        fx.group_id, fx.member_id
+    ))
+    .header("authorization", &fx.owner_auth)
+    .json(&json!({ "role": "admin" }))
+    .send(fx.router.clone())
+    .await;
+    assert_success(&promoted, "promote to admin");
+    let (status, updated) = put_group(&fx.router, &fx.member_auth, &fx.group_id, choice).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["agent_title"], "Test Coach");
+
+    for auth in [&fx.owner_auth, &fx.member_auth] {
+        let read = get_group_as(&fx.router, auth, &fx.group_id).await;
+        assert_eq!(read["agent_id"], private_agent.as_str());
+        assert_eq!(read["agent_title"], "Test Coach");
+        assert_eq!(read["agent_handle"], handle.as_str());
+        assert!(
+            read.get("system_prompt").is_none(),
+            "no agent internals reach the group body: {read}"
+        );
+    }
+
+    // The owner cannot read the agent, and may still resend the current one.
+    let (resent, _) = put_group(
+        &fx.router,
+        &fx.owner_auth,
+        &fx.group_id,
+        json!({ "agent_id": private_agent, "description": "Hills" }),
+    )
+    .await;
+    assert_eq!(resent, StatusCode::OK);
+
+    // Its owner is told to move the group first, rather than the delete
+    // failing on the foreign key.
+    let refused = repos
+        .agents
+        .delete(&private_agent, fx.member_id, admin_tenant)
+        .await
+        .expect_err("a group of another tenant still runs the agent");
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert_eq!(
+        get_group_as(&fx.router, &fx.owner_auth, &fx.group_id).await["agent_id"],
+        private_agent.as_str()
+    );
+
+    // The foreign key keeps a row from naming an agent that does not exist,
+    // so the unnamed case is a group value its row disagrees with.
     assert!(repos
         .groups
         .set_group_coach_user(&fx.group_id, Some(fx.coach_id), fx.owner_tenant)
@@ -2205,12 +2271,159 @@ async fn test_a_third_tenants_private_agent_is_never_named() {
         .update_display_name(fx.coach_id, "Karine Tremblay")
         .await
         .unwrap();
+    let mut group = repos
+        .groups
+        .get_group(&fx.group_id, fx.owner_tenant)
+        .await
+        .unwrap()
+        .expect("the group exists");
+    group.agent_id = doors.agent(&fx.member_auth).await;
+    assert_eq!(
+        group_staff::resolve_group_staff(repos, &group, "en")
+            .await
+            .unwrap(),
+        GroupStaff {
+            agent_title: None,
+            agent_handle: None,
+            coach_display_name: Some("Karine Tremblay".to_owned()),
+        },
+        "bug: an agent the group's row does not run was named"
+    );
+}
 
-    let as_member = get_group_as(&fx.router, &fx.member_auth, &fx.group_id).await;
-    assert_eq!(as_member["agent_id"], private_agent.as_str());
-    assert_eq!(as_member["agent_title"], Value::Null);
-    assert_eq!(as_member["agent_handle"], Value::Null);
-    assert_eq!(as_member["coach_display_name"], "Karine Tremblay");
+/// A system agent created in `tenant_id`, as its id.
+async fn system_agent(
+    fx: &RosterFixture,
+    tenant_id: TenantId,
+    title: &str,
+    tags: &[&str],
+) -> String {
+    fx.res
+        .agent
+        .database
+        .repositories()
+        .agents
+        .create_system_agent(
+            fx.coach_id,
+            tenant_id,
+            &CreateSystemAgentRequest {
+                title: title.to_owned(),
+                description: None,
+                system_prompt: "You coach the group.".to_owned(),
+                category: AgentCategory::Training,
+                tags: tags.iter().map(|&tag| tag.to_owned()).collect(),
+                visibility: AgentVisibility::Tenant,
+                sample_prompts: vec![],
+            },
+        )
+        .await
+        .unwrap()
+        .id
+        .to_string()
+}
+
+/// Deleting a fork a group of another tenant runs moves the group, and the
+/// room conversations on it, to a system origin. An origin private to the
+/// fork's own tenant is not one that group can move to, nor is a coach-facing
+/// one: the delete is refused and nothing moves (carnet#1919).
+#[tokio::test]
+async fn test_deleting_a_fork_moves_another_tenants_group_to_a_system_origin_only() {
+    let fx = Box::pin(setup_roster()).await;
+    let repos = fx.res.agent.database.repositories();
+    let doors = Doors::new(&fx.res);
+    let (_, fork_tenant) = doors.caller(&fx.member_auth);
+    assert_ne!(fork_tenant, fx.owner_tenant, "fixture precondition");
+    let member = fx.member_id.to_string();
+
+    let system_origin = system_agent(&fx, fork_tenant, "Shared Marathon Agent", &[]).await;
+    let coach_origin = system_agent(
+        &fx,
+        fork_tenant,
+        "Shared Roster Agent",
+        &[Agent::COACH_TOOL_TAG],
+    )
+    .await;
+    let request: CreateAgentRequest = serde_json::from_value(json!({
+        "title": "House Agent",
+        "system_prompt": "Test.",
+        "category": "training",
+        "tags": [],
+    }))
+    .unwrap();
+    let private_origin = repos
+        .agents
+        .create(fx.coach_id, fork_tenant, &request)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    assert!(repos
+        .agents
+        .assign_agent(&private_origin, fx.member_id, fx.coach_id)
+        .await
+        .unwrap());
+
+    for (origin, outcome) in [
+        (&private_origin, Err(ErrorCode::InvalidInput)),
+        (&coach_origin, Err(ErrorCode::InvalidInput)),
+        (&system_origin, Ok(true)),
+    ] {
+        let fork = repos
+            .agents
+            .fork_agent(origin, fx.member_id, fork_tenant)
+            .await
+            .unwrap();
+        assert_eq!(
+            fork.forked_from.map(|id| id.to_string()).as_ref(),
+            Some(origin),
+            "fixture precondition: a copy of the origin"
+        );
+        let fork_id = fork.id.to_string();
+        repoint_group_agent(&fx, &fork_id).await;
+        let room = repos
+            .chat
+            .create_conversation(
+                &member,
+                fork_tenant,
+                "Room",
+                "test-model",
+                Some(&fork_id),
+                Some(&fx.group_id),
+            )
+            .await
+            .unwrap()
+            .id;
+
+        let deleted = repos
+            .agents
+            .delete(&fork_id, fx.member_id, fork_tenant)
+            .await;
+        assert_eq!(
+            deleted.map_err(|e| e.code),
+            outcome,
+            "deleting a fork of {origin}"
+        );
+
+        let expected = if outcome.is_ok() { origin } else { &fork_id };
+        let group = repos
+            .groups
+            .get_group(&fx.group_id, fx.owner_tenant)
+            .await
+            .unwrap()
+            .expect("the group exists");
+        assert_eq!(&group.agent_id, expected, "the group's agent");
+        let conversation = repos
+            .chat
+            .get_conversation(&room, &member, fork_tenant)
+            .await
+            .unwrap()
+            .expect("the conversation exists");
+        assert_eq!(
+            conversation.agent_id.as_ref(),
+            Some(expected),
+            "the room's conversation runs the group's agent"
+        );
+    }
 }
 
 /// A system agent is shared across tenants, so a group running one is named
@@ -2315,14 +2528,14 @@ async fn test_members_are_named_by_display_name_else_email() {
     assert_eq!(name_of(fx.member_id), "roster-member@test.com");
 }
 
-/// A group owner cannot rebind the group to a coach-facing agent another user
-/// of the tenant owns: the owner cannot read it, but the group's turns would
-/// run it (carnet#910).
+/// A group owner cannot rebind the group to an agent of another user of the
+/// tenant, which they cannot read (carnet#1919), nor to a coach-facing agent
+/// of their own (carnet#910); resending the group's current agent is accepted.
 #[tokio::test]
-async fn test_update_group_refuses_another_users_coach_facing_agent() {
+async fn test_update_group_refuses_an_unreadable_or_coach_facing_agent() {
     let (router, auth1, auth2, _u1, _u2, agent_id, doors) = Box::pin(setup_two_users()).await;
     let (group_id, _code) = create_group_with_invite(&doors, &router, &auth1, &agent_id).await;
-    let (user2, shared_tenant) = doors.caller(&auth2);
+    let (user1, shared_tenant) = doors.caller(&auth1);
     let request: CreateAgentRequest = serde_json::from_value(json!({
         "title": "Roster Builder",
         "system_prompt": "Plan the coach's roster.",
@@ -2330,34 +2543,38 @@ async fn test_update_group_refuses_another_users_coach_facing_agent() {
         "tags": [Agent::COACH_TOOL_TAG],
     }))
     .unwrap();
-    let coach_agent = doors
+    let coach_facing = doors
         .res
         .common
         .repos
         .agents
-        .create(user2, shared_tenant, &request)
+        .create(user1, shared_tenant, &request)
         .await
         .unwrap()
         .id
         .to_string();
-
-    let resp = AxumTestRequest::put(&format!("/api/groups/{group_id}"))
-        .header("authorization", &auth1)
-        .json(&json!({ "agent_id": coach_agent }))
-        .send(router.clone())
-        .await;
-
-    assert_eq!(resp.status_code(), StatusCode::BAD_REQUEST);
-    let group: Value = AxumTestRequest::get(&format!("/api/groups/{group_id}"))
-        .header("authorization", &auth1)
-        .send(router)
-        .await
-        .json();
+    let colleagues = doors.agent(&auth2).await;
     assert_eq!(
-        group["agent_id"],
-        agent_id.as_str(),
-        "the group keeps its agent"
+        doors.caller(&auth2).1,
+        shared_tenant,
+        "fixture precondition: the colleague shares the tenant"
     );
+
+    for (chosen, expected) in [
+        (&colleagues, StatusCode::NOT_FOUND),
+        (&coach_facing, StatusCode::BAD_REQUEST),
+        (&agent_id, StatusCode::OK),
+    ] {
+        let (status, body) =
+            put_group(&router, &auth1, &group_id, json!({ "agent_id": chosen })).await;
+        assert_eq!(status, expected, "choosing {chosen}: {body}");
+        let group = get_group_as(&router, &auth1, &group_id).await;
+        assert_eq!(
+            group["agent_id"],
+            agent_id.as_str(),
+            "the group keeps its agent"
+        );
+    }
 }
 
 /// An id the group's turns could not resolve is refused, not stored.

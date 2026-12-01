@@ -552,17 +552,19 @@ impl GroupRoutes {
         // The role check first, so a stranger learns nothing of the group.
         authorize_group_update(&resources, &group_id, &auth, caller_tenant, &body).await?;
         let tenant_id = Self::group_tenant(&resources, &group_id, caller_tenant).await?;
-        // Resolved in the caller's tenant — its own agents and system agents
-        // — so an admin can still resend another owner's in-tenant agent,
-        // while an id outside that scope is refused and a coach-facing one
-        // never binds.
+        // The group's current agent may be resent by any admin, whoever owns
+        // it; a new one must be readable by the admin choosing it, since the
+        // choice names it to the whole group (carnet#1919). A coach-facing
+        // agent never binds.
         if let Some(agent_id) = body.agent_id.as_deref() {
-            let agent = resources
-                .repos()
-                .agents
-                .get_in_tenant(agent_id, caller_tenant)
-                .await?
-                .ok_or_else(|| AppError::not_found(format!("Agent {agent_id}")))?;
+            let agents = &resources.repos().agents;
+            let agent = match agents.get_group_agent(agent_id, &group_id).await? {
+                Some(current) => current,
+                None => agents
+                    .get_by_id(agent_id, auth.user_id, caller_tenant)
+                    .await?
+                    .ok_or_else(|| AppError::not_found(format!("Agent {agent_id}")))?,
+            };
             require_athlete_facing(&agent)?;
         }
 
