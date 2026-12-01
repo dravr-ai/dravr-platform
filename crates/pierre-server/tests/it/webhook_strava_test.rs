@@ -612,7 +612,12 @@ async fn delete_aspect_evicts_the_cached_activity_without_a_fetch() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    await_spawned_turns(&resources).await;
+    // The eviction runs inside the request: nothing is left spawned behind
+    // the 200 for an instance with no CPU between requests to drop.
+    assert!(
+        resources.common.turns.is_empty(),
+        "bug: the eviction was spawned behind the 200 instead of awaited in the request"
+    );
 
     assert_eq!(mock.hits.load(Ordering::SeqCst), 0, "nothing is fetched");
     let cache = &resources.common.repos.activity_cache;
@@ -1031,7 +1036,12 @@ async fn deauthorization_disconnects_the_athlete_and_deletes_their_strava_data()
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    await_spawned_turns(&resources).await;
+    // The disconnect and the purge run inside the request: nothing is left
+    // spawned behind the 200 for an instance with no CPU to drop.
+    assert!(
+        resources.common.turns.is_empty(),
+        "bug: the deauthorization was spawned behind the 200 instead of awaited in the request"
+    );
 
     assert_eq!(mock.hits.load(Ordering::SeqCst), 0, "nothing is fetched");
     assert!(repos

@@ -49,7 +49,7 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use dravr_tronc::dates::{CivilDate, Timestamp};
@@ -61,14 +61,15 @@ use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
 use pierre_services::notification_door::DoorResolver;
 use serde::Serialize;
-use tracing::warn;
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
+use crate::routes::internal_delivery::verified_runner;
 use crate::services::check_in_answer::{
-    answer_check_in, athlete_day, edit_check_in_answer, last_night, propose_for_answer, Answered,
-    MeasuredNight,
+    answer_check_in, athlete_day, edit_check_in_answer, last_night, MeasuredNight,
 };
+use crate::services::check_in_proposal::{deliver_proposal, queue_proposal, ProposalDelivery};
 use crate::services::post_delivery::PostAthlete;
 
 /// A stored answer as the API shows it.
@@ -197,7 +198,7 @@ async fn post_answer(
     let athlete = caller(&resources, &auth).await?;
     let answered = answer_check_in(&resources, athlete, &answer, Timestamp::now()).await?;
     let body = AnswerBody::from(answered.stored.clone());
-    spawn_proposal(&resources, athlete, answered);
+    queue_proposal(&resources, athlete, answered).await;
     Ok((StatusCode::CREATED, Json(body)))
 }
 
@@ -212,23 +213,31 @@ async fn put_answer(
     let answered = edit_check_in_answer(&resources, athlete, id, &answer, Timestamp::now()).await?;
     let body = AnswerBody::from(answered.stored.clone());
     if answered.changed {
-        spawn_proposal(&resources, athlete, answered);
+        queue_proposal(&resources, athlete, answered).await;
     }
     Ok(Json(body))
 }
 
-/// Run the agent's proposal for `answered` after the athlete has their
-/// answer back, on the in-flight tracker the shutdown drain awaits. Without
-/// the platform post installed no proposal can run, which is logged.
-fn spawn_proposal(resources: &Arc<ServerContext>, athlete: PostAthlete, answered: Answered) {
-    let Some(post) = resources.mcp.platform_post.get().map(Arc::clone) else {
-        warn!("Check-in answer: no platform post is installed; no proposal follows");
-        return;
-    };
-    let task_resources = Arc::clone(resources);
-    resources.common.turns.clone().spawn(Box::pin(async move {
-        propose_for_answer(&task_resources, post.as_ref(), athlete, &answered).await;
-    }));
+/// `POST /internal/check-in/proposal`: run the proposal a check-in answer
+/// queued, inside this request (carnet#1352).
+///
+/// Authenticated by the Cloud Tasks OIDC token alone. A proposal whose answer
+/// changed or is gone answers 200 with `superseded`, so Cloud Tasks stops
+/// retrying it; so do `proposed` and `nothing_posted`.
+///
+/// # Errors
+///
+/// 404 where proposals run in-process; 401 for a missing or refused token;
+/// 400 for a body that is not a proposal; an error when the answer cannot be
+/// read, which Cloud Tasks retries.
+async fn deliver_proposal_route(
+    State(resources): State<Arc<ServerContext>>,
+    headers: HeaderMap,
+    Json(delivery): Json<ProposalDelivery>,
+) -> AppResult<(StatusCode, Json<Value>)> {
+    verified_runner(&resources, &headers, "check-in proposal").await?;
+    let outcome = deliver_proposal(&resources, &delivery).await?;
+    Ok((StatusCode::OK, Json(json!({ "status": outcome.as_str() }))))
 }
 
 /// Mount-helper for the check-in's tap answers.
@@ -238,7 +247,16 @@ pub struct CheckInAnswerRoutes;
 impl CheckInAnswerRoutes {
     /// User-facing routes. Require a valid session; no admin gate.
     pub fn routes(resources: Arc<ServerContext>) -> Router {
-        Router::new()
+        // Where turns run on Cloud Tasks, an answer's proposal is delivered
+        // back here; everywhere else it runs in-process and the path is absent.
+        let router = if resources.common.turn_runner.cloud_tasks().is_some() {
+            // `check_in_proposal::PROPOSAL_PATH`, spelled out: the route scan
+            // reads only literal paths.
+            Router::new().route("/internal/check-in/proposal", post(deliver_proposal_route))
+        } else {
+            Router::new()
+        };
+        router
             // LIMITATION(registre#1896): /api/me/check-in/today has no caller in this tree until the native check-in reads it
             .route("/api/me/check-in/today", get(get_today))
             // LIMITATION(registre#1896): /api/me/check-in/answers has no caller in this tree until the native check-in sends it

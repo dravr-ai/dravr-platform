@@ -102,8 +102,8 @@ impl WebhookRoutes {
                     },
                 )
                 .post(
-                    |State(resources): State<Arc<ServerContext>>, body: Bytes| {
-                        ready(Self::strava_event(&resources, &body))
+                    |State(resources): State<Arc<ServerContext>>, body: Bytes| async move {
+                        Self::strava_event(&resources, &body).await
                     },
                 ),
             );
@@ -120,7 +120,7 @@ impl WebhookRoutes {
         // Garmin posts every summary type to its own sub-path, under the
         // path token its developer portal is configured with.
         #[cfg(feature = "provider-garmin")]
-        let router = router.merge(garmin_webhook::routes());
+        let router = router.merge(garmin_webhook::routes(&resources));
         router.with_state(resources)
     }
 
@@ -176,6 +176,11 @@ impl WebhookRoutes {
             }
         };
 
+        // Run past the 200 on purpose (carnet#1352): with CPU only while a
+        // request is in flight the sync may stall or die with the instance,
+        // and that is accepted as delayed, never lost — WHOOP still holds the
+        // data, and the home stale refresh or the scheduled refresh reads it
+        // again.
         for provider_user_id in distinct_owners(&events) {
             let resources = Arc::clone(&resources);
             let orchestrator = Arc::clone(&orchestrator);
@@ -245,17 +250,23 @@ impl WebhookRoutes {
     /// activities are fetched through the platform's OAuth activity path on
     /// the drain-tracked spawner (see [`sync_strava_owner`]); the fetch writes
     /// through to the activity cache with the freshness mark. A delete
-    /// evicts the activity's cached row on the same spawner
-    /// ([`evict_deleted_strava_activity`]) and fetches nothing. An athlete
-    /// event whose `updates` carry `"authorized": "false"` means the athlete
-    /// revoked Dravr on Strava's side: they are disconnected and their Strava
-    /// data purged ([`disconnect_deauthorized_strava_owner`]). Other athlete
-    /// events are acknowledged and left alone.
+    /// evicts the activity's cached row ([`evict_deleted_strava_activity`])
+    /// and fetches nothing. An athlete event whose `updates` carry
+    /// `"authorized": "false"` means the athlete revoked Dravr on Strava's
+    /// side: they are disconnected and their Strava data purged
+    /// ([`disconnect_deauthorized_strava_owner`]). Other athlete events are
+    /// acknowledged and left alone.
+    ///
+    /// The eviction and the purge are awaited before the event is answered.
+    /// Strava never resends an event it got a 200 for, so work left to run
+    /// after the answer — where a Cloud Run instance with `cpu_idle` has no
+    /// CPU for it and may be reaped — would leave a deleted ride cached, or
+    /// data the athlete withdrew, for good (carnet#1352).
     ///
     /// An event whose `subscription_id` is not one this deployment
     /// registered is refused with 403, and every event with 503 while
     /// `STRAVA_WEBHOOK_SUBSCRIPTION_ID` is unset (see `strava_webhook_gate`).
-    fn strava_event(resources: &Arc<ServerContext>, body: &[u8]) -> StatusCode {
+    async fn strava_event(resources: &Arc<ServerContext>, body: &[u8]) -> StatusCode {
         let event: StravaWebhookEvent = match serde_json::from_slice(body) {
             Ok(e) => e,
             Err(e) => {
@@ -284,23 +295,21 @@ impl WebhookRoutes {
         }
 
         if event.is_deauthorization() {
-            let resources = Arc::clone(resources);
-            resources.common.turns.clone().spawn(Box::pin(async move {
-                disconnect_deauthorized_strava_owner(&resources, &event).await;
-            }));
+            disconnect_deauthorized_strava_owner(resources, &event).await;
             return StatusCode::OK;
         }
         if event.is_activity_delete() {
-            let resources = Arc::clone(resources);
-            resources.common.turns.clone().spawn(Box::pin(async move {
-                evict_deleted_strava_activity(&resources, &event).await;
-            }));
+            evict_deleted_strava_activity(resources, &event).await;
             return StatusCode::OK;
         }
         if !event.is_activity_write() {
             return StatusCode::OK;
         }
 
+        // Run past the 200 on purpose (carnet#1352): with CPU only while a
+        // request is in flight the sync may stall or die with the instance,
+        // and that is accepted as delayed, never lost — Strava still holds the
+        // activity, and the home stale refresh or the next read fetches it.
         let resources = Arc::clone(resources);
         resources.common.turns.clone().spawn(Box::pin(async move {
             sync_strava_owner(&resources, &event).await;

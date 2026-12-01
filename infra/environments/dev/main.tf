@@ -295,15 +295,16 @@ module "backend" {
   # the watchdog alone (the earlier 1020s) Cloud Run cut a legitimately slow
   # delivery and the turn died without its hand-off.
   request_timeout = "1260s"
-  # Keep CPU always-allocated at 2 vCPU. cpu_idle=true throttles CPU between
-  # requests and kills long-lived subprocesses — the Copilot ACP LLM runner
-  # (chat/insights/coach UI hung, rev 00464) and the Discord Gateway.
-  # ADR-019 accepts this floor with the Copilot runner as its named owner, and
-  # declined splitting that runner into its own service. Its reopen trigger, the
-  # default LLM moving off the ACP runner, fired on 2026-10-19: Copilot is no
-  # longer the head of PIERRE_LLM_CHAIN, only a fallback. Whether the floor
-  # still has an owner is owed a measurement.
-  cpu_idle                         = false
+  # Request-based billing (ADR-037, supersedes ADR-019; carnet#1352): CPU is
+  # allocated only while a request is in flight. Over 31 Oct-30 Nov 2026 this
+  # service billed ~744 instance-hours at 2 vCPU (~CA$182) while requests took
+  # at most ~1.6% of that. Nothing here needs CPU between requests any more:
+  # the LLM boot probe runs before bind on HTTP tiers only, and a Copilot
+  # runtime starts inside the first turn that reaches it; the Discord Gateway
+  # is off (DISCORD_GATEWAY below); work a request starts either finishes
+  # before it answers, or runs as a Cloud Tasks delivery or a recorded job a
+  # later request finishes. A bare spawn that outlives its request is a defect.
+  cpu_idle                         = true
   startup_cpu_boost                = true
   min_instances                    = var.backend_min_instances
   max_instances                    = var.backend_max_instances
@@ -405,6 +406,14 @@ module "backend" {
       AUTO_APPROVE_USERS   = "false"
       AUTO_APPROVE_DOMAINS = "dravr.ai"
 
+      # The Discord Gateway is a socket held open between requests; with
+      # cpu_idle=true nothing keeps it alive, and over 31 Oct-30 Nov 2026 it
+      # delivered 0 messages. Slash commands and buttons arrive through the
+      # interactions webhook, and replies still use the bound bot token.
+      # Bringing it back means a service of its own, never the API's floor
+      # (carnet#1352).
+      DISCORD_GATEWAY = "off"
+
       # LLM provider chain: one ordered list, PIERRE_LLM_CHAIN, each entry
       # `provider=model` (crates/pierre-llm/src/config.rs, LlmChain). Which
       # providers, in which order and on which models is var.llm_chain, set in
@@ -478,9 +487,13 @@ module "backend" {
       # its "ping" is a real, billed turn on the head's credential. Athlete
       # turns and the chain-fallthrough alert cover a credential that dies
       # mid-day. (Decided 2026-09-21: startup only.) This switches off the probe of a
-      # chain that works. What is out of service is still asked again every
-      # five minutes, whatever this is set to: a benched tier, and the chain
-      # itself while no tier answers (carnet#1709).
+      # chain that works. The startup probe runs before the listener binds and
+      # asks only the HTTP tiers; a Copilot or CLI tier starts inside the first
+      # turn that reaches it. While no tier answers, the turn gate asks the
+      # benched tiers and the chain again, at most every five minutes and
+      # inside the turn that claims the pass, whatever this is set to — no
+      # timer, so it needs no CPU between requests (carnet#1709, carnet#1352).
+      # At "0" nothing is spawned for this probe at all.
       PIERRE_LLM_HEALTH_PROBE_INTERVAL_SECS = "0"
 
       # Route Copilot-headless tool turns through native MCP tool calling: the
@@ -527,77 +540,34 @@ module "backend" {
       # the turn answers with no data. That warning is the signal to watch.
       COPILOT_HEADLESS_PERMISSION_POLICY = "deny_all"
 
-      # embacle truncates history to the last N non-system messages before it
-      # serializes the prompt; its default is 20. Tier 1 compaction fires at
-      # max_messages = 40 (contremaitre harness config) and splices the six
-      # oldest turns into one summary, leaving ~36 — so with N=20 the summary
-      # lands at history[0] and is truncated away on the very turn it is
-      # created, and again on every replay. That made compaction a no-op on
-      # this provider regardless of the message role it used. 41 = compaction's
-      # own cap + 1, which makes compaction the single authority on prompt
-      # length instead of two mechanisms trimming the same vector.
-      COPILOT_HEADLESS_MAX_HISTORY_TURNS = "41"
-
-      # The copilot_sdk knobs mirror the COPILOT_HEADLESS_* block above one for
-      # one — same reasons, same values: tools run inside the session over the
-      # registered MCP server; every other permission request is denied; the
-      # history window is the same 41 turns. The two timeouts below are the
-      # SDK's own: EMBACLE_SDK_PROMPT_TIMEOUT_SECS caps a whole turn (the
-      # runtime streams, so a long synthesis is not what trips it) and
-      # EMBACLE_SDK_SESSION_TIMEOUT_SECS caps the session handshake. The
-      # headless block serves the session-read vision-login fallback; either
-      # MCP_TOOL_CALLING flag arms the loopback tool bridge every tier's
-      # tools run over, so neither goes to "false" while its provider is in
-      # the chain.
+      # The copilot_sdk knobs: tools run inside the session over the
+      # registered MCP server, and every other permission request is denied,
+      # for the reasons the COPILOT_HEADLESS_PERMISSION_POLICY comment above
+      # gives. The two timeouts are the SDK's own:
+      # EMBACLE_SDK_PROMPT_TIMEOUT_SECS caps a whole turn (the runtime
+      # streams, so a long synthesis is not what trips it) and
+      # EMBACLE_SDK_SESSION_TIMEOUT_SECS caps the session handshake. Either
+      # MCP_TOOL_CALLING flag arms the loopback tool bridge every tier's tools
+      # run over, so neither goes to "false" while its provider is in the chain.
+      #
+      # COPILOT_SDK_MAX_HISTORY_TURNS: embacle truncates history to the last N
+      # non-system messages before it serializes the prompt; its default is
+      # 20. Tier 1 compaction fires at max_messages = 40 (contremaitre harness
+      # config) and splices the six oldest turns into one summary, leaving
+      # ~36 — so with N=20 the summary lands at history[0] and is truncated
+      # away on the very turn it is created. 41 = compaction's own cap + 1,
+      # which makes compaction the single authority on prompt length.
+      #
+      # The chain names no copilot_headless tier any more (carnet#1352), so
+      # this API sets none of that runner's history, model or ACP timeout
+      # variables. COPILOT_HEADLESS_PERMISSION_POLICY stays deny_all above:
+      # embacle's default is AutoApprove, and a chain that names the headless
+      # runner again must not get it back by omission.
       COPILOT_SDK_MCP_TOOL_CALLING     = "true"
       COPILOT_SDK_PERMISSION_POLICY    = "deny_all"
       COPILOT_SDK_MAX_HISTORY_TURNS    = "41"
       EMBACLE_SDK_PROMPT_TIMEOUT_SECS  = "300"
       EMBACLE_SDK_SESSION_TIMEOUT_SECS = "60"
-
-      # The IDLE detector. embacle wraps ONE `read_line` in this timeout
-      # (copilot_headless.rs `read_message`), so it measures the gap BETWEEN two
-      # ACP messages — never the length of a turn. A turn that streams chunks for
-      # ten minutes never trips it; a session that has gone quiet does.
-      #
-      # It must stay strictly below the whole-turn cap below. Synthesis
-      # streams, so this timeout never cuts a healthy turn; set equal to the
-      # prompt cap, the prompt timeout always fires first and a parked
-      # session burns the full 300s of silence — the 2026-08-22 group turn,
-      # which sat silent for 4m15s after a tool result returned and then
-      # fell to a broken fallback.
-      #
-      # The floor is the longest LEGITIMATE silence, which is a loopback tool
-      # call: the CLI emits nothing while it awaits a tool result the platform is
-      # computing. The platform bounds that at 90s (LOOPBACK_TOOL_TIMEOUT in
-      # mcp/resources/tool_surface.rs, whose own comment requires it to stay
-      # below THIS value so a bounded call can never read as a dead session).
-      # 120 = that bound plus margin for the model's first token.
-      #
-      # Measured against dev traffic (Cloud Logging, every ACP turn inside the
-      # retention window, n=17): the longest healthy turn ran 116.7s END TO END,
-      # one exceeded 110s, none exceeded 120s. A silent gap is by construction a
-      # sub-interval of its own turn, so 120 clears the observed maximum even in
-      # the pathological case where a whole turn is one unbroken silence — and
-      # real turns are chopped into many messages by Autopilot's tool calls, so
-      # the true gaps are far shorter.
-      #
-      # The same query found exactly one ACP timeout ever recorded here, and it
-      # is the PROMPT cap, not this one: "copilot-acp: prompt timed out after
-      # 300s" (2026-08-22T13:08:29Z) — the stall that cost 5 minutes and then
-      # fell to the fallback. The idle detector has never fired, which is the
-      # measurement confirming it was unreachable rather than merely idle.
-      EMBACLE_ACP_MESSAGE_TIMEOUT_SECS = "120"
-
-      # Whole-turn ACP timeout. Must encompass a full Autopilot turn, which runs
-      # the entire tool loop AND synthesis inside ONE ACP prompt — so this caps
-      # total turn duration, not a single request/response. Healthy
-      # multi-tool Autopilot turns run past 150s, so 300 is the ceiling on
-      # a legitimately long turn. Failing a STALLED
-      # one fast is the idle timeout's job, and it can only do that job while it
-      # stays strictly below this number — raising this alone is safe, setting
-      # the two equal disarms the idle detector entirely.
-      EMBACLE_ACP_PROMPT_TIMEOUT_SECS = "300"
 
       # Disable backups in Cloud Run (ephemeral filesystem)
       BACKUP_ENABLED = "false"
@@ -653,17 +623,6 @@ module "backend" {
       DRAVR_SCIOTTE_LOGIN_TIMEOUT         = tostring(var.backend_sciotte_login_timeout_secs)
       DRAVR_SCIOTTE_PASSWORD_STEP_TIMEOUT = tostring(var.backend_sciotte_password_step_timeout_secs)
       DRAVR_SCIOTTE_PHONE_TAP_TIMEOUT     = tostring(var.backend_sciotte_phone_tap_timeout_secs)
-
-      # The vision login runs on the dedicated session-read service (the module
-      # below, ADR-021), which sets its own DRAVR_SCIOTTE_LOGIN_MODE,
-      # and the COPILOT_HEADLESS_MODEL set there is the vision model. This
-      # process holds no Chrome and builds no vision analyzer: here the
-      # variable is only the Copilot headless runner's default, which a chain
-      # entry's model overrides on every path that builds one
-      # (crates/pierre-llm/src/embacle_provider.rs, entry_model). It is kept
-      # equal to that service's value so the two blocks cannot disagree; the
-      # chat chain's models are set per entry by PIERRE_LLM_CHAIN above.
-      COPILOT_HEADLESS_MODEL = "claude-sonnet-5.5"
 
       # ADR-021 remote toggle: when backend_sciotte_remote is on, provider
       # sign-ins and session reads route to the dedicated session-read services,

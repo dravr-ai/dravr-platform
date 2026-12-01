@@ -22,6 +22,7 @@ use pierre_core::gcp_token::TokenProvider;
 use pierre_mcp_server::services::turn_runner::{CloudTasksConfig, CloudTasksRunner, TurnRunner};
 use serde_json::Value;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 /// The queue, target and service account the stub runners are configured with.
 pub(crate) const QUEUE: &str =
@@ -90,6 +91,10 @@ impl ReceivedTask {
 pub(crate) struct QueueStub {
     status: StatusCode,
     received: Mutex<Vec<ReceivedTask>>,
+    /// Creates whose task name contains this are held, unanswered, until
+    /// [`Self::release_held`].
+    held: Option<String>,
+    released: watch::Sender<bool>,
 }
 
 impl QueueStub {
@@ -105,7 +110,34 @@ impl QueueStub {
         Arc::new(Self {
             status,
             received: Mutex::new(Vec::new()),
+            held: None,
+            released: watch::Sender::new(false),
         })
+    }
+
+    /// A queue that refuses every create, as Cloud Tasks does when it is
+    /// unavailable: nothing is queued.
+    #[must_use]
+    pub(crate) fn refusing() -> Arc<Self> {
+        Self::answering(StatusCode::SERVICE_UNAVAILABLE)
+    }
+
+    /// A queue that accepts everything, but holds each create whose task
+    /// name contains `name_part` unanswered until [`Self::release_held`]: a
+    /// caller awaiting that create is still waiting on it.
+    #[must_use]
+    pub(crate) fn holding(name_part: &str) -> Arc<Self> {
+        Arc::new(Self {
+            status: StatusCode::OK,
+            received: Mutex::new(Vec::new()),
+            held: Some(name_part.to_owned()),
+            released: watch::Sender::new(false),
+        })
+    }
+
+    /// Answer every held create, and every later one at once.
+    pub(crate) fn release_held(&self) {
+        self.released.send_replace(true);
     }
 
     /// Every create call so far, in order.
@@ -122,14 +154,24 @@ impl QueueStub {
             headers: HeaderMap,
             Json(body): Json<Value>,
         ) -> impl IntoResponse {
-            stub.received.lock().expect("mutex").push(ReceivedTask {
+            let task = ReceivedTask {
                 queue_path: format!("projects/{project}/locations/{location}/queues/{queue}"),
                 authorization: headers
                     .get("authorization")
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_owned),
                 body,
-            });
+            };
+            let held = stub
+                .held
+                .as_deref()
+                .is_some_and(|part| task.name().contains(part));
+            stub.received.lock().expect("mutex").push(task);
+            if held {
+                let mut released = stub.released.subscribe();
+                // A sender kept by the stub never closes; an error ends the wait too.
+                drop(released.wait_for(|open| *open).await);
+            }
             (stub.status, Json(serde_json::json!({ "name": "accepted" })))
         }
         let app = Router::new()
@@ -282,7 +324,7 @@ pub(crate) fn cloud_tasks_turn_runner(
     jwks_url: &str,
     claim_wait: Duration,
 ) -> Arc<TurnRunner> {
-    Arc::new(TurnRunner::CloudTasks(Box::new(cloud_tasks_runner(
+    Arc::new(TurnRunner::CloudTasks(Arc::new(cloud_tasks_runner(
         api_base, jwks_url, claim_wait,
     ))))
 }

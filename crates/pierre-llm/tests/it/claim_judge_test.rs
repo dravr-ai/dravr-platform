@@ -135,8 +135,9 @@ impl LlmProvider for CannedJudge {
 #[derive(Default)]
 struct Captured(Mutex<Vec<LlmCallRecord>>);
 
+#[async_trait]
 impl LlmCallRecorder for Captured {
-    fn record(&self, record: LlmCallRecord) {
+    async fn record(&self, record: LlmCallRecord) {
         self.0.lock().expect("records lock").push(record);
     }
 }

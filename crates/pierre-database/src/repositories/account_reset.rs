@@ -263,6 +263,7 @@ account_reset_tables!(
     "first_run_progress",
     "use_case_exposures",
     "platform_post_claims",
+    "session_landing_jobs",
     "feedback_messages",
     "user_physiology_sport_anchors",
     "user_physiological_profiles",

@@ -300,6 +300,70 @@ async fn import_export_of(
     panic!("the import did not finish");
 }
 
+/// Where Cloud Tasks delivers import steps, a step delivery that carries no
+/// bearer token is refused before it reads anything: the step route passes
+/// the delivery check every `/internal/*` route shares.
+#[tokio::test]
+async fn an_import_step_delivered_without_a_token_is_refused() {
+    use pierre_mcp_server::routes::imports::internal_import_routes;
+    use pierre_mcp_server::services::archive_import::runner::{
+        ENV_IMPORT_OIDC_SERVICE_ACCOUNT, ENV_IMPORT_QUEUE, ENV_IMPORT_RUNNER, ENV_IMPORT_TARGET_URL,
+    };
+
+    use crate::helpers::cloud_tasks_stub::{StaticToken, QUEUE, SERVICE_ACCOUNT, TARGET};
+
+    let runner = ImportRunner::parse(
+        |key| match key {
+            k if k == ENV_IMPORT_RUNNER => Some("cloud_tasks".to_owned()),
+            k if k == ENV_IMPORT_QUEUE => Some(QUEUE.to_owned()),
+            k if k == ENV_IMPORT_TARGET_URL => Some(TARGET.to_owned()),
+            k if k == ENV_IMPORT_OIDC_SERVICE_ACCOUNT => Some(SERVICE_ACCOUNT.to_owned()),
+            _ => None,
+        },
+        Arc::new(StaticToken),
+    )
+    .expect("a Cloud Tasks import runner");
+    let imports = ArchiveImports::new(ImportWiring {
+        stores: BarrageStores {
+            blobs: Arc::new(MemoryBlobStore::new()),
+            records: Arc::new(memory_records()),
+            jobs: Arc::new(MemoryImportJobStore::new()),
+        },
+        fetcher: Arc::new(FixtureFetcher {
+            export: strava_export(),
+        }),
+        runner,
+    });
+    let resources = common::create_test_server_resources_with_archive_imports(imports)
+        .await
+        .expect("a server context");
+    let athlete = seed_athlete(&resources, "import-step-unsigned").await;
+    let import_id = Uuid::new_v4();
+    let router = internal_import_routes(&resources).with_state(Arc::clone(&resources));
+
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/internal/imports/{import_id}/step"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "import_id": import_id,
+                "tenant_id": athlete.tenant.as_uuid(),
+                "user_id": athlete.user_id,
+                "expect_cursor": null,
+            })
+            .to_string(),
+        ))
+        .expect("a request");
+    let response = router.oneshot(request).await.expect("an answer");
+
+    assert_eq!(
+        response.status(),
+        StatusCode::UNAUTHORIZED,
+        "a step delivery with no bearer token runs nothing"
+    );
+}
+
 #[tokio::test]
 async fn an_export_imports_into_the_cache_and_the_sample_store() {
     let (imports, _) = imports_serving(strava_export());

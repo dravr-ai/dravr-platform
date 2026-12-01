@@ -1,17 +1,19 @@
 // ABOUTME: Notification triggers for intelligence events, agent traffic, sync failures, coach platform links and coach plans
-// ABOUTME: Fire-and-forget on the service's dispatch tracker — failures logged at WARN, never block the caller
+// ABOUTME: Each trigger awaits its dispatch inside the caller's request — failures logged at WARN, never returned
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 //! # Notification Triggers
 //!
-//! One function per product event, each fire-and-forget.
+//! One async function per product event, awaited by the caller.
 //!
 //! A trigger declares *what happened* — a [`NotificationEvent`] plus the
-//! parameters that describe it — and spawns an async task to dispatch it.
-//! Failures are logged at WARN level but never block the caller; notification
-//! delivery is always fire-and-forget.
+//! parameters that describe it — and dispatches it before it returns, so the
+//! request or delivery that raised it does not answer while the push is still
+//! pending (carnet#1352). Failures are logged at WARN level and never reach
+//! the caller: a notification that could not leave never fails the work that
+//! raised it.
 //!
 //! No trigger writes a sentence. The facade renders the title, body and action
 //! labels through its localizer in the recipient's own language, so the push
@@ -44,45 +46,45 @@ use crate::events::{
 use crate::models::{NotificationActionType, NotificationCategory, TenantId};
 use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier, RoomDelivery};
 
-/// Spawns a fire-and-forget notification dispatch task at the event's tier.
+/// Dispatches `dispatch` at the event's tier and waits for it to finish.
 ///
 /// Each trigger declares its own [`PushTier`] because the trigger knows its
 /// event's product semantics — the facade only compares the tier against the
 /// recipient's persona floor. Failures are logged at WARN level but never
 /// propagated to the caller.
 ///
-/// The task goes onto the service's dispatch tracker rather than a bare
-/// `tokio::spawn`: the caller does not wait for it, but the server's shutdown
-/// drain does, so a notification fired just before SIGTERM still reaches the
-/// athlete's devices and linked chats.
-fn spawn_dispatch(service: Arc<NotificationService>, dispatch: EventDispatch, tier: PushTier) {
-    spawn_dispatch_in_room(service, dispatch, tier, RoomDelivery::personal());
+/// The caller awaits the whole dispatch — the stored row, the device push and
+/// the linked-chat copies — so a request that raises a notification answers
+/// only once it has left. Nothing runs after the handler returns, where a
+/// Cloud Run instance with `cpu_idle` has no CPU to run it and may be reaped
+/// (carnet#1352). A caller that must not wait — the unseen-reply check, after
+/// its grace — awaits the trigger inside its own tracked task.
+async fn deliver(service: &NotificationService, dispatch: EventDispatch, tier: PushTier) {
+    deliver_in_room(service, dispatch, tier, RoomDelivery::personal()).await;
 }
 
-/// [`spawn_dispatch`] for an event about `room`, whose door decides where it
-/// goes for the recipient (carnet#1860).
-fn spawn_dispatch_in_room(
-    service: Arc<NotificationService>,
+/// [`deliver`] for an event about `room`, whose door decides where it goes
+/// for the recipient (carnet#1860).
+async fn deliver_in_room(
+    service: &NotificationService,
     mut dispatch: EventDispatch,
     tier: PushTier,
     room: RoomDelivery,
 ) {
-    // Read here, on the caller's task: the spawned task inherits none of the
-    // derivation the trigger fired from (carnet#769).
+    // The stamp of the derivation the trigger fired from (carnet#769).
     dispatch.transport_policy = dispatch
         .transport_policy
         .strictest(service.derived_policy());
-    let dispatches = service.dispatches.clone();
-    dispatches.spawn(async move {
-        if let Err(e) = service.dispatch_event_in_room(&dispatch, tier, room).await {
-            warn!(
-                user_id = %dispatch.user_id,
-                notification_type = %dispatch.event.wire(),
-                error = %e,
-                "Notification dispatch failed"
-            );
-        }
-    });
+    // Boxed: the dispatch (localizer, persona gate, push, linked chats) is a
+    // large future, and every caller awaits it inside its own.
+    if let Err(e) = Box::pin(service.dispatch_event_in_room(&dispatch, tier, room)).await {
+        warn!(
+            user_id = %dispatch.user_id,
+            notification_type = %dispatch.event.wire(),
+            error = %e,
+            "Notification dispatch failed"
+        );
+    }
 }
 
 /// The conversation `conversation_id` names, which the clients open as that
@@ -122,7 +124,7 @@ fn insight_route(conversation_id: Option<&str>) -> Value {
 // `conversation_id` is the conversation the tool ran in, when it ran in one.
 
 /// Trigger notification when acute training load exceeds threshold.
-pub fn trigger_training_load_alert(
+pub async fn trigger_training_load_alert(
     service: &Arc<NotificationService>,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -140,11 +142,11 @@ pub fn trigger_training_load_alert(
         bypass_frequency_cap: false,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 /// Trigger notification when recovery score drops below threshold.
-pub fn trigger_low_recovery_score(
+pub async fn trigger_low_recovery_score(
     service: &Arc<NotificationService>,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -162,11 +164,11 @@ pub fn trigger_low_recovery_score(
         bypass_frequency_cap: false,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 /// Trigger notification when TSS trend suggests overtraining risk.
-pub fn trigger_overtraining_warning(
+pub async fn trigger_overtraining_warning(
     service: &Arc<NotificationService>,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -183,7 +185,7 @@ pub fn trigger_overtraining_warning(
         bypass_frequency_cap: false,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 /// Trigger notification when a synced run sets an all-time best effort.
@@ -194,7 +196,7 @@ pub fn trigger_overtraining_warning(
 /// change. `time_display` is the effort's elapsed time, `h:mm:ss` or `m:ss`.
 /// `transport_policy` is the run's own (carnet#769): the sync that finds the
 /// record runs in no derivation the facade could read it from.
-pub fn trigger_personal_record(
+pub async fn trigger_personal_record(
     service: &Arc<NotificationService>,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -214,11 +216,11 @@ pub fn trigger_personal_record(
         bypass_frequency_cap: false,
         transport_policy,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P3);
+    deliver(service, dispatch, PushTier::P3).await;
 }
 
 /// Trigger notification when a fitness metric improves (FTP, `VO2max`, etc.).
-pub fn trigger_fitness_improvement(
+pub async fn trigger_fitness_improvement(
     service: &Arc<NotificationService>,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -237,7 +239,7 @@ pub fn trigger_fitness_improvement(
         bypass_frequency_cap: false,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P3);
+    deliver(service, dispatch, PushTier::P3).await;
 }
 
 // ============================================================================
@@ -253,7 +255,7 @@ pub fn trigger_fitness_improvement(
 pub const UNSEEN_REPLY_GRACE: Duration = Duration::from_secs(5);
 
 /// Trigger notification when an agent sends a message to an athlete.
-pub fn trigger_agent_message(
+pub async fn trigger_agent_message(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -267,13 +269,14 @@ pub fn trigger_agent_message(
         conversation_id,
         agent_name,
         NotificationRoom::Personal,
-    );
+    )
+    .await;
 }
 
 /// Trigger notification when an agent sends a message to an athlete in
 /// `room`: the athlete's door for that room decides whether their phone is
 /// pushed and whether their linked chats are told (carnet#1860).
-pub fn trigger_agent_message_in_room(
+pub async fn trigger_agent_message_in_room(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -295,12 +298,13 @@ pub fn trigger_agent_message_in_room(
         bypass_frequency_cap: true,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch_in_room(
-        Arc::clone(service),
+    deliver_in_room(
+        service,
         dispatch,
         PushTier::P1,
         RoomDelivery::message_in(room),
-    );
+    )
+    .await;
 }
 
 // ============================================================================
@@ -314,7 +318,7 @@ pub fn trigger_agent_message_in_room(
 
 /// Trigger notification when an administrator edits a system agent the
 /// athlete is assigned.
-pub fn trigger_agent_updated(
+pub async fn trigger_agent_updated(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -331,12 +335,12 @@ pub fn trigger_agent_updated(
         bypass_frequency_cap: false,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P3);
+    deliver(service, dispatch, PushTier::P3).await;
 }
 
 /// Trigger notification when an administrator assigns the athlete a system
 /// agent.
-pub fn trigger_agent_assigned(
+pub async fn trigger_agent_assigned(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -353,7 +357,7 @@ pub fn trigger_agent_assigned(
         bypass_frequency_cap: false,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 // ============================================================================
@@ -365,7 +369,7 @@ pub fn trigger_agent_assigned(
 /// `provider_name` is the provider as the athlete knows it. The provider's own
 /// error never reaches the athlete: it is internal detail, and it is in no
 /// language the athlete reads.
-pub fn trigger_sync_failure(
+pub async fn trigger_sync_failure(
     service: &Arc<NotificationService>,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -388,7 +392,7 @@ pub fn trigger_sync_failure(
         bypass_frequency_cap: false,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+    deliver(service, dispatch, PushTier::P1).await;
 }
 
 // ============================================================================
@@ -475,7 +479,7 @@ fn group_info_route(conversation_id: &str) -> Value {
 /// It opens the group's info over `member_room`, the member's own copy of the
 /// group's chat, where the link waits with its consents; a member with no
 /// copy yet is sent to their connections, whose card names the group.
-pub fn trigger_delegation_proposed(
+pub async fn trigger_delegation_proposed(
     service: &Arc<NotificationService>,
     member_id: Uuid,
     tenant_id: TenantId,
@@ -495,11 +499,11 @@ pub fn trigger_delegation_proposed(
         }),
         member_room.map_or_else(|| connections_route(platform.provider), group_info_route),
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+    deliver(service, dispatch, PushTier::P1).await;
 }
 
 /// Trigger notification telling the coach a member confirmed their link.
-pub fn trigger_delegation_confirmed(
+pub async fn trigger_delegation_confirmed(
     service: &Arc<NotificationService>,
     coach_id: Uuid,
     tenant_id: TenantId,
@@ -519,11 +523,11 @@ pub fn trigger_delegation_confirmed(
         }),
         about_member(member_id, member_name),
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 /// Trigger notification telling the coach a member declined their link.
-pub fn trigger_delegation_declined(
+pub async fn trigger_delegation_declined(
     service: &Arc<NotificationService>,
     coach_id: Uuid,
     tenant_id: TenantId,
@@ -543,12 +547,12 @@ pub fn trigger_delegation_declined(
         }),
         about_member(member_id, member_name),
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 /// Trigger notification telling the coach a linked member left their
 /// coaching-platform roster, which ended the link.
-pub fn trigger_delegation_off_roster(
+pub async fn trigger_delegation_off_roster(
     service: &Arc<NotificationService>,
     coach_id: Uuid,
     tenant_id: TenantId,
@@ -568,14 +572,14 @@ pub fn trigger_delegation_off_roster(
         }),
         about_member(member_id, member_name),
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 /// Trigger notification telling the member their coach's roster dropped them.
 ///
 /// Their workouts are no longer read through the coach's account. P1: their
 /// data on `platform` stopped flowing.
-pub fn trigger_delegation_off_coach_roster(
+pub async fn trigger_delegation_off_coach_roster(
     service: &Arc<NotificationService>,
     member_id: Uuid,
     tenant_id: TenantId,
@@ -594,7 +598,7 @@ pub fn trigger_delegation_off_coach_roster(
         }),
         connections_route(platform.provider),
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+    deliver(service, dispatch, PushTier::P1).await;
 }
 
 // ============================================================================
@@ -643,7 +647,7 @@ fn coach_plan_dispatch(
 /// trains on changed. `transport_policy` is the published plan's own
 /// (carnet#769): the race the notice names is the plan's, and a route
 /// publishing it runs in no derivation the facade could read it from.
-pub fn trigger_coach_plan_published(
+pub async fn trigger_coach_plan_published(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -663,7 +667,7 @@ pub fn trigger_coach_plan_published(
         json!({ "screen": NotificationScreen::Activities.as_str() }),
         transport_policy,
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+    deliver(service, dispatch, PushTier::P1).await;
 }
 
 /// Trigger notification telling an athlete their human coach put the
@@ -673,7 +677,7 @@ pub fn trigger_coach_plan_published(
 /// It opens their connections on that platform's card, where the link and
 /// its calendar-write consent are. P2: the plan itself did not change. Its
 /// words carry the two names alone, nothing derived from the plan.
-pub fn trigger_coach_plan_pushed(
+pub async fn trigger_coach_plan_pushed(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -688,7 +692,7 @@ pub fn trigger_coach_plan_pushed(
         connections_route(platform.provider),
         TransportPolicy::AnyTransport,
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 /// Trigger notification telling an athlete their human coach set one of
@@ -699,7 +703,7 @@ pub fn trigger_coach_plan_pushed(
 /// athlete's physiology pane, which no screen token names, so the notice
 /// carries no destination. P2: what the athlete's workouts are set on
 /// changed, the plan itself did not.
-pub fn trigger_coach_physiology_set(
+pub async fn trigger_coach_physiology_set(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -714,7 +718,7 @@ pub fn trigger_coach_physiology_set(
         json!({}),
         TransportPolicy::AnyTransport,
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 /// Trigger the alert telling a human coach about the athlete's check-in.
@@ -726,7 +730,7 @@ pub fn trigger_coach_physiology_set(
 /// the coach's digest by design. Its words name the athlete and nothing of
 /// the answer — the lock screen shows it to whoever holds the phone — and it
 /// opens the athlete, where the coach reads the answer in the app.
-pub fn trigger_check_in_alert(
+pub async fn trigger_check_in_alert(
     service: &Arc<NotificationService>,
     coach_id: Uuid,
     tenant_id: TenantId,
@@ -744,7 +748,7 @@ pub fn trigger_check_in_alert(
         bypass_frequency_cap: true,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+    deliver(service, dispatch, PushTier::P1).await;
 }
 
 /// Trigger the push that the human coach's morning digest landed in their
@@ -755,7 +759,7 @@ pub fn trigger_check_in_alert(
 /// never an athlete's name or what anyone reported; the digest itself is
 /// read once the phone is unlocked. It is a message in the coach's personal
 /// room, so their notification door decides where it goes (carnet#1860).
-pub fn trigger_coach_digest(
+pub async fn trigger_coach_digest(
     service: &Arc<NotificationService>,
     coach_id: Uuid,
     tenant_id: TenantId,
@@ -773,12 +777,7 @@ pub fn trigger_coach_digest(
         bypass_frequency_cap: true,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch_in_room(
-        Arc::clone(service),
-        dispatch,
-        PushTier::P1,
-        RoomDelivery::personal(),
-    );
+    deliver_in_room(service, dispatch, PushTier::P1, RoomDelivery::personal()).await;
 }
 
 // ============================================================================
@@ -825,7 +824,7 @@ fn plan_notice(
 /// the body then says in place of the plan alone. It opens the room's
 /// thread, `conversation_id`, whose proposal card updated in place. P1: the
 /// plan the athlete trains on changed.
-pub fn trigger_plan_proposal_approved(
+pub async fn trigger_plan_proposal_approved(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -845,12 +844,13 @@ pub fn trigger_plan_proposal_approved(
         conversation_route(approval.conversation_id),
         None,
     );
-    spawn_dispatch_in_room(
-        Arc::clone(service),
+    deliver_in_room(
+        service,
         dispatch,
         PushTier::P1,
         RoomDelivery::message_in(room),
-    );
+    )
+    .await;
 }
 
 /// What a coach's approval of a proposal tells the athlete.
@@ -872,7 +872,7 @@ pub struct ProposalApproval<'a> {
 /// Its words invite the athlete to stop the session and say so if it does not
 /// go well. It opens the room's thread, `conversation_id`. P1: the athlete
 /// trains on the plan this decides.
-pub fn trigger_plan_proposal_coach_silent(
+pub async fn trigger_plan_proposal_coach_silent(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -889,12 +889,13 @@ pub fn trigger_plan_proposal_coach_silent(
         conversation_route(conversation_id),
         None,
     );
-    spawn_dispatch_in_room(
-        Arc::clone(service),
+    deliver_in_room(
+        service,
         dispatch,
         PushTier::P1,
         RoomDelivery::message_in(room),
-    );
+    )
+    .await;
 }
 
 /// Trigger the notice telling an athlete the session did not reach their
@@ -903,7 +904,7 @@ pub fn trigger_plan_proposal_coach_silent(
 /// A sign-in the provider asks for carries the reconnect button and opens the
 /// connections on the provider's card; a refusal opens the card alone. P1:
 /// the watch does not hold what the plan says.
-pub fn trigger_watch_push_failed(
+pub async fn trigger_watch_push_failed(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -925,7 +926,7 @@ pub fn trigger_watch_push_failed(
         connections_route(platform.provider),
         actions,
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+    deliver(service, dispatch, PushTier::P1).await;
 }
 
 /// Trigger the notice telling a human coach, `coach_id`, that a session of
@@ -934,7 +935,7 @@ pub fn trigger_watch_push_failed(
 ///
 /// It names the athlete and the provider and nothing else, and opens the
 /// athlete. P2: the athlete has been told what to do.
-pub fn trigger_watch_push_failed_coach(
+pub async fn trigger_watch_push_failed_coach(
     service: &Arc<NotificationService>,
     coach_id: Uuid,
     tenant_id: TenantId,
@@ -951,7 +952,7 @@ pub fn trigger_watch_push_failed_coach(
         about_member(athlete_id, athlete_name),
         None,
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 /// Trigger the one question an athlete is asked when nothing synced after a
@@ -963,7 +964,7 @@ pub fn trigger_watch_push_failed_coach(
 /// (`YYYY-MM-DD`), which the answers are recorded against.
 ///
 /// P2: it asks, it does not announce a change.
-pub fn trigger_session_not_synced(
+pub async fn trigger_session_not_synced(
     service: &Arc<NotificationService>,
     athlete_id: Uuid,
     tenant_id: TenantId,
@@ -995,7 +996,7 @@ pub fn trigger_session_not_synced(
             },
         ]),
     );
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P2);
+    deliver(service, dispatch, PushTier::P2).await;
 }
 
 // ============================================================================
@@ -1014,7 +1015,7 @@ pub fn trigger_session_not_synced(
 /// published-plan notice opens — and carries the one button that says so.
 /// Its words carry nothing of the request: the groups the grant attached are
 /// said in each group's own room.
-pub fn trigger_coach_access_granted(
+pub async fn trigger_coach_access_granted(
     service: &Arc<NotificationService>,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -1033,7 +1034,7 @@ pub fn trigger_coach_access_granted(
         bypass_frequency_cap: true,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+    deliver(service, dispatch, PushTier::P1).await;
 }
 
 /// Trigger the notice telling a coach their coach-access request was
@@ -1043,7 +1044,7 @@ pub fn trigger_coach_access_granted(
 /// asks again, is wherever they asked from, which no screen token names. The
 /// reason is the admin's own words, stored as a parameter so the feed
 /// renders it inside the sentence of whatever language the coach reads.
-pub fn trigger_coach_access_declined(
+pub async fn trigger_coach_access_declined(
     service: &Arc<NotificationService>,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -1067,7 +1068,7 @@ pub fn trigger_coach_access_declined(
         bypass_frequency_cap: true,
         transport_policy: TransportPolicy::AnyTransport,
     };
-    spawn_dispatch(Arc::clone(service), dispatch, PushTier::P1);
+    deliver(service, dispatch, PushTier::P1).await;
 }
 
 #[cfg(test)]
@@ -1075,10 +1076,10 @@ mod tests {
     /// The service under test is the `SQLite` one.
     #[cfg(feature = "sqlite")]
     mod sqlite_dispatch {
-        use std::sync::Arc;
+        use std::sync::{Arc, Mutex, PoisonError};
 
+        use async_trait::async_trait;
         use pierre_test_support::db::create_sqlite_test_db;
-        use tokio_util::task::TaskTracker;
         use uuid::Uuid;
 
         use pierre_core::transport::TransportPolicy;
@@ -1086,39 +1087,61 @@ mod tests {
         use super::super::trigger_agent_message;
         use crate::events::notification_policy;
         use crate::models::TenantId;
-        use crate::NotificationService;
+        use crate::{DispatchRequest, NotificationChannelSink, NotificationService};
 
-        /// A trigger's dispatch is counted by the tracker the service was built
-        /// with the moment the trigger returns, so a shutdown drain awaiting that
-        /// tracker cannot miss it; and the tracker empties once it has run.
+        /// A linked chat channel that records whom it delivered to.
+        #[derive(Default)]
+        struct RecordingSink {
+            delivered: Mutex<Vec<Uuid>>,
+        }
+
+        #[async_trait]
+        impl NotificationChannelSink for RecordingSink {
+            async fn deliver(&self, request: &DispatchRequest) -> usize {
+                self.delivered
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(request.user_id);
+                1
+            }
+        }
+
+        /// A trigger returns only once its dispatch has finished: the stored
+        /// row is written and the linked chat has been told. Nothing is left to
+        /// run after the request that raised it answers, where an instance
+        /// with `cpu_idle` has no CPU for it (carnet#1352). The test runs on
+        /// one thread, so a dispatch spawned instead of awaited would not have
+        /// run when the trigger returns.
         #[tokio::test]
-        async fn a_trigger_dispatches_on_the_service_tracker() {
+        async fn a_trigger_has_delivered_by_the_time_it_returns() {
             let db = create_sqlite_test_db().await.unwrap();
             let pool = db.sqlite_pool().unwrap().clone();
-            let dispatches = TaskTracker::new();
-            let service = Arc::new(NotificationService::from_sqlite(pool, dispatches.clone()));
+            let sink = Arc::new(RecordingSink::default());
+            let channel_sink: Arc<dyn NotificationChannelSink> = Arc::<RecordingSink>::clone(&sink);
+            let service =
+                Arc::new(NotificationService::from_sqlite(pool).with_channel_sink(channel_sink));
+            let (user_id, tenant_id) = (Uuid::new_v4(), TenantId(Uuid::new_v4()));
 
-            trigger_agent_message(
-                &service,
-                Uuid::new_v4(),
-                TenantId(Uuid::new_v4()),
-                "conversation-1",
-                "Coach",
-            );
+            trigger_agent_message(&service, user_id, tenant_id, "conversation-1", "Coach").await;
+
+            let (_, total, _) = service
+                .list_notifications(user_id, tenant_id, 10, 0, None, false)
+                .await
+                .unwrap();
+            assert_eq!(total, 1, "the row is stored before the trigger returns");
             assert_eq!(
-                dispatches.len(),
-                1,
-                "the dispatch is on the service's tracker, not a bare spawn"
+                sink.delivered
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_slice(),
+                [user_id],
+                "the linked chat is told before the trigger returns"
             );
-
-            dispatches.close();
-            dispatches.wait().await;
-            assert!(dispatches.is_empty(), "the dispatch ran to its end");
         }
 
         /// A trigger fired inside a derivation that served first-party-only
-        /// data is restricted by it, though its dispatch runs on another task;
-        /// one fired outside any is left open (carnet#769).
+        /// data is restricted by it; one fired outside any is left open
+        /// (carnet#769).
         #[tokio::test]
         async fn a_trigger_carries_the_stamp_of_the_derivation_it_fired_from() {
             let db = create_sqlite_test_db().await.unwrap();
@@ -1130,15 +1153,13 @@ mod tests {
                 ),
                 (TransportPolicy::AnyTransport, TransportPolicy::AnyTransport),
             ] {
-                let dispatches = TaskTracker::new();
                 let service = Arc::new(
-                    NotificationService::from_sqlite(pool.clone(), dispatches.clone())
+                    NotificationService::from_sqlite(pool.clone())
                         .with_provenance(Arc::new(move || probe)),
                 );
                 let (user_id, tenant_id) = (Uuid::new_v4(), TenantId(Uuid::new_v4()));
-                trigger_agent_message(&service, user_id, tenant_id, "conversation-1", "Coach");
-                dispatches.close();
-                dispatches.wait().await;
+                trigger_agent_message(&service, user_id, tenant_id, "conversation-1", "Coach")
+                    .await;
 
                 let (rows, total, _) = service
                     .list_notifications(user_id, tenant_id, 10, 0, None, false)

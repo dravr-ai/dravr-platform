@@ -4005,7 +4005,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tokio-util",
  "tracing",
  "tracing-subscriber",
  "urlencoding",
@@ -4390,7 +4389,6 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tokio",
- "tokio-util",
  "tracing",
  "uuid",
 ]
@@ -4458,6 +4456,7 @@ dependencies = [
 name = "pierre-routes-admin"
 version = "0.3.0"
 dependencies = [
+ "async-trait",
  "axum",
  "dravr-colleur",
  "dravr-tronc",
@@ -4494,6 +4493,7 @@ version = "0.3.0"
 dependencies = [
  "axum",
  "dravr-tronc",
+ "futures-util",
  "pierre-auth",
  "pierre-cache",
  "pierre-config",
@@ -4549,6 +4549,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tracing",
  "urlencoding",
  "uuid",

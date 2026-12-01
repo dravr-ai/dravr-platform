@@ -43,21 +43,28 @@
 //! that can answer. In-process it claims and runs what is stale; on Cloud
 //! Tasks it enqueues what is stale again under a fresh task name, and the
 //! delivery does the claiming.
+//!
+//! The same table holds the in-app chat turns served on the Cloud Tasks
+//! runner (carnet#1352): a row whose `surface` is set is one, and it is run by
+//! [`crate::routes::chat::run_recorded_chat_turn`], never rebuilt into a
+//! messaging dispatch. Either kind runs under a [`LeasedTurn`]
+//! ([`crate::services::turn_lease`]): a run that resumes a turn answers the
+//! question the first run stored rather than storing it again, and a run that
+//! lost its row stores no reply.
 
 use std::str::FromStr;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dravr_canot::channel::MessagingChannel;
-use dravr_tronc::dates::Timestamp;
 use pierre_auth::auth::AuthResult;
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{ConversationTurnId, TenantId};
 use pierre_database::backends::MessagingRepository;
 use pierre_database::repositories::{
-    ResumableTurnClaim, ResumableTurnRepository, ResumableTurnRow, TurnClaim, TurnLease,
+    ResumableTurnClaim, ResumableTurnRepository, ResumableTurnRow, TurnClaim,
 };
-use pierre_services::lease_guard::{keep_lease, LeaseGuard};
+use pierre_services::lease_guard::LeaseGuard;
 use pierre_services::periodic::spawn_periodic;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
@@ -66,15 +73,13 @@ use uuid::Uuid;
 
 use super::{dispatch_and_respond, PendingDispatch, ResolvedSession, TurnClose, TurnRecord};
 use crate::mcp::resources::ServerContext;
+#[cfg(feature = "client-chat")]
+use crate::routes::chat::run_recorded_chat_turn;
+use crate::services::turn_lease::{
+    keep_row_lease, now_ms, run_lease, LeasedTurn, CLAIM_RETRY, MAX_TURN_ATTEMPTS,
+};
 use crate::services::turn_runner::{CloudTasksRunner, TurnRunner};
 use pierre_services::channel_adapters::ChannelAdapterFactory;
-
-/// How many runs a turn is given before the athlete is told it is not coming.
-///
-/// The run that started it plus one resume. A turn drained twice has met two
-/// scaledowns in a row, and a third attempt would keep the athlete waiting on
-/// a placeholder that has already outlived two instances.
-pub const MAX_TURN_ATTEMPTS: i64 = 2;
 
 /// How often a live instance looks for turns to resume.
 ///
@@ -99,16 +104,6 @@ pub const MAX_TURN_ENQUEUES: i64 = 5;
 /// most, so this is headroom, not a throttle.
 const SWEEP_BATCH: i64 = 20;
 
-/// How long a run's lease lasts between renewals.
-///
-/// Short, so a run that died without a word frees its row quickly; renewed
-/// every [`LEASE_HEARTBEAT`] while the run is alive, so a long turn is never
-/// stolen mid-answer.
-pub const TURN_LEASE: Duration = Duration::from_secs(90);
-
-/// How often a running turn renews its lease.
-pub const LEASE_HEARTBEAT: Duration = Duration::from_secs(30);
-
 /// How old a never-leased row must be before the sweep takes it.
 ///
 /// A row is recorded a moment before whatever recorded it starts the turn —
@@ -116,25 +111,9 @@ pub const LEASE_HEARTBEAT: Duration = Duration::from_secs(30);
 /// sweep must not race that start.
 pub const QUEUED_GRACE: Duration = Duration::from_secs(90);
 
-/// How often a blocked claim is retried while a predecessor turn in the same
-/// conversation is still answering.
-pub(crate) const CLAIM_RETRY: Duration = Duration::from_secs(2);
-
 /// How long the in-process runner waits for a predecessor before leaving the
 /// turn to the sweep. The Cloud Tasks runner carries its own, configured wait.
 const IN_PROCESS_CLAIM_WAIT: Duration = Duration::from_mins(4);
-
-/// This process's identity on the leases it takes.
-///
-/// The Cloud Run revision (or hostname) says which deploy took the lease;
-/// the suffix separates the instances of one revision, which share it.
-static LEASE_HOLDER: LazyLock<String> = LazyLock::new(|| {
-    format!(
-        "{}/{}",
-        pierre_logging::host_identity().unwrap_or("unknown"),
-        Uuid::new_v4().simple()
-    )
-});
 
 /// What became of a turn the drain signal interrupted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,24 +124,6 @@ pub(super) enum DrainHandOff {
     /// The turn has no attempt left, or the record could not be written:
     /// the caller closes the placeholder with the apology.
     Exhausted,
-}
-
-fn now_ms() -> i64 {
-    Timestamp::now().epoch_millis()
-}
-
-/// The lease this process takes on a turn it is about to run.
-pub(crate) fn run_lease() -> TurnLease<'static> {
-    let now = now_ms();
-    // Safe cast: a lease is seconds, not centuries.
-    #[allow(clippy::cast_possible_truncation)]
-    let lease_ms = TURN_LEASE.as_millis() as i64;
-    TurnLease {
-        leased_by: &LEASE_HOLDER,
-        now_ms: now,
-        lease_until_ms: now + lease_ms,
-        max_attempts: MAX_TURN_ATTEMPTS,
-    }
 }
 
 /// The row a dispatch is recorded as.
@@ -188,7 +149,23 @@ fn row_from_dispatch(dispatch: &PendingDispatch, attempts: i64) -> ResumableTurn
         attempts,
         enqueue_seq: 0,
         created_at_ms: now_ms(),
+        surface: None,
+        input_source: None,
+        question_message_id: None,
+        quote_entry_id: None,
+        write_dispatched_at_ms: None,
     }
+}
+
+/// The hold a recorded dispatch runs under; `None` for an unrecorded run.
+pub(super) fn leased_turn(dispatch: &PendingDispatch) -> Option<LeasedTurn> {
+    let record = dispatch.record.as_ref()?;
+    Some(LeasedTurn::new(
+        Arc::clone(&dispatch.resources),
+        dispatch.session_tenant_id,
+        record.row_id.clone(),
+        record.question_message_id.clone(),
+    ))
 }
 
 /// Record the turn and hand it to the runner.
@@ -286,6 +263,7 @@ fn spawn_when_claimable(resources: &Arc<ServerContext>, dispatch: PendingDispatc
                         dispatch.record = Some(TurnRecord {
                             row_id: row.id,
                             placeholder_message_id: row.placeholder_message_id,
+                            question_message_id: row.question_message_id,
                             attempts: row.attempts,
                         });
                         Box::pin(dispatch_and_respond(dispatch)).await;
@@ -502,40 +480,14 @@ pub(super) async fn note_placeholder(dispatch: &PendingDispatch, placeholder_mes
     }
 }
 
-/// Renew the run's lease every [`LEASE_HEARTBEAT`] until the guard drops.
-///
-/// A renewal that finds the lease gone or held by someone else logs it: the
-/// row was finished or reclaimed under this run, which happens only if this
-/// run stalled past [`TURN_LEASE`] without renewing — a stalled runtime, not
-/// a stalled turn.
+/// Renew the run's lease on its recorded row until the guard drops
+/// ([`keep_row_lease`]); `None` for an unrecorded run.
 pub(super) fn keep_turn_lease(dispatch: &PendingDispatch) -> Option<LeaseGuard> {
     let record = dispatch.record.as_ref()?;
-    let resources = Arc::clone(&dispatch.resources);
-    let tenant_id = dispatch.session_tenant_id;
-    let row_id = record.row_id.clone();
-    let renew = move || {
-        let resources = Arc::clone(&resources);
-        let row_id = row_id.clone();
-        async move {
-            let lease = run_lease();
-            resources
-                .common
-                .repos
-                .resumable_turns
-                .renew_resumable_turn_lease(
-                    tenant_id,
-                    &row_id,
-                    lease.leased_by,
-                    lease.lease_until_ms,
-                )
-                .await
-        }
-    };
-    Some(keep_lease(
-        "resumable turn",
+    Some(keep_row_lease(
+        &dispatch.resources,
+        dispatch.session_tenant_id,
         &record.row_id,
-        LEASE_HEARTBEAT,
-        renew,
     ))
 }
 
@@ -604,6 +556,16 @@ async fn sweep_in_process(
     };
     let count = claimed.len();
     for row in claimed {
+        // An in-app chat turn has no channel to rebuild a dispatch for: it
+        // runs through its own runner, which reports nothing back here.
+        #[cfg(feature = "client-chat")]
+        if row.surface.is_some() {
+            let resources = Arc::clone(resources);
+            resources.common.turns.clone().spawn(async move {
+                Box::pin(run_recorded_chat_turn(&resources, row)).await;
+            });
+            continue;
+        }
         let Some(dispatch) = rebuild_dispatch(resources, adapters, row).await else {
             continue;
         };
@@ -815,6 +777,7 @@ pub(crate) async fn rebuild_dispatch(
         record: Some(TurnRecord {
             row_id: row.id,
             placeholder_message_id: row.placeholder_message_id,
+            question_message_id: row.question_message_id,
             attempts: row.attempts,
         }),
     })

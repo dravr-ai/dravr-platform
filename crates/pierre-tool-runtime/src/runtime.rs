@@ -284,11 +284,16 @@ pub enum ReauthRetry {
 /// Where a live write's landing goes (carnet#1486).
 ///
 /// The activity store decides the landing inside its own ingest; the writer
-/// only hands it on. Best-effort: the sink logs its own failures.
+/// only hands it on, and awaits the hand-off: the sink records the landing
+/// before it returns and runs it later, inside a request of its own
+/// (carnet#1352), so a writer that returns has not left the landing on a
+/// task nothing waits for. Best-effort: the sink logs its own failures.
 #[async_trait]
 pub trait SessionLandedSink: Send + Sync {
-    /// A live write landed `session` for the athlete.
-    async fn session_landed(&self, user_id: Uuid, tenant_id: TenantId, session: LandedSession);
+    /// A live write landed `session` for the athlete: record it, and start
+    /// the run that reacts to it. Never runs the reaction on the caller's
+    /// path but where nothing could record it.
+    async fn record_landing(&self, user_id: Uuid, tenant_id: TenantId, session: LandedSession);
 }
 
 /// Narrow façade over the server's shared services that tool implementations

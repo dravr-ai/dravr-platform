@@ -200,44 +200,43 @@ async fn classify_locale_with_llm(
     let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     // The row names the tier that answered: a stage model the head refuses
     // falls back to the next tier, whose own model the reply then carries.
-    let record =
-        |served: Option<ServedTier>, model: &str, usage, success, completion: Option<&str>| {
-            emit_call_record_with_text(
-                CallRecordInputs {
-                    recorder,
-                    provider: served.map_or_else(|| provider.name(), |tier| tier.provider),
-                    model,
-                    configured_provider: provider.name(),
-                    configured_model: &requested_model,
-                    usage,
-                    latency_ms,
-                    success,
-                    call_sequence: None,
-                    tools_called: Vec::new(),
-                },
-                Some(&prompt),
-                completion,
-            );
-        };
+    // A request whose wait ended may already have been billed, so it is
+    // recorded too.
+    let (served, model, usage, success, completion) = match &outcome {
+        Ok((Ok(reply), served)) => (
+            served.as_ref(),
+            reply.model.as_str(),
+            reply.usage.as_ref(),
+            true,
+            Some(reply.content.as_str()),
+        ),
+        Ok((Err(_), served)) => (served.as_ref(), requested_model.as_str(), None, false, None),
+        Err(_) => (None, requested_model.as_str(), None, false, None),
+    };
+    emit_call_record_with_text(
+        CallRecordInputs {
+            recorder,
+            provider: served.map_or_else(|| provider.name(), |tier: &ServedTier| tier.provider),
+            model,
+            configured_provider: provider.name(),
+            configured_model: &requested_model,
+            usage,
+            latency_ms,
+            success,
+            call_sequence: None,
+            tools_called: Vec::new(),
+        },
+        Some(&prompt),
+        completion,
+    )
+    .await;
     match outcome {
-        Ok((Ok(reply), served)) => {
-            record(
-                served,
-                &reply.model,
-                reply.usage.as_ref(),
-                true,
-                Some(&reply.content),
-            );
-            parse_locale_answer(&reply.content)
-        }
-        Ok((Err(e), served)) => {
-            record(served, &requested_model, None, false, None);
+        Ok((Ok(reply), _)) => parse_locale_answer(&reply.content),
+        Ok((Err(e), _)) => {
             warn!(error = %e, "language classification failed; the turn keeps its stored locale");
             None
         }
         Err(_) => {
-            // The request may already have been billed when the wait ends.
-            record(None, &requested_model, None, false, None);
             warn!(
                 timeout_secs = CLASSIFICATION_TIMEOUT.as_secs(),
                 "language classification timed out; the turn keeps its stored locale"
@@ -415,8 +414,9 @@ mod tests {
     #[derive(Default)]
     struct Captured(Mutex<Vec<LlmCallRecord>>);
 
+    #[async_trait]
     impl LlmCallRecorder for Captured {
-        fn record(&self, record: LlmCallRecord) {
+        async fn record(&self, record: LlmCallRecord) {
             self.0
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

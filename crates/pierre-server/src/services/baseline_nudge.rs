@@ -70,15 +70,15 @@ use pierre_core::models::{
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::coach_sharing::{self_coached, SelfCoached};
-use pierre_services::commitment_sweep::{data_covers_window, ActivityRefresher};
+use pierre_services::commitment_sweep::data_covers_window;
 use pierre_services::notification_door::DoorResolver;
+use pierre_tool_runtime::commitment_refresh::refresh_commitment_activities;
 use pierre_tool_runtime::own_break_check::{check_own_breaks, OwnBreak, OwnBreakRequest};
 use pierre_tool_runtime::ToolRuntime;
 use tracing::{debug, info, warn};
 
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
-use crate::services::commitment_refresher::ServerActivityRefresher;
 use crate::services::platform_post::PostSurface;
 use crate::services::post_delivery::{linked_dms, say_to_one, LinkedDms, PostAthlete, Said};
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
@@ -248,8 +248,12 @@ async fn fresh_since_midnight(
     }
 }
 
-/// Ask for a background refresh of the athlete's activities from their last
-/// training day on, so the next try reads a cache that caught up.
+/// Refresh the athlete's activities from their last training day on, so the
+/// next try reads a cache that caught up.
+///
+/// Awaited: the firing runs inside the wake Cloud Tasks delivers, and a
+/// fetch left running after it answers would run on an instance with no CPU
+/// (carnet#1352).
 async fn ask_for_refresh(
     runtime: &Arc<dyn ToolRuntime>,
     grant: &BaselineGrant,
@@ -259,9 +263,13 @@ async fn ask_for_refresh(
     let Ok(since) = zone.start_of_day(reading.last_session) else {
         return;
     };
-    let started = ServerActivityRefresher::new(Arc::clone(runtime))
-        .request_refresh(grant.athlete(), &grant.tenant_id(), since)
-        .await;
+    let started = refresh_commitment_activities(
+        runtime,
+        grant.athlete(),
+        grant.tenant_id(),
+        since.epoch_seconds(),
+    )
+    .await;
     info!(
         started,
         "Unusual breaks: the cache does not cover this morning; a refresh was asked for"

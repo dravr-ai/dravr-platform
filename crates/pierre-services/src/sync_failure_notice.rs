@@ -92,7 +92,7 @@ impl SyncFailureNotices {
         };
         let name =
             brand_name(&global_registry(), backend).unwrap_or_else(|| user_facing_name(backend));
-        trigger_sync_failure(service, user_id, CommTenantId(tenant_id.as_uuid()), name);
+        trigger_sync_failure(service, user_id, CommTenantId(tenant_id.as_uuid()), name).await;
     }
 
     /// A sync of `backend` for the athlete landed: re-arm the notice so the

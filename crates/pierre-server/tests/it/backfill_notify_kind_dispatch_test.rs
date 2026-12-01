@@ -543,7 +543,6 @@ mod in_app {
     use pierre_notifications::{NotificationService, TenantId as CommereTenantId};
     use std::sync::OnceLock;
     use tokio::time::sleep;
-    use tokio_util::task::TaskTracker;
 
     use super::*;
 
@@ -608,11 +607,11 @@ mod in_app {
     fn notification_service(db: &Database) -> Arc<NotificationService> {
         Arc::new(match db.backend() {
             DatabaseBackend::SQLite(sqlite) => {
-                NotificationService::from_sqlite(sqlite.pool().clone(), TaskTracker::new())
+                NotificationService::from_sqlite(sqlite.pool().clone())
             }
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(pg) => {
-                NotificationService::from_postgres(pg.pool().clone(), TaskTracker::new())
+                NotificationService::from_postgres(pg.pool().clone())
             }
         })
     }

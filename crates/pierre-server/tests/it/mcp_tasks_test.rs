@@ -406,3 +406,76 @@ async fn test_declared_tools_call_handle_resolves_then_fast_path_answers_inline(
     assert!(!content.is_empty(), "expected a non-empty value");
     Ok(())
 }
+
+/// carnet#1352: a task whose detached work died with its instance stays
+/// `working` until its TTL hides it, so the stale pass fails it once it is
+/// older than `STALE_AFTER` and the polling client reads a retryable error.
+/// A task still within the bound, and one already settled, are left alone.
+#[tokio::test]
+async fn test_stale_working_task_is_failed_and_others_are_left_alone() -> Result<()> {
+    use pierre_services::mcp_task_sweeper::{fail_stale_tasks, STALE_AFTER};
+
+    common::init_server_config();
+    let resources = common::create_test_server_resources().await?;
+    let repo = resources.common.repos.mcp_tasks.clone();
+    let store: Arc<dyn TaskStore> = Arc::new(PierreTaskStore::new(repo.clone()));
+    let manager = Arc::new(TaskManager::new(store.clone()));
+    let owner = TaskOwner {
+        user_id: Some("55555555-5555-4555-8555-555555555555".to_owned()),
+        tenant_id: Some("66666666-6666-4666-8666-666666666666".to_owned()),
+    };
+    let working = DetailedTask::new(
+        Task::new(TaskId::new("stale-working"), Some(1_800_000), Some(2_000)),
+        TaskPayload::Working,
+    );
+    store.create(&owner, working).await?;
+    let settled = manager.create(&owner).await?;
+    let settled_id = settled.id().clone();
+    let mut result = serde_json::Map::new();
+    result.insert("content".to_owned(), json!([]));
+    settled.complete(result).await?;
+
+    // Within the bound nothing is failed: live work is never cut.
+    let now = Timestamp::now();
+    assert_eq!(
+        fail_stale_tasks(repo.as_ref(), now).await?,
+        Vec::<String>::new(),
+        "bug: a task within the staleness bound is failed"
+    );
+
+    let bound_ms = i64::try_from(STALE_AFTER.as_millis())?;
+    let later = Timestamp::from_epoch_millis(now.epoch_millis() + bound_ms + 60_000).unwrap();
+    let failed = fail_stale_tasks(repo.as_ref(), later).await?;
+    assert_eq!(
+        failed,
+        vec!["stale-working".to_owned()],
+        "only the working task past the bound is failed"
+    );
+
+    let read = manager.get(&owner, &TaskId::new("stale-working")).await?;
+    assert_eq!(
+        read.status(),
+        TaskStatus::Failed,
+        "bug: the stale working task is not marked failed"
+    );
+    match &read.payload {
+        TaskPayload::Failed { error } => {
+            assert_eq!(error["code"], -32603, "a JSON-RPC internal error");
+        }
+        other => panic!("expected a failed payload, got {other:?}"),
+    }
+    let untouched = manager.get(&owner, &settled_id).await?;
+    assert_eq!(
+        untouched.status(),
+        TaskStatus::Completed,
+        "bug: the stale sweep touches a settled task"
+    );
+
+    // A second pass finds nothing left to fail.
+    assert_eq!(
+        fail_stale_tasks(repo.as_ref(), later).await?,
+        Vec::<String>::new(),
+        "bug: a second sweep fails an already failed task again"
+    );
+    Ok(())
+}

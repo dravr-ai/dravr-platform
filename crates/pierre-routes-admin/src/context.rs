@@ -45,6 +45,7 @@ use tracing::info;
 
 use crate::auth::service::AdminAuthService;
 use crate::auth::JwksManager;
+use crate::handlers::website::WebsiteSignInLinks;
 
 /// Admin API context shared across all endpoints
 ///
@@ -82,6 +83,11 @@ pub struct AdminApiContext {
     /// hands in the server's in-flight tracker, so shutdown drains this work
     /// with the messaging turns; a tracker of its own until then.
     pub background: TaskTracker,
+    /// Where the docs sign-in link's lookup, mint and mail are queued to run
+    /// inside a request of their own (injected by the composition root where
+    /// work is delivered by Cloud Tasks, carnet#1352; `None` runs them after
+    /// the answer on [`Self::background`]).
+    pub sign_in_links: Option<Arc<dyn WebsiteSignInLinks>>,
     /// Notifier that emails and messages a just-approved user across their
     /// linked channels (injected by the composition root; `None` until wired).
     pub approval_notifier: Option<Arc<dyn UserApprovalNotifier>>,
@@ -193,6 +199,7 @@ impl fmt::Debug for AdminApiContext {
             .field("frontend_url", &self.frontend_url)
             .field("website_base_url", &self.website_base_url)
             .field("background", &self.background)
+            .field("sign_in_links", &self.sign_in_links)
             .field("sign_in_limiter", &self.sign_in_limiter)
             .field("firebase_identity", &self.firebase_identity)
             .field("cache", &self.cache)
@@ -314,6 +321,7 @@ impl AdminApiContext {
             frontend_url: None,
             website_base_url: DEFAULT_WEBSITE_BASE_URL.to_owned(),
             background: TaskTracker::new(),
+            sign_in_links: None,
             approval_notifier: None,
             coach_access_notices: None,
             provider_disconnector: None,

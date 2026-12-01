@@ -22,6 +22,8 @@ use pierre_services::agents as agents_service;
 use pierre_tool_runtime::runtime::ToolRuntime;
 
 #[cfg(feature = "client-notifications")]
+use futures_util::stream::{self, StreamExt};
+#[cfg(feature = "client-notifications")]
 use pierre_notifications::triggers as notification_triggers;
 
 use super::types::{
@@ -30,6 +32,14 @@ use super::types::{
     StoreActionResponse, StoreAdminStatsResponse, StoreAgentResponse, StoreAgentsResponse,
     StoreListParams, UnassignAgentResponse,
 };
+
+/// How many athlete notifications an admin change delivers at once.
+///
+/// Each one is awaited inside the admin's request, so a change to an agent
+/// with many athletes must not walk them one by one; an unbounded fan-out
+/// would instead open a push and a store write per athlete at the same time.
+#[cfg(feature = "client-notifications")]
+const NOTIFY_CONCURRENCY: usize = 8;
 
 /// Handle GET /admin/agents - List all system agents in tenant
 pub(super) async fn handle_admin_list<C: AgentsCtx + MiddlewareCtx>(
@@ -123,16 +133,22 @@ pub(super) async fn handle_admin_update<C: AgentsCtx + MiddlewareCtx>(
     if let Some(service) = ctx.notification_service() {
         let agent_name = agent.title.clone();
         if let Ok(assignments) = manager.list_assignments_for_tenant(&id, tenant_id).await {
-            for assignment in assignments {
-                if let Ok(user_uuid) = assignment.user_id.parse::<uuid::Uuid>() {
-                    notification_triggers::trigger_agent_updated(
-                        service,
-                        user_uuid,
-                        pierre_notifications::TenantId(tenant_id.as_uuid()),
-                        &agent_name,
-                    );
-                }
-            }
+            let agent_name = &agent_name;
+            stream::iter(
+                assignments
+                    .into_iter()
+                    .filter_map(|assignment| assignment.user_id.parse::<uuid::Uuid>().ok()),
+            )
+            .for_each_concurrent(NOTIFY_CONCURRENCY, |user_uuid| async move {
+                notification_triggers::trigger_agent_updated(
+                    service,
+                    user_uuid,
+                    pierre_notifications::TenantId(tenant_id.as_uuid()),
+                    agent_name,
+                )
+                .await;
+            })
+            .await;
         }
     }
 
@@ -196,14 +212,18 @@ pub(super) async fn handle_admin_assign<C: AgentsCtx + MiddlewareCtx>(
     // it is told nothing, since nothing changed for them.
     #[cfg(feature = "client-notifications")]
     if let Some(service) = ctx.notification_service() {
-        for &user_id in &result.affected_users {
-            notification_triggers::trigger_agent_assigned(
-                service,
-                user_id,
-                pierre_notifications::TenantId(tenant_id.as_uuid()),
-                &agent.title,
-            );
-        }
+        let agent_title = &agent.title;
+        stream::iter(result.affected_users.iter().copied())
+            .for_each_concurrent(NOTIFY_CONCURRENCY, |user_id| async move {
+                notification_triggers::trigger_agent_assigned(
+                    service,
+                    user_id,
+                    pierre_notifications::TenantId(tenant_id.as_uuid()),
+                    agent_title,
+                )
+                .await;
+            })
+            .await;
     }
 
     // Without notifications nothing reads the agent: the lookup above already

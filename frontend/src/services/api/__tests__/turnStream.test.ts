@@ -5,7 +5,7 @@
 // ABOUTME: Frames, the single-JSON slash-command answer, keep-alives and error frames, in one reader
 
 import { describe, it, expect, vi } from 'vitest';
-import { parseTurnBody, readEventStream, TurnFailedError } from '@pierre/api-client';
+import { parseTurnBody, readEventStream, TurnFailedError, TurnQueuedError } from '@pierre/api-client';
 import { i18n } from '@pierre/i18n';
 import { describeQuotaRefusal, describeTurnFailure } from '@pierre/ui-logic';
 import type { TurnEnvelope } from '@pierre/shared-types';
@@ -167,6 +167,29 @@ describe('parseTurnBody — the streaming shape', () => {
   });
 });
 
+describe('parseTurnBody — the body after the terminal frame', () => {
+  it('settles at the done frame while the server still holds the body open', async () => {
+    // The server sends `done`, then queues the reply's unseen check before
+    // it ends the body (carnet#1352): the turn is answered at the frame.
+    let finish: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    let drained = false;
+    async function* openBody(): AsyncGenerator<string> {
+      yield streamedTurn(envelope());
+      await held;
+      drained = true;
+    }
+
+    const turn = await parseTurnBody(openBody());
+    expect(turn.assistant.message.content).toBe('Ta charge monte depuis trois semaines.');
+    expect(drained).toBe(false);
+    finish();
+    await vi.waitFor(() => expect(drained).toBe(true));
+  });
+});
+
 describe('parseTurnBody — the single-JSON shape', () => {
   it('reads a slash-command answer that never became an event stream', async () => {
     // A command is dispatched before the streaming branch is chosen, so the
@@ -254,6 +277,20 @@ describe('parseTurnBody — the failures a turn can end in', () => {
     const body = `event: delta\ndata: ${JSON.stringify({ delta: 'Je regarde' })}\n\n`;
 
     await expect(parseTurnBody(whole(body))).rejects.toThrow('The turn ended without a reply.');
+  });
+
+  it('ends a turn the server saved for the thread on a queued outcome, never a failure', async () => {
+    const saved = 'Ta question est enregistrée — la réponse arrivera ici.';
+    const body = `event: queued\ndata: ${JSON.stringify({
+      key: 'messaging.turn_queued',
+      message: saved,
+    })}\n\n`;
+
+    const outcome = await parseTurnBody(whole(body)).catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(TurnQueuedError);
+    expect(outcome).not.toBeInstanceOf(TurnFailedError);
+    expect((outcome as TurnQueuedError).key).toBe('messaging.turn_queued');
+    expect(describeTurnFailure(outcome, { t: (key: string) => key })).toBe(saved);
   });
 
   it('throws when the done frame carried an unreadable payload', async () => {

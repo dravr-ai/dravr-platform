@@ -173,6 +173,8 @@ pub mod routines;
 pub mod security_repository;
 /// Seeder repository for seed-only database operations
 pub mod seeder;
+/// Landed workouts still to react to, recorded before the write returns (`SQLite`)
+pub mod session_landing_jobs;
 /// First-party refresh tokens — the credential a device holds between JWTs
 pub mod session_refresh_tokens;
 /// URL shortener: `code` → `target_url` with an integer-epoch TTL (`SQLite`)

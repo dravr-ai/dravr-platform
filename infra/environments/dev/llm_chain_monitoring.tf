@@ -208,9 +208,15 @@ resource "google_monitoring_alert_policy" "llm_startup_probe_failed" {
   documentation {
     content   = <<-EOT
       An API instance started and no tier of the LLM chain answered its
-      probe. Chat refuses every turn on that instance until a tier answers;
-      the instance asks again every 5 minutes and recovers by itself when one
-      does. The provider label is the chain's head, not the tier at fault.
+      probe. The probe runs before the listener binds and asks only the tiers
+      that answer over HTTP; it reports this only when every tier of the
+      chain is such a tier and none answered. A chain with a Copilot or CLI
+      tier leaves that tier to the first turn instead, so this alert does not
+      fire for it. Chat refuses every turn on that instance until a tier
+      answers; the first turn after the failure, and then one turn every 5
+      minutes, asks again inside its own request and the instance recovers by
+      itself when a tier answers. The provider label is the chain's head, not
+      the tier at fault.
 
         gcloud logging read 'resource.labels.service_name="${var.service_name}-api" AND jsonPayload.message:"LLM chain tier"' --project=${var.project_id} --freshness=30m --limit=30
 

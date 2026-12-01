@@ -92,6 +92,12 @@ pub fn reload_narration_vocab(
     yaml: &str,
     sha256: String,
 ) -> Result<NarrationOverlayCounts, String> {
+    let overlay = parse_overlay(yaml)?;
+    GLOBAL_NARRATION_VOCAB.apply_overlay(&overlay, sha256)
+}
+
+/// Parse `yaml` into the overlay it carries, behind the version gate.
+fn parse_overlay(yaml: &str) -> Result<NarrationVocabOverlay, String> {
     let parsed: NarrationYaml =
         serde_saphyr::from_str_with_options(yaml, serde_saphyr::options! { with_snippet: false })
             .map_err(|e| format!("narration overlay parse: {e}"))?;
@@ -101,7 +107,7 @@ pub fn reload_narration_vocab(
             parsed.version
         ));
     }
-    let overlay = NarrationVocabOverlay {
+    Ok(NarrationVocabOverlay {
         capability_failure: parsed.capability_failure,
         internal_narration: parsed.internal_narration,
         identity: parsed
@@ -109,15 +115,19 @@ pub fn reload_narration_vocab(
             .into_iter()
             .map(IdentityEntry::text)
             .collect(),
-    };
-    GLOBAL_NARRATION_VOCAB.apply_overlay(&overlay, sha256)
+    })
 }
 
-/// Install the overlay the pinned dravr-contremaitre rev carries.
+/// Install the overlay the pinned dravr-contremaitre rev carries, unless an
+/// overlay is installed already.
 ///
 /// `config::NARRATION_YAML` is the vocabulary the scrubs and the boundary
 /// detector run on until the first sync lands, and for as long as the store
-/// is unreachable (carnet#973).
+/// is unreachable (carnet#973): the floor a process starts from, seeded as a
+/// server context starts. An overlay already installed — a sync's, or an
+/// earlier context's seed in the same process — is never replaced by it; the
+/// check and the install are one swap, so an overlay applied meanwhile wins.
+/// `Ok(None)` when one was already installed.
 ///
 /// Recorded under the document's own SHA-256, so a sync that finds the same
 /// overlay at HEAD skips it as unchanged and a different one replaces it.
@@ -125,9 +135,10 @@ pub fn reload_narration_vocab(
 /// # Errors
 ///
 /// As [`reload_narration_vocab`]: the pinned document failed to parse or
-/// validate, and the compiled-in tables alone stay live.
-pub fn install_pinned_narration_vocab() -> Result<NarrationOverlayCounts, String> {
-    reload_narration_vocab(NARRATION_YAML, compute_sha256(NARRATION_YAML.as_bytes()))
+/// validate, and whatever was installed stays live.
+pub fn seed_pinned_narration_vocab() -> Result<Option<NarrationOverlayCounts>, String> {
+    let overlay = parse_overlay(NARRATION_YAML)?;
+    GLOBAL_NARRATION_VOCAB.seed_overlay(&overlay, compute_sha256(NARRATION_YAML.as_bytes()))
 }
 
 /// SHA-256 of the installed overlay, or `None` before the first apply.

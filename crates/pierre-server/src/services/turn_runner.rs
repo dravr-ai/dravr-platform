@@ -21,6 +21,12 @@
 //! turn: a deployment either has a queue or it does not. A turn the queue
 //! refuses is left on file for the sweep to enqueue again; it is never run in
 //! this process instead.
+//!
+//! An in-app chat turn served on this runner is recorded the same way and
+//! reaches the same route when its athlete hangs up (carnet#1352): it is
+//! handed off with [`CloudTasksRunner::enqueue`], and a watch delivery queued
+//! while the stream was live ([`CloudTasksRunner::enqueue_watch`]) answers it
+//! should even the hand-off never run.
 
 use std::env;
 use std::fmt;
@@ -28,12 +34,13 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 
+use dravr_tronc::dates::Timestamp;
 use dravr_tronc::iam::GOOGLE_OIDC_JWKS_URL;
 use pierre_config::timeouts::ServerTimeouts;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::gcp_token::{MetadataTokenProvider, TokenProvider};
 use pierre_core::models::TenantId;
-use serde_json::json;
+use serde_json::{json, Value};
 use tracing::{info, warn};
 
 use crate::services::cloud_tasks::{
@@ -45,10 +52,10 @@ use crate::services::cloud_tasks::{
 ///
 /// Not a latency target — it is the ceiling above every bound the turn runs
 /// under, so that reaching it means the turn found something with no bound of
-/// its own. The deepest of those is the whole-turn ACP prompt cap
-/// (`EMBACLE_ACP_PROMPT_TIMEOUT_SECS`, 300s on dev), and a turn legitimately
-/// opens more than one ACP session: the tool loop runs in one, the final
-/// answer in another, and embacle retries an empty answer on a third. Three
+/// its own. The deepest of those is a subprocess tier's whole-turn prompt cap
+/// (`EMBACLE_SDK_PROMPT_TIMEOUT_SECS`, 300s on dev), and a turn legitimately
+/// opens more than one session: the tool loop runs in one, the final answer
+/// in another, and embacle retries an empty answer on a third. Three
 /// full-length prompts plus delivery is the honest worst case a healthy turn
 /// can reach, so the ceiling sits just above it.
 ///
@@ -61,7 +68,7 @@ const DEFAULT_TURN_WATCHDOG_SECS: u64 = 960;
 /// (`MESSAGING_TURN_WATCHDOG_SECS`, else [`DEFAULT_TURN_WATCHDOG_SECS`]).
 ///
 /// Admin-set for the same reason its siblings under it are
-/// (`EMBACLE_ACP_PROMPT_TIMEOUT_SECS`, `EMBACLE_ACP_MESSAGE_TIMEOUT_SECS`):
+/// (`EMBACLE_SDK_PROMPT_TIMEOUT_SECS`, `EMBACLE_SDK_SESSION_TIMEOUT_SECS`):
 /// the number that is right depends on the deployed provider chain, and
 /// re-tuning it should not need a binary. Zero or unparseable is read as unset
 /// rather than disarming the watchdog — an unbounded turn is the defect this
@@ -119,10 +126,10 @@ pub struct CloudTasksConfig {
 pub enum TurnRunner {
     /// Spawned through the in-flight tracker in this process.
     InProcess,
-    /// Enqueued on Cloud Tasks and run inside the request it delivers. Boxed:
-    /// the runner carries a verifier and its key-set cache, the other arm
-    /// nothing.
-    CloudTasks(Box<CloudTasksRunner>),
+    /// Enqueued on Cloud Tasks and run inside the request it delivers.
+    /// Shared: the routine waker and the sign-in follow-ups queue through
+    /// this same runner (`CloudTasksRunner::enqueue_internal`).
+    CloudTasks(Arc<CloudTasksRunner>),
 }
 
 impl TurnRunner {
@@ -188,7 +195,7 @@ impl TurnRunner {
                     api_base: CLOUD_TASKS_API_BASE.to_owned(),
                     jwks_url: GOOGLE_OIDC_JWKS_URL.to_owned(),
                 };
-                Ok(Self::CloudTasks(Box::new(CloudTasksRunner::new(
+                Ok(Self::CloudTasks(Arc::new(CloudTasksRunner::new(
                     config,
                     token_provider,
                     turn_watchdog,
@@ -202,7 +209,7 @@ impl TurnRunner {
 
     /// The Cloud Tasks runner, when that is the runner in use.
     #[must_use]
-    pub const fn cloud_tasks(&self) -> Option<&CloudTasksRunner> {
+    pub const fn cloud_tasks(&self) -> Option<&Arc<CloudTasksRunner>> {
         match self {
             Self::InProcess => None,
             Self::CloudTasks(runner) => Some(runner),
@@ -298,14 +305,6 @@ impl CloudTasksRunner {
         })
     }
 
-    /// The settings this runner was built from: the queue, the target the
-    /// tokens are audienced for, and the one service account they may be
-    /// minted on behalf of.
-    #[must_use]
-    pub const fn config(&self) -> &CloudTasksConfig {
-        &self.config
-    }
-
     /// Check the bearer token a delivery carries.
     ///
     /// The route has no other gate — the backend runs with invoker IAM off —
@@ -325,48 +324,76 @@ impl CloudTasksRunner {
         self.verifier.verify(token).await
     }
 
-    /// The bearer token source the Cloud Tasks API is called with, for the
-    /// routine waker that queues on the same queue (ADR-036).
-    #[must_use]
-    pub fn token_provider(&self) -> Arc<dyn TokenProvider> {
-        Arc::clone(&self.token_provider)
-    }
-
     /// How long the run route waits, inside the request, for a blocked claim.
     #[must_use]
     pub const fn claim_wait(&self) -> Duration {
         self.config.claim_wait
     }
 
-    /// The dispatch deadline every task carries: the turn watchdog plus a
-    /// minute, so Cloud Tasks never gives up on a turn the watchdog would
-    /// still let finish.
-    #[must_use]
-    pub const fn dispatch_deadline(&self) -> Duration {
-        self.dispatch_deadline
-    }
-
     /// The URL a task for `turn_id` is delivered to.
     #[must_use]
     pub fn run_url(&self, turn_id: &str) -> String {
-        format!("{}/internal/turns/{turn_id}/run", self.config.target_url)
+        format!("{}{}", self.config.target_url, run_path(turn_id))
     }
 
     /// The task name for the `seq`th enqueue of `turn_id`.
-    ///
-    /// A hashed prefix, as Google recommends for create latency; the row id;
-    /// and the enqueue sequence, because a task name the queue has executed
-    /// or deleted stays unusable for up to a day, and a re-enqueue under the
-    /// old name would read as already done.
     #[must_use]
     pub fn task_name(&self, turn_id: &str, seq: i64) -> String {
-        let mut hasher = DefaultHasher::new();
-        turn_id.hash(&mut hasher);
-        format!(
-            "{}/tasks/{:016x}-{turn_id}-e{seq}",
-            self.config.queue,
-            hasher.finish()
-        )
+        self.task_path(&sequenced_task_id(turn_id, seq))
+    }
+
+    /// `task_id`'s full name under the queue.
+    fn task_path(&self, task_id: &str) -> String {
+        format!("{}/tasks/{task_id}", self.config.queue)
+    }
+
+    /// The task [`Self::enqueue_internal`] creates: named `task_id` on the
+    /// queue, posting `body` to `path` on this service with the service's own
+    /// OIDC identity and audience, under the runner's dispatch deadline.
+    fn internal_task(
+        &self,
+        task_id: &str,
+        path: &str,
+        body: Value,
+        schedule_time: Option<Timestamp>,
+    ) -> HttpTask<'_> {
+        HttpTask {
+            queue: &self.config.queue,
+            name: self.task_path(task_id),
+            url: format!("{}{path}", self.config.target_url),
+            body,
+            service_account: &self.config.service_account,
+            audience: &self.config.target_url,
+            dispatch_deadline: self.dispatch_deadline,
+            schedule_time,
+        }
+    }
+
+    /// Queue `body` for delivery to this service's own `path` (an
+    /// `/internal/*` route) as the task named `task_id`, delivered now, or at
+    /// `schedule_time` when one is given.
+    ///
+    /// The one way work is put on this runner's queue: turns, routine wakes
+    /// and sign-in follow-ups all go through it, so every delivery carries
+    /// the same identity, audience and dispatch deadline, and the route it
+    /// reaches verifies it with [`Self::verify_delivery`]. The task id is what
+    /// deduplicates: a create under a name the queue already holds answers
+    /// [`TaskCreated::AlreadyQueued`]. Cloud Tasks ids take letters, digits,
+    /// `-` and `_`. The caller logs the outcome under its own name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the bearer token cannot be minted, the API is
+    /// unreachable, or it answers anything but success or `ALREADY_EXISTS`.
+    pub async fn enqueue_internal(
+        &self,
+        task_id: &str,
+        path: &str,
+        body: Value,
+        schedule_time: Option<Timestamp>,
+    ) -> AppResult<TaskCreated> {
+        let task = self.internal_task(task_id, path, body, schedule_time);
+        create_http_task(self.token_provider.as_ref(), &self.config.api_base, &task).await
     }
 
     /// Enqueue the `seq`th delivery of `turn_id` for `tenant_id`.
@@ -381,17 +408,15 @@ impl CloudTasksRunner {
     /// Returns an error when the bearer token cannot be minted, the API is
     /// unreachable, or it answers anything but success or `ALREADY_EXISTS`.
     pub async fn enqueue(&self, tenant_id: TenantId, turn_id: &str, seq: i64) -> AppResult<()> {
-        let task = HttpTask {
-            queue: &self.config.queue,
-            name: self.task_name(turn_id, seq),
-            url: self.run_url(turn_id),
-            body: json!({ "tenant_id": tenant_id.to_string() }),
-            service_account: &self.config.service_account,
-            audience: &self.config.target_url,
-            dispatch_deadline: self.dispatch_deadline,
-            schedule_time: None,
-        };
-        match create_http_task(self.token_provider.as_ref(), &self.config.api_base, &task).await {
+        let created = self
+            .enqueue_internal(
+                &sequenced_task_id(turn_id, seq),
+                &run_path(turn_id),
+                turn_body(tenant_id, false),
+                None,
+            )
+            .await;
+        match created {
             Ok(TaskCreated::Created) => {
                 info!(turn_id, seq, "turn enqueued on Cloud Tasks");
                 Ok(())
@@ -408,5 +433,279 @@ impl CloudTasksRunner {
                 Err(e)
             }
         }
+    }
+}
+
+impl CloudTasksRunner {
+    /// Enqueue the watch over the recorded in-app turn `turn_id`, delivered
+    /// at `at`.
+    ///
+    /// Queued while the athlete's stream is live, so it exists whatever
+    /// becomes of the instance after they hang up. The delivery acts only on
+    /// a turn still on file once its lease could have lapsed, and answers at
+    /// once rather than waiting in the request while the live run holds it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the bearer token cannot be minted, the API is
+    /// unreachable, or it answers anything but success or `ALREADY_EXISTS`.
+    pub async fn enqueue_watch(
+        &self,
+        tenant_id: TenantId,
+        turn_id: &str,
+        at: Timestamp,
+    ) -> AppResult<TaskCreated> {
+        self.enqueue_internal(
+            &watch_task_id(turn_id),
+            &run_path(turn_id),
+            turn_body(tenant_id, true),
+            Some(at),
+        )
+        .await
+    }
+}
+
+/// The instant `delay` from now, as a task's schedule time; `None` only past
+/// the representable range.
+#[must_use]
+pub fn schedule_after(delay: Duration) -> Option<Timestamp> {
+    let delay_ms = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
+    Timestamp::from_epoch_millis(Timestamp::now().epoch_millis().saturating_add(delay_ms)).ok()
+}
+
+/// The body a turn's delivery carries: the session tenant its row lives
+/// under, and whether it is the watch over a live in-app turn.
+fn turn_body(tenant_id: TenantId, watch: bool) -> Value {
+    json!({ "tenant_id": tenant_id.to_string(), "watch": watch })
+}
+
+/// The run route's path for `turn_id`.
+fn run_path(turn_id: &str) -> String {
+    format!("/internal/turns/{turn_id}/run")
+}
+
+/// The task id for the `seq`th enqueue of the work `key` names: a turn's
+/// row id, or a kind-prefixed row id for the other deliveries on this queue
+/// (`landing-{id}`, `garmin-push-{id}`).
+///
+/// A hashed prefix, as Google recommends for create latency; the key; and
+/// the enqueue sequence, because a task name the queue has executed or
+/// deleted stays unusable for up to a day, and a re-enqueue under the old
+/// name would read as already done.
+pub(crate) fn sequenced_task_id(key: &str, seq: i64) -> String {
+    format!("{}-e{seq}", task_stem(key))
+}
+
+/// The task id of the watch over the in-app turn `turn_id`: one per turn,
+/// never a name an enqueue under a sequence takes.
+fn watch_task_id(turn_id: &str) -> String {
+    format!("{}-w", task_stem(turn_id))
+}
+
+/// The hashed prefix and the key every task of one piece of work is named
+/// from.
+fn task_stem(key: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    format!("{:016x}-{key}", hasher.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn Error>>;
+
+    const QUEUE: &str = "projects/p/locations/l/queues/q";
+    const TARGET: &str = "https://api.example.run.app";
+    const SERVICE_ACCOUNT: &str = "turns@p.iam.gserviceaccount.com";
+
+    fn runner() -> AppResult<CloudTasksRunner> {
+        CloudTasksRunner::new(
+            CloudTasksConfig {
+                queue: QUEUE.to_owned(),
+                target_url: TARGET.to_owned(),
+                service_account: SERVICE_ACCOUNT.to_owned(),
+                claim_wait: Duration::from_mins(4),
+                api_base: "http://127.0.0.1:9".to_owned(),
+                jwks_url: "http://127.0.0.1:9/jwks".to_owned(),
+            },
+            Arc::new(MetadataTokenProvider::default()),
+            Duration::from_mins(16),
+        )
+    }
+
+    /// The Cloud Tasks runner a full set of settings selects.
+    fn parsed(settings: &[(&str, &str)]) -> AppResult<Arc<CloudTasksRunner>> {
+        let runner = TurnRunner::parse(
+            |key| {
+                settings
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| (*value).to_owned())
+            },
+            Duration::from_mins(16),
+            Arc::new(MetadataTokenProvider::default()),
+        )?;
+        runner
+            .cloud_tasks()
+            .map(Arc::clone)
+            .ok_or_else(|| AppError::internal("bug: cloud_tasks selected the in-process runner"))
+    }
+
+    #[test]
+    fn the_parsed_settings_are_the_ones_the_runner_mints_and_verifies_with() -> TestResult {
+        let runner = parsed(&[
+            (ENV_TURN_RUNNER, "cloud_tasks"),
+            (ENV_TURN_QUEUE, QUEUE),
+            (ENV_TURN_TARGET_URL, "https://api.example.run.app/"),
+            (ENV_TURN_OIDC_SERVICE_ACCOUNT, SERVICE_ACCOUNT),
+        ])?;
+        // The trailing slash on the configured target is dropped, so the task
+        // URL and the token audience are one exact string.
+        assert_eq!(
+            runner.config.target_url, TARGET,
+            "bug: the target keeps its trailing slash, so the audience never matches"
+        );
+        assert_eq!(
+            runner.config.service_account, SERVICE_ACCOUNT,
+            "bug: the verifier allows another caller than the configured service account"
+        );
+        assert_eq!(
+            runner.config.queue, QUEUE,
+            "bug: the queue is not the configured one"
+        );
+        assert_eq!(
+            runner.config.jwks_url, "https://www.googleapis.com/oauth2/v3/certs",
+            "bug: the signing keys are not read from Google's published OIDC key set"
+        );
+        // Claim wait plus watchdog plus a minute. The claim wait counts because
+        // it is spent INSIDE the delivery, before the turn starts, so a deadline
+        // sized on the watchdog alone would cut a delivery still inside every
+        // bound it runs under.
+        assert_eq!(
+            runner.dispatch_deadline,
+            Duration::from_mins(21),
+            "bug: the dispatch deadline is not claim wait + watchdog + a minute"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_internal_task_is_named_on_the_queue_and_posts_to_the_service_itself() -> TestResult {
+        let runner = runner()?;
+        let at = Timestamp::parse_from_rfc3339("2026-12-01T09:00:00Z")?;
+        let task = runner.internal_task(
+            "landing-42-e0",
+            "/internal/landings/42/run",
+            json!({ "tenant_id": "t" }),
+            Some(at),
+        );
+        assert_eq!(
+            task.name,
+            format!("{QUEUE}/tasks/landing-42-e0"),
+            "bug: the task is not named by its id under the queue"
+        );
+        assert_eq!(
+            task.queue, QUEUE,
+            "bug: the task is created on another queue"
+        );
+        assert_eq!(
+            task.url,
+            format!("{TARGET}/internal/landings/42/run"),
+            "bug: the task is not delivered to the path on this service"
+        );
+        assert_eq!(
+            task.audience, TARGET,
+            "bug: the token is audienced for an origin the verifier refuses"
+        );
+        assert_eq!(
+            task.service_account, SERVICE_ACCOUNT,
+            "bug: the token is minted on behalf of an identity the verifier refuses"
+        );
+        assert_eq!(
+            task.dispatch_deadline, runner.dispatch_deadline,
+            "bug: an internal task does not carry the runner's dispatch deadline"
+        );
+        assert_eq!(
+            task.schedule_time,
+            Some(at),
+            "bug: the schedule time is dropped"
+        );
+        assert_eq!(
+            task.body,
+            json!({ "tenant_id": "t" }),
+            "bug: the body is not the one queued"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_turn_task_is_the_internal_task_for_its_run_route() -> TestResult {
+        let runner = runner()?;
+        let task = runner.internal_task(
+            &sequenced_task_id("row-7", 2),
+            &run_path("row-7"),
+            json!({}),
+            None,
+        );
+        assert_eq!(
+            task.name,
+            runner.task_name("row-7", 2),
+            "bug: the name a turn is queued under is not the name task_name reports"
+        );
+        assert_eq!(
+            task.url,
+            runner.run_url("row-7"),
+            "bug: a turn is not delivered to its run route"
+        );
+        assert!(
+            task.name.ends_with("-row-7-e2"),
+            "bug: the enqueue sequence is not in the turn's task name: {}",
+            task.name
+        );
+        assert_eq!(task.schedule_time, None, "bug: a turn is delayed");
+        Ok(())
+    }
+
+    #[test]
+    fn a_watch_is_its_own_task_on_the_run_route_and_says_it_is_one() {
+        let watch = watch_task_id("row-7");
+        assert!(
+            watch.ends_with("-row-7-w"),
+            "bug: the watch is not named after its turn: {watch}"
+        );
+        for seq in 0..3 {
+            assert_ne!(
+                watch,
+                sequenced_task_id("row-7", seq),
+                "bug: a watch and an enqueue share a task name, so one reads as already done"
+            );
+        }
+        let tenant = TenantId::generate();
+        assert_eq!(
+            turn_body(tenant, true),
+            json!({ "tenant_id": tenant.to_string(), "watch": true }),
+            "bug: a watch delivery does not say it is one"
+        );
+        assert_eq!(
+            turn_body(tenant, false)["watch"],
+            json!(false),
+            "bug: an ordinary delivery reads as a watch"
+        );
+    }
+
+    #[test]
+    fn a_schedule_after_a_delay_lands_that_far_out() -> TestResult {
+        let before = Timestamp::now().epoch_millis();
+        let at = schedule_after(Duration::from_secs(5)).ok_or("no schedule time")?;
+        let delta = at.epoch_millis() - before;
+        assert!(
+            (5_000..6_000).contains(&delta),
+            "bug: a five-second delay is scheduled {delta} ms out"
+        );
+        Ok(())
     }
 }

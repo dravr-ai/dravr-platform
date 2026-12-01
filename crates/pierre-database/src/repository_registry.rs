@@ -38,8 +38,8 @@ use crate::repositories::{
     ProviderConnectionRepository, ProviderDataRepository, PushedDataRepository, RecipeRepository,
     RecoveryRepository, ResumableTurnRepository, RouteSummaryRepository, RoutineConsentRepository,
     RoutineRepository, RoutineRunRepository, SecurityRepository, SeederRepository,
-    SessionRefreshTokenRepository, ShortLinkRepository, SignupCodeRepository,
-    SignupCohortRepository, SleepRepository, StoreListingsRepository,
+    SessionLandingJobRepository, SessionRefreshTokenRepository, ShortLinkRepository,
+    SignupCodeRepository, SignupCohortRepository, SleepRepository, StoreListingsRepository,
     StravaSeatReclaimWarningRepository, SubscriptionsRepository, SyncCursorRepository,
     SystemSettingsRepository, TenantRepository, ToolSelectionRepository, TrainingHistoryRepository,
     TrainingPlanRepository, UnitPreferencesRepository, UploadedActivityFileRepository,
@@ -302,6 +302,10 @@ pub struct RepositoryRegistry {
     /// worked through under a lease, so a push outlives the instance that
     /// received it.
     pub garmin_push_inbox: Arc<dyn GarminPushInboxRepository>,
+    /// Each workout a live write landed, recorded before the write returns
+    /// and run as its own delivery, so the reaction to it outlives the
+    /// instance that saw it land (carnet#1352).
+    pub session_landing_jobs: Arc<dyn SessionLandingJobRepository>,
     /// Writes for data a provider pushes out of order: newest receipt wins,
     /// day rows merge, one-shot files are kept until their samples land.
     pub pushed_data: Arc<dyn PushedDataRepository>,
@@ -477,6 +481,7 @@ impl RepositoryRegistry {
             oauth_standing_policies: db.clone(),
             firebase_identity_deletions: db.clone(),
             garmin_push_inbox: db.clone(),
+            session_landing_jobs: db.clone(),
             pushed_data: db.clone(),
             account_deletion: db.clone(),
             account_reset: db.clone(),
@@ -607,6 +612,7 @@ impl RepositoryRegistry {
             oauth_standing_policies: db.clone(),
             firebase_identity_deletions: db.clone(),
             garmin_push_inbox: db.clone(),
+            session_landing_jobs: db.clone(),
             pushed_data: db.clone(),
             account_deletion: db.clone(),
             account_reset: db.clone(),

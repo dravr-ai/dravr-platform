@@ -201,11 +201,13 @@ pub(crate) async fn run_api_tool_loop(
                 // grounded evidence. The recorder is None for callers that
                 // don't own a conversation row (one-shot, eval, etc.).
                 if let Some(recorder) = params.tool_message_recorder.as_ref() {
-                    recorder.record(ToolRoundRecord {
-                        assistant_text: assistant_round_text,
-                        tool_result_text: round_responses.combined_text,
-                        members_read,
-                    });
+                    recorder
+                        .record(ToolRoundRecord {
+                            assistant_text: assistant_round_text,
+                            tool_result_text: round_responses.combined_text,
+                            members_read,
+                        })
+                        .await;
                 }
                 continue;
             }
@@ -285,11 +287,13 @@ pub(crate) async fn run_api_tool_loop(
                 tally.activity_list = Some(list);
             }
             if let Some(recorder) = params.tool_message_recorder.as_ref() {
-                recorder.record(ToolRoundRecord {
-                    assistant_text: assistant_round_text,
-                    tool_result_text: round_responses.combined_text,
-                    members_read,
-                });
+                recorder
+                    .record(ToolRoundRecord {
+                        assistant_text: assistant_round_text,
+                        tool_result_text: round_responses.combined_text,
+                        members_read,
+                    })
+                    .await;
             }
             continue;
         }
@@ -439,7 +443,8 @@ pub async fn run_cli_tool_loop(
                 },
                 Some(&prompt_text),
                 Some(&response.content),
-            );
+            )
+            .await;
         }
 
         if parsed_tool_calls.is_empty() {
@@ -532,11 +537,13 @@ pub async fn run_cli_tool_loop(
         // evidence. Mirrors the API loop's recorder call so both paths
         // produce identical conversation history rows.
         if let Some(recorder) = params.tool_message_recorder.as_ref() {
-            recorder.record(ToolRoundRecord {
-                assistant_text,
-                tool_result_text: tool_results_text,
-                members_read,
-            });
+            recorder
+                .record(ToolRoundRecord {
+                    assistant_text,
+                    tool_result_text: tool_results_text,
+                    members_read,
+                })
+                .await;
         }
     }
 
@@ -914,7 +921,8 @@ pub(crate) async fn run_headless_tool_loop(
                 },
                 Some(&prompt_text),
                 Some(&r.content),
-            );
+            )
+            .await;
             (r, streamed_to)
         }
         Err(e) => {
@@ -935,7 +943,8 @@ pub(crate) async fn run_headless_tool_loop(
                 },
                 Some(&prompt_text),
                 None,
-            );
+            )
+            .await;
             return Err(e);
         }
     };

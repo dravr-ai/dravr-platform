@@ -47,6 +47,8 @@ mod own_plan_send;
 mod participants;
 mod personal;
 mod read_marker;
+/// An in-app turn as a durable row, handed to Cloud Tasks when its athlete hangs up (carnet#1352).
+mod recorded_turn;
 mod room_quote;
 mod send_message;
 mod starters;
@@ -54,6 +56,7 @@ mod stop_turn;
 mod subject_plan;
 mod subject_session;
 mod subject_thread;
+mod turn_egress;
 mod turn_response;
 
 use std::sync::Arc;
@@ -76,6 +79,8 @@ pub use dto::{
 };
 pub(crate) use personal::welcome_onboarding_lead;
 pub use read_marker::MarkReadRequest;
+#[cfg(feature = "client-messaging")]
+pub(crate) use recorded_turn::run_recorded_chat_turn;
 pub(crate) use send_message::client_surface;
 pub use stop_turn::StopTurnResponse;
 pub use turn_response::{

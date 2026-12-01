@@ -136,8 +136,9 @@ impl EmbacleLlmProvider for Recording {
 #[derive(Default)]
 struct Captured(Mutex<Vec<LlmCallRecord>>);
 
+#[async_trait]
 impl LlmCallRecorder for Captured {
-    fn record(&self, record: LlmCallRecord) {
+    async fn record(&self, record: LlmCallRecord) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

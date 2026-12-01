@@ -119,8 +119,8 @@ zeroize = "1"
 sqlx = { version = "0.8", features = ["postgres"], default-features = false, optional = true }
 sha2 = "0.10"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
-# TaskTracker: llm_usage writes are spawned on the server's shutdown drain.
-tokio-util = { version = "0.7", features = ["rt"] }
+# Bytes: the body an originals bundle is streamed in.
+tokio-util = "0.7"
 tracing = "0.1"
 url = "2.5"
 urlencoding = "2.1"

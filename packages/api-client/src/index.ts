@@ -73,6 +73,7 @@ export {
   readEventStream,
   TurnFailedError,
   TurnIdleAbortedError,
+  TurnQueuedError,
   TurnRequestError,
 } from './core/turn-stream';
 export type { TurnCallbacks, TurnProgressSink, SseFrame } from './core/turn-stream';

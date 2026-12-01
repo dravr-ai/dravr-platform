@@ -53,13 +53,14 @@ use pierre_core::transport::Transport;
 use pierre_providers::ai_scope;
 use pierre_services::provider_notice;
 use serde_json::Value as JsonValue;
+use setup::CallSetup;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use subject::{answered_for_member, build_tool_context, subject_tool_context, Parties};
+use subject::{answered_for_member, subject_tool_context, Parties};
 use tracing::{info, Instrument};
 use uuid::Uuid;
 
@@ -81,6 +82,8 @@ mod grant_taint;
 mod guardian_block;
 /// What the executor answers about its registry and binding without a call.
 mod lookups;
+/// What every dispatch starts from: its tool, caller, turn and write mark.
+mod setup;
 /// Whose data a dispatched call reads (carnet#1387).
 mod subject;
 mod tier_gate;
@@ -495,15 +498,6 @@ impl UniversalExecutor {
         Ok(self.row_budget_refusal(tool_name, parties).await)
     }
 
-    /// Count a call that spends the turn's write budget as attempted.
-    fn note_write_attempt(&self, counts: bool, tenant: Option<Uuid>, turn_token: &str) {
-        if counts {
-            self.resources
-                .guardian_turns()
-                .record_write_attempt(&TurnKey::new(tenant, turn_token.to_owned()));
-        }
-    }
-
     /// The `REQUIRES_PROVIDER` half of the pre-dispatch refusals.
     ///
     /// Split out of [`Self::authorization_refusal`] to keep that fn inside the
@@ -685,17 +679,20 @@ impl UniversalExecutor {
         request: UniversalRequest,
         body_answered: &AtomicBool,
     ) -> Result<UniversalResponse, ProtocolError> {
-        let tool = self
-            .resources
-            .tool_registry()
-            .get(&request.tool_name)
-            .cloned()
-            .ok_or_else(|| ProtocolError::ToolNotFound {
-                tool_id: request.tool_name.clone(),
-                available_count: self.resources.tool_registry().tool_names().len(),
-            })?;
-
-        let (ctx, is_admin) = build_tool_context(&self.resources, &request).await?;
+        // ── Guardian: dispatch-time per-turn budgets + tenant allowlist ──
+        // Every transport funnels through here, so this single check covers the
+        // chat ReAct loop, MCP-direct, A2A, and an ACP agent's tool-host session
+        // with no bypass.
+        let CallSetup {
+            tool,
+            ctx,
+            is_admin,
+            labels,
+            writes_data,
+            tenant_uuid,
+            user_uuid,
+            turn_token: resolved_turn_token,
+        } = self.set_up_call(&request).await?;
         // Captured before `request` is torn apart: the charge and the admin
         // event below are owed for every transport, and `protocol` is the only
         // thing that says which one this was.
@@ -703,37 +700,6 @@ impl UniversalExecutor {
         let dispatch_start = Instant::now();
         let mut args = request.parameters;
         let tool_name = request.tool_name;
-
-        // ── Guardian: dispatch-time per-turn budgets + tenant allowlist ──
-        // Every transport funnels through here, so this single check covers the
-        // chat ReAct loop, MCP-direct, A2A, and an ACP agent's tool-host session
-        // with no bypass.
-        let labels = tool.security_class();
-        let writes_data = tool.capabilities().contains(ToolCapabilities::WRITES_DATA);
-        let tenant_uuid = request
-            .tenant_id
-            .as_deref()
-            .and_then(|raw| Uuid::parse_str(raw).ok());
-        let user_uuid = Uuid::parse_str(&request.user_id).map_err(|e| {
-            ProtocolError::InternalError(format!("malformed user id in request: {e}"))
-        })?;
-        // Turn token: the per-utterance `turn_id` (the chat loop and an ACP
-        // agent's tool-host session), so budgets accumulate across ONE user
-        // message's tool calls and reset on the next — NOT across the whole
-        // conversation. A fresh nonce for one-shot MCP-direct / A2A calls makes
-        // each its own bucket (no cross-call accumulation — correct).
-        let resolved_turn_token = self
-            .turn_token
-            .clone()
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        // Before every refusal below, so a write that any of them turns away
-        // counts too: sending this turn's question again would try the same
-        // thing on a fresh budget, and the refusal may no longer apply by then.
-        self.note_write_attempt(
-            counts_as_write(writes_data, labels),
-            tenant_uuid,
-            &resolved_turn_token,
-        );
 
         // The scope gate runs first, and is its own gate rather than an arm of
         // `authorization_refusal`: the two answer different questions and both

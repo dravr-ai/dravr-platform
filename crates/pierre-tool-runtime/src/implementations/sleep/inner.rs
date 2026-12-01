@@ -333,7 +333,8 @@ pub(crate) fn handle_calculate_recovery_score(
                 user_uuid,
                 request.tenant_id.as_deref(),
                 recovery_score.overall_score,
-            );
+            )
+            .await;
         }
 
         let payload = recovery_score_payload(

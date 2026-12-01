@@ -24,6 +24,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
+use async_trait::async_trait;
 use pierre_core::errors::AppResult;
 use pierre_core::llm::{ChatRequest, ChatResponse, LlmProvider, TokenUsage};
 use pierre_core::tokens::{estimate_chat_tokens, estimate_prompt_tokens};
@@ -152,12 +153,15 @@ impl LlmCallRecord {
 /// the per-turn endpoint can surface one entry per call in its
 /// `llm_calls` array.
 ///
-/// Invocations happen on the async runtime but the sink method itself
-/// is synchronous; implementers should spawn a task or push to a
-/// channel if the work is blocking.
+/// The call that made the LLM call awaits the record, so the row is written
+/// inside the request or delivery that paid for the call rather than after it
+/// answers, where a Cloud Run instance with `cpu_idle` has no CPU for it and
+/// may be reaped (carnet#1352). Implementations log a failure and return;
+/// they never fail the call they record.
+#[async_trait]
 pub trait LlmCallRecorder: Send + Sync {
     /// Record a completed LLM call.
-    fn record(&self, record: LlmCallRecord);
+    async fn record(&self, record: LlmCallRecord);
 }
 
 /// Every field a recorder needs to capture a single LLM call.
@@ -218,7 +222,7 @@ impl fmt::Debug for CallRecordInputs<'_> {
 /// The `embacle.call_completed` event is emitted whether or not a recorder is
 /// installed: a one-shot run with no row to write is still a call an admin
 /// counts.
-pub fn emit_call_record_with_text(
+pub async fn emit_call_record_with_text(
     inputs: CallRecordInputs<'_>,
     prompt_text: Option<&str>,
     completion_text: Option<&str>,
@@ -290,21 +294,23 @@ pub fn emit_call_record_with_text(
     let Some(recorder) = recorder else {
         return;
     };
-    recorder.record(LlmCallRecord {
-        provider: provider.to_owned(),
-        model: model.to_owned(),
-        prompt_tokens,
-        completion_tokens,
-        cached_tokens,
-        cached_write_tokens,
-        cached_write_1h_tokens,
-        reasoning_tokens,
-        latency_ms,
-        success,
-        call_sequence,
-        token_counts_estimated: estimated,
-        tools_called,
-    });
+    recorder
+        .record(LlmCallRecord {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            prompt_tokens,
+            completion_tokens,
+            cached_tokens,
+            cached_write_tokens,
+            cached_write_1h_tokens,
+            reasoning_tokens,
+            latency_ms,
+            success,
+            call_sequence,
+            token_counts_estimated: estimated,
+            tools_called,
+        })
+        .await;
 }
 
 /// One completion, its usage handed to `recorder`.
@@ -360,7 +366,8 @@ pub async fn complete_recorded<P: LlmProvider + ?Sized>(
         },
         Some(&prompt),
         completion,
-    );
+    )
+    .await;
     outcome
 }
 
@@ -379,14 +386,19 @@ fn prompt_text(request: &ChatRequest) -> String {
 mod tests {
     use std::collections::HashMap;
 
-    use pierre_test_support::log_capture::capture_events_while;
+    use pierre_test_support::log_capture::capture_events;
 
     use super::*;
 
-    /// The fields of every `embacle.call_completed` event `run` emits, in order.
-    fn completions_while(run: impl FnOnce()) -> Vec<HashMap<String, String>> {
-        let ((), events) = capture_events_while(run);
-        events
+    /// The fields of every `embacle.call_completed` event recording
+    /// `inputs` emits, in order.
+    async fn completions_of(
+        inputs: CallRecordInputs<'_>,
+        prompt_text: Option<&str>,
+    ) -> Vec<HashMap<String, String>> {
+        let (log, _guard) = capture_events();
+        emit_call_record_with_text(inputs, prompt_text, None).await;
+        log.drain()
             .into_iter()
             .filter(|event| event.field("event") == Some("embacle.call_completed"))
             .map(|event| event.fields)
@@ -401,30 +413,28 @@ mod tests {
     /// A call that answered is announced with the model that answered, the
     /// tier it was configured for, its tokens with the cache split and its
     /// place in the turn, whether or not a recorder is installed (carnet#1194).
-    #[test]
-    fn a_recorded_call_announces_the_model_that_answered_and_its_tokens() {
+    #[tokio::test]
+    async fn a_recorded_call_announces_the_model_that_answered_and_its_tokens() {
         let usage = TokenUsage::new(70_000, 1_000, 71_000)
             .with_cache(Some(62_000), Some(7_000))
             .with_cache_write_1h(Some(5_000))
             .with_model_requests(Some(2));
-        let lines = completions_while(|| {
-            emit_call_record_with_text(
-                CallRecordInputs {
-                    recorder: None,
-                    provider: "anthropic#2",
-                    model: "claude-haiku-5-5",
-                    configured_provider: "anthropic",
-                    configured_model: "claude-opus-5-5",
-                    usage: Some(&usage),
-                    latency_ms: 900,
-                    success: true,
-                    call_sequence: Some(3),
-                    tools_called: Vec::new(),
-                },
-                None,
-                None,
-            );
-        });
+        let lines = completions_of(
+            CallRecordInputs {
+                recorder: None,
+                provider: "anthropic#2",
+                model: "claude-haiku-5-5",
+                configured_provider: "anthropic",
+                configured_model: "claude-opus-5-5",
+                usage: Some(&usage),
+                latency_ms: 900,
+                success: true,
+                call_sequence: Some(3),
+                tools_called: Vec::new(),
+            },
+            None,
+        )
+        .await;
         let line = the_one_line(&lines);
         let field = |name: &str| line.get(name).map(String::as_str);
         assert_eq!(field("message"), Some("LLM call completed"));
@@ -447,27 +457,25 @@ mod tests {
     /// A call that failed is announced too, `ok = false`, charged for the
     /// prompt it sent as an estimate; made outside a loop, it carries no
     /// sequence.
-    #[test]
-    fn a_failed_call_announces_the_prompt_it_sent_as_estimated() {
+    #[tokio::test]
+    async fn a_failed_call_announces_the_prompt_it_sent_as_estimated() {
         let prompt = "word ".repeat(400);
-        let lines = completions_while(|| {
-            emit_call_record_with_text(
-                CallRecordInputs {
-                    recorder: None,
-                    provider: "copilot_sdk",
-                    model: "claude-sonnet-5",
-                    configured_provider: "copilot_sdk",
-                    configured_model: "claude-sonnet-5",
-                    usage: None,
-                    latency_ms: 12_000,
-                    success: false,
-                    call_sequence: None,
-                    tools_called: Vec::new(),
-                },
-                Some(&prompt),
-                None,
-            );
-        });
+        let lines = completions_of(
+            CallRecordInputs {
+                recorder: None,
+                provider: "copilot_sdk",
+                model: "claude-sonnet-5",
+                configured_provider: "copilot_sdk",
+                configured_model: "claude-sonnet-5",
+                usage: None,
+                latency_ms: 12_000,
+                success: false,
+                call_sequence: None,
+                tools_called: Vec::new(),
+            },
+            Some(&prompt),
+        )
+        .await;
         let line = the_one_line(&lines);
         let field = |name: &str| line.get(name).map(String::as_str);
         assert_eq!(field("message"), Some("LLM call failed"));

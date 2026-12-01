@@ -247,8 +247,9 @@ fn text_call(tool: &str) -> String {
 #[derive(Default)]
 struct Rows(Mutex<Vec<LlmCallRecord>>);
 
+#[async_trait]
 impl LlmCallRecorder for Rows {
-    fn record(&self, record: LlmCallRecord) {
+    async fn record(&self, record: LlmCallRecord) {
         self.0.lock().unwrap().push(record);
     }
 }

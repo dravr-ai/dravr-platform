@@ -52,8 +52,8 @@ pub(crate) const fn accumulate_optional(total: Option<u32>, next: Option<u32>) -
 ///
 /// Centralises token extraction so the three tool-loop variants share the
 /// same recording contract.
-pub(crate) fn emit_call_record(inputs: CallRecordInputs<'_>) {
-    emit_call_record_with_text(inputs, None, None);
+pub(crate) async fn emit_call_record(inputs: CallRecordInputs<'_>) {
+    emit_call_record_with_text(inputs, None, None).await;
 }
 
 /// Convert an [`Instant`] elapsed time into milliseconds, saturating

@@ -35,7 +35,8 @@ use pierre_core::transport::Transport;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::sleep;
+use dravr_tronc::dates::Timestamp;
+use tokio::time::{sleep, Instant};
 use uuid::Uuid;
 
 use common::{create_test_server_resources_with_chat_provider, create_test_user_with_plan};
@@ -163,6 +164,28 @@ impl Fixture {
             .rfind(|row| row.role == "assistant")
             .expect("the turn persisted a reply");
         (row.content, row.finish_reason)
+    }
+
+    /// Wait until the tenant's ledger holds `count` finished learning runs,
+    /// whatever their outcome; `false` when [`PATIENCE`] runs out first.
+    async fn wait_for_learning_runs(&self, count: i64) -> bool {
+        let deadline = Instant::now() + PATIENCE;
+        while Instant::now() < deadline {
+            let runs = self
+                .resources
+                .common
+                .repos
+                .memory_extraction_jobs
+                .extraction_run_stats(self.tenant_id.into(), Timestamp::now().epoch_millis(), 0)
+                .await
+                .unwrap()
+                .last_24h;
+            if runs.persisted + runs.empty + runs.failed >= count {
+                return true;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        false
     }
 
     /// The apology the athlete reads in place of a withheld reply.
@@ -298,13 +321,18 @@ async fn advice_capture_runs_on_a_delivered_reply_and_not_on_a_withheld_one() {
         Some(WITHHELD_REPLY_FINISH_REASON),
         "premise: the second turn is withheld"
     );
-    // Extraction is spawned first on both branches, so once it has reached the
-    // model a capture spawned alongside it has had its chance to.
     fx.provider
         .request_matching(withheld_from, PATIENCE, |r| fx.is_fact_extraction(r))
         .await
         .expect("the withheld turn still extracts");
-    sleep(SETTLE).await;
+    // The capture rides the turn's learning job, after its extraction, and the
+    // job records its run only once both are done (carnet#1352). So once both
+    // turns' runs are on the ledger, a capture the withheld job was told it
+    // owes (`capture_advice`) has already reached the model.
+    assert!(
+        fx.wait_for_learning_runs(2).await,
+        "the withheld turn's learning job finished its run"
+    );
     assert!(
         !fx.provider
             .requests_since(withheld_from)

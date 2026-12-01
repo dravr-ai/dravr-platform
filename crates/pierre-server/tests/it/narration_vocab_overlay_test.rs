@@ -27,7 +27,7 @@ use dravr_contremaitre::config::NARRATION_YAML;
 use pierre_contremaitre::manifest::compute_sha256;
 use pierre_contremaitre::manifest::parse_manifest;
 use pierre_contremaitre::narration_vocab::{
-    current_sha256, install_pinned_narration_vocab, reload_narration_vocab,
+    current_sha256, reload_narration_vocab, seed_pinned_narration_vocab,
 };
 use pierre_core::narration::{
     contains_capability_failure, contains_identity_leak, scrub_internal_narration,
@@ -196,7 +196,8 @@ fn manifest_without_narration_entry_still_parses() {
 #[serial]
 fn the_pinned_overlay_installs_and_takes_effect() {
     let phrase = "Désolé, je n'ai toujours pas accès à tes données d'activité en ce moment.";
-    let counts = install_pinned_narration_vocab().expect("the pinned overlay validates");
+    let counts = reload_narration_vocab(NARRATION_YAML, compute_sha256(NARRATION_YAML.as_bytes()))
+        .expect("the pinned overlay validates");
     assert!(counts.capability_failure > 0, "{counts:?}");
     assert_eq!(
         current_sha256(),
@@ -205,5 +206,26 @@ fn the_pinned_overlay_installs_and_takes_effect() {
     assert!(
         contains_capability_failure(phrase),
         "the pinned overlay's phrase is detected"
+    );
+}
+
+// A server context seeds the pinned overlay only where none is installed: a
+// context built while an overlay is live — a sync's, or this suite's — leaves
+// it in place, so building one can never undo a sync, nor race these tests.
+#[test]
+#[serial]
+fn the_pinned_seed_never_replaces_an_installed_overlay() {
+    let yaml = "version: 1\ncapability_failure:\n  - \"plus en état de consulter tes séances\"\n";
+    reload_narration_vocab(yaml, "sha-live".to_owned()).expect("overlay applies");
+
+    let seeded = seed_pinned_narration_vocab().expect("the pinned overlay validates");
+    assert!(
+        seeded.is_none(),
+        "bug: the pinned seed replaced an installed overlay"
+    );
+    assert_eq!(current_sha256().as_deref(), Some("sha-live"));
+    assert!(
+        contains_capability_failure("Je ne suis plus en état de consulter tes séances."),
+        "the installed overlay stays live"
     );
 }

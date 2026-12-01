@@ -21,6 +21,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use pierre_llm::call_record::LlmCallRecorder;
 use pierre_llm::{ChatProvider, McpServerConfig, TokenUsage, Tool};
 use pierre_services::chat_stream::TurnEventSink;
@@ -63,12 +64,14 @@ pub struct ToolRoundRecord {
 /// trace of the tool result it consumed — defaults to refusing grounded
 /// follow-ups ("I don't have access to your Strava data").
 ///
-/// Invocations happen on the async runtime but the sink method itself is
-/// synchronous; implementers spawn a task or push to a channel if the
-/// underlying persistence is async.
+/// The loop awaits each round's record before it runs the next one, so the
+/// rows are written inside the turn's request rather than after it answers,
+/// where a Cloud Run instance with `cpu_idle` has no CPU for them and may be
+/// reaped (carnet#1352).
+#[async_trait]
 pub trait ToolMessageRecorder: Send + Sync {
     /// Record a completed tool dispatch round.
-    fn record(&self, record: ToolRoundRecord);
+    async fn record(&self, record: ToolRoundRecord);
 }
 
 /// Parameters for the multi-turn tool execution loop

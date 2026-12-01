@@ -52,9 +52,13 @@ use serde_json::json;
 use std::sync::Arc;
 
 use crate::mcp::resources::ServerContext;
+#[cfg(feature = "protocol-rest")]
+use crate::routes::connect_follow_up;
 use crate::routes::routines;
 #[cfg(all(feature = "protocol-rest", feature = "provider-sciotte"))]
 use crate::routes::sign_in_follow_up;
+#[cfg(feature = "client-notifications")]
+use crate::routes::unseen_reply;
 use axum::Extension;
 use pierre_core::errors::AppError;
 use pierre_services::channel_adapters::ChannelAdapterFactory;
@@ -77,6 +81,41 @@ fn mount_sign_in_follow_up(router: Router<Arc<ServerContext>>) -> Router<Arc<Ser
 /// A build without session sign-ins refuses none, so it mounts no follow-up.
 #[cfg(not(all(feature = "protocol-rest", feature = "provider-sciotte")))]
 fn mount_sign_in_follow_up(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
+    router
+}
+
+/// Mount a provider connect's follow-up (carnet#1352), delivered by Cloud
+/// Tasks right after the connect answered.
+///
+/// The path is `connect_follow_up::CONNECT_FOLLOW_UP_PATH`, spelled out: the
+/// route scan reads only literal paths.
+#[cfg(feature = "protocol-rest")]
+fn mount_connect_follow_up(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
+    router.route(
+        "/internal/connect/follow-up",
+        post(connect_follow_up::deliver),
+    )
+}
+
+/// A build without the auth routes connects no provider, so it mounts no
+/// follow-up.
+#[cfg(not(feature = "protocol-rest"))]
+fn mount_connect_follow_up(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
+    router
+}
+
+/// Mount the unseen-reply check an in-app reply queues (carnet#1352).
+///
+/// The path is `unseen_reply::UNSEEN_REPLY_PATH`, spelled out: the route scan
+/// reads only literal paths.
+#[cfg(feature = "client-notifications")]
+fn mount_unseen_reply(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
+    router.route("/internal/chat/unseen-reply", post(unseen_reply::deliver))
+}
+
+/// A build without notifications queues no unseen-reply check.
+#[cfg(not(feature = "client-notifications"))]
+fn mount_unseen_reply(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
     router
 }
 
@@ -121,7 +160,7 @@ impl MessagingRoutes {
                 // `routine_waker::WAKE_PATH`, spelled out: the route scan
                 // reads only literal paths.
                 .route("/internal/routines/wake", post(routines::wake));
-            mount_sign_in_follow_up(router)
+            mount_unseen_reply(mount_connect_follow_up(mount_sign_in_follow_up(router)))
         } else {
             router
         };

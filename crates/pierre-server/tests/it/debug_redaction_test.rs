@@ -49,7 +49,6 @@ use pierre_tool_runtime::guardian::GuardianConfigRegistry;
 use pierre_tool_runtime::protocol::UniversalExecutor;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use pierre_tool_runtime::tool_loop_io::ToolLoopParams;
-use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 use crate::common::{create_test_server_resources, TestLlmProvider};
@@ -385,10 +384,7 @@ async fn capability_recovery_deps_print_the_size_of_the_transcript_never_its_tex
     let resources = create_test_server_resources().await.unwrap();
     let pipeline = pipeline_context(&resources);
     let recorder: Arc<dyn LlmCallRecorder> = Arc::new(UsageRepoCallRecorder::new(
-        LlmUsageSink::new(
-            Arc::clone(&resources.common.repos.llm_usage),
-            TaskTracker::new(),
-        ),
+        LlmUsageSink::new(Arc::clone(&resources.common.repos.llm_usage)),
         "tenant-1".to_owned(),
         "user-1".to_owned(),
         None,

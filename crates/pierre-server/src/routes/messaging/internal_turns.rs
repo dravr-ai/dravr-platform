@@ -13,6 +13,13 @@
 //! it (registre#126). The route is mounted only when the Cloud Tasks runner
 //! is in use; everywhere else it does not exist.
 //!
+//! An in-app chat turn whose athlete hung up is delivered here too
+//! (carnet#1352): its row names the surface it was sent from, and it runs
+//! through [`crate::routes::chat::run_recorded_chat_turn`]. The watch queued
+//! while its stream was live carries `watch: true` and is answered at once
+//! while the live run still holds the row, rather than holding one of the
+//! queue's dispatch slots for the length of a turn.
+//!
 //! The answer tells Cloud Tasks what to do next: `200` closes the task —
 //! the turn was answered, apologised for, or is already gone; `409` asks for
 //! a retry — the row is leased to a run that is still going, an older turn
@@ -35,13 +42,17 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info, warn};
+#[cfg(not(feature = "client-chat"))]
+use tracing::warn;
+use tracing::{error, info};
 
 use crate::mcp::resources::ServerContext;
-use crate::services::messaging_ingress::resume::{
-    run_lease, run_recorded_turn, CLAIM_RETRY, MAX_TURN_ATTEMPTS,
-};
+#[cfg(feature = "client-chat")]
+use crate::routes::chat::run_recorded_chat_turn;
+use crate::routes::internal_delivery::verified_runner;
+use crate::services::messaging_ingress::resume::run_recorded_turn;
 use crate::services::messaging_ingress::TurnClose;
+use crate::services::turn_lease::{run_lease, CLAIM_RETRY, MAX_TURN_ATTEMPTS};
 use pierre_services::channel_adapters::ChannelAdapterFactory;
 
 /// The body a task carries: the session tenant the row lives under, so the
@@ -50,6 +61,10 @@ use pierre_services::channel_adapters::ChannelAdapterFactory;
 pub struct RunTurnBody {
     /// Session tenant of the recorded turn.
     pub tenant_id: String,
+    /// The watch over a live in-app turn: a claim the live run blocks is
+    /// answered at once instead of being waited for.
+    #[serde(default)]
+    pub watch: bool,
 }
 
 /// Run one recorded turn inside this request.
@@ -66,19 +81,7 @@ pub async fn run_turn(
     headers: HeaderMap,
     Json(body): Json<RunTurnBody>,
 ) -> Result<impl IntoResponse, AppError> {
-    let Some(runner) = resources.common.turn_runner.cloud_tasks() else {
-        return Err(AppError::not_found("turn runner"));
-    };
-
-    let token = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or_else(|| {
-            warn!(turn_id = %turn_id, "turn delivery carried no bearer token");
-            AppError::auth_required()
-        })?;
-    runner.verify_delivery(token).await?;
+    let runner = verified_runner(&resources, &headers, "turn runner").await?;
 
     let tenant_id = TenantId::parse_str(&body.tenant_id)
         .map_err(|_| AppError::invalid_input("tenant_id is not a tenant id"))?;
@@ -86,7 +89,12 @@ pub async fn run_turn(
     let deadline = Instant::now() + runner.claim_wait();
     let drain = resources.common.turns.drain_token();
 
-    let row = match claim_for_delivery(repo, tenant_id, &turn_id, deadline, &drain).await? {
+    let claim = Claim {
+        deadline,
+        drain: &drain,
+        watch: body.watch,
+    };
+    let row = match claim_for_delivery(repo, tenant_id, &turn_id, &claim).await? {
         Delivery::Run(row) => row,
         Delivery::Answer(status, outcome) => return Ok(answer(status, outcome)),
     };
@@ -95,16 +103,60 @@ pub async fn run_turn(
     // does: the request span, and everything the turn logs beneath it, carry
     // the athlete and the session tenant the conversation lives under.
     record_identity(&row.user_id, Some(tenant_id));
-    Ok(
-        match run_recorded_turn(&resources, adapters.as_ref(), *row).await {
-            Some(TurnClose::HandedOff) => {
-                info!(turn_id = %turn_id, "turn drained mid-run; asking Cloud Tasks to deliver it again");
-                answer(StatusCode::CONFLICT, "drained")
-            }
-            Some(TurnClose::Finished) => answer(StatusCode::OK, "finished"),
-            None => answer(StatusCode::OK, "unrunnable"),
-        },
-    )
+    let close = if row.surface.is_some() {
+        run_in_app_turn(&resources, *row).await
+    } else {
+        run_recorded_turn(&resources, adapters.as_ref(), *row).await
+    };
+    Ok(match close {
+        Some(TurnClose::HandedOff) => {
+            info!(turn_id = %turn_id, "turn drained mid-run; asking Cloud Tasks to deliver it again");
+            answer(StatusCode::CONFLICT, "drained")
+        }
+        Some(TurnClose::Finished) => answer(StatusCode::OK, "finished"),
+        None => answer(StatusCode::OK, "unrunnable"),
+    })
+}
+
+/// An in-app chat turn's row, run through the chat surface's own runner.
+#[cfg(feature = "client-chat")]
+async fn run_in_app_turn(
+    resources: &Arc<ServerContext>,
+    row: ResumableTurnRow,
+) -> Option<TurnClose> {
+    run_recorded_chat_turn(resources, row).await
+}
+
+/// Without the chat surface no in-app turn is ever recorded; a row naming
+/// one cannot be run here and is finished.
+#[cfg(not(feature = "client-chat"))]
+async fn run_in_app_turn(
+    resources: &Arc<ServerContext>,
+    row: ResumableTurnRow,
+) -> Option<TurnClose> {
+    warn!(row_id = %row.id, "in-app turn delivered to a build without the chat surface; finishing it");
+    if let Ok(tenant_id) = TenantId::parse_str(&row.tenant_id) {
+        if let Err(e) = resources
+            .common
+            .repos
+            .resumable_turns
+            .finish_resumable_turn(tenant_id, &row.id)
+            .await
+        {
+            warn!(error = %e, row_id = %row.id, "unrunnable in-app turn could not be finished");
+        }
+    }
+    None
+}
+
+/// How long and how a delivery waits for its claim.
+struct Claim<'a> {
+    /// When a blocked claim stops being waited for.
+    deadline: Instant,
+    /// This instance's drain: a draining instance stops waiting at once.
+    drain: &'a CancellationToken,
+    /// The watch over a live in-app turn, which never waits.
+    watch: bool,
 }
 
 /// What a delivery does once the claim has been settled.
@@ -117,13 +169,13 @@ enum Delivery {
 
 /// Claim the delivered turn, waiting in the request while an older turn of
 /// the same conversation is still answering, and stop waiting when the wait
-/// runs out or this instance starts draining.
+/// runs out or this instance starts draining. A watch never waits: a blocked
+/// claim is the live run still answering, and Cloud Tasks asks again later.
 async fn claim_for_delivery(
     repo: &dyn ResumableTurnRepository,
     tenant_id: TenantId,
     turn_id: &str,
-    deadline: Instant,
-    drain: &CancellationToken,
+    claim: &Claim<'_>,
 ) -> Result<Delivery, AppError> {
     loop {
         match repo
@@ -131,7 +183,11 @@ async fn claim_for_delivery(
             .await?
         {
             TurnClaim::Claimed(row) => return Ok(Delivery::Run(row)),
-            TurnClaim::Blocked if Instant::now() < deadline && !drain.is_cancelled() => {
+            TurnClaim::Blocked
+                if !claim.watch
+                    && Instant::now() < claim.deadline
+                    && !claim.drain.is_cancelled() =>
+            {
                 sleep(CLAIM_RETRY).await;
             }
             TurnClaim::Blocked => {

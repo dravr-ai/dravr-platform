@@ -47,6 +47,31 @@ fn in_flight_key(tenant_id: TenantId, user_id: Uuid) -> String {
     format!("{tenant_id}:{user_id}")
 }
 
+/// An athlete's in-flight refresh slot, released when dropped, so a refresh
+/// that ends early, panics or is cancelled with its request never pins it.
+struct InFlight(String);
+
+impl InFlight {
+    /// Take the athlete's slot, or `None` when a refresh already holds it.
+    fn take(tenant_id: TenantId, user_id: Uuid) -> Option<Self> {
+        let key = in_flight_key(tenant_id, user_id);
+        IN_FLIGHT_REFRESHES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.clone())
+            .then_some(Self(key))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        IN_FLIGHT_REFRESHES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
 /// Spawn a bounded background job that fetches the window starting at
 /// `window_start_ts` (unix seconds) from every provider the athlete has
 /// connected, writing through to the durable activity cache.
@@ -59,25 +84,45 @@ pub fn spawn_commitment_activity_refresh(
     tenant_id: TenantId,
     window_start_ts: i64,
 ) -> bool {
-    let key = in_flight_key(tenant_id, user_id);
-    {
-        let mut guard = IN_FLIGHT_REFRESHES
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !guard.insert(key.clone()) {
-            return false;
-        }
-    }
+    let Some(slot) = InFlight::take(tenant_id, user_id) else {
+        return false;
+    };
 
     // The commitment sweep's refresh: nobody waits on it, so its session
     // reads count as background (carnet#1661).
     tokio::spawn(in_background(async move {
         run_commitment_refresh(&runtime, user_id, tenant_id, window_start_ts).await;
-        IN_FLIGHT_REFRESHES
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&key);
+        drop(slot);
     }));
+    true
+}
+
+/// Fetch the window starting at `window_start_ts` (unix seconds) from every
+/// provider the athlete has connected, awaited by the caller.
+///
+/// For a caller running inside a request: the fetch finishes before the
+/// request answers, so it is never left to run on an instance that has no
+/// CPU once the response is sent (carnet#1352). Nobody waits on its result,
+/// so its session reads still count as background (carnet#1661).
+///
+/// Returns `true` if this call ran the fetch, `false` when a refresh was
+/// already in flight for this athlete.
+pub async fn refresh_commitment_activities(
+    runtime: &Arc<dyn ToolRuntime>,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    window_start_ts: i64,
+) -> bool {
+    let Some(_slot) = InFlight::take(tenant_id, user_id) else {
+        return false;
+    };
+    in_background(run_commitment_refresh(
+        runtime,
+        user_id,
+        tenant_id,
+        window_start_ts,
+    ))
+    .await;
     true
 }
 

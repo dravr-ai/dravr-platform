@@ -3,11 +3,10 @@
 #
 # Background
 # ----------
-# The backend api service runs with CPU always-allocated (cpu_idle = false, see
-# main.tf) so that the Copilot ACP LLM runner and Discord Gateway survive between
-# requests. Under always-allocated CPU, any single long-lived inbound connection
-# pins a full 2-vCPU + 2Gi instance for its entire duration — and Cloud Run never
-# scales it down while the connection is held.
+# The backend api service bills CPU only while a request is in flight
+# (cpu_idle = true, ADR-037, see main.tf). A long-lived inbound connection is
+# such a request: it pins a full 2-vCPU + 2Gi instance, billed, for its entire
+# duration — and Cloud Run never scales it down while the connection is held.
 #
 # In June 2026 a single idle browser tab held the (now-removed) /ws WebSocket open,
 # reconnecting every ~10 minutes around the clock. That one tab kept exactly one
@@ -55,10 +54,10 @@ resource "google_monitoring_alert_policy" "instance_never_idle" {
       ${local.instance_floor_alert_hours}+ hours without ever scaling to zero. The
       count is per revision, so back-to-back deploys alone cannot fire it.
 
-      Because this service runs with CPU always-allocated (cpu_idle = false), a
-      pinned instance bills a full 2 vCPU + 2Gi the entire time (~$137/mo per
-      instance) even with no users. A non-zero floor that never breaks almost
-      always means something is holding an instance open:
+      This service bills CPU while a request is in flight (cpu_idle = true), so
+      an instance pinned by a held request bills a full 2 vCPU + 2Gi the entire
+      time (~$137/mo per instance) even with no users. A non-zero floor that
+      never breaks almost always means something is holding an instance open:
 
         * a long-lived inbound connection (a WebSocket / SSE / streaming request
           held by an idle browser tab — the June 2026 /ws incident)

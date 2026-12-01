@@ -25,8 +25,9 @@ use crate::services::platform_post::PlatformPost;
 #[cfg(feature = "client-notifications")]
 use crate::services::session_landed::SessionDigest;
 use crate::services::session_landed::SessionLandedRouter;
+use crate::services::session_landing_jobs::LandingJobs;
 use crate::services::turn_lifecycle::InFlightTurns;
-use crate::services::turn_runner::TurnRunner;
+use crate::services::turn_runner::{turn_watchdog, TurnRunner};
 use pierre_auth::admin::jwks::{load_or_store_first_keypair, JwksManager};
 use pierre_auth::auth::AuthManager;
 use pierre_auth::firebase::FirebaseAuth;
@@ -529,7 +530,6 @@ impl ServerContext {
             &repos,
             &contremaitre_messaging_strings_registry,
             &persona_contract_registry,
-            &turns,
             #[cfg(feature = "client-messaging")]
             &channel_adapters,
         ));
@@ -713,15 +713,26 @@ impl ServerContext {
         // Where a live write's landing goes. Built here, in every build and
         // every test resource, so a landing always reaches the per-session
         // digest; the routine engine, which runs the landing post, is
-        // layered on post-`Arc` by `install_routine_engine`.
+        // layered on post-`Arc` by `install_routine_engine`. Each landing is
+        // recorded in the ledger before the write returns and run through
+        // the turn runner (carnet#1352).
+        let landing_jobs = LandingJobs::new(
+            Arc::clone(&common.repos.session_landing_jobs),
+            Arc::clone(&common.turn_runner),
+            Arc::clone(&common.turns),
+            turn_watchdog(&common.config.timeouts),
+        );
         #[cfg(feature = "client-notifications")]
-        let session_landed = Arc::new(SessionLandedRouter::with_digest(SessionDigest {
-            repos: common.repos.clone(),
-            notifications: common.notification_service.clone(),
-            strings: contremaitre_messaging_strings_registry.clone(),
-        }));
+        let session_landed = SessionLandedRouter::new(
+            landing_jobs,
+            Some(SessionDigest {
+                repos: common.repos.clone(),
+                notifications: common.notification_service.clone(),
+                strings: contremaitre_messaging_strings_registry.clone(),
+            }),
+        );
         #[cfg(not(feature = "client-notifications"))]
-        let session_landed = Arc::new(SessionLandedRouter::default());
+        let session_landed = SessionLandedRouter::new(landing_jobs);
 
         let mcp = super::slices::McpSlice {
             tool_registry,
@@ -900,25 +911,22 @@ impl ServerContext {
     /// verdicts until `FeatureKey::PersonaNotificationPolicy` arms it), so no
     /// call site can route around the contract's notification promise.
     ///
-    /// Every trigger dispatch is spawned onto `turns`' tracker, so the
-    /// shutdown drain awaits a notification fired just before SIGTERM the way
-    /// it awaits a turn, instead of the runtime's teardown cutting it.
+    /// Every trigger awaits its dispatch inside the request, delivery or turn
+    /// that raised it, so the shutdown drain covers a notification the way it
+    /// covers the work that fired it (carnet#1352).
     #[cfg(feature = "client-notifications")]
     fn create_notification_service(
         database: &Arc<Database>,
         repos: &Arc<RepositoryRegistry>,
         messaging_strings: &Arc<MessagingStringsRegistry>,
         persona_contracts: &Arc<PersonaContractRegistry>,
-        turns: &InFlightTurns,
         #[cfg(feature = "client-messaging")] channel_adapters: &Arc<dyn ChannelAdapterFactory>,
     ) -> Arc<NotificationService> {
         let service = match database.backend() {
-            DatabaseBackend::SQLite(db) => {
-                NotificationService::from_sqlite(db.pool().clone(), turns.tracker())
-            }
+            DatabaseBackend::SQLite(db) => NotificationService::from_sqlite(db.pool().clone()),
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(db) => {
-                NotificationService::from_postgres(db.pool().clone(), turns.tracker())
+                NotificationService::from_postgres(db.pool().clone())
             }
         };
         #[cfg(feature = "client-messaging")]

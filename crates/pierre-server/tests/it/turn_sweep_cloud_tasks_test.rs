@@ -14,6 +14,8 @@
 //! sequence, because a task name that has already executed is unusable for a
 //! day. What it must not touch is just as pinned: a row recorded a moment ago
 //! whose delivery is still in flight, and a row a live run holds the lease on.
+//! An in-app chat turn's row (carnet#1352) is swept like any other, and an
+//! in-process sweep runs it through the chat surface's own runner.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
@@ -30,8 +32,9 @@ mod swept {
     };
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::services::messaging_ingress::resume::{
-        sweep_resumable_turns, MAX_TURN_ATTEMPTS, MAX_TURN_ENQUEUES,
+        sweep_resumable_turns, MAX_TURN_ENQUEUES,
     };
+    use pierre_mcp_server::services::turn_lease::MAX_TURN_ATTEMPTS;
     use uuid::Uuid;
 
     use crate::common::create_test_server_resources_with_chat_provider_and_runner;
@@ -97,6 +100,11 @@ mod swept {
                 attempts: 0,
                 enqueue_seq: 0,
                 created_at_ms: Timestamp::now().epoch_millis() - age_ms,
+                surface: None,
+                input_source: None,
+                question_message_id: None,
+                quote_entry_id: None,
+                write_dispatched_at_ms: None,
             };
             assert!(self.repo().record_resumable_turn(&row).await.unwrap());
             row
@@ -192,6 +200,86 @@ mod swept {
         assert!(
             swept.still_on_file(&stale).await,
             "the row is the delivery's to claim; the sweep never removes it"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_in_app_turn_whose_run_died_goes_back_on_the_queue() {
+        let swept = Swept::boot().await;
+        // The row a live SSE request records: the conversation stands in for
+        // the session, the athlete for the sender, the turn id for the
+        // inbound message id.
+        let tenant = TenantId::generate();
+        let athlete = Uuid::new_v4().to_string();
+        let turn_id = Uuid::new_v4().to_string();
+        let in_app = ResumableTurnRow {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: tenant.to_string(),
+            channel_tenant_id: tenant.to_string(),
+            user_tenant_id: tenant.to_string(),
+            session_id: "conv-in-app".to_owned(),
+            conversation: "conv-in-app".to_owned(),
+            user_id: athlete.clone(),
+            channel: "web".to_owned(),
+            sender_id: athlete,
+            conversation_id: None,
+            channel_message_id: turn_id.clone(),
+            thread_id: None,
+            text_content: "et ma récupération ?".to_owned(),
+            is_group_chat: false,
+            locale: "fr".to_owned(),
+            turn_id,
+            placeholder_message_id: None,
+            attempts: 0,
+            enqueue_seq: 0,
+            created_at_ms: Timestamp::now().epoch_millis() - LONG_AGO_MS,
+            surface: Some("web".to_owned()),
+            input_source: None,
+            question_message_id: None,
+            quote_entry_id: None,
+            write_dispatched_at_ms: None,
+        };
+        assert!(
+            swept.repo().record_resumable_turn(&in_app).await.unwrap(),
+            "the in-app turn row is recorded"
+        );
+        let now = Timestamp::now().epoch_millis();
+        let lease = TurnLease {
+            leased_by: "instance-a",
+            now_ms: now,
+            lease_until_ms: now + 90_000,
+            max_attempts: MAX_TURN_ATTEMPTS,
+        };
+        assert!(
+            matches!(
+                swept
+                    .repo()
+                    .claim_resumable_turn(tenant, &in_app.id, &lease)
+                    .await
+                    .unwrap(),
+                TurnClaim::Claimed(_)
+            ),
+            "the live request's instance claims the in-app turn"
+        );
+        // The live request's instance is reaped mid-turn: its lease ends.
+        swept
+            .repo()
+            .release_resumable_turn(tenant, &in_app.id, now - 1_000)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            swept.sweep().await,
+            1,
+            "the sweep re-enqueues the one orphaned turn"
+        );
+        let tasks = swept.tasks_for(&in_app);
+        assert_eq!(tasks.len(), 1, "the in-app turn is enqueued once");
+        assert!(tasks[0].name().ends_with("-e1"), "{}", tasks[0].name());
+        assert_eq!(
+            tasks[0].delivery_body()["watch"],
+            false,
+            "the swept turn is handed off, not watched"
         );
     }
 
@@ -317,6 +405,134 @@ mod swept {
             swept.tasks_for(&doomed).len(),
             usize::try_from(MAX_TURN_ENQUEUES).unwrap(),
             "still no further tasks"
+        );
+    }
+}
+
+/// The in-process runner's sweep (locally, in tests): an in-app turn's row
+/// runs through the chat surface's runner, not the messaging dispatcher.
+#[cfg(feature = "client-messaging")]
+mod swept_in_process {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use dravr_tronc::dates::Timestamp;
+    use pierre_core::models::TenantId;
+    use pierre_database::repositories::{ResumableTurnRow, TurnClaim, TurnLease};
+    use pierre_mcp_server::services::messaging_ingress::resume::sweep_resumable_turns;
+    use pierre_mcp_server::services::turn_lease::MAX_TURN_ATTEMPTS;
+    use tokio::time::{sleep, Instant};
+    use uuid::Uuid;
+
+    use crate::common::{create_test_server_resources_with_chat_provider, create_test_tenant};
+    use crate::helpers::drained_turn::ParkedProvider;
+    use crate::helpers::offline_channel::OfflineSendAdapters;
+
+    const QUESTION: &str = "combien de watts sur ma dernière sortie ?";
+    const ANSWER: &str = "212 W de moyenne, une belle régularité.";
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_in_process_sweep_runs_an_in_app_turn_through_the_chat_runner() {
+        let provider = Arc::new(ParkedProvider::answering(ANSWER));
+        provider.release();
+        let resources = create_test_server_resources_with_chat_provider(provider)
+            .await
+            .unwrap();
+        let (user, _token) = create_test_tenant(&resources, "swept-in-app@example.com")
+            .await
+            .unwrap();
+        let tenant: TenantId = resources
+            .common
+            .repos
+            .tenants
+            .list_for_user(user.id)
+            .await
+            .unwrap()[0]
+            .id;
+        let user_id = user.id.to_string();
+        let conversation = resources
+            .common
+            .repos
+            .chat
+            .create_conversation(&user_id, tenant, "swept", "gemini-1.5-flash", None, None)
+            .await
+            .unwrap();
+        let turn_id = Uuid::new_v4().to_string();
+        let row = ResumableTurnRow {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: tenant.to_string(),
+            channel_tenant_id: tenant.to_string(),
+            user_tenant_id: tenant.to_string(),
+            session_id: conversation.id.clone(),
+            conversation: conversation.id.clone(),
+            user_id: user_id.clone(),
+            channel: "web".to_owned(),
+            sender_id: user_id.clone(),
+            conversation_id: None,
+            channel_message_id: turn_id.clone(),
+            thread_id: None,
+            text_content: QUESTION.to_owned(),
+            is_group_chat: false,
+            locale: "fr".to_owned(),
+            turn_id,
+            placeholder_message_id: None,
+            attempts: 0,
+            enqueue_seq: 0,
+            created_at_ms: Timestamp::now().epoch_millis() - 10 * 60 * 1_000,
+            surface: Some("web".to_owned()),
+            input_source: None,
+            question_message_id: None,
+            quote_entry_id: None,
+            write_dispatched_at_ms: None,
+        };
+        let turns = resources.common.repos.resumable_turns.as_ref();
+        assert!(
+            turns.record_resumable_turn(&row).await.unwrap(),
+            "the web turn row is recorded"
+        );
+
+        let adapters = OfflineSendAdapters::default();
+        assert_eq!(
+            sweep_resumable_turns(&resources, &adapters).await,
+            1,
+            "the sweep runs the one stale web turn"
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !resources.common.turns.is_empty() {
+            assert!(Instant::now() < deadline, "the swept turn never settled");
+            sleep(Duration::from_millis(20)).await;
+        }
+
+        let messages = resources
+            .common
+            .repos
+            .chat
+            .get_messages(&conversation.id, &user_id, tenant)
+            .await
+            .unwrap();
+        let roles: Vec<(&str, &str)> = messages
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            roles,
+            vec![("user", QUESTION), ("assistant", ANSWER)],
+            "bug: an in-app row swept in-process is never answered"
+        );
+        let now = Timestamp::now().epoch_millis();
+        let probe = TurnLease {
+            leased_by: "probe",
+            now_ms: now,
+            lease_until_ms: now + 1_000,
+            max_attempts: MAX_TURN_ATTEMPTS,
+        };
+        assert_eq!(
+            turns
+                .claim_resumable_turn(tenant, &row.id, &probe)
+                .await
+                .unwrap(),
+            TurnClaim::Missing,
+            "the answered turn's row is finished"
         );
     }
 }

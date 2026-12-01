@@ -212,6 +212,12 @@ pub const KEY_EMPTY_REPLY: &str = "messaging.empty_reply";
 /// Closes the status placeholder that would otherwise stay open forever.
 /// No format placeholders.
 pub const KEY_TURN_INTERRUPTED: &str = "messaging.turn_interrupted";
+/// Key: a live in-app turn is saved behind an older turn of its thread and
+/// will be answered there shortly.
+///
+/// Ends the turn's stream in place of a failure, so the athlete does not
+/// send the question again. No format placeholders.
+pub const KEY_TURN_QUEUED: &str = "messaging.turn_queued";
 /// Key: the turn was refused because no LLM tier can answer right now.
 ///
 /// Written as the assistant row that closes the refused turn. Unlike

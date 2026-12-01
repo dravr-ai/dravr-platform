@@ -624,7 +624,8 @@ async fn push_digest(resources: &ServerContext, routine: &Routine, digest: &Dige
         pierre_notifications::TenantId(coach.tenant_id.as_uuid()),
         &thread,
         pending,
-    );
+    )
+    .await;
 }
 
 /// Without notifications compiled in, a digest pushes nothing.

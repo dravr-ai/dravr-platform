@@ -7,9 +7,10 @@
 //! The runner is chosen once at boot from the environment (registre#126). A
 //! half-configured Cloud Tasks runner would enqueue turns nowhere, so the
 //! selection refuses it by name; everything else about the selection — the
-//! task target, the task name, the dispatch deadline derived from the turn
-//! watchdog, the claim wait — is pinned here so a change to any of them is a
-//! change someone made on purpose.
+//! task target, the task name, the claim wait — is pinned here so a change to
+//! any of them is a change someone made on purpose. The dispatch deadline and
+//! the verifier's settings are private to the runner and pinned by its inline
+//! tests.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
@@ -67,7 +68,7 @@ fn no_setting_at_all_runs_turns_in_process() {
 }
 
 #[test]
-fn a_fully_configured_cloud_tasks_runner_knows_its_target_name_and_deadline() {
+fn a_fully_configured_cloud_tasks_runner_knows_its_target_and_task_names() {
     let runner = parse(&full(), WATCHDOG).unwrap();
     assert_eq!(runner.label(), "cloud_tasks");
     let cloud = runner.cloud_tasks().expect("cloud tasks runner");
@@ -78,23 +79,9 @@ fn a_fully_configured_cloud_tasks_runner_knows_its_target_name_and_deadline() {
         cloud.run_url("row-1"),
         format!("{TARGET}/internal/turns/row-1/run")
     );
-    // The token audience is the same trimmed origin, the one caller the
-    // verifier allows is the configured service account, and its keys come
-    // from Google's published OIDC key set.
-    let config = cloud.config();
-    assert_eq!(config.target_url, TARGET);
-    assert_eq!(config.service_account, SA);
-    assert_eq!(config.queue, QUEUE);
-    assert_eq!(
-        config.jwks_url,
-        "https://www.googleapis.com/oauth2/v3/certs"
-    );
-
-    // Claim wait plus watchdog plus a minute. The claim wait counts because
-    // it is spent INSIDE the delivery, before the turn starts, so a deadline
-    // sized on the watchdog alone would cut a delivery still inside every
-    // bound it runs under.
-    assert_eq!(cloud.dispatch_deadline(), Duration::from_mins(21));
+    // The parsed audience, caller, key set and dispatch deadline are pinned
+    // by the inline tests of `turn_runner`, which can read the runner's
+    // private settings.
     assert_eq!(cloud.claim_wait(), Duration::from_mins(4));
 
     let name = cloud.task_name("row-1", 0);

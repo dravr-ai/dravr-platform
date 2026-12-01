@@ -314,7 +314,8 @@ pub(crate) fn handle_calculate_fitness_score(
                                 user_uuid,
                                 request.tenant_id.as_deref(),
                                 &analysis,
-                            );
+                            )
+                            .await;
                         }
 
                         let result = UniversalResponse {
@@ -360,7 +361,7 @@ pub(crate) fn handle_calculate_fitness_score(
 /// Fire a fitness improvement notification when the trend is "improving"
 /// and the fitness score exceeds a meaningful threshold.
 #[cfg(feature = "client-notifications")]
-fn fire_fitness_improvement_notification(
+async fn fire_fitness_improvement_notification(
     resources: &Arc<dyn ToolRuntime>,
     user_id: Uuid,
     tenant_id_str: Option<&str>,
@@ -392,6 +393,7 @@ fn fire_fitness_improvement_notification(
             "Fitness Score",
             &format!("{score}"),
             scoped_conversation_id().as_deref(),
-        );
+        )
+        .await;
     }
 }

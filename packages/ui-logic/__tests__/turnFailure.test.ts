@@ -5,7 +5,12 @@
 // ABOUTME: The server's English description is never what the athlete reads (carnet#680)
 
 import { describe, it, expect } from 'vitest';
-import { TurnFailedError, TurnIdleAbortedError, TurnRequestError } from '@pierre/api-client';
+import {
+  TurnFailedError,
+  TurnIdleAbortedError,
+  TurnQueuedError,
+  TurnRequestError,
+} from '@pierre/api-client';
 import i18next from 'i18next';
 import fr from '../../i18n/src/locales/fr/translation.json';
 import { describeTurnFailure, isTurnFailureRetryable } from '../src/turnFailure';
@@ -138,6 +143,15 @@ describe('describeTurnFailure under a Retry button', () => {
     expect(describeTurnFailure(failed, { t: frenchT, retryOffered: false })).toBe(fr.errors.generic);
     const timedOut = Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
     expect(describeTurnFailure(timedOut, { t: frenchT })).toBe(fr.errors.timeout);
+  });
+});
+
+describe('a turn saved for the thread', () => {
+  it('reads as the server-rendered sentence and offers no resend', () => {
+    const saved = 'Ta question est enregistrée — la réponse arrivera ici.';
+    const queued = new TurnQueuedError(saved, 'messaging.turn_queued');
+    expect(describeTurnFailure(queued, { t: frenchT })).toBe(saved);
+    expect(isTurnFailureRetryable(queued)).toBe(false);
   });
 });
 

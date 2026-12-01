@@ -12,7 +12,10 @@
 //!   delivers; locally the process is its own waker.
 //! - `POST /admin/routines/reconcile` — queue every pending wake again
 //!   ([`reconcile`]). The 3-hourly capture cron calls it, so a wake Cloud
-//!   Tasks lost is queued again within three hours.
+//!   Tasks lost is queued again within three hours. It also runs the landing
+//!   sweep and the Garmin inbox sweep (carnet#1352): their periodic workers
+//!   only get CPU while some request is in flight, so this request, which
+//!   arrives whatever the traffic, is their backstop.
 
 use std::sync::Arc;
 
@@ -27,12 +30,14 @@ use pierre_core::admin::models::{AdminPermission, ValidatedAdminToken};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_routes_admin::auth::middleware::admin_auth_middleware;
 use pierre_routes_admin::auth::service::AdminAuthService;
-use serde_json::json;
+use serde_json::{json, Value};
 use tracing::warn;
 
 use crate::mcp::resources::ServerContext;
+use crate::routes::internal_delivery::verified_runner;
 use crate::services::routine_engine::{RoutineEngine, WakeOutcome};
 use crate::services::routine_waker::Wake;
+use crate::services::session_landing_jobs::sweep_landing_jobs;
 
 /// The admin reconcile route, behind the admin-token middleware.
 pub fn admin_routes(resources: Arc<ServerContext>, auth_service: AdminAuthService) -> Router {
@@ -71,18 +76,7 @@ pub async fn wake(
     headers: HeaderMap,
     Json(wake): Json<Wake>,
 ) -> AppResult<impl IntoResponse> {
-    let Some(runner) = resources.common.turn_runner.cloud_tasks() else {
-        return Err(AppError::not_found("routine waker"));
-    };
-    let token = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or_else(|| {
-            warn!(task = %wake.task_id(), "routine wake carried no bearer token");
-            AppError::auth_required()
-        })?;
-    runner.verify_delivery(token).await?;
+    verified_runner(&resources, &headers, "routine waker").await?;
     let outcome = engine(&resources)?.handle(wake, Timestamp::now()).await?;
     Ok((
         StatusCode::OK,
@@ -90,7 +84,8 @@ pub async fn wake(
     ))
 }
 
-/// `POST /admin/routines/reconcile`: queue every pending wake again.
+/// `POST /admin/routines/reconcile`: queue every pending wake again, and
+/// hand out again the landings and Garmin batches whose delivery is overdue.
 ///
 /// # Errors
 ///
@@ -102,6 +97,12 @@ pub async fn reconcile(
 ) -> AppResult<impl IntoResponse> {
     // It queues work on Cloud Tasks, so it takes the manage permission.
     admin_token.require_permission(&AdminPermission::ManageConfiguration)?;
+    let landings = backstop_landings(&resources).await;
+    #[cfg(all(feature = "health-sync", feature = "provider-garmin"))]
+    let garmin_pushes = backstop_garmin_pushes(&resources).await;
+    // A build without the Garmin push path has no inbox to sweep.
+    #[cfg(not(all(feature = "health-sync", feature = "provider-garmin")))]
+    let garmin_pushes = Value::Null;
     let outcome = engine(&resources)?.reconcile(Timestamp::now()).await?;
     Ok((
         StatusCode::OK,
@@ -109,8 +110,41 @@ pub async fn reconcile(
             "routines": outcome.routines,
             "queued": outcome.queued,
             "errors": outcome.errors,
+            "landings": landings,
+            "garmin_pushes": garmin_pushes,
         })),
     ))
+}
+
+/// One landing sweep, reported; a failure is logged and reported as `null`
+/// so the wakes are still reconciled.
+async fn backstop_landings(resources: &ServerContext) -> Value {
+    match sweep_landing_jobs(&resources.mcp.session_landed).await {
+        Ok(sweep) => json!({
+            "enqueued": sweep.enqueued,
+            "ran": sweep.ran,
+            "dropped": sweep.dropped,
+        }),
+        Err(e) => {
+            warn!(error = %e, "reconcile: the landing sweep failed");
+            Value::Null
+        }
+    }
+}
+
+/// One Garmin inbox sweep, reported as the rows it enqueued or ran; a
+/// failure is logged and reported as `null`.
+#[cfg(all(feature = "health-sync", feature = "provider-garmin"))]
+async fn backstop_garmin_pushes(resources: &Arc<ServerContext>) -> Value {
+    use crate::routes::garmin_webhook::process_garmin_inbox;
+
+    match process_garmin_inbox(resources).await {
+        Ok(handled) => json!(handled),
+        Err(e) => {
+            warn!(error = %e, "reconcile: the Garmin inbox sweep failed");
+            Value::Null
+        }
+    }
 }
 
 /// A wake's outcome as the delivery's body names it.

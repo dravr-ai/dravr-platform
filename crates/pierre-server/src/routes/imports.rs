@@ -70,10 +70,10 @@ use pierre_middleware::provider_link_token;
 use pierre_runtime_context::require_tenant_in;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tracing::warn;
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
+use crate::routes::internal_delivery::bearer_token;
 use crate::services::archive_import::ops::{
     self, ImportView, LinkCheckView, ReportPage, OFFERED_SOURCES,
 };
@@ -512,15 +512,9 @@ async fn run_step(
     let Some(tasks) = wiring.runner.cloud_tasks() else {
         return Err(AppError::not_found("import step runner"));
     };
-    let token = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or_else(|| {
-            warn!(import = %id, "import step delivery carried no bearer token");
-            AppError::auth_required()
-        })?;
-    tasks.verify_delivery(token).await?;
+    tasks
+        .verify_delivery(bearer_token(&headers, "import step runner")?)
+        .await?;
     if task.import_id != id {
         return Err(AppError::invalid_input("the step names another import"));
     }

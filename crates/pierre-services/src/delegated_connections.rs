@@ -973,7 +973,8 @@ impl<'a> Notices<'a> {
             &parties.coach_name,
             group_name,
             room.as_deref(),
-        );
+        )
+        .await;
     }
 
     /// The member's own copy of `link`'s group chat in `tenant`, the tenant
@@ -1013,7 +1014,8 @@ impl<'a> Notices<'a> {
             link.member_user_id,
             &parties.member_name,
             group_name,
-        );
+        )
+        .await;
     }
 
     /// Tell the coach the member declined.
@@ -1029,7 +1031,8 @@ impl<'a> Notices<'a> {
             link.member_user_id,
             &parties.member_name,
             group_name,
-        );
+        )
+        .await;
     }
 
     /// Tell both sides the provider dropped the athlete from the coach's
@@ -1062,7 +1065,8 @@ impl<'a> Notices<'a> {
             link.member_user_id,
             &parties.member_name,
             &group_name,
-        );
+        )
+        .await;
         let member_tenant = match link.member_tenant_id {
             Some(tenant) => Some(tenant),
             None => self.home_tenant(link.member_user_id).await,
@@ -1075,7 +1079,8 @@ impl<'a> Notices<'a> {
                 link_platform(link),
                 &parties.coach_name,
                 &group_name,
-            );
+            )
+            .await;
         }
     }
 

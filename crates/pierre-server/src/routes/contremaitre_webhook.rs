@@ -140,6 +140,10 @@ fn spawn_selective_sync(
     let training_catalogue_registry = Arc::clone(&resources.mcp.training_catalogue_registry);
     let store = config.store();
 
+    // Runs after the 200 so GitHub's 10s webhook budget is never spent on the
+    // fetch. Under Cloud Run's request-based billing (ADR-037) it is delayed,
+    // never lost: the contremaitre poll catches up on its next tick, and a new
+    // instance syncs the whole catalogue at boot (carnet#1352).
     tokio::spawn(async move {
         if let Err(e) = selective_sync(
             ContremaitreRegistries {

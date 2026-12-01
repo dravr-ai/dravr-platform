@@ -20,9 +20,14 @@
 //!   Wired by surfaces whose [`crate::BlockSupport::scene_raster`] is set;
 //!   absent everywhere else, because a surface that draws a spec inline has
 //!   nothing to publish.
+//! - [`RecordedTurn`] — the durable row a turn runs from, wired by a surface
+//!   whose turn another run may take over (carnet#1352).
 
 use std::fmt;
 use std::sync::Arc;
+
+use async_trait::async_trait;
+use pierre_database::repositories::ReplyFence;
 
 use super::envelope::SceneImage;
 use super::turn_stop::TurnStop;
@@ -30,8 +35,8 @@ use pierre_agui::AgUiSink;
 use pierre_core::models::TenantId;
 use pierre_providers::ai_scope::Provenance;
 pub use pierre_services::chat_stream::{
-    ProgressKind, TurnEvent, TurnEventSink, TurnFailure, TurnProgress, STAGE_STATUS_FINISHED,
-    STAGE_STATUS_STARTED,
+    ProgressKind, TurnEvent, TurnEventSink, TurnFailure, TurnProgress, TurnQueued,
+    STAGE_STATUS_FINISHED, STAGE_STATUS_STARTED,
 };
 
 /// Synchronous, pure post-processing of the assistant reply content.
@@ -73,6 +78,37 @@ pub trait ScenePublisher: Send + Sync {
     /// Publish every spec in the request, in order. An empty result means the
     /// reply keeps the sentences the agent wrote around the chart.
     fn publish(&self, request: &ScenePublishRequest<'_>) -> Vec<SceneImage>;
+}
+
+/// The durable row a turn runs from, which another run may take over.
+///
+/// A turn that outlives its request — an in-app turn whose athlete hung up, a
+/// messaging turn a drain handed back — is recorded so a later run, on any
+/// instance, answers it (carnet#1352). Two runs of one turn share its
+/// question and must not both reply, and this is how the pipeline learns
+/// both: stage 2 stores the question once and answers the stored row on every
+/// later run, and the reply is written behind the row's lease
+/// ([`Self::reply_fence`]), in the same transaction, so a run that lost the
+/// row stores nothing.
+#[async_trait]
+pub trait RecordedTurn: Send + Sync {
+    /// The athlete's question an earlier run of this turn already stored, by
+    /// message id: this run answers that row instead of storing the question
+    /// again. `None` on the turn's first run.
+    fn stored_question(&self) -> Option<&str>;
+
+    /// The question this run just stored, for a later run to answer. A
+    /// failure to record it is the implementation's to log: the turn goes on.
+    async fn question_stored(&self, message_id: &str);
+
+    /// The lease the reply is written under: the write renews it first, in
+    /// its own transaction, and stores nothing when the row is no longer
+    /// this run's.
+    fn reply_fence(&self) -> ReplyFence<'_>;
+
+    /// The fenced write found the row in another run's hands: this run was
+    /// stalled past its lease and stored no reply, and that run answers.
+    fn lost_the_turn(&self);
 }
 
 /// AG-UI feedback wiring for a single turn.
@@ -179,6 +215,10 @@ pub struct PipelineHooks<'a> {
     /// the declared list, the prompt's index and the executor all answer
     /// alike.
     pub tools: ToolOffer,
+    /// The durable row the turn runs from, when another run may take it
+    /// over ([`RecordedTurn`]). Absent, the turn stores its question and its
+    /// reply unconditionally.
+    pub recorded: Option<&'a dyn RecordedTurn>,
 }
 
 impl fmt::Debug for PipelineHooks<'_> {
@@ -187,6 +227,10 @@ impl fmt::Debug for PipelineHooks<'_> {
             .field("agui", &self.agui)
             .field("stream_sink", &self.stream_sink)
             .field("stop", &self.stop)
+            .field(
+                "recorded",
+                &self.recorded.map(|turn| turn.stored_question()),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -204,6 +248,7 @@ impl PipelineHooks<'_> {
             supplied_findings: None,
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
+            recorded: None,
         }
     }
 }

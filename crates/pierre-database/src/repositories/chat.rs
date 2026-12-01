@@ -21,6 +21,7 @@ use super::chat_member_rows::{MemberReplay, ReadableReads, RowRead};
 use super::chat_subject::{
     NewSubjectConversation, OpenedSubjectThread, SubjectBinding, SubjectThreads,
 };
+use super::resumable_turns::ReplyFence;
 
 /// One assistant reply as the claim-verdict backfill reads it: the message,
 /// where it was said, and who it was said to.
@@ -298,27 +299,24 @@ pub trait ChatRepository: Send + Sync {
     ) -> AppResult<bool>;
     /// Delete a conversation and its messages.
     ///
-    /// Owner-only: `user_id` must be the conversation's `user_id` column, not
-    /// merely a participant. Returns `false` for a participant who is not the
-    /// owner, so the route can tell "not yours to delete" from "not found".
+    /// Owner-only: `user_id` must be the conversation's `user_id` column, not merely a
+    /// participant. Returns `false` for a participant who is not the owner, so the route can tell
+    /// "not yours to delete" from "not found".
     ///
-    /// The A2A tasks that ran in it go in the same transaction: each keeps its
-    /// own copy of the question and the reply, keyed by `context_id`, so no
-    /// foreign key takes it along.
+    /// The A2A tasks that ran in it go in the same transaction: each keeps its own copy of the
+    /// question and the reply, keyed by `context_id`, so no foreign key takes it along.
     async fn delete_conversation(
         &self,
         conversation_id: &str,
         user_id: &str,
         tenant_id: TenantId,
     ) -> AppResult<bool>;
-    /// [`Self::delete_conversation`], only while no message is in the
-    /// conversation: a thread opened for a write that then failed goes, and
-    /// one somebody wrote into meanwhile stays, with what they wrote.
+    /// [`Self::delete_conversation`], only while no message is in the conversation: a thread
+    /// opened for a write that then failed goes, and one somebody wrote into meanwhile stays.
     ///
-    /// The check and the delete are one decision: a message insert racing
-    /// it either commits first and keeps the conversation, or waits and
-    /// then finds it gone. Returns `false`, deleting nothing, when a message
-    /// is in it or when `user_id` does not own it in `tenant_id`.
+    /// The check and the delete are one decision: a message insert racing it either commits
+    /// first and keeps the conversation, or waits and then finds it gone. Returns `false`,
+    /// deleting nothing, when a message is in it or when `user_id` does not own it in `tenant_id`.
     async fn delete_conversation_if_empty(
         &self,
         conversation_id: &str,
@@ -327,21 +325,28 @@ pub trait ChatRepository: Send + Sync {
     ) -> AppResult<bool>;
     /// Add a message to a conversation (verifies the user is a participant)
     async fn add_message(&self, params: &AddMessageParams<'_>) -> AppResult<MessageRecord>;
-    /// [`Self::add_message`], recording `carried`, every group member read
-    /// the row drew on with how it was read, in the same transaction
-    /// (carnet#1511 call 19): the row is stored with them or not at all,
-    /// never about nobody. Every row this writes is marked as written with
-    /// its record, carrying none or some.
+    /// [`Self::add_message`], recording `carried`, every group member read the row drew on with
+    /// how it was read, in the same transaction (carnet#1511 call 19): the row is stored with
+    /// them or not at all, never about nobody. Every row this writes is marked as written with its
+    /// record, carrying none or some.
     async fn add_message_about(
         &self,
         params: &AddMessageParams<'_>,
         carried: &[CarriedRead],
     ) -> AppResult<MessageRecord>;
-    /// Every stored row of a conversation, oldest first, for a participant,
-    /// whatever group member a row is about: a check of what the thread
-    /// holds, never what a person is shown. A person's read of the
-    /// transcript is [`Self::get_readable_messages`], under the withholding
-    /// rule `pierre_services::transcript_reading` decides (carnet#1422).
+    /// [`Self::add_message_about`] for a recorded turn's reply, written only while `fence`'s run
+    /// still holds the turn's row, renewed in the same transaction (carnet#1352). `None`,
+    /// writing nothing, when another run took the row over.
+    async fn add_fenced_message_about(
+        &self,
+        params: &AddMessageParams<'_>,
+        carried: &[CarriedRead],
+        fence: &ReplyFence<'_>,
+    ) -> AppResult<Option<MessageRecord>>;
+    /// Every stored row of a conversation, oldest first, for a participant, whatever group member
+    /// a row is about: a check of what the thread holds, never what a person is shown. A person's
+    /// read of the transcript is [`Self::get_readable_messages`], under the withholding rule
+    /// `pierre_services::transcript_reading` decides (carnet#1422).
     async fn get_messages(
         &self,
         conversation_id: &str,
@@ -405,10 +410,10 @@ pub trait ChatRepository: Send + Sync {
         readable: TransportPolicy,
     ) -> AppResult<Vec<MessageRecord>>;
 
-    /// The id of the newest message the athlete asked in a conversation they
-    /// take part in: a `user` row that is not a slash command. `None` when the
-    /// thread holds none. A live read that outran its turn compares it with
-    /// the message that asked it, to tell whether the athlete has moved on.
+    /// The id of the newest message the athlete asked in a conversation they take part in: a
+    /// `user` row that is not a slash command. `None` when the thread holds none. A live read
+    /// that outran its turn compares it with the message that asked it, to tell whether the
+    /// athlete has moved on.
     async fn latest_user_message_id(
         &self,
         conversation_id: &str,
@@ -416,11 +421,10 @@ pub trait ChatRepository: Send + Sync {
         tenant_id: TenantId,
     ) -> AppResult<Option<String>>;
 
-    /// Whether the athlete wrote anything at or after `since`, in any
-    /// conversation of their own — the in-app thread or a messaging DM, both
-    /// of which store the athlete's words as `user` rows. A routine reads it
-    /// so it never posts into a conversation the athlete is in the middle of
-    /// (ADR-036).
+    /// Whether the athlete wrote anything at or after `since`, in any conversation of their own
+    /// — the in-app thread or a messaging DM, both of which store the athlete's words as `user`
+    /// rows. A routine reads it so it never posts into a conversation the athlete is in the
+    /// middle of (ADR-036).
     async fn user_wrote_since(
         &self,
         tenant_id: TenantId,
@@ -428,14 +432,12 @@ pub trait ChatRepository: Send + Sync {
         since: Timestamp,
     ) -> AppResult<bool>;
 
-    /// [`Self::get_recent_messages`] for a turn's prompt, under `replay`: a
-    /// legacy row about a group member ([`MessageRecord::about_user_id`]) is
-    /// returned only when that member is one the turn may read
-    /// (carnet#1174), no legacy row at all where the replay takes only
-    /// recorded rows (carnet#1511 call 17), and no row at or after the first
-    /// row carrying a read the turn may not read, which restates it, but the
-    /// turn's own (carnet#1422). Every rule is in the statement itself, so
-    /// `limit` counts only rows the turn may replay.
+    /// [`Self::get_recent_messages`] for a turn's prompt, under `replay`: a legacy row about a
+    /// group member ([`MessageRecord::about_user_id`]) is returned only when that member is one
+    /// the turn may read (carnet#1174), no legacy row at all where the replay takes only recorded
+    /// rows (carnet#1511 call 17), and no row at or after the first row carrying a read the turn
+    /// may not read, which restates it, but the turn's own (carnet#1422). Every rule is in the
+    /// statement itself, so `limit` counts only rows the turn may replay.
     async fn get_recent_prompt_messages(
         &self,
         conversation_id: &str,
@@ -446,11 +448,10 @@ pub trait ChatRepository: Send + Sync {
         replay: MemberReplay<'_>,
     ) -> AppResult<Vec<MessageRecord>>;
 
-    /// Every read a conversation's rows carry since its newest divider,
-    /// oldest first, for a participant `user_id` (carnet#1174, carnet#1422,
-    /// carnet#1511 call 19): each carried read, the member a legacy row
-    /// names, and the author of each row another participant wrote — what
-    /// decides what of the thread a turn may replay, and what it reads.
+    /// Every read a conversation's rows carry since its newest divider, oldest first, for a
+    /// participant `user_id` (carnet#1174, carnet#1422, carnet#1511 call 19): each carried read,
+    /// the member a legacy row names, and the author of each row another participant wrote —
+    /// what decides what of the thread a turn may replay, and what it reads.
     async fn list_member_reads(
         &self,
         conversation_id: &str,
@@ -458,9 +459,8 @@ pub trait ChatRepository: Send + Sync {
         tenant_id: TenantId,
     ) -> AppResult<Vec<RowRead>>;
 
-    /// Every read a conversation's rows carry, in any topic, by key, for a
-    /// participant: the reads whose readers decide what of the whole
-    /// transcript a reader is served (carnet#1422).
+    /// Every read a conversation's rows carry, in any topic, by key, for a participant: the
+    /// reads whose readers decide what of the whole transcript a reader is served (carnet#1422).
     async fn list_thread_read_keys(
         &self,
         conversation_id: &str,
@@ -468,14 +468,12 @@ pub trait ChatRepository: Send + Sync {
         tenant_id: TenantId,
     ) -> AppResult<Vec<String>>;
 
-    /// Every row of a conversation its participant `user_id` may file as
-    /// durable text, oldest first (carnet#1511 A20): only in a conversation
-    /// they own, only a row written with its record, by them (the agent's
-    /// replies to them included), carrying no read of anyone else. A legacy
-    /// row only when `legacy`: its reads cannot be known, and a durable text
-    /// such as an agent's system prompt can be bound to a room others read,
-    /// so the caller passes it only for an owner who never had anyone else's
-    /// data within reach.
+    /// Every row of a conversation its participant `user_id` may file as durable text, oldest
+    /// first (carnet#1511 A20): only in a conversation they own, only a row written with its
+    /// record, by them (the agent's replies to them included), carrying no read of anyone else.
+    /// A legacy row only when `legacy`: its reads cannot be known, and a durable text such as an
+    /// agent's system prompt can be bound to a room others read, so the caller passes it only
+    /// for an owner who never had anyone else's data within reach.
     async fn get_durable_messages(
         &self,
         conversation_id: &str,
@@ -484,15 +482,24 @@ pub trait ChatRepository: Send + Sync {
         legacy: bool,
     ) -> AppResult<Vec<MessageRecord>>;
 
-    /// The conversation holding the row `message_id`, for a participant of
-    /// it: what a copy of the row elsewhere (a messaging outbound row) is
-    /// decided by. `None` when no conversation the participant reads holds it.
+    /// The conversation holding the row `message_id`, for a participant of it: what a copy of the
+    /// row elsewhere (a messaging outbound row) is decided by. `None` when none they read holds it.
     async fn message_conversation(
         &self,
         message_id: &str,
         user_id: &str,
         tenant_id: TenantId,
     ) -> AppResult<Option<String>>;
+
+    /// The row `message_id` of a conversation, for a participant of it: the stored question a
+    /// resumed turn answers (carnet#1352). `None` when the participant reads no such row.
+    async fn get_message(
+        &self,
+        conversation_id: &str,
+        user_id: &str,
+        tenant_id: TenantId,
+        message_id: &str,
+    ) -> AppResult<Option<MessageRecord>>;
 
     /// Replace the `content_blocks` of the stopped notice `message_id`, for a participant:
     /// the one rewrite a stored row takes, so the envelope notice a stopped turn's writes
@@ -520,10 +527,9 @@ pub trait ChatRepository: Send + Sync {
 
     /// Upsert the caller's thumbs up/down feedback on a single message.
     ///
-    /// Keyed on `(message_id, user_id)`: a repeat rating overwrites the prior
-    /// one and refreshes the comment + `updated_at`. The write only lands when
-    /// the message belongs to a conversation the caller participates in, in
-    /// this tenant — otherwise it returns `NotFound`.
+    /// Keyed on `(message_id, user_id)`: a repeat rating overwrites the prior one and refreshes
+    /// the comment + `updated_at`. The write only lands when the message belongs to a
+    /// conversation the caller participates in, in this tenant — otherwise it returns `NotFound`.
     async fn upsert_message_feedback(
         &self,
         params: &UpsertMessageFeedbackParams<'_>,
@@ -586,15 +592,14 @@ pub trait ChatRepository: Send + Sync {
 
     /// Return an archived conversation the caller owns to the active set.
     ///
-    /// With `cap`, the row is reactivated only while the owner has fewer than
-    /// `cap` active conversations, decided under the same owner slot lock
-    /// [`Self::create_conversation_within_cap`] takes, in one transaction. A
-    /// row that holds no slot once active — the personal thread, a coach's
-    /// thread about one athlete — is reactivated whatever the count.
-    /// `None` reactivates without consulting any cap — the caller restoring
-    /// a thread it archived moments earlier. A row that is not archived, not
-    /// the caller's, or not in this tenant is [`Reactivation::NotArchived`]:
-    /// it holds no slot of theirs.
+    /// With `cap`, the row is reactivated only while the owner has fewer than `cap` active
+    /// conversations, decided under the same owner slot lock
+    /// [`Self::create_conversation_within_cap`] takes, in one transaction. A row that holds no
+    /// slot once active — the personal thread, a coach's thread about one athlete — is
+    /// reactivated whatever the count. `None` reactivates without consulting any cap — the
+    /// caller restoring a thread it archived moments earlier. A row that is not archived, not
+    /// the caller's, or not in this tenant is [`Reactivation::NotArchived`]: it holds no slot of
+    /// theirs.
     async fn reactivate_conversation(
         &self,
         conversation_id: &str,
@@ -614,8 +619,7 @@ pub trait ChatRepository: Send + Sync {
         limit: i64,
     ) -> AppResult<Vec<ConversationRecord>>;
 
-    /// Count the conversations of `scope` updated since a given timestamp
-    /// (admin view)
+    /// Count the conversations of `scope` updated since a given timestamp (admin view)
     async fn count_active_conversations_since(
         &self,
         scope: AdminScope,
@@ -670,13 +674,11 @@ pub trait ChatRepository: Send + Sync {
     /// The raw `onboarding_state` JSON of this user's conversations that carry
     /// one, newest-updated first, capped at `limit`.
     ///
-    /// Keyed on the athlete rather than one conversation, because a `tools/call`
-    /// arriving on the `/mcp` endpoint has no conversation in scope and the
-    /// guided-flow write guard still has to answer "is an interview running for
-    /// this athlete right now?". Returns the columns verbatim — whether a stored
-    /// state is *active* or a finished marker is the caller's read
-    /// (`OnboardingState::from_column`), so the two never disagree.
-    /// Tenant-scoped.
+    /// Keyed on the athlete rather than one conversation, because a `tools/call` arriving on the
+    /// `/mcp` endpoint has no conversation in scope and the guided-flow write guard still has to
+    /// answer "is an interview running for this athlete right now?". Returns the columns verbatim —
+    /// whether a stored state is *active* or a finished marker is the caller's read
+    /// (`OnboardingState::from_column`), so the two never disagree. Tenant-scoped.
     async fn list_user_onboarding_states(
         &self,
         user_id: &str,
@@ -686,12 +688,10 @@ pub trait ChatRepository: Send + Sync {
 
     /// Attach a coaching group id to an existing conversation row.
     ///
-    /// Used by the messaging-ingress auto-bind path to retrofit
-    /// `chat_conversations.group_id` onto a conversation that pre-dates
-    /// the channel/group binding (legacy sessions, or a freshly forged
-    /// self-heal conversation). Tenant-scoped; returns `false` if the
-    /// conversation does not exist, or when it is a coach's thread about one
-    /// athlete, which is never made a room.
+    /// Used by the messaging-ingress auto-bind path to retrofit `chat_conversations.group_id` onto
+    /// a conversation that pre-dates the channel/group binding (legacy sessions, or a freshly
+    /// forged self-heal conversation). Tenant-scoped; returns `false` if the conversation does not
+    /// exist, or when it is a coach's thread about one athlete, which is never made a room.
     async fn set_conversation_group_id(
         &self,
         conversation_id: &str,

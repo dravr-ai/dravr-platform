@@ -23,6 +23,8 @@ pierre-services = { version = "0.3.0", path = "../pierre-services" }
 pierre-tool-runtime = { version = "0.3.0", path = "../pierre-tool-runtime" }
 pierre-cache = { version = "0.3.0", path = "../pierre-cache" }
 pierre-notifications = { version = "0.3.0", path = "../pierre-notifications", optional = true }
+# Bounded fan-out of the notifications an admin change owes its athletes.
+futures-util = { version = "0.3", optional = true }
 
 axum = { version = "0.8", features = ["macros"] }
 dravr-tronc = { workspace = true }
@@ -33,7 +35,7 @@ uuid = { version = "1.29", features = ["v4", "serde"] }
 
 [features]
 default = []
-client-notifications = ["dep:pierre-notifications", "pierre-runtime-context/client-notifications"]
+client-notifications = ["dep:pierre-notifications", "dep:futures-util", "pierre-runtime-context/client-notifications"]
 
 [lints]
 workspace = true

@@ -207,6 +207,10 @@ pub(crate) fn wahoo_event(resources: &Arc<ServerContext>, body: &[u8]) -> Status
         "Received Wahoo workout summary"
     );
     let after = event.fetch_window_start(Timestamp::now());
+    // Run past the 200 on purpose (carnet#1352): with CPU only while a request
+    // is in flight the sync may stall or die with the instance, and that is
+    // accepted as delayed, never lost — Wahoo still holds the workout, and the
+    // home stale refresh or the next read fetches it.
     let resources = Arc::clone(resources);
     resources.common.turns.clone().spawn(Box::pin(async move {
         sync_wahoo_owner(&resources, &owner_id, after).await;

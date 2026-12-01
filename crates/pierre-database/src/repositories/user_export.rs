@@ -644,6 +644,10 @@ pub const USER_EXPORT_EXCLUDED_TABLES: &[(&str, &str)] = &[
     ("persona_digest_returns", "operational: digest bookkeeping"),
     ("platform_post_claims", "operational: post claims"),
     (
+        "session_landing_jobs",
+        "operational: landed workouts awaiting their reaction",
+    ),
+    (
         "upload_name_leases",
         "operational: a short lease serializing the writes of one uploaded file",
     ),

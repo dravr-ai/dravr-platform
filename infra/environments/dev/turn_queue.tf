@@ -24,6 +24,14 @@
 # identity, so it needs no queue, binding or setting of its own. The 3-hourly
 # capture cron re-queues any wake this queue lost.
 #
+# Garmin pushes and workout landings ride it the same way (carnet#1352): the
+# Garmin webhook parks each stored batch and queues
+# `POST /internal/garmin/pushes/{id}/run`, and every live write that lands a
+# workout records it and queues `POST /internal/landings/{id}/run`, so the
+# ingest and the coach's reaction each run inside a request of their own. Same
+# URL, same OIDC identity, no queue, binding or setting of their own; the same
+# 3-hourly reconcile re-queues any whose delivery this queue lost.
+#
 # Idle-cost: a routine wake that finds the backend scaled to zero keeps one
 # 2 vCPU instance up for the ~15 min Cloud Run lingers, about 5 cents. Slots
 # are on the hour, so routines due in the same hour share one wake, and none

@@ -1435,6 +1435,28 @@ pub(crate) async fn create_test_server_resources_with_config_and_records(
     .await
 }
 
+/// [`create_test_server_resources_with_config`] whose work is started through
+/// `turn_runner`, for a test of a webhook or a delivery that behaves
+/// differently where Cloud Tasks delivers.
+pub(crate) async fn create_test_server_resources_with_config_and_runner(
+    config: ServerConfig,
+    turn_runner: Arc<TurnRunner>,
+) -> Result<Arc<ServerContext>> {
+    let database = create_test_db_with_key(generate_encryption_key().to_vec()).await?;
+    Box::pin(create_test_server_resources_over(
+        database,
+        None,
+        Vec::new(),
+        Some(config),
+        None,
+        ContextParts {
+            turn_runner: Some(turn_runner),
+            ..ContextParts::default()
+        },
+    ))
+    .await
+}
+
 /// The channel adapters whose sends, status placeholder and bot lookup stay
 /// in the process. Declared here, once per test binary, because every binary
 /// that builds a context needs it; `helpers` re-exports it.

@@ -459,7 +459,8 @@ pub(crate) fn handle_analyze_training_load(
                                 user_uuid,
                                 request.tenant_id.as_deref(),
                                 &analysis,
-                            );
+                            )
+                            .await;
                         }
 
                         // If sleep_provider is specified, fetch recovery context
@@ -554,9 +555,9 @@ pub(crate) fn handle_analyze_training_load(
 
 /// Fire notification triggers based on training load analysis results.
 /// Checks ATL/CTL ratio for training load alerts and TSB for overtraining warnings.
-/// All triggers are fire-and-forget — failures are logged but never block the caller.
+/// Each trigger is awaited inside the tool call; a failure is logged, never returned.
 #[cfg(feature = "client-notifications")]
-fn fire_training_load_notifications(
+async fn fire_training_load_notifications(
     resources: &Arc<dyn ToolRuntime>,
     user_id: Uuid,
     tenant_id_str: Option<&str>,
@@ -592,7 +593,8 @@ fn fire_training_load_notifications(
             tenant_id,
             atl,
             conversation_id.as_deref(),
-        );
+        )
+        .await;
     }
 
     // Trigger overtraining warning when form drops into the deepest fatigue
@@ -606,7 +608,8 @@ fn fire_training_load_notifications(
             user_id,
             tenant_id,
             conversation_id.as_deref(),
-        );
+        )
+        .await;
     }
 }
 

@@ -17,9 +17,10 @@ use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
-use pierre_core::errors::AppResult;
+use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{Activity, SportType, TenantId};
 use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 /// Which side of the live/walk line a write is on (carnet#1486).
 ///
@@ -56,6 +57,60 @@ pub struct LandedSession {
     pub moving: Elapsed,
     /// The store held nothing before this write: the athlete's first data.
     pub first_in_store: bool,
+}
+
+/// A [`LandedSession`] as the landing ledger carries it (carnet#1352).
+///
+/// The landing is recorded before the write returns and run later, so it is
+/// kept as JSON, its start and moving time as epoch and duration milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LandingRecord {
+    /// The live source key the write was made under.
+    pub provider: String,
+    /// The landed workout's id under that source.
+    pub activity_id: String,
+    /// When the workout started, unix milliseconds.
+    pub start_ms: i64,
+    /// The workout's sport, as its source names it.
+    pub sport: SportType,
+    /// How long the athlete moved, in milliseconds.
+    pub moving_ms: i64,
+    /// The store held nothing before the write: the athlete's first data.
+    pub first_in_store: bool,
+}
+
+impl From<&LandedSession> for LandingRecord {
+    fn from(session: &LandedSession) -> Self {
+        Self {
+            provider: session.provider.clone(),
+            activity_id: session.activity_id.clone(),
+            start_ms: session.start.epoch_millis(),
+            sport: session.sport.clone(),
+            moving_ms: session.moving.num_milliseconds(),
+            first_in_store: session.first_in_store,
+        }
+    }
+}
+
+impl TryFrom<LandingRecord> for LandedSession {
+    type Error = AppError;
+
+    fn try_from(record: LandingRecord) -> AppResult<Self> {
+        let start = Timestamp::from_epoch_millis(record.start_ms).map_err(|_| {
+            AppError::invalid_input(format!(
+                "a landing record's start {} is not a time",
+                record.start_ms
+            ))
+        })?;
+        Ok(Self {
+            provider: record.provider,
+            activity_id: record.activity_id,
+            start,
+            sport: record.sport,
+            moving: Elapsed::milliseconds(record.moving_ms),
+            first_in_store: record.first_in_store,
+        })
+    }
 }
 
 /// What one live ingest did.
@@ -410,6 +465,41 @@ mod tests {
         ActivityBuilder::new(id, "Ride", SportType::Ride, start, 3_600, provider)
             .distance_meters(30_000.0)
             .build()
+    }
+
+    #[test]
+    fn a_landing_record_carries_the_session_exactly() {
+        let session = LandedSession {
+            provider: "garmin".to_owned(),
+            activity_id: "920002".to_owned(),
+            start: Timestamp::from_epoch_millis(1_764_000_123_456).unwrap(),
+            sport: SportType::Run,
+            moving: Elapsed::milliseconds(3_725_250),
+            first_in_store: true,
+        };
+        let json = serde_json::to_string(&LandingRecord::from(&session)).unwrap();
+        let record: LandingRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            LandedSession::try_from(record).unwrap(),
+            session,
+            "bug: a landing kept in the ledger is not the landing that was recorded"
+        );
+    }
+
+    #[test]
+    fn a_landing_record_whose_start_is_no_time_is_refused() {
+        let record = LandingRecord {
+            provider: "garmin".to_owned(),
+            activity_id: "1".to_owned(),
+            start_ms: i64::MAX,
+            sport: SportType::Ride,
+            moving_ms: 0,
+            first_in_store: false,
+        };
+        assert!(
+            LandedSession::try_from(record).is_err(),
+            "bug: a start no clock can hold becomes a landing"
+        );
     }
 
     fn dedup() -> DedupConfig {

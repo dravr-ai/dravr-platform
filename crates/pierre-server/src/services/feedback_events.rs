@@ -23,7 +23,7 @@
 //! `thumbs` and `reaction`.
 
 use bytes::Bytes;
-use dravr_tronc::notifications::{SlackConfig, SlackFile, SlackResult};
+use dravr_tronc::notifications::{SlackClient, SlackConfig, SlackFile, SlackResult};
 use pierre_contremaitre::notify_routing::NOTIFY_ROUTING_PROVIDER;
 use pierre_core::models::TenantId;
 use secrecy::ExposeSecret;
@@ -124,13 +124,14 @@ pub(crate) fn emit_feedback_recorded(feedback: &FeedbackRecorded<'_>) {
 /// beside its card: uploaded into the workspace with Slack's file upload, so
 /// the athlete's image never sits behind a public URL.
 ///
-/// Fire-and-forget, after the feedback is stored: the athlete's message
-/// stands whether or not Slack takes the file. The upload runs on the
-/// server's in-flight task tracker, so a shutdown drain waits for it rather
-/// than cutting it off mid-upload. The room is the one the
+/// Called after the feedback is stored, so the athlete's message stands
+/// whether or not Slack takes the file; a failure is logged, never returned.
+/// The upload is awaited inside the feedback request, so it is done before
+/// the request answers rather than left to run where a Cloud Run instance
+/// with `cpu_idle` has no CPU for it (carnet#1352). The room is the one the
 /// `feedback.recorded` rule names, never the routing's default room, and a
 /// deployment without a bot token or that rule shares nothing.
-pub(crate) fn share_feedback_image(
+pub(crate) async fn share_feedback_image(
     resources: &ServerContext,
     feedback_id: &str,
     media_type: &str,
@@ -164,6 +165,18 @@ pub(crate) fn share_feedback_image(
         },
         api_origin.as_deref(),
     );
+    upload_screenshot(&client, &room, feedback_id, media_type, bytes).await;
+}
+
+/// Upload `bytes`, the `media_type` screenshot of feedback `feedback_id`,
+/// into `room`, and log whether Slack took it.
+async fn upload_screenshot(
+    client: &SlackClient,
+    room: &str,
+    feedback_id: &str,
+    media_type: &str,
+    bytes: Bytes,
+) {
     let extension = media_type.strip_prefix("image/").unwrap_or("png");
     let file = SlackFile::new(
         format!("feedback-{feedback_id}.{extension}"),
@@ -172,16 +185,13 @@ pub(crate) fn share_feedback_image(
     .with_title("Screenshot")
     .with_alt_text("A screenshot an athlete attached to their feedback");
     let comment = format!("Screenshot attached to feedback `{feedback_id}`");
-    let feedback_id = feedback_id.to_owned();
-    resources.common.turns.spawn(async move {
-        match client.upload_file(&room, file, Some(&comment)).await {
-            SlackResult::Ok => info!(
-                feedback_id,
-                "feedback screenshot shared into the feedback room"
-            ),
-            failed => warn!(feedback_id, outcome = ?failed, "feedback screenshot not shared"),
-        }
-    });
+    match client.upload_file(room, file, Some(&comment)).await {
+        SlackResult::Ok => info!(
+            feedback_id,
+            "feedback screenshot shared into the feedback room"
+        ),
+        failed => warn!(feedback_id, outcome = ?failed, "feedback screenshot not shared"),
+    }
 }
 
 /// The agent behind the conversation a piece of feedback is about, so the

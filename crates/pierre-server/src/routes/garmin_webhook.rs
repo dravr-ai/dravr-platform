@@ -1,5 +1,5 @@
 // ABOUTME: Garmin push webhook — checks the path token and client id, stores the raw batch, answers 200, then ingests it
-// ABOUTME: One route per summary type under /webhooks/garmin/{token}/; the batch is durable before Garmin hears back
+// ABOUTME: One route per summary type under /webhooks/garmin/{token}/; on Cloud Tasks the ingest is its own delivered request
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -21,10 +21,17 @@
 //!
 //! Garmin wants a 200 within thirty seconds, before any processing, and does
 //! not resend a batch it saw answered. So the raw body is written to
-//! `garmin_push_inbox` before the answer, leased to this instance, and
+//! `garmin_push_inbox` before the answer. Where turns run on Cloud Tasks
+//! (carnet#1352), the row is parked due now and enqueued, and Cloud Tasks
+//! delivers `POST /internal/garmin/pushes/{id}/run`, which ingests it inside
+//! that request: an ingest left running after the answer would be throttled
+//! by request-based CPU, or lost with the instance. An enqueue the queue
+//! refuses is still answered 200 — the row is durable and the inbox sweep
+//! enqueues it (`process_garmin_inbox`); a 503 would make Garmin resend a
+//! batch already stored. In-process, the row is leased to this instance and
 //! ingested afterwards on the drain-tracked spawner; when this instance dies
-//! first, the inbox sweep runs it elsewhere (`process_garmin_inbox`). A batch that cannot
-//! be stored is answered 503, which Garmin retries.
+//! first, the inbox sweep runs it elsewhere. A batch that cannot be stored is
+//! answered 503, which Garmin retries.
 
 mod grant_refresh;
 mod worker;
@@ -35,18 +42,23 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
 use axum::routing::post;
-use axum::Router;
+use axum::{Json, Router};
 use dravr_tronc::dates::Timestamp;
 use secrecy::{ExposeSecret, SecretString};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use pierre_core::constant_time::matches_configured_secret;
+use pierre_core::errors::AppResult;
 use pierre_database::repositories::{GarminPushInboxRow, JobLease, INBOX_PENDING};
 use pierre_services::garmin_push::{parse_envelope, EnvelopeError, SummaryType};
+use serde_json::json;
 
 use crate::mcp::resources::ServerContext;
+use crate::routes::internal_delivery::verified_runner;
+use worker::PushDelivery;
 
 pub use grant_refresh::{
     check_garmin_grants, check_garmin_grants_in, start_garmin_grant_refresh, GrantCheck,
@@ -67,12 +79,21 @@ const CLIENT_ID_HEADER: &str = "garmin-client-id";
 /// the request never reaches the server anyway.
 const GARMIN_PUSH_BODY_LIMIT: usize = 32 * 1024 * 1024;
 
-/// The Garmin push routes, on the webhook router's state.
-pub(super) fn routes() -> Router<Arc<ServerContext>> {
-    Router::new().route(
+/// The Garmin push routes, on the webhook router's state: the push itself,
+/// and, where Cloud Tasks delivers, the request each stored batch is
+/// ingested in.
+pub(super) fn routes(resources: &ServerContext) -> Router<Arc<ServerContext>> {
+    let router = Router::new().route(
         "/webhooks/garmin/{token}/{summary_type}",
         post(receive_push).layer(DefaultBodyLimit::max(GARMIN_PUSH_BODY_LIMIT)),
-    )
+    );
+    if resources.common.turn_runner.cloud_tasks().is_some() {
+        // `worker::push_path`, spelled out: the route scan reads only
+        // literal paths.
+        router.route("/internal/garmin/pushes/{id}/run", post(deliver_push))
+    } else {
+        router
+    }
 }
 
 /// Receive one pushed batch: authenticate it, store it, answer, ingest it.
@@ -95,15 +116,56 @@ async fn receive_push(
         Ok(kind) => kind,
         Err(refusal) => return refusal,
     };
-    let (row, lease) = match store(&resources, kind, &body).await {
+    let runner = resources.common.turn_runner.cloud_tasks().cloned();
+    let (row, lease) = match store(&resources, kind, &body, runner.is_some()).await {
         Ok(stored) => stored,
         Err(refusal) => return refusal,
     };
-    let spawned = Arc::clone(&resources);
-    resources.common.turns.clone().spawn(Box::pin(async move {
-        worker::process_push(&spawned, row, lease).await;
-    }));
+    if let Some(runner) = runner {
+        // A refusal is logged and still answered 200: the row is on file,
+        // and the sweep enqueues it.
+        worker::enqueue_push(&runner, &row.id, 0, None).await;
+    } else if let Some(lease) = lease {
+        let spawned = Arc::clone(&resources);
+        resources.common.turns.clone().spawn(Box::pin(async move {
+            worker::process_push(&spawned, row, lease).await;
+        }));
+    }
     StatusCode::OK
+}
+
+/// `POST /internal/garmin/pushes/{id}/run`: ingest the stored batch `id`
+/// inside this request.
+///
+/// `200` closes the task — the batch ran (settled or handed back with its
+/// next delivery enqueued), or nothing is left to run; `409` asks for a
+/// retry — a live run holds the row. Never `429` or `503`: Cloud Tasks
+/// throttles the whole queue on those.
+///
+/// # Errors
+///
+/// 401 for a missing or refused token; an error when the inbox cannot be
+/// read, which Cloud Tasks retries.
+async fn deliver_push(
+    State(resources): State<Arc<ServerContext>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> AppResult<impl IntoResponse> {
+    verified_runner(&resources, &headers, "Garmin push delivery").await?;
+    let delivery = worker::run_delivered_push(&resources, &id).await?;
+    Ok((
+        delivery_status(delivery),
+        Json(json!({ "status": delivery.as_str() })),
+    ))
+}
+
+/// The answer a delivery gets: a held row is retried, everything else
+/// closes the task.
+const fn delivery_status(delivery: PushDelivery) -> StatusCode {
+    match delivery {
+        PushDelivery::Ran | PushDelivery::Settled => StatusCode::OK,
+        PushDelivery::Held => StatusCode::CONFLICT,
+    }
 }
 
 /// A push whose path token and `garmin-client-id` header both check out,
@@ -197,31 +259,39 @@ fn summary_of(body: &[u8], summary_type: &str) -> Result<SummaryType, StatusCode
     Ok(kind)
 }
 
-/// Write the batch to the inbox, leased to this instance for the run the
-/// route starts.
+/// Write the batch to the inbox: `parked` — due now, unclaimed, for the
+/// Cloud Tasks delivery the route enqueues to claim — or leased to this
+/// instance for the run the route starts, whose lease it returns.
 async fn store(
     resources: &ServerContext,
     kind: SummaryType,
     body: &[u8],
-) -> Result<(GarminPushInboxRow, JobLease), StatusCode> {
+    parked: bool,
+) -> Result<(GarminPushInboxRow, Option<JobLease>), StatusCode> {
     // The envelope parsed as JSON, so the body is UTF-8.
     let payload = String::from_utf8(body.to_vec()).map_err(|_| StatusCode::BAD_REQUEST)?;
     let now_ms = Timestamp::now().epoch_millis();
-    let lease = JobLease {
-        id: Uuid::new_v4().to_string(),
+    let id = Uuid::new_v4().to_string();
+    let lease = (!parked).then(|| JobLease {
+        id: id.clone(),
         token: Uuid::new_v4().to_string(),
-    };
+    });
     let row = GarminPushInboxRow {
-        id: lease.id.clone(),
+        id,
         summary_type: kind.key().to_owned(),
         received_at_ms: now_ms,
         payload,
         status: INBOX_PENDING.to_owned(),
-        attempts: 1,
+        attempts: i64::from(lease.is_some()),
         last_error: None,
         processed_at_ms: None,
-        leased_until_ms: now_ms.saturating_add(worker::lease_ms()),
-        lease_token: Some(lease.token.clone()),
+        leased_until_ms: if lease.is_some() {
+            now_ms.saturating_add(worker::lease_ms())
+        } else {
+            now_ms
+        },
+        lease_token: lease.as_ref().map(|lease| lease.token.clone()),
+        enqueue_seq: 0,
     };
     if let Err(e) = resources
         .common
@@ -241,7 +311,32 @@ async fn store(
         summary_type = kind.key(),
         inbox_id = %row.id,
         body_len = body.len(),
+        parked,
         "Garmin push stored"
     );
     Ok((row, lease))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_held_batch_asks_cloud_tasks_to_retry() {
+        assert_eq!(
+            delivery_status(PushDelivery::Ran),
+            StatusCode::OK,
+            "bug: a batch that ran is retried"
+        );
+        assert_eq!(
+            delivery_status(PushDelivery::Settled),
+            StatusCode::OK,
+            "bug: a settled batch is delivered again and again"
+        );
+        assert_eq!(
+            delivery_status(PushDelivery::Held),
+            StatusCode::CONFLICT,
+            "bug: a batch a live run holds closes its task, so a run that dies leaves it to the sweep"
+        );
+    }
 }

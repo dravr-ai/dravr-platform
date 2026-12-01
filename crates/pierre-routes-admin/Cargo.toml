@@ -29,6 +29,7 @@ pierre-services = { version = "0.3.0", path = "../pierre-services" }
 pierre-groups = { version = "0.3.0", path = "../pierre-groups" }
 pierre-tool-runtime = { version = "0.3.0", path = "../pierre-tool-runtime" }
 
+async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 dravr-tronc = { workspace = true, features = ["http-client"] }
 rand = "0.9"

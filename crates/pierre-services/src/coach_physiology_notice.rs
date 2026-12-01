@@ -63,6 +63,7 @@ pub async fn tell_threshold_set(
         notice_tenant(set.tenant),
         &name,
         set.anchor.as_str(),
-    );
+    )
+    .await;
     true
 }

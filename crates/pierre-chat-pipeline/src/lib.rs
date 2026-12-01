@@ -80,7 +80,7 @@ pub use envelope::{
 };
 pub use hooks::{
     AgUiRun, PipelineHooks, ProgressKind, ResponsePostProcess, ScenePublishRequest, ScenePublisher,
-    TurnEvent, TurnEventSink, TurnFailure, TurnProgress, STAGE_STATUS_FINISHED,
+    TurnEvent, TurnEventSink, TurnFailure, TurnProgress, TurnQueued, STAGE_STATUS_FINISHED,
     STAGE_STATUS_STARTED,
 };
 pub use quota_policy::{check_pre_chat_quotas_scoped, settle_turn_notice, PreChatScope};
@@ -391,8 +391,9 @@ pub async fn run(
 
     if outcome.is_ok() {
         // A real served turn is the strongest proof the LLM provider is
-        // live — stamp it so the periodic health probe can skip its billed
-        // synthetic `copilot --acp` round-trip while real traffic flows.
+        // live — stamp it so the periodic health probe, where one is
+        // configured, can skip its billed synthetic round-trip while real
+        // traffic flows.
         ctx.llm_health.note_success();
     }
     // A withheld platform reply reached nobody, so no answer was delivered.
@@ -903,7 +904,7 @@ async fn answer_stored_turn(
             database,
             ctx.repos.groups.as_ref(),
             &assistant_params,
-            &stages::persistence::turn_reads(),
+            &stages::persistence::ReplyWrite::of_turn(hooks),
             input.conversation_tenant_id,
             input.origin,
         ))
@@ -1141,6 +1142,9 @@ async fn resolve_guided_or_answer(inputs: GuidedStageInputs<'_>) -> AppResult<Gu
                     // A walk's closing turn skips the LLM entirely, so no tool
                     // ran and no plan was stored.
                     plan_was_saved: false,
+                    // The platform answered, not the agent: there is no
+                    // advice to capture.
+                    capture_advice: false,
                 },
             )
             .await;

@@ -532,3 +532,96 @@ async fn the_field_reaches_the_live_turn_and_the_thread_read() {
         "a row that does not know leaves the field off: {body}"
     );
 }
+
+/// A recorded in-app turn's row is marked by the dispatch gate before a write
+/// runs, so a re-run on another instance, which cannot see this process's
+/// memory, reads it off the row and never makes the call twice (carnet#1352).
+/// A read marks nothing.
+#[tokio::test]
+async fn a_write_marks_the_recorded_in_app_turns_row_before_it_runs() {
+    use pierre_database::repositories::{ResumableTurnRow, TurnClaim, TurnLease};
+
+    let thread = thread_with(
+        ScriptedModel::answering(),
+        test_server_config(),
+        "attempted-write-row@test.com",
+    )
+    .await;
+    let repo = thread.resources.common.repos.resumable_turns.as_ref();
+    let tenant = thread.tenant_id.to_string();
+    let user = thread.user_id.to_string();
+    let record = |turn: &str| ResumableTurnRow {
+        id: Uuid::new_v4().to_string(),
+        tenant_id: tenant.clone(),
+        channel_tenant_id: tenant.clone(),
+        user_tenant_id: tenant.clone(),
+        session_id: thread.conversation_id.clone(),
+        conversation: thread.conversation_id.clone(),
+        user_id: user.clone(),
+        channel: "web".to_owned(),
+        sender_id: user.clone(),
+        conversation_id: None,
+        channel_message_id: turn.to_owned(),
+        thread_id: None,
+        text_content: "enregistre mon plan".to_owned(),
+        is_group_chat: false,
+        locale: "fr".to_owned(),
+        turn_id: turn.to_owned(),
+        placeholder_message_id: None,
+        attempts: 0,
+        enqueue_seq: 0,
+        created_at_ms: 1_000,
+        surface: Some("web".to_owned()),
+        input_source: None,
+        question_message_id: None,
+        quote_entry_id: None,
+        write_dispatched_at_ms: None,
+    };
+    let lease = TurnLease {
+        leased_by: "probe",
+        now_ms: 10_000,
+        lease_until_ms: 20_000,
+        max_attempts: 2,
+    };
+
+    let writing = Uuid::new_v4().to_string();
+    let wrote = record(&writing);
+    assert!(
+        repo.record_resumable_turn(&wrote).await.unwrap(),
+        "the writing turn's row is recorded"
+    );
+    dispatch_under(&thread, &writing, WRITE_TOOL).await;
+    let TurnClaim::Claimed(seen) = repo
+        .claim_resumable_turn(thread.tenant_id, &wrote.id, &lease)
+        .await
+        .unwrap()
+    else {
+        panic!("the row is claimable");
+    };
+    assert!(
+        seen.write_dispatched_at_ms.is_some(),
+        "bug: the write left no mark on the turn's row, so a re-run elsewhere repeats it"
+    );
+    assert!(
+        repo.finish_resumable_turn(thread.tenant_id, &wrote.id)
+            .await
+            .unwrap(),
+        "the writing turn's row finishes"
+    );
+
+    let reading = Uuid::new_v4().to_string();
+    let read = record(&reading);
+    assert!(
+        repo.record_resumable_turn(&read).await.unwrap(),
+        "the reading turn's row is recorded"
+    );
+    dispatch_under(&thread, &reading, READ_TOOL).await;
+    let TurnClaim::Claimed(seen) = repo
+        .claim_resumable_turn(thread.tenant_id, &read.id, &lease)
+        .await
+        .unwrap()
+    else {
+        panic!("the row is claimable");
+    };
+    assert_eq!(seen.write_dispatched_at_ms, None, "a read marks nothing");
+}

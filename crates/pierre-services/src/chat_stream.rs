@@ -122,7 +122,8 @@ pub const TOOL_STATUS_NOT_RUN: &str = "NotRun";
 ///
 /// A turn emits any number of [`Self::Progress`], [`Self::ProseDelta`],
 /// [`Self::ProseRetract`] and [`Self::Block`] events, then exactly one of
-/// [`Self::Done`] or [`Self::Failed`]. Nothing follows the terminal event.
+/// [`Self::Done`], [`Self::Failed`] or [`Self::Queued`]. Nothing follows the
+/// terminal event.
 #[derive(Debug, Clone)]
 pub enum TurnEvent {
     /// A stage or tool call reported its latest state.
@@ -149,6 +150,23 @@ pub enum TurnEvent {
     /// and the stable code a client words it by; raw internals never reach
     /// this variant.
     Failed(TurnFailure),
+    /// The turn is on file but will not be answered on this stream: an older
+    /// turn of the thread still holds it, and a later delivery answers it in
+    /// the thread (carnet#1352). Carries the server-rendered sentence that
+    /// tells the athlete so, in their language, and the catalogue key it was
+    /// rendered from. Not a failure: sending the question again would ask it
+    /// twice.
+    Queued(TurnQueued),
+}
+
+/// A turn that will be answered in the thread rather than on its stream, as
+/// a client may read it.
+#[derive(Debug, Clone)]
+pub struct TurnQueued {
+    /// The catalogue key [`Self::message`] was rendered from.
+    pub key: &'static str,
+    /// The sentence the athlete reads, in their language.
+    pub message: String,
 }
 
 /// Why a turn did not finish, as a client may read it.
@@ -184,13 +202,13 @@ impl TurnEvent {
     /// Whether this event ends the stream.
     #[must_use]
     pub const fn is_terminal(&self) -> bool {
-        matches!(self, Self::Done(_) | Self::Failed(_))
+        matches!(self, Self::Done(_) | Self::Failed(_) | Self::Queued(_))
     }
 
     /// Serialize this event as an SSE `(event name, data)` pair.
     ///
     /// The single place the wire names live. A client reads exactly these
-    /// six frame names off a turn body.
+    /// seven frame names off a turn body.
     #[must_use]
     pub fn frame(self) -> (&'static str, String) {
         match self {
@@ -221,6 +239,10 @@ impl TurnEvent {
                 }
                 ("failed", frame.to_string())
             }
+            Self::Queued(queued) => (
+                "queued",
+                json!({ "key": queued.key, "message": queued.message }).to_string(),
+            ),
         }
     }
 }
@@ -236,6 +258,29 @@ pub type TurnEventSink = mpsc::UnboundedSender<TurnEvent>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queued_turn_ends_on_its_own_frame_and_not_on_a_failure() {
+        let event = TurnEvent::Queued(TurnQueued {
+            key: "messaging.turn_queued",
+            message: "Ta question est enregistrée.".to_owned(),
+        });
+        assert!(
+            event.is_terminal(),
+            "bug: a queued turn leaves the stream open"
+        );
+        let (name, data) = event.frame();
+        assert_eq!(
+            name, "queued",
+            "bug: a queued turn reads as a failure and invites a resend"
+        );
+        let frame: Value = serde_json::from_str(&data).expect("queued frame is JSON");
+        assert_eq!(
+            frame,
+            json!({"key": "messaging.turn_queued", "message": "Ta question est enregistrée."}),
+            "the queued frame carries its key and its sentence"
+        );
+    }
 
     fn progress_frame(progress: TurnProgress) -> Value {
         let (name, data) = TurnEvent::Progress(progress).frame();

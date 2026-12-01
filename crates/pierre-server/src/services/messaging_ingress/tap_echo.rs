@@ -33,7 +33,7 @@ use pierre_core::models::messaging::{
 use pierre_core::models::TenantId;
 use serde_json::Value;
 
-use super::outbound_send::{send_channel_response_first, OutboundPersistSpec};
+use super::outbound_send::{send_channel_response, OutboundPersistSpec};
 use super::{extract_thread_id, ResolvedSession};
 use crate::mcp::resources::ServerContext;
 
@@ -114,7 +114,7 @@ pub(super) async fn echo_tapped_button(
         reply_to: tapped.keyboard_message_id,
         thread_id: extract_thread_id(&message.metadata),
     };
-    send_channel_response_first(resources, tenant_id, channel, adapter, echo, Some(ledger)).await;
+    send_channel_response(resources, tenant_id, channel, adapter, echo, Some(ledger)).await;
 }
 
 #[cfg(test)]

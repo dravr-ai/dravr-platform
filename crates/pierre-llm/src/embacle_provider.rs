@@ -135,9 +135,12 @@ impl EmbacleProvider {
     /// Record the provider kind this runner is, which decides whether a
     /// chain's guard may pass it over for a low Copilot GitHub budget.
     ///
-    /// [`Self::from_provider_type`] tags everything it builds; a runner built
-    /// any other way — a pooled account on its own token, a scripted runner —
-    /// has no kind until tagged, and is never passed over for that budget.
+    /// [`Self::from_provider_type`] tags everything it builds, and a further
+    /// Anthropic API account is tagged `anthropic` (it spends no Copilot
+    /// token, and the boot probe asks it as the HTTP tier it is). A runner
+    /// built any other way — a pooled CLI account on its own token, a
+    /// scripted runner — has no kind until tagged, and is never passed over
+    /// for that budget.
     #[must_use]
     pub const fn of_kind(mut self, kind: LlmProviderType) -> Self {
         self.kind = Some(kind);
@@ -155,6 +158,19 @@ impl EmbacleProvider {
     #[must_use]
     pub const fn kind(&self) -> Option<LlmProviderType> {
         self.kind
+    }
+
+    /// Whether the boot probe asks this provider's head: only a head known to
+    /// answer over HTTP, starting no process ([`LlmProviderType::spawns_a_process`]).
+    ///
+    /// A head with no kind — a pooled CLI account, a router, a scripted
+    /// runner — is not asked: what it is cannot be told, and asking a runner
+    /// that spawns would start a child before the listener binds that then
+    /// outlives every request (carnet#1352). Such a tier starts in the first
+    /// turn that reaches it.
+    #[must_use]
+    pub fn probes_at_boot(&self) -> bool {
+        self.kind.is_some_and(|kind| !kind.spawns_a_process())
     }
 
     /// Route this provider's background stages to `stage_models`, each held

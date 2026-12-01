@@ -12,8 +12,8 @@ use crate::repositories::resumable_turns::{
     claim_turns_sql, i64_column, impl_resumable_turn_repository, turn_columns, turn_from_row,
     ResumableTurnClaim, ResumableTurnRepository, ResumableTurnRow, TurnClaim, TurnLease,
     BUMP_TURN_ENQUEUE_SQL, CLAIM_TURN_SQL, FINISH_TURN_SQL, LIST_STALE_TURNS_SQL,
-    REAP_EXHAUSTED_TURNS_SQL, RECORD_TURN_SQL, RELEASE_TURN_SQL, RENEW_TURN_LEASE_SQL,
-    SET_TURN_PLACEHOLDER_SQL, TURN_ATTEMPTS_SQL,
+    MARK_TURN_WROTE_SQL, REAP_EXHAUSTED_TURNS_SQL, RECORD_TURN_SQL, RELEASE_TURN_SQL,
+    RENEW_TURN_LEASE_SQL, SET_TURN_PLACEHOLDER_SQL, SET_TURN_QUESTION_SQL, TURN_ATTEMPTS_SQL,
 };
 
 impl_resumable_turn_repository!(PostgresDatabase, "FOR UPDATE SKIP LOCKED ");

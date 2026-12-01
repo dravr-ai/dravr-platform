@@ -1,5 +1,5 @@
 // ABOUTME: End-of-turn follow-through — memory extraction, advice capture, guided-flow probe record, introduction
-// ABOUTME: Everything a turn still owes once its reply is persisted, keyed on whether the reply reached the athlete
+// ABOUTME: Everything a turn still owes once its reply is persisted, keyed on whether the reply reached the athlete; advice rides the recorded learning job
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,34 +11,31 @@
 //! All four answer one question — did this reply actually reach the athlete?
 //! — so the withheld-reply branch lives here, once, instead of at each call
 //! site in the turn orchestrator.
-
-use std::sync::Arc;
+//!
+//! Extraction and advice capture are one recorded learning job: the turn's
+//! row in `memory_extraction_jobs` says whether the reply's advice is owed, so
+//! an instance throttled or taken down once the turn's request ends leaves
+//! both on file for the resume sweep (carnet#1352). Everything else here is
+//! awaited before the turn returns.
 
 use dravr_tronc::dates::Timestamp;
 use pierre_core::constants::oauth_providers::names_kept_out_source;
 use pierre_core::models::{OnboardingState, TenantId};
 use pierre_database::database::ConversationRecord;
-use pierre_llm::stage::LlmStage;
 use pierre_providers::ai_scope;
-use pierre_services::advice_capture::{
-    spawn_capture_advice, AdviceCaptureStrategy, CapturedTurn, HeuristicGatedLlmExtraction,
-};
 use pierre_services::memory_extraction::WITHHELD_REPLY_TRANSCRIPT_MARKER;
 use tracing::{debug, info};
 
-use crate::recorders::turn_call_recorder;
 use crate::stages::group_subject::TurnStanding;
 use crate::stages::turn_extraction::{spawn_turn_extraction, ExtractedTurn};
 #[cfg(feature = "tools-verification")]
 use crate::stages::verification::persist_pending_verdicts;
 use crate::{stages, ChatPipelineContext, TurnInput};
 
-/// Spawn background advice capture for the turn (P3 of playbook memory).
-///
-/// Mirrors [`crate::stages::turn_extraction::spawn_turn_extraction`]: best-effort, needs the shared
-/// `ChatProvider` singleton, and never blocks the reply. The v1 strategy is
-/// [`HeuristicGatedLlmExtraction`]; swapping it (see `DRAVR-BACKLOG.md`) is a
-/// one-line change here once a config selector exists.
+/// Whether the turn's reply is advice to capture for its sender (P3 of
+/// playbook memory). The capture itself is a step of the turn's learning job
+/// ([`crate::stages::turn_extraction::ExtractedTurn::capture_advice`]), with
+/// the v1 strategy, `HeuristicGatedLlmExtraction`.
 ///
 /// Nothing is captured when the sender is not the turn's subject
 /// ([`pierre_tool_runtime::coach_seat::TurnSeat::sender_is_subject`]): from a
@@ -49,64 +46,32 @@ use crate::{stages, ChatPipelineContext, TurnInput};
 /// walk's answers are theirs, but the agent's replies in the room are not
 /// advice for them.
 ///
-/// Nor from a turn drawn from data kept out of the agent's memory: a playbook
-/// is the agent's memory of what worked (Garmin v9 §15.11(c), carnet#1158).
-fn spawn_turn_advice_capture(
-    inputs: &FinishTurnInputs<'_>,
-    assistant_reply: &str,
-    assistant_message_id: &str,
-) {
-    let FinishTurnInputs {
-        ctx,
-        input,
-        conv,
-        standing,
-        ..
-    } = *inputs;
-    if !standing.seat.sender_is_subject() || !standing.files_on_sender_after_reads(&input.user_id) {
+/// Nor from a turn drawn from data kept out of the agent's memory
+/// (`consent_sources`, what the turn served): a playbook is the agent's
+/// memory of what worked (Garmin v9 §15.11(c), carnet#1158).
+fn advice_is_owed(
+    standing: TurnStanding,
+    sender: &str,
+    may_learn: bool,
+    consent_sources: &[String],
+) -> bool {
+    if !standing.seat.sender_is_subject() || !standing.files_on_sender_after_reads(sender) {
         debug!(seat = ?standing.seat, "the turn is not about its sender: no advice it gives is captured");
-        return;
+        return false;
     }
-    if !input.may_learn() {
+    if !may_learn {
         debug!("the turn's grant does not write fitness data: no advice is captured");
-        return;
+        return false;
     }
-    let ai_consent_sources = ai_scope::derived_consent_sources();
-    if names_kept_out_source(&ai_consent_sources) {
+    if names_kept_out_source(consent_sources) {
         debug!("the turn served data kept out of AI memory: no advice is captured");
-        return;
+        return false;
     }
-    let strategy: Arc<dyn AdviceCaptureStrategy> = Arc::new(HeuristicGatedLlmExtraction::new(
-        Arc::clone(&ctx.prompt_registry),
-    ));
-    spawn_capture_advice(
-        Arc::clone(&ctx.repos.playbooks),
-        ctx.chat_provider.as_ref().map(Arc::clone),
-        strategy,
-        CapturedTurn {
-            // Scope the playbook to the TOOL tenant (where the user's activity /
-            // health data lives), so the outcome evaluator can read that data and
-            // retrieval finds the playbook — these can differ from the
-            // conversation tenant for group channels.
-            tenant_id: input.tool_tenant_id.to_string(),
-            user_id: input.user_id.clone(),
-            agent_slug: input.turn_agent_id(conv).map(ToOwned::to_owned),
-            user_message: input.content.clone(),
-            assistant_reply: assistant_reply.to_owned(),
-            source_msg_id: Some(assistant_message_id.to_owned()),
-            transport_policy: ai_scope::derived_policy(),
-            ai_consent_sources,
-        },
-        Some(turn_call_recorder(
-            ctx,
-            input,
-            LlmStage::AdviceCapture.call_type(),
-        )),
-    );
+    true
 }
 
-/// Fire the Tier 2 extraction (stage 21) and playbook advice capture (stage 21b)
-/// for a completed turn.
+/// Fire the turn's learning job: Tier 2 extraction (stage 21) and, when the
+/// reply owes it, playbook advice capture (stage 21b), as one recorded job.
 ///
 /// When the reply was withheld and replaced with a canned string, the withheld
 /// original must never reach the fact store or playbooks: a leaked narration
@@ -139,7 +104,7 @@ async fn spawn_turn_background_learning(
         plan_was_saved,
         ..
     } = *inputs;
-    let extracted = |assistant_reply| ExtractedTurn {
+    let extracted = |assistant_reply, capture_advice| ExtractedTurn {
         ctx,
         input,
         conv,
@@ -148,13 +113,19 @@ async fn spawn_turn_background_learning(
         assistant_message_id,
         answered,
         plan_was_saved,
+        capture_advice,
     };
     if leak_replaced {
-        spawn_turn_extraction(extracted(WITHHELD_REPLY_TRANSCRIPT_MARKER)).await;
+        spawn_turn_extraction(extracted(WITHHELD_REPLY_TRANSCRIPT_MARKER, false)).await;
         return;
     }
-    spawn_turn_extraction(extracted(assistant_reply)).await;
-    spawn_turn_advice_capture(inputs, assistant_reply, assistant_message_id);
+    let capture_advice = advice_is_owed(
+        standing,
+        &input.user_id,
+        input.may_learn(),
+        &ai_scope::derived_consent_sources(),
+    );
+    spawn_turn_extraction(extracted(assistant_reply, capture_advice)).await;
 }
 
 /// Record that this turn's guided-flow probe reached the athlete, so the next
@@ -229,7 +200,8 @@ pub(crate) struct FinishTurnInputs<'a> {
 
 /// Everything the turn still owes once its reply is persisted: Tier 2 memory
 /// extraction, playbook advice capture, the guided-flow probe record and the
-/// agent's introduction.
+/// agent's introduction. Extraction and advice ride the turn's one recorded
+/// learning job; the rest is awaited here.
 ///
 /// Grouped because all four answer the same question — did this reply actually
 /// reach the athlete? — and a caller that got that branch half-right is exactly
@@ -286,4 +258,58 @@ async fn retire_completed_interview_marker(
         return;
     }
     stages::onboarding::clear_completed_marker(ctx, conv, tenant_id).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::slice;
+
+    use pierre_core::constants::oauth_providers::GARMIN;
+    use pierre_tool_runtime::coach_seat::TurnSeat;
+    use uuid::Uuid;
+
+    fn sender() -> String {
+        Uuid::new_v4().to_string()
+    }
+
+    #[test]
+    fn advice_is_owed_on_the_subject_seat_with_a_learning_grant() {
+        let standing = TurnStanding::on_seat(TurnSeat::Subject);
+        assert!(
+            advice_is_owed(standing, &sender(), true, &[]),
+            "a subject-seat turn with a learning grant owes advice"
+        );
+    }
+
+    #[test]
+    fn no_advice_is_owed_off_the_subject_seat() {
+        for seat in [TurnSeat::Coach, TurnSeat::AthleteThread] {
+            let standing = TurnStanding::on_seat(seat);
+            assert!(!advice_is_owed(standing, &sender(), true, &[]), "{seat:?}");
+        }
+    }
+
+    #[test]
+    fn no_advice_is_owed_without_a_learning_grant() {
+        let standing = TurnStanding::on_seat(TurnSeat::Subject);
+        assert!(
+            !advice_is_owed(standing, &sender(), false, &[]),
+            "no advice is owed when the athlete gave no learning grant"
+        );
+    }
+
+    #[test]
+    fn no_advice_is_owed_from_a_kept_out_source() {
+        let standing = TurnStanding::on_seat(TurnSeat::Subject);
+        let kept_out = GARMIN.to_owned();
+        assert!(
+            names_kept_out_source(slice::from_ref(&kept_out)),
+            "garmin is a source kept out of advice"
+        );
+        assert!(
+            !advice_is_owed(standing, &sender(), true, &[kept_out]),
+            "a turn reading a kept-out source owes no advice"
+        );
+    }
 }

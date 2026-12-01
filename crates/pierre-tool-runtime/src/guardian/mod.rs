@@ -25,6 +25,7 @@
 
 pub mod config;
 pub mod policy;
+mod recorded_write;
 pub mod state;
 
 pub use config::{
@@ -33,6 +34,7 @@ pub use config::{
     GUARDIAN_CONFIG_SETTING_KEY,
 };
 pub use policy::GuardianPolicy;
+pub(crate) use recorded_write::mark_recorded_turn_wrote;
 pub use state::{CallFate, GuardianTurns, HeadlessBlock, ReadFingerprint, TurnKey, TurnState};
 
 use std::sync::Arc;

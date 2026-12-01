@@ -14,6 +14,12 @@
 //! ([`GarminPushInboxRepository::claim_due_pushes`]). A run that fails puts the
 //! row back with a backoff; one that keeps failing ends `failed`.
 //!
+//! Where Cloud Tasks delivers (carnet#1352) the route parks the row instead,
+//! due at once and unclaimed, and the delivered request claims it by id
+//! ([`GarminPushInboxRepository::claim_push`]); the sweep only lists the rows
+//! whose delivery is overdue ([`GarminPushInboxRepository::list_overdue_pushes`])
+//! and enqueues them again, counting each enqueue in `enqueue_seq`.
+//!
 //! A batch names several Garmin users and carries no tenant, so the table has
 //! no user or tenant column: each record's owner is resolved when the row is
 //! processed. Every timestamp is unix milliseconds in an integer column, the
@@ -56,6 +62,10 @@ pub struct GarminPushInboxRow {
     pub leased_until_ms: i64,
     /// The token of the claim that holds the row.
     pub lease_token: Option<String>,
+    /// Times the row was enqueued again on Cloud Tasks after its first
+    /// delivery; it names the next task. Always `0` on a recorded row (the
+    /// column default), whatever this field holds.
+    pub enqueue_seq: i64,
 }
 
 /// Prints the bookkeeping only: the payload is an athlete's health data and
@@ -73,6 +83,7 @@ impl fmt::Debug for GarminPushInboxRow {
             .field("processed_at_ms", &self.processed_at_ms)
             .field("leased_until_ms", &self.leased_until_ms)
             .field("lease_token", &"[redacted]")
+            .field("enqueue_seq", &self.enqueue_seq)
             .finish()
     }
 }
@@ -93,10 +104,43 @@ pub struct InboxClaim {
 /// The inbox of pushed Garmin batches.
 #[async_trait]
 pub trait GarminPushInboxRepository: Send + Sync {
-    /// Record a received batch as pending, already leased to the receiving
+    /// Record a received batch as pending: already leased to the receiving
     /// instance (`row.leased_until_ms`, `row.lease_token`, `row.attempts`),
-    /// so the sweep does not race the run the route starts.
+    /// so the sweep does not race the run the route starts; or parked, due
+    /// at once with no token and no attempt, for the Cloud Tasks delivery
+    /// the route enqueues to claim ([`Self::claim_push`]).
     async fn record_push(&self, row: &GarminPushInboxRow) -> AppResult<()>;
+
+    /// Lease the pending row `id` until `now_ms + lease_ms` when no run
+    /// holds it and its attempts are below `max_attempts`, incrementing
+    /// `attempts`. `None` when the row is gone, settled, held or spent.
+    async fn claim_push(
+        &self,
+        id: &str,
+        now_ms: i64,
+        lease_ms: i64,
+        max_attempts: i64,
+    ) -> AppResult<Option<GarminPushInboxRow>>;
+
+    /// The ids of up to `limit` pending rows no run holds whose lease lapsed
+    /// at or before `due_by_ms` and whose attempts are below `max_attempts`,
+    /// oldest first. Claims nothing: the Cloud Tasks sweep enqueues them.
+    async fn list_overdue_pushes(
+        &self,
+        due_by_ms: i64,
+        max_attempts: i64,
+        limit: i64,
+    ) -> AppResult<Vec<String>>;
+
+    /// Count one more enqueue of the pending row `id` and return the new
+    /// count; `None` when the row is gone or settled.
+    async fn bump_push_enqueue(&self, id: &str) -> AppResult<Option<i64>>;
+
+    /// Mark the pending row `id` `failed` at `now_ms` with `error` and blank
+    /// its payload, whoever last held it: its deliveries were enqueued past
+    /// the bound and none ran it. `false` when it was no longer pending.
+    async fn give_up_unclaimable_push(&self, id: &str, error: &str, now_ms: i64)
+        -> AppResult<bool>;
 
     /// Atomically lease up to `claim.limit` pending rows whose lease lapsed
     /// and whose attempts are below the cap, oldest first, incrementing
@@ -159,11 +203,29 @@ macro_rules! claim_garmin_pushes_sql {
             $lock,
             ") \
              RETURNING id, summary_type, received_at_ms, payload, status, attempts, last_error, \
-                       processed_at_ms, leased_until_ms, lease_token"
+                       processed_at_ms, leased_until_ms, lease_token, enqueue_seq"
         )
     };
 }
 pub(crate) use claim_garmin_pushes_sql;
+
+pub(crate) const CLAIM_PUSH_SQL: &str = "UPDATE garmin_push_inbox \
+     SET leased_until_ms = $1, attempts = attempts + 1, lease_token = $2 \
+     WHERE id = $3 AND status = 'pending' AND leased_until_ms <= $4 AND attempts < $5 \
+     RETURNING id, summary_type, received_at_ms, payload, status, attempts, last_error, \
+               processed_at_ms, leased_until_ms, lease_token, enqueue_seq";
+
+pub(crate) const LIST_OVERDUE_PUSHES_SQL: &str = "SELECT id FROM garmin_push_inbox \
+     WHERE status = 'pending' AND leased_until_ms <= $1 AND attempts < $2 \
+     ORDER BY received_at_ms ASC LIMIT $3";
+
+pub(crate) const BUMP_PUSH_ENQUEUE_SQL: &str = "UPDATE garmin_push_inbox \
+     SET enqueue_seq = enqueue_seq + 1 WHERE id = $1 AND status = 'pending' RETURNING enqueue_seq";
+
+pub(crate) const GIVE_UP_UNCLAIMABLE_PUSH_SQL: &str = "UPDATE garmin_push_inbox \
+     SET status = 'failed', processed_at_ms = $1, payload = '', last_error = $2, \
+         leased_until_ms = 0, lease_token = NULL \
+     WHERE id = $3 AND status = 'pending'";
 
 pub(crate) const FINISH_PUSH_SQL: &str = "UPDATE garmin_push_inbox \
      SET status = 'done', processed_at_ms = $1, payload = '', last_error = $4, \
@@ -187,7 +249,7 @@ pub(crate) const DELETE_PROCESSED_PUSHES_SQL: &str = "DELETE FROM garmin_push_in
      WHERE status IN ('done', 'failed') AND processed_at_ms < $1";
 
 pub(crate) const GET_PUSH_SQL: &str = "SELECT id, summary_type, received_at_ms, payload, status, \
-     attempts, last_error, processed_at_ms, leased_until_ms, lease_token \
+     attempts, last_error, processed_at_ms, leased_until_ms, lease_token, enqueue_seq \
      FROM garmin_push_inbox WHERE id = $1";
 
 pub(crate) fn push_from_row<R>(row: &R) -> AppResult<GarminPushInboxRow>
@@ -224,6 +286,9 @@ where
         lease_token: row
             .try_get("lease_token")
             .map_err(|e| column("lease_token", e))?,
+        enqueue_seq: row
+            .try_get("enqueue_seq")
+            .map_err(|e| column("enqueue_seq", e))?,
     })
 }
 
@@ -272,6 +337,70 @@ macro_rules! impl_garmin_push_inbox_repository {
                         AppError::database(format!("Failed to claim Garmin pushes: {e}"))
                     })?;
                 rows.iter().map(push_from_row).collect()
+            }
+
+            async fn claim_push(
+                &self,
+                id: &str,
+                now_ms: i64,
+                lease_ms: i64,
+                max_attempts: i64,
+            ) -> AppResult<Option<GarminPushInboxRow>> {
+                let row = sqlx::query(CLAIM_PUSH_SQL)
+                    .bind(now_ms.saturating_add(lease_ms))
+                    .bind(uuid::Uuid::new_v4().to_string())
+                    .bind(id)
+                    .bind(now_ms)
+                    .bind(max_attempts)
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to claim Garmin push: {e}")))?;
+                row.as_ref().map(push_from_row).transpose()
+            }
+
+            async fn list_overdue_pushes(
+                &self,
+                due_by_ms: i64,
+                max_attempts: i64,
+                limit: i64,
+            ) -> AppResult<Vec<String>> {
+                sqlx::query_scalar::<_, String>(LIST_OVERDUE_PUSHES_SQL)
+                    .bind(due_by_ms)
+                    .bind(max_attempts)
+                    .bind(limit)
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to list overdue Garmin pushes: {e}"))
+                    })
+            }
+
+            async fn bump_push_enqueue(&self, id: &str) -> AppResult<Option<i64>> {
+                sqlx::query_scalar::<_, i64>(BUMP_PUSH_ENQUEUE_SQL)
+                    .bind(id)
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to count a Garmin push's enqueue: {e}"))
+                    })
+            }
+
+            async fn give_up_unclaimable_push(
+                &self,
+                id: &str,
+                error: &str,
+                now_ms: i64,
+            ) -> AppResult<bool> {
+                let done = sqlx::query(GIVE_UP_UNCLAIMABLE_PUSH_SQL)
+                    .bind(now_ms)
+                    .bind(error)
+                    .bind(id)
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to give up a Garmin push: {e}"))
+                    })?;
+                Ok(done.rows_affected() == 1)
             }
 
             async fn finish_push(

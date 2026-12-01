@@ -67,6 +67,8 @@ pub mod chat;
 /// A conversation archived by `/reset` and reactivated: its statements and the bodies behind them.
 pub(crate) mod chat_archive;
 pub(crate) mod chat_backend;
+/// A user's conversation slots: the decision under the owner slot lock, and the insert.
+pub(crate) mod chat_conversation_slot;
 /// A conversation its owner deletes, outright or only while empty: its statements and the bodies behind them.
 pub(crate) mod chat_delete;
 /// A participant's thumbs on one reply: its statements and the bodies behind them.
@@ -241,6 +243,8 @@ pub mod security;
 pub mod seeder;
 /// Per-backend seed codecs and the shared seeder body.
 pub mod seeder_body;
+/// `SessionLandingJobRepository`: landed workouts still to react to, recorded before the write returns.
+pub mod session_landing_jobs;
 /// Shared statements and body for first-party session refresh tokens.
 pub mod session_refresh_tokens;
 /// Repository trait + helper for the channel-agnostic URL shortener.
@@ -473,6 +477,9 @@ pub use routines::{
 };
 pub use security::*;
 pub use seeder::*;
+pub use session_landing_jobs::{
+    LandingClaim, OverdueLandingRow, SessionLandingJobRepository, SessionLandingJobRow,
+};
 pub use short_links::*;
 pub use signup_codes::SignupCodeRepository;
 pub use signup_cohort::{NewUserMilestones, NewUserTurn, SignupCohortRepository};

@@ -18,11 +18,16 @@
 #![allow(missing_docs)]
 
 use anyhow::Result;
+use pierre_core::models::AddMessageParams;
 use pierre_core::models::TenantId;
+use pierre_core::transport::TransportPolicy;
 use pierre_database::backends::factory::Database;
 use pierre_database::database::generate_encryption_key;
-use pierre_database::repositories::{ResumableTurnClaim, ResumableTurnRow, TurnClaim, TurnLease};
+use pierre_database::repositories::{
+    ReplyFence, ResumableTurnClaim, ResumableTurnRow, TurnClaim, TurnLease,
+};
 use pierre_test_support::db::create_test_db_with_key;
+use pierre_test_support::garmin::create_athlete;
 use uuid::Uuid;
 
 /// The cap the dispatcher applies; the repository takes it as a parameter so
@@ -63,6 +68,11 @@ fn row(
         attempts: 0,
         enqueue_seq: 0,
         created_at_ms,
+        surface: None,
+        input_source: None,
+        question_message_id: None,
+        quote_entry_id: None,
+        write_dispatched_at_ms: None,
     }
 }
 
@@ -460,5 +470,283 @@ async fn finishing_a_turn_deletes_it_under_its_own_tenant_only() -> Result<()> {
         TurnClaim::Missing,
         "a finished turn can never be run again"
     );
+    Ok(())
+}
+
+/// An in-app chat turn's row, as the live SSE request records it (carnet#1352):
+/// the conversation stands in for the session and the turn id for the
+/// inbound message id.
+fn in_app_row(tenant: TenantId, conversation: &str, created_at_ms: i64) -> ResumableTurnRow {
+    let turn_id = Uuid::new_v4().to_string();
+    let user = Uuid::new_v4().to_string();
+    ResumableTurnRow {
+        session_id: conversation.to_owned(),
+        user_id: user.clone(),
+        channel: "mobile".to_owned(),
+        sender_id: user,
+        conversation_id: None,
+        channel_message_id: turn_id.clone(),
+        turn_id,
+        surface: Some("mobile".to_owned()),
+        input_source: Some("chip".to_owned()),
+        quote_entry_id: Some("entry-9".to_owned()),
+        ..row(tenant, conversation, "unused", created_at_ms)
+    }
+}
+
+#[tokio::test]
+async fn an_in_app_turn_keeps_its_surface_and_the_question_its_run_stored() -> Result<()> {
+    let db = fresh_db().await?;
+    let repo = &db.repositories().resumable_turns;
+    let tenant = TenantId::generate();
+    let turn = in_app_row(tenant, "conv-app", 1_000);
+    assert!(
+        repo.record_resumable_turn(&turn).await?,
+        "a new in-app turn is recorded"
+    );
+    assert!(
+        !repo.record_resumable_turn(&turn).await?,
+        "a turn id is recorded once"
+    );
+
+    repo.set_resumable_turn_question(TenantId::generate(), &turn.id, "msg-elsewhere")
+        .await?;
+    repo.set_resumable_turn_question(tenant, &turn.id, "msg-question")
+        .await?;
+    let TurnClaim::Claimed(seen) = repo
+        .claim_resumable_turn(tenant, &turn.id, &lease("inst-a", 10_000))
+        .await?
+    else {
+        panic!("an in-app turn is claimable like any other");
+    };
+    assert_eq!(
+        seen.surface.as_deref(),
+        Some("mobile"),
+        "an in-app row keeps its surface"
+    );
+    assert_eq!(
+        seen.input_source.as_deref(),
+        Some("chip"),
+        "an in-app row keeps its input source"
+    );
+    assert_eq!(
+        seen.quote_entry_id.as_deref(),
+        Some("entry-9"),
+        "an in-app row keeps its quoted room entry"
+    );
+    assert_eq!(
+        seen.question_message_id.as_deref(),
+        Some("msg-question"),
+        "the stored question is read back, and another tenant wrote none"
+    );
+
+    let messaging = row(tenant, "conv-m", "wamid.plain", 1_000);
+    repo.record_resumable_turn(&messaging).await?;
+    let TurnClaim::Claimed(plain) = repo
+        .claim_resumable_turn(tenant, &messaging.id, &lease("inst-a", 10_000))
+        .await?
+    else {
+        panic!("claimable");
+    };
+    assert_eq!(plain.surface, None, "a messaging row stays a messaging row");
+    assert_eq!(
+        plain.question_message_id, None,
+        "a messaging row carries no stored question"
+    );
+    Ok(())
+}
+
+/// The dispatch gate marks an in-app turn's row before a write runs, so a
+/// later run on any instance reads it off the row and never repeats the call
+/// (carnet#1352). The first instant is kept, the mark is tenant-scoped, and a
+/// messaging row is never marked.
+#[tokio::test]
+async fn a_write_sent_by_an_in_app_turn_is_kept_on_its_row() -> Result<()> {
+    let db = fresh_db().await?;
+    let repo = &db.repositories().resumable_turns;
+    let tenant = TenantId::generate();
+    let turn = in_app_row(tenant, "conv-wrote", 1_000);
+    repo.record_resumable_turn(&turn).await?;
+
+    assert!(
+        !repo
+            .mark_resumable_turn_wrote(TenantId::generate(), &turn.turn_id, 5_000)
+            .await?,
+        "another tenant marks nothing"
+    );
+    assert!(
+        repo.mark_resumable_turn_wrote(tenant, &turn.turn_id, 5_000)
+            .await?,
+        "the owning tenant marks the turn's first write"
+    );
+    assert!(
+        !repo
+            .mark_resumable_turn_wrote(tenant, &turn.turn_id, 6_000)
+            .await?,
+        "the first write's instant is kept"
+    );
+    let TurnClaim::Claimed(seen) = repo
+        .claim_resumable_turn(tenant, &turn.id, &lease("inst-a", 10_000))
+        .await?
+    else {
+        panic!("claimable");
+    };
+    assert_eq!(
+        seen.write_dispatched_at_ms,
+        Some(5_000),
+        "the row keeps the first write's instant"
+    );
+
+    let messaging = row(tenant, "conv-wrote-m", "wamid.wrote", 1_000);
+    repo.record_resumable_turn(&messaging).await?;
+    assert!(
+        !repo
+            .mark_resumable_turn_wrote(tenant, &messaging.channel_message_id, 5_000)
+            .await?,
+        "a messaging row is not an in-app turn's"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn in_app_and_messaging_turns_of_one_thread_answer_in_order() -> Result<()> {
+    let db = fresh_db().await?;
+    let repo = &db.repositories().resumable_turns;
+    let tenant = TenantId::generate();
+    // The athlete's personal thread, written from Telegram first, then the app.
+    let messaging = row(tenant, "conv-shared", "wamid.first", 1_000);
+    let in_app = in_app_row(tenant, "conv-shared", 2_000);
+    repo.record_resumable_turn(&messaging).await?;
+    repo.record_resumable_turn(&in_app).await?;
+
+    assert_eq!(
+        repo.claim_resumable_turn(tenant, &in_app.id, &lease("inst-b", 10_000))
+            .await?,
+        TurnClaim::Blocked,
+        "the app's turn waits for the older messaging turn of the same thread"
+    );
+    assert!(
+        repo.finish_resumable_turn(tenant, &messaging.id).await?,
+        "the older messaging turn finishes"
+    );
+    assert!(
+        matches!(
+            repo.claim_resumable_turn(tenant, &in_app.id, &lease("inst-b", 10_001))
+                .await?,
+            TurnClaim::Claimed(_)
+        ),
+        "the app's turn is claimable once the older turn is finished"
+    );
+
+    // And the reverse: a messaging turn waits behind an older in-app turn.
+    let later = row(tenant, "conv-shared", "wamid.later", 3_000);
+    repo.record_resumable_turn(&later).await?;
+    assert_eq!(
+        repo.claim_resumable_turn(tenant, &later.id, &lease("inst-a", 10_002))
+            .await?,
+        TurnClaim::Blocked,
+        "the messaging turn waits for the older in-app turn of the same thread"
+    );
+    Ok(())
+}
+
+/// A recorded turn's reply is written behind the row's lease, renewed in the
+/// reply's own transaction (carnet#1352): a run stalled past its lease that
+/// wakes after another run took the row over stores nothing, even once it
+/// committed to its reply.
+#[tokio::test]
+async fn a_reply_is_written_only_while_its_run_still_holds_the_turn() -> Result<()> {
+    let db = fresh_db().await?;
+    let repos = db.repositories();
+    let (athlete, tenant) = create_athlete(repos).await?;
+    let user_id = athlete.to_string();
+    let conversation = repos
+        .chat
+        .create_conversation(&user_id, tenant, "fenced", "mock-model", None, None)
+        .await?;
+    let turn = ResumableTurnRow {
+        user_id: user_id.clone(),
+        sender_id: user_id.clone(),
+        ..in_app_row(tenant, &conversation.id, 1_000)
+    };
+    assert!(
+        repos.resumable_turns.record_resumable_turn(&turn).await?,
+        "the fenced turn row is recorded"
+    );
+    assert!(
+        matches!(
+            repos
+                .resumable_turns
+                .claim_resumable_turn(tenant, &turn.id, &lease("run-a", 10_000))
+                .await?,
+            TurnClaim::Claimed(_)
+        ),
+        "run A claims the turn before replying"
+    );
+
+    let reply = AddMessageParams {
+        tenant_id: tenant,
+        conversation_id: &conversation.id,
+        user_id: &user_id,
+        role: "assistant",
+        content: "212 W de moyenne.",
+        token_count: None,
+        finish_reason: Some("stop"),
+        prompt_tokens: None,
+        model: Some("mock-model"),
+        content_blocks: None,
+        transport_policy: TransportPolicy::AnyTransport,
+        channel_type: Some("mobile"),
+        about_user_id: None,
+        turn_attempted_write: None,
+        ai_consent_sources: &[],
+    };
+    let fence = |leased_by| ReplyFence {
+        tenant_id: tenant,
+        row_id: &turn.id,
+        leased_by,
+        lease_until_ms: 20_000 + LEASE_MS,
+    };
+    assert!(
+        repos
+            .chat
+            .add_fenced_message_about(&reply, &[], &fence("run-a"))
+            .await?
+            .is_some(),
+        "the run holding the row replies"
+    );
+    assert_eq!(
+        repos
+            .resumable_turns
+            .claim_resumable_turn(tenant, &turn.id, &lease("run-b", 20_000 + LEASE_MS - 1))
+            .await?,
+        TurnClaim::Blocked,
+        "the reply's write renewed the lease it was written behind"
+    );
+
+    // Run A stalls past that lease; a delivery claims the row as run B.
+    assert!(
+        matches!(
+            repos
+                .resumable_turns
+                .claim_resumable_turn(tenant, &turn.id, &lease("run-b", 20_000 + LEASE_MS + 1))
+                .await?,
+            TurnClaim::Claimed(_)
+        ),
+        "run B takes over the row once run A's lease lapsed"
+    );
+    assert!(
+        repos
+            .chat
+            .add_fenced_message_about(&reply, &[], &fence("run-a"))
+            .await?
+            .is_none(),
+        "bug: a run that lost its row stored a second reply"
+    );
+    let stored = repos
+        .chat
+        .get_messages(&conversation.id, &user_id, tenant)
+        .await?;
+    assert_eq!(stored.len(), 1, "the late run wrote nothing");
     Ok(())
 }

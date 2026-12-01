@@ -263,7 +263,7 @@ pub(crate) async fn post_in_app(
         })
         .await;
     if let (true, Ok(reply)) = (intent.push, &reply) {
-        push_landed_post(resources, athlete, &thread.id, reply);
+        push_landed_post(resources, athlete, &thread.id, reply).await;
     }
     let end = PostEnd::of(&reply);
     if !end.stored() && thread.forged {
@@ -324,7 +324,7 @@ pub(crate) async fn post_in_thread(
     };
     let Some(dm) = also_on else {
         if intent.push {
-            push_landed_post(resources, recipient, conversation_id, &reply);
+            push_landed_post(resources, recipient, conversation_id, &reply).await;
         }
         return Some((PostSurface::InApp, end));
     };
@@ -369,7 +369,7 @@ pub(crate) async fn post_in_thread(
 /// Push the recipient that `reply` landed in their app thread `thread_id`,
 /// opening that thread: the push a live reply raises when it goes unseen.
 #[cfg(feature = "client-notifications")]
-fn push_landed_post(
+async fn push_landed_post(
     resources: &ServerContext,
     athlete: PostAthlete,
     thread_id: &str,
@@ -387,12 +387,13 @@ fn push_landed_post(
         pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),
         thread_id,
         agent_name,
-    );
+    )
+    .await;
 }
 
 /// Without notifications compiled in, a landed post pushes nothing.
 #[cfg(not(feature = "client-notifications"))]
-const fn push_landed_post(
+async fn push_landed_post(
     _resources: &ServerContext,
     _athlete: PostAthlete,
     _thread_id: &str,
@@ -784,7 +785,7 @@ pub(crate) async fn say_to_one(
         return None;
     }
     if said.push {
-        push_platform_message(resources, athlete, &thread.id);
+        push_platform_message(resources, athlete, &thread.id).await;
     }
     Some(PostSurface::InApp)
 }
@@ -792,7 +793,7 @@ pub(crate) async fn say_to_one(
 /// Push the recipient that a message the platform wrote landed in their app
 /// thread `thread_id`, opening that thread.
 #[cfg(feature = "client-notifications")]
-fn push_platform_message(resources: &ServerContext, athlete: PostAthlete, thread_id: &str) {
+async fn push_platform_message(resources: &ServerContext, athlete: PostAthlete, thread_id: &str) {
     let Some(service) = resources.common.notification_service.as_ref() else {
         return;
     };
@@ -802,12 +803,13 @@ fn push_platform_message(resources: &ServerContext, athlete: PostAthlete, thread
         pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),
         thread_id,
         WRITTEN_BY_PLATFORM,
-    );
+    )
+    .await;
 }
 
 /// Without notifications compiled in, a landed message pushes nothing.
 #[cfg(not(feature = "client-notifications"))]
-const fn push_platform_message(
+async fn push_platform_message(
     _resources: &ServerContext,
     _athlete: PostAthlete,
     _thread_id: &str,

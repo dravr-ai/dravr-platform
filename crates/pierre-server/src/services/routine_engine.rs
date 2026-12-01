@@ -744,7 +744,7 @@ pub fn install_routine_engine(
             (waker, Some(receiver))
         },
         |runner| {
-            let waker: Arc<dyn RoutineWaker> = Arc::new(CloudTasksWaker::over(runner));
+            let waker: Arc<dyn RoutineWaker> = Arc::new(CloudTasksWaker::over(Arc::clone(runner)));
             (waker, None)
         },
     );

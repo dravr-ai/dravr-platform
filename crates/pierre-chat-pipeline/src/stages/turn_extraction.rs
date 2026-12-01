@@ -1,18 +1,21 @@
-// ABOUTME: Fires the post-turn memory extraction for a finished turn, stamped with the onboarding pillar when one applies
+// ABOUTME: Fires the post-turn learning job (facts, and the reply's advice when owed), stamped with the onboarding pillar when one applies
 // ABOUTME: Kept as its own stage so the pipeline root stays under the file-size ceiling
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use dravr_tronc::dates::Timestamp;
 use pierre_providers::ai_scope;
 use std::sync::Arc;
 
 use pierre_core::constants::oauth_providers::names_kept_out_source;
 use pierre_core::models::TenantId;
 use pierre_database::database::ConversationRecord;
+use pierre_services::advice_capture::HeuristicGatedLlmExtraction;
 use pierre_services::memory_dedup::DedupConfig;
 use pierre_services::memory_extraction::{
-    spawn_extract_for_turn, ExtractionJobPayload, SpawnedExtractionRequest,
+    spawn_extract_for_turn, AdviceSink, ExtractionJobPayload, ExtractionJobRunner,
+    SpawnedExtractionRequest,
 };
 use tracing::debug;
 
@@ -78,6 +81,10 @@ pub(crate) struct ExtractedTurn<'a> {
     pub answered: Option<GuidedTarget>,
     /// Whether `save_training_plan` ran on the turn.
     pub plan_was_saved: bool,
+    /// The reply is advice the agent gave the athlete, which the same job
+    /// captures as pending playbook advice after the facts
+    /// (`follow_through::advice_is_owed`). Never on a platform reply.
+    pub capture_advice: bool,
 }
 
 /// Fire the Tier 2 background fact extraction for a completed turn, stamping the
@@ -108,6 +115,7 @@ pub(crate) async fn spawn_turn_extraction(turn: ExtractedTurn<'_>) {
         assistant_message_id,
         answered,
         plan_was_saved,
+        capture_advice,
     } = turn;
     if !standing.files_on_sender_after_reads(&input.user_id) {
         debug!(seat = ?standing.seat, "the turn is not about its sender: nothing it says is extracted");
@@ -126,15 +134,27 @@ pub(crate) async fn spawn_turn_extraction(turn: ExtractedTurn<'_>) {
     // The de-dup tunables are read per turn, so a harness config save reaches
     // the next extraction without a deploy.
     let memory_config = ctx.harness_config_registry.current_memory();
-    spawn_extract_for_turn(
-        Arc::clone(&ctx.repos.memory),
-        Arc::clone(&ctx.repos.memory_extraction_jobs),
-        usage_sink(ctx),
-        ctx.chat_provider.as_ref().map(Arc::clone),
-        DedupConfig {
+    let runner = ExtractionJobRunner {
+        memory_repo: Arc::clone(&ctx.repos.memory),
+        jobs: Arc::clone(&ctx.repos.memory_extraction_jobs),
+        usage: usage_sink(ctx),
+        dedup: DedupConfig {
             candidate_limit: memory_config.dedup_candidate_limit as usize,
         },
-        ctx.memory_extraction_prompt.clone(),
+        system_prompt: ctx.memory_extraction_prompt.clone(),
+        // The v1 strategy; swapping it (see `DRAVR-BACKLOG.md`) is a
+        // one-line change here and in the resume sweep's wiring once a config
+        // selector exists.
+        advice: AdviceSink {
+            playbooks: Arc::clone(&ctx.repos.playbooks),
+            strategy: Arc::new(HeuristicGatedLlmExtraction::new(Arc::clone(
+                &ctx.prompt_registry,
+            ))),
+        },
+    };
+    spawn_extract_for_turn(
+        runner,
+        ctx.chat_provider.as_ref().map(Arc::clone),
         SpawnedExtractionRequest {
             tenant_id: tenants.facts,
             usage_tenant_id: tenants.usage,
@@ -155,7 +175,9 @@ pub(crate) async fn spawn_turn_extraction(turn: ExtractedTurn<'_>) {
                 conversation_id: Some(input.conversation_id.clone()),
                 turn_id: Some(input.turn_id),
                 ai_consent_sources,
+                capture_advice,
             },
+            recorded_at: Timestamp::now(),
         },
     )
     .await;

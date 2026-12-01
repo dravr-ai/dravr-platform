@@ -33,10 +33,16 @@ pub mod conversation_turn_lock;
 pub(crate) mod failed_turn_notice;
 /// Key rotation: the per-instance keyring reload and the rotation controller (carnet#1347)
 pub mod key_rotation;
+/// The lease a run holds on a recorded turn's row, and its hold as the chat pipeline reads it.
+#[cfg(feature = "client-chat")]
+pub mod turn_lease;
 /// Tracks the detached turns a webhook starts, so shutdown can drain them.
 pub mod turn_lifecycle;
 /// Where a messaging turn is started: in this process, or as a Cloud Tasks request.
 pub mod turn_runner;
+/// The check that notifies an athlete of an in-app reply they did not see (carnet#1352).
+#[cfg(feature = "client-notifications")]
+pub mod unseen_reply;
 
 /// Chat verdict service: maps ClaimVerdict rows into chat-facing wire shapes
 pub mod chat_verdicts;
@@ -152,6 +158,10 @@ pub(crate) mod check_in_answer;
 /// The coach's check-in on the cadence the athlete chose (carnet#831).
 #[cfg(feature = "client-messaging")]
 pub mod check_in_post;
+/// The agent's proposal after a check-in answer, queued as a Cloud Tasks
+/// delivery so it runs inside a request (carnet#1352).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod check_in_proposal;
 
 /// The coach's morning brief of the athletes To handle holds (carnet#1791).
 #[cfg(feature = "client-messaging")]
@@ -198,6 +208,15 @@ pub mod routine_waker;
 #[cfg(all(feature = "protocol-rest", feature = "provider-sciotte"))]
 pub mod sign_in_follow_up;
 
+/// Queues what a provider connect owes after it answers (carnet#1352).
+#[cfg(feature = "protocol-rest")]
+pub mod connect_follow_up;
+
+/// Queues the website's docs sign-in link as a Cloud Tasks delivery
+/// (carnet#1352).
+#[cfg(feature = "client-admin-api")]
+pub mod website_sign_in_link;
+
 /// The coach's reaction to a workout a live sync just landed (carnet#1486).
 #[cfg(feature = "client-messaging")]
 pub mod activity_landed_post;
@@ -205,6 +224,10 @@ pub mod activity_landed_post;
 /// Where a live write's landing goes: the coach's landing post, the
 /// per-session digest, or both (carnet#1486).
 pub mod session_landed;
+
+/// The landing ledger's runner: each landing recorded before the write
+/// returns, then run inside a request (carnet#1352).
+pub mod session_landing_jobs;
 
 /// The two ways a proactive notice reaches an athlete: out through a
 /// messaging channel's adapter, or into a first-party conversation as a

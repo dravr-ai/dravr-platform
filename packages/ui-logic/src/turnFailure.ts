@@ -4,7 +4,7 @@
 // ABOUTME: Words a failed chat turn from the shared catalogue, keyed on the server's stable error code
 // ABOUTME: Both clients render this one sentence; the server's English text never reaches the thread
 
-import { TurnFailedError, TurnIdleAbortedError } from '@pierre/api-client';
+import { TurnFailedError, TurnIdleAbortedError, TurnQueuedError } from '@pierre/api-client';
 import {
   API_ERROR_KEYS,
   classifyApiError,
@@ -102,7 +102,9 @@ function describeCode(
  * dropped by the idle stop, or lost in transit. Each is worded from the
  * shared catalogue. The server's `message` is never returned — it is English,
  * written for API callers, and a French thread once printed "The resource is
- * temporarily unavailable" verbatim (carnet#680).
+ * temporarily unavailable" verbatim (carnet#680). The one exception is a turn
+ * the server saved to answer in the thread (`queued`): its sentence is a
+ * server-rendered catalogue string, already in the athlete's language.
  *
  * `retryOffered` says the caller draws a Retry button under the sentence: a
  * sentence that ends by telling the athlete to try again is then worded
@@ -117,6 +119,7 @@ export function describeTurnFailure(
     ? (key, params) => opts.t(RETRY_OFFERED_KEYS[key] ?? key, params)
     : opts.t;
   if (err instanceof TurnIdleAbortedError) return t('chat.turnIdleAborted');
+  if (err instanceof TurnQueuedError) return err.message || t(TURN_UNWORDED_KEY);
   if (err instanceof TurnFailedError) {
     return describeCode(err.code, err.details, t) ?? t(TURN_UNWORDED_KEY);
   }
@@ -157,11 +160,13 @@ const TRANSIENT_TURN_CODES: ReadonlySet<string> = new Set([
  * True for a transient server code ({@link TRANSIENT_TURN_CODES}), an uncoded
  * 503, and a request that never reached the server or timed out on the way.
  * False for the idle stop — the server kept going, and its reply may already
- * be written — and for every refusal a retry would only repeat: a quota, a
- * permission, a session, a validation.
+ * be written — for a turn the server saved to answer in the thread, which a
+ * resend would ask twice, and for every refusal a retry would only repeat: a
+ * quota, a permission, a session, a validation.
  */
 export function isTurnFailureRetryable(err: unknown, opts: { online?: boolean } = {}): boolean {
   if (err instanceof TurnIdleAbortedError) return false;
+  if (err instanceof TurnQueuedError) return false;
   if (err instanceof TurnFailedError) {
     return err.code !== null && TRANSIENT_TURN_CODES.has(err.code);
   }

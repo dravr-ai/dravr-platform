@@ -18,8 +18,11 @@
 //!   the request carries an `X-Pierre-Signature: sha256=<hex>` header so the
 //!   receiver can verify the payload.
 //!
-//! The POST is fire-and-forget in a `tokio::spawn` task; failures are logged but
-//! never block the user-facing login response.
+//! The POST is awaited inside the sign-in request, bounded by
+//! [`WEBHOOK_TIMEOUT`]: the API runs with CPU only while a request is in
+//! flight (carnet#1352), so a POST left to run after the response would stall
+//! or die with the instance. A failure or a timeout is logged and never fails
+//! the sign-in.
 
 use std::env;
 use std::sync::LazyLock;
@@ -27,6 +30,7 @@ use std::time::Duration;
 
 use dravr_tronc::dates::Timestamp;
 use hmac::{Hmac, Mac};
+use pierre_core::redaction::redact_url;
 use serde::Serialize;
 use sha2::Sha256;
 use tracing::{info, warn};
@@ -41,8 +45,9 @@ const WEBHOOK_SECRET_ENV: &str = "PROVIDER_LINK_WEBHOOK_SECRET";
 /// HTTP header carrying the HMAC signature
 const SIGNATURE_HEADER: &str = "X-Pierre-Signature";
 
-/// HTTP timeout for the outbound webhook POST (short — this is best-effort).
-const WEBHOOK_TIMEOUT: Duration = Duration::from_secs(8);
+/// Whole-request bound on the outbound webhook POST: short, since the athlete's
+/// sign-in waits on it and the post-back is best-effort.
+const WEBHOOK_TIMEOUT: Duration = Duration::from_secs(3);
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -113,10 +118,11 @@ pub(crate) fn sign_payload(secret: &str, payload: &[u8]) -> Result<String, Strin
     Ok(format!("sha256={}", hex::encode(digest)))
 }
 
-/// Fire-and-forget: spawn a background task that POSTs the event to the
-/// configured webhook URL. Silently returns if no URL is configured.
-/// All failures are logged at WARN level — they never block the caller.
-pub(crate) fn spawn_emit(event: ProviderLinkedEvent) {
+/// POST the event to the configured webhook URL and wait for the answer, at
+/// most [`WEBHOOK_TIMEOUT`]. Returns at once when no URL is configured. Every
+/// failure is logged at WARN and swallowed: the post-back never fails the
+/// sign-in it announces.
+pub(crate) async fn emit(event: ProviderLinkedEvent) {
     let Ok(url) = env::var(WEBHOOK_URL_ENV) else {
         return; // Webhook disabled — feature is opt-in.
     };
@@ -124,19 +130,16 @@ pub(crate) fn spawn_emit(event: ProviderLinkedEvent) {
         return;
     }
     let secret = env::var(WEBHOOK_SECRET_ENV).ok();
-
-    tokio::spawn(async move {
-        if let Err(e) = post_event(&url, secret.as_deref(), &event).await {
-            warn!(error = %e, url = %url, "Provider-linked webhook POST failed");
-        } else {
-            info!(
-                user_id = %event.user_id,
-                channel = %event.channel,
-                provider = %event.provider,
-                "Emitted provider-linked webhook"
-            );
-        }
-    });
+    if let Err(e) = post_event(&url, secret.as_deref(), &event).await {
+        warn!(error = %e, url = %redact_url(&url), "Provider-linked webhook POST failed");
+    } else {
+        info!(
+            user_id = %event.user_id,
+            channel = %event.channel,
+            provider = %event.provider,
+            "Emitted provider-linked webhook"
+        );
+    }
 }
 
 async fn post_event(

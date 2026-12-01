@@ -47,7 +47,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 #[cfg(feature = "health-sync")]
-use crate::health_backfill::spawn_health_backfill;
+use crate::connect_follow_up::{queue_connect_follow_up, ConnectFollowUp, ConnectedBy};
 use crate::AuthRoutesContext;
 
 /// Request body for linking an Intervals.icu account.
@@ -348,9 +348,14 @@ pub(crate) async fn link_intervals_icu_account(
     record_reported_sex(&resources.repos, tenant, user_id, athlete.sex).await;
 
     // The wellness feed syncs like any health source; read its last month now
-    // rather than at the next scheduled pass.
+    // rather than at the next scheduled pass, inside a request of its own
+    // (carnet#1352).
     #[cfg(feature = "health-sync")]
-    spawn_health_backfill(resources, &user_id.to_string(), INTERVALS_ICU, None);
+    queue_connect_follow_up(
+        resources.connect_follow_ups.as_ref(),
+        ConnectFollowUp::now(user_id, INTERVALS_ICU, ConnectedBy::ApiKey),
+    )
+    .await;
     spawn_coach_access_probe(resources, user_id, tenant);
 
     Ok(athlete)
@@ -405,6 +410,11 @@ async fn record_reported_sex(
 /// The link answers as soon as the key is stored: the roster read is a
 /// second request to Intervals.icu, and a failed one only waits for the next
 /// live roster read to file the request.
+///
+/// Left on a task past the response on purpose (carnet#1352): with CPU only
+/// while a request is in flight it may stall or die with the instance, and
+/// that is accepted as delayed, never lost — the next live roster read probes
+/// again and files the same request.
 fn spawn_coach_access_probe(resources: &AuthRoutesContext, user_id: Uuid, tenant: TenantId) {
     let repos = Arc::clone(&resources.repos);
     let purge = resources.data.provider_purge().map(Arc::clone);

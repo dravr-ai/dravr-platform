@@ -58,10 +58,16 @@
 /admin/device/approve-web               The admin's browser: the form of the server-rendered /admin/device page
 
 # --- Requests this deployment schedules to itself
-/internal/turns/{turn_id}/run       Cloud Tasks: the task the turn runner enqueues for a recorded messaging turn
+/internal/turns/{turn_id}/run       Cloud Tasks: the task the turn runner enqueues for a recorded messaging or in-app chat turn
+/internal/chat/unseen-reply         Cloud Tasks: the read-marker check each in-app reply schedules a few seconds after it lands
 /internal/imports/{id}/step         Cloud Tasks: the task the archive import runner enqueues per step
 /internal/routines/wake             Cloud Tasks: the task the routine engine schedules for each routine slot and system job
 /internal/sign-in/follow-up         Cloud Tasks: the check each refused provider sign-in schedules ten minutes later
+/internal/landings/{id}/run         Cloud Tasks: the task each live write enqueues for a workout it landed
+/internal/garmin/pushes/{id}/run    Cloud Tasks: the task the Garmin push webhook enqueues to ingest a stored batch
+/internal/connect/follow-up         Cloud Tasks: the backfill or first read, first post and history walk each provider connect queues
+/internal/check-in/proposal         Cloud Tasks: the agent's proposal each check-in answer queues
+/internal/website/sign-in-link      Cloud Tasks: the lookup, mint and mail each docs sign-in link request queues
 
 # --- The dravr.ai website, a separate repository
 /admin/website/sign-in-link             The dravr.ai Cloudflare Worker: mails a docs sign-in link

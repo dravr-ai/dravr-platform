@@ -47,10 +47,11 @@ use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_database::repositories::{CoachingGroupRepository, MemberReplay};
 use pierre_providers::ai_scope;
 
+use crate::hooks::{PipelineHooks, RecordedTurn};
 use crate::turn::{TurnInput, UserMessageResult};
 use crate::turn_stop::question_blocks;
 use dravr_tronc::dates::Timestamp;
-use pierre_core::errors::{AppError, AppResult};
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::groups::{NewGroupTranscriptEntry, TranscriptOrigin, TranscriptSpeaker};
 use pierre_core::models::{CarriedRead, RoomQuote, TenantId, TurnOrigin};
 use pierre_core::uuid_utils::parse_uuid;
@@ -233,6 +234,44 @@ pub async fn persist_user_message(
     )
     .await?;
 
+    Ok(UserMessageResult {
+        message,
+        conversation,
+    })
+}
+
+/// Load the question an earlier run of this turn stored, for a run that
+/// resumes it (carnet#1352).
+///
+/// The same ownership check [`persist_user_message`] makes, and nothing
+/// written: the row, its read marker and its group transcript copy all landed
+/// with the first run. The read a quote carries is noted again, since this run
+/// draws on those room words exactly as the first one did.
+///
+/// # Errors
+///
+/// Returns `AppError::NotFound` when the conversation does not exist, the
+/// user is not a participant, or the conversation holds no such row, and
+/// database errors on a failed read.
+pub async fn load_stored_question(
+    database: &dyn ChatRepository,
+    input: &TurnInput,
+    message_id: &str,
+) -> AppResult<UserMessageResult> {
+    let conversation_id = input.conversation_id.as_str();
+    let user_id = input.user_id.as_str();
+    let tenant_id = input.conversation_tenant_id;
+    let conversation = database
+        .get_conversation(conversation_id, user_id, tenant_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Conversation not found"))?;
+    let message = database
+        .get_message(conversation_id, user_id, tenant_id, message_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("The turn's stored question"))?;
+    if let Some(quote) = input.quote.as_ref() {
+        ai_scope::note_member_read(quote_read(&conversation, user_id, quote)?);
+    }
     Ok(UserMessageResult {
         message,
         conversation,
@@ -480,27 +519,75 @@ pub async fn persist_assistant_response(
     tenant_id: TenantId,
     origin: TurnOrigin,
 ) -> AppResult<(MessageRecord, ConversationRecord)> {
-    persist_assistant_response_about(database, groups, params, &[], tenant_id, origin).await
+    let write = ReplyWrite {
+        members: Vec::new(),
+        recorded: None,
+    };
+    persist_assistant_response_about(database, groups, params, &write, tenant_id, origin).await
 }
 
-/// [`persist_assistant_response`] for a reply carrying `members`' reads.
+/// What a reply is written with: the member reads it carries, and the
+/// recorded turn whose lease it is written behind, when the turn is one
+/// another run may take over (carnet#1352).
+pub(crate) struct ReplyWrite<'a> {
+    members: Vec<CarriedRead>,
+    recorded: Option<&'a dyn RecordedTurn>,
+}
+
+impl<'a> ReplyWrite<'a> {
+    /// The running turn's reply: every member read it made
+    /// ([`turn_reads`]), behind its recorded row's lease when it has one.
+    pub(crate) fn of_turn(hooks: &PipelineHooks<'a>) -> Self {
+        Self {
+            members: turn_reads(),
+            recorded: hooks.recorded,
+        }
+    }
+}
+
+/// [`persist_assistant_response`] for a reply carrying `write`'s member
+/// reads, behind its recorded turn's lease.
 ///
-/// Stored with them in the row's own transaction
+/// Stored with the reads in the row's own transaction
 /// ([`ChatRepository::add_message_about`]): a reply that cannot be named
-/// about them is not stored at all.
+/// about them is not stored at all. A recorded turn's reply renews the row's
+/// lease in that same transaction ([`ChatRepository::add_fenced_message_about`]),
+/// so a run stalled past its lease that wakes after another run took the
+/// turn over stores nothing, and the athlete never gets two replies.
 ///
 /// # Errors
 ///
-/// As [`persist_assistant_response`], and the error naming a member.
+/// As [`persist_assistant_response`], the error naming a member, and
+/// [`ErrorCode::ResourceLocked`] when another run holds the turn's row.
 pub(crate) async fn persist_assistant_response_about(
     database: &dyn ChatRepository,
     groups: &dyn CoachingGroupRepository,
     params: &AddMessageParams<'_>,
-    members: &[CarriedRead],
+    write: &ReplyWrite<'_>,
     tenant_id: TenantId,
     origin: TurnOrigin,
 ) -> AppResult<(MessageRecord, ConversationRecord)> {
-    let message = database.add_message_about(params, members).await?;
+    let members = write.members.as_slice();
+    let message = match write.recorded {
+        None => database.add_message_about(params, members).await?,
+        Some(turn) => {
+            let fenced = database
+                .add_fenced_message_about(params, members, &turn.reply_fence())
+                .await?;
+            let Some(message) = fenced else {
+                turn.lost_the_turn();
+                warn!(
+                    conversation_id = params.conversation_id,
+                    "another run took this turn over; storing no reply"
+                );
+                return Err(AppError::new(
+                    ErrorCode::ResourceLocked,
+                    "turn superseded by another run",
+                ));
+            };
+            message
+        }
+    };
     let answers_the_athlete = origin == TurnOrigin::Athlete;
     if answers_the_athlete && !app_reports_reading() {
         advance_read_marker(
@@ -592,5 +679,283 @@ mod tests {
         ];
         since_last_divider(&mut history);
         assert!(history.is_empty());
+    }
+
+    /// A thread with one athlete question in it, and the store behind it.
+    mod recorded {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use async_trait::async_trait;
+        use pierre_core::models::{ConversationTurnId, InputSource};
+        use pierre_database::backends::factory::Database;
+        use pierre_database::repositories::{ReplyFence, ResumableTurnRow, TurnClaim, TurnLease};
+        use pierre_test_support::db::create_test_db;
+        use pierre_test_support::garmin::create_athlete;
+        use pierre_tool_runtime::tool_access::CallerRole;
+
+        use super::*;
+        use crate::envelope::QuotaState;
+
+        struct Thread {
+            db: Database,
+            tenant: TenantId,
+            user_id: String,
+            conversation_id: String,
+        }
+
+        impl Thread {
+            async fn open() -> Self {
+                let db = create_test_db().await.unwrap();
+                let (athlete, tenant) = create_athlete(db.repositories()).await.unwrap();
+                let user_id = athlete.to_string();
+                let conversation = db
+                    .repositories()
+                    .chat
+                    .create_conversation(&user_id, tenant, "recorded", "mock-model", None, None)
+                    .await
+                    .unwrap();
+                Self {
+                    db,
+                    tenant,
+                    user_id,
+                    conversation_id: conversation.id,
+                }
+            }
+
+            fn chat(&self) -> &dyn ChatRepository {
+                self.db.repositories().chat.as_ref()
+            }
+
+            fn params<'a>(&'a self, role: &'a str, content: &'a str) -> AddMessageParams<'a> {
+                AddMessageParams {
+                    tenant_id: self.tenant,
+                    conversation_id: &self.conversation_id,
+                    user_id: &self.user_id,
+                    role,
+                    content,
+                    token_count: None,
+                    finish_reason: None,
+                    prompt_tokens: None,
+                    model: Some("mock-model"),
+                    content_blocks: None,
+                    transport_policy: TransportPolicy::AnyTransport,
+                    channel_type: Some("web"),
+                    about_user_id: None,
+                    turn_attempted_write: None,
+                    ai_consent_sources: &[],
+                }
+            }
+
+            async fn rows(&self) -> Vec<MessageRecord> {
+                self.chat()
+                    .get_messages(&self.conversation_id, &self.user_id, self.tenant)
+                    .await
+                    .unwrap()
+            }
+
+            /// Record the thread's turn and lease it to `holder`.
+            async fn held_by(&self, holder: &str) -> String {
+                let tenant = self.tenant.to_string();
+                let turn_id = Uuid::new_v4().to_string();
+                let row = ResumableTurnRow {
+                    id: Uuid::new_v4().to_string(),
+                    tenant_id: tenant.clone(),
+                    channel_tenant_id: tenant.clone(),
+                    user_tenant_id: tenant,
+                    session_id: self.conversation_id.clone(),
+                    conversation: self.conversation_id.clone(),
+                    user_id: self.user_id.clone(),
+                    channel: "web".to_owned(),
+                    sender_id: self.user_id.clone(),
+                    conversation_id: None,
+                    channel_message_id: turn_id.clone(),
+                    thread_id: None,
+                    text_content: "how was my week?".to_owned(),
+                    is_group_chat: false,
+                    locale: "en".to_owned(),
+                    turn_id,
+                    placeholder_message_id: None,
+                    attempts: 0,
+                    enqueue_seq: 0,
+                    created_at_ms: 1_000,
+                    surface: Some("web".to_owned()),
+                    input_source: None,
+                    question_message_id: None,
+                    quote_entry_id: None,
+                    write_dispatched_at_ms: None,
+                };
+                let turns = self.db.repositories().resumable_turns.as_ref();
+                assert!(
+                    turns.record_resumable_turn(&row).await.unwrap(),
+                    "a fresh turn row is recorded"
+                );
+                let lease = TurnLease {
+                    leased_by: holder,
+                    now_ms: 10_000,
+                    lease_until_ms: 100_000,
+                    max_attempts: 2,
+                };
+                assert!(
+                    matches!(
+                        turns
+                            .claim_resumable_turn(self.tenant, &row.id, &lease)
+                            .await
+                            .unwrap(),
+                        TurnClaim::Claimed(_)
+                    ),
+                    "the holder claims the fresh turn row"
+                );
+                row.id
+            }
+        }
+
+        /// A run's hold on the thread's turn, as `holder` claimed it.
+        struct Hold {
+            tenant: TenantId,
+            row_id: String,
+            holder: &'static str,
+            lost: AtomicBool,
+        }
+
+        #[async_trait]
+        impl RecordedTurn for Hold {
+            fn stored_question(&self) -> Option<&str> {
+                None
+            }
+
+            async fn question_stored(&self, _message_id: &str) {}
+
+            fn reply_fence(&self) -> ReplyFence<'_> {
+                ReplyFence {
+                    tenant_id: self.tenant,
+                    row_id: &self.row_id,
+                    leased_by: self.holder,
+                    lease_until_ms: 200_000,
+                }
+            }
+
+            fn lost_the_turn(&self) {
+                self.lost.store(true, Ordering::SeqCst);
+            }
+        }
+
+        async fn reply(thread: &Thread, hold: &Hold) -> AppResult<MessageRecord> {
+            let write = ReplyWrite {
+                members: Vec::new(),
+                recorded: Some(hold),
+            };
+            let groups = thread.db.repositories().groups.as_ref();
+            persist_assistant_response_about(
+                thread.chat(),
+                groups,
+                &thread.params("assistant", "212 W de moyenne."),
+                &write,
+                thread.tenant,
+                TurnOrigin::Athlete,
+            )
+            .await
+            .map(|(message, _)| message)
+        }
+
+        #[tokio::test]
+        async fn a_recorded_turns_reply_is_stored_behind_its_lease() {
+            let thread = Thread::open().await;
+            let row_id = thread.held_by("run-a").await;
+
+            let stalled = Hold {
+                tenant: thread.tenant,
+                row_id: row_id.clone(),
+                holder: "run-b",
+                lost: AtomicBool::new(false),
+            };
+            let refused = reply(&thread, &stalled)
+                .await
+                .expect_err("bug: a run that lost the row stored a reply");
+            assert_eq!(
+                refused.code,
+                ErrorCode::ResourceLocked,
+                "a reply from a run that lost the row is refused as locked"
+            );
+            assert!(
+                stalled.lost.load(Ordering::SeqCst),
+                "bug: the run is not told it lost the turn, so it closes it again"
+            );
+            assert!(thread.rows().await.is_empty(), "nothing was written");
+
+            let holding = Hold {
+                tenant: thread.tenant,
+                row_id,
+                holder: "run-a",
+                lost: AtomicBool::new(false),
+            };
+            let stored = reply(&thread, &holding).await.unwrap();
+            assert!(
+                !holding.lost.load(Ordering::SeqCst),
+                "the run still holding the row is not told it lost the turn"
+            );
+            let rows = thread.rows().await;
+            assert_eq!(rows.len(), 1, "the holder's reply is the only row stored");
+            assert_eq!(
+                rows[0].id, stored.id,
+                "the holder's reply is the one stored"
+            );
+        }
+
+        fn input(thread: &Thread) -> TurnInput {
+            TurnInput {
+                conversation_id: thread.conversation_id.clone(),
+                user_id: thread.user_id.clone(),
+                conversation_tenant_id: thread.tenant,
+                tool_tenant_id: thread.tenant,
+                is_direct_message: true,
+                content: "how was my week?".to_owned(),
+                origin: TurnOrigin::Athlete,
+                input_source: InputSource::Typed,
+                turn_id: ConversationTurnId::new(),
+                ambient_context: None,
+                quote: None,
+                quota: QuotaState::default(),
+                mentioned_agent: None,
+                steps_after: None,
+                grant: Vec::new(),
+                role: CallerRole::default(),
+            }
+        }
+
+        #[tokio::test]
+        async fn a_resumed_run_answers_the_stored_question_and_writes_nothing() {
+            let thread = Thread::open().await;
+            let asked = thread
+                .chat()
+                .add_message(&thread.params("user", "how was my week?"))
+                .await
+                .unwrap();
+
+            let loaded = load_stored_question(thread.chat(), &input(&thread), &asked.id)
+                .await
+                .unwrap();
+            assert_eq!(
+                loaded.message.id, asked.id,
+                "the stored row is the one answered"
+            );
+            assert_eq!(
+                loaded.conversation.id, thread.conversation_id,
+                "the stored question is loaded from its own thread"
+            );
+            assert_eq!(
+                thread.rows().await.len(),
+                1,
+                "bug: a resumed run stored the athlete's question a second time"
+            );
+
+            let unknown = load_stored_question(thread.chat(), &input(&thread), "no-such-row")
+                .await
+                .expect_err("a question the thread does not hold is not answered");
+            assert_eq!(
+                unknown.code,
+                ErrorCode::ResourceNotFound,
+                "a question the thread does not hold reads as not found"
+            );
+        }
     }
 }

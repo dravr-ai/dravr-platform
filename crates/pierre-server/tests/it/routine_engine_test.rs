@@ -309,7 +309,7 @@ async fn a_wake_is_a_named_task_scheduled_for_its_time() {
     let stub = QueueStub::accepting();
     let api = stub.serve().await;
     let runner = cloud_tasks_runner(&api, "http://127.0.0.1:9/jwks", Duration::from_secs(5));
-    let waker = CloudTasksWaker::over(&runner);
+    let waker = CloudTasksWaker::over(Arc::new(runner));
     let routine = Uuid::new_v4();
     let wake = Wake::routine(Uuid::new_v4(), routine, at(0, 8, 0));
 
@@ -361,7 +361,7 @@ async fn queuing_a_queued_wake_again_is_a_no_op() {
     let stub = NamedQueueStub::new();
     let api = stub.serve().await;
     let runner = cloud_tasks_runner(&api, "http://127.0.0.1:9/jwks", Duration::from_secs(5));
-    let waker = CloudTasksWaker::over(&runner);
+    let waker = CloudTasksWaker::over(Arc::new(runner));
     let wake = Wake::system(SystemJob::PersonaDigest, at(0, 11, 0));
 
     waker.queue(wake).await.unwrap();

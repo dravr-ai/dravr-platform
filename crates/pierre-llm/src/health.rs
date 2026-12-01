@@ -37,8 +37,9 @@ fn elapsed_ms() -> u64 {
 /// slow LLM round-trip does not hold back the first turns. Once the probe finishes, the status flips to `Healthy` or
 /// `Unhealthy`. `Unhealthy` means no tier of the chain answers: a dead tier
 /// in front of a live one is benched ([`crate::tier_bench`]) and the chain
-/// reads `Healthy`. An `Unhealthy` chain is asked again every
-/// [`crate::tier_bench::BENCH_REPROBE_INTERVAL`] until a tier answers.
+/// reads `Healthy`. While the chain reads `Unhealthy`, the turn gate asks it
+/// again, at most once per [`crate::tier_bench::BENCH_REPROBE_INTERVAL`],
+/// inside the turn that claims the pass ([`LlmHealthState::claim_recovery`]).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum LlmHealthStatus {
@@ -76,6 +77,81 @@ pub struct TierProbe {
     pub position: usize,
     /// The model the tier answered under, or the reason it did not.
     pub outcome: Result<String, String>,
+}
+
+/// A tier the boot probe did not ask, because serving it starts a process
+/// ([`crate::EmbacleProvider::probes_at_boot`]). It starts in the first turn
+/// that reaches it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedTier {
+    /// The tier's provider name.
+    pub provider: &'static str,
+    /// Zero-based position in the chain; `0` is the primary.
+    pub position: usize,
+}
+
+/// What the boot probe found: every tier it asked, and every tier it left for
+/// a turn to start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BootProbe {
+    /// The tiers asked, in chain order.
+    pub probed: Vec<TierProbe>,
+    /// The tiers not asked, in chain order.
+    pub skipped: Vec<SkippedTier>,
+}
+
+/// The status a [`BootProbe`] supports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootVerdict {
+    /// A tier answered.
+    Healthy {
+        /// The model the first answering tier answered under.
+        served_by: String,
+    },
+    /// Every tier of the chain was asked and none answered.
+    Unhealthy {
+        /// Each tier's reason, in chain order.
+        error: String,
+    },
+    /// Nothing answered, but a tier was left unasked (or none was asked at
+    /// all): the first turn is the probe, and the gate admits it.
+    Unknown,
+}
+
+impl BootProbe {
+    /// The status this probe supports.
+    ///
+    /// `Unhealthy` refuses every turn, so it is reached only when nothing was
+    /// left unasked: a tier the probe skipped may well serve, and the turn
+    /// that reaches it finds out inside a request.
+    #[must_use]
+    pub fn verdict(&self) -> BootVerdict {
+        if let Some(served_by) = self
+            .probed
+            .iter()
+            .find_map(|probe| probe.outcome.as_ref().ok())
+        {
+            return BootVerdict::Healthy {
+                served_by: served_by.clone(),
+            };
+        }
+        if !self.skipped.is_empty() || self.probed.is_empty() {
+            return BootVerdict::Unknown;
+        }
+        let error = self
+            .probed
+            .iter()
+            .filter_map(|probe| {
+                probe
+                    .outcome
+                    .as_ref()
+                    .err()
+                    .map(|reason| format!("{}: {reason}", probe.provider))
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        BootVerdict::Unhealthy { error }
+    }
 }
 
 /// Snapshot of the most recent LLM probe result.
@@ -126,6 +202,9 @@ pub struct LlmHealthState {
     /// snapshot `RwLock`. Read by the periodic health probe to skip its own
     /// (billed) round-trip when real traffic has already proven liveness.
     last_success_ms: AtomicU64,
+    /// Milliseconds (since [`PROCESS_START`]) of the last recovery pass a
+    /// turn claimed ([`Self::claim_recovery`]); `0` means none yet.
+    last_recovery_ms: AtomicU64,
 }
 
 impl Default for LlmHealthState {
@@ -141,7 +220,31 @@ impl LlmHealthState {
         Self {
             inner: RwLock::new(LlmHealthSnapshot::default()),
             last_success_ms: AtomicU64::new(0),
+            last_recovery_ms: AtomicU64::new(0),
         }
+    }
+
+    /// Claim the next recovery pass: `true` for exactly one caller once
+    /// `every` has passed since the last claim (the first claim of a process
+    /// always succeeds), `false` for every other.
+    ///
+    /// The turn gate runs the pass inline, holding its request's CPU
+    /// (carnet#1352), so this is what keeps it single-flight and spaced
+    /// without a timer. Lock-free, like [`Self::note_success`].
+    pub fn claim_recovery(&self, every: Duration) -> bool {
+        self.claim_recovery_at(elapsed_ms().max(1), every)
+    }
+
+    /// [`Self::claim_recovery`] at `now_ms` on the process clock.
+    fn claim_recovery_at(&self, now_ms: u64, every: Duration) -> bool {
+        let every_ms = u64::try_from(every.as_millis()).unwrap_or(u64::MAX);
+        let last = self.last_recovery_ms.load(Ordering::Acquire);
+        if last != 0 && now_ms.saturating_sub(last) < every_ms {
+            return false;
+        }
+        self.last_recovery_ms
+            .compare_exchange(last, now_ms, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
     }
 
     /// Record that a real chat turn just completed a live LLM round-trip.
@@ -243,5 +346,120 @@ impl LlmHealthState {
     /// Copy the current snapshot for a readiness/JSON response.
     pub async fn snapshot(&self) -> LlmHealthSnapshot {
         self.inner.read().await.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::{BootProbe, BootVerdict, LlmHealthState, SkippedTier, TierProbe};
+
+    const EVERY: Duration = Duration::from_mins(5);
+
+    fn probe(provider: &'static str, position: usize, outcome: Result<&str, &str>) -> TierProbe {
+        TierProbe {
+            provider,
+            position,
+            outcome: outcome.map(str::to_owned).map_err(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_recovery_claim_is_spaced_by_the_interval() {
+        let state = LlmHealthState::new();
+        assert!(state.claim_recovery_at(1_000, EVERY), "nothing claimed yet");
+        assert!(
+            !state.claim_recovery_at(61_000, EVERY),
+            "a minute later is inside the interval"
+        );
+        assert!(
+            state.claim_recovery_at(301_000, EVERY),
+            "a claim succeeds again once the interval has passed"
+        );
+        assert!(
+            !state.claim_recovery_at(301_001, EVERY),
+            "a claim right after a successful one is refused"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn exactly_one_of_concurrent_recovery_claims_succeeds() {
+        let state = Arc::new(LlmHealthState::new());
+        let claims: Vec<_> = (0..8)
+            .map(|_| {
+                let state = Arc::clone(&state);
+                tokio::spawn(async move { state.claim_recovery(EVERY) })
+            })
+            .collect();
+        let mut won = 0;
+        for claim in claims {
+            if claim.await.expect("claim task") {
+                won += 1;
+            }
+        }
+        assert_eq!(won, 1, "one turn runs the pass, the others are refused");
+    }
+
+    #[test]
+    fn any_answering_tier_makes_the_boot_healthy() {
+        let boot = BootProbe {
+            probed: vec![
+                probe("anthropic", 0, Err("credit balance is too low")),
+                probe("gemini", 2, Ok("gemini-model")),
+            ],
+            skipped: vec![SkippedTier {
+                provider: "copilot_sdk",
+                position: 1,
+            }],
+        };
+        assert_eq!(
+            boot.verdict(),
+            BootVerdict::Healthy {
+                served_by: "gemini-model".to_owned()
+            },
+            "one answering tier makes the boot healthy despite a dead head"
+        );
+    }
+
+    #[test]
+    fn a_boot_is_unhealthy_only_when_every_tier_was_asked_and_none_answered() {
+        let all_asked = BootProbe {
+            probed: vec![
+                probe("anthropic", 0, Err("credit balance is too low")),
+                probe("gemini", 1, Err("overloaded")),
+            ],
+            skipped: Vec::new(),
+        };
+        let BootVerdict::Unhealthy { error } = all_asked.verdict() else {
+            panic!("every tier was asked and none answered");
+        };
+        assert!(
+            error.contains("anthropic: credit balance is too low"),
+            "the unhealthy error names the head tier and its reason"
+        );
+        assert!(
+            error.contains("gemini: overloaded"),
+            "the unhealthy error names every tier that failed"
+        );
+
+        let one_skipped = BootProbe {
+            probed: vec![probe("anthropic", 0, Err("credit balance is too low"))],
+            skipped: vec![SkippedTier {
+                provider: "copilot_sdk",
+                position: 1,
+            }],
+        };
+        assert_eq!(
+            one_skipped.verdict(),
+            BootVerdict::Unknown,
+            "a tier left for the first turn may serve; the gate admits that turn"
+        );
+        assert_eq!(
+            BootProbe::default().verdict(),
+            BootVerdict::Unknown,
+            "a boot that probed nothing leaves the verdict unknown"
+        );
     }
 }

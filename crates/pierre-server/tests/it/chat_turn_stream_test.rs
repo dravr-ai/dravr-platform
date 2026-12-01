@@ -25,9 +25,12 @@ use crate::common::{self, spawn_chat_server};
 use async_trait::async_trait;
 use futures_util::stream;
 use pierre_core::errors::AppError;
+use pierre_llm::health::LlmHealthStatus;
+use pierre_llm::tier_bench::BENCH_REPROBE_INTERVAL;
 use pierre_llm::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, StreamChunk, TokenUsage,
 };
+use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_test_support::sse::{read_frames, Frame};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::Client;
@@ -356,11 +359,7 @@ async fn a_failed_turn_names_its_error_code_on_the_terminal_frame() {
     let resources = common::create_test_server_resources_with_llm(Arc::new(MockLlmProvider::new()))
         .await
         .expect("server resources");
-    resources
-        .common
-        .llm_health
-        .record_unhealthy("mock", "probe failed")
-        .await;
+    mark_down_after_a_recovery_pass(&resources).await;
     let base_url = spawn_chat_server(&resources).await;
     let (_user, token) =
         common::create_test_tenant_with_provider(&resources, "turn-failed@example.com")
@@ -391,17 +390,31 @@ async fn a_failed_turn_names_its_error_code_on_the_terminal_frame() {
     );
 }
 
+/// Read the LLM down, as a recovery pass that just ran and found nothing
+/// leaves it: every turn inside the interval is refused without the gate
+/// asking the provider again (carnet#1352).
+async fn mark_down_after_a_recovery_pass(resources: &ServerContext) {
+    resources
+        .common
+        .llm_health
+        .record_unhealthy("mock", "probe failed")
+        .await;
+    assert!(
+        resources
+            .common
+            .llm_health
+            .claim_recovery(BENCH_REPROBE_INTERVAL),
+        "the pass this test stands in for"
+    );
+}
+
 /// A chat server whose LLM probe reads the provider down, so the health gate
 /// refuses every turn: its base URL and a provider-connected user's token.
 async fn refusing_server(email: &str) -> (String, String) {
     let resources = common::create_test_server_resources_with_llm(Arc::new(MockLlmProvider::new()))
         .await
         .expect("server resources");
-    resources
-        .common
-        .llm_health
-        .record_unhealthy("mock", "probe failed")
-        .await;
+    mark_down_after_a_recovery_pass(&resources).await;
     let base_url = spawn_chat_server(&resources).await;
     let (_user, token) = common::create_test_tenant_with_provider(&resources, email)
         .await
@@ -499,4 +512,54 @@ async fn a_refused_blocking_turn_keeps_the_sent_message_on_file() {
 
     let body = reload(&client, &base_url, &token, &conversation_id).await;
     assert_refused_turn_on_file(&body, sent);
+}
+
+/// carnet#1352: an instance whose LLM probe reads `Unhealthy` recovers inside
+/// the next turn, not on a timer that gets no CPU between requests. The turn
+/// that claims the recovery pass asks the singleton again, finds it
+/// answering, and is admitted and served; the status then reads `Healthy`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unhealthy_instance_admits_the_turn_that_recovers_it() {
+    let provider = MockLlmProvider::new();
+    let calls = Arc::clone(&provider.calls);
+    let resources = common::create_test_server_resources_with_chat_provider(Arc::new(provider))
+        .await
+        .expect("server resources");
+    resources
+        .common
+        .llm_health
+        .record_unhealthy("mock", "probe failed")
+        .await;
+    let base_url = spawn_chat_server(&resources).await;
+    let (_user, token) =
+        common::create_test_tenant_with_provider(&resources, "turn-recovers@example.com")
+            .await
+            .expect("create user + token + provider");
+
+    let client = Client::builder().no_gzip().build().expect("client");
+    let conversation_id = create_conversation(&client, &base_url, &token).await;
+    let frames = send_turn_streaming(
+        &client,
+        &base_url,
+        &token,
+        &conversation_id,
+        "Tell me about my last run",
+    )
+    .await;
+
+    let terminal = frames.last().expect("stream produced no frames");
+    assert_eq!(
+        terminal.event, "done",
+        "the turn that recovers the chain is served: {frames:?}"
+    );
+    assert!(
+        calls.load(Ordering::SeqCst) >= 2,
+        "the recovery probe, then the turn itself"
+    );
+    let snapshot = resources.common.llm_health.snapshot().await;
+    assert_eq!(
+        snapshot.status,
+        LlmHealthStatus::Healthy,
+        "a served turn leaves the chain marked healthy"
+    );
 }

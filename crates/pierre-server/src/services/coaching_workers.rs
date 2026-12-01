@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use pierre_providers::registry::ProviderRegistry;
+use pierre_services::advice_capture::HeuristicGatedLlmExtraction;
 use pierre_services::archetype_aggregation::spawn_archetype_aggregation;
 use pierre_services::commitment_sweep::{
     spawn_commitment_sweep, ActivityRefresher, CommitmentReporter,
@@ -53,7 +54,6 @@ pub fn start_coaching_workers(resources: &Arc<ServerContext>) {
         Arc::clone(&resources.mcp.prompt_registry),
         Arc::<ProviderRegistry>::clone(&resources.fitness.provider_registry),
         Arc::clone(&resources.fitness.cageux_config_registry),
-        resources.common.turns.tracker(),
     );
 
     // Daily archetype aggregation: rolls per-user playbooks into k-anonymous
@@ -67,15 +67,18 @@ pub fn start_coaching_workers(resources: &Arc<ServerContext>) {
             .cross_athlete_learning_barred(),
     );
 
-    // Re-runs the post-turn memory extractions an instance was taken down
-    // while running; without it the facts a turn owed vanished with the
-    // instance (carnet#461). Same provider and prompt as the turn path.
+    // Re-runs the post-turn learning jobs an instance was taken down, or
+    // throttled, while running; without it the facts and advice a turn owed
+    // vanished with the instance (carnet#461, carnet#1352). Same provider,
+    // prompt and advice strategy as the turn path.
     start_memory_extraction_resume(
         Arc::clone(&resources.common.repos),
         resources.common.chat_provider.as_ref().map(Arc::clone),
         Arc::clone(&resources.fitness.harness_config_registry),
         resources.memory_extraction_prompt(),
-        resources.common.turns.tracker(),
+        Arc::new(HeuristicGatedLlmExtraction::new(Arc::clone(
+            &resources.mcp.prompt_registry,
+        ))),
     );
 
     // Fails the A2A tasks an instance died holding, closes their stream

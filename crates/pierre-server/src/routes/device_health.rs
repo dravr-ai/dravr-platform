@@ -280,11 +280,14 @@ async fn sync(
             .await?;
         counts.activities = ingest.stored;
         counts.refused += ingest.refused;
+        // Recorded before the sync answers, then run in a request of its own
+        // (carnet#1352): a phone's sync never waits on the coach's reaction.
         if let Some(session) = ingest.landed {
-            let sink: Arc<dyn SessionLandedSink> = resources.mcp.session_landed.clone();
-            tokio::spawn(async move {
-                sink.session_landed(user_id, tenant, session).await;
-            });
+            resources
+                .mcp
+                .session_landed
+                .record_landing(user_id, tenant, session)
+                .await;
         }
     }
     for workout in &read.deleted.workouts {

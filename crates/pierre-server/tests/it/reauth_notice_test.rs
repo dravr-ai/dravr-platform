@@ -49,7 +49,6 @@ use pierre_tool_runtime::protocol::reauth_notice::{
 use pierre_tool_runtime::runtime::ToolRuntime;
 use serde_json::Value;
 use tokio::time::sleep;
-use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 use crate::common::{
@@ -123,13 +122,9 @@ async fn fixture_on(
     );
     context.mcp.backfill_notifier = Some(Arc::new(notifier));
     let service = Arc::new(match context.agent.database.backend() {
-        DatabaseBackend::SQLite(sqlite) => {
-            NotificationService::from_sqlite(sqlite.pool().clone(), TaskTracker::new())
-        }
+        DatabaseBackend::SQLite(sqlite) => NotificationService::from_sqlite(sqlite.pool().clone()),
         #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(pg) => {
-            NotificationService::from_postgres(pg.pool().clone(), TaskTracker::new())
-        }
+        DatabaseBackend::PostgreSQL(pg) => NotificationService::from_postgres(pg.pool().clone()),
     });
     context.common.notification_service = Some(Arc::clone(&service));
     let database = Arc::clone(&context.agent.database);

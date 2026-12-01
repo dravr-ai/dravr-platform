@@ -8,13 +8,14 @@ use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{ConversationTurnId, TurnOrigin};
 use pierre_database::database::MessageRecord;
 use pierre_llm::health::LlmHealthStatus;
+use pierre_services::chat_provider_factory::recover_if_due;
 use pierre_tool_runtime::context::TurnAsk;
 use tracing::warn;
 
 use crate::context::ChatPipelineContext;
 use crate::hooks::PipelineHooks;
 use crate::room_relay;
-use crate::stages::persistence::resolve_turn_prompt;
+use crate::stages::persistence::{load_stored_question, resolve_turn_prompt};
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::{TurnInput, UserMessageResult};
 use crate::turn_stop;
@@ -26,6 +27,12 @@ use crate::turn_stop;
 /// still leaves the sender's words on the thread, for the surface to close with
 /// its notice rather than to lose (carnet#1362).
 ///
+/// A turn another run already started ([`crate::hooks::RecordedTurn`]) stored
+/// its question then, and relayed it to the group's connected chat: this run
+/// loads that row and does neither again, so a resumed turn never shows the
+/// athlete's question twice (carnet#1352). A first run tells the record which
+/// row it stored.
+///
 /// # Errors
 ///
 /// Returns the prompt resolution's error, or
@@ -36,9 +43,19 @@ pub(crate) async fn store_turn_prompt(
     profile: &SurfaceProfile,
     hooks: &PipelineHooks<'_>,
 ) -> AppResult<UserMessageResult> {
+    let stored = hooks.recorded.and_then(|turn| turn.stored_question());
+    if let Some(message_id) = stored.filter(|_| input.origin.persists_user_row()) {
+        let msg_result = load_stored_question(ctx.repos.chat.as_ref(), input, message_id).await?;
+        turn_stop::question_stored(hooks, &msg_result.message);
+        refuse_when_llm_unhealthy(ctx).await?;
+        return Ok(msg_result);
+    }
     let (groups, channel) = (ctx.repos.groups.as_ref(), profile.surface.wire_channel());
     let msg_result = resolve_turn_prompt(ctx.repos.chat.as_ref(), groups, input, channel).await?;
     turn_stop::question_stored(hooks, &msg_result.message);
+    if let Some(turn) = hooks.recorded.filter(|_| input.origin.persists_user_row()) {
+        turn.question_stored(&msg_result.message.id).await;
+    }
     // A member's post in the app reaches the group's connected chat as soon
     // as it is stored, ahead of the agent's reply (carnet#1683).
     if input.origin.persists_user_row() {
@@ -78,14 +95,19 @@ fn ask_of(turn_id: ConversationTurnId, origin: TurnOrigin, message_id: &str) -> 
 ///
 /// `Unhealthy` means no tier answers. A dead head with a live tier behind it
 /// is benched and reads `Healthy`, so the turn is admitted and that tier
-/// serves it; the probe asks an `Unhealthy` chain again every five minutes,
-/// so the refusal ends when a tier comes back (`pierre_llm::tier_bench`).
+/// serves it. While the chain reads `Unhealthy`, the one turn that claims the
+/// recovery pass (at most one per five minutes) asks it again here, on its
+/// own request's CPU, before the gate reads the status: a tier that answers
+/// flips it to `Healthy` and that turn is admitted. No timer does this, as a
+/// timer gets no CPU between requests under Cloud Run's `cpu_idle`
+/// (carnet#1352; `pierre_llm::tier_bench`).
 ///
 /// # Errors
 ///
 /// Returns [`ErrorCode::ResourceUnavailable`] naming the provider the probe
 /// found down.
 async fn refuse_when_llm_unhealthy(ctx: &ChatPipelineContext) -> AppResult<()> {
+    recover_if_due(&ctx.llm_health, ctx.chat_provider.as_ref()).await;
     let snapshot = ctx.llm_health.snapshot().await;
     if !matches!(snapshot.status, LlmHealthStatus::Unhealthy) {
         return Ok(());

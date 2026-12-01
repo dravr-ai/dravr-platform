@@ -59,8 +59,12 @@ use tracing::info;
 
 #[cfg(feature = "protocol-rest")]
 use crate::services::archive_import::ops::OFFERED_SOURCES;
+#[cfg(feature = "protocol-rest")]
+use crate::services::connect_follow_up::connect_follow_ups;
 #[cfg(all(feature = "protocol-rest", feature = "provider-sciotte"))]
 use crate::services::sign_in_follow_up::sign_in_follow_ups;
+#[cfg(feature = "protocol-rest")]
+use pierre_routes_auth::connect_follow_up::ConnectFollowUpRunner;
 
 /// Centralized resource container for dependency injection.
 ///
@@ -216,6 +220,25 @@ impl ServerContext {
         PersonalBests::new(&self.common.repos, service)
     }
 
+    /// What runs a provider connect's follow-up on this server (carnet#1352).
+    ///
+    /// Its health backfill runs on this server's orchestrator and sync-failure
+    /// notices, its reports reach the installed first-sync hook. The in-process
+    /// queue and the Cloud Tasks delivery route both run on it.
+    #[must_use]
+    pub fn connect_follow_up_runner(&self) -> ConnectFollowUpRunner {
+        let runner = ConnectFollowUpRunner::new(
+            Arc::clone(&self.common.repos),
+            Arc::clone(&self.mcp.first_sync),
+        );
+        #[cfg(feature = "health-sync")]
+        let runner = runner.with_health_sync(
+            self.fitness.sync_orchestrator.clone(),
+            self.sync_failure_notices(),
+        );
+        runner
+    }
+
     /// Build an [`pierre_routes_auth::AuthRoutesContext`] view over this `ServerContext`.
     ///
     /// Collects every Arc handle the auth route group needs (auth manager, JWKS, CSRF, repos,
@@ -282,6 +305,11 @@ impl ServerContext {
                 &self.common.cache,
                 &self.common.repos,
             )),
+            connect_follow_ups: connect_follow_ups(
+                &self.common.turn_runner,
+                self.connect_follow_up_runner(),
+                self.common.turns.tracker(),
+            ),
         }
     }
 
@@ -390,7 +418,6 @@ impl ServerContext {
             #[cfg(feature = "tools-groups")]
             group_service: self.common.group_service.clone(),
             llm_health: self.common.llm_health.clone(),
-            usage_writes: self.common.turns.tracker(),
             pierre_system_prompt: self.pierre_system_prompt(),
             tool_discipline_prompt: self.tool_discipline_prompt(),
             tool_discipline_messaging_prompt: self.tool_discipline_messaging_prompt(),

@@ -6,9 +6,9 @@
 
 //! Detached work, supervised.
 //!
-//! Some of the pipeline's writes outlive the code that asks for them: a tool
-//! round written while the turn goes on, a stopped notice settled again
-//! when a headless call reports after the stop (carnet#1519). Spawning them
+//! Some of the pipeline's writes outlive the code that asks for them: a
+//! stopped notice settled again when a headless call reports after the stop
+//! (carnet#1519), a science note released after the turn. Spawning them
 //! and dropping the handle loses a panic with it. [`spawn_supervised`] spawns
 //! a second, trivial task that awaits the first and logs how it failed, under
 //! the turn or conversation it was for.
@@ -25,8 +25,6 @@ use tracing::error;
 pub(crate) enum TaskOwner {
     /// One chat turn.
     Turn(ConversationTurnId),
-    /// One conversation, by its id.
-    Conversation(String),
 }
 
 /// Spawn `work` on `runtime` with a watcher that logs it at error level when
@@ -66,13 +64,6 @@ fn report(task: &'static str, owner: &TaskOwner, failure: &JoinError) {
         TaskOwner::Turn(turn_id) => error!(
             task,
             turn_id = %turn_id,
-            panicked,
-            %task_id,
-            "a detached task failed"
-        ),
-        TaskOwner::Conversation(conversation_id) => error!(
-            task,
-            conversation_id = conversation_id.as_str(),
             panicked,
             %task_id,
             "a detached task failed"
@@ -174,7 +165,7 @@ mod tests {
         let finished = spawn_supervised(
             &runtime,
             "test_settle",
-            TaskOwner::Conversation("conversation-1".to_owned()),
+            TaskOwner::Turn(ConversationTurnId::new()),
             async {},
         );
         assert_eq!(

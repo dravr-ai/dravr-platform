@@ -109,22 +109,35 @@ impl NarrationVocabRegistry {
         overlay: &NarrationVocabOverlay,
         sha256: String,
     ) -> Result<NarrationOverlayCounts, String> {
-        let capability = fold_overlay_entries("capability_failure", &overlay.capability_failure)?;
-        let internal = fold_overlay_entries("internal_narration", &overlay.internal_narration)?;
-        let identity = fold_overlay_entries("identity", &overlay.identity)?;
-
-        let counts = NarrationOverlayCounts {
-            capability_failure: capability.len(),
-            internal_narration: internal.len(),
-            identity: identity.len(),
-        };
-        self.snapshot.store(Arc::new(NarrationVocabSnapshot {
-            capability,
-            internal,
-            identity,
-            sha256: Some(sha256),
-        }));
+        let (snapshot, counts) = fold_overlay(overlay, sha256)?;
+        self.snapshot.store(Arc::new(snapshot));
         Ok(counts)
+    }
+
+    /// [`Self::apply_overlay`], but only while no overlay is installed yet:
+    /// the floor a process starts from, which never replaces an overlay a
+    /// sync — or an earlier seed — already installed.
+    ///
+    /// The check and the install are one compare-and-swap, so an apply that
+    /// lands meanwhile wins and the seed installs nothing. `Ok(None)` when an
+    /// overlay was already installed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::apply_overlay`]: the overlay was rejected, and whatever was
+    /// installed stays live.
+    pub fn seed_overlay(
+        &self,
+        overlay: &NarrationVocabOverlay,
+        sha256: String,
+    ) -> Result<Option<NarrationOverlayCounts>, String> {
+        let before = self.snapshot.load_full();
+        if before.sha256.is_some() {
+            return Ok(None);
+        }
+        let (snapshot, counts) = fold_overlay(overlay, sha256)?;
+        let prior = self.snapshot.compare_and_swap(&before, Arc::new(snapshot));
+        Ok(Arc::ptr_eq(&*prior, &before).then_some(counts))
     }
 
     /// SHA-256 of the currently installed overlay file, or `None` before the
@@ -148,6 +161,29 @@ impl NarrationVocabRegistry {
             .iter()
             .any(|p| folded.contains(p.as_str()))
     }
+}
+
+/// Validate and fold every class of `overlay` into the snapshot it installs
+/// as, recorded under `sha256`, with its per-class counts.
+fn fold_overlay(
+    overlay: &NarrationVocabOverlay,
+    sha256: String,
+) -> Result<(NarrationVocabSnapshot, NarrationOverlayCounts), String> {
+    let capability = fold_overlay_entries("capability_failure", &overlay.capability_failure)?;
+    let internal = fold_overlay_entries("internal_narration", &overlay.internal_narration)?;
+    let identity = fold_overlay_entries("identity", &overlay.identity)?;
+    let counts = NarrationOverlayCounts {
+        capability_failure: capability.len(),
+        internal_narration: internal.len(),
+        identity: identity.len(),
+    };
+    let snapshot = NarrationVocabSnapshot {
+        capability,
+        internal,
+        identity,
+        sha256: Some(sha256),
+    };
+    Ok((snapshot, counts))
 }
 
 /// Fold one overlay class, rejecting entries that would over-match.
@@ -179,3 +215,68 @@ pub(super) fn fold_overlay_entries(class: &str, entries: &[String]) -> Result<Ve
 /// [`NarrationVocabRegistry::apply_overlay`].
 pub static GLOBAL_NARRATION_VOCAB: LazyLock<NarrationVocabRegistry> =
     LazyLock::new(NarrationVocabRegistry::new);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn overlay(capability: &str) -> NarrationVocabOverlay {
+        NarrationVocabOverlay {
+            capability_failure: vec![capability.to_owned()],
+            internal_narration: Vec::new(),
+            identity: Vec::new(),
+        }
+    }
+
+    /// The seed is the floor before any overlay: it installs into an empty
+    /// registry, and never replaces an overlay already installed — a second
+    /// server context built in the same process must not undo a sync.
+    #[test]
+    fn a_seed_installs_only_where_nothing_is_installed() {
+        let registry = NarrationVocabRegistry::new();
+        let seeded = registry
+            .seed_overlay(
+                &overlay("plus en mesure de lire tes données"),
+                "seed".to_owned(),
+            )
+            .expect("the seed validates");
+        assert_eq!(
+            seeded.map(|counts| counts.capability_failure),
+            Some(1),
+            "bug: the seed did not install into an empty registry"
+        );
+        assert_eq!(registry.current_overlay_sha256().as_deref(), Some("seed"));
+
+        registry
+            .apply_overlay(
+                &overlay("incapable de joindre tes données"),
+                "synced".to_owned(),
+            )
+            .expect("the sync validates");
+        let reseeded = registry
+            .seed_overlay(
+                &overlay("plus en mesure de lire tes données"),
+                "seed".to_owned(),
+            )
+            .expect("the seed validates");
+        assert!(
+            reseeded.is_none(),
+            "bug: a seed replaced an installed overlay"
+        );
+        assert_eq!(
+            registry.current_overlay_sha256().as_deref(),
+            Some("synced"),
+            "bug: the synced overlay is no longer the one installed"
+        );
+    }
+
+    /// A seed that fails validation installs nothing, like an apply.
+    #[test]
+    fn a_rejected_seed_installs_nothing() {
+        let registry = NarrationVocabRegistry::new();
+        assert!(registry
+            .seed_overlay(&overlay("de"), "seed".to_owned())
+            .is_err());
+        assert_eq!(registry.current_overlay_sha256(), None);
+    }
+}

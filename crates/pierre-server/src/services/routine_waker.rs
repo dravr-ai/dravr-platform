@@ -27,20 +27,17 @@
 //! Locally, and wherever turns run in-process, an [`InProcessWaker`] holds
 //! the same wakes as timers in the running process.
 
-use std::fmt;
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::gcp_token::TokenProvider;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::services::cloud_tasks::{create_http_task, HttpTask, TaskCreated};
+use crate::services::cloud_tasks::TaskCreated;
 use crate::services::turn_runner::CloudTasksRunner;
 
 /// The path a wake is delivered to.
@@ -232,45 +229,19 @@ pub trait RoutineWaker: Send + Sync {
 
 /// Production [`RoutineWaker`]: one Cloud Tasks HTTP task per wake, on the
 /// queue turns use, delivered to [`WAKE_PATH`] with the same OIDC identity.
+#[derive(Debug)]
 pub struct CloudTasksWaker {
-    queue: String,
-    target_url: String,
-    service_account: String,
-    api_base: String,
-    /// The turn runner's own token source, shared with it: wakes and turns
-    /// are queued under one identity.
-    tokens: Arc<dyn TokenProvider>,
-    dispatch_deadline: Duration,
-}
-
-impl fmt::Debug for CloudTasksWaker {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CloudTasksWaker")
-            .field("queue", &self.queue)
-            .field("target_url", &self.target_url)
-            .finish_non_exhaustive()
-    }
+    /// The turn runner itself: wakes and turns are queued through one
+    /// [`CloudTasksRunner::enqueue_internal`], under one identity.
+    runner: Arc<CloudTasksRunner>,
 }
 
 impl CloudTasksWaker {
     /// A waker on the turn runner's queue, target and identity. A firing runs
     /// one turn, so its delivery gets a turn's dispatch deadline.
     #[must_use]
-    pub fn over(runner: &CloudTasksRunner) -> Self {
-        let config = runner.config();
-        Self {
-            queue: config.queue.clone(),
-            target_url: config.target_url.clone(),
-            service_account: config.service_account.clone(),
-            api_base: config.api_base.clone(),
-            tokens: runner.token_provider(),
-            dispatch_deadline: runner.dispatch_deadline(),
-        }
-    }
-
-    /// The task's full name under the queue.
-    fn task_name(&self, wake: Wake) -> String {
-        format!("{}/tasks/{}", self.queue, wake.task_id())
+    pub const fn over(runner: Arc<CloudTasksRunner>) -> Self {
+        Self { runner }
     }
 }
 
@@ -279,17 +250,11 @@ impl RoutineWaker for CloudTasksWaker {
     async fn queue(&self, wake: Wake) -> AppResult<()> {
         let body = serde_json::to_value(wake)
             .map_err(|e| AppError::internal(format!("a wake did not serialize: {e}")))?;
-        let task = HttpTask {
-            queue: &self.queue,
-            name: self.task_name(wake),
-            url: format!("{}{WAKE_PATH}", self.target_url),
-            body,
-            service_account: &self.service_account,
-            audience: &self.target_url,
-            dispatch_deadline: self.dispatch_deadline,
-            schedule_time: wake.fire_at(),
-        };
-        match create_http_task(self.tokens.as_ref(), &self.api_base, &task).await {
+        let created = self
+            .runner
+            .enqueue_internal(&wake.task_id(), WAKE_PATH, body, wake.fire_at())
+            .await;
+        match created {
             Ok(TaskCreated::Created) => {
                 info!(task = %wake.task_id(), "routine wake queued");
                 Ok(())

@@ -48,7 +48,6 @@ mod athlete_notices_tests {
     use pierre_test_support::providers::offline_provider_registry;
     use serde_json::{json, Value};
     use tokio::time::sleep;
-    use tokio_util::task::TaskTracker;
     use uuid::Uuid;
 
     use crate::common::{
@@ -131,11 +130,11 @@ mod athlete_notices_tests {
     fn notification_service(resources: &ServerContext) -> Arc<NotificationService> {
         let service = match resources.agent.database.backend() {
             DatabaseBackend::SQLite(sqlite) => {
-                NotificationService::from_sqlite(sqlite.pool().clone(), TaskTracker::new())
+                NotificationService::from_sqlite(sqlite.pool().clone())
             }
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(pg) => {
-                NotificationService::from_postgres(pg.pool().clone(), TaskTracker::new())
+                NotificationService::from_postgres(pg.pool().clone())
             }
         };
         Arc::new(

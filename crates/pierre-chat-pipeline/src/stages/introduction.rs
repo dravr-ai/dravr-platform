@@ -40,7 +40,8 @@
 //! identity anchor, as it always has, and carries no introduction.
 
 use pierre_core::chunking::split_sentences;
-use pierre_core::models::{AgentRuntimeContext, ConversationRecord, TenantId};
+use pierre_core::errors::AppResult;
+use pierre_core::models::{Agent, AgentRuntimeContext, ConversationRecord, TenantId};
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::repositories::ChatRepository;
 use pierre_services::locale::resolve_user_locale;
@@ -329,6 +330,34 @@ async fn localized_title(
             found => found,
         }
     };
+    translated_title(ctx, read, agent_id, locale).await
+}
+
+/// Agent `agent_id`'s title as the store shows it in `locale`, read under
+/// `tenant`; `None` when the agent or its translation cannot be read.
+///
+/// What a reply that was stored names its agent by after the turn that
+/// wrote it is gone: a resumed in-app turn that finds its answer already on
+/// file reads the thread's bound agent here, for the notification that tells
+/// the athlete the reply landed (carnet#1352).
+pub async fn agent_title(
+    ctx: &ChatPipelineContext,
+    agent_id: &str,
+    tenant: TenantId,
+    locale: &str,
+) -> Option<String> {
+    let read = ctx.repos.agents.get_in_tenant(agent_id, tenant).await;
+    translated_title(ctx, read, agent_id, locale).await
+}
+
+/// The title of the agent `read` returned, translated into `locale`; `None`
+/// when the read failed, found nothing, or the translation is unreadable.
+async fn translated_title(
+    ctx: &ChatPipelineContext,
+    read: AppResult<Option<Agent>>,
+    agent_id: &str,
+    locale: &str,
+) -> Option<String> {
     let agent = match read {
         Ok(agent) => agent?,
         Err(e) => {

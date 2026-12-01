@@ -164,7 +164,8 @@ pub async fn tell_proposal_approved(
             conversation_id: notice.conversation_id,
         },
         notice.room,
-    );
+    )
+    .await;
     true
 }
 
@@ -205,7 +206,8 @@ pub async fn tell_coach_silent(
         &name,
         notice.conversation_id,
         notice.room,
-    );
+    )
+    .await;
     true
 }
 
@@ -294,7 +296,8 @@ pub async fn tell_watch_push_failed(
             name: brand,
         },
         push.cause.as_str(),
-    );
+    )
+    .await;
     tell_coaches_of_failed_push(repos, service, push, brand).await;
     true
 }
@@ -335,7 +338,8 @@ async fn tell_coaches_of_failed_push(
             push.athlete,
             &athlete_name,
             brand,
-        );
+        )
+        .await;
     }
 }
 
@@ -505,7 +509,8 @@ async fn ask_one(
             name: &app,
         },
         &planned_on,
-    );
+    )
+    .await;
     true
 }
 

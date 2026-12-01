@@ -1,23 +1,24 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
-# ABOUTME: Fails CI when a Cloud Run cpu_idle=false (instance-based billing) has no adjacent ADR or stated reason
-# ABOUTME: Instance-based billing keeps CPU always-on (costly) — it must cite its ADR or say why in a cpu-idle-ok line
+# ABOUTME: Fails CI when a Cloud Run cpu_idle=false (instance-based billing) cites no ADR of its own
+# ABOUTME: Instance-based billing keeps CPU always-on (costly) — each site must name the ADR that owns it, one ADR per site
 
 # Cloud Run `cpu_idle = false` switches a service from request-based to
 # instance-based billing: CPU stays allocated between requests, so the
-# service bills 24/7 even at zero traffic. That is a deliberate, expensive
-# tradeoff (it once drove a ~$210/mo dev bill). It is only acceptable when
-# justified by an ADR — anyone setting it must point at the decision record.
+# service bills for every minute an instance is up, idle or not. That is a
+# deliberate, expensive tradeoff (it once drove a ~$210/mo dev bill, and in
+# Nov 2026 ~CA$78/mo on a frontend that was busy 2.5% of the time). It is only
+# acceptable when an ADR names the service and what owns the floor.
 #
 # This gate finds every real `cpu_idle = false` (or `cpu_throttling = false`)
-# assignment in infra/**/*.tf and requires, in the comment lines immediately
-# above it, either an `ADR-<n>` reference to the decision that owns it, or a
-# `# cpu-idle-ok: <reason>` line for a service no ADR covers (a cost measurement,
-# say). The reason has to be there: an empty `cpu-idle-ok:` fails. Citing an
-# unrelated ADR only to pass this gate is what the escape hatch replaces.
-# Comment lines that merely *mention* cpu_idle=false (e.g. cost notes) are
-# ignored — only actual assignments are checked.
+# assignment in infra/**/*.tf and requires an `ADR-<n>` reference in the
+# comment lines immediately above it. An ADR may own one site only: the same
+# number above two sites fails, because that is how a service borrows another
+# service's decision to pass this gate (the frontend once cited ADR-019, whose
+# owner was the API's Copilot runner; carnet#1352). Whether the cited ADR is
+# still true is the ADR drift report's job, not this grep's. Comment lines that
+# merely *mention* cpu_idle=false are ignored — only assignments are checked.
 #
 # Usage: check-cpu-idle-adr.sh [root] — root defaults to the repository.
 
@@ -45,6 +46,9 @@ fi
 CONTEXT_LINES=8
 
 FAILED=0
+# One "ADR-<n> file:line" row per ADR cited at a site, to find shared ADRs.
+CITED="$(mktemp)"
+trap 'rm -f "$CITED"' EXIT
 
 # Find actual assignments (not comments): a line where cpu_idle / cpu_throttling
 # is set to false, whose first non-space character is not '#'.
@@ -53,22 +57,27 @@ while IFS=: read -r file line _; do
     # Gather the CONTEXT_LINES comment lines above plus the assignment line itself.
     start=$(( line - CONTEXT_LINES ))
     [ "$start" -lt 1 ] && start=1
-    window=$(sed -n "${start},${line}p" "$file")
-    if grep -qE 'ADR-[0-9]+' <<< "$window"; then
-        echo -e "${GREEN}  OK — $file:$line references an ADR${NC}"
-    elif grep -qE '^[[:space:]]*#[[:space:]]*cpu-idle-ok:[[:space:]]*[^[:space:]]' <<< "$window"; then
-        echo -e "${GREEN}  OK — $file:$line states its reason (cpu-idle-ok)${NC}"
+    adrs=$(sed -n "${start},${line}p" "$file" | grep -oE 'ADR-[0-9]+' | sort -u || true)
+    if [ -n "$adrs" ]; then
+        echo -e "${GREEN}  OK — $file:$line references $(echo "$adrs" | tr '\n' ' ')${NC}"
+        for adr in $adrs; do echo "$adr $file:$line" >>"$CITED"; done
     else
-        echo -e "${RED}  ❌ $file:$line sets instance-based billing with no ADR reference or cpu-idle-ok reason within ${CONTEXT_LINES} lines above${NC}"
+        echo -e "${RED}  ❌ $file:$line sets instance-based billing with no ADR reference within ${CONTEXT_LINES} lines above${NC}"
         FAILED=1
     fi
 done < <(grep -rnE '^[[:space:]]*(cpu_idle|cpu_throttling)[[:space:]]*=[[:space:]]*false' infra --include='*.tf' 2>/dev/null || true)
 
+shared=$(cut -d' ' -f1 "$CITED" | sort | uniq -d)
+for adr in $shared; do
+    echo -e "${RED}  ❌ $adr is cited above more than one cpu_idle=false site: $(grep "^$adr " "$CITED" | cut -d' ' -f2 | tr '\n' ' ')${NC}"
+    FAILED=1
+done
+
 if [ "$FAILED" -ne 0 ]; then
-    echo -e "${RED}❌ Instance-based Cloud Run billing must cite its ADR (e.g. 'ADR-019') or a '# cpu-idle-ok: <reason>' line in an adjacent comment.${NC}"
-    echo -e "${RED}   cpu_idle=false bills CPU 24/7 — document the decision or switch to request-based billing.${NC}"
+    echo -e "${RED}❌ Each instance-based Cloud Run billing site must cite its own ADR (e.g. 'ADR-019') in an adjacent comment.${NC}"
+    echo -e "${RED}   cpu_idle=false bills CPU while idle — record the decision in an ADR naming this service, or switch to request-based billing.${NC}"
     exit 1
 fi
 
-echo -e "${GREEN}✅ All instance-based billing settings cite an ADR or state their reason${NC}"
+echo -e "${GREEN}✅ Every instance-based billing site cites an ADR of its own${NC}"
 exit 0
