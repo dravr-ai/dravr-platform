@@ -4226,7 +4226,7 @@
     },
     "agentWrite": {
       "title": "{0} möchte dir Einträge zur Prüfung vorschlagen",
-      "proposes": "{0} darf dir diese Einträge zur Prüfung vorschlagen",
+      "proposes": "Welche Einträge sie vorschlagen darf:",
       "review": "Nichts davon wird verwendet, bevor du es bestätigst",
       "rate": "Bis zu {0} Einträge pro Tag",
       "rateHourly": "und {0} Anfragen pro Stunde",
