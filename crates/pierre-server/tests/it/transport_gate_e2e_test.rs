@@ -1265,9 +1265,10 @@ async fn a_turn_that_served_the_relay_stamps_what_its_tools_write() {
 
     // The Copilot loop calls from another task: the turn's accumulator rides
     // the surface there. A first-party turn that read the relay is stamped
-    // first-party. The relay's sessions were recorded by Garmin, and a turn
-    // carrying Garmin data files no memory (JF 2026-11-23, carnet#1158):
-    // `remember_fact` refuses there, as it is refused over the key.
+    // first-party. The relay's sessions were recorded by Garmin, and the
+    // agent files no memory in a turn carrying Garmin data (JF 2026-11-23,
+    // carnet#1158): `remember_fact` refuses there, as it is refused over the
+    // key.
     let object = "long climbs after the relay rides";
     let provenance = ai_scope::Provenance::new();
     let surface = ai_scope::serve_over(
