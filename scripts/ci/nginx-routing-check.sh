@@ -233,7 +233,7 @@ probe_401() { # <label> <method> <curl args...>
     if [ "$status" = "401" ] \
         && grep -qF '"code":-32001' "$WORK/probe.body" \
         && ! grep -qF 'BACKEND-REACHED' "$WORK/probe.body" \
-        && grep -qiF 'www-authenticate: Bearer resource_metadata="https://mcp.dravr.ai/.well-known/oauth-protected-resource/mcp", scope="fitness:read profile:read"' "$WORK/probe.headers" \
+        && grep -qiF 'www-authenticate: Bearer resource_metadata="https://mcp.dravr.ai/.well-known/oauth-protected-resource/mcp", scope="fitness:read fitness:write profile:read profile:write"' "$WORK/probe.headers" \
         && grep -qi '^content-type: application/json' "$WORK/probe.headers" \
         && grep -qi '^x-content-type-options: nosniff' "$WORK/probe.headers"; then
         printf '  ok   %-6s %-45s -> nginx 401 (%s)\n' "$method" /mcp "$label"

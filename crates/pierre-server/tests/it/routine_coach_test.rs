@@ -1049,7 +1049,7 @@ async fn a_roster_routine_turn_is_offered_no_tool_and_a_called_one_is_refused() 
             &SwitchedOff::default(),
             OfferedTo {
                 transport: Some(Transport::PlatformJob),
-                grant: &OAuthScope::default_grant(),
+                grant: &OAuthScope::read_only_grant(),
                 role,
                 readers: TurnReaders::CallerAlone,
                 member_reads: MemberReads::default(),
@@ -1067,7 +1067,7 @@ async fn a_roster_routine_turn_is_offered_no_tool_and_a_called_one_is_refused() 
     );
     let runtime: Arc<dyn ToolRuntime> = Arc::<ServerContext>::clone(res);
     let refused = UniversalExecutor::new(runtime)
-        .with_scopes(OAuthScope::default_grant())
+        .with_scopes(OAuthScope::read_only_grant())
         .with_transport(Transport::PlatformJob)
         .with_turn_role(role)
         .with_seat(TurnSeat::NoTools)
@@ -1693,7 +1693,7 @@ async fn a_read_refused_on_a_routines_turn_reads_as_unreadable_whatever_refused_
     let f = coach_thread().await;
     let on_routine = || {
         UniversalToolExecutor::new(f.res.clone())
-            .with_scopes(OAuthScope::default_grant())
+            .with_scopes(OAuthScope::read_only_grant())
             .with_transport(Transport::PlatformJob)
             .with_conversation_id(f.thread.clone())
             .with_conversation_tenant(f.coach.tenant.as_uuid())

@@ -760,8 +760,8 @@ impl McpTool<dyn ToolRuntime> for EstimateVo2maxTool {
     fn capabilities(&self) -> ToolCapabilities {
         // Reads the stored profile for weight, age and heart-rate defaults
         // and echoes `stored_vo2_max`, so it discloses identity data. Runtime
-        // requirements alone resolve to an empty scope list, which the
-        // read-only default grant satisfies.
+        // requirements alone resolve to an empty scope list, which any
+        // grant, a read-only one included, satisfies.
         ToolCapabilities::REQUIRES_AUTH
             | ToolCapabilities::REQUIRES_TENANT
             | ToolCapabilities::READS_DATA

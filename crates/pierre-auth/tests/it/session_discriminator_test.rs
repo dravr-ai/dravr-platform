@@ -165,7 +165,7 @@ fn a_token_is_a_session_by_the_client_it_names_and_then_by_its_grant() {
     }
 
     for grant in [
-        OAuthScope::default_grant(),
+        OAuthScope::read_only_grant(),
         OAuthScope::delegable_grant(),
         OAuthScope::self_grant(),
     ] {
@@ -278,7 +278,7 @@ fn the_session_minter_names_no_third_party() {
 #[tokio::test]
 async fn a_delegation_is_no_session_however_wide_its_grant() {
     refused_as_no_session(
-        &delegated(&OAuthScope::default_grant()),
+        &delegated(&OAuthScope::read_only_grant()),
         "a narrow delegation is not a session",
     )
     .await;

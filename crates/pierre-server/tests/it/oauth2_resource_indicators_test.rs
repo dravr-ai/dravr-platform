@@ -296,7 +296,7 @@ async fn tools_list(resources: &Arc<ServerContext>, bearer: Option<&str>) -> Axu
 fn metadata_challenge(error: Option<&str>) -> String {
     let base =
         format!("Bearer resource_metadata=\"{MCP_RESOURCE}/.well-known/oauth-protected-resource\"");
-    let scope = "scope=\"fitness:read profile:read\"";
+    let scope = "scope=\"fitness:read fitness:write profile:read profile:write\"";
     error.map_or_else(
         || format!("{base}, {scope}"),
         |error| format!("{base}, error=\"{error}\", {scope}"),
@@ -354,7 +354,7 @@ async fn an_unset_mcp_resource_url_publishes_base_url() {
         Some(
             format!(
                 "Bearer resource_metadata=\"{ISSUER}/.well-known/oauth-protected-resource\", \
-                 scope=\"fitness:read profile:read\""
+                 scope=\"fitness:read fitness:write profile:read profile:write\""
             )
             .as_str()
         )
@@ -1023,7 +1023,7 @@ async fn the_mcp_401_challenge_names_the_dialed_host() {
         Some(
             format!(
                 "Bearer resource_metadata=\"{ISSUER}/.well-known/oauth-protected-resource\", \
-                 scope=\"fitness:read profile:read\""
+                 scope=\"fitness:read fitness:write profile:read profile:write\""
             )
             .as_str()
         ),

@@ -544,9 +544,24 @@ impl OAuth2Routes {
         };
         // The consent form's synchronizer token, bound to this user: a page
         // on another origin cannot read it, so it cannot post an approval.
+        // A request that named no scope is shown, and its form echoes, the
+        // grant it was checked to: the default narrowed to what the client
+        // registered, so the screen never lists a scope the code would not carry.
+        let shown = if request
+            .scope
+            .as_deref()
+            .is_none_or(|scope| scope.trim().is_empty())
+        {
+            AuthorizeRequest {
+                scope: Some(checked.scope.clone()),
+                ..request
+            }
+        } else {
+            request
+        };
         match context.csrf_manager.generate_token(authenticated_user_id) {
             Ok(csrf_token) => Self::render_consent_page(
-                &request,
+                &shown,
                 &csrf_token,
                 checked.client_name.as_deref(),
                 &context.first_party_only_sources,

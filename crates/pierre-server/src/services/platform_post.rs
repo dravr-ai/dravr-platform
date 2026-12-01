@@ -94,7 +94,7 @@ impl PostAccess {
     pub fn grant(self) -> Vec<OAuthScope> {
         match self {
             Self::Owner => OAuthScope::self_grant(),
-            Self::SuggestOnly => OAuthScope::default_grant(),
+            Self::SuggestOnly => OAuthScope::read_only_grant(),
         }
     }
 }

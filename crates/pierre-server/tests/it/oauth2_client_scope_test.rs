@@ -362,18 +362,29 @@ async fn admin_is_never_authorized_even_for_a_row_registered_before_the_check() 
         );
     }
 
-    // NULL reads as the default the client was told it had, never as "no
-    // restriction".
-    let refused = env
+    // NULL reads as the default the client was told it had: read and write,
+    // never `admin`.
+    let code = env
         .server
         .authorize(
-            authorize_request("legacy_null_client", Some("fitness:write")),
+            authorize_request("legacy_null_client", None),
             Some(user.id),
             None,
         )
         .await
-        .expect_err("a NULL row is the default grant");
-    assert_eq!(refused.error, "invalid_scope");
+        .expect("a NULL row is the default grant")
+        .code;
+    let minted = repos
+        .oauth2_server
+        .peek_auth_code(&code, "legacy_null_client", REDIRECT, Timestamp::now())
+        .await
+        .unwrap()
+        .expect("the code is live");
+    assert_eq!(
+        minted.scope.as_deref(),
+        Some("fitness:read fitness:write profile:read profile:write"),
+        "a NULL row grants the read-and-write default, never admin"
+    );
 }
 
 #[tokio::test]
@@ -408,10 +419,13 @@ async fn an_authorization_without_a_scope_carries_the_default_grant_into_the_tok
         .await
         .unwrap();
 
-    assert_eq!(token.scope.as_deref(), Some("fitness:read profile:read"));
+    assert_eq!(
+        token.scope.as_deref(),
+        Some("fitness:read fitness:write profile:read profile:write")
+    );
     assert_eq!(
         token_grant(&env, token.access_token.expose_secret()),
-        vec![OAuthScope::FitnessRead, OAuthScope::ProfileRead],
+        OAuthScope::default_grant(),
         "the token carries the grant the consent screen showed, not an empty one"
     );
 }
@@ -668,6 +682,37 @@ async fn client_credentials_mints_exactly_the_registered_scope_it_asked_for() {
     );
 }
 
+#[tokio::test]
+async fn client_credentials_naming_no_scope_gets_read_access_only() {
+    let env = env().await;
+    let client = machine_client(
+        &env,
+        "fitness:read fitness:write profile:read profile:write",
+    )
+    .await;
+
+    // No athlete consented to writing for a client acting for itself, so the
+    // read-and-write default an assistant is issued is not what it gets,
+    // whatever its registered ceiling allows.
+    for scope in [None, Some(""), Some("offline_access")] {
+        let token = env
+            .server
+            .token(client_credentials_request(&client, scope))
+            .await
+            .unwrap();
+        assert_eq!(
+            token.scope.as_deref(),
+            Some("fitness:read profile:read"),
+            "bug: a client_credentials request naming {scope:?} was granted more than read"
+        );
+        assert_eq!(
+            token_grant(&env, token.access_token.expose_secret()),
+            OAuthScope::read_only_grant(),
+            "bug: the token for {scope:?} carries a grant other than read-only"
+        );
+    }
+}
+
 // ============================================================================
 // Metadata
 // ============================================================================
@@ -686,4 +731,43 @@ fn scopes_supported_publishes_only_what_a_client_can_be_granted() {
             "offline_access"
         ]
     );
+}
+
+#[tokio::test]
+async fn a_read_only_client_naming_no_scope_still_signs_in_read_only() {
+    let env = env().await;
+    let user = athlete(&env, "scope-narrowed@example.com").await;
+    let client = register(&env, Some("fitness:read profile:read")).await;
+
+    let code = env
+        .server
+        .authorize(
+            authorize_request(&client.client_id, None),
+            Some(user.id),
+            None,
+        )
+        .await
+        .expect("the default is narrowed to the registration, not refused")
+        .code;
+    let minted = env
+        .database
+        .repositories()
+        .oauth2_server
+        .peek_auth_code(&code, &client.client_id, REDIRECT, Timestamp::now())
+        .await
+        .unwrap()
+        .expect("the code is live");
+    assert_eq!(minted.scope.as_deref(), Some("fitness:read profile:read"));
+
+    // A scope the client names itself is refused, never narrowed.
+    let refused = env
+        .server
+        .authorize(
+            authorize_request(&client.client_id, Some("fitness:write")),
+            Some(user.id),
+            None,
+        )
+        .await
+        .expect_err("a named scope outside the registration is refused");
+    assert_eq!(refused.error, "invalid_scope");
 }
