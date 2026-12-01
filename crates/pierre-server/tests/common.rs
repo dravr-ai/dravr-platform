@@ -35,6 +35,7 @@ use pierre_config::environment::{
     HttpClientConfig, OAuthConfig, OAuthProviderConfig, ProviderEndpointOverride,
     SciotteServiceConfig, ServerConfig,
 };
+use pierre_contremaitre::ContremaitreConfig;
 use pierre_core::billing::BillingProvider;
 use pierre_core::config::fitness::WeatherApiConfig;
 use pierre_core::errors::AppResult;
@@ -1196,18 +1197,34 @@ pub(crate) async fn create_test_server_resources_with_real_chat_provider(
 /// caller-supplied config, for a lane whose turns must ask the provider for
 /// the model its own chain names rather than [`placeholder_llm_chain`]'s.
 ///
+/// `contremaitre` is the overlay the context syncs, handed in as the server
+/// binary hands in the one its environment names: a live lane passes
+/// `live_lane::lane_contremaitre()`, so it grades the prompts and tool
+/// descriptions an athlete is served. `None` syncs none, like every other
+/// test context.
+///
 /// Returns a boxed future for the same reason as
 /// [`create_test_server_resources_with_config`].
 pub(crate) fn create_test_server_resources_with_real_chat_provider_and_config(
     provider: Arc<ChatProvider>,
     config: ServerConfig,
+    contremaitre: Option<ContremaitreConfig>,
 ) -> BoxedServerContext {
-    Box::pin(create_test_server_resources_inner_typed(
-        None,
-        Vec::new(),
-        Some(config),
-        Some(provider),
-    ))
+    Box::pin(async move {
+        let database = create_test_db_with_key(generate_encryption_key().to_vec()).await?;
+        Box::pin(create_test_server_resources_over(
+            database,
+            None,
+            Vec::new(),
+            Some(config),
+            Some(provider),
+            ContextParts {
+                contremaitre,
+                ..ContextParts::default()
+            },
+        ))
+        .await
+    })
 }
 
 async fn create_test_server_resources_inner_full(
@@ -1525,6 +1542,10 @@ struct ContextParts {
     /// accepting the config's `issuer_url` on OAuth access tokens; otherwise
     /// it knows only the legacy `pierre-mcp-server`.
     oauth_issuer: bool,
+    /// The contremaitre overlay the context syncs from its repository host.
+    /// Only a live lane names one; unset, the compiled-in text is final and
+    /// the context asks no repository host (carnet#1788).
+    contremaitre: Option<ContremaitreConfig>,
 }
 
 /// [`create_test_server_resources_with_config`] whose auth manager carries the
@@ -1640,6 +1661,7 @@ async fn create_test_server_resources_over(
         #[cfg(feature = "client-messaging")]
         channel_adapters,
         oauth_issuer,
+        contremaitre,
     } = parts;
     // As deployed, uploaded files share the imports' blob store; without
     // imports the context keeps them in a memory store of its own, since no
@@ -1702,7 +1724,7 @@ async fn create_test_server_resources_over(
                 blobs,
                 lab_reader: None,
                 pdf_text_bin: None,
-                contremaitre: None,
+                contremaitre,
                 #[cfg(feature = "client-messaging")]
                 channel_adapters: channel_adapters.unwrap_or_else(offline_adapters),
             },

@@ -123,7 +123,8 @@ use crate::common::{
 };
 use crate::helpers::axum_test::AxumTestRequest;
 use crate::helpers::live_lane::{
-    await_contremaitre_overlay, lane_timeouts, turn_timeout, turn_usage, usage_ids,
+    await_contremaitre_overlay, lane_contremaitre, lane_timeouts, turn_timeout, turn_usage,
+    usage_ids,
 };
 use crate::live_incident_corpus::{
     athlete_runs, classify_findings, ground_truth, seed_fixture, sunday_ride_start, Classified,
@@ -1011,6 +1012,7 @@ async fn run_pass(
             usda_api_key: Some(usda_api_key()),
             ..test_server_config_with_sciotte(reader_url)
         },
+        lane_contremaitre(),
     )
     .await
     .unwrap();
