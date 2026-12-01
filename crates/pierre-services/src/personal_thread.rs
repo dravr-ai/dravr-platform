@@ -195,7 +195,8 @@ pub struct PlanThread {
 /// A new plan thread is bound to the agent of the athlete's personal thread,
 /// else of the thread personal adoption would pick, else the agent a forged
 /// personal thread would be bound to (their selected agent), so the athlete
-/// talks to the same agent about their plan as on Home. It holds no slot of
+/// talks to the same agent about their plan as on Home. An agent they can no
+/// longer be bound to gives way to that selected agent. It holds no slot of
 /// the `max_active_conversations` cap, is never the personal thread, and
 /// carries no guided walk. Of two requests racing to open it, the loser's
 /// thread is removed and both read the winner.

@@ -636,6 +636,16 @@ impl Agent {
     }
 }
 
+/// The first agent of `system` an athlete may be answered by.
+///
+/// `system` is the system-agent catalogue, newest first: skipping the
+/// coach-facing agents keeps a newly seeded coach tool from becoming every
+/// athlete's and every group's default.
+#[must_use]
+pub fn first_athlete_facing(system: &[Agent]) -> Option<&Agent> {
+    system.iter().find(|agent| !agent.is_coach_facing())
+}
+
 /// Agent with computed context-dependent fields for list responses
 ///
 /// Per-user preferences (`is_favorite`, `is_active`, `use_count`, `last_used_at`) are
@@ -921,4 +931,51 @@ pub struct AgentVersion {
     pub created_at: Timestamp,
     /// User who created this version
     pub created_by: Option<Uuid>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn agent(id: &str, tags: &[&str]) -> Agent {
+        serde_json::from_value(json!({
+            "id": id,
+            "user_id": "00000000-0000-0000-0000-000000000001",
+            "tenant_id": "00000000-0000-0000-0000-000000000002",
+            "title": "Agent",
+            "description": null,
+            "system_prompt": "Test.",
+            "category": "training",
+            "tags": tags,
+            "token_count": 0,
+            "created_at": "2026-10-03T00:00:00Z",
+            "updated_at": "2026-10-03T00:00:00Z",
+        }))
+        .unwrap()
+    }
+
+    const COACH_TOOL: &str = "00000000-0000-0000-0000-00000000000a";
+    const ENDURANCE: &str = "00000000-0000-0000-0000-00000000000b";
+    const STRENGTH: &str = "00000000-0000-0000-0000-00000000000c";
+
+    #[test]
+    fn the_first_athlete_facing_agent_skips_newer_coach_tools() {
+        let catalogue = [
+            agent(COACH_TOOL, &[Agent::COACH_TOOL_TAG]),
+            agent(ENDURANCE, &["endurance"]),
+            agent(STRENGTH, &[]),
+        ];
+        assert_eq!(
+            first_athlete_facing(&catalogue).map(|a| a.id.to_string()),
+            Some(ENDURANCE.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_catalogue_of_coach_tools_has_no_athlete_facing_agent() {
+        let catalogue = [agent(COACH_TOOL, &[Agent::COACH_TOOL_TAG])];
+        assert!(first_athlete_facing(&catalogue).is_none());
+        assert!(first_athlete_facing(&[]).is_none());
+    }
 }

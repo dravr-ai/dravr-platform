@@ -136,6 +136,12 @@ where
     Ok((column(row, "id")?, column(row, "slug")?))
 }
 
+/// The tags an agent seed's `tags_json` lists.
+pub(crate) fn tags_list(json: &str) -> AppResult<Vec<String>> {
+    serde_json::from_str(json)
+        .map_err(|e| AppError::invalid_input(format!("seed tags are not a JSON list: {e}")))
+}
+
 /// Serialise one seed field to the JSON text its column holds.
 pub(crate) fn json_field<T: serde::Serialize>(value: &T, name: &str) -> AppResult<String> {
     serde_json::to_string(value)
@@ -800,67 +806,69 @@ macro_rules! impl_seeder_repository {
                 rows.iter().map(id_and_slug).collect()
             }
 
-            async fn seed_repoint_agent_references(
-                &self,
-                retired_agent_id: &str,
-                successor_agent_id: &str,
-            ) -> AppResult<u64> {
+            async fn seed_hand_over_agent(&self, hand_over: &AgentHandOver<'_>) -> AppResult<u64> {
+                let failed = |e: sqlx::Error| agent_write_error("hand the agent over", &e);
+                // Dropped uncommitted on any early return: nothing moves.
+                let mut tx = self.begin_agent_write().await?;
+                // Held first: the statements below all ask whether it is
+                // coach-facing, and no edit may change the answer between them.
+                if Self::share_agent_row(&mut tx, hand_over.successor_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(AppError::not_found(format!(
+                        "Coach {}",
+                        hand_over.successor_slug
+                    )));
+                }
+                for statement in AGENT_POINTER_DETACHES {
+                    sqlx::query(statement)
+                        .bind(hand_over.successor_id)
+                        .bind(hand_over.retired_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(failed)?;
+                }
                 let mut moved = 0u64;
                 for statement in AGENT_POINTER_REWRITES.iter().chain(&AGENT_POINTER_MERGES) {
-                    let result = sqlx::query(statement)
-                        .bind(successor_agent_id)
-                        .bind(retired_agent_id)
-                        .execute(self.pool())
+                    moved += sqlx::query(statement)
+                        .bind(hand_over.successor_id)
+                        .bind(hand_over.retired_id)
+                        .execute(&mut *tx)
                         .await
-                        .map_err(|e| {
-                            AppError::database(format!("Failed to re-point agent references: {e}"))
-                        })?;
-                    moved += result.rows_affected();
+                        .map_err(failed)?
+                        .rows_affected();
+                }
+                for statement in AGENT_SLUG_REWRITES {
+                    moved += sqlx::query(statement)
+                        .bind(hand_over.successor_slug)
+                        .bind(hand_over.retired_slug)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(failed)?
+                        .rows_affected();
                 }
                 sqlx::query(AGENT_INSTALL_COUNT_RESYNC)
-                    .bind(successor_agent_id)
-                    .execute(self.pool())
+                    .bind(hand_over.successor_id)
+                    .execute(&mut *tx)
                     .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to resync the agent install count: {e}"))
-                    })?;
-                Ok(moved)
-            }
-
-            async fn seed_repoint_agent_slug_references(
-                &self,
-                retired_slug: &str,
-                successor_slug: &str,
-            ) -> AppResult<u64> {
-                let mut moved = 0u64;
-                for statement in AGENT_SLUG_REWRITES {
-                    let result = sqlx::query(statement)
-                        .bind(successor_slug)
-                        .bind(retired_slug)
-                        .execute(self.pool())
-                        .await
-                        .map_err(|e| {
-                            AppError::database(format!(
-                                "Failed to re-point agent slug references: {e}"
-                            ))
-                        })?;
-                    moved += result.rows_affected();
+                    .map_err(failed)?;
+                // Last, so a group pointed at the agent while the rewrites
+                // ran is seen too.
+                let left = sqlx::query(AGENT_GROUPS_LEFT_SQL)
+                    .bind(hand_over.retired_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                if left.is_some() {
+                    return Err(AppError::invalid_input(format!(
+                        "a coaching group runs it and its successor {} cannot take the group: \
+                         move the group to another agent first",
+                        hand_over.successor_slug
+                    )));
                 }
+                tx.commit().await.map_err(failed)?;
                 Ok(moved)
-            }
-
-            async fn seed_detach_agent_conversations(
-                &self,
-                retired_agent_id: &str,
-            ) -> AppResult<u64> {
-                let result = sqlx::query(DETACH_AGENT_CONVERSATIONS_SQL)
-                    .bind(retired_agent_id)
-                    .execute(self.pool())
-                    .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to detach coach conversations: {e}"))
-                    })?;
-                Ok(result.rows_affected())
             }
 
             async fn seed_take_catalogue_ownership(&self, tenant_id: &str) -> AppResult<u64> {
@@ -919,6 +927,9 @@ macro_rules! impl_seeder_repository {
             }
 
             async fn seed_update_agent(&self, agent: &SeedAgent) -> AppResult<()> {
+                let tags = tags_list(&agent.tags_json)?;
+                let mut tx = self.begin_agent_write().await?;
+                Self::guard_coach_facing(&mut tx, &agent.id, &tags).await?;
                 sqlx::query(UPDATE_AGENT_SQL)
                     .bind(&agent.title)
                     .bind(&agent.description)
@@ -942,9 +953,12 @@ macro_rules! impl_seeder_repository {
                     .bind(&agent.data_requirements)
                     .bind(&agent.visuals)
                     .bind(&agent.id)
-                    .execute(self.pool())
+                    .execute(&mut *tx)
                     .await
                     .map_err(|e| AppError::database(format!("Failed to update coach: {e}")))?;
+                tx.commit()
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to commit coach: {e}")))?;
                 Ok(())
             }
 

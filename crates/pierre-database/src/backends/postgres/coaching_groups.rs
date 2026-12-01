@@ -20,18 +20,22 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::backends::postgres::PostgresDatabase;
+use crate::repositories::agents::reference::{agent_reference_error, agent_write_error};
 use crate::repositories::coach_assistant::{
     impl_coach_assistant_repository, CoachAssistantRepository, ANSWER_ASSISTANT_NOTICE_SQL,
     GET_ASSISTANT_NOTICE_ANSWERED_SQL, SET_COACH_ASSISTANT_READ_SQL,
 };
-use crate::repositories::coaching_groups::{column, impl_coaching_group_repository, instant};
+use crate::repositories::coaching_groups::{
+    column, impl_coaching_group_repository, impl_group_writes, instant,
+};
 use crate::repositories::coaching_groups::{
     ARCHIVE_GROUP_SQL, ATTACH_COACH_TO_COACHLESS_GROUP_SQL, COUNT_GROUPS_FOR_OWNER_SQL,
     DEACTIVATE_GROUP_INVITES_SQL, FIND_GROUPS_FOR_USER_AND_AGENT_SQL, GET_GROUP_BY_CHANNEL_SQL,
     GET_GROUP_SQL, INSERT_GROUP_IF_ABSENT_SQL, INSERT_GROUP_SQL, LIST_ACTIVE_GROUPS_FOR_TENANT_SQL,
     LIST_ATHLETES_COACHED_BY_SQL, LIST_COACHLESS_GROUPS_OWNED_BY_SQL, LIST_GROUPS_COACHED_BY_SQL,
-    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, LIST_MEMBER_GROUPS_SQL,
-    RELEASE_GROUP_MEMBERS_SQL, SET_GROUP_COACH_USER_SQL, UPDATE_GROUP_SQL,
+    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, LIST_MEMBER_GROUPS_SQL, LOCK_GROUP_SQL,
+    MOVE_GROUP_CONVERSATIONS_SQL, RELEASE_GROUP_MEMBERS_SQL, SET_GROUP_COACH_USER_SQL,
+    UPDATE_GROUP_SQL,
 };
 use crate::repositories::group_chat_connect::{
     impl_group_chat_connect_repository, GroupChatConnectRepository, CONNECT_GROUP_CHAT_SQL,
@@ -61,5 +65,6 @@ use crate::repositories::uuid_columns::NativeUuid;
 use crate::repositories::CoachingGroupRepository;
 
 impl_coaching_group_repository!(PostgresDatabase, PgRow, NativeUuid);
+impl_group_writes!(PostgresDatabase, NativeUuid);
 impl_group_chat_connect_repository!(PostgresDatabase, NativeUuid);
 impl_coach_assistant_repository!(PostgresDatabase, NativeUuid);

@@ -22,11 +22,15 @@
 #![allow(missing_docs)]
 
 use anyhow::Result;
+use dravr_tronc::dates::Timestamp;
 use pierre_core::models::agents::{AgentCategory, AgentVisibility, CreateSystemAgentRequest};
-use pierre_core::models::TenantId;
+use pierre_core::models::groups::{GroupDigestMode, GroupRespondMode};
+use pierre_core::models::{CoachingGroup, TenantId};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
-use pierre_tool_runtime::protocols::{UniversalRequest, UniversalResponse, UniversalToolExecutor};
+use pierre_tool_runtime::protocols::{
+    ProtocolError, UniversalRequest, UniversalResponse, UniversalToolExecutor,
+};
 use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -731,6 +735,116 @@ async fn test_delete_agent_success() -> Result<()> {
     let get_response = executor.execute_tool(get_request).await?;
     assert!(!get_response.success, "Coach should be deleted");
 
+    Ok(())
+}
+
+/// With no system agent a group could move to, the delete is refused and its
+/// reason reaches the caller, not an internal failure (carnet#1928).
+#[tokio::test]
+async fn test_delete_agent_a_group_runs_says_why() -> Result<()> {
+    let executor = create_agent_test_executor().await?;
+    let (user_id, tenant_id) = create_test_user_for_agents(&executor).await?;
+    let created = executor
+        .execute_tool(create_test_request(
+            "create_agent",
+            json!({ "title": "Group's agent", "system_prompt": "Prompt" }),
+            user_id,
+            &tenant_id,
+        ))
+        .await?;
+    let agent_id = created.result.unwrap()["id"].as_str().unwrap().to_owned();
+    let now = Timestamp::now();
+    executor
+        .resources
+        .repos()
+        .groups
+        .create_group(
+            TenantId::parse_str(&tenant_id)?,
+            &CoachingGroup {
+                id: Uuid::new_v4(),
+                tenant_id: tenant_id.clone(),
+                name: "Tool crew".to_owned(),
+                description: None,
+                agent_id: agent_id.clone(),
+                owner_id: user_id,
+                coach_user_id: None,
+                peer_data_sharing: false,
+                respond_mode: GroupRespondMode::default(),
+                digest_mode: GroupDigestMode::Off,
+                max_members: 10,
+                is_active: true,
+                channel_type: None,
+                channel_chat_id: None,
+                chat_connection: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await?;
+
+    let err = executor
+        .execute_tool(create_test_request(
+            "delete_agent",
+            json!({ "agent_id": agent_id }),
+            user_id,
+            &tenant_id,
+        ))
+        .await
+        .expect_err("a group still runs the agent");
+    assert!(
+        matches!(&err, ProtocolError::InvalidParameters(reason)
+            if reason.contains("A coaching group still runs on this agent")),
+        "bug: the refusal lost its reason: {err:?}"
+    );
+    Ok(())
+}
+
+/// A tenant-mate's private agent answers the tools as an unknown id does, and
+/// asking gives no way to read it afterwards (carnet#1926).
+#[tokio::test]
+async fn test_a_tenant_mates_agent_is_not_found_by_the_tools() -> Result<()> {
+    let executor = create_agent_test_executor().await?;
+    let (owner_id, tenant_id) = create_test_user_for_agents(&executor).await?;
+    let (mate_id, _) = create_test_user_for_agents(&executor).await?;
+    executor
+        .resources
+        .repos()
+        .users
+        .update_tenant_id(mate_id, TenantId::parse_str(&tenant_id)?)
+        .await?;
+    let created = executor
+        .execute_tool(create_test_request(
+            "create_agent",
+            json!({ "title": "Private agent", "system_prompt": "Prompt" }),
+            owner_id,
+            &tenant_id,
+        ))
+        .await?;
+    let agent_id = created.result.unwrap()["id"].as_str().unwrap().to_owned();
+
+    for tool in ["activate_agent", "toggle_agent_favorite", "get_agent"] {
+        let response = executor
+            .execute_tool(create_test_request(
+                tool,
+                json!({ "agent_id": agent_id }),
+                mate_id,
+                &tenant_id,
+            ))
+            .await?;
+        assert!(!response.success, "bug: {tool} reached a private agent");
+        let error = response.error.unwrap();
+        assert!(error.contains("not found"), "{tool}: {error}");
+    }
+    let state = executor
+        .resources
+        .repos()
+        .agents
+        .get_user_preferences(&agent_id, mate_id)
+        .await?;
+    assert!(
+        !state.is_member && !state.is_favorite,
+        "bug: a refused tool wrote a row"
+    );
     Ok(())
 }
 

@@ -36,7 +36,8 @@ interface CoachFormModalProps {
   onSubmit: () => void;
   onClose: () => void;
   isSubmitting: boolean;
-  submitError: boolean;
+  /** Why the last save was refused, or null. */
+  submitError: string | null;
   /** Offered as "Delete this agent" under the form when the mount owns deletion. */
   onDelete?: () => void;
   /** Groups the mount adds under the form, such as the agent's version history. */
@@ -288,8 +289,8 @@ export default function CoachFormModal({
             </div>
 
             {submitError && (
-              <p className="text-xs text-error text-center">
-                {t('discover.updateAgentFailed')}
+              <p role="alert" className="text-xs text-error text-center">
+                {submitError}
               </p>
             )}
 

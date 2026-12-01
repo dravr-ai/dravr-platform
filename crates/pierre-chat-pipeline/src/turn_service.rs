@@ -58,7 +58,7 @@ use tracing::field::Empty;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use crate::agent_welcome::{post_agent_welcome, PostedWelcome, WelcomeTarget};
+use crate::agent_welcome::PostedWelcome;
 use crate::envelope::{ActionKind, QuotaState, TurnAction, TurnEnvelope};
 use crate::hooks::PipelineHooks;
 use crate::language::{resolve_turn_locale, LocaleClassifier};
@@ -71,6 +71,7 @@ use crate::stages::command_persistence::{
     is_room_visible, persist_command_turn, CommandPersistence, PersistedCommandReply,
 };
 use crate::stages::persistence::fan_out_to_group_transcript;
+use crate::stages::prompt_assembly::answering_agent_id;
 use crate::surface_profile::{SurfaceId, SurfaceProfile};
 use crate::turn::{AmbientContext, TurnInput};
 use crate::turn_stop::StopScope;
@@ -81,10 +82,12 @@ use crate::ChatPipelineContext;
 use crate::{chat_provider_from_resources_arc, record_turn_span_context};
 
 mod byo_provider;
+mod command_welcome;
 mod frames;
 mod outside_turn;
 mod suggestion_tap;
 
+use command_welcome::{answering_before, welcome_if_bound};
 use frames::{localized_run, tracked_turn};
 use outside_turn::OutsideTurn;
 use suggestion_tap::{resolve_suggestion_tap, TapOutcome};
@@ -317,7 +320,7 @@ pub struct SlashRequest<'a> {
     /// of an agent welcome the command posts.
     pub surface: SurfaceId,
     /// Whether that surface draws a welcome's starters as buttons. See
-    /// [`WelcomeTarget::renders_buttons`].
+    /// [`WelcomeTarget::renders_buttons`](crate::agent_welcome::WelcomeTarget::renders_buttons).
     pub renders_buttons: bool,
 }
 
@@ -405,10 +408,10 @@ async fn execute_turn(
 ) -> AppResult<ServedTurn> {
     let user_id_str = request.user_id.to_string();
 
-    // The conversation row supplies the agent the per-agent cap is keyed on,
-    // and the agent a tapped starter resolves against. A missing row is fine —
-    // the athlete may be opening a new conversation — so a lookup failure
-    // narrows the scope rather than refusing the turn.
+    // The conversation names the agent that answers in it, which the per-agent
+    // cap is keyed on and a tapped starter resolves against. A missing row is
+    // fine — the athlete may be opening a new conversation — so a lookup
+    // failure narrows the scope rather than refusing the turn.
     let conversation = ctx
         .repos
         .chat
@@ -420,7 +423,13 @@ async fn execute_turn(
         .await
         .ok()
         .flatten();
-    let agent_id = conversation.as_ref().and_then(|conv| conv.agent_id.clone());
+    let agent_id = answering_agent_id(
+        ctx,
+        conversation.as_ref(),
+        &user_id_str,
+        request.conversation_tenant_id,
+    )
+    .await;
     // Named now so a turn that ends before the pipeline — a refused cap, a
     // slash command — still names its agent; the pipeline re-records the one
     // a `@handle` mention routes the turn to.
@@ -451,6 +460,7 @@ async fn execute_turn(
         ctx,
         &mut request,
         conversation.as_ref(),
+        agent_id.as_deref(),
         profile,
     ))
     .await?
@@ -706,7 +716,7 @@ async fn dispatch_slash_tracked(
     };
 
     let user_id = request.user_id.to_string();
-    let agent_before = bound_agent(ctx, request, &user_id).await;
+    let agent_before = answering_before(ctx, request, &user_id).await;
     // A command's replies and walk prompts are model input like a turn's, so
     // its reads are reads for a model (carnet#723), served over the transport
     // its surface declared (carnet#724), under the athlete's AI consents
@@ -888,79 +898,6 @@ async fn walk_owns_thread(
         Err(e) => {
             warn!(error = %e, conversation_id = %request.conversation_id, "thread unreadable after the command; its reply offers no next step");
             true
-        }
-    }
-}
-
-/// The agent the thread is bound to, read before a command runs; `None` when
-/// the thread cannot be read, which leaves the command unable to welcome.
-async fn bound_agent(
-    ctx: &ChatPipelineContext,
-    request: &SlashRequest<'_>,
-    user_id: &str,
-) -> Option<Option<String>> {
-    match ctx
-        .repos
-        .chat
-        .get_conversation(
-            request.conversation_id,
-            user_id,
-            request.conversation_tenant_id,
-        )
-        .await
-    {
-        Ok(conversation) => Some(conversation.and_then(|c| c.agent_id)),
-        Err(e) => {
-            warn!(error = %e, conversation_id = %request.conversation_id, "thread unreadable before the command; it posts no agent welcome");
-            None
-        }
-    }
-}
-
-/// Post the agent's welcome when the thread the athlete ends up on holds a
-/// different agent than `before`.
-///
-/// Decided from that thread's stored agent, not from the command's name: any
-/// command that binds an agent welcomes it, and one that unbinds (`/agent
-/// remove`) leaves the thread's agent as it was and posts nothing. `/reset`
-/// lands the athlete on a fresh thread bound to the same agent
-/// (`conversation_id` is then the rotated thread, `before` is `None`), so the
-/// agent opens it the way it opens any new thread (carnet#750). Best-effort:
-/// a welcome that cannot be written is logged, and the command's answer still
-/// goes out.
-async fn welcome_if_bound(
-    ctx: &ChatPipelineContext,
-    request: &SlashRequest<'_>,
-    user_id: &str,
-    conversation_id: &str,
-    before: Option<&str>,
-) -> Option<PostedWelcome> {
-    let conversation = ctx
-        .repos
-        .chat
-        .get_conversation(conversation_id, user_id, request.conversation_tenant_id)
-        .await
-        .ok()
-        .flatten()?;
-    let agent_id = conversation.agent_id.as_deref()?;
-    if before == Some(agent_id) {
-        return None;
-    }
-    let target = WelcomeTarget {
-        conversation: &conversation,
-        user_id,
-        conversation_tenant_id: request.conversation_tenant_id,
-        agent_id,
-        agent_tenant_id: request.tenant_id,
-        locale: request.locale,
-        surface: request.surface,
-        renders_buttons: request.renders_buttons,
-    };
-    match post_agent_welcome(&ctx.repos, &ctx.messaging_strings_registry, target).await {
-        Ok(welcome) => welcome,
-        Err(e) => {
-            warn!(error = %e, agent_id, conversation_id, "agent welcome not posted after the bind");
-            None
         }
     }
 }

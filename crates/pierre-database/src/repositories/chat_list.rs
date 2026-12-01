@@ -25,6 +25,40 @@ macro_rules! subject_shared {
     };
 }
 
+/// Whether group `$group` admits the reader, `$1`: a live member of an active
+/// group, or its coach.
+macro_rules! group_admits_reader {
+    ($group:literal) => {
+        concat!(
+            "(",
+            $group,
+            ".is_active = TRUE AND (",
+            $group,
+            ".coach_user_id = $1 OR EXISTS ( \
+               SELECT 1 FROM coaching_group_members am \
+               WHERE am.group_id = ",
+            $group,
+            ".id AND am.user_id = $1 AND am.left_at IS NULL)))"
+        )
+    };
+}
+
+/// Whether agent `$agent` may answer row `c` as a room: the row is no room, or
+/// the agent is not written for coaches. `tags` is a JSON array stored as text
+/// on both engines, so the quoted tag matches only a whole tag, and `REPLACE`
+/// compares case on both, where `SQLite`'s `LIKE` does not.
+macro_rules! not_coach_facing_in_room {
+    ($agent:literal) => {
+        concat!(
+            "(c.group_id IS NULL OR REPLACE(COALESCE(",
+            $agent,
+            r#".tags, ''), '"coach-tool"', '') = COALESCE("#,
+            $agent,
+            ".tags, ''))"
+        )
+    };
+}
+
 /// One page of a participant's conversations plus the facts each row shows.
 ///
 /// The statement asks the row-level questions inline — count of turns, count
@@ -42,6 +76,15 @@ macro_rules! subject_shared {
 /// (`pierre_services::transcript_reading::withhold_previews`, carnet#1422),
 /// by the rule the transcript serves under, which needs each member's consent.
 ///
+/// The agent named is the one that answers the reader in the row, by the rule
+/// `pierre_services::answering_agent` runs a turn by. The bound agent, `bo`,
+/// while it may answer: the conversation's owner can read it (a system agent,
+/// or one of the row's tenant that is their own or on their team), or it is
+/// the current agent of the row's group, or of the group a coach's thread
+/// about an athlete is bound through, and that group admits the reader.
+/// Otherwise, in a room, its group's current agent, `ro`, on the same
+/// admission. An agent written for coaches is never named in a room.
+///
 /// A thread bound to one athlete names them through the same join a group
 /// row names its group by: their display name and email come back for the
 /// row parser to apply the roster naming rule to, so a page of athlete
@@ -52,7 +95,9 @@ pub(crate) const LIST_CONVERSATIONS_SQL: &str = concat!(
            c.created_at, c.updated_at, c.group_id, c.archived_at,
            c.personal, c.plan_thread, c.subject_user_id, c.subject_group_id,
            su.display_name AS subject_display_name, su.email AS subject_email,
-           g.name AS group_name, co.slug AS agent_handle, co.title AS agent_title,
+           g.name AS group_name,
+           CASE WHEN bo.id IS NULL THEN ro.slug ELSE bo.slug END AS agent_handle,
+           CASE WHEN bo.id IS NULL THEN ro.title ELSE bo.title END AS agent_title,
            (SELECT COUNT(*) FROM chat_messages m
              WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant')
                AND (m.first_party_only = FALSE OR $6)) AS message_count,
@@ -85,7 +130,25 @@ pub(crate) const LIST_CONVERSATIONS_SQL: &str = concat!(
     FROM chat_conversations c
     JOIN conversation_participants p ON p.conversation_id = c.id
     LEFT JOIN coaching_groups g ON g.id = c.group_id
-    LEFT JOIN agents co ON co.id = c.agent_id
+    LEFT JOIN agents bo ON bo.id = c.agent_id AND ",
+    not_coach_facing_in_room!("bo"),
+    r"
+      AND (bo.is_system = TRUE
+        OR (CAST(bo.tenant_id AS TEXT) = c.tenant_id AND (
+          bo.user_id = c.user_id OR EXISTS (
+            SELECT 1 FROM agent_assignments ca
+            WHERE ca.agent_id = bo.id AND ca.user_id = c.user_id AND ca.is_member = TRUE)))
+        OR EXISTS (
+          SELECT 1 FROM coaching_groups ag
+          WHERE ag.agent_id = bo.id AND (ag.id = c.group_id OR ag.id = c.subject_group_id)
+            AND ",
+    group_admits_reader!("ag"),
+    r"))
+    LEFT JOIN agents ro ON bo.id IS NULL AND ro.id = g.agent_id AND ",
+    not_coach_facing_in_room!("ro"),
+    " AND ",
+    group_admits_reader!("g"),
+    r"
     LEFT JOIN users su ON su.id = c.subject_user_id
     WHERE p.user_id = $1
       AND p.tenant_id = c.tenant_id

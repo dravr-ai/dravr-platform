@@ -540,9 +540,9 @@ mod delivery {
     /// the run that wrote it named it.
     ///
     /// The stored row carries no agent column, so the name is read where the
-    /// run read it, from the conversation's bound agent, in the athlete's
-    /// stored language. A thread with no bound agent was answered as nobody,
-    /// and is notified of nothing, as a live reply would be.
+    /// run read it, from the agent that answers in the conversation, in the
+    /// athlete's stored language. A thread no agent answers in was answered
+    /// as nobody, and is notified of nothing, as a live reply would be.
     #[cfg(feature = "client-notifications")]
     async fn answered_reply_check(
         rebuilt: &Rebuilt,
@@ -571,11 +571,17 @@ mod delivery {
             .into_iter()
             .next()
             .filter(|m| m.role == "assistant")?;
-        let agent_id = egress.conversation.agent_id.as_deref()?;
         let locale =
             resolve_user_locale(resources.common.repos.users.as_ref(), egress.user_id).await;
         let ctx = resources.chat_pipeline_context();
-        let title = agent_title(&ctx, agent_id, egress.tenant_id, &locale).await;
+        let title = agent_title(
+            &ctx,
+            &egress.conversation,
+            &egress.user_id.to_string(),
+            egress.tenant_id,
+            &locale,
+        )
+        .await;
         egress.unseen_reply_check(title, reply.id)
     }
 

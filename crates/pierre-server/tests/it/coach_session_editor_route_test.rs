@@ -47,7 +47,9 @@ use pierre_core::models::groups::{
 };
 use pierre_core::models::TenantId;
 use pierre_database::backends::factory::DatabaseBackend;
-use pierre_database::repositories::{NewPlanChangeEvent, PlanChangeKind, PlanChangeSource};
+use pierre_database::repositories::{
+    DraftOwner, NewPlanChangeEvent, PlanChangeKind, PlanChangeSource,
+};
 use pierre_database::RepositoryRegistry;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::chat::ChatRoutes;
@@ -716,6 +718,76 @@ async fn only_the_coachs_own_thread_about_an_athlete_opens_the_editor() {
         );
     }
     assert!(!fx.has_draft().await, "bug: a refused write opened a draft");
+}
+
+/// The coach's edit of a day is authored by the agent that answers the coach
+/// in the thread: their group's, and never a stored binding to an agent they
+/// cannot read.
+#[tokio::test]
+async fn a_hand_day_is_authored_by_the_agent_that_answers_the_thread() {
+    for refused in [false, true] {
+        let fx = Fixture::new(true).await;
+        let repos = fx.repos();
+        let coach = fx.coach.id.to_string();
+        let bound = repos
+            .chat
+            .get_conversation(&fx.thread, &coach, fx.coach.tenant)
+            .await
+            .unwrap()
+            .expect("the thread is stored")
+            .agent_id
+            .expect("fixture: the thread is bound to its group's agent");
+        if refused {
+            let hidden = create_group_agent(repos, fx.owner.id, fx.owner.tenant)
+                .await
+                .unwrap();
+            assert!(
+                repos
+                    .chat
+                    .set_conversation_agent_id(&fx.thread, Some(&hidden), fx.coach.tenant)
+                    .await
+                    .unwrap(),
+                "fixture: the thread is rebound"
+            );
+        }
+        let date = ymd(monday(1) + Elapsed::days(2));
+        let (status, saved) = fx
+            .put_hand_session(
+                &fx.thread,
+                (&date, 0),
+                easy_fifty(),
+                &athletes_session(),
+                &fx.coach.auth,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "fixture: the day saves: {saved}");
+
+        let tenant = fx.subject.tenant.to_string();
+        let athlete = fx.subject.id.to_string();
+        let owner = DraftOwner {
+            tenant_id: &tenant,
+            user_id: &athlete,
+            coach_user_id: &coach,
+        };
+        let plans = &repos.training_plans;
+        let draft = plans
+            .get_draft_plan(owner)
+            .await
+            .unwrap()
+            .expect("the write opened the coach's draft");
+        let authors: Vec<Option<String>> = plans
+            .list_draft_weeks(owner, &draft.plan.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|week| week.author_agent_id)
+            .collect();
+        assert_eq!(
+            authors,
+            [(!refused).then_some(bound)],
+            "bug: the day is not authored by the agent that answers (refused binding: {refused})"
+        );
+    }
 }
 
 #[tokio::test]

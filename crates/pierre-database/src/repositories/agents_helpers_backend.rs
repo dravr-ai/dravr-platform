@@ -7,8 +7,8 @@
 //! The helpers behind the agent repository bodies, written once.
 //!
 //! [`super::agents_backend`] and [`super::agents_lifecycle_backend`] call the
-//! inherent methods this macro emits: install counting on a membership change,
-//! the ownership, reach and hide predicates, the one-agent fetch, and the
+//! inherent methods this macro emits: the assignment row and its install
+//! counting, the ownership, reach and hide predicates, the one-agent fetch, and the
 //! translation overlays. Like those macros, the body names its consts, helpers
 //! and types unqualified, so the invoking shell must `use` every one of them.
 
@@ -19,11 +19,10 @@ macro_rules! impl_agents_helpers {
             /// it a team membership (an existing usage row is promoted,
             /// counters kept), while `false` only ensures a usage row exists
             /// and never demotes a membership. `true` when a row was created
-            /// or just became a membership. A row that just became a
-            /// membership is one more install of the agent's published
-            /// listing, as a Store install is.
+            /// or just became a membership; the caller counts a membership
+            /// with [`Self::count_membership`] once its write is committed.
             async fn ensure_agent_assignment(
-                &self,
+                conn: &mut <<$row as sqlx::Row>::Database as sqlx::Database>::Connection,
                 agent_id: &str,
                 user_id: Uuid,
                 member: bool,
@@ -34,32 +33,31 @@ macro_rules! impl_agents_helpers {
                     .bind($ids::bind(user_id))
                     .bind(Timestamp::now())
                     .bind(member)
-                    .execute(self.pool())
+                    .execute(conn)
                     .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to ensure coach assignment: {e}"))
-                    })?;
-                let changed = result.rows_affected() > 0;
-                if member && changed {
-                    self.count_membership_change(agent_id, true).await?;
-                }
-                Ok(changed)
+                    .map_err(|e| agent_reference_error("ensure coach assignment", agent_id, &e))?;
+                Ok(result.rows_affected() > 0)
+            }
+
+            /// A connection of a write that names an agent in statements of
+            /// their own.
+            async fn agent_connection(
+                &self,
+            ) -> AppResult<sqlx::pool::PoolConnection<<$row as sqlx::Row>::Database>> {
+                self.pool().acquire().await.map_err(|e| {
+                    AppError::database(format!("Failed to acquire coach connection: {e}"))
+                })
             }
 
             /// Keep the agent's listing `install_count` in step with its
             /// team: one install per membership, whichever path made it (a
             /// Store install, an admin assignment, activating or
-            /// favouriting), and one fewer when a membership ends, so a
-            /// later Store uninstall never takes away an install nobody
-            /// counted. Only a published listing counts up, as a Store
-            /// install does; the decrement is clamped at zero.
-            async fn count_membership_change(&self, agent_id: &str, joined: bool) -> AppResult<()> {
-                let sql = if joined {
-                    INCREMENT_INSTALLS_SQL
-                } else {
-                    DECREMENT_INSTALLS_SQL
-                };
-                sqlx::query(sql)
+            /// favouriting), so a later Store uninstall never takes away an
+            /// install nobody counted. Only a published listing counts up, as
+            /// a Store install does. The write that ends a membership takes
+            /// its install back in its own transaction.
+            async fn count_membership(&self, agent_id: &str) -> AppResult<()> {
+                sqlx::query(INCREMENT_INSTALLS_SQL)
                     .bind(Timestamp::now())
                     .bind(agent_id)
                     .execute(self.pool())
@@ -90,14 +88,16 @@ macro_rules! impl_agents_helpers {
 
             /// Whether the caller can reach the agent (see `AGENT_REACHABLE_SQL`).
             async fn agent_reachable(
-                &self,
+                conn: &mut <<$row as sqlx::Row>::Database as sqlx::Database>::Connection,
                 agent_id: &str,
+                user_id: Uuid,
                 tenant_id: TenantId,
             ) -> AppResult<bool> {
                 Ok(sqlx::query(AGENT_REACHABLE_SQL)
                     .bind(agent_id)
                     .bind(tenant_id)
-                    .fetch_optional(self.pool())
+                    .bind($ids::bind(user_id))
+                    .fetch_optional(conn)
                     .await
                     .map_err(|e| AppError::database(format!("Failed to verify coach: {e}")))?
                     .is_some())

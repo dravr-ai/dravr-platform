@@ -26,6 +26,7 @@ use bytes::Bytes;
 use dravr_tronc::notifications::{SlackClient, SlackConfig, SlackFile, SlackResult};
 use pierre_contremaitre::notify_routing::NOTIFY_ROUTING_PROVIDER;
 use pierre_core::models::TenantId;
+use pierre_services::answering_agent::answering_agent;
 use secrecy::ExposeSecret;
 use tracing::{info, warn};
 
@@ -194,8 +195,9 @@ async fn upload_screenshot(
     }
 }
 
-/// The agent behind the conversation a piece of feedback is about, so the
-/// team sees which agent the athlete was rating.
+/// The agent that answers `user_id` in the conversation a piece of feedback
+/// is about ([`answering_agent`]), so the team sees which agent the athlete
+/// was rating.
 ///
 /// A failed lookup is logged and reads as unknown: the feedback is already
 /// stored, and the event is worth sending without the name.
@@ -205,14 +207,18 @@ pub(crate) async fn conversation_agent(
     user_id: &str,
     tenant_id: TenantId,
 ) -> Option<String> {
-    match resources
-        .common
-        .repos
+    let repos = &resources.common.repos;
+    let answering = match repos
         .chat
         .get_conversation(conversation_id, user_id, tenant_id)
         .await
     {
-        Ok(conversation) => conversation.and_then(|c| c.agent_id),
+        Ok(Some(conversation)) => answering_agent(repos, &conversation, user_id, tenant_id).await,
+        Ok(None) => Ok(None),
+        Err(e) => Err(e),
+    };
+    match answering {
+        Ok(agent) => agent.map(|agent| agent.id.to_string()),
         Err(e) => {
             warn!(error = %e, "feedback: reading the conversation's agent failed");
             None

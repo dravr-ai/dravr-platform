@@ -42,7 +42,8 @@ pub(super) enum TapOutcome {
 
 /// Rewrite `request` in place when its text is a suggestion's postback: the
 /// words it stands for become the content, and the turn is reported as a
-/// tapped starter or next step (carnet#828, carnet#830).
+/// tapped starter or next step (carnet#828, carnet#830). `answering` is the
+/// agent that answers the thread, which an add-to-team offer never offers.
 ///
 /// # Errors
 ///
@@ -51,12 +52,13 @@ pub(super) async fn resolve_suggestion_tap(
     ctx: &ChatPipelineContext,
     request: &mut TurnRequest<'_>,
     conversation: Option<&ConversationRecord>,
+    answering: Option<&str>,
     profile: &SurfaceProfile,
 ) -> AppResult<TapOutcome> {
     let tap = TapContext {
         conversation,
         user_id: request.user_id,
-        agent_tenant_id: request.tool_tenant_id,
+        conversation_tenant_id: request.conversation_tenant_id,
         locale: &profile.locale,
     };
     let resolution = suggestions::resolve(
@@ -156,7 +158,7 @@ pub(super) async fn resolve_suggestion_tap(
                 &OfferFor {
                     user_id: request.user_id,
                     tenant_id: request.tool_tenant_id,
-                    thread_agent: conversation.and_then(|thread| thread.agent_id.as_deref()),
+                    thread_agent: answering,
                     locale: &profile.locale,
                 },
                 choice,

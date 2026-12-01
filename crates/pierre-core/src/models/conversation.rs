@@ -873,9 +873,10 @@ pub struct ConversationSummary {
     /// Agent attached to the conversation, if any. Lets the listing label the
     /// row with the agent's name and handle.
     pub agent_id: Option<String>,
-    /// The attached agent's catalogue `@handle`, when it has one.
+    /// The catalogue `@handle` of the agent that answers the reader there,
+    /// when one does and it has a handle: in a room bound to none, its group's.
     pub agent_handle: Option<String>,
-    /// The attached agent's title, when the agent still exists.
+    /// That agent's title.
     pub agent_title: Option<String>,
     /// Coaching group the conversation is scoped to, if any.
     pub group_id: Option<String>,

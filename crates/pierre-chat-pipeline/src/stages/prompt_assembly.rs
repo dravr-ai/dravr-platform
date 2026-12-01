@@ -48,7 +48,7 @@ mod turn_agent;
 use placeholders::interpolate_prompt_placeholders;
 use stable_head::mark_stable_head;
 use startup_query::localize_startup_query;
-pub(crate) use turn_agent::resolve_turn_agent_ctx;
+pub(crate) use turn_agent::{answering_agent_id, keep_answering_agent, resolve_turn_agent_ctx};
 
 /// Identity anchor appended to the tail of every assembled system prompt.
 ///

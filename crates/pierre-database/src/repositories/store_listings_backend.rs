@@ -226,10 +226,10 @@ macro_rules! impl_store_listings_repository {
             ) -> AppResult<AgentWithListing> {
                 let now = Timestamp::now();
 
-                let mut tx =
-                    self.pool().begin().await.map_err(|e| {
-                        AppError::database(format!("Failed to begin approval: {e}"))
-                    })?;
+                // The agent row first, as every write on it and its listing
+                // takes it (carnet#1932).
+                let mut tx = self.begin_agent_write().await?;
+                Self::lock_agent_row(&mut tx, agent_id).await?;
                 let result = sqlx::query(APPROVE_LISTING_SQL)
                     .bind(PublishStatus::Published.as_str())
                     .bind(now)
@@ -238,7 +238,7 @@ macro_rules! impl_store_listings_repository {
                     .bind(tenant_id.to_string())
                     .execute(&mut *tx)
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to approve coach: {e}")))?;
+                    .map_err(|e| agent_write_error("approve coach", &e))?;
 
                 if result.rows_affected() == 0 {
                     return Err(AppError::invalid_input(
@@ -286,18 +286,43 @@ macro_rules! impl_store_listings_repository {
                 agent_id: &str,
                 tenant_id: TenantId,
             ) -> AppResult<AgentWithListing> {
+                let now = Timestamp::now();
+                let mut tx = self.begin_agent_write().await?;
+                let held = Self::lock_agent_row(&mut tx, agent_id).await?;
                 let result = sqlx::query(UNPUBLISH_LISTING_SQL)
                     .bind(PublishStatus::Draft.as_str())
-                    .bind(Timestamp::now())
+                    .bind(now)
                     .bind(agent_id)
                     .bind(tenant_id.to_string())
-                    .execute(self.pool())
+                    .execute(&mut *tx)
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to unpublish coach: {e}")))?;
+                    .map_err(|e| agent_write_error("unpublish coach", &e))?;
 
-                if result.rows_affected() == 0 {
+                if held.is_none() || result.rows_affected() == 0 {
                     return Err(AppError::invalid_input("Agent not found or not published"));
                 }
+
+                // The listing was all that offered the agent to people nobody
+                // assigned it to; a user's agent is private again
+                // (carnet#1926). The groups are read by the memberships the
+                // next statement ends.
+                Self::move_self_joined_groups(&mut tx, agent_id).await?;
+                sqlx::query(END_SELF_JOINS_SQL)
+                    .bind(agent_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| agent_write_error("end coach memberships", &e))?;
+                // Counted again, not subtracted: a membership made while the
+                // agent was no listing was never counted.
+                sqlx::query(AGENT_INSTALL_COUNT_RESYNC)
+                    .bind(agent_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| agent_write_error("resync install count", &e))?;
+                Self::release_unreadable(&mut tx, agent_id).await?;
+                tx.commit()
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to commit unpublish: {e}")))?;
 
                 self.store_agent_with_listing(agent_id, &tenant_id).await
             }
@@ -518,18 +543,6 @@ macro_rules! impl_store_listings_repository {
                 Ok(())
             }
 
-            async fn decrement_install_count(&self, agent_id: &str) -> AppResult<()> {
-                sqlx::query(DECREMENT_INSTALLS_SQL)
-                    .bind(Timestamp::now())
-                    .bind(agent_id)
-                    .execute(self.pool())
-                    .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to decrement install count: {e}"))
-                    })?;
-                Ok(())
-            }
-
             async fn holds_install(
                 &self,
                 source_agent_id: &str,
@@ -584,7 +597,7 @@ macro_rules! impl_store_listings_repository {
                         .execute(self.pool())
                         .await
                         .map_err(|e| {
-                            AppError::database(format!("Failed to create coach assignment: {e}"))
+                            agent_reference_error("create coach assignment", source_agent_id, &e)
                         })?;
                     if joined.rows_affected() > 0 {
                         self.increment_install_count(source_agent_id).await?;
@@ -624,7 +637,7 @@ macro_rules! impl_store_listings_repository {
                     .bind(&source.agent.handle)
                     .execute(&mut *tx)
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to install coach: {e}")))?;
+                    .map_err(|e| agent_reference_error("install coach", source_agent_id, &e))?;
 
                 sqlx::query(SELF_ASSIGN_SQL)
                     .bind(Uuid::new_v4().to_string())
@@ -677,19 +690,29 @@ macro_rules! impl_store_listings_repository {
 
                 let Some(row) = owned else {
                     // Not theirs: a membership on the origin itself.
+                    let mut tx = self.begin_agent_write().await?;
+                    Self::lock_agent_row(&mut tx, agent_id).await?;
                     let left = sqlx::query(LEAVE_MEMBERSHIP_SQL)
                         .bind(agent_id)
                         .bind($ids::bind(user_id))
                         .bind(tenant_id)
-                        .execute(self.pool())
+                        .execute(&mut *tx)
                         .await
-                        .map_err(|e| {
-                            AppError::database(format!("Failed to uninstall coach: {e}"))
-                        })?;
+                        .map_err(|e| agent_write_error("uninstall coach", &e))?;
                     if left.rows_affected() == 0 {
                         return Err(AppError::not_found(format!("Coach {agent_id}")));
                     }
-                    self.decrement_install_count(agent_id).await?;
+                    // The membership was one install of the listing.
+                    sqlx::query(DECREMENT_INSTALLS_SQL)
+                        .bind(Timestamp::now())
+                        .bind(agent_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| agent_write_error("update install count", &e))?;
+                    Self::release_unreadable(&mut tx, agent_id).await?;
+                    tx.commit().await.map_err(|e| {
+                        AppError::database(format!("Failed to commit uninstall: {e}"))
+                    })?;
                     return Ok(agent_id.to_owned());
                 };
 

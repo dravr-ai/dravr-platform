@@ -78,9 +78,9 @@ impl fmt::Display for AgentSelectionSource {
 /// Record that `agent_id` was selected for a conversation and emit the
 /// catalogued `agent.selected` event.
 ///
-/// Returns whether the usage bump landed. `Ok(false)` means the agent is not
-/// visible to this tenant (a caller passing an id they cannot see); no event
-/// is emitted in that case, because nothing was selected.
+/// Returns whether the usage bump landed. `Ok(false)` means the user cannot
+/// reach the agent (an unknown id, or one of a tenant-mate's private agents);
+/// no event is emitted in that case, because nothing was selected.
 ///
 /// `user_id` and `tenant_id` ride on the event inline rather than being left
 /// to the enclosing span: the messaging ingress span carries neither, so a

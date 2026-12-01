@@ -24,7 +24,7 @@ use pierre_database::database::agents::{
     AgentCategory, AgentVisibility, CreateAgentRequest, CreateSystemAgentRequest, PublishStatus,
 };
 use pierre_database::database::Agent;
-use pierre_database::repositories::InsertClaimVerdictParams;
+use pierre_database::repositories::{CoachTools, InsertClaimVerdictParams};
 use pierre_groups::strategies::tier::EnterpriseTierStrategy;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_agents::build_store_router;
@@ -1829,9 +1829,98 @@ async fn test_the_author_sees_their_own_listing_as_their_own() {
     assert!(!detail.is_own);
 }
 
+/// The same uninstall once the deployment has an athlete-facing system agent:
+/// the group moves to it, the copy goes, and the origin gets its install back
+/// (carnet#1924).
+#[tokio::test]
+async fn test_a_copy_running_a_group_is_uninstalled_onto_the_default_agent() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (author_id, _author) = create_test_user(&resources.agent.database).await.unwrap();
+    let author_tenant = tenant_of(&resources, author_id).await;
+    let default = create_published_agent(
+        &resources,
+        author_id,
+        author_tenant,
+        "Catalogue Coach",
+        AgentCategory::Training,
+    )
+    .await
+    .id
+    .to_string();
+    let origin =
+        create_user_published_agent(&resources, author_id, author_tenant, "Group Coach").await;
+    let origin_id = origin.id.to_string();
+
+    let (copier_id, copier) =
+        create_test_user_with_email(&resources.agent.database, "default-copier@example.com")
+            .await
+            .unwrap();
+    let copier_tenant = tenant_of(&resources, copier_id).await;
+    let auth = format!("Bearer {}", generate_test_token(&resources, &copier).await);
+    let router = build_store_router::<ServerContext>().with_state(Arc::clone(&resources));
+    let response = AxumTestRequest::post(&format!("/api/store/agents/{origin_id}/install"))
+        .header("authorization", &auth)
+        .send(router.clone())
+        .await;
+    assert_eq!(response.status_code(), StatusCode::CREATED);
+    let copy_id = response.json::<InstallAgentResponse>().agent.id.to_string();
+    let repos = &resources.common.repos;
+    assert_eq!(
+        listing_install_count(&resources, &origin_id).await,
+        1,
+        "fixture precondition: the copy counted as an install"
+    );
+
+    let group_id = resources
+        .group_service()
+        .create_group(
+            &CreateGroupRequest {
+                name: "Copy Crew".to_owned(),
+                description: None,
+                agent_id: copy_id.clone(),
+                max_members: None,
+                coach_user_id: None,
+            },
+            copier_id,
+            copier_tenant,
+            &EnterpriseTierStrategy,
+        )
+        .await
+        .unwrap()
+        .id;
+
+    let response = AxumTestRequest::delete(&format!("/api/store/agents/{copy_id}/install"))
+        .header("authorization", &auth)
+        .send(router)
+        .await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    assert!(
+        repos
+            .agents
+            .get_by_id(&copy_id, copier_id, copier_tenant)
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: the uninstalled copy is still there"
+    );
+    let group = repos
+        .groups
+        .get_group(&group_id.to_string(), copier_tenant)
+        .await
+        .unwrap()
+        .expect("the group is still there");
+    assert_eq!(group.agent_id, default, "bug: the group runs no default");
+    assert_eq!(
+        listing_install_count(&resources, &origin_id).await,
+        0,
+        "bug: the origin did not get its install back"
+    );
+}
+
 /// A reviewed copy of another tenant's agent that still runs a coaching group
-/// cannot be uninstalled: the group's tenant cannot run the origin, and a
-/// group cannot go without an agent. The refusal changes nothing.
+/// cannot be uninstalled in a deployment with no athlete-facing system agent:
+/// the group's tenant cannot run the origin, there is no default to move to,
+/// and a group cannot go without an agent. The refusal changes nothing.
 #[tokio::test]
 async fn test_a_copy_running_a_group_its_tenant_cannot_move_is_not_uninstalled() {
     let resources = create_test_server_resources().await.unwrap();
@@ -2206,4 +2295,46 @@ async fn test_store_shows_coach_facing_agents_to_coaches_only() {
         StatusCode::CREATED,
         "a coach installs it"
     );
+}
+
+/// Only the exact tag is the coach-facing one, as everywhere else that reads
+/// it: another letter case is an athlete-facing agent, browsed and found by an
+/// athlete on either engine.
+#[tokio::test]
+async fn test_only_the_exact_tag_hides_an_agent_from_athletes() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (user_id, _user) = create_test_user(&resources.agent.database).await.unwrap();
+    let tenant_id = tenant_of(&resources, user_id).await;
+    let lookalike = create_published_agent_tagged(
+        &resources,
+        user_id,
+        tenant_id,
+        "Lookalike Agent",
+        AgentCategory::Custom,
+        vec!["Coach-Tool".to_owned()],
+    )
+    .await;
+    assert!(
+        !lookalike.is_coach_facing(),
+        "fixture precondition: the model reads the tag exactly"
+    );
+    let listings = &resources.common.repos.store_listings;
+
+    let browsed = listings
+        .get_published_agents(None, CoachTools::Exclude, None, None, None)
+        .await
+        .unwrap();
+    let found = listings
+        .search_published_agents("Lookalike", CoachTools::Exclude, None, "en")
+        .await
+        .unwrap();
+
+    for (listed, how) in [(browsed, "browsing"), (found, "searching")] {
+        let ids: Vec<Uuid> = listed.iter().map(|listed| listed.agent.id).collect();
+        assert_eq!(
+            ids,
+            vec![lookalike.id],
+            "bug: {how} hides an athlete-facing agent"
+        );
+    }
 }

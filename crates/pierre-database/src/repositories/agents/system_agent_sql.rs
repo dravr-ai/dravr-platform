@@ -35,7 +35,9 @@ pub(crate) const AGENT_USE_TOTALS_SQL: &str = r"
     GROUP BY ca.agent_id
 ";
 
-/// Every system agent, newest first, whatever tenant holds the row.
+/// Every system agent, newest first, whatever tenant holds the row. The id
+/// settles rows created at one instant, so the default read off the list is
+/// the same on every read.
 ///
 /// The documented catalogue-wide exception to tenant scoping: system agents
 /// are pinned to the seed tenant but exposed to every tenant through the
@@ -44,7 +46,7 @@ pub(crate) const AGENT_USE_TOTALS_SQL: &str = r"
 pub(crate) const LIST_CATALOGUE_SYSTEM_AGENTS_SQL: &str = concat!(
     "SELECT ",
     agent_columns!(""),
-    " FROM agents WHERE is_system = TRUE ORDER BY created_at DESC"
+    " FROM agents WHERE is_system = TRUE ORDER BY created_at DESC, id"
 );
 
 /// One system agent of the tenant.

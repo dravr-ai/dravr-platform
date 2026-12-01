@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use dravr_canot::commands::{CommandAction, CommandRegistry, CommandResponse};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_providers::ai_scope;
+use pierre_services::answering_agent::answering_agent;
 use pierre_services::use_case_rank::{offer, rank_for_athlete, rotation_for, starter_category};
 use tracing::warn;
 
@@ -271,7 +272,7 @@ impl CommandHandler for HelpHandler {
 }
 
 /// The starters ranked for the caller, as `/help`'s buttons: for the agent
-/// the thread is bound to, else the one a new thread would be bound to.
+/// that answers the thread, else the one a new thread would be bound to.
 ///
 /// `None` when they were chosen from data that may not cross the interface
 /// the reply goes out on — which starters fit says what that data holds.
@@ -283,15 +284,24 @@ impl CommandHandler for HelpHandler {
 async fn ranked_shortcuts(ctx: &PlatformCommandContext) -> AppResult<Option<Vec<CommandAction>>> {
     let repos = ctx.ctx.repos();
     let user_key = ctx.user_id.to_string();
-    let agent_id = match ctx.conversation_id.as_deref() {
-        Some(conversation_id) => repos
-            .chat
-            .get_conversation(conversation_id, &user_key, ctx.conversation_tenant_id)
-            .await?
-            .and_then(|conversation| conversation.agent_id),
+    let tenant = ctx.conversation_tenant_id;
+    let thread = match ctx.conversation_id.as_deref() {
+        Some(conversation_id) => {
+            repos
+                .chat
+                .get_conversation(conversation_id, &user_key, tenant)
+                .await?
+        }
         None => None,
     };
-    let category = starter_category(repos, ctx.tenant_id, ctx.user_id, agent_id.as_deref()).await;
+    let answering = match thread {
+        Some(thread) => answering_agent(repos, &thread, &user_key, tenant).await?,
+        None => None,
+    };
+    let category = match answering {
+        Some(agent) => agent.category,
+        None => starter_category(repos, ctx.tenant_id, ctx.user_id).await,
+    };
     let rotation = rotation_for(ctx.conversation_id.as_deref().unwrap_or(user_key.as_str()));
     let ranked = rank_for_athlete(repos, ctx.tenant_id, ctx.user_id, category, rotation).await?;
     if !ai_scope::admit_derived(ranked.policy) {

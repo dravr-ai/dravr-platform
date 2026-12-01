@@ -1384,6 +1384,7 @@ async fn an_inactive_group_admits_nobody(w: &World) {
                 digest_mode: None,
                 is_active: Some(false),
             },
+            None,
         )
         .await
         .unwrap()

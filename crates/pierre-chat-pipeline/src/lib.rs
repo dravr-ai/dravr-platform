@@ -135,7 +135,7 @@ use pierre_tool_runtime::context::TURN_ASK;
 use pierre_tool_runtime::tool_execution as chat_tool_loop;
 use tracing::{debug, info, warn};
 
-use stages::agent_session::{ensure_agent_session_attached, finalize_session_state};
+use stages::agent_session::finalize_session_state;
 use stages::deterministic_reply::PLATFORM_REPLY_TRANSCRIPT_MARKER;
 use stages::persistence::append_platform_prompt;
 use stages::provider_stop;
@@ -586,7 +586,10 @@ async fn answer_stored_turn(
 ) -> AppResult<TurnEnvelope> {
     let database = ctx.repos.chat.as_ref();
     let user_message = msg_result.message;
-    let conv = msg_result.conversation;
+    // Bound, for the turn, to the agent that answers it, with that agent's
+    // long-lived session.
+    let conv =
+        stages::prompt_assembly::keep_answering_agent(ctx, &input, msg_result.conversation).await?;
 
     // Stage 3: Resolve the model this turn runs on.
     let active_model = resolve_active_model(
@@ -595,10 +598,7 @@ async fn answer_stored_turn(
         &conv.model,
     );
 
-    // Stage 4: Ensure a long-lived agent session exists and is attached.
-    let conv = ensure_agent_session_attached(&ctx.data, conv, input.conversation_tenant_id).await;
-
-    // Fill the turn span's deferred context now that the conversation record is
+    // Stage 4: Fill the turn span's deferred context now that the conversation record is
     // resolved, so every downstream log line carries the agent and group-chat
     // identifiers alongside user/tenant/conversation/turn.
     record_turn_span_context(input.turn_agent_id(&conv), conv.group_id.as_deref());

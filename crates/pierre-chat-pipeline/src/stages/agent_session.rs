@@ -29,7 +29,7 @@ use crate::TurnInput;
 /// and in the database so the rest of the dispatch path can rely on
 /// `conv.session_id` being set.
 ///
-/// The session is the conversation's own agent's, read from `conv.agent_id`:
+/// The session is the conversation's stored agent's, read from `conv.agent_id`:
 /// a `@handle` turn answers as another agent but never attaches that agent's
 /// session to the row, which is what keeps a per-turn mention from leaving a
 /// durable mark on the conversation.
@@ -38,38 +38,49 @@ pub async fn ensure_agent_session_attached(
     mut conv: ConversationRecord,
     tenant_id: TenantId,
 ) -> ConversationRecord {
-    let Some(agent_id) = conv.agent_id.clone() else {
-        return conv;
-    };
-    if conv.session_id.is_some() {
+    if conv.agent_id.is_none() || conv.session_id.is_some() {
         return conv;
     }
-
-    let session = match data
-        .repos()
-        .memory
-        .get_or_open_agent_session(tenant_id, &conv.user_id, &agent_id)
-        .await
-    {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!(error = %e, "coach session resolution failed; continuing without session");
-            return conv;
-        }
+    let Some(session_id) = open_agent_session(data, &conv, tenant_id).await else {
+        return conv;
     };
 
     if let Err(e) = data
         .repos()
         .chat
-        .set_conversation_session_id(&conv.id, &session.id, tenant_id)
+        .set_conversation_session_id(&conv.id, &session_id, tenant_id)
         .await
     {
         tracing::warn!(error = %e, "failed to attach session_id to conversation");
         return conv;
     }
 
-    conv.session_id = Some(session.id);
+    conv.session_id = Some(session_id);
     conv
+}
+
+/// The long-lived session of `conv`'s owner with the agent `conv` is bound to,
+/// opened when they have none and attached to nothing: what a turn answered by
+/// another agent than the stored binding runs on. `None` with no agent, or
+/// when the session cannot be resolved.
+pub(crate) async fn open_agent_session(
+    data: &DataContext,
+    conv: &ConversationRecord,
+    tenant_id: TenantId,
+) -> Option<String> {
+    let agent_id = conv.agent_id.as_deref()?;
+    match data
+        .repos()
+        .memory
+        .get_or_open_agent_session(tenant_id, &conv.user_id, agent_id)
+        .await
+    {
+        Ok(session) => Some(session.id),
+        Err(e) => {
+            tracing::warn!(error = %e, "coach session resolution failed; continuing without session");
+            None
+        }
+    }
 }
 
 /// Post-turn cleanup of session state.

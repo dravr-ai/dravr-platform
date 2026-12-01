@@ -25,6 +25,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::backends::postgres::PostgresDatabase;
+use crate::repositories::agents::reference::agent_reference_error;
 use crate::repositories::chat::personal_sql::{
     DESIGNATE_PERSONAL_SQL, LATEST_PERSONAL_CONVERSATION_SQL, PERSONAL_CONVERSATION_SQL,
     PLAN_THREAD_CONVERSATION_SQL,

@@ -106,7 +106,10 @@ macro_rules! impl_chat_conversation_slot {
                     .execute(&mut *tx)
                     .await
                     .map_err(|e| {
-                        AppError::database(format!("Failed to create conversation: {e}"))
+                        new.agent_id.map_or_else(
+                            || AppError::database(format!("Failed to create conversation: {e}")),
+                            |agent| agent_reference_error("create conversation", agent, &e),
+                        )
                     })?;
 
                 sqlx::query(CREATE_OWNER_PARTICIPANT_SQL)

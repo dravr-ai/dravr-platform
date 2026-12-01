@@ -947,7 +947,14 @@ macro_rules! impl_chat_repository {
                     .execute(self.pool())
                     .await
                     .map_err(|e| {
-                        AppError::database(format!("Failed to set conversation agent_id: {e}"))
+                        agent_id.map_or_else(
+                            || {
+                                AppError::database(format!(
+                                    "Failed to set conversation agent_id: {e}"
+                                ))
+                            },
+                            |agent| agent_reference_error("set conversation agent_id", agent, &e),
+                        )
                     })?;
                 Ok(result.rows_affected() > 0)
             }

@@ -207,6 +207,7 @@ mod tests {
                     digest_mode: None,
                     is_active: Some(false),
                 },
+                None,
             )
             .await
             .unwrap()

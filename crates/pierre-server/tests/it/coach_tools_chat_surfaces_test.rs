@@ -3180,6 +3180,7 @@ mod coach_tools_chat_surfaces_tests {
                     digest_mode: None,
                     is_active: None,
                 },
+                None,
             )
             .await
             .unwrap()
@@ -4439,13 +4440,16 @@ mod coach_tools_chat_surfaces_tests {
             agent.id.to_string(),
             "the group route binds the agent to the Squad"
         );
-        // A room carries the group's agent from when it is opened.
-        res.common
+        // A room bound to no agent of its own runs its group's.
+        let row = res
+            .common
             .repos
             .chat
-            .set_conversation_agent_id(&room, Some(&group_agent), squad.casey.tenant)
+            .get_conversation(&room, &squad.casey.id.to_string(), squad.casey.tenant)
             .await
-            .unwrap();
+            .unwrap()
+            .expect("Casey's room is stored");
+        assert_eq!(row.agent_id, None, "the room follows its group's agent");
         squad.model.requests.lock().unwrap().clear();
         let (status, body) =
             post_text_over_api_key(&app, &squad.casey.auth, &room, "What should we do today?")

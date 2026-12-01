@@ -1225,6 +1225,7 @@ mod group_transcript_tests {
                             digest_mode: None,
                             is_active: None,
                         },
+                        None,
                     )
                     .await
                     .unwrap()

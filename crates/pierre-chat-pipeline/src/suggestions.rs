@@ -54,6 +54,7 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{ConversationRecord, InputSource, Pillar, TenantId};
 use pierre_database::RepositoryRegistry;
 use pierre_providers::ai_scope;
+use pierre_services::answering_agent::answering_agent;
 use pierre_services::first_run::{getting_started_postback, GETTING_STARTED_POSTBACK_PREFIX};
 use pierre_services::use_case_rank::{
     offer, rank_for_athlete, rotation_for, starter_category, use_case_line, use_case_postback,
@@ -404,8 +405,8 @@ pub(crate) struct TapContext<'a> {
     pub conversation: Option<&'a ConversationRecord>,
     /// The athlete who tapped.
     pub user_id: Uuid,
-    /// The athlete's own tenant, where the thread's agent resolves for them.
-    pub agent_tenant_id: TenantId,
+    /// Tenant the thread is read under, where its answering agent resolves.
+    pub conversation_tenant_id: TenantId,
     /// Locale the suggestion's words are read back in.
     pub locale: &'a str,
 }
@@ -414,7 +415,7 @@ pub(crate) struct TapContext<'a> {
 ///
 /// A starter resolves against the pinned catalogue: its command, or its
 /// prompt read from `strings` in `tap.locale`. An example resolves against
-/// the agent the thread is bound to, read in `tap.locale` and normalized
+/// the agent that answers the thread, read in `tap.locale` and normalized
 /// exactly as the welcome normalized it, so an index points at the same words
 /// the athlete saw.
 ///
@@ -460,27 +461,22 @@ pub(crate) async fn resolve(
     })
 }
 
-/// The bound agent's Example Input at `index`, or `None` when the thread has
-/// no agent, the agent is gone, or it has fewer examples now.
+/// The answering agent's Example Input at `index`, or `None` when no agent
+/// answers the thread, or it has fewer examples now.
 async fn example_words(
     repos: &RepositoryRegistry,
     tap: &TapContext<'_>,
     index: usize,
 ) -> AppResult<Option<String>> {
-    let Some(agent_id) = tap.conversation.and_then(|c| c.agent_id.as_deref()) else {
+    let Some(conversation) = tap.conversation else {
         return Ok(None);
     };
-    let Some((_, localized)) = localized_agent(
-        repos,
-        agent_id,
-        tap.user_id,
-        tap.agent_tenant_id,
-        tap.locale,
-    )
-    .await?
-    else {
+    let sender = tap.user_id.to_string();
+    let tenant = tap.conversation_tenant_id;
+    let Some(agent) = answering_agent(repos, conversation, &sender, tenant).await? else {
         return Ok(None);
     };
+    let localized = localized_agent(repos, &agent, tap.locale).await?;
     Ok(starter_samples(&localized.sample_prompts)
         .into_iter()
         .nth(index))
@@ -737,7 +733,7 @@ pub async fn offer_empty_thread_starters(
     strings: &MessagingStringsRegistry,
     offer_to: &EmptyThreadOffer<'_>,
 ) -> AppResult<Vec<OfferedStarter>> {
-    let category = starter_category(repos, offer_to.tenant_id, offer_to.user_id, None).await;
+    let category = starter_category(repos, offer_to.tenant_id, offer_to.user_id).await;
     let user_id = offer_to.user_id.to_string();
     let ranked = rank_for_athlete(
         repos,

@@ -14,8 +14,8 @@
 //!
 //! - **Who is writing.** The agent the turn answers as ([`resolve_turn_agent`]):
 //!   the mentioned agent on a `@handle` turn, the room's agent in a room,
-//!   otherwise the conversation's; the `agent_id` argument only on a direct
-//!   MCP call that carries no conversation.
+//!   otherwise the one that answers in the conversation; the `agent_id`
+//!   argument only on a direct MCP call that carries no conversation.
 //! - **Who wrote what is there.** [`plan_authors`] names the outline's author
 //!   and every week author in the reply of `get_training_plan`, and marks
 //!   which one is the reader.
@@ -28,6 +28,7 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{ConversationRecord, TenantId};
 use pierre_database::RepositoryRegistry;
 use pierre_memory::training_plans::{PlanWeek, TrainingPlan};
+use pierre_services::answering_agent::answering_agent;
 use uuid::Uuid;
 
 use super::plan_scope::PlanWriter;
@@ -61,19 +62,36 @@ pub(crate) async fn load_conversation(
 /// The turn's agent wins: the chat pipeline binds the agent the turn answers
 /// as — the mentioned agent on a `@handle` turn, the room's agent in a room —
 /// so a week is authored by the agent the athlete was talking to. Without a
-/// bound turn agent, a conversation that loaded decides, including when it
-/// binds no agent (`None`, never the argument). The LLM-supplied `agent_id`
-/// counts only when there is no conversation at all: a direct MCP call.
-#[must_use]
-pub(super) fn resolve_turn_agent(
+/// turn agent, the agent that answers in a conversation that loaded decides
+/// ([`answering_agent`]), so a stored binding that may not answer there authors
+/// nothing. The LLM-supplied `agent_id` counts only when there is no
+/// conversation at all: a direct MCP call.
+///
+/// # Errors
+///
+/// Returns the repository error from reading the answering agent, and an error
+/// when the conversation's tenant is not a uuid.
+pub(super) async fn resolve_turn_agent(
     context: &ToolExecutionContext,
     conversation: Option<&ConversationRecord>,
     arg_agent: Option<String>,
-) -> Option<String> {
-    if let Some(agent_id) = context.turn_agent_id.clone() {
-        return Some(agent_id);
+) -> AppResult<Option<String>> {
+    if let Some(agent_id) = &context.turn_agent_id {
+        return Ok(Some(agent_id.clone()));
     }
-    conversation.map_or(arg_agent, |conv| conv.agent_id.clone())
+    let Some(conversation) = conversation else {
+        return Ok(arg_agent.filter(|_| context.conversation_id.is_none()));
+    };
+    let tenant = TenantId::parse_str(&conversation.tenant_id).map_err(|e| {
+        AppError::internal(format!(
+            "Conversation {} has an invalid tenant: {e}",
+            conversation.id
+        ))
+    })?;
+    let sender = context.user_id.to_string();
+    let answering =
+        answering_agent(context.resources.repos(), conversation, &sender, tenant).await?;
+    Ok(answering.map(|agent| agent.id.to_string()))
 }
 
 /// The title of agent `agent_id` as `user_id` in `tenant` may see it — their

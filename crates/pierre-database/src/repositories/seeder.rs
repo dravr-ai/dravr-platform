@@ -39,6 +39,7 @@ use pierre_core::models::mobility::{StretchingExercise, YogaPose};
 use pierre_core::models::User;
 use uuid::Uuid;
 
+use super::agents::release::coach_tool_tagged;
 use crate::seed_models::SeedAgentTranslation;
 use crate::seed_models::{
     SeedA2AClient, SeedA2AUsage, SeedAgent, SeedAgentAuthor, SeedAgentRelation, SeedApiKey,
@@ -260,7 +261,15 @@ pub trait SeederRepository: Send + Sync {
     /// Insert an agent record
     async fn seed_insert_agent(&self, agent: &SeedAgent) -> AppResult<()>;
 
-    /// Update an existing agent record
+    /// Update an existing agent record, in one transaction. A seed that makes
+    /// the agent coach-facing takes it out of every room it answers, whose
+    /// athletes it may not (carnet#910).
+    ///
+    /// # Errors
+    ///
+    /// An invalid-input error, with nothing written, when the seed's tags are
+    /// not a JSON list, or when it would make coach-facing an agent a coaching
+    /// group, archived or not, runs (carnet#1931).
     async fn seed_update_agent(&self, agent: &SeedAgent) -> AppResult<()>;
 
     /// Insert an agent relation if it doesn't already exist, returns true if inserted
@@ -305,42 +314,28 @@ pub trait SeederRepository: Send + Sync {
     async fn seed_list_catalogue_agents(&self, tenant_id: &str)
         -> AppResult<Vec<(String, String)>>;
 
-    /// Hand every live reference to a retired agent to its successor.
+    /// Hand every live reference to a retired agent to its successor, or let
+    /// go of the ones it may not take, in one transaction.
     ///
-    /// Rewrites each statement in [`AGENT_POINTER_REWRITES`] and
-    /// [`AGENT_POINTER_MERGES`] from `retired_agent_id` to
-    /// `successor_agent_id`, so an athlete bound to a merged agent continues
-    /// with the agent that absorbed it. Rows the agent owns outright
-    /// (versions, relations, translations, listing, notes, follow-ups,
-    /// sessions) are not moved; they cascade with the delete. Returns the
-    /// number of rows rewritten.
-    async fn seed_repoint_agent_references(
-        &self,
-        retired_agent_id: &str,
-        successor_agent_id: &str,
-    ) -> AppResult<u64>;
-
-    /// Hand the slug-keyed references over as well.
+    /// [`AGENT_POINTER_DETACHES`] runs first, then [`AGENT_POINTER_REWRITES`],
+    /// [`AGENT_POINTER_MERGES`] and [`AGENT_SLUG_REWRITES`], so an athlete
+    /// bound to a merged agent continues with the agent that absorbed it. A
+    /// coach-facing successor (the [`Agent::COACH_TOOL_TAG`]) is never handed
+    /// a room, nor an athlete's thread, selection or team place. Rows the
+    /// agent owns outright (versions, relations, translations, listing,
+    /// notes, follow-ups, sessions) are not moved; they cascade with the
+    /// delete. Returns the number of rows rewritten.
     ///
-    /// Separate from [`Self::seed_repoint_agent_references`] because the
-    /// tables in [`AGENT_SLUG_REWRITES`] name the agent by slug rather than
-    /// by id, so the caller has to supply both slugs. Returns the number of
-    /// rows rewritten.
-    async fn seed_repoint_agent_slug_references(
-        &self,
-        retired_slug: &str,
-        successor_slug: &str,
-    ) -> AppResult<u64>;
-
-    /// Detach conversations from a retired agent that has no successor.
+    /// # Errors
     ///
-    /// `chat_conversations.agent_id` carries no `ON DELETE` rule, so a
-    /// conversation still bound to the agent would block the delete; nulling
-    /// it drops that conversation to the default prompt. Groups are left
-    /// alone — a group needs an agent, so a group bound to an agent with no
-    /// successor keeps blocking the delete until an admin picks one.
-    /// Returns the number of conversations detached.
-    async fn seed_detach_agent_conversations(&self, retired_agent_id: &str) -> AppResult<u64>;
+    /// An invalid-input error, with nothing moved, while a coaching group,
+    /// archived or not, still runs the retired agent once every rewrite ran:
+    /// its successor is coach-facing, which a group can never run
+    /// (carnet#1927). Not-found, with nothing moved, when the successor is
+    /// gone.
+    ///
+    /// [`Agent::COACH_TOOL_TAG`]: pierre_core::models::agents::Agent::COACH_TOOL_TAG
+    async fn seed_hand_over_agent(&self, hand_over: &AgentHandOver<'_>) -> AppResult<u64>;
 
     /// Stamp `source = 'contremaitre'` on the tenant's system agents still carrying `'seed'`.
     ///
@@ -374,9 +369,74 @@ macro_rules! catalogue_source_filter {
     };
 }
 
+/// A retired catalogue agent and the agent that absorbs it, by both of the
+/// names athlete-side rows know an agent by.
+#[derive(Debug, Clone, Copy)]
+pub struct AgentHandOver<'agents> {
+    /// The retired agent's id.
+    pub retired_id: &'agents str,
+    /// The retired agent's slug.
+    pub retired_slug: &'agents str,
+    /// The successor's id.
+    pub successor_id: &'agents str,
+    /// The successor's slug.
+    pub successor_slug: &'agents str,
+}
+
+/// Whether the successor (`$1`) is written for coaches. The hand-over holds
+/// its row before the first statement reads this, so one answer serves all.
+macro_rules! successor_is_coach_facing {
+    () => {
+        concat!(
+            "EXISTS (SELECT 1 FROM agents s WHERE s.id = $1 AND ",
+            coach_tool_tagged!("s.tags"),
+            ")"
+        )
+    };
+}
+
+/// Whether the person in column `$user` gets coach-facing agents.
+macro_rules! coaches_others {
+    ($user:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM users u WHERE u.id = ",
+            $user,
+            " AND u.coaches_others = TRUE)"
+        )
+    };
+}
+
+/// The references let go of rather than handed over, before
+/// [`AGENT_POINTER_REWRITES`] moves the rest.
+///
+/// Identical on both engines: `$1` is the successor, `$2` the retired agent.
+/// A room of a group running the retired agent is left bound to none: its
+/// group is handed over, and the room follows it. A coach-facing successor
+/// answers coaches only, so no room takes it, and neither does the thread or
+/// the selection of anyone who does not coach others (carnet#910).
+pub const AGENT_POINTER_DETACHES: [&str; 2] = [
+    concat!(
+        "UPDATE chat_conversations SET agent_id = NULL WHERE agent_id = $2 \
+         AND (EXISTS (SELECT 1 FROM coaching_groups g \
+                      WHERE g.id = chat_conversations.group_id AND g.agent_id = $2) \
+         OR (",
+        successor_is_coach_facing!(),
+        " AND (chat_conversations.group_id IS NOT NULL OR NOT ",
+        coaches_others!("chat_conversations.user_id"),
+        ")))"
+    ),
+    concat!(
+        "UPDATE tenant_users SET selected_agent_id = NULL WHERE selected_agent_id = $2 AND ",
+        successor_is_coach_facing!(),
+        " AND NOT ",
+        coaches_others!("tenant_users.user_id")
+    ),
+];
+
 /// One `UPDATE` per athlete-side pointer onto `agents.id`.
 ///
 /// Identical on both engines: `$1` is the successor, `$2` the retired agent.
+/// A group is never moved onto a coach-facing one (carnet#1927).
 /// The tables an agent owns outright are deliberately absent — they cascade
 /// with the row. `athlete_commitments.agent_id` carries no foreign key, so
 /// nothing would cascade and nothing would error; an untouched row would
@@ -388,7 +448,10 @@ macro_rules! catalogue_source_filter {
 /// outside every unique key on those tables, so a rewrite cannot collide.
 pub const AGENT_POINTER_REWRITES: [&str; 9] = [
     "UPDATE chat_conversations SET agent_id = $1 WHERE agent_id = $2",
-    "UPDATE coaching_groups SET agent_id = $1 WHERE agent_id = $2",
+    concat!(
+        "UPDATE coaching_groups SET agent_id = $1 WHERE agent_id = $2 AND NOT ",
+        successor_is_coach_facing!()
+    ),
     "UPDATE tenant_users SET selected_agent_id = $1 WHERE selected_agent_id = $2",
     "UPDATE user_facts SET agent_id = $1 WHERE agent_id = $2",
     "UPDATE claim_verdicts SET agent_id = $1 WHERE agent_id = $2",
@@ -411,15 +474,30 @@ pub const AGENT_POINTER_REWRITES: [&str; 9] = [
 /// CASCADE` drops the retired one with the agent — which is the right end
 /// state: they keep one row, not two. A row that moves keeps its own
 /// `is_member`. Correlated against the target table, so it reads the same on
-/// `SQLite` and `PostgreSQL`.
+/// `SQLite` and `PostgreSQL`. A place on a coach-facing successor is handed to
+/// a person who coaches others alone, as every install of one is: for anyone
+/// else it would let their `@handle` run the agent.
 pub const AGENT_POINTER_MERGES: [&str; 3] = [
-    "UPDATE agent_assignments SET is_member = TRUE WHERE agent_id = $1 AND is_member = FALSE \
-     AND EXISTS (SELECT 1 FROM agent_assignments retired \
-                 WHERE retired.agent_id = $2 AND retired.user_id = agent_assignments.user_id \
-                 AND retired.is_member = TRUE)",
-    "UPDATE agent_assignments SET agent_id = $1 WHERE agent_id = $2 \
-     AND NOT EXISTS (SELECT 1 FROM agent_assignments held \
-                     WHERE held.user_id = agent_assignments.user_id AND held.agent_id = $1)",
+    concat!(
+        "UPDATE agent_assignments SET is_member = TRUE WHERE agent_id = $1 AND is_member = FALSE \
+         AND EXISTS (SELECT 1 FROM agent_assignments retired \
+                     WHERE retired.agent_id = $2 AND retired.user_id = agent_assignments.user_id \
+                     AND retired.is_member = TRUE) AND (NOT ",
+        successor_is_coach_facing!(),
+        " OR ",
+        coaches_others!("agent_assignments.user_id"),
+        ")"
+    ),
+    concat!(
+        "UPDATE agent_assignments SET agent_id = $1 WHERE agent_id = $2 \
+         AND NOT EXISTS (SELECT 1 FROM agent_assignments held \
+                         WHERE held.user_id = agent_assignments.user_id AND held.agent_id = $1) \
+         AND (NOT ",
+        successor_is_coach_facing!(),
+        " OR ",
+        coaches_others!("agent_assignments.user_id"),
+        ")"
+    ),
     "UPDATE user_agent_preferences SET agent_id = $1 WHERE agent_id = $2 \
      AND NOT EXISTS (SELECT 1 FROM user_agent_preferences held \
                      WHERE held.user_id = user_agent_preferences.user_id AND held.agent_id = $1)",
@@ -728,10 +806,6 @@ pub(crate) const CATALOGUE_AGENTS_SQL: &str = concat!(
     catalogue_source_filter!(),
     " ORDER BY slug"
 );
-
-/// Point a retired agent's conversations at no agent.
-pub(crate) const DETACH_AGENT_CONVERSATIONS_SQL: &str =
-    "UPDATE chat_conversations SET agent_id = NULL WHERE agent_id = $1";
 
 /// Claim every legacy `'seed'` catalogue row of a tenant for contremaitre.
 pub(crate) const TAKE_CATALOGUE_OWNERSHIP_SQL: &str = "UPDATE agents SET source = 'contremaitre' \

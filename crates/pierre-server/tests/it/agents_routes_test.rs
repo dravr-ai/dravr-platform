@@ -689,6 +689,29 @@ async fn test_version_reads_denied_for_non_owner_same_tenant() {
         .await;
     assert_eq!(update.status_code(), StatusCode::OK);
 
+    // Recording a use of it is refused like an unknown id, and opens nothing
+    // (carnet#1926): neither the agent itself nor a copy of it.
+    for path in ["usage", "fork"] {
+        let refused = AxumTestRequest::post(&format!("/api/agents/{}/{path}", agent.id))
+            .header("authorization", &attacker_token)
+            .send(router.clone())
+            .await;
+        assert_eq!(
+            refused.status_code(),
+            StatusCode::NOT_FOUND,
+            "bug: a tenant-mate's private agent answers /{path}"
+        );
+    }
+    let attacker_read = AxumTestRequest::get(&format!("/api/agents/{}", agent.id))
+        .header("authorization", &attacker_token)
+        .send(router.clone())
+        .await;
+    assert_eq!(
+        attacker_read.status_code(),
+        StatusCode::NOT_FOUND,
+        "bug: a tenant-mate reads a private agent"
+    );
+
     // Attacker (same tenant) must NOT list the version history.
     let attacker_list = AxumTestRequest::get(&format!("/api/agents/{}/versions", agent.id))
         .header("authorization", &attacker_token)

@@ -157,6 +157,9 @@ pub(super) async fn handle_admin_update<C: AgentsCtx + MiddlewareCtx>(
 }
 
 /// Handle DELETE /admin/agents/:id - Delete a system agent
+///
+/// The conversations on it are detached; 400 while a group runs it, until an
+/// admin moves the group to another agent (carnet#1923).
 pub(super) async fn handle_admin_delete<C: AgentsCtx + MiddlewareCtx>(
     State(ctx): State<Arc<C>>,
     auth: AuthenticatedUser,

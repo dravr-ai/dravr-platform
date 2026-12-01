@@ -156,6 +156,9 @@ macro_rules! impl_chat_subject_open {
                 let failed = |e: sqlx::Error| {
                     AppError::database(format!("Failed to open the athlete's thread: {e}"))
                 };
+                let refused = |e: sqlx::Error| {
+                    agent_reference_error("open the athlete's thread", new.agent_id, &e)
+                };
                 let tenant = new.tenant_id.to_string();
                 let user = $ids::bind_text(new.user_id)?;
                 let athlete = $ids::bind(new.subject.athlete_user_id);
@@ -172,7 +175,7 @@ macro_rules! impl_chat_subject_open {
                     .bind(now)
                     .execute(&mut *tx)
                     .await
-                    .map_err(failed)?
+                    .map_err(refused)?
                     .rows_affected()
                     > 0;
                 if !reopened {
@@ -198,7 +201,7 @@ macro_rules! impl_chat_subject_open {
                         {
                             return Ok(None);
                         }
-                        Err(e) => return Err(failed(e)),
+                        Err(e) => return Err(refused(e)),
                     }
                     sqlx::query(CREATE_OWNER_PARTICIPANT_SQL)
                         .bind(&id)
@@ -260,7 +263,14 @@ macro_rules! impl_chat_subject_open {
                     .execute(self.pool())
                     .await
                     .map_err(|e| {
-                        AppError::database(format!("Failed to bind the athlete's thread: {e}"))
+                        binding.agent_id.map_or_else(
+                            || {
+                                AppError::database(format!(
+                                    "Failed to bind the athlete's thread: {e}"
+                                ))
+                            },
+                            |agent| agent_reference_error("bind the athlete's thread", agent, &e),
+                        )
                     })?;
                 Ok(bound.rows_affected() > 0)
             }

@@ -115,6 +115,11 @@ pub trait AgentsRepository: Send + Sync {
     /// Snapshots the pre-update state as a new version before applying the
     /// changes; `change_summary` is recorded on that snapshot so the history
     /// says what the edit was for. `None` records an unsummarized edit.
+    ///
+    /// Tags that make the agent coach-facing are refused with `InvalidInput`,
+    /// nothing written, while a group runs it (carnet#910); its room
+    /// conversations are unbound. The same holds for
+    /// [`Self::update_system_agent`] and [`Self::revert_to_version`].
     async fn update(
         &self,
         agent_id: &str,
@@ -123,7 +128,10 @@ pub trait AgentsRepository: Send + Sync {
         request: &UpdateAgentRequest,
         change_summary: Option<&str>,
     ) -> AppResult<Option<Agent>>;
-    /// Delete an agent
+    /// Delete an agent the user owns; `false` when they own none by that id in
+    /// the tenant. What runs on it moves to its origin, and a group the origin
+    /// cannot take moves to the deployment's default agent (carnet#1924), or
+    /// refuses the delete with `InvalidInput` when there is none.
     async fn delete(&self, agent_id: &str, user_id: Uuid, tenant_id: TenantId) -> AppResult<bool>;
     /// Fork an agent the user can reach into a private copy they own and can
     /// edit — the only way a copy comes to exist besides a Store install of
@@ -154,9 +162,10 @@ pub trait AgentsRepository: Send + Sync {
     ///
     /// Usage never puts an agent on the user's team: it bumps `use_count`
     /// and `last_used_at` on the user's row for the agent, creating a
-    /// non-member row the first time. Returns whether the agent is reachable
-    /// from `tenant_id` (one of its agents, or a system agent) — `false` is
-    /// "no such agent here", and nothing is recorded.
+    /// non-member row the first time. Returns whether the user can reach the
+    /// agent from `tenant_id` (a system agent, or one of its agents they own
+    /// or have on their team): `false` is "no such agent here", and nothing
+    /// is recorded.
     async fn record_usage(
         &self,
         agent_id: &str,
@@ -241,7 +250,8 @@ pub trait AgentsRepository: Send + Sync {
         tenant_id: TenantId,
         request: &UpdateAgentRequest,
     ) -> AppResult<Option<Agent>>;
-    /// Delete a system agent
+    /// Delete a system agent of the tenant, detaching the conversations on it;
+    /// `InvalidInput` while a group runs it (carnet#1923).
     async fn delete_system_agent(&self, agent_id: &str, tenant_id: TenantId) -> AppResult<bool>;
 
     // --- Assignment methods ---
@@ -263,7 +273,9 @@ pub trait AgentsRepository: Send + Sync {
         assigned_by: Uuid,
     ) -> AppResult<bool>;
     /// Take an agent off a user's team. The row stays with its usage
-    /// counters and favourite history; `true` when a membership ended.
+    /// counters and favourite history; `true` when a membership ended. Unless
+    /// they can still read it, their selection of it is cleared and their own
+    /// conversations on it are detached.
     async fn unassign_agent(&self, agent_id: &str, user_id: Uuid) -> AppResult<bool>;
     /// List the members of an agent (membership rows only)
     async fn list_assignments(&self, agent_id: &str) -> AppResult<Vec<AgentAssignment>>;
@@ -289,7 +301,7 @@ pub trait AgentsRepository: Send + Sync {
     /// `(user_id, agent_id)` alone. Each handler still refuses a caller with
     /// no resolved tenant, like every sibling agent handler.
     async fn show_agent(&self, agent_id: &str, user_id: Uuid) -> AppResult<bool>;
-    /// List agents hidden by a user
+    /// List the agents a user hid and can still read.
     async fn list_hidden_agents(&self, user_id: Uuid, tenant_id: TenantId)
         -> AppResult<Vec<Agent>>;
 
@@ -354,7 +366,10 @@ pub trait CoachingGroupRepository:
 {
     // -- Group CRUD --
 
-    /// Create a new coaching group
+    /// Create a new coaching group. Nothing is written for a coach-facing
+    /// agent (`InvalidInput`, carnet#910), nor for one since deleted or that
+    /// the group's owner, who chose it, cannot read (not-found).
+    /// [`Self::create_group_if_absent`] and [`Self::update_group`] do the same.
     async fn create_group(
         &self,
         tenant_id: TenantId,
@@ -458,12 +473,16 @@ pub trait CoachingGroupRepository:
         tenant_id: TenantId,
     ) -> AppResult<Vec<CoachingGroup>>;
 
-    /// Update a coaching group
+    /// Update a coaching group. A change of its agent moves the conversations
+    /// still on the former one with it, and is refused whole as
+    /// [`Self::create_group`] refuses, for `chooser`: without one, only a
+    /// system agent is taken. Naming the agent it runs already changes none.
     async fn update_group(
         &self,
         group_id: &str,
         tenant_id: TenantId,
         request: &UpdateGroupRequest,
+        chooser: Option<Uuid>,
     ) -> AppResult<Option<CoachingGroup>>;
 
     /// Soft-delete a coaching group (sets `is_active` = false)
@@ -896,20 +915,22 @@ macro_rules! agent_columns {
 
 mod assignment_sql;
 pub(crate) use assignment_sql::{
-    AGENT_ASSIGNED_IN_TENANT_SQL, AGENT_IS_SYSTEM_SQL, ENSURE_ASSIGNMENT_SQL,
+    AGENT_ASSIGNED_IN_TENANT_SQL, AGENT_IS_SYSTEM_SQL, AGENT_REACHABLE_SQL, AGENT_READABLE_SQL,
+    ENSURE_ASSIGNMENT_SQL,
 };
 
 mod insert_sql;
 pub(crate) use insert_sql::{INSERT_AGENT_IF_ABSENT_SQL, INSERT_AGENT_SQL};
 
-/// An agent the user owns in the tenant, a system agent, or one assigned to them.
+/// An agent the user owns in the tenant, a system agent, or one on their team.
+/// A usage-only row never makes an agent readable (carnet#1926).
 pub(crate) const GET_AGENT_SQL: &str = concat!(
     "SELECT ",
     agent_columns!(""),
     " FROM agents WHERE id = $1 AND (
         (user_id = $2 AND tenant_id = $3)
         OR is_system = TRUE
-        OR id IN (SELECT agent_id FROM agent_assignments WHERE user_id = $2)
+        OR id IN (SELECT agent_id FROM agent_assignments WHERE user_id = $2 AND is_member = TRUE)
     )"
 );
 
@@ -991,21 +1012,9 @@ pub(crate) const UPDATE_AGENT_SQL: &str = r"
 pub(crate) const AGENT_OWNED_SQL: &str =
     "SELECT 1 FROM agents WHERE id = $1 AND user_id = $2 AND tenant_id = $3";
 
-/// The agent a user's own agent was forked from (NULL when it is no fork);
-/// no row when the user does not own the agent in the tenant.
-pub(crate) const OWNED_AGENT_FORKED_FROM_SQL: &str =
-    "SELECT forked_from FROM agents WHERE id = $1 AND user_id = $2 AND tenant_id = $3";
-
 /// Delete a user's own agent.
 pub(crate) const DELETE_AGENT_SQL: &str =
     "DELETE FROM agents WHERE id = $1 AND user_id = $2 AND tenant_id = $3";
-
-/// Whether the caller can reach an agent: one of their tenant, or a system
-/// agent. System agents are pinned to the seed tenant but exposed to every
-/// tenant through the catalogue, so usage, favourites and selection accept
-/// them unconditionally.
-pub(crate) const AGENT_REACHABLE_SQL: &str =
-    "SELECT 1 FROM agents WHERE id = $1 AND (tenant_id = $2 OR is_system = TRUE)";
 
 /// Count one use of an agent.
 pub(crate) const RECORD_USAGE_SQL: &str = r"
@@ -1050,13 +1059,15 @@ pub(crate) const DESELECT_AGENT_SQL: &str = r"
     WHERE user_id = $1 AND tenant_id = $2 AND selected_agent_id IS NOT NULL
 ";
 
-/// The agent a user selected in the tenant.
+/// The agent a user selected in the tenant, while they can still read it.
 pub(crate) const GET_ACTIVE_AGENT_SQL: &str = concat!(
     "SELECT ",
     agent_columns!("c."),
     " FROM agents c
     JOIN tenant_users tu ON c.id = tu.selected_agent_id
-    WHERE tu.user_id = $1 AND tu.tenant_id = $2"
+    WHERE tu.user_id = $1 AND tu.tenant_id = $2
+    AND (c.is_system = TRUE OR c.user_id = $1
+        OR c.id IN (SELECT agent_id FROM agent_assignments WHERE user_id = $1 AND is_member = TRUE))"
 );
 
 mod system_agent_sql;
@@ -1106,27 +1117,21 @@ pub(crate) const LIST_ASSIGNMENTS_FOR_TENANT_SQL: &str = r"
 /// The fork-on-edit statements (carnet#1096), run by `impl_agent_lifecycle!`.
 pub(crate) mod fork_sql;
 
-/// Hide an agent from a user's list.
-pub(crate) const HIDE_AGENT_SQL: &str = r"
-    INSERT INTO user_agent_preferences (id, user_id, agent_id, is_hidden, created_at)
-    VALUES ($1, $2, $3, TRUE, $4)
-    ON CONFLICT (user_id, agent_id) DO UPDATE SET is_hidden = TRUE
-";
+/// What a delete does with what runs on the agent, run by `impl_agent_lifecycle!`.
+pub(crate) mod release;
+pub use release::agent_cannot_answer_a_group;
 
-/// Show a hidden agent again. `user_agent_preferences` has no tenant column:
-/// the hidden set is a per-user preference and the handler gates the tenant.
-pub(crate) const SHOW_AGENT_SQL: &str =
-    "DELETE FROM user_agent_preferences WHERE agent_id = $1 AND user_id = $2 AND is_hidden = TRUE";
+mod hidden_sql;
+pub(crate) use hidden_sql::{HIDE_AGENT_SQL, LIST_HIDDEN_AGENTS_SQL, SHOW_AGENT_SQL};
 
-/// The agents of the tenant a user hid, by title.
-pub(crate) const LIST_HIDDEN_AGENTS_SQL: &str = concat!(
-    "SELECT ",
-    agent_columns!("c."),
-    " FROM agents c
-    INNER JOIN user_agent_preferences ucp ON c.id = ucp.agent_id
-    WHERE ucp.user_id = $1 AND ucp.is_hidden = TRUE AND c.tenant_id = $2
-    ORDER BY c.title"
-);
+mod ended_membership_sql;
+pub(crate) use ended_membership_sql::{
+    CLEAR_UNREADABLE_SELECTIONS_SQL, DETACH_UNREADABLE_CONVERSATIONS_SQL, END_SELF_JOINS_SQL,
+    REPOINT_GROUP_SQL, SELF_JOINED_GROUPS_SQL,
+};
+
+/// The error of a write that names an agent deleted since its check.
+pub(crate) mod reference;
 
 /// An agent by id alone, for the version snapshot.
 pub(crate) const AGENT_BY_ID_SQL: &str =

@@ -85,9 +85,7 @@ impl McpTool<dyn ToolRuntime> for ActivateAgentTool {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::invalid_input("Missing required parameter: agent_id"))?;
 
-            let agent = activate_visible_agent(&ctx, agent_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to activate coach: {e}")))?;
+            let agent = activate_visible_agent(&ctx, agent_id, tenant_id).await?;
 
             agent.map_or_else(
                 || {
@@ -145,10 +143,7 @@ impl McpTool<dyn ToolRuntime> for DeactivateAgentTool {
             let tenant_id = TenantId::from_uuid(ctx.require_tenant()?);
 
             let manager = ctx.resources.agents_manager();
-            let deactivated = manager
-                .deactivate_agent(user_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to deactivate coach: {e}")))?;
+            let deactivated = manager.deactivate_agent(user_id, tenant_id).await?;
 
             ok_typed("deactivate_agent", DeactivateAgentResult { deactivated })
         }
@@ -200,10 +195,7 @@ impl McpTool<dyn ToolRuntime> for GetActiveAgentTool {
             let tenant_id = TenantId::from_uuid(ctx.require_tenant()?);
 
             let manager = ctx.resources.agents_manager();
-            let agent = manager
-                .get_active_agent(user_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to get active coach: {e}")))?;
+            let agent = manager.get_active_agent(user_id, tenant_id).await?;
 
             let payload = active_agent_payload(agent.as_ref());
             ok_typed("get_active_agent", apply_format(payload, format))

@@ -27,6 +27,7 @@ use pierre_config::environment::ServerConfig;
 use pierre_core::constants::{error_messages, limits, tiers};
 use pierre_core::error_helpers::{user_state_error, validation_error};
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::agents::first_athlete_facing;
 use pierre_core::models::{
     normalize_email, InvitationKind, PreApprovedEmail, SessionRefreshToken, Tenant, TenantId, User,
     UserStatus,
@@ -37,7 +38,6 @@ use pierre_runtime_context::DataContext;
 use crate::admin_mail::PendingSignupMail;
 use crate::admin_settings::get_auto_approval_settings;
 use crate::analytics::{analytics, cache_user_email, hash_id};
-use crate::default_agent::first_athlete_facing;
 use crate::import_tombstones::{email_held, pending_email_tombstone};
 use crate::invitation::settle_coach_seat;
 use crate::link_token::split_link_token;

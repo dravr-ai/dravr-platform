@@ -23,15 +23,18 @@
 //! hand back a group with fewer fields than the by-id read does.
 
 mod sql;
+mod writes;
 
 pub(crate) use sql::{
     ARCHIVE_GROUP_SQL, ATTACH_COACH_TO_COACHLESS_GROUP_SQL, COUNT_GROUPS_FOR_OWNER_SQL,
     DEACTIVATE_GROUP_INVITES_SQL, FIND_GROUPS_FOR_USER_AND_AGENT_SQL, GET_GROUP_BY_CHANNEL_SQL,
     GET_GROUP_SQL, INSERT_GROUP_IF_ABSENT_SQL, INSERT_GROUP_SQL, LIST_ACTIVE_GROUPS_FOR_TENANT_SQL,
     LIST_ATHLETES_COACHED_BY_SQL, LIST_COACHLESS_GROUPS_OWNED_BY_SQL, LIST_GROUPS_COACHED_BY_SQL,
-    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, LIST_MEMBER_GROUPS_SQL,
-    RELEASE_GROUP_MEMBERS_SQL, SET_GROUP_COACH_USER_SQL, UPDATE_GROUP_SQL,
+    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, LIST_MEMBER_GROUPS_SQL, LOCK_GROUP_SQL,
+    MOVE_GROUP_CONVERSATIONS_SQL, RELEASE_GROUP_MEMBERS_SQL, SET_GROUP_COACH_USER_SQL,
+    UPDATE_GROUP_SQL,
 };
+pub(crate) use writes::impl_group_writes;
 
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
@@ -85,6 +88,9 @@ where
 /// [`super::uuid_columns`] (`SqliteRow` + `TextUuid`, `PgRow` + `NativeUuid`).
 /// The decoders read every uuid through the codec and everything else through
 /// sqlx, so they are written once here and specialised per expansion.
+///
+/// The two writes that name a group's agent are the inherent methods
+/// [`impl_group_writes`] emits, which the shell invokes beside this one.
 ///
 /// The body names its consts, helpers and types unqualified, so the invoking
 /// shell must `use` every one of them.
@@ -290,37 +296,6 @@ macro_rules! impl_coaching_group_repository {
             })
         }
 
-        impl $ty {
-            /// Insert `group` under its own id with `sql` ([`INSERT_GROUP_SQL`]
-            /// or [`INSERT_GROUP_IF_ABSENT_SQL`]): how many rows it wrote.
-            async fn insert_group(
-                &self,
-                sql: &str,
-                tenant_id: TenantId,
-                group: &CoachingGroup,
-            ) -> AppResult<u64> {
-                Ok(sqlx::query(sql)
-                    .bind($ids::bind(group.id))
-                    .bind(tenant_id.to_string())
-                    .bind(&group.name)
-                    .bind(&group.description)
-                    .bind(&group.agent_id)
-                    .bind($ids::bind(group.owner_id))
-                    .bind(group.peer_data_sharing)
-                    .bind(group.max_members)
-                    .bind(&group.channel_type)
-                    .bind(&group.channel_chat_id)
-                    .bind(group.respond_mode.as_str())
-                    .bind(group.digest_mode.as_str())
-                    .bind(Timestamp::now())
-                    .bind($ids::bind_opt(group.coach_user_id))
-                    .execute(self.pool())
-                    .await
-                    .map_err(|e| AppError::database(format!("Failed to create group: {e}")))?
-                    .rows_affected())
-            }
-        }
-
         #[async_trait::async_trait]
         impl CoachingGroupRepository for $ty {
             // -- Group CRUD --
@@ -494,23 +469,12 @@ macro_rules! impl_coaching_group_repository {
                 group_id: &str,
                 tenant_id: TenantId,
                 request: &UpdateGroupRequest,
+                chooser: Option<Uuid>,
             ) -> AppResult<Option<CoachingGroup>> {
-                let result = sqlx::query(UPDATE_GROUP_SQL)
-                    .bind(&request.name)
-                    .bind(&request.description)
-                    .bind(&request.agent_id)
-                    .bind(request.peer_data_sharing)
-                    .bind(request.respond_mode.map(|m| m.as_str()))
-                    .bind(request.digest_mode.map(|m| m.as_str()))
-                    .bind(request.is_active)
-                    .bind(Timestamp::now())
-                    .bind($ids::bind_text(group_id)?)
-                    .bind(tenant_id.to_string())
-                    .execute(self.pool())
-                    .await
-                    .map_err(|e| AppError::database(format!("Failed to update group: {e}")))?;
-
-                if result.rows_affected() == 0 {
+                if !self
+                    .write_group_update(group_id, tenant_id, request, chooser)
+                    .await?
+                {
                     return Ok(None);
                 }
 

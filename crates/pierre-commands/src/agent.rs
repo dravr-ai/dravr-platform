@@ -261,7 +261,7 @@ pub(crate) enum AgentBinding {
     /// conversation rebound.
     Personal,
     /// A group conversation: the named group's agent changed and the
-    /// conversation rebound.
+    /// conversation follows it.
     Group(String),
     /// A group conversation whose settings the caller may not change.
     Refused,
@@ -277,7 +277,8 @@ pub(crate) enum AgentBinding {
 /// [`bind_conversation_agent`]), so the agent answers from the next message
 /// on. In a group conversation the agent becomes the group's — a settings
 /// change, so only an owner or admin of that group may make it — and the
-/// conversation rebinds the same way.
+/// conversation is left bound to none, so it follows the group's agent from
+/// then on.
 pub(crate) async fn bind_agent(
     ctx: &PlatformCommandContext,
     agent: &Agent,
@@ -291,7 +292,7 @@ pub(crate) async fn bind_agent(
             .tenants
             .set_selected_agent(ctx.tenant_id, ctx.user_id, Some(agent_id))
             .await?;
-        bind_conversation_agent(ctx, agent_id).await?;
+        bind_conversation_agent(ctx, Some(agent_id)).await?;
         record_slash_selection(ctx, agent_id).await;
         return Ok(AgentBinding::Personal);
     }
@@ -313,11 +314,12 @@ pub(crate) async fn bind_agent(
 
     require_athlete_facing(agent)?;
     update_group_agent(ctx, &group.id.to_string(), group.tenant_id, agent_id).await?;
-    bind_conversation_agent(ctx, agent_id).await?;
+    bind_conversation_agent(ctx, None).await?;
     Ok(AgentBinding::Group(group.name))
 }
 
-/// Point the conversation the command was typed in at `agent_id`.
+/// Point the conversation the command was typed in at `agent_id`, or at none:
+/// a room's, which then runs its group's agent.
 ///
 /// The selection pointer alone reaches only conversations opened *after* it:
 /// a web thread bound at creation kept its old agent for as long as it lived,
@@ -328,7 +330,7 @@ pub(crate) async fn bind_agent(
 /// button, the catalogue read) has nothing to bind.
 async fn bind_conversation_agent(
     ctx: &PlatformCommandContext,
-    agent_id: &str,
+    agent_id: Option<&str>,
 ) -> Result<(), AppError> {
     let Some(conversation_id) = ctx.conversation_id.as_deref() else {
         return Ok(());
@@ -344,10 +346,10 @@ async fn bind_conversation_agent(
     else {
         return Ok(());
     };
-    if conversation.agent_id.as_deref() == Some(agent_id) {
+    if conversation.agent_id.as_deref() == agent_id {
         return Ok(());
     }
-    chat.set_conversation_agent_id(conversation_id, Some(agent_id), ctx.conversation_tenant_id)
+    chat.set_conversation_agent_id(conversation_id, agent_id, ctx.conversation_tenant_id)
         .await?;
     Ok(())
 }
@@ -589,7 +591,7 @@ async fn update_group_agent(
     ctx.ctx
         .repos()
         .groups
-        .update_group(group_id, group_tenant_id, &update)
+        .update_group(group_id, group_tenant_id, &update, Some(ctx.user_id))
         .await?
         .ok_or_else(|| AppError::not_found(format!("Group {group_id}")))?;
 

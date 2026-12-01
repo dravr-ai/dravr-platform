@@ -86,8 +86,7 @@ impl McpTool<dyn ToolRuntime> for HideAgentTool {
         let manager = ctx.resources.agents_manager();
         let success = manager
             .hide_agent(agent_id, user_id, TenantId::from_uuid(ctx.require_tenant()?))
-            .await
-            .map_err(|e| AppError::internal(format!("Failed to hide coach: {e}")))?;
+            .await?;
 
         if success {
             ok_typed(
@@ -160,10 +159,7 @@ impl McpTool<dyn ToolRuntime> for ShowAgentTool {
                 .ok_or_else(|| AppError::invalid_input("Missing required parameter: agent_id"))?;
 
             let manager = ctx.resources.agents_manager();
-            let success = manager
-                .show_agent(agent_id, ctx.user_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to show coach: {e}")))?;
+            let success = manager.show_agent(agent_id, ctx.user_id).await?;
 
             ok_typed(
                 "show_agent",
@@ -222,10 +218,7 @@ impl McpTool<dyn ToolRuntime> for ListHiddenAgentsTool {
             let tenant_id = TenantId::from_uuid(ctx.require_tenant()?);
 
             let manager = ctx.resources.agents_manager();
-            let agents = manager
-                .list_hidden_agents(user_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to list hidden coaches: {e}")))?;
+            let agents = manager.list_hidden_agents(user_id, tenant_id).await?;
 
             let payload = list_hidden_agents_payload(&agents);
             ok_typed("list_hidden_agents", apply_format(payload, format))

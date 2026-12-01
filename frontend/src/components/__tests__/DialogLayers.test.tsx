@@ -107,7 +107,7 @@ const CASES: Array<{ name: string; title: string; dialog: (open: boolean, close:
         onSubmit={vi.fn()}
         onClose={close}
         isSubmitting={false}
-        submitError={false}
+        submitError={null}
       />
     ),
   },

@@ -23,7 +23,7 @@
 //! was seeded last; skipping coach-facing ones is what keeps a newly seeded
 //! coach tool from becoming every athlete's default.
 
-use pierre_core::models::agents::Agent;
+use pierre_core::models::agents::{first_athlete_facing, Agent};
 
 /// Catalogue handle of the agent a coach who does not train holds for their
 /// own thread (dravr-contremaitre `prompts/agents/coaching/roster-agent`).
@@ -45,12 +45,6 @@ pub const RECOVERY_AGENT_HANDLE: &str = "recovery-agent";
 /// Catalogue handle of the Mobility agent: offered, unticked, to an athlete
 /// who does strength work ([`crate::team_rules`]).
 pub const MOBILITY_AGENT_HANDLE: &str = "mobility-agent";
-
-/// The first agent an athlete may be answered by.
-#[must_use]
-pub fn first_athlete_facing(system: &[Agent]) -> Option<&Agent> {
-    system.iter().find(|agent| !agent.is_coach_facing())
-}
 
 /// The roster agent, when the catalogue has it.
 #[must_use]
@@ -132,10 +126,6 @@ mod tests {
         assert_eq!(
             own_thread_default(&catalogue(), false).as_deref(),
             Some(ENDURANCE)
-        );
-        assert_eq!(
-            first_athlete_facing(&catalogue()).map(|a| a.id.to_string()),
-            Some(ENDURANCE.to_owned())
         );
     }
 

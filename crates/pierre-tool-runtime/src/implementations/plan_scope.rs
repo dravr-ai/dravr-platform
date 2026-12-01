@@ -436,7 +436,8 @@ pub async fn resolve_plan_scope(
             request.context,
             request.conversation,
             request.arg_agent.take(),
-        ),
+        )
+        .await?,
         tenant: request.requester_tenant,
         user_id: request.context.user_id,
     };

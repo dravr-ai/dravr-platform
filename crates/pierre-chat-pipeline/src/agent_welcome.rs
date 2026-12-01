@@ -66,6 +66,7 @@ use pierre_core::transport::TransportPolicy;
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::RepositoryRegistry;
 use pierre_services::agents::meets_prerequisites;
+use pierre_services::answering_agent::answering_agent;
 use pierre_services::first_run::{FirstRun, MEET_TEAM};
 use pierre_services::units::resolve_user_units;
 use pierre_services::use_case_rank::{rank_for_athlete, rotation_for, worded, MAX_STARTERS};
@@ -97,7 +98,7 @@ pub struct WelcomeTarget<'a> {
     pub conversation_tenant_id: TenantId,
     /// The agent that speaks.
     pub agent_id: &'a str,
-    /// Tenant the agent resolves in for this athlete.
+    /// The athlete's own tenant, where their state and team are read.
     pub agent_tenant_id: TenantId,
     /// Locale the greeting, title, role and starters are written in.
     pub locale: &'a str,
@@ -517,9 +518,9 @@ fn use_case_starter(
 /// `Ok(None)`, with nothing written, when the agent has already been
 /// introduced in this thread, when a guided flow owns the thread (its opener
 /// is the thread's first word, and the agent's first reply introduces it as
-/// before), when the agent is not one this athlete can see, when it has no
-/// title to introduce itself by, or when the string catalogue holds no
-/// greeting to say it with.
+/// before), when the agent is not the one that answers this athlete in the
+/// thread ([`answering_agent`]), when it has no title to introduce itself by,
+/// or when the string catalogue holds no greeting to say it with.
 ///
 /// After the row lands the member's read marker moves past it — every bind
 /// puts the athlete in front of the thread — and a group-bound row is fanned
@@ -641,9 +642,9 @@ async fn record_shown(
 type Welcome = AppResult<Option<(WelcomeText, TransportPolicy)>>;
 
 /// The words of `target.agent_id`'s welcome in `target.locale`, and the
-/// policy the row must be stamped with; `None` when the agent is not one
-/// this athlete can see, has no title, or the string catalogue holds no
-/// greeting to say it with.
+/// policy the row must be stamped with; `None` when the agent is not the one
+/// that answers this athlete there, has no title, or the string catalogue
+/// holds no greeting to say it with.
 ///
 /// Boxed rather than `async fn` so its body is compiled once, not again in
 /// every codegen unit that awaits it (binary size).
@@ -654,21 +655,22 @@ fn welcome_text<'a>(
     user: Uuid,
 ) -> Pin<Box<dyn Future<Output = Welcome> + Send + 'a>> {
     Box::pin(async move {
-        let Some((canonical, localized)) = localized_agent(
+        let answering = answering_agent(
             repos,
-            target.agent_id,
-            user,
-            target.agent_tenant_id,
-            target.locale,
+            target.conversation,
+            target.user_id,
+            target.conversation_tenant_id,
         )
-        .await?
+        .await?;
+        let Some(canonical) = answering.filter(|agent| agent.id.to_string() == target.agent_id)
         else {
             info!(
                 agent_id = target.agent_id,
-                "agent not visible to the athlete; no welcome"
+                "the agent does not answer the athlete there; no welcome"
             );
             return Ok(None);
         };
+        let localized = localized_agent(repos, &canonical, target.locale).await?;
         let Some(title) = display_title(Some(&localized.title), &canonical.title) else {
             warn!(
                 agent_id = target.agent_id,
@@ -771,28 +773,22 @@ async fn choose_starters(
     (starters, ranked.policy)
 }
 
-/// `agent_id` as `user` sees it — canonical, and translated into `locale` —
-/// or `None` when it is not an agent they can see.
+/// `canonical` translated into `locale`.
 ///
 /// One read for the welcome and for resolving a tapped starter, so the
 /// examples a postback indexes are the ones the welcome offered.
 pub(crate) async fn localized_agent(
     repos: &RepositoryRegistry,
-    agent_id: &str,
-    user: Uuid,
-    tenant_id: TenantId,
+    canonical: &Agent,
     locale: &str,
-) -> AppResult<Option<(Agent, Agent)>> {
-    let Some(canonical) = repos.agents.get_by_id(agent_id, user, tenant_id).await? else {
-        return Ok(None);
-    };
+) -> AppResult<Agent> {
     let mut localized = [canonical.clone()];
     repos
         .agents
         .translate_agents(&mut localized, locale)
         .await?;
     let [localized] = localized;
-    Ok(Some((canonical, localized)))
+    Ok(localized)
 }
 
 /// An agent's Example Inputs as starters: whitespace collapsed, blanks

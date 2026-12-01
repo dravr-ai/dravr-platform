@@ -398,8 +398,10 @@ async fn world() -> World {
         &[(&alex, true), (&ben, false)],
     )
     .await;
-    let dana_group = squad(&res, (&dana, &agent, "Dana's squad"), &[(&eve, true)]).await;
-    let finn_group = squad(&res, (&finn, &agent, "Finn's squad"), &[(&gus, true)]).await;
+    let danas = group_agent(&res, &dana).await;
+    let dana_group = squad(&res, (&dana, &danas, "Dana's squad"), &[(&eve, true)]).await;
+    let finns = group_agent(&res, &finn).await;
+    let finn_group = squad(&res, (&finn, &finns, "Finn's squad"), &[(&gus, true)]).await;
 
     let (alex_first, alex_first_message) = reply_with_claims(&res, casey_group, &alex).await;
     let (ben_reply, _) = agent_reply(&res, casey_group, &ben, "Ben, rest today.").await;

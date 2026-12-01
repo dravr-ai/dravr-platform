@@ -194,6 +194,9 @@ pub mod agent_store;
 /// Agent lifecycle operations: prerequisites, assignments, and generation
 pub mod agents;
 
+/// Which agent may answer in a conversation: its bound agent while its owner can read it, else its room's.
+pub mod answering_agent;
+
 /// Commitment sweep: counts due athlete commitments against real activity data
 /// and hands the verdict to a reporter for delivery.
 pub mod commitment_sweep;

@@ -540,13 +540,24 @@ mod messaging_welcome {
             "fixture precondition: the room thread names its group"
         );
         assert_eq!(
-            conversation.agent_id.as_deref(),
-            Some(group.agent_id.as_str()),
-            "fixture precondition: the thread and the group name the created agent"
+            conversation.agent_id, None,
+            "the thread is bound to no agent of its own, so it runs the group's"
         );
-        // The next inbound rebinds the room thread to the member's own
-        // selection, which is none here: the room's agent comes from the
-        // group.
+        let running = e2e
+            .resources
+            .common
+            .repos
+            .agents
+            .get_group_agent(&group.agent_id, &room.group_id.to_string())
+            .await
+            .unwrap()
+            .expect("the group's agent is stored");
+        assert_eq!(
+            running.title, "Hill Agent",
+            "fixture precondition: the group runs the created agent"
+        );
+        // The next inbound takes the member's own selection, which is none
+        // here: the room's agent comes from the group.
 
         room.send_room_reply_to_bot(&owner, "how many hill repeats this week?")
             .await;

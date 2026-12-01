@@ -50,6 +50,7 @@ use pierre_mcp_server::routes::chat::{
     TurnResponse,
 };
 use pierre_services::admin_ops;
+use pierre_services::answering_agent;
 use pierre_services::trainingpeaks_accounts::revoke_roster_for_coach_connection;
 use serde_json::json;
 use std::sync::Arc;
@@ -854,6 +855,10 @@ async fn group_create_in_a_fresh_thread_binds_it_to_the_new_group() {
     let agent_id = seed_selected_agent(&resources, user_id, tenant_id, "Club Coach").await;
     let router = ChatRoutes::routes(Arc::clone(&resources));
     let conv = create_conversation(router.clone(), &auth).await;
+    // Selected after the thread was bound: neither the thread nor the room it
+    // becomes answers with it, so no group created there runs it.
+    let selected = seed_selected_agent(&resources, user_id, tenant_id, "Other Coach").await;
+    assert_ne!(selected, agent_id);
     let (events, _guard) = capture_notify();
 
     let reply = send(router.clone(), &auth, &conv, "/group create Sunday Runners").await;
@@ -889,7 +894,7 @@ async fn group_create_in_a_fresh_thread_binds_it_to_the_new_group() {
         format!("/group invite {group_id}"),
         "the button names the group it invites to"
     );
-    assert_eq!(thread.agent_id.as_deref(), Some(agent_id.as_str()));
+    assert_eq!(thread.agent_id, None, "the room follows its group's agent");
     assert_eq!(thread.title, "Sunday Runners");
     let group = repos
         .groups
@@ -934,8 +939,24 @@ async fn group_create_in_a_fresh_thread_binds_it_to_the_new_group() {
         .await
         .unwrap()
         .unwrap();
-    assert!(second_record.group_id.is_some_and(|g| g != group_id));
-    assert_eq!(second_record.agent_id.as_deref(), Some(agent_id.as_str()));
+    assert_eq!(
+        second_record.agent_id, None,
+        "the room follows its group's agent"
+    );
+    let second_group = second_record
+        .group_id
+        .expect("the second conversation is its group's room");
+    assert_ne!(second_group, group_id, "the second room is the new group's");
+    let second_group = repos
+        .groups
+        .get_group(&second_group, tenant_id)
+        .await
+        .unwrap()
+        .expect("the second group exists");
+    assert_eq!(
+        second_group.agent_id, agent_id,
+        "bug: a group created in a room does not run the agent the room runs"
+    );
     let unchanged = repos
         .chat
         .get_conversation(&conv, &user_id.to_string(), tenant_id)
@@ -1018,7 +1039,7 @@ async fn group_create_in_a_thread_with_history_files_a_group_conversation_beside
         .unwrap();
     assert_eq!(group.name, "Evening Club");
     assert_eq!(group.agent_id, agent_id);
-    assert_eq!(record.agent_id.as_deref(), Some(agent_id.as_str()));
+    assert_eq!(record.agent_id, None, "the room follows its group's agent");
     assert_eq!(
         record.model, MODEL,
         "the group conversation inherits the thread's model"
@@ -1145,6 +1166,94 @@ async fn group_create_in_a_group_chat_moves_the_creator_and_its_answer_to_the_ne
         !body.contains("First Club"),
         "the invite is never for the room the command was typed in: {body}"
     );
+}
+
+/// `/group create` in a room answered by an agent the caller cannot read is
+/// never refused for it: the group runs the caller's own selection while they
+/// read it, else the catalogue's default.
+#[tokio::test]
+async fn group_create_in_a_room_on_an_unreadable_agent_runs_the_callers_own_or_the_default() {
+    let resources = create_test_server_resources().await.unwrap();
+    let repos = &resources.common.repos;
+    let (owner_id, owner_tenant, _owner_auth) =
+        seed_user_tenant(&resources, "unread-owner@test.com", "professional").await;
+    let private = seed_selected_agent(&resources, owner_id, owner_tenant, "Trail Coach").await;
+    let house = publish_catalogue_agent(repos, owner_id, owner_tenant, "House Agent", "You coach.")
+        .await
+        .to_string();
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+
+    for selection in ["own", "none", "unreadable"] {
+        // A group each: it holds its owner and one athlete.
+        let (group_id, code) = seed_group_with_invite(
+            &resources,
+            owner_id,
+            owner_tenant,
+            &private,
+            GroupInviteKind::Member,
+        )
+        .await;
+        let (member, tenant, auth) = seed_user_tenant(
+            &resources,
+            &format!("unread-{selection}@test.com"),
+            "professional",
+        )
+        .await;
+        let conv = create_conversation(router.clone(), &auth).await;
+        send(router.clone(), &auth, &conv, &format!("/group join {code}")).await;
+        let expected = match selection {
+            "own" => seed_selected_agent(&resources, member, tenant, "Own Coach").await,
+            "unreadable" => {
+                repos
+                    .tenants
+                    .set_selected_agent(tenant, member, Some(&private))
+                    .await
+                    .unwrap();
+                house.clone()
+            }
+            _ => house.clone(),
+        };
+        let user = member.to_string();
+        let room = repos
+            .chat
+            .find_group_conversation(&user, tenant, &group_id.to_string())
+            .await
+            .unwrap()
+            .expect("joining files the member's room");
+        assert_eq!(
+            answering_agent::answering_agent(repos, &room, &user, tenant)
+                .await
+                .unwrap()
+                .map(|agent| agent.id.to_string()),
+            Some(private.clone()),
+            "fixture precondition: the group's agent answers the room"
+        );
+        assert!(
+            repos
+                .agents
+                .get_by_id(&private, member, tenant)
+                .await
+                .unwrap()
+                .is_none(),
+            "fixture precondition: the member cannot read it"
+        );
+
+        let reply = send(router.clone(), &auth, &room.id, "/group create Mine").await;
+        let created = repos
+            .groups
+            .list_groups_for_user(member)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|group| group.name == "Mine")
+            .unwrap_or_else(|| {
+                panic!(
+                    "bug: refused with selection {selection}: {}",
+                    reply.assistant.message.content
+                )
+            });
+        assert_eq!(created.agent_id, expected, "selection {selection}");
+    }
 }
 
 #[tokio::test]
@@ -1513,7 +1622,17 @@ async fn group_join_by_code_adds_the_member_and_files_their_group_conversation()
         record.group_id.as_deref(),
         Some(group_id.to_string().as_str())
     );
-    assert_eq!(record.agent_id.as_deref(), Some(agent_id.as_str()));
+    assert_eq!(record.agent_id, None, "the room follows its group's agent");
+    let group = repos
+        .groups
+        .get_group(&group_id.to_string(), owner_tenant)
+        .await
+        .unwrap()
+        .expect("the group exists");
+    assert_eq!(
+        group.agent_id, agent_id,
+        "the group runs the owner's agent, so the member's room does"
+    );
     assert_eq!(record.model, MODEL);
 
     // Joining twice names the group and files nothing more.

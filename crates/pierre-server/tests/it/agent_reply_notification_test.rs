@@ -524,7 +524,7 @@ async fn a_group_member_reads_the_groups_agent_in_their_own_language() {
                 tenant_id: group_tenant.to_string(),
                 name: "Saturday long run".to_owned(),
                 description: None,
-                agent_id: agent_id.clone(),
+                agent_id,
                 owner_id: owner.id,
                 coach_user_id: None,
                 peer_data_sharing: false,
@@ -562,8 +562,8 @@ async fn a_group_member_reads_the_groups_agent_in_their_own_language() {
             .unwrap();
     }
 
-    // The member's row of the room, bound to the group's agent the way the
-    // room's forge binds it.
+    // The member's row of the room, bound to no agent of its own, as joining
+    // the group files it: the group's agent answers there.
     let conversation = repos
         .chat
         .create_conversation(
@@ -571,7 +571,7 @@ async fn a_group_member_reads_the_groups_agent_in_their_own_language() {
             group_tenant,
             "Squad room",
             "mock-model",
-            Some(&agent_id),
+            None,
             Some(&group_id.to_string()),
         )
         .await
