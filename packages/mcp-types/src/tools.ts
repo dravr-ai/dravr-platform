@@ -669,7 +669,7 @@ export interface GetGroupMemberPlanStatusParams {
 
 
 /**
- * The athlete's lab results, clinical records, glucose or cycle tracking, as far as they let AI read them
+ * The athlete's lab results, vital signs, reports, medications, conditions, allergies, immunizations, procedures, other clinical records, glucose or cycle tracking, as far as they let AI read them
  */
 export interface GetHealthRecordsParams {
 
@@ -682,7 +682,7 @@ export interface GetHealthRecordsParams {
   /** 'json' (default) or 'toon' (compact). */
   format?: string;
 
-  /** labs, clinical, glucose (mg/dL) or self_reports (cycle tracking) */
+  /** labs, clinical, glucose (mg/dL), self_reports (cycle tracking), vitals, reports, medications, conditions, allergies, immunizations or procedures */
   kind: string;
 
   /** Max records, 1-200 (default 50) */
