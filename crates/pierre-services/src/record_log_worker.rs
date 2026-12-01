@@ -71,8 +71,8 @@ use pierre_core::models::{GrantEvent, OAuthGrantEvent};
 use pierre_database::repositories::{
     subject_hash, AccountDeletionRepository, AgentRecordOutboxRow, AgentWrittenRecordRepository,
     ClinicalReviewOutboxRow, ContentNamedFile, ImportTombstoneRepository,
-    OAuthGrantEventRepository, ReceiptAnchor, UploadHolder, UserRepository, WorkerRunRepository,
-    MAX_GRANT_RECEIPT_ATTEMPTS,
+    OAuthGrantEventRepository, ReceiptAnchor, ReviewDecision as StoredDecision, UploadHolder,
+    UserRepository, WorkerRunRepository, MAX_GRANT_RECEIPT_ATTEMPTS,
 };
 use pierre_providers::originals::OriginalsStore;
 use tokio::task::AbortHandle;
@@ -717,16 +717,20 @@ impl RecordLogWorker {
             AppError::internal(format!("record_log clinical review {}: {e}", row.id))
         };
         let source = SourceKey::parse(&row.provider).map_err(barrage)?;
-        let decision = match row.review_decision.as_str() {
-            "confirmed" => ReviewDecision::Confirmed,
-            "rejected" => ReviewDecision::Rejected,
-            other => {
-                return Err(AppError::internal(format!(
-                    "clinical record {}: review_decision `{other}`",
-                    row.id
-                )))
-            }
-        };
+        // The stored value is the repository's own spelling of the decision.
+        let decision = [
+            (StoredDecision::Confirmed, ReviewDecision::Confirmed),
+            (StoredDecision::Rejected, ReviewDecision::Rejected),
+        ]
+        .into_iter()
+        .find(|(stored, _)| stored.as_str() == row.review_decision)
+        .map(|(_, logged)| logged)
+        .ok_or_else(|| {
+            AppError::internal(format!(
+                "clinical record {}: review_decision `{}`",
+                row.id, row.review_decision
+            ))
+        })?;
         self.records
             .log_agent_write(
                 &scope,
