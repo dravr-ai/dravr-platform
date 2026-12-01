@@ -105,6 +105,7 @@ pub use turn::{TurnInput, UserMessageResult};
 #[cfg(feature = "tools-verification")]
 use follow_through::persist_verdicts_for_turn;
 use follow_through::{finish_turn_follow_through, FinishTurnInputs};
+use hooks::StoredAs;
 use pierre_core::uuid_utils::parse_uuid;
 use recovery::RecoveryAndPostProcessInputs;
 use turn_frames::{
@@ -119,7 +120,7 @@ use pierre_core::constants::oauth_providers::GARMIN_ATTRIBUTION;
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
     AddMessageParams, AgentRuntimeContext, CoachingPersona, MemberFitnessSnapshot,
-    UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON, WITHHELD_REPLY_FINISH_REASON,
+    NOTICE_FINISH_REASON, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON, WITHHELD_REPLY_FINISH_REASON,
 };
 use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_llm::config::LlmProviderType;
@@ -484,15 +485,22 @@ fn emit_answer_delivered(
 /// `push_history_row` drop it from later prompts by marker instead of by
 /// pattern-matching prose that is authored remotely in five locales.
 ///
+/// A notice ([`StoredAs::Notice`]) is stamped [`NOTICE_FINISH_REASON`] ahead
+/// of every other stamp: the others keep a row out of later prompts, but only
+/// the notice keeps its reads from carrying forward too (carnet#1937).
+///
 /// Private and extracted purely to keep `run_turn` inside the cognitive-
 /// complexity budget; it adds no public API surface.
 const fn persisted_finish_reason<'a>(
+    stored_as: StoredAs,
     leak_replaced: bool,
     capability_claim_unverified: bool,
     stop_stamp: Option<&'static str>,
     model_finish_reason: Option<&'a str>,
 ) -> Option<&'a str> {
-    if leak_replaced {
+    if matches!(stored_as, StoredAs::Notice) {
+        Some(NOTICE_FINISH_REASON)
+    } else if leak_replaced {
         Some(WITHHELD_REPLY_FINISH_REASON)
     } else if capability_claim_unverified {
         // Ranked below the withhold: a withheld row holds platform text the
@@ -875,6 +883,7 @@ async fn answer_stored_turn(
         content: &persisted_assistant_content,
         token_count,
         finish_reason: persisted_finish_reason(
+            hooks.stored_as,
             leak_replaced,
             result.capability_claim_unverified,
             stop_stamp,
@@ -898,7 +907,7 @@ async fn answer_stored_turn(
     }
     // A platform turn's tool rounds land now that its reply is admitted,
     // ahead of the reply drawn from them.
-    tool_rounds.persist_held().await;
+    tool_rounds.persist_held(hooks.stored_as).await;
     let (assistant_message, updated_conversation) = science_notes
         .told_once(stages::persistence::persist_assistant_response_about(
             database,

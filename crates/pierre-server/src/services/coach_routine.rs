@@ -44,7 +44,7 @@
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Timestamp, Zone};
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_chat_pipeline::stages::platform_markers::defang_athlete_text;
 use pierre_contremaitre::messaging_strings::{
     format_template, MessagingStringsRegistry, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
@@ -171,6 +171,7 @@ impl Firing<'_> {
             // (`DraftRefusal::AsksAboutOthers`): it posts only what grounded.
             admission: ReplyAdmission::Grounded,
             tools,
+            stored_as: StoredAs::Turn,
         }
     }
 

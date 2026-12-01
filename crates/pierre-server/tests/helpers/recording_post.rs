@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_chat_pipeline::{AssistantTurn, ReplyBlock};
 use pierre_core::models::{MessageRecord, TenantId};
 use pierre_core::transport::TransportPolicy;
@@ -41,6 +41,9 @@ pub(crate) struct Asked {
     pub admission: ReplyAdmission,
     /// Whether the turn was offered tools.
     pub tools: ToolOffer,
+    /// How the post's rows were to be kept: a turn, or a notice no later
+    /// turn replays.
+    pub stored_as: StoredAs,
 }
 
 /// A platform post that records what it was asked to post and answers as a
@@ -94,6 +97,7 @@ impl PlatformPost for RecordingPost {
                 .map(|findings| findings.appendix.to_owned()),
             admission: request.admission,
             tools: request.tools,
+            stored_as: request.stored_as,
         });
         self.answers.map(|()| PostedReply {
             answered_by: Some(ANSWERED_BY.to_owned()),

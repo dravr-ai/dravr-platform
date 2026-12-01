@@ -215,7 +215,8 @@ pub(super) async fn resolve_suggestion_tap(
 /// no read stops it. Another participant's own words count as theirs. A legacy
 /// row no read names ([`UNATTRIBUTED_READ_KEY`], carnet#1511 A8) names no
 /// member, and the offer, which reads the turn's carried reads, counts none
-/// for it: it is no read here either, so the offer and the tap agree.
+/// for it: it is no read here either, so the offer and the tap agree. A
+/// notice's reads are none either: no turn replays it (carnet#1937).
 async fn thread_read_another_member(
     ctx: &ChatPipelineContext,
     request: &TurnRequest<'_>,
@@ -235,6 +236,7 @@ async fn thread_read_another_member(
         .await?;
     Ok(reads
         .iter()
+        .filter(|read| !read.notice)
         .map(|read| &read.key)
         .filter(|key| key.as_str() != UNATTRIBUTED_READ_KEY)
         .any(|key| {

@@ -437,6 +437,10 @@ pub async fn resolve_platform_turn(
 /// That rule is in the statement, so `limit` counts only rows the turn may
 /// replay.
 ///
+/// Nor does a notice (a coach's morning brief, carnet#1937), shown in the
+/// transcript but never replayed. That rule is in the statement too, and
+/// [`super::prompt_builder`] drops a notice by its stamp as well.
+///
 /// # Errors
 ///
 /// Returns database errors on message retrieval failure.

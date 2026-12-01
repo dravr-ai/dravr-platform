@@ -23,6 +23,7 @@ use std::iter;
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_chat_pipeline::hooks::StoredAs;
 use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_CHECK_IN_DAILY_PROMPT, KEY_PLATFORM_POST_CHECK_IN_THREE_PER_WEEK_PROMPT,
     KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT,
@@ -487,6 +488,25 @@ async fn an_open_whatsapp_dm_gets_the_check_in() {
     assert!(
         !fx.channel.sent.lock().unwrap().is_empty(),
         "the reply goes out on the DM"
+    );
+}
+
+/// carnet#1937, the control for the brief: a check-in is posted as a turn of
+/// the athlete's thread, which their later turns replay; only the coach's
+/// morning brief is kept as a notice.
+#[tokio::test]
+async fn a_check_in_is_posted_as_a_turn_later_turns_replay() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, _) = athlete(&fx, Some(CheckInCadence::Weekly), None).await;
+
+    fx.run(at(0, 0, 0), at(0, 9, 0)).await;
+
+    let asked = asked_for(&fx, user_id);
+    assert_eq!(asked.len(), 1, "premise: one check-in, one turn: {asked:?}");
+    assert_eq!(
+        asked[0].stored_as,
+        StoredAs::Turn,
+        "bug: a check-in is kept as a notice its athlete's later turns never replay"
     );
 }
 

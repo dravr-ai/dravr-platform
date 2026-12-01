@@ -30,7 +30,7 @@ use std::iter;
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_contremaitre::messaging_strings::{
     format_template, KEY_PLATFORM_POST_MORNING_BRIEF_LINKS,
     KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED, KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING,
@@ -585,6 +585,10 @@ async fn post_brief(
         push: digest.pending() == 0,
         admission: ReplyAdmission::Grounded,
         tools: ToolOffer::Offered,
+        // Shown in the coach's thread, never replayed: its coach reads of
+        // the athletes it lists would otherwise make every later turn there
+        // about them and withhold the coach's own writes (carnet#1937).
+        stored_as: StoredAs::Notice,
     };
     post_to_one(
         resources,

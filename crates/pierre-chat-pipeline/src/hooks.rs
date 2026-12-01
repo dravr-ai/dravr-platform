@@ -171,6 +171,20 @@ pub enum ToolOffer {
     None,
 }
 
+/// How the rows a turn stores are kept in its thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StoredAs {
+    /// As a turn of the conversation, replayed into the turns after it: every
+    /// turn a person sent, and every platform post but one.
+    #[default]
+    Turn,
+    /// As a notice, shown but never replayed: its reply and tool rounds are
+    /// stamped [`pierre_core::models::NOTICE_FINISH_REASON`], so no later
+    /// prompt reads them and none of their reads carries forward. A coach's
+    /// morning brief, posted into their personal thread (carnet#1937).
+    Notice,
+}
+
 /// Bundle of hooks a channel adapter passes to [`super::run`].
 ///
 /// Each hook is optional; when absent, the corresponding stage runs a
@@ -219,6 +233,9 @@ pub struct PipelineHooks<'a> {
     /// over ([`RecordedTurn`]). Absent, the turn stores its question and its
     /// reply unconditionally.
     pub recorded: Option<&'a dyn RecordedTurn>,
+    /// How the rows the turn stores are kept: a turn of the conversation, or
+    /// a notice no later turn replays ([`StoredAs`]).
+    pub stored_as: StoredAs,
 }
 
 impl fmt::Debug for PipelineHooks<'_> {
@@ -249,6 +266,7 @@ impl PipelineHooks<'_> {
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
             recorded: None,
+            stored_as: StoredAs::Turn,
         }
     }
 }

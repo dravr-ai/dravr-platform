@@ -469,6 +469,12 @@ fn push_history_row(
         return;
     }
 
+    // A notice (a coach's morning brief) is shown, never replayed: the turns
+    // after it are not about the athletes it lists (carnet#1937).
+    if msg.is_notice() {
+        return;
+    }
+
     // The Guardian's reply to a tool call it blocked is the platform
     // talking too, but unlike the rows above the fact under it is still true on
     // later turns: what landed did, and the refused action did not. Dropped

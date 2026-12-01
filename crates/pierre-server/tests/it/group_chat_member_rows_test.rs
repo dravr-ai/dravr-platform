@@ -32,6 +32,7 @@ use std::time::Duration as StdDuration;
 
 use async_trait::async_trait;
 use futures_util::stream;
+use pierre_chat_pipeline::hooks::StoredAs;
 use pierre_chat_pipeline::recorders::ChatRepoToolMessageRecorder;
 use pierre_chat_pipeline::TurnOrigin;
 use pierre_core::config::CompactionConfig;
@@ -1054,7 +1055,7 @@ async fn every_round_is_kept_with_every_read_it_made_in_the_link_rows() {
             members_read: BTreeSet::from([CarriedRead::coach(alice, group, coach_id)]),
         })
         .await;
-    recorder.persist_held().await;
+    recorder.persist_held(StoredAs::Turn).await;
 
     let rows = repos
         .chat

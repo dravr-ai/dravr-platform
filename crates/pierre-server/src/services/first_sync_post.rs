@@ -76,7 +76,7 @@ use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_FIRST_SYNC_PROMPT;
 use pierre_core::models::{PostPurpose, TenantId};
 use pierre_providers::backend_resolver;
@@ -193,6 +193,7 @@ impl FirstSyncPoster {
                         push: false,
                         admission: ReplyAdmission::Grounded,
                         tools: ToolOffer::Offered,
+                        stored_as: StoredAs::Turn,
                     },
                 )
                 .await
@@ -221,6 +222,7 @@ impl FirstSyncPoster {
                     push: false,
                     admission: ReplyAdmission::Grounded,
                     tools: ToolOffer::Offered,
+                    stored_as: StoredAs::Turn,
                 },
             )
             .await
