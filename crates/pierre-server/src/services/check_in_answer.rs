@@ -231,6 +231,7 @@ pub(crate) async fn propose_for_answer(
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
             stored_as: StoredAs::Turn,
+            closing: None,
         })
         .await;
     let proposed = posted.is_ok();

@@ -1,5 +1,5 @@
 // ABOUTME: A press on a routine card's button, answered by the platform in one line with no model call
-// ABOUTME: Confirm claims the draft, single use, and creates or changes the routine; Not now discards it
+// ABOUTME: Confirm claims the draft, single use, and creates or changes the routine; a change card's press goes to its own module
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -17,14 +17,14 @@ use pierre_core::errors::AppResult;
 use pierre_core::models::{DraftRefusal, RoutineScope, TenantId, MAX_ACTIVE_CUSTOM_ROUTINES};
 use pierre_core::usage_log::{self, LimitHit};
 use pierre_database::repositories::{
-    is_routine_draft, ClaimOutcome, ROUTINE_BASELINE_DRAFT_ACTION,
+    is_routine_draft, ClaimOutcome, ROUTINE_BASELINE_DRAFT_ACTION, ROUTINE_CHANGE_OFFER_ACTION,
 };
 use pierre_services::user_routines::{self, Change, Owner, Written};
 use tracing::info;
 use uuid::Uuid;
 
 use super::wording::{clock, days_phrase, event_phrase, refusal_line};
-use super::{baseline, parked, report_lapsed, CardChoice, Drafter, Offer, ParkedDraft};
+use super::{baseline, change, parked, report_lapsed, CardChoice, Drafter, Offer, ParkedDraft};
 use crate::ChatPipelineContext;
 
 /// The limit's name in the usage log.
@@ -85,6 +85,14 @@ pub(crate) async fn answer(
     else {
         return unanswerable(ctx, tap, &drafter, token).await;
     };
+    if action.tool_name == ROUTINE_CHANGE_OFFER_ACTION {
+        return change::answer(ctx, tap, choice, &action).await;
+    }
+    if choice == CardChoice::Delete {
+        // Only a change card has a third button: on any other card the
+        // press spends nothing and changes nothing.
+        return Ok(line(KEY_ROUTINES_CARD_GONE));
+    }
     if action.tool_name == ROUTINE_BASELINE_DRAFT_ACTION {
         return baseline::answer(ctx, tap, choice, &action).await;
     }
@@ -104,7 +112,7 @@ pub(crate) async fn answer(
     }
     let resolution = match choice {
         CardChoice::Confirm => "confirmed",
-        CardChoice::NotNow => "denied",
+        CardChoice::NotNow | CardChoice::Delete => "denied",
     };
     let claimed = repos
         .agent_drafts
@@ -154,6 +162,9 @@ async fn unanswerable(
         ClaimOutcome::Expired(action) if action.tool_name == ROUTINE_BASELINE_DRAFT_ACTION => {
             baseline::report_lapsed(&action);
             line(KEY_ROUTINES_CARD_EXPIRED)
+        }
+        ClaimOutcome::Expired(action) if action.tool_name == ROUTINE_CHANGE_OFFER_ACTION => {
+            change::lapsed_press(ctx, tap, &action).await?
         }
         _ => line(KEY_ROUTINES_CARD_GONE),
     })

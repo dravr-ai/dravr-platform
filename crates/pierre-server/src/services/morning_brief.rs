@@ -589,6 +589,7 @@ async fn post_brief(
         // the athletes it lists would otherwise make every later turn there
         // about them and withhold the coach's own writes (carnet#1937).
         stored_as: StoredAs::Notice,
+        closing: None,
     };
     post_to_one(
         resources,

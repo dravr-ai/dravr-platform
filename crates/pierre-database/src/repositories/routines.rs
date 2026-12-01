@@ -55,7 +55,7 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::check_in::CHECK_IN_HOUR;
 use pierre_core::models::{
-    BriefSettings, CheckInCadence, CustomSettings, Routine, RoutineKind, RoutineScope,
+    BriefSettings, CheckInCadence, CustomSettings, Review, Routine, RoutineKind, RoutineScope,
     RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays,
 };
 use uuid::Uuid;
@@ -168,6 +168,19 @@ pub trait RoutineRepository: Send + Sync {
         tenant_id: TenantId,
         owner: Uuid,
         id: Uuid,
+    ) -> AppResult<bool>;
+
+    /// Set where the count of unanswered posts starts on the routine `id`,
+    /// built with the agent, and what its owner answered when asked about
+    /// it. The rest of its settings is read and written back as it stands,
+    /// in one transaction. `false` when `tenant_id` has no such routine
+    /// built with the agent: a built-in's row is never touched.
+    async fn note_review(
+        &self,
+        tenant_id: TenantId,
+        id: Uuid,
+        review: Review,
+        at: Timestamp,
     ) -> AppResult<bool>;
 }
 
@@ -432,6 +445,34 @@ pub(crate) const DELETE_CUSTOM_ROUTINE_SQL: &str = r"
             DELETE FROM routines
             WHERE tenant_id = $1 AND owner_user_id = $2 AND id = $3 AND kind = 'custom'
             ";
+
+/// Lock one custom row for the rest of the transaction, so its settings are
+/// read and written back with nothing in between. It changes nothing.
+pub(crate) const LOCK_CUSTOM_ROUTINE_SQL: &str = r"
+            UPDATE routines SET updated_at_ms = updated_at_ms
+            WHERE tenant_id = $1 AND id = $2 AND kind = 'custom'
+            ";
+
+pub(crate) const CUSTOM_ROUTINE_SETTINGS_SQL: &str = r"
+            SELECT settings FROM routines
+            WHERE tenant_id = $1 AND id = $2 AND kind = 'custom'
+            ";
+
+/// `$3` settings, `$4` now. Nothing of its schedule is written, so its
+/// pending firing stays.
+pub(crate) const SET_CUSTOM_ROUTINE_SETTINGS_SQL: &str = r"
+            UPDATE routines SET settings = $3, updated_at_ms = $4
+            WHERE tenant_id = $1 AND id = $2 AND kind = 'custom'
+            ";
+
+/// The stored `settings` with `review` in place of the one they carried.
+pub(crate) fn reviewed_settings_column(stored: &str, review: Review) -> AppResult<String> {
+    let mut settings: CustomSettings = serde_json::from_str(stored).map_err(|e| {
+        AppError::database(format!("a custom routine's settings are unreadable: {e}"))
+    })?;
+    settings.review = review;
+    custom_settings_column(&settings)
+}
 
 /// The stored `settings` of a routine built with the agent, as JSON.
 pub(crate) fn custom_settings_column(settings: &CustomSettings) -> AppResult<String> {
@@ -836,6 +877,47 @@ macro_rules! impl_routine_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to delete a custom routine: {e}"))
                     })?;
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn note_review(
+                &self,
+                tenant_id: TenantId,
+                id: Uuid,
+                review: Review,
+                at: Timestamp,
+            ) -> AppResult<bool> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to note a routine's review: {e}"))
+                };
+                let mut tx = self.pool().begin().await.map_err(failed)?;
+                sqlx::query(LOCK_CUSTOM_ROUTINE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(id))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                let stored: Option<Option<String>> =
+                    sqlx::query_scalar(CUSTOM_ROUTINE_SETTINGS_SQL)
+                        .bind($ids::bind(tenant_id.as_uuid()))
+                        .bind($ids::bind(id))
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(failed)?;
+                let Some(Some(stored)) = stored else {
+                    return Ok(false);
+                };
+                let settings =
+                    $crate::repositories::routines::reviewed_settings_column(&stored, review)?;
+                let result = sqlx::query(SET_CUSTOM_ROUTINE_SETTINGS_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(id))
+                    .bind(settings)
+                    .bind(at.epoch_millis())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                tx.commit().await.map_err(failed)?;
                 Ok(result.rows_affected() > 0)
             }
         }

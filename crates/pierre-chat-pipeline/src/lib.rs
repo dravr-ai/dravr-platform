@@ -866,7 +866,9 @@ async fn answer_stored_turn(
         &conv,
         plan_was_saved,
         leak_replaced,
-        post_processed.offers,
+        post_processed
+            .offers
+            .worded_in(&persisted_assistant_content),
     )
     .await;
     let content_blocks = next_steps

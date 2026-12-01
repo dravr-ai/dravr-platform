@@ -33,6 +33,20 @@ pub(crate) const USER_WROTE_SINCE_SQL: &str = r"
     INNER JOIN chat_conversations c ON c.id = m.conversation_id
     WHERE c.tenant_id = $1 AND c.user_id = $2 AND m.role = 'user' AND m.created_at >= $3";
 
+/// The `user` rows `$2` wrote themselves after `$3` and up to `$4`, in their
+/// own conversations of the tenant.
+///
+/// A conversation its owner shares holds the words of everyone who writes in
+/// it as `user` rows, so the author is asked as well: a participant's words
+/// are not the owner's. A row from before authors were recorded names none
+/// and is its conversation owner's.
+pub(crate) const USER_WROTE_BETWEEN_SQL: &str = r"
+    SELECT COUNT(*) FROM chat_messages m
+    INNER JOIN chat_conversations c ON c.id = m.conversation_id
+    WHERE c.tenant_id = $1 AND c.user_id = $2 AND m.role = 'user'
+      AND (m.author_user_id = $2 OR m.author_user_id IS NULL)
+      AND m.created_at > $3 AND m.created_at <= $4";
+
 /// The backfill walk over a tenant's assistant replies, oldest first.
 ///
 /// The cursor is resolved in the same statement: `mark` is the cursor

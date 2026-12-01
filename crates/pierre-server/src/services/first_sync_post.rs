@@ -194,6 +194,7 @@ impl FirstSyncPoster {
                         admission: ReplyAdmission::Grounded,
                         tools: ToolOffer::Offered,
                         stored_as: StoredAs::Turn,
+                        closing: None,
                     },
                 )
                 .await
@@ -223,6 +224,7 @@ impl FirstSyncPoster {
                     admission: ReplyAdmission::Grounded,
                     tools: ToolOffer::Offered,
                     stored_as: StoredAs::Turn,
+                    closing: None,
                 },
             )
             .await

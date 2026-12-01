@@ -932,6 +932,37 @@ pub const KEY_ROUTINES_BASELINE_CARD_KEPT_ON: &str = "routines.baseline.card.kep
 /// Key: the line refusing the card to an athlete who shares their training
 /// with a human coach. No placeholders.
 pub const KEY_ROUTINES_BASELINE_CARD_COACHED: &str = "routines.baseline.card.coached";
+/// Key: the first sentence of the card that offers to change a routine its
+/// recipient left unanswered. `{0}` = the routine's title, `{1}` = how many
+/// posts were counted.
+///
+/// Like every string of that card it carries no question mark: the card
+/// rides a routine's own post, and a question mark would make a reply that
+/// asked nothing read as a question.
+pub const KEY_ROUTINES_CHANGE_CARD_LEAD: &str = "routines.change.card.lead";
+/// Key: how to change a scheduled routine, by telling the agent. No
+/// placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_HOW: &str = "routines.change.card.how";
+/// Key: how to change a routine an activity fires. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_HOW_EVENT: &str = "routines.change.card.how_event";
+/// Key: the change card's Pause button. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_PAUSE: &str = "routines.change.card.pause";
+/// Key: the change card's Keep button. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_KEEP: &str = "routines.change.card.keep";
+/// Key: the change card's Delete button. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_DELETE: &str = "routines.change.card.delete";
+/// Key: the line answering Pause. `{0}` = the routine's title.
+pub const KEY_ROUTINES_CHANGE_CARD_PAUSED: &str = "routines.change.card.paused";
+/// Key: the line answering Delete. `{0}` = the routine's title.
+pub const KEY_ROUTINES_CHANGE_CARD_DELETED: &str = "routines.change.card.deleted";
+/// Key: the line answering Keep. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_KEPT: &str = "routines.change.card.kept";
+/// Key: the line answering Pause on a routine that is already paused. `{0}`
+/// = the routine's title.
+pub const KEY_ROUTINES_CHANGE_CARD_ALREADY_PAUSED: &str = "routines.change.card.already_paused";
+/// Key: the line answering a press on a change card that expired. No
+/// placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_EXPIRED: &str = "routines.change.card.expired";
 
 /// Key: the unusual-break message. `{0}` = the current break as a days phrase,
 /// `{1}` = the weeks of history, `{2}` = the longest earlier break as a days

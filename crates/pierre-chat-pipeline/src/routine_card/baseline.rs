@@ -275,6 +275,7 @@ async fn propose(stage: &CardStage<'_>, asked_hour: Option<u32>) -> AppResult<Dr
         draft_id: Uuid::new_v4().simple().to_string(),
         confirm: strings.get(labels.0, locale),
         not_now: strings.get(labels.1, locale),
+        third: None,
     };
     if text.trim().is_empty() || card.confirm.trim().is_empty() || card.not_now.trim().is_empty() {
         warn!(
@@ -526,6 +527,10 @@ pub(super) async fn answer(
     }
     let (user_id, tenant_id) = (tap.user_id.to_string(), tap.tenant_id.to_string());
     let owner = Owner::resolve(repos, tap.user_id, tap.tenant_id).await?;
+    if choice == CardChoice::Delete {
+        // Only a change card has a third button.
+        return Ok(line(KEY_ROUTINES_CARD_GONE));
+    }
     let declines = !consent.turn_off && choice == CardChoice::NotNow;
     if declines {
         // Remembered before the card is spent, and for good: Dravr never
@@ -544,7 +549,7 @@ pub(super) async fn answer(
     }
     let resolution = match choice {
         CardChoice::Confirm => "confirmed",
-        CardChoice::NotNow => "denied",
+        CardChoice::NotNow | CardChoice::Delete => "denied",
     };
     let claimed = repos
         .agent_drafts
@@ -568,6 +573,7 @@ pub(super) async fn answer(
             Ok(line(KEY_ROUTINES_BASELINE_CARD_DECLINED))
         }
         (false, CardChoice::Confirm) => turn_on(ctx, tap, owner, &consent).await,
+        (_, CardChoice::Delete) => Ok(line(KEY_ROUTINES_CARD_GONE)),
     }
 }
 

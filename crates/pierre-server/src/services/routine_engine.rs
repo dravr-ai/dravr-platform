@@ -93,6 +93,7 @@ use crate::services::custom_routine::{run_custom_routine, CustomRun};
 use crate::services::morning_brief::{run_morning_brief, BriefRun};
 use crate::services::platform_post::{PlatformPost, PostSurface};
 use crate::services::post_delivery::PostAthlete;
+use crate::services::routine_change_offer::{self, ChangeOffer};
 use crate::services::routine_gates::{gate, Gate, Recipient};
 use crate::services::routine_waker::{
     CloudTasksWaker, InProcessWaker, RoutineWaker, SystemJob, Wake,
@@ -636,7 +637,9 @@ impl RoutineEngine {
 /// did, how many athletes its post was written from, and whom it left out.
 ///
 /// A routine about its owner reads their own data; one about an athlete or
-/// the roster reads them under their consents.
+/// the roster reads them under their consents. Its post ends on the offer to
+/// change it when its recipient left its last posts unanswered
+/// ([`routine_change_offer`]).
 async fn fire_custom(
     resources: &Arc<ServerContext>,
     poster: RoutinePoster<'_>,
@@ -644,13 +647,23 @@ async fn fire_custom(
     zone: &Zone,
     now: Timestamp,
 ) -> (CustomRun, usize, LeftOut) {
-    if routine.scope == RoutineScope::Me {
-        let run = run_custom_routine(resources, poster, routine, zone, now, None).await;
-        return (run, 0, LeftOut::default());
-    }
-    // Boxed: the roster read behind it is as large as the brief's.
-    let coach = Box::pin(run_coach_routine(resources, poster, routine, zone, now)).await;
-    (coach.run, coach.covered, coach.left_out)
+    // Boxed: its reads would otherwise size every wake's future.
+    let offer = Box::pin(routine_change_offer::due(resources, routine, now)).await;
+    let closing = offer.as_ref().map(ChangeOffer::card);
+    let (run, covered, left_out) = if routine.scope == RoutineScope::Me {
+        let run = run_custom_routine(resources, poster, routine, zone, now, None, closing).await;
+        (run, 0, LeftOut::default())
+    } else {
+        // Boxed: the roster read behind it is as large as the brief's.
+        let coach = Box::pin(run_coach_routine(
+            resources, poster, routine, zone, now, closing,
+        ))
+        .await;
+        (coach.run, coach.covered, coach.left_out)
+    };
+    let stored = matches!(run, CustomRun::Posted(_));
+    routine_change_offer::settle(resources, routine, offer, stored, now).await;
+    (run, covered, left_out)
 }
 
 /// The engine queues the wake of a routine whose owner just created or

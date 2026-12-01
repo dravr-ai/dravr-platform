@@ -20,6 +20,8 @@
 //!   Wired by surfaces whose [`crate::BlockSupport::scene_raster`] is set;
 //!   absent everywhere else, because a surface that draws a spec inline has
 //!   nothing to publish.
+//! - [`ClosingCard`] — a card the platform ends a post of its own on, parked
+//!   by the routine engine and drawn by the turn (carnet#1793).
 //! - [`RecordedTurn`] — the durable row a turn runs from, wired by a surface
 //!   whose turn another run may take over (carnet#1352).
 
@@ -30,6 +32,8 @@ use async_trait::async_trait;
 use pierre_database::repositories::ReplyFence;
 
 use super::envelope::SceneImage;
+pub use super::routine_card::report_change_declined;
+pub use super::routine_card::{ClosingCard, CHANGE_OFFER_DAYS, UNANSWERED_BEFORE_OFFER};
 use super::turn_stop::TurnStop;
 use pierre_agui::AgUiSink;
 use pierre_core::models::TenantId;
@@ -236,6 +240,11 @@ pub struct PipelineHooks<'a> {
     /// How the rows the turn stores are kept: a turn of the conversation, or
     /// a notice no later turn replays ([`StoredAs`]).
     pub stored_as: StoredAs,
+    /// A card the platform ends the reply on, when the turn is a post it
+    /// composed itself: the offer to change the routine that is posting
+    /// ([`ClosingCard`], carnet#1793). The platform words and draws it; no
+    /// model is told of it. Read on no turn its user sent.
+    pub closing_card: Option<&'a ClosingCard>,
 }
 
 impl fmt::Debug for PipelineHooks<'_> {
@@ -267,6 +276,7 @@ impl PipelineHooks<'_> {
             tools: ToolOffer::Offered,
             recorded: None,
             stored_as: StoredAs::Turn,
+            closing_card: None,
         }
     }
 }

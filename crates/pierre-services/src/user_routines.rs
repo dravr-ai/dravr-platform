@@ -38,6 +38,12 @@
 //! read each time the routine fires. Whom a routine is about is fixed when it
 //! is created, as its trigger is.
 //!
+//! ## The count of unanswered posts
+//!
+//! A routine carries where that count starts and what its owner answered
+//! when the platform offered to change it ([`pierre_core::models::Review`]).
+//! Every [`change`] restarts it: an edit, a pause and a resume alike.
+//!
 //! ## Built-in routines
 //!
 //! The check-in and the morning brief are listed beside what their owner
@@ -59,8 +65,9 @@ use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    ActivityFilter, CustomDraft, DraftRefusal, Routine, RoutineKind, RoutineRun, RoutineScope,
-    RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
+    ActivityFilter, CustomDraft, CustomSettings, DraftRefusal, Routine, RoutineKind, RoutineRun,
+    RoutineScope, RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays,
+    MAX_ACTIVE_CUSTOM_ROUTINES,
 };
 use pierre_database::repositories::{
     Activation, CustomChange, NewCustomRoutine, Withdrawal, Withdrawn, CONSENT_SOURCE_SETTINGS,
@@ -410,7 +417,12 @@ pub async fn change(
         None => routine.state,
     };
     let zone = owner_zone(repos, owner.user_id).await?;
-    let settings = draft.settings();
+    // Whatever its owner changes, pauses or resumes, the count of its
+    // unanswered posts starts over; a Keep they pressed stays.
+    let settings = CustomSettings {
+        review: custom.review.restarted(now),
+        ..draft.settings()
+    };
     let applied = CustomChange {
         trigger: draft.trigger(),
         instruction: draft.instruction(),
@@ -546,6 +558,22 @@ pub async fn remove(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppRe
     Ok(Removed::Deleted)
 }
 
+/// `owner`'s routine `id` when it is one they built with the agent; `None`
+/// for a built-in, another person's, or one that is gone.
+///
+/// # Errors
+///
+/// A database error when the routine cannot be read.
+pub async fn built(
+    repos: &RepositoryRegistry,
+    owner: Owner,
+    id: Uuid,
+) -> AppResult<Option<Routine>> {
+    Ok(find(repos, owner, id)
+        .await?
+        .filter(|routine| routine.kind == RoutineKind::Custom && routine.custom.is_some()))
+}
+
 /// `owner`'s routine `id`, in whichever of their tenants it lives. A routine
 /// of that id that belongs to someone else is not theirs, and one they are
 /// never shown ([`RoutineKind::listed_to_owner`]) is not theirs to change:
@@ -638,7 +666,7 @@ fn changed_fields(before: &Routine, after: &Routine) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use dravr_tronc::dates::Weekday;
-    use pierre_core::models::{BriefSettings, CustomRoutine, RoutineScope, SportFamily};
+    use pierre_core::models::{BriefSettings, CustomRoutine, Review, RoutineScope, SportFamily};
 
     use super::*;
 
@@ -667,6 +695,7 @@ mod tests {
             title: "Legs check".to_owned(),
             asks: true,
             push: true,
+            review: Review::default(),
         }
     }
 
@@ -685,6 +714,7 @@ mod tests {
                 title: "Morning legs".to_owned(),
                 asks: false,
                 push: false,
+                review: Review::default(),
             },
         );
         assert_eq!(

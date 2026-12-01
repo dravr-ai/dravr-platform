@@ -191,6 +191,11 @@ pub(crate) mod baseline_nudge;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod routine_claim;
 
+/// Whether a routine's next post carries the offer to change it
+/// (carnet#1793).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod routine_change_offer;
+
 /// The gates every unprompted post passes, read per kind and trigger
 /// (ADR-036).
 #[cfg(feature = "client-messaging")]
