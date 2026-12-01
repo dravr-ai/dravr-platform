@@ -766,10 +766,9 @@ module "backend" {
     # fall-through serves the turn, and that keeps the path exercised in
     # production. Do not reorder these to "fix" a head that refuses.
     # To choose another head deliberately, run bin/rotate-llm-head.sh: it
-    # edits these three lines and, with --live, the running service.
+    # edits these lines and, with --live, the running service.
     ANTHROPIC_API_KEY   = module.secrets.secret_ids["anthropic_api_key"]
     ANTHROPIC_API_KEY_2 = module.secrets.secret_ids["anthropic_api_key_2"]
-    ANTHROPIC_API_KEY_3 = module.secrets.secret_ids["anthropic_api_key_3"]
     OPENWEATHER_API_KEY = module.secrets.secret_ids["openweather_api_key"]
     RESEND_API_KEY      = module.secrets.secret_ids["resend_api_key"]
     POSTHOG_API_KEY     = module.secrets.secret_ids["posthog_api_key"]

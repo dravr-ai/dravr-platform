@@ -25,8 +25,8 @@
 #                                             also update the running service now
 #   --dry-run                                 print what would change, change nothing
 #
-# <key> is a terraform secret key (anthropic_api_key, anthropic_api_key_2,
-# anthropic_api_key_3) or its Secret Manager id.
+# <key> is a terraform secret key (anthropic_api_key, anthropic_api_key_2)
+# or its Secret Manager id.
 #
 # --live touches only the ANTHROPIC_API_KEY* variables
 # (gcloud --update-secrets, never --set-secrets, which replaces every secret
@@ -42,7 +42,7 @@ PROJECT="${GCP_PROJECT:-dravr-dev}"
 REGION="${GCP_REGION:-northamerica-northeast1}"
 SERVICE="${API_SERVICE:-dravr-mcp-server-api}"
 SERVICE_PREFIX="dravr-mcp-server"
-VARS=(ANTHROPIC_API_KEY ANTHROPIC_API_KEY_2 ANTHROPIC_API_KEY_3)
+VARS=(ANTHROPIC_API_KEY ANTHROPIC_API_KEY_2)
 
 die() { echo "rotate-llm-head: $*" >&2; exit 1; }
 
@@ -91,7 +91,7 @@ current_ids=()
 for key in "${current[@]}"; do current_ids+=("$(secret_id_of "$key")"); done
 
 echo "Terraform (main.tf):"
-for i in 0 1 2; do
+for i in "${!VARS[@]}"; do
   printf '  %-20s -> %-22s (%s)\n' "${VARS[$i]}" "${current[$i]}" "${current_ids[$i]}"
 done
 
@@ -123,7 +123,7 @@ fi
 # Resolve <key> to a terraform key.
 target=""
 target_id=""
-for i in 0 1 2; do
+for i in "${!VARS[@]}"; do
   if [ "$head_org" = "${current[$i]}" ] || [ "$head_org" = "${current_ids[$i]}" ]; then
     target="${current[$i]}"
     target_id="${current_ids[$i]}"
@@ -133,7 +133,7 @@ done
 
 new=("$target")
 new_ids=("$target_id")
-for i in 0 1 2; do
+for i in "${!VARS[@]}"; do
   [ "${current[$i]}" = "$target" ] && continue
   new+=("${current[$i]}")
   new_ids+=("${current_ids[$i]}")
@@ -153,7 +153,7 @@ if [ "${new[*]}" = "${current[*]}" ]; then
 fi
 
 echo "New order:"
-for i in 0 1 2; do
+for i in "${!VARS[@]}"; do
   printf '  %-20s -> %-22s (%s)\n' "${VARS[$i]}" "${new[$i]}" "${new_ids[$i]}"
 done
 
@@ -167,10 +167,10 @@ if $edit_tf; then
   tmp="$(mktemp)"
   trap 'rm -f "$tmp" "$tmp.bak"' EXIT
   cp "$MAIN_TF" "$tmp"
-  for i in 0 1 2; do
+  for i in "${!VARS[@]}"; do
     sed -E -i.bak "s/^([[:space:]]*${VARS[$i]}[[:space:]]*=[[:space:]]*module\.secrets\.secret_ids\[\")[a-z0-9_]+(\"\])/\1${new[$i]}\2/" "$tmp"
   done
-  for i in 0 1 2; do
+  for i in "${!VARS[@]}"; do
     [ "$(bound_key "${VARS[$i]}" "$tmp")" = "${new[$i]}" ] || die "the rewrite did not take the new binding of ${VARS[$i]}; main.tf is unchanged"
   done
   cat "$tmp" > "$MAIN_TF"
@@ -180,7 +180,7 @@ fi
 if $live; then
   command -v gcloud >/dev/null 2>&1 || die "--live needs gcloud"
   updates=""
-  for i in 0 1 2; do
+  for i in "${!VARS[@]}"; do
     updates="${updates:+$updates,}${VARS[$i]}=${new_ids[$i]}:latest"
   done
   echo "Updating $SERVICE live (new revision): $updates"
