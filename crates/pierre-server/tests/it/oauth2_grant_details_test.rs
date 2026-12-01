@@ -784,6 +784,7 @@ async fn an_expired_grant_can_be_consented_to_again() {
 
 const DATA_ACCESS: &str = "https://pdpp.dev/data-access";
 const HEALTH_CONSTRAINTS: &str = "https://dravr.ai/pdpp/health-profile/v0/health-constraints";
+const AGENT_WRITE: &str = "https://dravr.ai/pdpp/health-profile/v0/agent-write";
 
 /// The MCP resource this server mints for, which a detail's `source.id` names.
 pub(crate) fn mcp_resource(world: &World) -> String {
@@ -1004,9 +1005,11 @@ async fn details_are_advertised_and_shown_from_the_pinned_catalogue() {
         .send(app(&world.resources))
         .await
         .body_text();
+    // The pinned catalogue words the agent-write screen too, so its type is
+    // advertised beside the read types.
     assert_eq!(
         serde_json::from_str::<Value>(&body).unwrap()["authorization_details_types_supported"],
-        json!([DATA_ACCESS, HEALTH_CONSTRAINTS])
+        json!([DATA_ACCESS, HEALTH_CONSTRAINTS, AGENT_WRITE])
     );
 
     // A request's details are shown before they are granted, never refused
