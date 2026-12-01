@@ -461,7 +461,9 @@ pub(crate) const DISOWNED_TOOL: &[&str] = &[
 /// review, not a reply) is a turn shape that failed in front of an athlete.
 /// The deferral episodes at the end
 /// replay the turns carnet#406 named as the risk of loading most tools on
-/// demand, each one a tool outside `LOADED_CORE` the turn cannot do without.
+/// demand, each one a tool outside `LOADED_CORE` the turn cannot do without,
+/// except `plan_save`, whose tool is in the core because a long conversation
+/// never found it deferred (carnet#1922); the episode guards the save.
 pub(crate) const CORPUS: &[Episode] = &[
     Episode {
         name: "group_chart_ask",
@@ -709,7 +711,7 @@ pub(crate) const CORPUS: &[Episode] = &[
     },
     Episode {
         name: "plan_save",
-        incident: "carnet#406 a deferred write: the plan is drafted in prose and never saved",
+        incident: "carnet#406 / carnet#1922 the plan is drafted in prose and never saved",
         group: false,
         turns: &[Turn {
             user: "Prépare-moi un plan de deux semaines pour un 10 km dans un mois, et \

@@ -140,7 +140,14 @@ const CATALOGUE_BUDGET_BYTES: usize = 100_050;
 /// 2026-11-17: 9,950 → 10,550 with `query_activities` loaded in place of
 /// `get_stats` (carnet#1485): a count over any period is what a turn reaches
 /// for, and `get_stats` is one search away. Measured 10,500.
-const LOADED_PREFIX_BUDGET_BYTES: usize = 10_550;
+///
+/// 2026-12-01: 10,550 → 23,550 with `save_training_plan` loaded beside
+/// `get_training_plan` (carnet#1922). Deferred, the plan's writer sat past the
+/// fifth match of `plan`, `save` and `intervals|calendar`, and an agent that
+/// built a plan over six turns told the athlete it had no tool to write it.
+/// Its schema is the core's largest, about 13 KB. Measured 23,533 (11 of 93
+/// tools, ~10.9k estimated tokens), still under a quarter of the catalogue.
+const LOADED_PREFIX_BUDGET_BYTES: usize = 23_550;
 
 /// How far under budget the catalogue may fall before the budget follows it down.
 const RATCHET_SLACK_BYTES: usize = 4 * 1024;

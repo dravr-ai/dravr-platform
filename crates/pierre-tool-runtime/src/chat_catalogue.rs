@@ -81,10 +81,17 @@ const DIGEST_HEX_LEN: usize = 16;
 /// The tools a turn sends loaded when the rest are deferred: the ones the
 /// model reaches for on most turns, so a typical turn loads nothing.
 ///
-/// Recent activities and the training they add up to, the plan, recovery and
-/// sleep, the athlete's profile, counts and totals over any period, and
-/// memory. Every other tool is
-/// one search away by its name in the prompt's index.
+/// Recent activities and the training they add up to, the plan and its
+/// writer, recovery and sleep, the athlete's profile, counts and totals over
+/// any period, and memory. Every other tool is one search away by its name in
+/// the prompt's index.
+///
+/// The plan's writer is loaded beside its reader even though its schema is
+/// the largest in the core. A search returns five tools unless the model asks
+/// for more, and `plan`, `save` or `intervals|calendar` each match more than
+/// five of the deferred tools. On 2026-12-01 an agent built an athlete's plan
+/// over six turns, found `push_training_plan` but never `save_training_plan`,
+/// and told the athlete it had no tool to write the plan (carnet#1922).
 pub const LOADED_CORE: &[&str] = &[
     "get_activities",
     "get_activity_intelligence",
@@ -96,6 +103,7 @@ pub const LOADED_CORE: &[&str] = &[
     "query_activities",
     "recall_user_memory",
     "remember_fact",
+    "save_training_plan",
 ];
 
 /// Parameters a chat turn is never offered, and never forwarded when the
