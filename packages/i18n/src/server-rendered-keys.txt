@@ -688,6 +688,7 @@ messaging.guardian.action_title.install_agent_from_store
 messaging.guardian.action_title.name_place
 messaging.guardian.action_title.prescribe_workout
 messaging.guardian.action_title.propose_athlete_link
+messaging.guardian.action_title.propose_health_records
 messaging.guardian.action_title.publish_training_plan
 messaging.guardian.action_title.push_training_plan
 messaging.guardian.action_title.refresh_provider_data
