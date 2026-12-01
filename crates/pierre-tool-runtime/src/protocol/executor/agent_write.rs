@@ -15,7 +15,9 @@
 //! child (scope `pdpp:agent_write`), live or not, decides the call:
 //!
 //! - none, or a live one whose targets leave out the stream the call names:
-//!   the step-up challenge for `health:write:<stream>` ([`WriteChild::Challenge`]);
+//!   the step-up challenge for `health:write:<stream>` ([`WriteChild::Challenge`]),
+//!   naming the live child's own streams too: the approved child replaces it,
+//!   so a challenge naming the new stream alone would end the others;
 //! - revoked: `grant_revoked`; expired: `grant_expired`;
 //! - live and targeting the stream: admitted, with its terms
 //!   ([`WriteChild::Admitted`]).
@@ -84,8 +86,15 @@ pub struct AdmittedWrite {
 pub enum WriteChild {
     /// A live child targeting the stream.
     Admitted(Box<AdmittedWrite>),
-    /// No live child targets `stream`: the athlete's step-up for it would.
-    Challenge(Stream),
+    /// No live child targets `named`, the stream the call names: the
+    /// athlete's step-up for `streams` would, the live child's own streams
+    /// and then `named`, since the child it approves replaces the live one.
+    Challenge {
+        /// The stream the call names.
+        named: Stream,
+        /// Every stream the step-up asks for, `named` last.
+        streams: Vec<Stream>,
+    },
     /// The call names no stream that can be proposed.
     UnknownStream(String),
     /// The newest child was revoked.
@@ -137,7 +146,10 @@ pub async fn write_child_standing(
         .find_write_child_grant(&user_id.to_string(), tenant_id, package_grant_id)
         .await?;
     let Some(child) = child else {
-        return Ok(WriteChild::Challenge(stream));
+        return Ok(WriteChild::Challenge {
+            named: stream,
+            streams: vec![stream],
+        });
     };
     if child.revoked_at.is_some() {
         return Ok(WriteChild::Revoked);
@@ -160,7 +172,24 @@ pub async fn write_child_standing(
                 detail,
             }))
         }
-        _ => WriteChild::Challenge(stream),
+        // The child the step-up approves replaces this live one: ask for its
+        // streams too, so the athlete's approval keeps what they granted.
+        Some(detail) => {
+            let mut streams: Vec<Stream> = detail
+                .targets()
+                .iter()
+                .map(|target| target.stream)
+                .collect();
+            streams.push(stream);
+            WriteChild::Challenge {
+                named: stream,
+                streams,
+            }
+        }
+        None => WriteChild::Challenge {
+            named: stream,
+            streams: vec![stream],
+        },
     })
 }
 
@@ -208,15 +237,19 @@ pub(crate) fn standing_refusal(
              again."
                 .to_owned(),
         )),
-        WriteChild::Challenge(stream) => {
+        WriteChild::Challenge { named, streams } => {
+            let scope = streams
+                .iter()
+                .map(|stream| format!("{WRITE_STREAM_SCOPE}{}", stream.name()))
+                .collect::<Vec<_>>()
+                .join(" ");
             let mut refused = refusal(
                 STEP_UP_REQUIRED,
                 format!(
                     "'{tool_name}' needs the athlete's permission to propose `{}` records. \
-                     Connect again asking for {WRITE_STREAM_SCOPE}{}, and they approve it after \
-                     signing in to Dravr.",
-                    stream.name(),
-                    stream.name()
+                     Connect again asking for {scope}, and they approve it after signing in \
+                     to Dravr.",
+                    named.name()
                 ),
             );
             if let Some(object) = refused.result.as_mut().and_then(Value::as_object_mut) {
@@ -225,8 +258,8 @@ pub(crate) fn standing_refusal(
                     json!({
                         "required": true,
                         "approval": "reauthorize",
-                        "scope": format!("{WRITE_STREAM_SCOPE}{}", stream.name()),
-                        "streams": [stream.name()],
+                        "scope": scope,
+                        "streams": streams.iter().map(|stream| stream.name()).collect::<Vec<_>>(),
                         "max_age": STEP_UP_MAX_AGE_SECS,
                     }),
                 );
@@ -301,7 +334,10 @@ mod tests {
     fn a_challenge_names_the_write_scope_of_its_stream() {
         let refused = standing_refusal(
             "propose_health_records",
-            &WriteChild::Challenge(Stream::Sleep),
+            &WriteChild::Challenge {
+                named: Stream::Sleep,
+                streams: vec![Stream::Sleep],
+            },
         )
         .expect("a challenge refuses");
         let result = refused.result.unwrap_or_default();
@@ -313,6 +349,36 @@ mod tests {
             result["step_up"]["scope"],
             format!("{WRITE_STREAM_SCOPE}{}", Stream::Sleep.name()),
             "bug: the challenge does not name the stream's write scope"
+        );
+    }
+
+    /// A live child that leaves out the stream is replaced by the child the
+    /// step-up approves: the challenge keeps its streams, so the athlete's
+    /// approval never ends what they granted before.
+    #[test]
+    fn a_challenge_over_a_live_child_keeps_its_streams() {
+        let refused = standing_refusal(
+            "propose_health_records",
+            &WriteChild::Challenge {
+                named: Stream::Sleep,
+                streams: vec![Stream::Labs, Stream::Sleep],
+            },
+        )
+        .expect("a challenge refuses");
+        let result = refused.result.unwrap_or_default();
+        assert_eq!(
+            result["step_up"]["scope"],
+            format!(
+                "{WRITE_STREAM_SCOPE}{} {WRITE_STREAM_SCOPE}{}",
+                Stream::Labs.name(),
+                Stream::Sleep.name()
+            ),
+            "bug: the challenge dropped the live child's stream"
+        );
+        assert_eq!(
+            result["step_up"]["streams"],
+            json!([Stream::Labs.name(), Stream::Sleep.name()]),
+            "bug: the challenge's streams are not the live child's and the named one"
         );
     }
 

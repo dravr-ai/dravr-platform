@@ -81,9 +81,9 @@ impl PierreAuthHook {
         )
         .ok()?;
         match standing {
-            WriteChild::Challenge(stream) => Some(write_challenge_scope(
+            WriteChild::Challenge { streams, .. } => Some(write_challenge_scope(
                 &OAuthScope::render_granted(&auth.scopes),
-                &[stream],
+                &streams,
             )),
             _ => None,
         }

@@ -109,6 +109,8 @@ async fn hour_spent(
     let hour_secs = i64::from(time_constants::SECONDS_PER_HOUR);
     let hour = now.epoch_seconds().div_euclid(hour_secs);
     let counter = format!("agent_write_requests:{}:{hour}", admitted.client_grant_id);
+    // Filed under the hour's UTC day, as every counter's period is a date:
+    // the old-counter sweep (`period < cutoff`) then removes it in time.
     let made = context
         .resources
         .repos()
@@ -117,7 +119,7 @@ async fn hour_spent(
             &admitted.tenant_id,
             &context.user_id.to_string(),
             &counter,
-            "hour",
+            &now.utc_date().to_string(),
             1,
         )
         .await;

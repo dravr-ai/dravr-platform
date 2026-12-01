@@ -30,6 +30,7 @@ use pierre_database::repositories::{
     AgentRecordWrite, AgentWrittenRecordRepository, UsageCounterRepository,
 };
 use serde_json::Value;
+use tracing::warn;
 use uuid::Uuid;
 
 /// The usage counter a grant's proposed records are counted under, per UTC
@@ -187,17 +188,32 @@ pub async fn propose(
             provenance: provenance.clone(),
         });
     }
-    count_today(
-        counters,
-        grant,
-        i64::try_from(count).unwrap_or(i64::MAX),
-        per_day,
-        proposal.now,
-    )
-    .await?;
-    records_repo
+    let counted = i64::try_from(count).unwrap_or(i64::MAX);
+    count_today(counters, grant, counted, per_day, proposal.now).await?;
+    if let Err(error) = records_repo
         .insert_agent_records(grant.tenant_id, grant.user_id, &writes, proposal.now)
-        .await?;
+        .await
+    {
+        // Nothing was stored: the day's count goes back, so a retry after a
+        // store failure is not refused for records the athlete never got.
+        if let Err(give_back_error) = give_back(
+            counters,
+            grant.tenant_id,
+            &grant.user_id.to_string(),
+            &daily_counter(grant.client_grant_id),
+            &proposal.now.utc_date().to_string(),
+            counted,
+        )
+        .await
+        {
+            warn!(
+                client_grant_id = grant.client_grant_id,
+                error = %give_back_error,
+                "An agent-write proposal's day count could not be given back after a failed store"
+            );
+        }
+        return Err(ProposalRefusal::Server(error));
+    }
     Ok(writes.into_iter().map(|write| write.id).collect())
 }
 

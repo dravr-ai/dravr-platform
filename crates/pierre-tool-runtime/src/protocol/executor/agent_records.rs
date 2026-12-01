@@ -33,9 +33,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use dravr_barrage::{Stream, Tier};
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{CivilDate, Timestamp};
 use dravr_tronc::mcp::schema::{Content, ToolResponse};
 use dravr_tronc::mcp::tool::ToolContext;
+use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_core::constants::oauth_providers::AGENT_WRITE;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_database::repositories::{StoredAgentRecord, MAX_AGENT_RECORDS_PAGE};
@@ -120,7 +121,7 @@ async fn served(
     streams: &[Stream],
 ) -> AppResult<Vec<ServedAgentRecord>> {
     let ceiling = ai_scope::grant_ceiling();
-    let since = ceiling.as_ref().map(|ceiling| ceiling.since);
+    let since = ceiling.as_ref().map(window_floor);
     let mut names: HashMap<String, Option<String>> = HashMap::new();
     let mut served = Vec::new();
     for &stream in streams {
@@ -141,6 +142,14 @@ async fn served(
             )
             .await?;
         for record in stored {
+            let row: Value = serde_json::from_str(&record.fields)
+                .map_err(|e| AppError::internal(format!("agent record {}: {e}", record.id)))?;
+            if ceiling
+                .as_ref()
+                .is_some_and(|ceiling| !in_window(ceiling, record.effective_at, &row))
+            {
+                continue;
+            }
             if !reaches(stored_tier(&record.tier)?, stream) {
                 continue;
             }
@@ -153,10 +162,39 @@ async fn served(
                 names.insert(record.client_id.clone(), name);
             }
             let proposed_by = names.get(&record.client_id).cloned().flatten();
-            served.push(served_record(record, proposed_by)?);
+            served.push(served_record(record, row, proposed_by));
         }
     }
     Ok(served)
+}
+
+/// The earliest `effective_at` a record inside `ceiling`'s window can carry.
+///
+/// A daily record is stored at the UTC midnight of its `local_date`, which for an athlete west
+/// of UTC falls before [`GrantCeiling::since`] on the window's first day; [`in_window`] then
+/// decides each record the query returns.
+fn window_floor(ceiling: &GrantCeiling) -> Timestamp {
+    ceiling
+        .first_day
+        .and_hms(0, 0, 0)
+        .ok()
+        .and_then(|midnight| midnight.and_utc().ok())
+        .map_or(ceiling.since, |midnight| midnight.min(ceiling.since))
+}
+
+/// Whether a record dated `effective_at`, whose row is `row`, falls inside
+/// `ceiling`'s window: a daily row by its athlete's `local_date`, any other by
+/// its moment; a record no date applies to (a profile) is inside every window.
+fn in_window(ceiling: &GrantCeiling, effective_at: Option<Timestamp>, row: &Value) -> bool {
+    let local_date = row
+        .get("local_date")
+        .and_then(Value::as_str)
+        .and_then(|date| CivilDate::parse_from_str(date, "%Y-%m-%d").ok());
+    match (local_date, effective_at) {
+        (Some(day), _) => ceiling.admits_day(day),
+        (None, Some(at)) => ceiling.admits_moment(at),
+        (None, None) => true,
+    }
 }
 
 /// A stored tier, as barrage serializes it.
@@ -198,20 +236,19 @@ const fn coach_holds_health_records() -> bool {
     false
 }
 
-/// One stored record as served.
+/// One stored record as served, `row` its fields read.
 fn served_record(
     record: StoredAgentRecord,
+    row: Value,
     proposed_by: Option<String>,
-) -> AppResult<ServedAgentRecord> {
-    let row = serde_json::from_str(&record.fields)
-        .map_err(|e| AppError::internal(format!("agent record {}: {e}", record.id)))?;
-    Ok(ServedAgentRecord {
+) -> ServedAgentRecord {
+    ServedAgentRecord {
         stream: record.stream,
         id: record.id,
         row,
         proposed_by,
         confirmed_at: record.decided_at,
-    })
+    }
 }
 
 /// `response` with `records` under [`AGENT_RECORDS_KEY`]: in its structured

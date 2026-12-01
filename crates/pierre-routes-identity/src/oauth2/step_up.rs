@@ -230,13 +230,21 @@ impl OAuth2Routes {
             .await
             .ok()?;
         let request = Self::parse_authorize_request(&resolved.params).ok()?;
-        let requested =
-            parse_authorization_details(request.authorization_details.as_deref()?).ok()?;
-        // Only a read asks for a step-up: an agent-write detail alone never does.
-        if !requested
-            .data_access
-            .is_some_and(|read| read.preset().requires_step_up())
-        {
+        // Asked by its own details, or by the scope `/mcp`'s challenge names
+        // (`pdpp:preset:one_off_question pdpp:stream:<name>`), which carries
+        // none. Only a read asks for a step-up: an agent-write detail alone,
+        // or a `health:write:` scope, never does.
+        let reads_step_up = match request.authorization_details.as_deref() {
+            Some(raw) => parse_authorization_details(raw)
+                .ok()?
+                .data_access
+                .is_some_and(|read| read.preset().requires_step_up()),
+            None => step_up_scope::split(request.scope.as_deref())
+                .ok()
+                .flatten()
+                .is_some_and(|asked| !asked.streams.is_empty()),
+        };
+        if !reads_step_up {
             warn!(
                 client_id = %request.client_id,
                 "sign-in marked as a step-up's for a request that is not one"

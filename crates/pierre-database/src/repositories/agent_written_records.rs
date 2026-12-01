@@ -280,14 +280,15 @@ pub(crate) const LIST_AGENT_RECORDS_SQL: &str = r"
 
 /// The athlete's confirmed records of one stream, newest first: those dated
 /// from `$4` and those carrying no date when it is bound, every one when it
-/// is NULL.
+/// is NULL. Undated records come after the dated ones on both engines
+/// (`PostgreSQL` sorts a NULL first under `DESC`, `SQLite` last).
 pub(crate) const LIST_CONFIRMED_AGENT_RECORDS_SQL: &str = r"
     SELECT id, client_grant_id, client_id, stream, tier, effective_at, fields, fhir,
            provenance, review_state, decided_at, created_at
     FROM agent_written_records
     WHERE tenant_id = $1 AND user_id = $2 AND stream = $3 AND review_state = 'confirmed'
       AND ($4 IS NULL OR effective_at IS NULL OR effective_at >= $4)
-    ORDER BY effective_at DESC, created_at DESC, id
+    ORDER BY (effective_at IS NULL), effective_at DESC, created_at DESC, id
     LIMIT $5";
 
 /// The athlete's decision on one pending record of theirs.
