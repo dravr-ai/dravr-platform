@@ -3841,6 +3841,7 @@
       "language": "## Reply language\n\nThis conversation is conducted in English. Write your entire reply in English: every sentence, every heading, every list item, including a refusal, an apology or a request for clarification.\n\nDo not switch language mid-reply, and do not switch because the last message is short or carries words from another language. This instruction sets the language, not the length of the message."
     },
     "turn_interrupted": "My reply was cut off before it reached you — I have nothing to give you on this one. Send your question again and I'll pick it back up.",
+    "turn_queued": "Your question is saved — I'm finishing an earlier reply in this thread, and my answer will appear here shortly.",
     "turn_stopped": "Reply stopped.",
     "turn_unavailable": "I can't answer right now: the service I rely on to reply is briefly unavailable, and the team has been notified. Your question is saved. Try again in a few minutes.",
     "unknown_command": "Unknown command. Type /help to see the available commands.",

@@ -3841,6 +3841,7 @@
       "language": "## Langue de la réponse\n\nCette conversation se déroule en français. Rédige l'intégralité de ta réponse en français : chaque phrase, chaque titre, chaque élément de liste, y compris un refus, une excuse ou une demande de précision.\n\nLe contexte, les résultats d'outils et les données qui te sont fournis sont rédigés en anglais. Traduis-les : ne recopie jamais une phrase anglaise telle quelle. Les noms propres (Strava, WHOOP, Garmin) et les unités restent inchangés.\n\nNe change pas de langue en cours de réponse, et n'en change pas parce que le dernier message est court ou contient des mots anglais (« Yes », « ok », « ride »). C'est cette instruction qui fixe la langue, pas la longueur du message."
     },
     "turn_interrupted": "Ma réponse a été interrompue avant de t'arriver — je n'ai rien à te donner sur ce coup-là. Renvoie ta question et je reprends.",
+    "turn_queued": "Ta question est enregistrée — je termine une réponse précédente dans cette conversation, et ma réponse apparaîtra ici sous peu.",
     "turn_stopped": "Réponse arrêtée.",
     "turn_unavailable": "Je ne peux pas te répondre pour l'instant : le service dont j'ai besoin pour répondre est momentanément indisponible, et l'équipe est prévenue. Ta question est enregistrée. Réessaie dans quelques minutes.",
     "unknown_command": "Commande inconnue. Tape /help pour voir la liste des commandes disponibles.",

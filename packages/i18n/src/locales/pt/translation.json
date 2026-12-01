@@ -3841,6 +3841,7 @@
       "language": "## Idioma da resposta\n\nEsta conversa decorre em português. Escreve toda a tua resposta em português: cada frase, cada título e cada item de lista, incluindo uma recusa, um pedido de desculpa ou um pedido de esclarecimento.\n\nO contexto, os resultados das ferramentas e os dados que recebes estão em inglês. Traduz-os: nunca copies uma frase em inglês tal como está. Os nomes próprios (Strava, WHOOP, Garmin) e as unidades não mudam.\n\nNão mudes de idioma a meio da resposta, nem mudes porque a última mensagem é curta ou contém palavras em inglês («Yes», «ok», «ride»). É esta instrução que fixa o idioma, não o comprimento da mensagem."
     },
     "turn_interrupted": "A minha resposta foi interrompida antes de te chegar — não tenho nada para te dar desta vez. Envia de novo a tua pergunta e retomo.",
+    "turn_queued": "A tua pergunta está guardada — estou a terminar uma resposta anterior nesta conversa, e a minha resposta aparece aqui em breve.",
     "turn_stopped": "Resposta interrompida.",
     "turn_unavailable": "Não consigo responder-te agora: o serviço de que preciso para responder está momentaneamente indisponível, e a equipa já foi avisada. A tua pergunta ficou guardada. Tenta de novo daqui a uns minutos.",
     "unknown_command": "Comando desconhecido. Escreve /help para ver os comandos disponíveis.",

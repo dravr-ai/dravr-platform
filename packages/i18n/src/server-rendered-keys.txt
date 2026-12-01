@@ -812,6 +812,7 @@ messaging.telegram.bot_short_description
 messaging.thinking_placeholder
 messaging.turn.language
 messaging.turn_interrupted
+messaging.turn_queued
 messaging.turn_stopped
 messaging.turn_unavailable
 messaging.unknown_command
