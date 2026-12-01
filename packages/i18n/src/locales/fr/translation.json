@@ -6094,7 +6094,8 @@
         "today": "Aujourd'hui",
         "tomorrow": "Demain · {{weekday}}",
         "a11yToday": "Aujourd'hui : {{session}}. Ouvrir Aujourd'hui.",
-        "a11yTomorrow": "Demain {{weekday}} : {{session}}. Ouvrir le plan."
+        "a11yTomorrow": "Demain {{weekday}} : {{session}}. Ouvrir le plan.",
+        "placed": "{{when}} · sur {{places}}"
       },
       "sessionLine": "{{title}} · {{duration}}",
       "session": "Séance",
@@ -6115,7 +6116,23 @@
       },
       "loadFailed": "Ton plan n'a pas pu être chargé.",
       "structure": "Structure",
-      "askChangeDraft": "On peut changer ma séance du {{date}} : {{workout}} ?"
+      "askChangeDraft": "On peut changer ma séance du {{date}} : {{workout}} ?",
+      "sync": {
+        "failed": "{{provider}} n'a pas pu se rafraîchir. Dernière synchro {{when}}.",
+        "failedNever": "{{provider}} n'a pas pu se rafraîchir, et rien n'a encore été synchronisé.",
+        "failedShort": "{{provider}} ne s'est pas synchronisé",
+        "asOf": "Dernière synchro : {{when}}"
+      },
+      "timeline": {
+        "checkIn": "Check-in",
+        "planUpdated": "{{coach}} a mis ton plan à jour",
+        "planUpdatedUnnamed": "Ton coach humain a mis ton plan à jour"
+      },
+      "placement": {
+        "onSince": "Sur {{provider}} depuis {{time}}",
+        "none": "Pas encore dans un calendrier"
+      },
+      "structureA11y": "Structure : {{steps}}"
     },
     "sources": {
       "title": "D'où viennent tes séances ?",
@@ -6201,6 +6218,90 @@
         "vo2max_long": "une séance de VO2max en intervalles longs",
         "vo2max_short": "une séance de VO2max en intervalles courts"
       }
+    },
+    "checkIn": {
+      "title": "Check-in",
+      "night": "Nuit",
+      "nightRead": "{{duration}} · déjà lu sur {{source}}",
+      "legs": {
+        "title": "Jambes",
+        "fresh": "Fraîches",
+        "normal": "Normales",
+        "heavy": "Lourdes"
+      },
+      "energy": {
+        "title": "Énergie",
+        "high": "Haute",
+        "normal": "Normale",
+        "low": "Basse"
+      },
+      "pain": {
+        "title": "Douleur",
+        "none": "Aucune",
+        "light": "Légère",
+        "strong": "Forte"
+      },
+      "noteFor": "Un mot pour {{name}}",
+      "notePlaceholder": "Facultatif",
+      "pause": {
+        "title": "Mettre le plan en pause",
+        "illness": "Maladie",
+        "injury": "Blessure",
+        "travel": "Voyage"
+      },
+      "alertHint": "Une douleur forte ou une pause prévient {{name}} tout de suite.",
+      "sendTo": "Envoyer à {{names}}",
+      "names": "{{first}} et {{second}}",
+      "rejected": "Ta réponse n'a pas pu être envoyée. Réessaie.",
+      "edit": "Modifier",
+      "editLabel": "Modifier ta réponse au check-in"
+    },
+    "coach": {
+      "tabToday": "Aujourd'hui",
+      "tabAthletes": "Athlètes",
+      "openProfile": "Profil et réglages",
+      "today": {
+        "athletes_one": "{{count}} athlète",
+        "athletes_other": "{{count}} athlètes",
+        "now": "Maintenant",
+        "alerted": "Douleur, maladie ou pause · tu as été prévenu tout de suite",
+        "decisionsBy": "Ton avis avant {{time}} · {{count}}",
+        "decisions": "Ton avis · {{count}}",
+        "proposal": "Proposé : {{proposed}} au lieu de {{planned}}",
+        "proposalOn": "{{date}} : {{proposed}} au lieu de {{planned}}",
+        "defaultNote": "Sans réponse de ta part à {{time}}, ton plan reste.",
+        "checkIns": "Check-ins",
+        "answered": "{{answered}} sur {{sharing}} ont répondu",
+        "planOk_one": "{{count}} « Le plan me va »",
+        "planOk_other": "{{count}} « Le plan me va »",
+        "waiting": "Pas encore : {{names}}",
+        "allAnswered": "Tout le monde a répondu.",
+        "nothingWaits": "Rien n'attend ton avis.",
+        "empty": "Personne ne partage encore son entraînement avec toi.",
+        "loadFailed": "Les check-ins du jour n'ont pas pu être chargés.",
+        "validated": "{{name}} : validé",
+        "kept": "{{name}} : plan gardé",
+        "conflict": "Le plan de {{name}} a changé depuis cette proposition : décide sur le web.",
+        "notCoached": "{{name}} ne partage plus son entraînement avec toi.",
+        "decisionFailed": "Ta réponse n'a pas pu être envoyée. Réessaie."
+      },
+      "athletes": {
+        "notSharing": "Ne partage pas avec toi",
+        "loadMore": "Afficher plus",
+        "empty": "Tu n'as pas encore d'athlète dans tes groupes.",
+        "loadFailed": "Tes athlètes n'ont pas pu être chargés."
+      },
+      "room": {
+        "privateNote": "Visible par toi seulement · {{name}} ne le voit pas",
+        "audienceRoom": "Groupe",
+        "audiencePrivate": "{{agent}} seulement",
+        "audienceLabel": "Qui lit ton message",
+        "placeholderRoom": "Écris à {{name}} · @{{agent}}",
+        "placeholderPrivate": "Demande à {{agent}} · {{name}} ne le verra pas",
+        "subtitleRoom": "toi, {{name}} et {{agent}}",
+        "subtitlePrivate": "toi et {{agent}} · à propos de {{name}}",
+        "openFailed": "La salle de {{name}} n'a pas pu s'ouvrir."
+      }
     }
   },
   "check_in": {
@@ -6254,6 +6355,7 @@
     "clinical_status": "Statut clinique",
     "code": "Code",
     "code_system": "Système de codes",
+    "components": "Composantes",
     "conclusion_codes": "Codes de conclusion",
     "criticality": "Gravité",
     "deep_s": "Sommeil profond",
@@ -6281,6 +6383,7 @@
     "hrv_window": "Mesure de la VFC",
     "indoor": "À l’intérieur",
     "injury": "Blessure",
+    "interpretation": "Interprétation",
     "is_nap": "Sieste",
     "issued_at": "Émis le",
     "laps": "Tours",
@@ -6298,6 +6401,8 @@
     "primary_sports": "Sports principaux",
     "ramp_rate": "Taux de progression",
     "reaction_codes": "Réactions",
+    "ref_high": "Limite haute de référence",
+    "ref_low": "Limite basse de référence",
     "rem_s": "Sommeil paradoxal",
     "resource_type": "Type de dossier",
     "resp_rate": "Fréquence respiratoire",
@@ -6318,6 +6423,9 @@
     "timing_code": "Moment de la prise",
     "total_sleep_s": "Sommeil total",
     "type": "Type",
+    "unit": "Unité",
+    "value": "Valeur",
+    "value_code": "Valeur codée",
     "verification_status": "Statut de vérification",
     "vo2max_ml_kg_min": "VO2max",
     "weight_kg": "Poids"
@@ -6331,6 +6439,7 @@
     "confirmAll": "Tout confirmer de {{name}}",
     "rejectAll": "Tout rejeter de {{name}}",
     "confirmed": "Confirmé",
-    "rejected": "Rejeté"
+    "rejected": "Rejeté",
+    "revokedHint": "Cette appli ne peut plus proposer de dossiers. Ce qu’elle a déjà proposé reste ici pour que tu décides."
   }
 }

@@ -214,6 +214,27 @@ async fn test_store_and_get_user_oauth_app() -> Result<()> {
     assert_eq!(app.client_secret.expose_secret(), "user_client_secret_456");
     assert_eq!(app.redirect_uri, "http://myapp.com/callback/strava");
 
+    // At rest the client secret is sealed, never the secret (carnet#1371).
+    let at_rest = stored_client_secret(&database, user_id, "strava").await;
+    assert!(
+        at_rest.starts_with("v1:") && !at_rest.contains("user_client_secret_456"),
+        "the client secret is stored sealed: {at_rest}"
+    );
+
+    // A secret written before it was sealed reads back as it is.
+    store_raw_client_secret(&database, user_id, "strava", "legacy_client_secret").await;
+    let legacy = database
+        .repositories()
+        .oauth_tokens
+        .get_user_oauth_app(user_id, "strava")
+        .await?
+        .expect("User OAuth app should exist");
+    assert_eq!(
+        legacy.client_secret.expose_secret(),
+        "legacy_client_secret",
+        "a raw client secret reads back as it is"
+    );
+
     Ok(())
 }
 
@@ -1377,4 +1398,63 @@ async fn test_provider_case_sensitivity() -> Result<()> {
     assert!(app.is_some(), "Should find app with exact case match");
 
     Ok(())
+}
+
+/// The stored `client_secret` of `user_id`'s app on `provider`, as it is at
+/// rest.
+async fn stored_client_secret(database: &Database, user_id: Uuid, provider: &str) -> String {
+    use pierre_database::backends::factory::DatabaseBackend;
+    use sqlx::Row;
+    match database.backend() {
+        DatabaseBackend::SQLite(sqlite) => sqlx::query(
+            "SELECT client_secret FROM user_oauth_app_credentials \
+             WHERE user_id = $1 AND provider = $2",
+        )
+        .bind(user_id.to_string())
+        .bind(provider)
+        .fetch_one(sqlite.pool())
+        .await
+        .expect("the app is stored")
+        .get("client_secret"),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(pg) => sqlx::query(
+            "SELECT client_secret FROM user_oauth_app_credentials \
+             WHERE user_id = $1 AND provider = $2",
+        )
+        .bind(user_id)
+        .bind(provider)
+        .fetch_one(pg.pool())
+        .await
+        .expect("the app is stored")
+        .get("client_secret"),
+    }
+}
+
+/// Overwrite the stored `client_secret` of `user_id`'s app on `provider`
+/// with `value` as it is, as a row written before the column was sealed.
+async fn store_raw_client_secret(database: &Database, user_id: Uuid, provider: &str, value: &str) {
+    use pierre_database::backends::factory::DatabaseBackend;
+    let sql = "UPDATE user_oauth_app_credentials SET client_secret = $1 \
+               WHERE user_id = $2 AND provider = $3";
+    match database.backend() {
+        DatabaseBackend::SQLite(sqlite) => {
+            sqlx::query(sql)
+                .bind(value)
+                .bind(user_id.to_string())
+                .bind(provider)
+                .execute(sqlite.pool())
+                .await
+                .expect("the raw secret is stored");
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(pg) => {
+            sqlx::query(sql)
+                .bind(value)
+                .bind(user_id)
+                .bind(provider)
+                .execute(pg.pool())
+                .await
+                .expect("the raw secret is stored");
+        }
+    }
 }

@@ -47,12 +47,14 @@ macro_rules! impl_messaging_repository {
         /// `try_get().unwrap()`, and an unwind here takes the whole
         /// container down with every in-flight request on it.
         fn text_column(row: &$row, name: &str) -> AppResult<String> {
-            row.try_get(name).map_err(|e| messaging_column_error(name, &e))
+            row.try_get(name)
+                .map_err(|e| messaging_column_error(name, &e))
         }
 
         /// A nullable text column.
         fn text_column_opt(row: &$row, name: &str) -> AppResult<Option<String>> {
-            row.try_get(name).map_err(|e| messaging_column_error(name, &e))
+            row.try_get(name)
+                .map_err(|e| messaging_column_error(name, &e))
         }
 
         /// A NOT NULL timestamp column, in the RFC 3339 text the wire carries.
@@ -71,154 +73,7 @@ macro_rules! impl_messaging_repository {
             Ok(at.map(|at| at.to_rfc3339()))
         }
 
-        /// The full channel config, secrets included.
-        fn channel_config_json(row: &$row) -> AppResult<Value> {
-            let is_active: bool = row
-                .try_get("is_active")
-                .map_err(|e| messaging_column_error("is_active", &e))?;
-            Ok(serde_json::json!({
-                "id": text_column(row, "id")?,
-                "tenant_id": text_column(row, "tenant_id")?,
-                "channel_type": text_column(row, "channel_type")?,
-                "api_key": text_column_opt(row, "api_key")?,
-                "api_secret": text_column_opt(row, "api_secret")?,
-                "webhook_secret": text_column_opt(row, "webhook_secret")?,
-                "verify_token": text_column_opt(row, "verify_token")?,
-                "account_id": text_column_opt(row, "account_id")?,
-                "phone_number": text_column_opt(row, "phone_number")?,
-                "bot_token": text_column_opt(row, "bot_token")?,
-                "is_active": is_active,
-                "created_at": stamp_column(row, "created_at")?,
-                "updated_at": stamp_column(row, "updated_at")?,
-            }))
-        }
-
-        /// A channel config as the tenant's listing shows it: no secrets.
-        fn channel_config_summary_json(row: &$row) -> AppResult<Value> {
-            let is_active: bool = row
-                .try_get("is_active")
-                .map_err(|e| messaging_column_error("is_active", &e))?;
-            Ok(serde_json::json!({
-                "id": text_column(row, "id")?,
-                "tenant_id": text_column(row, "tenant_id")?,
-                "channel_type": text_column(row, "channel_type")?,
-                "is_active": is_active,
-                "created_at": stamp_column(row, "created_at")?,
-                "updated_at": stamp_column(row, "updated_at")?,
-            }))
-        }
-
-        /// A messaging session. `user_id` and `tenant_id` are uuid columns
-        /// on Postgres, surfaced as text for the wire.
-        fn session_json(row: &$row) -> AppResult<Value> {
-            Ok(serde_json::json!({
-                "id": text_column(row, "id")?,
-                "user_id": $ids::read_text(row, "user_id")?,
-                "tenant_id": $ids::read_text(row, "tenant_id")?,
-                "channel_type": text_column(row, "channel_type")?,
-                "channel_user_id": text_column(row, "channel_user_id")?,
-                "channel_conversation_id": text_column_opt(row, "channel_conversation_id")?,
-                "pierre_conversation_id": text_column_opt(row, "pierre_conversation_id")?,
-                "is_direct_message": row.try_get::<Option<bool>, _>("is_direct_message")
-                    .map_err(|e| messaging_column_error("is_direct_message", &e))?,
-                "last_message_at": stamp_column(row, "last_message_at")?,
-                "created_at": stamp_column(row, "created_at")?,
-            }))
-        }
-
-        /// A message log row, without its raw webhook payload.
-        fn message_json(row: &$row) -> AppResult<Value> {
-            Ok(serde_json::json!({
-                "id": text_column(row, "id")?,
-                "tenant_id": text_column(row, "tenant_id")?,
-                "session_id": text_column(row, "session_id")?,
-                "direction": text_column(row, "direction")?,
-                "channel_type": text_column(row, "channel_type")?,
-                "channel_message_id": text_column(row, "channel_message_id")?,
-                "sender_id": text_column(row, "sender_id")?,
-                "content_type": text_column(row, "content_type")?,
-                "content_body": text_column_opt(row, "content_body")?,
-                "correlation_id": text_column(row, "correlation_id")?,
-                "created_at": stamp_column(row, "created_at")?,
-            }))
-        }
-
-        /// An outbound queue entry. `user_id` is a uuid column on Postgres,
-        /// nullable on both.
-        fn outbound_json(row: &$row) -> AppResult<Value> {
-            let attempt_count: i32 = row
-                .try_get("attempt_count")
-                .map_err(|e| messaging_column_error("attempt_count", &e))?;
-            Ok(serde_json::json!({
-                "id": text_column(row, "id")?,
-                "message_id": text_column_opt(row, "message_id")?,
-                "tenant_id": text_column(row, "tenant_id")?,
-                "user_id": $ids::read_text_opt(row, "user_id")?,
-                "channel_type": text_column(row, "channel_type")?,
-                "payload": text_column(row, "payload")?,
-                "status": text_column(row, "status")?,
-                "attempt_count": attempt_count,
-                "next_retry_at": stamp_column_opt(row, "next_retry_at")?,
-                "created_at": stamp_column(row, "created_at")?,
-                "updated_at": stamp_column(row, "updated_at")?,
-                "expires_at": stamp_column_opt(row, "expires_at")?,
-                "reauth_tenant_id": text_column_opt(row, "reauth_tenant_id")?,
-                "reauth_provider": text_column_opt(row, "reauth_provider")?,
-            }))
-        }
-
-        /// A channel link as the identity lookup returns it.
-        fn channel_link_json(row: &$row) -> AppResult<Value> {
-            Ok(serde_json::json!({
-                "id": text_column(row, "id")?,
-                "tenant_id": $ids::read_text(row, "tenant_id")?,
-                "user_id": $ids::read_text(row, "user_id")?,
-                "channel_type": text_column(row, "channel_type")?,
-                "channel_user_id": text_column(row, "channel_user_id")?,
-                "display_name": text_column_opt(row, "display_name")?,
-                "linked_at": stamp_column(row, "linked_at")?,
-            }))
-        }
-
-        /// A channel link as the user's listing returns it: the identity
-        /// projection plus the link's own locale. Callers read
-        /// `link["locale"]` to address proactive messages; without it every
-        /// one went out in the default locale.
-        fn user_channel_link_json(row: &$row) -> AppResult<Value> {
-            let mut link = channel_link_json(row)?;
-            if let Value::Object(map) = &mut link {
-                map.insert(
-                    "locale".to_owned(),
-                    text_column_opt(row, "locale")?.map_or(Value::Null, Value::String),
-                );
-            }
-            Ok(link)
-        }
-
-        /// A live in-chat OTP link state. `user_id` is NULL until the flow
-        /// completes; the optional columns arrived by later migrations.
-        fn otp_link_state_json(row: &$row) -> AppResult<Value> {
-            let otp_attempts: i32 = row
-                .try_get("otp_attempts")
-                .map_err(|e| messaging_column_error("otp_attempts", &e))?;
-            Ok(serde_json::json!({
-                "id": text_column(row, "id")?,
-                "tenant_id": $ids::read_text(row, "tenant_id")?,
-                "user_id": $ids::read_text_opt(row, "user_id")?,
-                "channel_type": text_column(row, "channel_type")?,
-                "code": text_column(row, "code")?,
-                "method": text_column(row, "method")?,
-                "channel_user_id": text_column_opt(row, "channel_user_id")?,
-                "sender_name": text_column_opt(row, "sender_name")?,
-                "otp_step": text_column_opt(row, "otp_step")?,
-                "email": text_column_opt(row, "email")?,
-                "otp_hash": text_column_opt(row, "otp_hash")?,
-                "otp_attempts": otp_attempts,
-                "locale": text_column_opt(row, "locale")?,
-                "expires_at": stamp_column(row, "expires_at")?,
-                "created_at": stamp_column(row, "created_at")?,
-            }))
-        }
+        $crate::repositories::messaging::row_projections::row_projections!($row, $ids);
 
         #[async_trait::async_trait]
         impl MessagingRepository for $ty {
@@ -228,19 +83,21 @@ macro_rules! impl_messaging_repository {
                 &self,
                 params: &UpsertChannelConfigParams<'_>,
             ) -> AppResult<()> {
+                let sealed = seal_channel_secrets(self, params)?;
                 sqlx::query(UPSERT_CHANNEL_CONFIG_SQL)
                     .bind(params.id)
                     .bind(params.tenant_id.to_string())
                     .bind(params.channel_type)
-                    .bind(params.api_key)
-                    .bind(params.api_secret)
-                    .bind(params.webhook_secret)
-                    .bind(params.verify_token)
+                    .bind(sealed.api_key)
+                    .bind(sealed.api_secret)
+                    .bind(sealed.webhook_secret)
+                    .bind(sealed.verify_token)
                     .bind(params.account_id)
                     .bind(params.phone_number)
-                    .bind(params.bot_token)
+                    .bind(sealed.bot_token)
                     .bind(params.is_active)
                     .bind(Timestamp::now())
+                    .bind(sealed.bot_token_index)
                     .execute(self.pool())
                     .await
                     .map_err(|e| {
@@ -259,8 +116,12 @@ macro_rules! impl_messaging_repository {
                     .bind(channel_type)
                     .fetch_optional(self.pool())
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to get channel config: {e}")))?;
-                row.as_ref().map(channel_config_json).transpose()
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to get channel config: {e}"))
+                    })?;
+                row.as_ref()
+                    .map(|row| channel_config_json(self, row))
+                    .transpose()
             }
 
             async fn resolve_channel_config(
@@ -276,7 +137,9 @@ macro_rules! impl_messaging_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to resolve channel config: {e}"))
                     })?;
-                row.as_ref().map(channel_config_json).transpose()
+                row.as_ref()
+                    .map(|row| channel_config_json(self, row))
+                    .transpose()
             }
 
             async fn mark_channel_config_platform_scope(
@@ -308,7 +171,10 @@ macro_rules! impl_messaging_repository {
                 rows.iter().map(channel_config_summary_json).collect()
             }
 
-            async fn get_configs_by_channel_type(&self, channel_type: &str) -> AppResult<Vec<Value>> {
+            async fn get_configs_by_channel_type(
+                &self,
+                channel_type: &str,
+            ) -> AppResult<Vec<Value>> {
                 let rows = sqlx::query(CONFIGS_BY_CHANNEL_TYPE_SQL)
                     .bind(channel_type)
                     .fetch_all(self.pool())
@@ -316,7 +182,9 @@ macro_rules! impl_messaging_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to get configs by channel type: {e}"))
                     })?;
-                rows.iter().map(channel_config_json).collect()
+                rows.iter()
+                    .map(|row| channel_config_json(self, row))
+                    .collect()
             }
 
             async fn channel_identity_claimed_by_other_tenant(
@@ -331,11 +199,17 @@ macro_rules! impl_messaging_repository {
                 if phone_number.is_none() && account_id.is_none() && bot_token.is_none() {
                     return Ok(false);
                 }
+                let [primary, other] = match bot_token {
+                    Some(token) => bot_token_lookup(self, token)?.map(Some),
+                    None => [None, None],
+                };
                 sqlx::query_scalar(CHANNEL_IDENTITY_CLAIMED_SQL)
                     .bind(channel_type)
                     .bind(tenant_id.to_string())
                     .bind(phone_number)
                     .bind(account_id)
+                    .bind(primary)
+                    .bind(other)
                     .bind(bot_token)
                     .fetch_one(self.pool())
                     .await
@@ -344,6 +218,41 @@ macro_rules! impl_messaging_repository {
                             "Failed to check channel identity ownership: {e}"
                         ))
                     })
+            }
+
+            async fn key_unindexed_bot_tokens(&self) -> AppResult<u64> {
+                let rows = sqlx::query(UNINDEXED_BOT_TOKENS_SQL)
+                    .bind(BOT_TOKEN_INDEX_PAGE)
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read unkeyed bot tokens: {e}"))
+                    })?;
+                let mut keyed = 0;
+                for row in &rows {
+                    let stored = text_column(row, "bot_token")?;
+                    let tenant_id = text_column(row, "tenant_id")?;
+                    let token = open_channel_secret(
+                        self,
+                        StoredSecretKind::MessagingBotToken,
+                        &tenant_id,
+                        &text_column(row, "channel_type")?,
+                        Some(stored.clone()),
+                    )?
+                    .unwrap_or_default();
+                    let done = sqlx::query(SET_BOT_TOKEN_INDEX_SQL)
+                        .bind(text_column(row, "id")?)
+                        .bind(bot_token_index(self, &token)?)
+                        .bind(stored)
+                        .bind(tenant_id)
+                        .execute(self.pool())
+                        .await
+                        .map_err(|e| {
+                            AppError::database(format!("Failed to key a bot token: {e}"))
+                        })?;
+                    keyed += done.rows_affected();
+                }
+                Ok(keyed)
             }
 
             async fn delete_channel_config(
@@ -431,7 +340,8 @@ macro_rules! impl_messaging_repository {
                 tenant_id: TenantId,
                 pierre_conversation_id: &str,
             ) -> AppResult<Vec<SessionChat>> {
-                self.chats_of_sessions(tenant_id, pierre_conversation_id).await
+                self.chats_of_sessions(tenant_id, pierre_conversation_id)
+                    .await
             }
 
             async fn record_session_chat(
@@ -602,7 +512,12 @@ macro_rules! impl_messaging_repository {
                     .bind(params.payload)
                     .bind(Timestamp::now())
                     .bind(params.expires_at)
-                    .bind(params.reauth.as_ref().map(|guard| guard.tenant_id.to_string()))
+                    .bind(
+                        params
+                            .reauth
+                            .as_ref()
+                            .map(|guard| guard.tenant_id.to_string()),
+                    )
                     .bind(params.reauth.as_ref().map(|guard| guard.provider))
                     .execute(self.pool())
                     .await
@@ -677,7 +592,11 @@ macro_rules! impl_messaging_repository {
                 link_states::create_link_state(self.pool(), params).await
             }
 
-            async fn consume_link_state(&self, code: &str, tenant_id: TenantId) -> AppResult<Value> {
+            async fn consume_link_state(
+                &self,
+                code: &str,
+                tenant_id: TenantId,
+            ) -> AppResult<Value> {
                 link_states::consume_link_state(self.pool(), code, tenant_id).await
             }
 

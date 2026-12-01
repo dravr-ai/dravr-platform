@@ -255,7 +255,7 @@ pub(crate) async fn resolve(
             return None;
         }
     }
-    let localized = localized_title(ctx, input, agent_id, locale).await;
+    let localized = localized_title(ctx, input, conv, agent_id, locale).await;
     let Some(title) = display_title(localized.as_deref(), &agent.title) else {
         warn!(agent_id, "the agent has no title to introduce itself by");
         return None;
@@ -302,22 +302,34 @@ pub(crate) async fn record_if_named(
 /// stands in.
 ///
 /// Read under the tenant the agent resolved in for this turn: the athlete's
-/// own for an `@handle`, the conversation's for the bound agent — the same
-/// split and the same visibility as `resolve_turn_agent_ctx`. A group's agent
-/// belongs to whoever set the group up, so the member it answers need not own
-/// it or be assigned it.
+/// own for an `@handle`, the conversation's for the bound agent, or, in a
+/// group's room, the group's own agent in whichever tenant holds it — the
+/// same split and the same visibility as `resolve_turn_agent_ctx`
+/// (carnet#1909). A group's agent belongs to whoever set the group up, so the
+/// member it answers need not own it or be assigned it.
 async fn localized_title(
     ctx: &ChatPipelineContext,
     input: &TurnInput,
+    conv: &ConversationRecord,
     agent_id: &str,
     locale: &str,
 ) -> Option<String> {
-    let tenant = if input.mentioned_agent.is_some() {
-        input.tool_tenant_id
+    let agents = &ctx.repos.agents;
+    let read = if input.mentioned_agent.is_some() {
+        agents.get_in_tenant(agent_id, input.tool_tenant_id).await
     } else {
-        input.conversation_tenant_id
+        match agents
+            .get_in_tenant(agent_id, input.conversation_tenant_id)
+            .await
+        {
+            Ok(None) => match conv.group_id.as_deref() {
+                Some(group_id) => agents.get_group_agent(agent_id, group_id).await,
+                None => Ok(None),
+            },
+            found => found,
+        }
     };
-    let agent = match ctx.repos.agents.get_in_tenant(agent_id, tenant).await {
+    let agent = match read {
         Ok(agent) => agent?,
         Err(e) => {
             warn!(error = %e, agent_id, "agent unreadable for its localized title");
@@ -352,7 +364,7 @@ pub(crate) async fn answering_title(
     };
     let locale = resolve_user_locale(ctx.repos.users.as_ref(), user).await;
     Some(
-        localized_title(ctx, input, agent_id, &locale)
+        localized_title(ctx, input, conv, agent_id, &locale)
             .await
             .unwrap_or_else(|| agent.title.clone()),
     )

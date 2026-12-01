@@ -6094,7 +6094,8 @@
         "today": "Today",
         "tomorrow": "Tomorrow · {{weekday}}",
         "a11yToday": "Today: {{session}}. Open Today.",
-        "a11yTomorrow": "Tomorrow, {{weekday}}: {{session}}. Open the plan."
+        "a11yTomorrow": "Tomorrow, {{weekday}}: {{session}}. Open the plan.",
+        "placed": "{{when}} · on {{places}}"
       },
       "sessionLine": "{{title}} · {{duration}}",
       "session": "Session",
@@ -6115,7 +6116,23 @@
       },
       "loadFailed": "Your plan couldn't be loaded.",
       "structure": "Structure",
-      "askChangeDraft": "Can we change my session on {{date}}: {{workout}}?"
+      "askChangeDraft": "Can we change my session on {{date}}: {{workout}}?",
+      "sync": {
+        "failed": "{{provider}} couldn't refresh. Last synced {{when}}.",
+        "failedNever": "{{provider}} couldn't refresh, and nothing has synced from it yet.",
+        "failedShort": "{{provider}} didn't sync",
+        "asOf": "Last synced: {{when}}"
+      },
+      "timeline": {
+        "checkIn": "Check-in",
+        "planUpdated": "{{coach}} updated your plan",
+        "planUpdatedUnnamed": "Your human coach updated your plan"
+      },
+      "placement": {
+        "onSince": "On {{provider}} since {{time}}",
+        "none": "Not on a calendar yet"
+      },
+      "structureA11y": "Structure: {{steps}}"
     },
     "sources": {
       "title": "Where do your sessions come from?",
@@ -6201,6 +6218,90 @@
         "vo2max_long": "long-interval VO2max work",
         "vo2max_short": "short-interval VO2max work"
       }
+    },
+    "checkIn": {
+      "title": "Check-in",
+      "night": "Night",
+      "nightRead": "{{duration}} · already read from {{source}}",
+      "legs": {
+        "title": "Legs",
+        "fresh": "Fresh",
+        "normal": "Normal",
+        "heavy": "Heavy"
+      },
+      "energy": {
+        "title": "Energy",
+        "high": "High",
+        "normal": "Normal",
+        "low": "Low"
+      },
+      "pain": {
+        "title": "Pain",
+        "none": "None",
+        "light": "Light",
+        "strong": "Strong"
+      },
+      "noteFor": "A word for {{name}}",
+      "notePlaceholder": "Optional",
+      "pause": {
+        "title": "Pause the plan",
+        "illness": "Illness",
+        "injury": "Injury",
+        "travel": "Travel"
+      },
+      "alertHint": "Strong pain or a pause tells {{name}} right away.",
+      "sendTo": "Send to {{names}}",
+      "names": "{{first}} and {{second}}",
+      "rejected": "Your answer couldn't be sent. Try again.",
+      "edit": "Edit",
+      "editLabel": "Edit your check-in answer"
+    },
+    "coach": {
+      "tabToday": "Today",
+      "tabAthletes": "Athletes",
+      "openProfile": "Profile and settings",
+      "today": {
+        "athletes_one": "{{count}} athlete",
+        "athletes_other": "{{count}} athletes",
+        "now": "Now",
+        "alerted": "Pain, illness or a pause · you were told right away",
+        "decisionsBy": "Your call before {{time}} · {{count}}",
+        "decisions": "Your call · {{count}}",
+        "proposal": "Proposed: {{proposed}} instead of {{planned}}",
+        "proposalOn": "{{date}}: {{proposed}} instead of {{planned}}",
+        "defaultNote": "Without your answer by {{time}}, your plan stays.",
+        "checkIns": "Check-ins",
+        "answered": "{{answered}} of {{sharing}} answered",
+        "planOk_one": "{{count}} “The plan works for me”",
+        "planOk_other": "{{count}} “The plan works for me”",
+        "waiting": "Not yet: {{names}}",
+        "allAnswered": "Everyone answered.",
+        "nothingWaits": "Nothing waits on you.",
+        "empty": "Nobody shares their training with you yet.",
+        "loadFailed": "Today's check-ins couldn't be loaded.",
+        "validated": "{{name}}: validated",
+        "kept": "{{name}}: plan kept",
+        "conflict": "{{name}}'s plan changed since this proposal: decide on the web.",
+        "notCoached": "{{name}} no longer shares their training with you.",
+        "decisionFailed": "Your answer couldn't be sent. Try again."
+      },
+      "athletes": {
+        "notSharing": "Doesn't share with you",
+        "loadMore": "Show more",
+        "empty": "You don't have any athletes in your groups yet.",
+        "loadFailed": "Your athletes couldn't be loaded."
+      },
+      "room": {
+        "privateNote": "Only you can see this · {{name}} can't",
+        "audienceRoom": "Group",
+        "audiencePrivate": "{{agent}} only",
+        "audienceLabel": "Who reads your message",
+        "placeholderRoom": "Message {{name}} · @{{agent}}",
+        "placeholderPrivate": "Ask {{agent}} · {{name}} won't see it",
+        "subtitleRoom": "you, {{name}} and {{agent}}",
+        "subtitlePrivate": "you and {{agent}} · about {{name}}",
+        "openFailed": "{{name}}'s room couldn't be opened."
+      }
     }
   },
   "check_in": {
@@ -6254,6 +6355,7 @@
     "clinical_status": "Clinical status",
     "code": "Code",
     "code_system": "Code system",
+    "components": "Components",
     "conclusion_codes": "Conclusion codes",
     "criticality": "Criticality",
     "deep_s": "Deep sleep",
@@ -6281,6 +6383,7 @@
     "hrv_window": "HRV measured",
     "indoor": "Indoors",
     "injury": "Injury",
+    "interpretation": "Interpretation",
     "is_nap": "Nap",
     "issued_at": "Issued on",
     "laps": "Laps",
@@ -6298,6 +6401,8 @@
     "primary_sports": "Main sports",
     "ramp_rate": "Ramp rate",
     "reaction_codes": "Reactions",
+    "ref_high": "Reference range high",
+    "ref_low": "Reference range low",
     "rem_s": "REM sleep",
     "resource_type": "Record type",
     "resp_rate": "Breathing rate",
@@ -6318,6 +6423,9 @@
     "timing_code": "When taken",
     "total_sleep_s": "Total sleep",
     "type": "Type",
+    "unit": "Unit",
+    "value": "Value",
+    "value_code": "Coded value",
     "verification_status": "Verification status",
     "vo2max_ml_kg_min": "VO2max",
     "weight_kg": "Weight"
@@ -6331,6 +6439,7 @@
     "confirmAll": "Confirm all from {{name}}",
     "rejectAll": "Reject all from {{name}}",
     "confirmed": "Confirmed",
-    "rejected": "Rejected"
+    "rejected": "Rejected",
+    "revokedHint": "This app can no longer propose records. What it already proposed stays here for you to decide."
   }
 }

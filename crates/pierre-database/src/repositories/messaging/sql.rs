@@ -28,13 +28,15 @@ macro_rules! channel_config_columns {
     };
 }
 
-/// Insert or refresh the one config a tenant holds per channel type.
+/// Insert or refresh the one config a tenant holds per channel type. The
+/// secrets bind sealed, and `$13` is the bot token's keyed digest
+/// ([`super::channel_secrets`]).
 pub(crate) const UPSERT_CHANNEL_CONFIG_SQL: &str = r"
             INSERT INTO messaging_channel_configs
                 (id, tenant_id, channel_type, api_key, api_secret, webhook_secret,
                  verify_token, account_id, phone_number, bot_token, is_active,
-                 created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
+                 created_at, updated_at, bot_token_index)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13)
             ON CONFLICT(tenant_id, channel_type) DO UPDATE SET
                 api_key = EXCLUDED.api_key,
                 api_secret = EXCLUDED.api_secret,
@@ -43,6 +45,7 @@ pub(crate) const UPSERT_CHANNEL_CONFIG_SQL: &str = r"
                 account_id = EXCLUDED.account_id,
                 phone_number = EXCLUDED.phone_number,
                 bot_token = EXCLUDED.bot_token,
+                bot_token_index = EXCLUDED.bot_token_index,
                 is_active = EXCLUDED.is_active,
                 updated_at = EXCLUDED.updated_at
             ";
@@ -73,6 +76,9 @@ pub(crate) const CONFIGS_BY_CHANNEL_TYPE_SQL: &str = concat!(
 
 /// Whether another tenant's active config already carries one of the given
 /// external identities. Each optional identity is one parameter, used twice.
+/// The bot token is matched by its keyed digests (`$5`, `$6`: one per live
+/// Index version), or as the raw token (`$7`) on a row written before the
+/// digest existed and not yet given one.
 pub(crate) const CHANNEL_IDENTITY_CLAIMED_SQL: &str = r"
             SELECT EXISTS(
                 SELECT 1 FROM messaging_channel_configs
@@ -82,7 +88,8 @@ pub(crate) const CHANNEL_IDENTITY_CLAIMED_SQL: &str = r"
                   AND (
                       ($3 IS NOT NULL AND phone_number = $3)
                    OR ($4 IS NOT NULL AND account_id = $4)
-                   OR ($5 IS NOT NULL AND bot_token = $5)
+                   OR ($5 IS NOT NULL AND bot_token_index IN ($5, $6))
+                   OR ($7 IS NOT NULL AND bot_token_index IS NULL AND bot_token = $7)
                   )
             )
             ";
@@ -437,4 +444,24 @@ pub(crate) const CLAIM_BACKFILL_PUSH_SQL: &str = r"
                 (tenant_id, user_id, provider, after_ts)
             VALUES ($1, $2, $3, $4)
             ON CONFLICT (tenant_id, user_id, provider, after_ts) DO NOTHING
+            ";
+
+/// A page of configs whose bot token has no keyed digest yet: rows written
+/// before the digest existed. `$1` is the page size. Deployment-wide, with
+/// no tenant key: a boot backfill over every tenant's configs, each written
+/// back under its own tenant ([`SET_BOT_TOKEN_INDEX_SQL`]).
+pub(crate) const UNINDEXED_BOT_TOKENS_SQL: &str = r"
+            SELECT id, tenant_id, channel_type, bot_token
+            FROM messaging_channel_configs
+            WHERE bot_token IS NOT NULL AND bot_token_index IS NULL
+            ORDER BY id
+            LIMIT $1
+            ";
+
+/// Give config `$1` of tenant `$4` its bot token's digest `$2`, while it
+/// still holds the token `$3` the digest was made from and has none.
+pub(crate) const SET_BOT_TOKEN_INDEX_SQL: &str = r"
+            UPDATE messaging_channel_configs SET bot_token_index = $2
+            WHERE id = $1 AND bot_token = $3 AND bot_token_index IS NULL
+              AND tenant_id = $4
             ";

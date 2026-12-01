@@ -44,6 +44,9 @@ pub enum KeyedDomain {
     Barrage(&'static str),
     /// The local checkpoint signer's seed (a deployment without KMS).
     CheckpointSeed,
+    /// A messaging channel's bot token (`messaging_channel_configs.bot_token_index`),
+    /// so a token claimed by another tenant is found without opening every row.
+    MessagingBotToken,
 }
 
 impl KeyedDomain {
@@ -52,6 +55,7 @@ impl KeyedDomain {
             Self::ImportTombstone => "import_tombstone",
             Self::Barrage(domain) => domain,
             Self::CheckpointSeed => "checkpoint_seed",
+            Self::MessagingBotToken => "messaging_bot_token",
         }
     }
 }

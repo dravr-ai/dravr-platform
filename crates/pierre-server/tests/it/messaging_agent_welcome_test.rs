@@ -409,20 +409,14 @@ mod messaging_welcome {
     /// carrying it is the welcome reaching the room.
     const DRAFT_ROLE: &str = "Hill repeats for the spring trail block";
 
-    /// Regression: a command that binds an agent in a shared room but answers
-    /// the caller privately (`/agent create confirm` is not room-visible) wrote
-    /// the welcome row and its introduction-ledger row, then sent only the
-    /// private answer. The room never heard the agent, and the ledger kept its
-    /// first reply from introducing itself. The welcome is the room's: it goes
-    /// to the room even when the answer does not.
-    #[tokio::test(flavor = "multi_thread")]
-    #[serial]
-    async fn agent_create_in_a_room_sends_the_welcome_to_the_room() {
+    /// The owner's `/agent create confirm` in a room bound to chat `chat_id`:
+    /// the fixture, the room and the owner, once the new agent is bound.
+    async fn room_with_created_agent(chat_id: i64) -> (Arc<CommandE2e>, RoomE2e, Member) {
         let e2e = start().await;
         let owner = e2e.linked_member(false).await;
         let room = RoomE2e::bind_room(
             Arc::clone(&e2e),
-            CHAT_ROOM_CREATE,
+            chat_id,
             GroupRespondMode::Mentions,
             &owner,
         )
@@ -463,6 +457,19 @@ mod messaging_welcome {
         room.send_room_slash(&owner, &format!("/agent create confirm {token}"))
             .await;
 
+        (e2e, room, owner)
+    }
+
+    /// Regression: a command that binds an agent in a shared room but answers
+    /// the caller privately (`/agent create confirm` is not room-visible) wrote
+    /// the welcome row and its introduction-ledger row, then sent only the
+    /// private answer. The room never heard the agent, and the ledger kept its
+    /// first reply from introducing itself. The welcome is the room's: it goes
+    /// to the room even when the answer does not.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn agent_create_in_a_room_sends_the_welcome_to_the_room() {
+        let (e2e, room, owner) = room_with_created_agent(CHAT_ROOM_CREATE).await;
         let conversation = room
             .conversation_id(&owner)
             .await
@@ -487,5 +494,70 @@ mod messaging_welcome {
             .expect("the command forged a room session");
         e2e.wait_outbound_for_session(&session, 2).await;
         e2e.wait_outbound_containing(DRAFT_ROLE, 1).await;
+    }
+
+    /// A room the owner's created agent is asked in, after its welcome.
+    const CHAT_ROOM_CREATED_ANSWERS: i64 = -100_735_002;
+
+    /// The agent `/agent create` binds in a shared room answers the room's
+    /// next turn (carnet#1909). It is created under the owner's own tenant,
+    /// while the room's conversation lives under the bot's: a turn that
+    /// resolved it only under the conversation's tenant ran with no agent.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn the_agent_created_in_a_room_answers_the_rooms_next_turn() {
+        let (e2e, room, owner) = room_with_created_agent(CHAT_ROOM_CREATED_ANSWERS).await;
+        assert_ne!(
+            owner.home_tenant, e2e.bot_tenant,
+            "fixture precondition: the owner's tenant is not the room's"
+        );
+
+        let thread = room
+            .conversation_id(&owner)
+            .await
+            .expect("the owner's room thread");
+        let conversation = e2e
+            .resources
+            .common
+            .repos
+            .chat
+            .get_conversation(&thread, &owner.user_id.to_string(), e2e.bot_tenant)
+            .await
+            .unwrap()
+            .expect("the room thread is stored");
+        let group = e2e
+            .resources
+            .common
+            .repos
+            .groups
+            .get_group(&room.group_id.to_string(), e2e.bot_tenant)
+            .await
+            .unwrap()
+            .expect("the room's group is stored");
+        assert_eq!(
+            conversation.group_id.as_deref(),
+            Some(room.group_id.to_string().as_str()),
+            "fixture precondition: the room thread names its group"
+        );
+        assert_eq!(
+            conversation.agent_id.as_deref(),
+            Some(group.agent_id.as_str()),
+            "fixture precondition: the thread and the group name the created agent"
+        );
+        // The next inbound rebinds the room thread to the member's own
+        // selection, which is none here: the room's agent comes from the
+        // group.
+
+        room.send_room_reply_to_bot(&owner, "how many hill repeats this week?")
+            .await;
+        assert!(
+            e2e.wait_llm_turns(1).await,
+            "an addressed room message reaches the model"
+        );
+        let captured = e2e.llm.seen_turn_requests.lock().unwrap().join("\n");
+        assert!(
+            captured.contains("You coach hill repeats."),
+            "the room's turn runs the agent its owner created there: {captured}"
+        );
     }
 }

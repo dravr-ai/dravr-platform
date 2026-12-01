@@ -322,6 +322,7 @@ healthFields.category
 healthFields.clinical_status
 healthFields.code
 healthFields.code_system
+healthFields.components
 healthFields.conclusion_codes
 healthFields.criticality
 healthFields.deep_s
@@ -349,6 +350,7 @@ healthFields.hrv_sdnn_ms
 healthFields.hrv_window
 healthFields.indoor
 healthFields.injury
+healthFields.interpretation
 healthFields.is_nap
 healthFields.issued_at
 healthFields.laps
@@ -366,6 +368,8 @@ healthFields.preferred_units
 healthFields.primary_sports
 healthFields.ramp_rate
 healthFields.reaction_codes
+healthFields.ref_high
+healthFields.ref_low
 healthFields.rem_s
 healthFields.resource_type
 healthFields.resp_rate
@@ -386,6 +390,9 @@ healthFields.time_in_bed_s
 healthFields.timing_code
 healthFields.total_sleep_s
 healthFields.type
+healthFields.unit
+healthFields.value
+healthFields.value_code
 healthFields.verification_status
 healthFields.vo2max_ml_kg_min
 healthFields.weight_kg

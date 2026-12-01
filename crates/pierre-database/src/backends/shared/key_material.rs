@@ -41,7 +41,8 @@ use tokio::time::sleep;
 use tracing::{error, warn};
 
 use super::encryption::{
-    create_rsa_key_aad_context, create_token_aad_context, split_dek_version, HasEncryption,
+    create_rsa_key_aad_context, create_token_aad_context, is_plaintext_private_key_pem,
+    split_dek_version, HasEncryption,
 };
 use super::keyring::SealDomain;
 use crate::repositories::tenants::tenant_oauth_aad;
@@ -269,6 +270,23 @@ pub enum StoredSecretKind {
     StravaPoolClientSecret,
     /// `user_llm_credentials.api_key_encrypted`
     LlmApiKey,
+    /// `messaging_channel_configs.api_key` (carnet#1371)
+    MessagingApiKey,
+    /// `messaging_channel_configs.api_secret`
+    MessagingApiSecret,
+    /// `messaging_channel_configs.webhook_secret`
+    MessagingWebhookSecret,
+    /// `messaging_channel_configs.verify_token`
+    MessagingVerifyToken,
+    /// `messaging_channel_configs.bot_token`, looked up by its keyed digest
+    /// (`bot_token_index`)
+    MessagingBotToken,
+    /// `user_oauth_app_credentials.client_secret`
+    UserOAuthAppClientSecret,
+    /// `a2a_push_notification_configs.token`
+    A2aPushToken,
+    /// `a2a_push_notification_configs.auth_credentials`
+    A2aPushAuthCredentials,
 }
 
 impl StoredSecretKind {
@@ -282,6 +300,14 @@ impl StoredSecretKind {
             Self::TenantOAuthClientSecret => "tenant_oauth_client_secret",
             Self::StravaPoolClientSecret => "strava_pool_client_secret",
             Self::LlmApiKey => "llm_api_key",
+            Self::MessagingApiKey => "messaging_api_key",
+            Self::MessagingApiSecret => "messaging_api_secret",
+            Self::MessagingWebhookSecret => "messaging_webhook_secret",
+            Self::MessagingVerifyToken => "messaging_verify_token",
+            Self::MessagingBotToken => "messaging_bot_token",
+            Self::UserOAuthAppClientSecret => "user_oauth_app_client_secret",
+            Self::A2aPushToken => "a2a_push_token",
+            Self::A2aPushAuthCredentials => "a2a_push_auth_credentials",
         }
     }
 
@@ -294,6 +320,13 @@ impl StoredSecretKind {
             Self::TenantOAuthClientSecret => "tenant_oauth_credentials",
             Self::StravaPoolClientSecret => "strava_oauth_app_pool",
             Self::LlmApiKey => "user_llm_credentials",
+            Self::MessagingApiKey
+            | Self::MessagingApiSecret
+            | Self::MessagingWebhookSecret
+            | Self::MessagingVerifyToken
+            | Self::MessagingBotToken => "messaging_channel_configs",
+            Self::UserOAuthAppClientSecret => "user_oauth_app_credentials",
+            Self::A2aPushToken | Self::A2aPushAuthCredentials => "a2a_push_notification_configs",
         }
     }
 
@@ -308,20 +341,72 @@ impl StoredSecretKind {
                 "client_secret_encrypted"
             }
             Self::LlmApiKey => "api_key_encrypted",
+            Self::MessagingApiKey => "api_key",
+            Self::MessagingApiSecret => "api_secret",
+            Self::MessagingWebhookSecret => "webhook_secret",
+            Self::MessagingVerifyToken => "verify_token",
+            Self::MessagingBotToken => "bot_token",
+            Self::UserOAuthAppClientSecret => "client_secret",
+            Self::A2aPushToken => "token",
+            Self::A2aPushAuthCredentials => "auth_credentials",
         }
     }
+
+    /// Whether `stored` is a legacy plaintext value of this kind, which a
+    /// read returns as it is and the rotation sweep seals.
+    ///
+    /// A private key is plaintext while it carries its PEM armour. The
+    /// columns carnet#1371 sealed held raw secrets until then and never an
+    /// untagged ciphertext, so a value of theirs is sealed exactly when it
+    /// carries a `v{N}:` tag: a Telegram bot token's own `:` does not make
+    /// one. Every other kind was sealed from its first write.
+    #[must_use]
+    pub fn holds_legacy_plaintext(self, stored: &str) -> bool {
+        match self {
+            Self::RsaPrivateKey => is_plaintext_private_key_pem(stored),
+            Self::MessagingApiKey
+            | Self::MessagingApiSecret
+            | Self::MessagingWebhookSecret
+            | Self::MessagingVerifyToken
+            | Self::MessagingBotToken
+            | Self::UserOAuthAppClientSecret
+            | Self::A2aPushToken
+            | Self::A2aPushAuthCredentials => !carries_version_tag(stored),
+            Self::OAuthAccessToken
+            | Self::OAuthRefreshToken
+            | Self::TenantOAuthClientSecret
+            | Self::StravaPoolClientSecret
+            | Self::LlmApiKey => false,
+        }
+    }
+}
+
+/// Whether `stored` opens with a `v{N}:` DEK version tag.
+fn carries_version_tag(stored: &str) -> bool {
+    stored
+        .strip_prefix('v')
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(digits, _)| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl StoredSecretKind {
     /// Every stored kind: the closed list the rotation sweep, its counts and
     /// the carnet#703 mint guard iterate.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 14] = [
         Self::OAuthAccessToken,
         Self::OAuthRefreshToken,
         Self::RsaPrivateKey,
         Self::TenantOAuthClientSecret,
         Self::StravaPoolClientSecret,
         Self::LlmApiKey,
+        Self::MessagingApiKey,
+        Self::MessagingApiSecret,
+        Self::MessagingWebhookSecret,
+        Self::MessagingVerifyToken,
+        Self::MessagingBotToken,
+        Self::UserOAuthAppClientSecret,
+        Self::A2aPushToken,
+        Self::A2aPushAuthCredentials,
     ];
 
     /// The AAD one stored row of this kind is sealed under, from that row's
@@ -365,8 +450,58 @@ impl StoredSecretKind {
                 parts[1],
                 part(2, "provider")?,
             )),
+            Self::MessagingApiKey
+            | Self::MessagingApiSecret
+            | Self::MessagingWebhookSecret
+            | Self::MessagingVerifyToken
+            | Self::MessagingBotToken => Ok(messaging_channel_secret_aad(
+                self,
+                part(0, "tenant_id")?,
+                part(1, "channel_type")?,
+            )),
+            Self::UserOAuthAppClientSecret => Ok(user_oauth_app_aad(
+                part(1, "user_id")?,
+                part(2, "provider")?,
+            )),
+            Self::A2aPushToken | Self::A2aPushAuthCredentials => Ok(a2a_push_config_aad(
+                self,
+                part(1, "task_id")?,
+                part(2, "config_id")?,
+            )),
         }
     }
+}
+
+/// The AAD a `messaging_channel_configs` secret of `kind` is sealed under:
+/// the channel's tenant and type, and the column, so no secret opens in
+/// another tenant's row, another channel's or another column.
+#[must_use]
+pub fn messaging_channel_secret_aad(
+    kind: StoredSecretKind,
+    tenant_id: &str,
+    channel_type: &str,
+) -> String {
+    format!(
+        "messaging_channel_configs|{tenant_id}|{channel_type}|{}",
+        kind.column()
+    )
+}
+
+/// The AAD a user's own OAuth app client secret is sealed under: its user
+/// and provider, which the table holds unique.
+#[must_use]
+pub fn user_oauth_app_aad(user_id: &str, provider: &str) -> String {
+    format!("user_oauth_app_credentials|{user_id}|{provider}")
+}
+
+/// The AAD an A2A push config's credential of `kind` is sealed under: its
+/// task and config, the table's key, and the column.
+#[must_use]
+pub fn a2a_push_config_aad(kind: StoredSecretKind, task_id: &str, config_id: &str) -> String {
+    format!(
+        "a2a_push_notification_configs|{task_id}|{config_id}|{}",
+        kind.column()
+    )
 }
 
 /// The AAD a Strava pool app's client secret is bound to.
@@ -560,6 +695,7 @@ mod tests {
     use super::*;
 
     use std::borrow::Cow;
+    use std::collections::HashSet;
     use std::error::Error as StdError;
     use std::fmt::{Display, Formatter, Result as FmtResult};
     use std::io::{Error as IoError, ErrorKind as IoErrorKind};
@@ -567,6 +703,51 @@ mod tests {
     use sqlx::error::{DatabaseError, ErrorKind as SqlxErrorKind};
 
     const WINDOW: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn a_sealed_column_holds_plaintext_exactly_when_it_carries_no_version_tag() {
+        let kind = StoredSecretKind::MessagingBotToken;
+        for raw in [
+            "1600:never-in-a-log-line",
+            "xoxb-1-2",
+            "verify:me",
+            "v:token",
+            "vx2:a",
+        ] {
+            assert!(
+                kind.holds_legacy_plaintext(raw),
+                "bug: the raw secret {raw:?} read as sealed"
+            );
+        }
+        for sealed in ["v1:c29tZQ==", "v12:c29tZQ=="] {
+            assert!(
+                !kind.holds_legacy_plaintext(sealed),
+                "bug: the sealed value {sealed:?} read as plaintext"
+            );
+        }
+        let pem = "-----BEGIN PRIVATE KEY-----\nAAAA"; // secret-scan-ok: PEM armour with no key material
+        assert!(
+            StoredSecretKind::RsaPrivateKey.holds_legacy_plaintext(pem),
+            "bug: a PEM private key is no longer plaintext"
+        );
+        assert!(
+            !StoredSecretKind::LlmApiKey.holds_legacy_plaintext("untagged-legacy"),
+            "bug: a column sealed from its first write took a value as plaintext"
+        );
+    }
+
+    #[test]
+    fn every_kind_names_its_table_and_column_once() {
+        let mut seen = HashSet::new();
+        for kind in StoredSecretKind::ALL {
+            assert!(
+                seen.insert((kind.table(), kind.column())),
+                "bug: two kinds share {}.{}",
+                kind.table(),
+                kind.column()
+            );
+        }
+    }
 
     #[test]
     fn first_failure_alerts_and_repeats_inside_the_window_do_not() {

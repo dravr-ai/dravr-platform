@@ -13,8 +13,10 @@
 //! 2. **Sweep** up to [`SWEEP_ROWS_PER_TICK`] stored secrets not sealed under
 //!    the data primary: open each, re-seal it under the primary, and write it
 //!    back only while the row still holds what was read, so a concurrent
-//!    write wins. A legacy plaintext private key is sealed. A row that does
-//!    not open is kept in the unreadable set and blocks its key's disable.
+//!    write wins. A legacy plaintext value is sealed: a private key still in
+//!    its PEM armour, or a raw secret of a column carnet#1371 sealed. A row
+//!    that does not open is kept in the unreadable set and blocks its key's
+//!    disable.
 //! 3. **Disable** a data `decrypt_only` key whose wait has passed and whose
 //!    count was zero on two consecutive ticks. A count that fails is not
 //!    zero. An index key is never disabled: it keys digests that never
@@ -32,9 +34,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
-use pierre_database::backends::shared::encryption::{
-    is_plaintext_private_key_pem, split_dek_version,
-};
+use pierre_database::backends::shared::encryption::split_dek_version;
 use pierre_database::backends::shared::key_material::{
     StoredSecretKind, DRAIN_COUNT_FAILED, SWEEP_ROW_UNREADABLE,
 };
@@ -430,7 +430,7 @@ impl KeysetController {
         }
     }
 
-    /// Open one row (or take a legacy plaintext key as it is), seal it under
+    /// Open one row (or take a legacy plaintext value as it is), seal it under
     /// the data primary, and write it back while it still holds what was read.
     async fn reseal_one(
         security: &dyn SecurityRepository,
@@ -446,9 +446,7 @@ impl KeysetController {
             row.parts[2].as_deref(),
         ];
         let opened = kind.row_aad(&row.row_key, parts).and_then(|aad| {
-            let plaintext = if kind == StoredSecretKind::RsaPrivateKey
-                && is_plaintext_private_key_pem(&row.sealed)
-            {
+            let plaintext = if kind.holds_legacy_plaintext(&row.sealed) {
                 row.sealed.clone()
             } else {
                 ring.open(domain, &row.sealed, &aad)?

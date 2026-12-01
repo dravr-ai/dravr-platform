@@ -492,6 +492,7 @@ async fn create_server(
         use pierre_mcp_server::messaging_seed;
         let repos = database.repositories();
         messaging_seed::seed_from_config(repos, &config.channels, &config.webhooks).await;
+        messaging_seed::key_bot_token_digests(repos).await;
     }
 
     // In-memory (test) databases run headless: skip building the ChatProvider so a
