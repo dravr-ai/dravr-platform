@@ -60,9 +60,11 @@ impl CacheKeyKind {
                 | SourceKey::WhoopArchive,
             ) => Self::Archive,
             // A consent grant's log entries name it, and an outside client's
-            // proposals are kept apart from activities: no cache row is
-            // either.
-            Ok(SourceKey::OAuthGrant | SourceKey::AgentWrite) | Err(_) => Self::Unknown,
+            // proposals and a lab report's reviews are kept apart from
+            // activities: no cache row is any of them.
+            Ok(SourceKey::OAuthGrant | SourceKey::AgentWrite | SourceKey::LabDocument) | Err(_) => {
+                Self::Unknown
+            }
         }
     }
 }
