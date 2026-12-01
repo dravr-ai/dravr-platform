@@ -22,6 +22,8 @@ use crate::oauth2_grant_details_test::{
     Client, World,
 };
 use crate::oauth2_step_up_test::{challenged_scope, hosted_sign_in, param};
+use dravr_barrage::agent_write::row_schema;
+use dravr_barrage::Stream;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_contremaitre::consent_strings::health_field_key;
 use pierre_core::models::{
@@ -907,8 +909,8 @@ async fn child_terms(world: &World, parent: &str, stream: &str) -> (Vec<String>,
 }
 
 /// Every proposable field of `stream`, as a write step-up asks it.
-fn every_field(stream: dravr_barrage::Stream) -> Vec<String> {
-    dravr_barrage::agent_write::row_schema(stream)
+fn every_field(stream: Stream) -> Vec<String> {
+    row_schema(stream)
         .unwrap()
         .fields
         .iter()
@@ -982,7 +984,7 @@ async fn a_write_step_up_over_a_live_child_keeps_its_fields_and_rate() {
     let (sleep_fields, _) = child_terms(&world, &parent, SLEEP).await;
     assert_eq!(
         sleep_fields,
-        every_field(dravr_barrage::Stream::Sleep),
+        every_field(Stream::Sleep),
         "bug: the new stream is not asked at the defaults"
     );
 }
@@ -1001,7 +1003,7 @@ async fn a_write_step_up_with_no_live_child_asks_the_defaults() {
     let (sleep_fields, per_day) = child_terms(&world, &parent, SLEEP).await;
     assert_eq!(
         sleep_fields,
-        every_field(dravr_barrage::Stream::Sleep),
+        every_field(Stream::Sleep),
         "bug: a first step-up does not ask every field"
     );
     assert_eq!(
