@@ -908,7 +908,11 @@ mod tests {
             "bug: the destructive button is not the card's last"
         );
         // A choice no card has is no postback: it is typed text, never a press.
-        assert_eq!(parse(&format!("del:{token}")), None);
+        assert_eq!(
+            parse(&format!("del:{token}")),
+            None,
+            "bug: a choice no card has was read as a press"
+        );
     }
 
     #[test]

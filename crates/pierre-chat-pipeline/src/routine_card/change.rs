@@ -67,6 +67,7 @@ use pierre_core::untrusted::display_line;
 use pierre_database::repositories::{ClaimOutcome, PendingAgentDraft, ROUTINE_CHANGE_OFFER_ACTION};
 use pierre_database::RepositoryRegistry;
 use pierre_services::user_routines::{self, Change, Owner, Removed, Written};
+use pierre_tool_runtime::tool_execution;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -178,6 +179,12 @@ impl ClosingCard {
     #[must_use]
     pub fn was_drawn(&self) -> bool {
         self.drawn.load(Ordering::Relaxed)
+    }
+
+    /// Take back that a reply was ended on the card: the reply lost the
+    /// card's paragraph before it was stored, so nobody is shown it.
+    pub(crate) fn withdraw(&self) {
+        self.drawn.store(false, Ordering::Relaxed);
     }
 
     /// Retire the card: nobody was shown it, so its buttons, should anyone
@@ -303,10 +310,14 @@ impl ClosingCard {
         content: &mut String,
     ) -> Option<(RoutineCard, String)> {
         let locale = turn.locale;
+        // Whoever decides that the firing stays silent reads the reply once
+        // the tool scaffolding a model may leave in it is taken out, which
+        // happens after this stage: the sentence is looked for the same way.
+        let said = tool_execution::strip_simulation_artifacts(content);
         if !turn.composed_by_platform
             || !turn.draws_buttons
-            || content.trim().is_empty()
-            || says_nothing(strings, locale, content)
+            || said.trim().is_empty()
+            || says_nothing(strings, locale, &said)
         {
             return None;
         }
@@ -338,20 +349,11 @@ pub(super) async fn retire_for_redraft(
     routine_id: Uuid,
 ) -> AppResult<bool> {
     let (user_id, tenant_id) = (drafter.user_id.to_string(), drafter.tenant_id.to_string());
-    let pending = repos
-        .agent_drafts
-        .pending_actions_of(&user_id, &tenant_id, ROUTINE_CHANGE_OFFER_ACTION)
-        .await?;
-    let now = Timestamp::now();
     let mut waited = false;
-    for (action, expires_at) in pending {
-        let about_it = parked(&action).is_some_and(|offer| offer.routine_id == routine_id);
-        if !about_it || expires_at <= now {
-            continue;
-        }
+    for card in waiting_cards(repos, &user_id, &tenant_id, routine_id).await? {
         let claimed = repos
             .agent_drafts
-            .claim_pending_action(&action.id, &user_id, &tenant_id, "denied")
+            .claim_pending_action(&card, &user_id, &tenant_id, "denied")
             .await?;
         waited |= matches!(claimed, ClaimOutcome::Claimed(_));
     }
@@ -361,6 +363,28 @@ pub(super) async fn retire_for_redraft(
         }
     }
     Ok(waited)
+}
+
+/// The ids of the change cards about `routine_id` that still wait for their
+/// answer: parked for `user_id` in `tenant_id`, and not elapsed.
+async fn waiting_cards(
+    repos: &RepositoryRegistry,
+    user_id: &str,
+    tenant_id: &str,
+    routine_id: Uuid,
+) -> AppResult<Vec<String>> {
+    let pending = repos
+        .agent_drafts
+        .pending_actions_of(user_id, tenant_id, ROUTINE_CHANGE_OFFER_ACTION)
+        .await?;
+    let now = Timestamp::now();
+    Ok(pending
+        .into_iter()
+        .filter(|(action, expires_at)| {
+            *expires_at > now && parked(action).is_some_and(|offer| offer.routine_id == routine_id)
+        })
+        .map(|(action, _)| action.id)
+        .collect())
 }
 
 /// Record on `routine` that no offer waits for an answer any more.
@@ -433,7 +457,12 @@ pub(super) async fn lapsed_press(
                 .as_ref()
                 .is_some_and(|custom| custom.review.open)
         });
-        if let Some(routine) = waiting {
+        // A later offer for the same routine waits on a card of its own: the
+        // review's open offer is that one's, and this card's lapse was
+        // reported when the routine fired before making it.
+        let (user_id, tenant_id) = (tap.user_id.to_string(), tap.tenant_id.to_string());
+        let later = waiting_cards(repos, &user_id, &tenant_id, offer.routine_id).await?;
+        if let Some(routine) = waiting.filter(|_| later.is_empty()) {
             close_review(repos, &routine).await?;
             report_declined(&routine, "lapsed");
         }
@@ -542,6 +571,7 @@ pub(super) async fn answer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::next_steps::ModelOffers;
     use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT;
 
     /// The catalogue as it ships: these tests read the card's real words.
@@ -776,6 +806,60 @@ mod tests {
         assert!(
             offer.draw(&strings, POST, &mut empty).is_none() && empty.is_empty(),
             "bug: an empty reply was given a card"
+        );
+    }
+
+    #[test]
+    fn a_silent_reply_with_tool_scaffolding_left_in_it_takes_no_closing_card() {
+        let strings = worded();
+        let nothing = strings.get(KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT, "en");
+        let offer = card("Legs check", false);
+        // The scaffolding is taken out of the reply after the card stage,
+        // and what is left is the sentence alone: a card drawn here would
+        // make that silent firing a post.
+        let said =
+            format!("{nothing}\n\n<tool_call>\n{{\"name\":\"get_activities\"}}\n</tool_call>");
+        let mut reply = said.clone();
+        assert!(
+            offer.draw(&strings, POST, &mut reply).is_none() && !offer.was_drawn(),
+            "bug: a reply that reports nothing once its scaffolding is stripped drew a card"
+        );
+        assert_eq!(reply, said, "bug: a silent reply was changed");
+        assert!(
+            reports_nothing(
+                &strings,
+                "en",
+                &tool_execution::strip_simulation_artifacts(&reply)
+            ),
+            "test setup bug: the reply as stored is not the sentence alone"
+        );
+    }
+
+    #[test]
+    fn a_card_whose_paragraph_left_the_reply_no_longer_counts_as_drawn() {
+        let strings = worded();
+        let offer = card("Legs check", false);
+        let mut reply = "Your legs carried 310 TSS this week.".to_owned();
+        let (buttons, text) = offer
+            .draw(&strings, POST, &mut reply)
+            .expect("bug: a post that says something drew no card");
+        let offers = |closing_text: &str| ModelOffers {
+            quick_replies: Vec::new(),
+            routine_card: Some(buttons.clone()),
+            closing_text: Some(closing_text.to_owned()),
+        };
+        // Still worded: the card stays, and it was shown.
+        let kept = offers(&text).worded_in(&reply, Some(&offer));
+        assert!(
+            kept.routine_card.is_some() && offer.was_drawn(),
+            "bug: a card whose paragraph is in the stored reply lost its buttons, or is not counted as shown"
+        );
+        // The reply was replaced after the card stage: no buttons, and the
+        // card is one nobody was shown, so the week is given back.
+        let lost = offers(&text).worded_in("Sorry, I can't share that.", Some(&offer));
+        assert!(
+            lost.routine_card.is_none() && !offer.was_drawn(),
+            "bug: a card whose paragraph left the reply kept its buttons, or still counts as shown"
         );
     }
 

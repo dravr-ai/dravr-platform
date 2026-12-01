@@ -55,7 +55,7 @@ pub struct Review {
     #[serde(default, skip_serializing_if = "is_false")]
     pub open: bool,
     /// Offers made and left unanswered since its owner last touched it.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub offers: u8,
     /// Its owner pressed Keep: a change is never offered for it again.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -162,10 +162,10 @@ const fn yes() -> bool {
     true
 }
 
-// serde hands `skip_serializing_if` a reference.
-#[allow(clippy::trivially_copy_pass_by_ref)]
-const fn is_zero(count: &u8) -> bool {
-    *count == 0
+/// Whether `value` is its type's default, which the stored settings leave
+/// out. serde hands `skip_serializing_if` a reference.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// Why a routine its owner asked for cannot be one.
@@ -609,7 +609,11 @@ mod tests {
             },
             "bug: a review does not read back as it was stored"
         );
-        assert_eq!(read.review.since(), Some(at));
+        assert_eq!(
+            read.review.since(),
+            Some(at),
+            "bug: a stored review does not start its count where it was told to"
+        );
         // An edit restarts the count and forgets the offers, never the Keep.
         let later = Timestamp::from_epoch_millis(1_800_000_600_000)?;
         assert_eq!(

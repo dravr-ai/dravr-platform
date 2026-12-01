@@ -25,7 +25,7 @@
 use std::sync::Arc;
 
 use dravr_tronc::dates::{CivilDateTime, Elapsed, Timestamp};
-use pierre_chat_pipeline::hooks::UNANSWERED_BEFORE_OFFER;
+use pierre_chat_pipeline::hooks::{ClosingCard, UNANSWERED_BEFORE_OFFER};
 use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT, KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT,
     KEY_ROUTINES_CARD_GONE, KEY_ROUTINES_CARD_HEADING_CHANGE,
@@ -1018,7 +1018,11 @@ async fn the_sixth_post_carries_the_card_after_five_unanswered() {
         (7, None),
         "bug: the offer was made again the next day"
     );
-    assert_eq!(named(&events, "routine.offered").len(), 1);
+    assert_eq!(
+        named(&events, "routine.offered").len(),
+        1,
+        "bug: the offer was reported again within the week"
+    );
 }
 
 #[tokio::test]
@@ -1408,7 +1412,11 @@ async fn a_card_left_seven_days_lapses_once_and_a_late_press_says_so() {
 
     let line = press(&desk.server, &owner, &format!("rt:ok:{token}")).await;
 
-    assert_eq!(line, rendered(KEY_ROUTINES_CHANGE_CARD_EXPIRED, &[]));
+    assert_eq!(
+        line,
+        rendered(KEY_ROUTINES_CHANGE_CARD_EXPIRED, &[]),
+        "bug: a press on an expired card was not answered as expired"
+    );
     assert_eq!(
         stored(desk.res(), &built)
             .await
@@ -1416,7 +1424,11 @@ async fn a_card_left_seven_days_lapses_once_and_a_late_press_says_so() {
         Some(RoutineState::Active),
         "bug: a press on an expired card paused the routine"
     );
-    assert_eq!(only(&events, "routine.declined").field("how"), "lapsed");
+    assert_eq!(
+        only(&events, "routine.declined").field("how"),
+        "lapsed",
+        "bug: a late press on an expired card did not report its lapse"
+    );
     let review = review_of(desk.res(), &built).await;
     assert_eq!(
         (review.open, review.offers, review.since()),
@@ -1537,11 +1549,13 @@ async fn a_press_by_someone_else_or_on_a_spent_card_changes_nothing() {
     // Spent: a second press, of any button, changes nothing.
     assert_eq!(
         press(&desk.server, &owner, &format!("rt:rm:{token}")).await,
-        gone
+        gone,
+        "bug: Delete on a spent card was not answered as already answered"
     );
     assert_eq!(
         press(&desk.server, &owner, &format!("rt:ok:{token}")).await,
-        gone
+        gone,
+        "bug: Pause on a spent card was not answered as already answered"
     );
     assert_eq!(
         stored(desk.res(), &built)
@@ -1575,11 +1589,59 @@ async fn a_press_on_a_routine_already_paused_or_gone_says_so() {
 
     assert_eq!(
         press(&desk.server, &owner, &format!("rt:ok:{token}")).await,
-        rendered(KEY_ROUTINES_CHANGE_CARD_ALREADY_PAUSED, &[TITLE])
+        rendered(KEY_ROUTINES_CHANGE_CARD_ALREADY_PAUSED, &[TITLE]),
+        "bug: a Pause on a routine already paused was not answered so"
     );
     assert!(
         named(&events, "routine.paused").is_empty()
             && named(&events, "routine.accepted").is_empty(),
         "bug: a Pause on a paused routine was reported as one"
+    );
+}
+
+/// A card that expired, pressed after a later offer was made for the same
+/// routine: the press is answered as expired, and the later offer, which
+/// waits on a card of its own, is neither closed nor reported as lapsed.
+#[tokio::test]
+async fn a_late_press_on_an_old_card_leaves_a_later_offer_waiting() {
+    let desk = card_desk().await;
+    let owner = desk.owner().clone();
+    let built = desk.unanswered(&owner, TITLE).await;
+    let old = desk.drawn(&owner).await;
+    let_lapse(&desk.server, &old).await;
+    // The routine's second offer, as a later firing makes one: its card
+    // parked, and the offer noted on the routine.
+    let routine = stored(desk.res(), &built)
+        .await
+        .expect("test setup bug: the routine is gone");
+    ClosingCard::park(&desk.res().common.repos, &routine, Timestamp::now())
+        .await
+        .unwrap();
+    let second = review_of(desk.res(), &built).await.offered(day(8, 7));
+    set_review(desk.res(), &built, second).await;
+    let (events, _guard) = capture_notify();
+
+    assert_eq!(
+        press(&desk.server, &owner, &format!("rt:no:{old}")).await,
+        rendered(KEY_ROUTINES_CHANGE_CARD_EXPIRED, &[]),
+        "bug: a press on the expired card was not answered as expired"
+    );
+    assert!(
+        named(&events, "routine.declined").is_empty(),
+        "bug: the offer still waiting was reported as lapsed by a press on an older card"
+    );
+    assert_eq!(
+        (
+            review_of(desk.res(), &built).await,
+            second.open,
+            second.offers
+        ),
+        (second, true, 2),
+        "bug: a press on an older card closed or kept the offer still waiting"
+    );
+    assert_eq!(
+        cards_waiting(desk.res(), owner.user, built.tenant_id).await,
+        1,
+        "bug: the later offer's card no longer waits"
     );
 }
