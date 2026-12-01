@@ -4231,8 +4231,7 @@
       "rate": "Até {0} registos por dia",
       "rateHourly": "e {0} pedidos por hora",
       "until": "Até {0}",
-      "fieldsTitle": "O que cada registo pode conter:",
-      "revokedHint": "Esta aplicação já não pode propor registos. O que já propôs fica aqui para decidires."
+      "fieldsTitle": "O que cada registo pode conter:"
     }
   },
   "onboarding": {

@@ -4231,8 +4231,7 @@
       "rate": "Up to {0} records a day",
       "rateHourly": "and {0} requests an hour",
       "until": "Until {0}",
-      "fieldsTitle": "What each record may hold:",
-      "revokedHint": "This app can no longer propose records. What it already proposed stays here for you to decide."
+      "fieldsTitle": "What each record may hold:"
     }
   },
   "onboarding": {

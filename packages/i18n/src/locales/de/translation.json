@@ -4231,8 +4231,7 @@
       "rate": "Bis zu {0} Einträge pro Tag",
       "rateHourly": "und {0} Anfragen pro Stunde",
       "until": "Bis {0}",
-      "fieldsTitle": "Was jeder Eintrag enthalten darf:",
-      "revokedHint": "Diese App kann keine Einträge mehr vorschlagen. Was sie schon vorgeschlagen hat, bleibt hier, bis du entscheidest."
+      "fieldsTitle": "Was jeder Eintrag enthalten darf:"
     }
   },
   "onboarding": {

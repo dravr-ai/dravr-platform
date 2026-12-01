@@ -4231,8 +4231,7 @@
       "rate": "Hasta {0} registros al día",
       "rateHourly": "y {0} solicitudes por hora",
       "until": "Hasta el {0}",
-      "fieldsTitle": "Lo que puede contener cada registro:",
-      "revokedHint": "Esta aplicación ya no puede proponer registros. Lo que ya propuso queda aquí para que decidas."
+      "fieldsTitle": "Lo que puede contener cada registro:"
     }
   },
   "onboarding": {

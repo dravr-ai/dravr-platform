@@ -4231,8 +4231,7 @@
       "rate": "Jusqu'à {0} données par jour",
       "rateHourly": "et {0} requêtes par heure",
       "until": "Jusqu'au {0}",
-      "fieldsTitle": "Ce que chaque donnée peut contenir :",
-      "revokedHint": "Cette appli ne peut plus proposer de dossiers. Ce qu’elle a déjà proposé reste ici pour que tu décides."
+      "fieldsTitle": "Ce que chaque donnée peut contenir :"
     }
   },
   "onboarding": {
