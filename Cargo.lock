@@ -1584,12 +1584,12 @@ dependencies = [
 [[package]]
 name = "dravr-contremaitre"
 version = "0.1.0"
-source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=8fc5dd1b83f786a55083c7fc92f34a33ec14a423#8fc5dd1b83f786a55083c7fc92f34a33ec14a423"
+source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=705462332b62449c738780c982e98031b89a374c#705462332b62449c738780c982e98031b89a374c"
 
 [[package]]
 name = "dravr-enforme"
-version = "0.24.2"
-source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.24.2#151e2844295741a62812706e226658cbec2115ef"
+version = "0.24.3"
+source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.24.3#2f8d27a84cc0c80cb6d6936bce9b73741f9fff06"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1653,8 +1653,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-sciotte"
-version = "5.1.0"
-source = "git+https://github.com/dravr-ai/dravr-sciotte.git?tag=v5.1.0#926ac7e50aeec3e78310ae3965e64534a69fff76"
+version = "5.1.1"
+source = "git+https://github.com/dravr-ai/dravr-sciotte.git?tag=v5.1.1#a06a31f9d7e42e3599ff086795d9738f9558e617"
 dependencies = [
  "async-trait",
  "dirs 6.0.0",
@@ -1823,9 +1823,9 @@ dependencies = [
 
 [[package]]
 name = "embacle"
-version = "0.48.1"
+version = "0.48.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f61c66e41cc84e916646e8b4469113bb9f416ff2b130aef1184d86be71edaa21"
+checksum = "88f161b9b07520ad67022ffc566b3cd0ce34739c0c2fdaa62ad98e6bc14ad0b8"
 dependencies = [
  "agent-client-protocol-schema",
  "async-trait",
@@ -1846,9 +1846,9 @@ dependencies = [
 
 [[package]]
 name = "embacle-tool-host"
-version = "0.48.1"
+version = "0.48.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9772852f21ac6ac422498db430988f20f724403ec6e458a4e46034d4ba60ee37"
+checksum = "5db65a1eeafa6a7b2b3938d0f1daa08260e501feb1e07e160182be09e9d49e9b"
 dependencies = [
  "async-trait",
  "axum",
@@ -5264,7 +5264,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash 2.1.3",
  "rustls",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5302,7 +5302,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "tracing",
  "windows-sys 0.61.2",
 ]

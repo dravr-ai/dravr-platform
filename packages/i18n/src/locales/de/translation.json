@@ -3841,6 +3841,7 @@
       "language": "## Sprache der Antwort\n\nDieses Gespräch wird auf Deutsch geführt. Schreibe deine gesamte Antwort auf Deutsch: jeden Satz, jede Überschrift und jeden Listenpunkt, auch eine Absage, eine Entschuldigung oder eine Rückfrage.\n\nDer Kontext, die Werkzeugergebnisse und die Daten, die du erhältst, sind auf Englisch. Übersetze sie: Übernimm niemals einen englischen Satz unverändert. Eigennamen (Strava, WHOOP, Garmin) und Einheiten bleiben unverändert.\n\nWechsle die Sprache nicht mitten in der Antwort, und wechsle sie nicht, weil die letzte Nachricht kurz ist oder englische Wörter enthält (\"Yes\", \"ok\", \"ride\"). Diese Anweisung legt die Sprache fest, nicht die Länge der Nachricht."
     },
     "turn_interrupted": "Meine Antwort wurde abgebrochen, bevor sie bei dir ankam — ich habe diesmal nichts für dich. Schick deine Frage noch einmal und ich mache weiter.",
+    "turn_queued": "Deine Frage ist gespeichert — ich beende gerade eine frühere Antwort in diesem Verlauf, und meine Antwort erscheint gleich hier.",
     "turn_stopped": "Antwort gestoppt.",
     "turn_unavailable": "Ich kann dir gerade nicht antworten: Der Dienst, den ich zum Antworten brauche, ist kurzzeitig nicht verfügbar, und das Team ist informiert. Deine Frage ist gespeichert. Versuch es in ein paar Minuten noch einmal.",
     "unknown_command": "Unbekannter Befehl. Tippe /help für die Liste der verfügbaren Befehle.",
@@ -4230,8 +4231,7 @@
       "rate": "Bis zu {0} Einträge pro Tag",
       "rateHourly": "und {0} Anfragen pro Stunde",
       "until": "Bis {0}",
-      "fieldsTitle": "Was jeder Eintrag enthalten darf:",
-      "revokedHint": "Diese App kann keine Einträge mehr vorschlagen. Was sie schon vorgeschlagen hat, bleibt hier, bis du entscheidest."
+      "fieldsTitle": "Was jeder Eintrag enthalten darf:"
     }
   },
   "onboarding": {
