@@ -875,8 +875,11 @@ describe('UserSettings Component', () => {
       const scrollIntoView = Element.prototype.scrollIntoView;
       Element.prototype.scrollIntoView = scrolled;
       const hash = window.location.hash;
-      await userEvent.click(jump);
-      Element.prototype.scrollIntoView = scrollIntoView;
+      try {
+        await userEvent.click(jump);
+      } finally {
+        Element.prototype.scrollIntoView = scrollIntoView;
+      }
       expect(scrolled).toHaveBeenCalledTimes(1);
       expect(window.location.hash).toBe(hash);
       expect(screen.queryByTestId('connected-app-agent-write-reader-1')).not.toBeInTheDocument();
