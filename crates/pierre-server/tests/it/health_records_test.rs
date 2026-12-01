@@ -507,3 +507,71 @@ async fn each_typed_kind_reads_its_own_resource_type_and_labs_is_unchanged() {
         "bug: labs changed"
     );
 }
+
+/// A [`typed`] Observation of `category`, effective `days_ago` days back.
+fn observation_of(id: &str, category: &str, days_ago: i64) -> ClinicalResource {
+    let mut record = typed(id, "Observation", Some(category));
+    let effective = (Timestamp::now() - Elapsed::days(days_ago)).to_rfc3339();
+    record.resource["effectiveDateTime"] = json!(effective);
+    record.stripped["effectiveDateTime"] = json!(effective);
+    record
+}
+
+#[tokio::test]
+async fn a_vitals_read_counts_its_limit_in_vital_signs_past_newer_labs() {
+    let f = imported("health-records-vitals-page").await;
+    // 300 lab results newer than every vital sign: a page of 100
+    // Observations holds none of the 10 vitals.
+    let mut clinical: Vec<ClinicalResource> = (0..300)
+        .map(|n| observation_of(&format!("lab-{n}"), "laboratory", 1))
+        .collect();
+    clinical.extend((0..10).map(|n| observation_of(&format!("vital-{n}"), "vital-signs", 20 + n)));
+    let export = WellnessRecords {
+        clinical,
+        ..WellnessRecords::default()
+    };
+    CachedActivitiesSink::new(Arc::clone(&f.resources))
+        .project_wellness(&f.scope(), SourceKey::GarminArchive, &export)
+        .await
+        .unwrap();
+
+    let page = f
+        .reader(RecordView::Owner)
+        .read(
+            RecordKind::Vitals,
+            RecordWindow {
+                since: None,
+                until: None,
+                limit: 100,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        page.records.len(),
+        10,
+        "bug: the vitals were crowded out by newer labs: {}",
+        page.records.len()
+    );
+    assert!(
+        page.records
+            .iter()
+            .all(|record| record.resource["category"][0]["coding"][0]["code"] == "vital-signs"),
+        "bug: a vitals read served a lab"
+    );
+
+    // The limit still bounds the page: 5 of the 10 vitals.
+    let page = f
+        .reader(RecordView::Owner)
+        .read(
+            RecordKind::Vitals,
+            RecordWindow {
+                since: None,
+                until: None,
+                limit: 5,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.records.len(), 5, "bug: the limit was not kept");
+}

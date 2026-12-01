@@ -364,6 +364,11 @@ async fn clinical_page(
 /// The served clinical records of a kind of one FHIR resource type, read
 /// as its `stream` alone; for vitals, the Observations of the `vital-signs`
 /// category only.
+///
+/// The window's limit counts the records of the kind: a vitals read pages
+/// over the Observations, labs included, until it holds that many vital
+/// signs or the window has no more, so labs newer than every vital sign
+/// never crowd them out of the page.
 async fn typed_page(
     repos: &RepositoryRegistry,
     (user_id, tenant): (Uuid, &TenantId),
@@ -371,21 +376,42 @@ async fn typed_page(
     window: RecordWindow,
     (view, coach): (RecordView, Option<CoachReach>),
 ) -> AppResult<Vec<ServedClinicalRecord>> {
-    let stored = repos
-        .health_records
-        .list_clinical_records(
-            tenant,
-            user_id,
-            ClinicalSelection::ServedOfTypes { resource_types },
-            window,
-        )
-        .await?;
-    let mut served = Vec::with_capacity(stored.len());
-    for record in stored {
-        let record = served_clinical(record, view)?;
-        if stream == Stream::Vitals && !is_vital_sign(&record.resource) {
-            continue;
+    let limit = usize::try_from(window.bound_limit()).unwrap_or(usize::MAX);
+    let mut kept = Vec::new();
+    let mut skip: u32 = 0;
+    loop {
+        let stored = repos
+            .health_records
+            .list_clinical_records(
+                tenant,
+                user_id,
+                ClinicalSelection::ServedOfTypes {
+                    resource_types,
+                    skip,
+                },
+                window,
+            )
+            .await?;
+        let fetched = stored.len();
+        for record in stored {
+            let record = served_clinical(record, view)?;
+            if stream == Stream::Vitals && !is_vital_sign(&record.resource) {
+                continue;
+            }
+            kept.push(record);
+            if kept.len() == limit {
+                break;
+            }
         }
+        // A short page ends the window; every kind but vitals keeps every
+        // row it fetched, so one page is its whole read.
+        if kept.len() >= limit || fetched < limit || stream != Stream::Vitals {
+            break;
+        }
+        skip = skip.saturating_add(u32::try_from(fetched).unwrap_or(u32::MAX));
+    }
+    let mut served = Vec::with_capacity(kept.len());
+    for record in kept {
         if reaches(stored_tier(&record.tier)?, Some(stream), coach) {
             served.push(record);
         }

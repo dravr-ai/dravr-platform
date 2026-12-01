@@ -204,6 +204,9 @@ pub enum ClinicalSelection {
     ServedOfTypes {
         /// The resource types read.
         resource_types: [&'static str; 2],
+        /// How many rows of the order to skip: the rows earlier pages of
+        /// the same read took.
+        skip: u32,
     },
     /// The records waiting for the athlete, undecided.
     Pending,
@@ -575,7 +578,9 @@ pub(crate) const LIST_SERVED_CLINICAL_SQL: &str = concat!(
 );
 
 /// The athlete's servable clinical records of either of two resource types
-/// (`$5`, `$6`) effective in a window, as [`LIST_SERVED_CLINICAL_SQL`].
+/// (`$5`, `$6`) effective in a window, as [`LIST_SERVED_CLINICAL_SQL`], after
+/// skipping the first `$8` of that order: a read that keeps only some of
+/// them pages on until it has its limit.
 pub(crate) const LIST_SERVED_CLINICAL_OF_TYPES_SQL: &str = concat!(
     "SELECT ",
     clinical_columns!(),
@@ -586,7 +591,7 @@ pub(crate) const LIST_SERVED_CLINICAL_OF_TYPES_SQL: &str = concat!(
        AND ($4 IS NULL OR effective_at IS NULL OR effective_at < $4) \
        AND resource_type IN ($5, $6) \
      ORDER BY effective_at DESC, id \
-     LIMIT $7"
+     LIMIT $7 OFFSET $8"
 );
 
 /// The athlete's records waiting for them, undecided, newest first.
@@ -929,6 +934,7 @@ macro_rules! impl_health_record_repository {
                     }
                     ClinicalSelection::ServedOfTypes {
                         resource_types: [first, second],
+                        skip,
                     } => sqlx::query(LIST_SERVED_CLINICAL_OF_TYPES_SQL)
                         .bind($ids::bind(tenant_id.as_uuid()))
                         .bind($ids::bind(user_id))
@@ -936,7 +942,8 @@ macro_rules! impl_health_record_repository {
                         .bind(window.until)
                         .bind(first)
                         .bind(second)
-                        .bind(window.bound_limit()),
+                        .bind(window.bound_limit())
+                        .bind(i64::from(skip)),
                     ClinicalSelection::Pending => sqlx::query(LIST_PENDING_CLINICAL_SQL)
                         .bind($ids::bind(tenant_id.as_uuid()))
                         .bind($ids::bind(user_id))
