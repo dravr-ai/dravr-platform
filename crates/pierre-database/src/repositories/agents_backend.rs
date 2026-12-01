@@ -6,13 +6,29 @@
 
 //! Agents, written once.
 //!
-//! The statements live in [`super::agents`] and the row decoders in
+//! The statements live in [`super::agents`] (all but [`GROUP_AGENT_SQL`],
+//! below) and the row decoders in
 //! [`super::agent_rows`], and the inherent helpers the body calls in
 //! [`super::agents_helpers_backend`]; this module holds the body. Each
 //! backend's shell invokes [`impl_agents_repository`] with its own type, its
 //! driver's row type and its [`super::uuid_columns`] codec, which is the only thing the backends cannot
 //! share: `agents.user_id` and every `users(id)` reference are `uuid` on
 //! Postgres and TEXT on `SQLite`.
+
+use super::store_listings::agent_columns_aliased;
+
+/// The agent group `$2` runs, when `$1` is that group's own agent, in
+/// whichever tenant the agent lives (carnet#1909): a room's conversation
+/// lives under the bot's tenant or a member's, while the agent its owner
+/// created there lives under the owner's. `$2` binds through the backend's
+/// uuid codec, since the group id is a uuid column on Postgres; the agent ids
+/// are TEXT on both. The group's primary key finds at most one row.
+pub(crate) const GROUP_AGENT_SQL: &str = concat!(
+    "SELECT ",
+    agent_columns_aliased!(),
+    " FROM coaching_groups g JOIN agents c ON c.id = g.agent_id \
+     WHERE g.id = $2 AND g.agent_id = $1"
+);
 
 macro_rules! impl_agents_repository {
     ($ty:ty, $row:ty, $ids:ident) => {
@@ -186,6 +202,20 @@ macro_rules! impl_agents_repository {
                         .bind(agent_id)
                         .bind(tenant_id),
                     "get tenant coach",
+                )
+                .await
+            }
+
+            async fn get_group_agent(
+                &self,
+                agent_id: &str,
+                group_id: &str,
+            ) -> AppResult<Option<Agent>> {
+                self.fetch_one_agent(
+                    sqlx::query(GROUP_AGENT_SQL)
+                        .bind(agent_id)
+                        .bind($ids::bind_text(group_id)?),
+                    "get group coach",
                 )
                 .await
             }

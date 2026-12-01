@@ -43,7 +43,7 @@ use crate::repositories::agents::{
     SEARCH_AGENTS_SQL, SELECT_AGENT_SQL, SET_FAVORITE_SQL, SHOW_AGENT_SQL, UNASSIGN_AGENT_SQL,
     UPDATE_AGENT_SQL, UPDATE_SYSTEM_AGENT_SQL, USER_PREFERENCES_SQL,
 };
-use crate::repositories::agents_backend::impl_agents_repository;
+use crate::repositories::agents_backend::{impl_agents_repository, GROUP_AGENT_SQL};
 use crate::repositories::agents_helpers_backend::impl_agents_helpers;
 use crate::repositories::agents_lifecycle_backend::impl_agent_lifecycle;
 use crate::repositories::store_listings::{

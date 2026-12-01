@@ -337,6 +337,9 @@ pub trait AgentsRepository: Send + Sync {
         agent_id: &str,
         tenant_id: TenantId,
     ) -> AppResult<Option<AgentRuntimeContext>>;
+    /// `agent_id` when it is group `group_id`'s own agent, whichever tenant
+    /// holds it (carnet#1909); `None` otherwise.
+    async fn get_group_agent(&self, agent_id: &str, group_id: &str) -> AppResult<Option<Agent>>;
 }
 
 /// Coaching group storage, membership management, and invite tracking

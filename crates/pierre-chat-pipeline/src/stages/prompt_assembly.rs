@@ -44,9 +44,11 @@ mod member_cards;
 mod placeholders;
 mod stable_head;
 mod startup_query;
+mod turn_agent;
 use placeholders::interpolate_prompt_placeholders;
 use stable_head::mark_stable_head;
 use startup_query::localize_startup_query;
+pub(crate) use turn_agent::resolve_turn_agent_ctx;
 
 /// Identity anchor appended to the tail of every assembled system prompt.
 ///
@@ -1115,36 +1117,4 @@ pub(crate) async fn assemble_prompt_and_messages(
             freshness_hint,
         ),
     })
-}
-
-/// Resolve the agent runtime context this turn answers as.
-///
-/// A mentioned agent arrives with its context already resolved — in the
-/// athlete's own tenant, where the install lives, so a `@handle` turn on a
-/// shared messaging room reads the athlete's copy rather than looking for it
-/// under the bot's tenant. Otherwise the conversation's bound agent resolves
-/// under the conversation's tenant, as every turn did before mentions existed.
-///
-/// `locale` is the turn's resolved locale: the startup query a catalogue
-/// agent opens with is read in it, English when the locale has none.
-pub(crate) async fn resolve_turn_agent_ctx(
-    ctx: &ChatPipelineContext,
-    input: &TurnInput,
-    conv: &ConversationRecord,
-    locale: &str,
-) -> AppResult<Option<AgentRuntimeContext>> {
-    let mut agent = if let Some(mention) = &input.mentioned_agent {
-        Some(mention.runtime.clone())
-    } else if let Some(agent_id) = conv.agent_id.as_deref() {
-        ctx.repos
-            .agents
-            .get_agent_runtime_context(agent_id, input.conversation_tenant_id)
-            .await?
-    } else {
-        None
-    };
-    if let Some(agent) = agent.as_mut() {
-        localize_startup_query(&ctx.prompt_registry, agent, locale);
-    }
-    Ok(agent)
 }
