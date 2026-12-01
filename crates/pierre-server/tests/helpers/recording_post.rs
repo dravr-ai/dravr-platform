@@ -44,6 +44,9 @@ pub(crate) struct Asked {
     /// How the post's rows were to be kept: a turn, or a notice no later
     /// turn replays.
     pub stored_as: StoredAs,
+    /// Whether the post carried a card to end its reply on: the offer to
+    /// change the routine that is posting.
+    pub closing: bool,
 }
 
 /// A platform post that records what it was asked to post and answers as a
@@ -98,6 +101,7 @@ impl PlatformPost for RecordingPost {
             admission: request.admission,
             tools: request.tools,
             stored_as: request.stored_as,
+            closing: request.closing.is_some(),
         });
         self.answers.map(|()| PostedReply {
             answered_by: Some(ANSWERED_BY.to_owned()),

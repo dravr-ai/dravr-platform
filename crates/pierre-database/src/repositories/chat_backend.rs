@@ -439,6 +439,29 @@ macro_rules! impl_chat_repository {
                 Ok(written > 0)
             }
 
+            async fn user_wrote_between(
+                &self,
+                tenant_id: TenantId,
+                user_id: Uuid,
+                after: Timestamp,
+                until: Timestamp,
+            ) -> AppResult<bool> {
+                let written: i64 =
+                    sqlx::query_scalar($crate::repositories::chat::USER_WROTE_BETWEEN_SQL)
+                        .bind(tenant_id.to_string())
+                        .bind($ids::bind(user_id))
+                        .bind(after)
+                        .bind(until)
+                        .fetch_one(self.pool())
+                        .await
+                        .map_err(|e| {
+                            AppError::database(format!(
+                                "Failed to read whether a person wrote after a post: {e}"
+                            ))
+                        })?;
+                Ok(written > 0)
+            }
+
             async fn get_recent_prompt_messages(
                 &self,
                 conversation_id: &str,

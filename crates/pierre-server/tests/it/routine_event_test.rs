@@ -1211,3 +1211,38 @@ async fn a_routine_that_posts_nothing_leaves_the_digest_to_go() {
         "bug: a held routine held the digest back"
     );
 }
+
+/// carnet#1793, change offers: a routine an activity fires is counted as a
+/// scheduled one is. Five rides it posted for with nothing written back, and
+/// its post for the sixth carries the offer.
+#[tokio::test]
+async fn an_activity_fired_routine_is_offered_on_its_sixth_post() {
+    let desk = posting_desk().await;
+    let (user_id, tenant_id, _thread) = desk.athlete().await;
+    let routine = desk
+        .after(user_id, tenant_id, Some(SportFamily::Cycling), None)
+        .await;
+    let now = Timestamp::now();
+
+    for back in (0..=5).rev() {
+        let at = now - Elapsed::days(back);
+        let ride = landed(&format!("ride-{back}"), SportType::Ride, 60, at);
+        let report = desk.engine.land(user_id, tenant_id, ride, at).await;
+        assert_eq!(
+            report.routines,
+            [(routine.id, WakeOutcome::Posted(PostSurface::InApp))],
+            "test setup bug: the ride {back} days back did not fire the routine"
+        );
+    }
+
+    let carried: Vec<bool> = desk
+        .routine_turns(user_id)
+        .iter()
+        .map(|turn| turn.closing)
+        .collect();
+    assert_eq!(
+        carried,
+        [false, false, false, false, false, true],
+        "bug: an activity-fired routine is not offered a change on its sixth unanswered post"
+    );
+}

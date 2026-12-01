@@ -44,7 +44,7 @@
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Timestamp, Zone};
-use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
+use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOffer};
 use pierre_chat_pipeline::stages::platform_markers::defang_athlete_text;
 use pierre_contremaitre::messaging_strings::{
     format_template, MessagingStringsRegistry, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
@@ -119,6 +119,7 @@ pub(crate) async fn run_coach_routine(
     routine: &Routine,
     zone: &Zone,
     now: Timestamp,
+    closing: Option<&ClosingCard>,
 ) -> CoachRun {
     let Some(custom) = routine.custom.as_ref() else {
         warn!(routine_id = %routine.id, "Coach routine: it carries no instruction; nothing runs it");
@@ -131,6 +132,7 @@ pub(crate) async fn run_coach_routine(
         custom,
         zone,
         now,
+        closing,
     };
     match (routine.scope, routine.subject) {
         (RoutineScope::Athlete, Some(athlete)) => CoachRun::plain(firing.about(athlete).await),
@@ -148,6 +150,9 @@ struct Firing<'a> {
     custom: &'a CustomRoutine,
     zone: &'a Zone,
     now: Timestamp,
+    /// The card the post ends on, when the engine found one due: about the
+    /// coach's own writing, never about an athlete.
+    closing: Option<&'a ClosingCard>,
 }
 
 impl Firing<'_> {
@@ -161,7 +166,11 @@ impl Firing<'_> {
     }
 
     /// What the turn may do and what its reply must have done.
-    fn intent<'f>(&self, findings: Option<IntentFindings<'f>>, tools: ToolOffer) -> PostIntent<'f> {
+    fn intent<'f>(
+        &'f self,
+        findings: Option<IntentFindings<'f>>,
+        tools: ToolOffer,
+    ) -> PostIntent<'f> {
         PostIntent {
             purpose: PostPurpose::Routine,
             access: PostAccess::SuggestOnly,
@@ -172,6 +181,7 @@ impl Firing<'_> {
             admission: ReplyAdmission::Grounded,
             tools,
             stored_as: StoredAs::Turn,
+            closing: self.closing,
         }
     }
 

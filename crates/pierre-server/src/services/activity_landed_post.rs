@@ -333,6 +333,7 @@ pub(crate) async fn run_landing(
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
             stored_as: StoredAs::Turn,
+            closing: None,
         },
     )
     .await;

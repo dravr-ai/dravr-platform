@@ -432,6 +432,18 @@ pub trait ChatRepository: Send + Sync {
         since: Timestamp,
     ) -> AppResult<bool>;
 
+    /// Whether `user_id` themselves wrote anything after `after` and up to `until`, in any
+    /// conversation of their own in `tenant_id`. Someone else's words in a conversation they
+    /// share are not theirs. A routine's change offer reads it to tell a post its recipient
+    /// wrote back after from one they left unanswered (carnet#1793).
+    async fn user_wrote_between(
+        &self,
+        tenant_id: TenantId,
+        user_id: Uuid,
+        after: Timestamp,
+        until: Timestamp,
+    ) -> AppResult<bool>;
+
     /// [`Self::get_recent_messages`] for a turn's prompt, under `replay`: a legacy row about a
     /// group member ([`MessageRecord::about_user_id`]) is returned only when that member is one
     /// the turn may read (carnet#1174), no legacy row at all where the replay takes only recorded
@@ -1015,32 +1027,6 @@ pub(crate) const MESSAGE_READ_SQL: &str = concat!(
     participant_scope!()
 );
 
-/// Advance the marker, never backwards: a stale client re-marking an older
-/// row leaves a newer marker where it is.
-pub(crate) const ADVANCE_READ_MARKER_SQL: &str = r"
-    UPDATE conversation_participants
-    SET last_read_at = $4
-    WHERE conversation_id = $1 AND user_id = $2
-      AND EXISTS (
-        SELECT 1 FROM chat_conversations c
-        WHERE c.id = conversation_participants.conversation_id
-          AND conversation_participants.tenant_id = c.tenant_id
-          AND (c.tenant_id = $3 OR c.group_id IS NOT NULL)
-      )
-      AND (last_read_at IS NULL OR last_read_at < $4)";
-
-/// Clear the marker (mark unread).
-pub(crate) const CLEAR_READ_MARKER_SQL: &str = r"
-    UPDATE conversation_participants
-    SET last_read_at = NULL
-    WHERE conversation_id = $1 AND user_id = $2
-      AND EXISTS (
-        SELECT 1 FROM chat_conversations c
-        WHERE c.id = conversation_participants.conversation_id
-          AND conversation_participants.tenant_id = c.tenant_id
-          AND (c.tenant_id = $3 OR c.group_id IS NOT NULL)
-      )";
-
 /// Rename a conversation, for a participant in the caller's tenant.
 pub(crate) const UPDATE_TITLE_SQL: &str = r"
     UPDATE chat_conversations
@@ -1201,5 +1187,9 @@ pub(crate) mod personal_sql;
 pub(crate) mod agent_thread_sql;
 pub(crate) use agent_thread_sql::{
     ASSISTANT_MESSAGES_AFTER_SQL, HAS_AGENT_INTRODUCTION_SQL, RECORD_AGENT_INTRODUCTION_SQL,
-    SET_AGENT_ID_SQL, USER_WROTE_SINCE_SQL,
+    SET_AGENT_ID_SQL, USER_WROTE_BETWEEN_SQL, USER_WROTE_SINCE_SQL,
 };
+
+/// The read-marker statements: advance it and clear it.
+pub(crate) mod read_marker_sql;
+pub(crate) use read_marker_sql::{ADVANCE_READ_MARKER_SQL, CLEAR_READ_MARKER_SQL};

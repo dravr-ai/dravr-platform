@@ -42,7 +42,7 @@ mod event;
 mod policy;
 
 pub use baseline::{BaselineGrant, BREAK_BASELINE_PURPOSE};
-pub use custom::{CustomDraft, CustomRoutine, CustomSettings, DraftRefusal};
+pub use custom::{CustomDraft, CustomRoutine, CustomSettings, DraftRefusal, Review};
 pub use event::{ActivityFilter, EVENT_MIN_MINUTES};
 pub use policy::{ConversationReach, DailyCap, GatePolicy, TriggerKind, WhenCaught};
 

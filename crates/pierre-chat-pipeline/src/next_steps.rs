@@ -330,26 +330,27 @@ impl NextSteps {
         }
     }
 
-    /// The two buttons of a routine card, and nothing else: Confirm, then
-    /// Not now ([`crate::routine_card`], carnet#1793).
+    /// The buttons of a routine card, and nothing else: Confirm, then Not
+    /// now, then the third button of a card that has one, a change card's
+    /// Delete ([`crate::routine_card`], carnet#1793).
     #[must_use]
     pub(crate) fn routine_card(card: RoutineCard) -> Self {
         let RoutineCard {
             draft_id,
             confirm,
             not_now,
+            third,
         } = card;
         let button = |choice, draft_id, label| Step {
             postback: Postback::RoutineCard { choice, draft_id },
             label,
         };
-        Self {
-            steps: vec![
-                button(CardChoice::Confirm, draft_id.clone(), confirm),
-                button(CardChoice::NotNow, draft_id, not_now),
-            ],
-            offer: None,
-        }
+        let mut steps = vec![
+            button(CardChoice::Confirm, draft_id.clone(), confirm),
+            button(CardChoice::NotNow, draft_id.clone(), not_now),
+        ];
+        steps.extend(third.map(|label| button(CardChoice::Delete, draft_id, label)));
+        Self { steps, offer: None }
     }
 
     /// These steps without the add-to-team offer, for a surface that cannot
@@ -483,22 +484,12 @@ impl NextSteps {
     }
 }
 
-/// What the model's reply offered beyond its prose, lifted out of its fences
-/// by post-processing.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ModelOffers {
-    /// The replies the model proposed the athlete might send next, lifted
-    /// out of its `dravr-actions` fences (Stage 15.54, carnet#1486). Empty
-    /// on a reply the platform withheld or wrote itself.
-    pub quick_replies: Vec<String>,
-    /// The card of the routine the reply proposes, once its draft is parked
-    /// ([`crate::routine_card`], carnet#1793).
-    pub routine_card: Option<RoutineCard>,
-}
+/// What a reply offers beyond its prose.
+mod offers;
+pub(crate) use offers::ModelOffers;
 
-/// The steps a reply hands over ([`for_reply`]): its routine card's two
-/// buttons alone when it proposes a routine, otherwise the model's quick
-/// replies first.
+/// The steps a reply hands over ([`for_reply`]): its routine card's buttons
+/// alone when it carries one, otherwise the model's quick replies first.
 ///
 /// A reply withheld for a leak is an apology, not the answer the steps would
 /// have followed, so it hands over none.
@@ -1131,6 +1122,48 @@ mod tests {
             values,
             ["qr:0:Easy spin", "ta:add:fuelling", "ta:no:fuelling"],
             "bug: beside a team offer one step fits, the model's first"
+        );
+    }
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    fn change_card() -> RoutineCard {
+        RoutineCard {
+            draft_id: TOKEN.to_owned(),
+            confirm: "Pause it".to_owned(),
+            not_now: "Keep it".to_owned(),
+            third: Some("Delete it".to_owned()),
+        }
+    }
+
+    #[test]
+    fn a_change_card_draws_three_buttons_and_nothing_beside_them() {
+        let drawn: Vec<(String, String)> = NextSteps::routine_card(change_card())
+            .into_actions()
+            .into_iter()
+            .map(|action| (action.label, action.value))
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                ("Pause it".to_owned(), format!("rt:ok:{TOKEN}")),
+                ("Keep it".to_owned(), format!("rt:no:{TOKEN}")),
+                ("Delete it".to_owned(), format!("rt:rm:{TOKEN}")),
+            ],
+            "bug: a change card does not draw Pause, Keep and Delete, in that order, alone"
+        );
+        assert!(
+            drawn.len() <= MAX_NEXT_STEPS,
+            "bug: a change card draws more buttons than WhatsApp shows"
+        );
+        let two = RoutineCard {
+            third: None,
+            ..change_card()
+        };
+        assert_eq!(
+            NextSteps::routine_card(two).into_actions().len(),
+            2,
+            "bug: a card with no third button drew one"
         );
     }
 }

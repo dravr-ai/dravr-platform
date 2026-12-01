@@ -10,6 +10,7 @@
 //! hour, or an activity landing ([`RoutineTrigger`]). [`CustomDraft`] is the
 //! one place a request for one is validated.
 
+use dravr_tronc::dates::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::event::ActivityFilter;
@@ -32,6 +33,94 @@ pub struct CustomRoutine {
     pub asks: bool,
     /// Push its owner's phone when the reply lands in the app.
     pub push: bool,
+    /// Where the count of its unanswered posts starts, and what its owner
+    /// said when asked whether to change it.
+    pub review: Review,
+}
+
+/// Where the count of a routine's unanswered posts starts, and what its
+/// owner said when the platform offered to change it (carnet#1793).
+///
+/// Kept on the routine, so it goes with the routine: deleted with it,
+/// exported with it. No tally of posts is stored here; the count is worked
+/// out from the routine's runs each time it is about to fire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Review {
+    /// Posts are counted after this instant, in epoch milliseconds: when its
+    /// owner last changed, paused or resumed it, or when the last offer was
+    /// made. Absent on a routine nobody touched since it was created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<i64>,
+    /// An offer was made at `since_ms` and has no answer yet.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub open: bool,
+    /// Offers made and left unanswered since its owner last touched it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offers: u8,
+    /// Its owner pressed Keep: a change is never offered for it again.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub keep: bool,
+}
+
+impl Review {
+    /// Whether nothing was ever recorded: such a review is left out of the
+    /// stored settings.
+    #[must_use]
+    pub fn is_untouched(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The instant posts are counted after; `None` counts every post.
+    #[must_use]
+    pub fn since(&self) -> Option<Timestamp> {
+        self.since_ms
+            .and_then(|ms| Timestamp::from_epoch_millis(ms).ok())
+    }
+
+    /// The review of a routine its owner changed, paused or resumed at `at`:
+    /// the count starts over and no offer waits. A Keep is kept: it holds
+    /// for the life of the routine, whatever is edited later.
+    #[must_use]
+    pub fn restarted(self, at: Timestamp) -> Self {
+        Self {
+            since_ms: Some(at.epoch_millis()),
+            open: false,
+            offers: 0,
+            keep: self.keep,
+        }
+    }
+
+    /// The review once an offer was made at `at`: it waits for an answer,
+    /// and the next one needs as many unanswered posts again.
+    #[must_use]
+    pub fn offered(self, at: Timestamp) -> Self {
+        Self {
+            since_ms: Some(at.epoch_millis()),
+            open: true,
+            offers: self.offers.saturating_add(1),
+            keep: self.keep,
+        }
+    }
+
+    /// The review once the waiting offer was answered or lapsed: nothing
+    /// waits. The count and the offers made stay as they were.
+    #[must_use]
+    pub const fn closed(self) -> Self {
+        Self {
+            open: false,
+            ..self
+        }
+    }
+
+    /// The review once its owner pressed Keep.
+    #[must_use]
+    pub const fn kept(self) -> Self {
+        Self {
+            open: false,
+            keep: true,
+            ..self
+        }
+    }
 }
 
 /// The stored `settings` of a routine built with the agent, as JSON. `asks`
@@ -50,6 +139,11 @@ pub struct CustomSettings {
     /// activity lands; absent on a scheduled one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<ActivityFilter>,
+    /// Where the count of its unanswered posts starts and what its owner
+    /// answered; left out until something is recorded. A binary from before
+    /// change offers ignores it.
+    #[serde(default, skip_serializing_if = "Review::is_untouched")]
+    pub review: Review,
 }
 
 // serde hands `skip_serializing_if` a reference.
@@ -66,6 +160,12 @@ const fn is_true(flag: &bool) -> bool {
 
 const fn yes() -> bool {
     true
+}
+
+// serde hands `skip_serializing_if` a reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(count: &u8) -> bool {
+    *count == 0
 }
 
 /// Why a routine its owner asked for cannot be one.
@@ -241,7 +341,9 @@ impl CustomDraft {
 
     /// Its title, whether it asks a question, whether it pushes and, for a
     /// routine that fires when an activity lands, its filter, as the
-    /// routine's row stores them.
+    /// routine's row stores them. Its review is untouched: a draft is a
+    /// routine nobody was asked about yet, and a change carries the stored
+    /// one over itself.
     #[must_use]
     pub fn settings(&self) -> CustomSettings {
         CustomSettings {
@@ -249,6 +351,7 @@ impl CustomDraft {
             asks: self.asks,
             push: self.push,
             on: self.trigger.filter(),
+            review: Review::default(),
         }
     }
 }
@@ -459,6 +562,69 @@ mod tests {
         assert_eq!(
             read, silent,
             "bug: a routine that asks and does not push reads back otherwise"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn settings_without_a_review_read_as_untouched_and_write_none() -> TestResult {
+        // A row written before change offers: no `review` key at all.
+        let read: CustomSettings = serde_json::from_str(r#"{"title":"Legs check","asks":true}"#)?;
+        assert!(
+            read.review.is_untouched(),
+            "bug: a row with no review reads back with one: {:?}",
+            read.review
+        );
+        assert_eq!(
+            read.review.since(),
+            None,
+            "bug: an untouched review starts its count somewhere"
+        );
+        let stored = serde_json::to_string(&read)?;
+        assert!(
+            !stored.contains("review"),
+            "bug: an untouched review was written to the row: {stored}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_review_survives_the_settings_round_trip() -> TestResult {
+        let at = Timestamp::from_epoch_millis(1_800_000_000_000)?;
+        let offered = Review::default().offered(at).offered(at);
+        let settings = CustomSettings {
+            review: offered.kept(),
+            ..draft(7, Weekdays::EVERY_DAY, INSTRUCTION)
+                .map_err(|refusal| format!("{refusal:?}"))?
+                .settings()
+        };
+        let read: CustomSettings = serde_json::from_str(&serde_json::to_string(&settings)?)?;
+        assert_eq!(
+            read.review,
+            Review {
+                since_ms: Some(1_800_000_000_000),
+                open: false,
+                offers: 2,
+                keep: true,
+            },
+            "bug: a review does not read back as it was stored"
+        );
+        assert_eq!(read.review.since(), Some(at));
+        // An edit restarts the count and forgets the offers, never the Keep.
+        let later = Timestamp::from_epoch_millis(1_800_000_600_000)?;
+        assert_eq!(
+            read.review.restarted(later),
+            Review {
+                since_ms: Some(1_800_000_600_000),
+                open: false,
+                offers: 0,
+                keep: true,
+            },
+            "bug: an edit kept the offers made, or lost the Keep"
+        );
+        assert!(
+            offered.open && !offered.closed().open && offered.closed().offers == 2,
+            "bug: a closed offer still waits, or its count was lost"
         );
         Ok(())
     }

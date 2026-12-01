@@ -32,8 +32,8 @@ use pierre_contremaitre::messaging_strings::{
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
     ConversationRecord, ConversationSubject, CustomDraft, CustomSettings, LeftOut, PostPurpose,
-    Routine, RoutineScope, RoutineState, RoutineTrigger, RunOutcome, Schedule, Tenant, TenantId,
-    Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, ROSTER_ROUTINE_ATHLETES, SUPPORTED_LOCALES,
+    Review, Routine, RoutineScope, RoutineState, RoutineTrigger, RunOutcome, Schedule, Tenant,
+    TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, ROSTER_ROUTINE_ATHLETES, SUPPORTED_LOCALES,
 };
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
@@ -64,6 +64,7 @@ use crate::helpers::coach_roster_fixtures::{
 };
 use crate::helpers::notify_capture::{capture_notify, named};
 use crate::recording_post::RecordingPost;
+use crate::routine_change_offer_test::{cards_waiting, ran, wrote_at};
 
 const ALEX_WEEK: &str = "Summarise the last seven days and tell me the one thing to raise.";
 const WHO_TRAINED_LESS: &str = "Tell me who trained less than usual this week.";
@@ -1310,6 +1311,7 @@ async fn a_routine_never_reads_an_athlete_of_another_coach() {
         asks: false,
         push: true,
         on: None,
+        review: Review::default(),
     };
     let now = Timestamp::now();
     let slot = Schedule::try_new(Weekdays::EVERY_DAY, 12)
@@ -1849,5 +1851,113 @@ async fn a_coach_with_an_open_dm_gets_their_routines_there() {
     assert!(
         d.fx.channel.sent.lock().unwrap().len() > sent_about_alex,
         "bug: the roster routine's reply was not sent on the DM"
+    );
+}
+
+/// carnet#1793, change offers. A routine about an athlete who stopped
+/// sharing ends each firing with nothing to report: those are not posts, so
+/// they draw no card, park none and take no claim, however many there are.
+/// The coach can read nothing about the athlete from an offer or its timing.
+#[tokio::test]
+async fn a_coach_routine_whose_athlete_stopped_sharing_never_draws_a_card() {
+    let d = desk("offer-neutral").await;
+    let alex = d.sharer("Alex Tremblay").await;
+    let routine = d.routine(About::Athlete(alex.id), ALEX_WEEK).await;
+    let first = d.reread(&routine).await.next_fire.unwrap();
+    // Five posts the coach wrote nothing after: an offer is due at the next.
+    for back in 1..=5 {
+        ran(
+            d.res(),
+            &routine,
+            RunOutcome::Posted,
+            first - Elapsed::days(back),
+        )
+        .await;
+    }
+    let (events, _guard) = capture_notify();
+    d.share(&alex, false).await;
+
+    for firing in 0..3 {
+        assert_eq!(
+            d.fire(&routine).await,
+            [WakeOutcome::Empty],
+            "bug: firing {firing} about an athlete who stopped sharing did not end with nothing to report"
+        );
+        assert!(
+            d.fx.post.asked().is_empty(),
+            "bug: a turn ran about an athlete who cannot be read"
+        );
+        assert_eq!(
+            cards_waiting(d.res(), d.coach.id, d.coach.tenant).await,
+            0,
+            "bug: a change card waits for a firing that posted nothing"
+        );
+    }
+    assert!(
+        named(&events, "routine.offered").is_empty()
+            && named(&events, "routine.declined").is_empty(),
+        "bug: an offer was reported while the routine could read nobody"
+    );
+
+    // The athlete shares again: the routine posts, and that post, the first
+    // since the five, is the one that carries the offer. The firings between
+    // neither added to the count nor spent the week.
+    d.share(&alex, true).await;
+    assert!(
+        matches!(d.fire(&routine).await.as_slice(), [WakeOutcome::Posted(_)]),
+        "test setup bug: the routine did not post once the athlete shared again"
+    );
+    let asked = d.fx.post.asked();
+    assert_eq!(
+        asked.iter().map(|asked| asked.closing).collect::<Vec<_>>(),
+        [true],
+        "bug: the first post after five unanswered ones carries no offer"
+    );
+}
+
+/// The count is about the coach's own writing. What the athlete writes to
+/// Dravr answers nothing; the coach writing back does.
+#[tokio::test]
+async fn a_coach_is_offered_on_their_own_silence() {
+    let d = desk("offer-coach").await;
+    let alex = d.sharer("Alex Tremblay").await;
+    let routine = d.routine(About::Athlete(alex.id), ALEX_WEEK).await;
+    let first = d.reread(&routine).await.next_fire.unwrap();
+    for back in 1..=5 {
+        ran(
+            d.res(),
+            &routine,
+            RunOutcome::Posted,
+            first - Elapsed::days(back),
+        )
+        .await;
+    }
+    // The athlete writes to Dravr an hour after each of those posts.
+    for back in 1..=5 {
+        let after = first - Elapsed::days(back) + Elapsed::hours(1);
+        wrote_at(d.res(), alex.id, alex.tenant, after).await;
+    }
+
+    d.fire(&routine).await;
+    assert_eq!(
+        d.fx.post.asked().last().map(|asked| asked.closing),
+        Some(true),
+        "bug: an athlete's own messages were counted as their coach answering a routine"
+    );
+
+    // The coach writes back an hour after that post: the next carries none.
+    wrote_at(
+        d.res(),
+        d.coach.id,
+        d.coach.tenant,
+        first + Elapsed::hours(1),
+    )
+    .await;
+    d.fire(&routine).await;
+    let asked = d.fx.post.asked();
+    assert_eq!(
+        (asked.len(), asked.last().map(|asked| asked.closing)),
+        (2, Some(false)),
+        "bug: a coach who wrote back was still offered a change"
     );
 }
