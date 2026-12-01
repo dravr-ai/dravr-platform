@@ -879,6 +879,76 @@ pub const KEY_ROUTINES_EVENT_SWIMMING: &str = "routines.event.swimming";
 /// Key: the event phrase for a swim of a shortest time. `{0}` = the minutes.
 pub const KEY_ROUTINES_EVENT_SWIMMING_MIN: &str = "routines.event.swimming_min";
 
+// ── Unusual-break routine keys (carnet#1793) ──────────────────────────────
+
+/// Key: the consent card's heading. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_HEADING: &str = "routines.baseline.card.heading";
+/// Key: what the routine does. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_WHAT: &str = "routines.baseline.card.what";
+/// Key: what it reads: the dates of the athlete's sessions over the baseline's
+/// window, which it names in weeks. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_HOW: &str = "routines.baseline.card.how";
+/// Key: that on an unusual morning the check-in answers since the last session
+/// are read, and nothing else. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_DECLARED: &str = "routines.baseline.card.declared";
+/// Key: that this is profiling and stays off until turned on. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_PROFILING: &str = "routines.baseline.card.profiling";
+/// Key: how often it writes, and the weeks of training it needs first. No
+/// placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_EFFECT: &str = "routines.baseline.card.effect";
+/// Key: who sees the result and who writes it. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_WHO: &str = "routines.baseline.card.who";
+/// Key: how to stop it, and what stopping does. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_STOP: &str = "routines.baseline.card.stop";
+/// Key: where the athlete's rights are set out. `{0}` = the privacy policy's
+/// address.
+pub const KEY_ROUTINES_BASELINE_CARD_POLICY: &str = "routines.baseline.card.policy";
+/// Key: the button that grants. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_TURN_ON: &str = "routines.baseline.card.turn_on";
+/// Key: the button that declines. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_NO_THANKS: &str = "routines.baseline.card.no_thanks";
+/// Key: the line answering Turn on. `{0}` = the hour as `HH:00`, `{1}` = the
+/// athlete's zone.
+pub const KEY_ROUTINES_BASELINE_CARD_CONFIRMED: &str = "routines.baseline.card.confirmed";
+/// Key: the line answering No thanks. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_DECLINED: &str = "routines.baseline.card.declined";
+/// Key: the card shown while the routine is on. `{0}` = the hour as `HH:00`,
+/// `{1}` = the athlete's zone.
+pub const KEY_ROUTINES_BASELINE_CARD_STATUS_ON: &str = "routines.baseline.card.status_on";
+/// Key: the button that withdraws. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_TURN_OFF: &str = "routines.baseline.card.turn_off";
+/// Key: the button that leaves it on. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_KEEP_ON: &str = "routines.baseline.card.keep_on";
+/// Key: the line answering Turn off. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_TURNED_OFF: &str = "routines.baseline.card.turned_off";
+/// Key: the line answering Keep on. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_KEPT_ON: &str = "routines.baseline.card.kept_on";
+/// Key: the line refusing the card to an athlete who shares their training
+/// with a human coach. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_COACHED: &str = "routines.baseline.card.coached";
+
+/// Key: the unusual-break message. `{0}` = the current break as a days phrase,
+/// `{1}` = the weeks of history, `{2}` = the longest earlier break as a days
+/// phrase, `{3}` = the last training day.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_MESSAGE: &str = "platform_post.baseline_nudge.message";
+/// Key: the unusual-break message for an athlete who never went a day without
+/// a session. `{0}` = the current break as a days phrase, `{1}` = the weeks of
+/// history, `{2}` = the last training day.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_MESSAGE_NO_BREAK: &str =
+    "platform_post.baseline_nudge.message_no_break";
+/// Key: a count of days, plural. `{0}` = the count.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_DAYS: &str = "platform_post.baseline_nudge.days";
+/// Key: one day. No placeholders.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_DAYS_ONE: &str = "platform_post.baseline_nudge.days_one";
+/// Key: the line saying how many days a week the athlete usually trains. `{0}`
+/// = the days.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_RATE: &str = "platform_post.baseline_nudge.rate";
+/// Key: that line for one day a week. No placeholders.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_RATE_ONE: &str = "platform_post.baseline_nudge.rate_one";
+/// Key: the message's closing lines: a count and no judgement, and how to
+/// stop. No placeholders.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_CLOSE: &str = "platform_post.baseline_nudge.close";
+
 /// Key: the days phrase of a routine that fires every day. No placeholders.
 pub const KEY_ROUTINES_DAYS_EVERY_DAY: &str = "routines.days.every_day";
 /// Key: the days phrase of a routine that fires Monday to Friday. No

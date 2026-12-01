@@ -323,7 +323,7 @@ export async function applyTestStubs(page: Page) {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ routines: [], active_custom: 0, max_active_custom: 3 }),
+      body: JSON.stringify({ routines: [], active_custom: 0, max_active_custom: 3, baseline_available: false }),
     });
   });
   await page.route('**/api/me/activities/recent**', async (route) => {

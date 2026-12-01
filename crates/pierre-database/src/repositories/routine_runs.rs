@@ -29,6 +29,12 @@ pub trait RoutineRunRepository: Send + Sync {
     /// Record one firing's run, with the items it listed, in one transaction.
     async fn record_run(&self, run: &NewRoutineRun<'_>) -> AppResult<()>;
 
+    /// Record a run that said nothing (`empty` or `skipped`) as the routine's
+    /// one quiet run: its earlier quiet runs are deleted in the same
+    /// transaction, so a routine that checks every morning and rarely speaks
+    /// keeps one such row, not one a day. Runs that posted or were held stay.
+    async fn record_quiet_run(&self, run: &NewRoutineRun<'_>) -> AppResult<()>;
+
     /// The routine's latest run, if it ever reached an outcome.
     async fn last_run(
         &self,
@@ -89,6 +95,12 @@ pub(crate) const INSERT_ROUTINE_RUN_ITEM_SQL: &str = r"
             VALUES ($1, $2, $3, $4, $5, $6)
             ";
 
+/// The routine's earlier runs that said nothing.
+pub(crate) const DELETE_QUIET_RUNS_SQL: &str = r"
+            DELETE FROM routine_runs
+            WHERE tenant_id = $1 AND routine_id = $2 AND outcome IN ('empty', 'skipped')
+            ";
+
 pub(crate) const LAST_ROUTINE_RUN_SQL: &str = r"
             SELECT slot_ms, ran_at_ms, outcome, items, not_sharing, unreadable, missed_unreadable,
                    missed_off FROM routine_runs
@@ -103,6 +115,12 @@ pub(crate) const MARK_LISTED_ACTED_SQL: &str = r"
               AND listed_at_ms >= $4 AND acted_at_ms IS NULL
             RETURNING reason
             ";
+
+/// Whether `outcome` is one a rolling quiet run records: the routine ran and
+/// said nothing.
+pub(crate) const fn is_quiet(outcome: RunOutcome) -> bool {
+    matches!(outcome, RunOutcome::Empty | RunOutcome::Skipped)
+}
 
 /// A recorded run, from its columns.
 pub(crate) fn routine_run(columns: &RunColumns) -> AppResult<RoutineRun> {
@@ -180,6 +198,44 @@ macro_rules! impl_routine_run_repository {
                         .await
                         .map_err(failed)?;
                 }
+                tx.commit().await.map_err(failed)
+            }
+
+            async fn record_quiet_run(&self, run: &NewRoutineRun<'_>) -> AppResult<()> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to record a routine's quiet run: {e}"))
+                };
+                if !$crate::repositories::routine_runs::is_quiet(run.outcome) {
+                    return Err(AppError::internal(format!(
+                        "a run that ended {} is not a quiet run",
+                        run.outcome.as_str()
+                    )));
+                }
+                let routine = run.routine;
+                let mut tx = self.pool().begin().await.map_err(failed)?;
+                sqlx::query(DELETE_QUIET_RUNS_SQL)
+                    .bind($ids::bind(routine.tenant_id.as_uuid()))
+                    .bind($ids::bind(routine.id))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                sqlx::query(INSERT_ROUTINE_RUN_SQL)
+                    .bind($ids::bind(Uuid::new_v4()))
+                    .bind($ids::bind(routine.tenant_id.as_uuid()))
+                    .bind($ids::bind(routine.id))
+                    .bind($ids::bind(routine.owner_user_id))
+                    .bind(routine.kind.as_str())
+                    .bind(run.slot.epoch_millis())
+                    .bind(run.ran_at.epoch_millis())
+                    .bind(run.outcome.as_str())
+                    .bind(0_i64)
+                    .bind(0_i64)
+                    .bind(0_i64)
+                    .bind(0_i64)
+                    .bind(0_i64)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
                 tx.commit().await.map_err(failed)
             }
 

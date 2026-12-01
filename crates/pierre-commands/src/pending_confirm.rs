@@ -24,7 +24,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_GUARDIAN_CONFIRM_NOT_FOUND, KEY_GUARDIAN_CONFIRM_TYPE_IN_THREAD,
 };
 use pierre_database::repositories::{
-    is_routine_draft, ClaimOutcome, PendingAgentDraft, AGENT_PROPOSAL_ACTION,
+    is_routine_card_action, ClaimOutcome, PendingAgentDraft, AGENT_PROPOSAL_ACTION,
 };
 
 use crate::agent_create::{confirmed_where_drafted, create_from_claimed_proposal};
@@ -64,7 +64,7 @@ impl CommandHandler for DenyHandler {
 
 /// Whether the waiting row is a routine draft, which only its card answers.
 fn left_to_its_card(ctx: &PlatformCommandContext, waiting: Option<&PendingAgentDraft>) -> bool {
-    let routine_draft = waiting.is_some_and(|action| is_routine_draft(&action.tool_name));
+    let routine_draft = waiting.is_some_and(|action| is_routine_card_action(&action.tool_name));
     if routine_draft {
         info!(
             user_id = %ctx.user_id,

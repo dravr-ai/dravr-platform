@@ -163,6 +163,8 @@ pub mod repositories;
 pub mod resumable_turns;
 /// Endurance cached GPX `route_summaries` repository (`SQLite`)
 pub mod route_summaries;
+/// The unusual-break routine's switch and its consent receipts (`SQLite`)
+pub mod routine_consent;
 /// What each firing of a routine did (`SQLite`)
 pub mod routine_runs;
 /// Routines and when each fires next (`SQLite`)

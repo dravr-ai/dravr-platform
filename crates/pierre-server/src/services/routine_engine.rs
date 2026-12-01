@@ -31,6 +31,9 @@
 //!    unprompted posts a local day, counted across every sender that posts
 //!    through `PlatformPost`. Over it, the firing is held.
 //!
+//! One kind reads before gates 2 to 4: the unusual-break routine, which has
+//! nothing to say most mornings (the `nudge` child module).
+//!
 //! The gates themselves live in [`crate::services::routine_gates`], and what
 //! each does to a firing is the kind's policy
 //! ([`RoutineKind::gates`]).
@@ -99,6 +102,8 @@ use crate::services::routine_waker::{
 mod events;
 /// The in-process waker's loop.
 mod in_process;
+/// The unusual-break routine's firing: the reading before the gates.
+mod nudge;
 /// Queuing every pending wake again.
 mod reconcile;
 /// The events and the run a firing reports.
@@ -140,6 +145,10 @@ pub enum HoldReason {
     DailyCap,
     /// Nothing could be attempted (no instruction, no thread) inside the window.
     Unattempted,
+    /// A detector found something to tell and no sync of the recipient's
+    /// data covered their local midnight before the window closed: what it
+    /// read may be sessions still to arrive, so it said nothing.
+    DataNotFresh,
 }
 
 impl HoldReason {
@@ -152,6 +161,7 @@ impl HoldReason {
             Self::MidConversation => "mid_conversation",
             Self::DailyCap => "daily_cap",
             Self::Unattempted => "unattempted",
+            Self::DataNotFresh => "data_not_fresh",
         }
     }
 }
@@ -314,6 +324,12 @@ impl RoutineEngine {
                 .hold(&resources, &firing, now, HoldReason::WindowPassed)
                 .await;
         }
+        if routine.kind == RoutineKind::BaselineNudge {
+            // It reads before the gates: only a morning with something to
+            // say waits for a quiet moment.
+            // Boxed: the read behind it is as large as a routine's turn.
+            return Box::pin(self.fire_nudge(&resources, &firing, now)).await;
+        }
         let who = Recipient {
             tenant_id: routine.tenant_id,
             user_id: routine.owner_user_id,
@@ -441,8 +457,11 @@ impl RoutineEngine {
                 }
             }
             // The reaction to a landed workout fires at the landing; it has
-            // no schedule, so no wake names it.
-            RoutineKind::ActivityLanded => return Ok(WakeOutcome::Stale),
+            // no schedule, so no wake names it. The unusual-break routine
+            // reads before the gates, so its firing never reaches here.
+            RoutineKind::ActivityLanded | RoutineKind::BaselineNudge => {
+                return Ok(WakeOutcome::Stale)
+            }
         };
         let fired = matches!(outcome, WakeOutcome::Posted(_) | WakeOutcome::Withheld(_));
         match outcome {
@@ -477,7 +496,8 @@ impl RoutineEngine {
 
     /// Hold the firing back [`DEFER_STEP`] for `reason`, or drop it as held
     /// when that would leave its window — or, while the recipient is
-    /// mid-conversation, when it already waited [`MAX_DEFERRALS`] times.
+    /// mid-conversation or their data has not caught up, when it already
+    /// waited [`MAX_DEFERRALS`] times.
     async fn defer(
         &self,
         resources: &ServerContext,
@@ -486,7 +506,10 @@ impl RoutineEngine {
         reason: HoldReason,
     ) -> AppResult<WakeOutcome> {
         let routine = firing.routine;
-        let counted = reason == HoldReason::MidConversation;
+        let counted = matches!(
+            reason,
+            HoldReason::MidConversation | HoldReason::DataNotFresh
+        );
         let deferrals = routine.deferrals + u32::from(counted);
         let until = firing.fire_at.max(now) + DEFER_STEP;
         if (counted && deferrals > MAX_DEFERRALS) || until >= firing.slot + routine.kind.window() {

@@ -7,7 +7,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { setupDashboardMocks, loginToDashboard } from '../test-helpers';
-import { coachRoutines, mockRoutines, populatedRoutines } from '../routines-mocks';
+import { builtInRoutines, coachRoutines, mockRoutines, nudgeRoutines, populatedRoutines } from '../routines-mocks';
 
 /** Colour contrast stays ON; the scan covers one surface, not the shell around it. */
 async function scan(page: Page, testId: string) {
@@ -79,6 +79,49 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('routine-editor-about')).toBeVisible();
       await page.waitForTimeout(600);
       expect(await scan(page, 'routine-editor')).toBe('');
+    });
+
+    for (const [name, over] of [
+      ['on', {}],
+      ['paused', { state: 'paused' }],
+      ['standing by', { standing_by: true }],
+    ] as const) {
+      test(`the unusual-break routine, ${name}, passes axe in ${theme} at ${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await setupDashboardMocks(page, { role: 'user' });
+        await mockRoutines(page, nudgeRoutines(over));
+        await loginToDashboard(page);
+        await page.evaluate(() => {
+          window.location.hash = 'settings/notifications';
+        });
+        await expect(page.getByTestId('routine-r-nudge')).toBeVisible({ timeout: 15000 });
+        await setTheme(page, theme);
+        expect(await scan(page, 'routines-settings')).toBe('');
+        // The paused and the on-hold notes are sentences: they wrap inside the section.
+        const overflow = await page
+          .getByTestId('routines-settings')
+          .evaluate((section) => section.scrollWidth - section.clientWidth);
+        expect(overflow).toBeLessThanOrEqual(1);
+
+        // Its sheet: an hour while it is on, and its delete.
+        await page.getByTestId('routine-edit-r-nudge').click();
+        await expect(page.getByTestId('routine-editor-delete')).toBeVisible();
+        await page.waitForTimeout(600);
+        expect(await scan(page, 'routine-editor')).toBe('');
+      });
+    }
+
+    test(`the pointer to the unusual-break routine passes axe in ${theme} at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await setupDashboardMocks(page, { role: 'user' });
+      await mockRoutines(page, builtInRoutines(), 'three_per_week', true);
+      await loginToDashboard(page);
+      await page.evaluate(() => {
+        window.location.hash = 'settings/notifications';
+      });
+      await expect(page.getByTestId('routines-baseline-pointer')).toBeVisible({ timeout: 15000 });
+      await setTheme(page, theme);
+      expect(await scan(page, 'routines-settings')).toBe('');
     });
   }
 }

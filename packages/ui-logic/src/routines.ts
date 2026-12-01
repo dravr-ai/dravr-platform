@@ -97,6 +97,10 @@ export const ROUTINE_KEYS = {
   deleteBody: 'routines.settings.delete.body',
   deleteFailed: 'routines.settings.deleteFailed',
   deleted: 'routines.settings.deleted',
+  baselinePaused: 'routines.settings.baseline.paused',
+  baselineStandingBy: 'routines.settings.baseline.standingBy',
+  baselinePointer: 'routines.settings.baseline.pointer',
+  baselineDeleteConfirm: 'routines.settings.baseline.deleteConfirm',
 } as const;
 
 /** What each sport is called in the sheet's picker. */
@@ -122,12 +126,14 @@ export const ROUTINE_EVENT_KEY: Record<RoutineSport | 'any', { plain: string; ti
 export const ROUTINE_BUILT_IN_NAME_KEY: Record<Exclude<RoutineKind, 'custom'>, string> = {
   check_in: 'routines.settings.name.checkIn',
   morning_brief: 'routines.settings.name.morningBrief',
+  baseline_nudge: 'routines.settings.name.baselineNudge',
 };
 
 /** What each built-in does, where a user-built routine shows its instruction. */
 export const ROUTINE_BUILT_IN_ABOUT_KEY: Record<Exclude<RoutineKind, 'custom'>, string> = {
   check_in: 'routines.settings.about.checkIn',
   morning_brief: 'routines.settings.about.morningBrief',
+  baseline_nudge: 'routines.settings.about.baselineNudge',
 };
 
 /**
@@ -147,7 +153,7 @@ export const ROUTINE_LAST_RUN_KEY: Record<RoutineRunOutcome, string> = {
   skipped: 'routines.settings.lastRun.skipped',
 };
 
-const KINDS: readonly RoutineKind[] = ['check_in', 'morning_brief', 'custom'];
+const KINDS: readonly RoutineKind[] = ['check_in', 'morning_brief', 'custom', 'baseline_nudge'];
 const TRIGGERS: readonly RoutineTriggerKind[] = ['schedule', 'activity'];
 const STATES: readonly RoutineState[] = ['active', 'paused'];
 const SCOPES: readonly RoutineScope[] = ['me', 'athlete', 'roster'];
@@ -212,7 +218,9 @@ export function isRoutineItem(value: unknown): value is RoutineItem {
  * A row from a server that predates activity routines says nothing of what
  * makes it run: it is a scheduled one, and is read as such. One from a
  * server that predates routines about athletes names no subject: it is read
- * as naming none.
+ * as naming none. One from a server that predates the unusual-break routine
+ * says nothing of standing by, nor of whether one is available: both read
+ * as no.
  */
 export function parseRoutineList(value: unknown): RoutineList | null {
   if (!isRecord(value) || !Array.isArray(value.routines)) return null;
@@ -225,9 +233,11 @@ export function parseRoutineList(value: unknown): RoutineList | null {
       trigger: routine.trigger ?? 'schedule',
       event: routine.event ?? null,
       controls: { ...routine.controls, event: routine.controls.event ?? false },
+      standing_by: routine.standing_by === true,
     })),
     active_custom: value.active_custom,
     max_active_custom: value.max_active_custom,
+    baseline_available: value.baseline_available === true,
   };
 }
 
@@ -242,6 +252,33 @@ export function routineTitle(t: Translate, routine: Pick<RoutineItem, 'kind' | '
 export function routineAbout(t: Translate, routine: Pick<RoutineItem, 'kind' | 'instruction'>): string | null {
   if (routine.kind !== 'custom') return t(ROUTINE_BUILT_IN_ABOUT_KEY[routine.kind]);
   return routine.instruction;
+}
+
+/** Whether a routine is the unusual-break routine, whose active row is its owner's consent. */
+export function isBaselineNudge(routine: Pick<RoutineItem, 'kind'>): boolean {
+  return routine.kind === 'baseline_nudge';
+}
+
+/**
+ * What the unusual-break routine says of itself beyond its state: that it is
+ * paused and reads nothing, with the one way to turn it back on (asking the
+ * agent, since a new card is what grants it), or that it is on hold while
+ * its owner shares their training with a human coach. Null for a routine
+ * that is on and reading, and for every other kind.
+ */
+export function routineConsentNote(t: Translate, routine: Pick<RoutineItem, 'kind' | 'state' | 'standing_by'>): string | null {
+  if (!isBaselineNudge(routine)) return null;
+  if (routine.state === 'paused') return t(ROUTINE_KEYS.baselinePaused);
+  return routine.standing_by ? t(ROUTINE_KEYS.baselineStandingBy) : null;
+}
+
+/**
+ * What deleting a routine does, as its confirmation says it: the
+ * unusual-break routine stops reading its owner's pattern; any other stops
+ * running and loses its history.
+ */
+export function routineDeleteWords(t: Translate, routine: Pick<RoutineItem, 'kind'>): string {
+  return t(isBaselineNudge(routine) ? ROUTINE_KEYS.baselineDeleteConfirm : ROUTINE_KEYS.deleteBody);
 }
 
 /**
@@ -433,10 +470,17 @@ export function withRoutine(list: RoutineList, next: RoutineItem): RoutineList {
   return { ...list, routines, active_custom: activeCustom(routines) };
 }
 
-/** The list without one routine, and the active count read again from its rows. */
+/**
+ * The list without one routine, and the active count read again from its
+ * rows. Deleting the unusual-break routine makes one available again, unless
+ * it was standing by: its owner then shares with a human coach.
+ */
 export function withoutRoutine(list: RoutineList, routineId: string): RoutineList {
+  const removed = list.routines.find((routine) => routine.id === routineId);
   const routines = list.routines.filter((routine) => routine.id !== routineId);
-  return { ...list, routines, active_custom: activeCustom(routines) };
+  const baseline_available =
+    removed !== undefined && isBaselineNudge(removed) ? !removed.standing_by : list.baseline_available;
+  return { ...list, routines, active_custom: activeCustom(routines), baseline_available };
 }
 
 /**

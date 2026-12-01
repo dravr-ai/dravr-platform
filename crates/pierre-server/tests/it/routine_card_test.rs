@@ -100,7 +100,7 @@ const PLAIN: &str = "Thanks a lot, could you also tell me how my training looked
 const INSTRUCTION: &str = "Review my last seven days and tell me the one thing to focus on.";
 
 /// What the model says before its block.
-const PROSE: &str = "Here is what I can set up for you.";
+pub(crate) const PROSE: &str = "Here is what I can set up for you.";
 
 /// The contract rule that teaches the block, as far as the platform reads
 /// it: the fence's name.
@@ -108,14 +108,14 @@ const RULE: &str =
     "\n\nSet up a routine with a card: end your reply on a fenced dravr-routine block.";
 
 /// The model's reply proposing the Sunday review.
-fn sunday_block() -> String {
+pub(crate) fn sunday_block() -> String {
     block(&format!(
         "title: Sunday week review\ndays: sun\nhour: 18\ndo: {INSTRUCTION}\nask: no"
     ))
 }
 
 /// A reply ending on a routine block of `body`.
-fn block(body: &str) -> String {
+pub(crate) fn block(body: &str) -> String {
     format!("{PROSE}\n\n```dravr-routine\n{body}\n```")
 }
 
@@ -189,7 +189,7 @@ const CARD_STRINGS: [(&str, usize); 62] = [
 ///
 /// The key in brackets, then what it was given: a line then shows which
 /// string was rendered and with what, whatever the catalogue words it as.
-fn rendered(key: &str, args: &[&str]) -> String {
+pub(crate) fn rendered(key: &str, args: &[&str]) -> String {
     if args.is_empty() {
         format!("[{key}]")
     } else {
@@ -198,7 +198,7 @@ fn rendered(key: &str, args: &[&str]) -> String {
 }
 
 /// `key` as the tests word it: [`rendered`] with its own placeholders.
-fn worded(key: &str, placeholders: usize) -> String {
+pub(crate) fn worded(key: &str, placeholders: usize) -> String {
     let slots: Vec<String> = (0..placeholders).map(|n| format!("{{{n}}}")).collect();
     rendered(key, &slots.iter().map(String::as_str).collect::<Vec<_>>())
 }
@@ -209,12 +209,12 @@ fn worded(key: &str, placeholders: usize) -> String {
 /// `routine_custom_test` against the real engine. Here the question is only
 /// whether, and when, the card asks for one.
 #[derive(Default)]
-struct RecordingScheduler {
+pub(crate) struct RecordingScheduler {
     queued: Mutex<Vec<(TenantId, Uuid, Timestamp)>>,
 }
 
 impl RecordingScheduler {
-    fn queued(&self) -> Vec<(TenantId, Uuid, Timestamp)> {
+    pub(crate) fn queued(&self) -> Vec<(TenantId, Uuid, Timestamp)> {
         self.queued.lock().unwrap().clone()
     }
 }
@@ -231,20 +231,20 @@ impl RoutineScheduler for RecordingScheduler {
 
 /// One person in the test: who they are and the conversation they write in.
 #[derive(Clone)]
-struct Person {
-    user: Uuid,
-    tenant: TenantId,
-    conversation: String,
+pub(crate) struct Person {
+    pub(crate) user: Uuid,
+    pub(crate) tenant: TenantId,
+    pub(crate) conversation: String,
 }
 
-struct Desk {
-    res: Arc<ServerContext>,
-    model: Arc<RecordingProvider>,
-    scheduler: Arc<RecordingScheduler>,
-    owner: Person,
+pub(crate) struct Desk {
+    pub(crate) res: Arc<ServerContext>,
+    pub(crate) model: Arc<RecordingProvider>,
+    pub(crate) scheduler: Arc<RecordingScheduler>,
+    pub(crate) owner: Person,
 }
 
-async fn person(res: &Arc<ServerContext>) -> Person {
+pub(crate) async fn person(res: &Arc<ServerContext>) -> Person {
     let email = format!("routine-card-{}@routines.test", Uuid::new_v4());
     let (user, _, tenant) =
         common::create_test_user_with_plan(&res.agent.database, &email, "professional")
@@ -276,7 +276,7 @@ async fn conversation(res: &Arc<ServerContext>, user: Uuid, tenant: TenantId) ->
 }
 
 /// A server whose model is a script and whose card strings are their keys.
-async fn desk() -> Desk {
+pub(crate) async fn desk() -> Desk {
     common::init_server_config();
     common::init_test_http_clients();
     let model = Arc::new(RecordingProvider::answering("Understood."));
@@ -304,7 +304,7 @@ async fn desk() -> Desk {
 
 /// Add the rule that teaches the block to the platform contract, as the
 /// contremaitre sync will once the rule lands.
-fn teach_the_block(desk: &Desk) {
+pub(crate) fn teach_the_block(desk: &Desk) {
     let registry = &desk.res.mcp.prompt_registry;
     let contract = registry.platform_contract_prompt();
     registry.update_system_prompt(
@@ -337,7 +337,7 @@ fn web() -> SurfaceProfile {
 }
 
 /// One turn, as a surface would send it.
-struct Sent<'a> {
+pub(crate) struct Sent<'a> {
     from: &'a Person,
     content: &'a str,
     origin: TurnOrigin,
@@ -350,7 +350,7 @@ struct Sent<'a> {
 }
 
 impl<'a> Sent<'a> {
-    fn by(from: &'a Person, content: &'a str) -> Self {
+    pub(crate) fn by(from: &'a Person, content: &'a str) -> Self {
         Self {
             from,
             content,
@@ -400,18 +400,18 @@ async fn run(desk: &Desk, sent: Sent<'_>) -> ServedTurn {
 }
 
 /// What a turn the model answered came back with.
-struct Reply {
+pub(crate) struct Reply {
     /// The stored reply's text.
-    content: String,
+    pub(crate) content: String,
     /// Every control the reply carries, as `(label, value)`.
-    actions: Vec<(String, String)>,
+    pub(crate) actions: Vec<(String, String)>,
     /// The envelope itself.
     served: ServedTurn,
 }
 
 impl Reply {
     /// The claim token of the card the reply ends on.
-    fn token(&self) -> String {
+    pub(crate) fn token(&self) -> String {
         self.confirm()
             .strip_prefix("rt:ok:")
             .expect("bug: the card's first button is not Confirm")
@@ -419,12 +419,12 @@ impl Reply {
     }
 
     /// The Confirm button's postback.
-    fn confirm(&self) -> String {
+    pub(crate) fn confirm(&self) -> String {
         self.card()[0].1.clone()
     }
 
     /// The Not now button's postback.
-    fn not_now(&self) -> String {
+    pub(crate) fn not_now(&self) -> String {
         self.card()[1].1.clone()
     }
 
@@ -440,7 +440,7 @@ impl Reply {
 }
 
 /// `owner` says `content`, and the model answers `reply`.
-async fn say(desk: &Desk, sent: Sent<'_>, reply: &str) -> Reply {
+pub(crate) async fn say(desk: &Desk, sent: Sent<'_>, reply: &str) -> Reply {
     desk.model.answer_with(reply);
     let served = run(desk, sent).await;
     let ServedTurn::Pipeline(envelope) = &served else {
@@ -466,7 +466,7 @@ async fn say(desk: &Desk, sent: Sent<'_>, reply: &str) -> Reply {
 
 /// `from` presses a button: a turn whose whole text is `postback`. The one
 /// platform line it is answered with.
-async fn press(desk: &Desk, from: &Person, postback: &str) -> String {
+pub(crate) async fn press(desk: &Desk, from: &Person, postback: &str) -> String {
     let calls = desk.model.calls_so_far();
     let served = run(desk, Sent::by(from, postback)).await;
     assert_eq!(
@@ -481,7 +481,7 @@ async fn press(desk: &Desk, from: &Person, postback: &str) -> String {
 }
 
 /// The routines `who` built with the agent, wherever they live.
-async fn routines(desk: &Desk, who: &Person) -> Vec<Routine> {
+pub(crate) async fn routines(desk: &Desk, who: &Person) -> Vec<Routine> {
     let repos = &desk.res.common.repos;
     let owner = Owner::resolve(repos, who.user, who.tenant).await.unwrap();
     user_routines::listed(repos, owner)
@@ -510,7 +510,7 @@ async fn drafts_waiting(desk: &Desk, who: &Person) -> usize {
 }
 
 /// Make the draft `token` elapse an hour ago, as a day's wait would.
-async fn let_lapse(desk: &Desk, token: &str) {
+pub(crate) async fn let_lapse(desk: &Desk, token: &str) {
     lapse_since(desk, token, Elapsed::hours(1)).await;
 }
 
@@ -561,7 +561,7 @@ async fn existing(desk: &Desk, who: &Person, title: &str, hour: u32) -> Routine 
 
 /// What the model was sent on the turn's own completion: the call carrying
 /// the owner's `message` and the turn clock, which no side call carries.
-fn sent_to_the_model(desk: &Desk, since: usize, message: &str) -> String {
+pub(crate) fn sent_to_the_model(desk: &Desk, since: usize, message: &str) -> String {
     desk.model
         .requests_since(since)
         .into_iter()

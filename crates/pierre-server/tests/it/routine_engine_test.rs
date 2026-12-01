@@ -38,7 +38,7 @@ use crate::messaging_fixtures::seed_conversation;
 use crate::recording_post::RecordingPost;
 
 /// The athlete writes into a conversation of their own at `at`.
-async fn wrote(fx: &Fixture, user_id: Uuid, tenant_id: TenantId, at: Timestamp) {
+pub(crate) async fn wrote(fx: &Fixture, user_id: Uuid, tenant_id: TenantId, at: Timestamp) {
     const SQL: &str = "INSERT INTO chat_messages (id, conversation_id, role, content, created_at) \
                        VALUES ($1, $2, 'user', 'still here', $3)";
     let db = &fx.resources.agent.database;

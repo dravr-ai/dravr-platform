@@ -16,7 +16,8 @@ use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{Routine, RoutineKind, TenantId};
-use pierre_database::repositories::NextFiring;
+use pierre_database::repositories::{NextFiring, CONSENT_SOURCE_RECONCILE};
+use pierre_services::break_nudge_events;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -84,6 +85,7 @@ impl RoutineEngine {
                 return;
             }
         };
+        close_orphan_grants(resources, tenant_id, now, outcome).await;
         for routine in routines {
             outcome.routines += 1;
             match self.reconcile_one(resources, &routine, now).await {
@@ -206,6 +208,42 @@ impl RoutineEngine {
             ..routine.clone()
         };
         self.reconcile_one(resources, &unscheduled, now).await
+    }
+}
+
+/// Close every consent history of `tenant_id` that ends on a grant of the
+/// unusual-break routine whose row is gone, counting a failure into
+/// `outcome`.
+///
+/// A binary that knew nothing of the receipts wipes the row on an account
+/// reset without recording the withdrawal; this ends such a history on what
+/// stands.
+async fn close_orphan_grants(
+    resources: &ServerContext,
+    tenant_id: TenantId,
+    now: Timestamp,
+    outcome: &mut ReconcileOutcome,
+) {
+    match resources
+        .common
+        .repos
+        .routine_consents
+        .close_orphan_grants(tenant_id, now)
+        .await
+    {
+        Ok(0) => {}
+        Ok(closed) => {
+            info!(closed, tenant_id = %tenant_id, "Routines: consent histories ending on a grant with no routine were closed");
+            // Each is a withdrawal, counted like any other: no person, no
+            // tenant.
+            for _ in 0..closed {
+                break_nudge_events::turned_off(true, CONSENT_SOURCE_RECONCILE);
+            }
+        }
+        Err(e) => {
+            warn!(error = %e, tenant_id = %tenant_id, "Routines: orphaned grants could not be closed");
+            outcome.errors += 1;
+        }
     }
 }
 

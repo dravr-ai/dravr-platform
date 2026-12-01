@@ -4,18 +4,30 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use pierre_core::models::Routine;
+use pierre_core::models::{Routine, RoutineKind};
 use pierre_database::repositories::NewRoutineRun;
+use pierre_services::break_nudge_events::{self, QuietMorning};
 use tracing::{info, warn};
 
 use super::HoldReason;
 use crate::mcp::resources::ServerContext;
 use crate::services::platform_post::PostSurface;
 
+/// Report an unusual-break morning that was skipped: nothing to work from,
+/// or standing by. Like every event of that routine, it names no person.
+pub(super) fn report_nudge_skipped() {
+    break_nudge_events::quiet(QuietMorning::Skipped);
+}
+
 /// Report a routine whose turn ran: where, whether its reply grounded, and
 /// how many athletes it listed (a brief's) or covered (a roster routine's);
 /// 0 for any other. No athlete is named.
 pub(super) fn report_fired(routine: &Routine, surface: PostSurface, grounded: bool, items: usize) {
+    if routine.kind == RoutineKind::BaselineNudge {
+        // Its events name no person: the athlete was told only they see it.
+        break_nudge_events::told(&surface.destination());
+        return;
+    }
     info!(
         target: "notify",
         event = "routine.fired",
@@ -32,6 +44,10 @@ pub(super) fn report_fired(routine: &Routine, surface: PostSurface, grounded: bo
 
 /// Report a detector routine that ran and found nothing to report.
 pub(super) fn report_empty(routine: &Routine) {
+    if routine.kind == RoutineKind::BaselineNudge {
+        break_nudge_events::quiet(QuietMorning::Empty);
+        return;
+    }
     info!(
         target: "notify",
         event = "routine.empty",
@@ -54,6 +70,10 @@ pub(super) async fn record_run(resources: &ServerContext, run: &NewRoutineRun<'_
 
 /// Report a slot that posted nothing, and why.
 pub(super) fn report_held(routine: &Routine, reason: HoldReason) {
+    if routine.kind == RoutineKind::BaselineNudge {
+        break_nudge_events::quiet(QuietMorning::Held(reason.as_str()));
+        return;
+    }
     info!(
         target: "notify",
         event = "routine.held",
@@ -90,6 +110,10 @@ impl SkipCause {
 /// Report a slot that ran no turn because there was nothing to work from.
 /// No athlete is named.
 pub(super) fn report_skipped(routine: &Routine, cause: SkipCause) {
+    if routine.kind == RoutineKind::BaselineNudge {
+        report_nudge_skipped();
+        return;
+    }
     info!(
         target: "notify",
         event = "routine.skipped",

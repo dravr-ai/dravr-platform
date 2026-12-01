@@ -15,6 +15,7 @@
 //!   reword it, rename it, switch its push. Only the fields given move.
 //! - `DELETE /api/routines/{id}` — delete a routine built with the agent,
 //!   with its runs. A built-in is paused instead and answers `removed: false`.
+//!   The unusual-break routine is deleted for real.
 //!
 //! There is no `POST`: a routine is created only by the card its owner
 //! confirms in chat.
@@ -29,6 +30,15 @@
 //! - **The check-in** takes a pause, which sets its cadence to `off`. Its
 //!   days, its hour and resuming it belong to the cadence setting: asked for
 //!   here they answer `409` with the reason `use_check_in_cadence`.
+//!
+//! - **The unusual-break routine** (`baseline_nudge`) exists only once its
+//!   owner turned it on from its card in chat, and that active row is their
+//!   consent to the pattern it learns. A pause or a delete here withdraws
+//!   it; there is no resume: `paused: false` answers `409` with the reason
+//!   `needs_card`. Its hour can be moved while it is on. `standing_by` says
+//!   it is on and reading nothing, because its owner shares their training
+//!   with a human coach; the list's `baseline_available` says the caller has
+//!   none and could ask their agent for one.
 //!
 //! ## What makes a routine fire
 //!
@@ -71,13 +81,14 @@ use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::check_in::CHECK_IN_HOUR;
 use pierre_core::models::{
     ActivityFilter, CheckInCadence, DraftRefusal, Routine, RoutineKind, RoutineScope, RoutineState,
-    RoutineTrigger, RunOutcome, Schedule, SportFamily, Weekdays, EVENT_MIN_MINUTES,
-    INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR,
-    TITLE_MAX_CHARS,
+    RoutineTrigger, RunOutcome, Schedule, SportFamily, Weekdays, BASELINE_NUDGE_HOUR,
+    EVENT_MIN_MINUTES, INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
+    NO_WAKE_BEFORE_HOUR, TITLE_MAX_CHARS,
 };
 use pierre_database::RepositoryRegistry;
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::require_tenant;
+use pierre_services::coach_sharing::self_coached;
 use pierre_services::coached_athlete::on_roster;
 use pierre_services::user_routines::{
     self, Change, Listed, Owner, Removed, RoutineScheduler, Written,
@@ -252,6 +263,20 @@ impl RoutineControls {
         let on_activity = routine
             .trigger
             .is_some_and(|trigger| trigger.filter().is_some());
+        if routine.kind == RoutineKind::BaselineNudge {
+            // Pausing it withdraws its owner's consent, so there is no
+            // resume: a new card turns it back on. It is deleted for real.
+            return Self {
+                pause: active,
+                resume: false,
+                days: false,
+                hour: active,
+                event: false,
+                instruction: false,
+                push: false,
+                delete: true,
+            };
+        }
         Self {
             pause: active,
             resume: !active && (custom || brief),
@@ -338,12 +363,23 @@ pub struct RoutineItem {
     /// When it fires next; `null` while paused or not yet scheduled, and for
     /// a routine an activity fires.
     pub next_run: Option<Timestamp>,
+    /// The unusual-break routine is on and standing by: its owner shares
+    /// their training with a human coach, so it reads nothing and says
+    /// nothing until that sharing ends. `false` for every other routine.
+    pub standing_by: bool,
 }
 
 impl RoutineItem {
     /// `listed` as its owner, whose clock is `zone`, sees it, about
     /// `subject` when it is about an athlete still on their roster.
-    fn of(listed: Listed, zone: &Zone, subject: Option<RoutineSubject>) -> Self {
+    /// `shares_with_coach` says whether its owner shares their training with
+    /// a human coach now, which only the unusual-break routine reads.
+    fn of(
+        listed: Listed,
+        zone: &Zone,
+        subject: Option<RoutineSubject>,
+        shares_with_coach: bool,
+    ) -> Self {
         let Listed { routine, last_run } = listed;
         let schedule = routine.trigger.and_then(RoutineTrigger::schedule);
         let filter = routine.trigger.and_then(RoutineTrigger::filter);
@@ -351,6 +387,7 @@ impl RoutineItem {
         // still has the hour it would fire at.
         let default_hour = match routine.kind {
             RoutineKind::MorningBrief => MORNING_BRIEF_HOUR,
+            RoutineKind::BaselineNudge => BASELINE_NUDGE_HOUR,
             RoutineKind::CheckIn | RoutineKind::Custom | RoutineKind::ActivityLanded => {
                 CHECK_IN_HOUR
             }
@@ -397,6 +434,9 @@ impl RoutineItem {
             next_run: (routine.state == RoutineState::Active)
                 .then_some(routine.next_fire)
                 .flatten(),
+            standing_by: routine.kind == RoutineKind::BaselineNudge
+                && routine.state == RoutineState::Active
+                && shares_with_coach,
         }
     }
 }
@@ -411,6 +451,10 @@ pub struct RoutineList {
     pub active_custom: u32,
     /// The most that may be active at once.
     pub max_active_custom: u32,
+    /// The caller could turn the unusual-break routine on by asking their
+    /// agent: they have none, and no human coach receives their training.
+    /// Nothing of their training is read to say so.
+    pub baseline_available: bool,
 }
 
 /// `PATCH /api/routines/{id}`: each field changes that setting; an absent
@@ -521,15 +565,22 @@ async fn handle_list(
     let mut listed = user_routines::listed(repos, owner).await?;
     // Stable: what the owner built stays oldest first under the built-ins.
     listed.sort_by_key(|listed| listed.routine.kind == RoutineKind::Custom);
+    // One membership read for the list: it says whether the unusual-break
+    // routine stands by, and whether the caller could turn one on.
+    let shares_with_coach = self_coached(repos, owner.user_id).await?.is_none();
+    let has_nudge = listed
+        .iter()
+        .any(|listed| listed.routine.kind == RoutineKind::BaselineNudge);
     let mut routines = Vec::with_capacity(listed.len());
     for listed in listed {
         let subject = RoutineSubject::of(repos, &listed.routine).await?;
-        routines.push(RoutineItem::of(listed, &zone, subject));
+        routines.push(RoutineItem::of(listed, &zone, subject, shares_with_coach));
     }
     Ok(Json(RoutineList {
         routines,
         active_custom: user_routines::active_custom(repos, owner).await?,
         max_active_custom: MAX_ACTIVE_CUSTOM_ROUTINES,
+        baseline_available: !has_nudge && !shares_with_coach,
     }))
 }
 
@@ -558,6 +609,10 @@ async fn handle_update(
         Written::Builtin(routine) => change_builtin(&resources, &routine, &update).await?,
         Written::AtLimit { active } => return Err(at_limit(active)),
         Written::Refused(refusal) => return Err(refused(refusal)),
+        Written::NeedsCard => return Err(needs_card()),
+        Written::NoSuchSetting => return Err(AppError::invalid_input(
+            "the unusual-break routine takes a pause, an hour and a delete; it checks every day",
+        )),
         Written::NotFound => return Err(AppError::not_found("Routine")),
     };
     Ok(Json(item(&resources, routine).await?))
@@ -595,10 +650,13 @@ async fn item(resources: &ServerContext, routine: Routine) -> AppResult<RoutineI
         .last_run(routine.tenant_id, routine.id)
         .await?;
     let subject = RoutineSubject::of(repos, &routine).await?;
+    let shares_with_coach = routine.kind == RoutineKind::BaselineNudge
+        && self_coached(repos, routine.owner_user_id).await?.is_none();
     Ok(RoutineItem::of(
         Listed { routine, last_run },
         &zone,
         subject,
+        shares_with_coach,
     ))
 }
 
@@ -637,9 +695,12 @@ async fn change_builtin(
             }
             Ok(routine.clone())
         }
-        // Neither is handed here: a custom routine is changed by the service,
-        // and the reaction to a synced workout is never found for its owner.
-        RoutineKind::Custom | RoutineKind::ActivityLanded => Err(AppError::not_found("Routine")),
+        // None is handed here: a custom routine and the unusual-break routine
+        // are changed by the service, and the reaction to a synced workout is
+        // never found for its owner.
+        RoutineKind::Custom | RoutineKind::ActivityLanded | RoutineKind::BaselineNudge => {
+            Err(AppError::not_found("Routine"))
+        }
     }
 }
 
@@ -684,8 +745,21 @@ async fn pause_builtin(resources: &ServerContext, routine: &Routine) -> AppResul
                 .await?
                 .ok_or_else(|| AppError::not_found("Routine"))
         }
-        RoutineKind::Custom | RoutineKind::ActivityLanded => Err(AppError::not_found("Routine")),
+        RoutineKind::Custom | RoutineKind::ActivityLanded | RoutineKind::BaselineNudge => {
+            Err(AppError::not_found("Routine"))
+        }
     }
+}
+
+/// 409: the unusual-break routine is turned back on, or given an hour while
+/// paused, only through a new card in chat, which states what it reads.
+fn needs_card() -> AppError {
+    let mut error = AppError::new(
+        ErrorCode::ResourceLocked,
+        "the unusual-break routine is turned back on from its card: ask your agent for it",
+    );
+    error.details = Some(Box::new(json!({ "reason": "needs_card" })));
+    error
 }
 
 /// 409: resuming would pass the limit on active routines.

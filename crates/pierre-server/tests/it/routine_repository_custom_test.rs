@@ -17,9 +17,13 @@ use pierre_core::models::{
     RoutineState, RoutineTrigger, RunOutcome, Schedule, SportFamily, TenantId, Weekdays,
     MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
 };
+use pierre_core::models::{PostPurpose, BREAK_BASELINE_PURPOSE};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::repositories::{
-    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NewRoutineRun, NextFiring,
+    Activation, BaselineWithdrawal, ConsentEventKind, CustomChange, Granted, NewBaselineGrant,
+    NewBuiltinRoutine, NewCustomRoutine, NewRoutineRun, NextFiring, Withdrawal, Withdrawn,
+    CONSENT_SOURCE_ACCOUNT_RESET, CONSENT_SOURCE_CARD, CONSENT_SOURCE_RECONCILE,
+    CONSENT_SOURCE_SETTINGS, RESET_KEEP, USER_EXPORT_TABLES,
 };
 use pierre_database::RepositoryRegistry;
 use uuid::Uuid;
@@ -641,5 +645,561 @@ async fn an_event_routine_is_stored_with_its_filter_and_read_only_while_active()
     assert!(
         fired_by_an_activity(owner).await.is_empty(),
         "bug: a paused event routine is still read by a landing"
+    );
+}
+
+/// Now, to the millisecond a stored stamp keeps.
+fn whole_millis() -> Timestamp {
+    Timestamp::from_epoch_millis(Timestamp::now().epoch_millis()).unwrap()
+}
+
+/// The card text a grant records in these tests.
+const CARD_TEXT: &str = "Routine to confirm: Unusual breaks\nHow: the dates of your sessions";
+
+fn grant(tenant_id: TenantId, owner: Uuid, hour: u32, at: Timestamp) -> NewBaselineGrant<'static> {
+    NewBaselineGrant {
+        tenant_id,
+        owner,
+        hour,
+        first_slot: Some(at + Elapsed::hours(1)),
+        source: CONSENT_SOURCE_CARD,
+        surface: Some("telegram"),
+        locale: "fr",
+        wording: CARD_TEXT,
+        at,
+    }
+}
+
+fn withdrawal(routine: &Routine, how: Withdrawal, at: Timestamp) -> BaselineWithdrawal<'static> {
+    BaselineWithdrawal {
+        tenant_id: routine.tenant_id,
+        owner: routine.owner_user_id,
+        routine_id: routine.id,
+        how,
+        source: CONSENT_SOURCE_SETTINGS,
+        surface: None,
+        at,
+    }
+}
+
+/// The athlete's receipts as (event, source), oldest first.
+async fn receipts(
+    repos: &RepositoryRegistry,
+    tenant_id: TenantId,
+    user_id: Uuid,
+) -> Vec<(ConsentEventKind, String)> {
+    repos
+        .routine_consents
+        .consent_events(tenant_id, user_id, BREAK_BASELINE_PURPOSE)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| (event.event, event.source))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_grant_and_the_row_commit_together_on_both_backends() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let now = whole_millis();
+
+    let granted = repos
+        .routine_consents
+        .grant_baseline_nudge(&grant(tenant_id, owner, 9, now))
+        .await
+        .unwrap();
+    let Granted::Created(id) = granted else {
+        panic!("bug: a first grant did not create the routine: {granted:?}");
+    };
+    let routine = read(repos, tenant_id, id).await;
+    assert_eq!(
+        (
+            routine.kind,
+            routine.scope,
+            routine.state,
+            routine
+                .schedule()
+                .map(|schedule| (schedule.days(), schedule.hour())),
+            routine.next_fire,
+        ),
+        (
+            RoutineKind::BaselineNudge,
+            RoutineScope::Me,
+            RoutineState::Active,
+            Some((Weekdays::EVERY_DAY, 9)),
+            Some(now + Elapsed::hours(1)),
+        ),
+        "bug: a grant did not write the routine active, every day at its hour, with its first slot"
+    );
+    let events = repos
+        .routine_consents
+        .consent_events(tenant_id, owner, BREAK_BASELINE_PURPOSE)
+        .await
+        .unwrap();
+    assert_eq!(
+        events.len(),
+        1,
+        "bug: one grant wrote other than one receipt"
+    );
+    assert_eq!(
+        (
+            events[0].event,
+            events[0].source.as_str(),
+            events[0].surface.as_deref(),
+            events[0].locale.as_deref(),
+            events[0].wording.as_deref(),
+            events[0].occurred_at,
+        ),
+        (
+            ConsentEventKind::Granted,
+            CONSENT_SOURCE_CARD,
+            Some("telegram"),
+            Some("fr"),
+            Some(CARD_TEXT),
+            now,
+        ),
+        "bug: the receipt does not hold the card text, its language, where and when"
+    );
+
+    // A grant on a routine already on moves nothing and records nothing.
+    let again = repos
+        .routine_consents
+        .grant_baseline_nudge(&grant(tenant_id, owner, 7, now))
+        .await
+        .unwrap();
+    assert_eq!(
+        again,
+        Granted::AlreadyOn(id),
+        "bug: a second grant made a second routine"
+    );
+    assert_eq!(
+        read(repos, tenant_id, id)
+            .await
+            .schedule()
+            .map(Schedule::hour),
+        Some(9),
+        "bug: a grant on a routine already on moved its hour"
+    );
+    assert_eq!(
+        receipts(repos, tenant_id, owner).await.len(),
+        1,
+        "bug: a grant on a routine already on wrote a second receipt"
+    );
+    // One per athlete, and it is not one built with the agent.
+    assert_eq!(
+        repos
+            .routines
+            .count_active_custom(tenant_id, owner)
+            .await
+            .unwrap(),
+        0,
+        "bug: the unusual-break routine counts toward the limit"
+    );
+    // Another athlete's receipts are their own.
+    let (other, other_tenant) = seed_user(&db).await;
+    assert!(
+        receipts(repos, other_tenant, other).await.is_empty()
+            && receipts(repos, other_tenant, owner).await.is_empty(),
+        "bug: a receipt is read across athletes or tenants"
+    );
+}
+
+#[tokio::test]
+async fn a_second_pause_writes_no_second_withdrawal() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let now = whole_millis();
+    let id = repos
+        .routine_consents
+        .grant_baseline_nudge(&grant(tenant_id, owner, 9, now))
+        .await
+        .unwrap()
+        .routine_id();
+    let routine = read(repos, tenant_id, id).await;
+    let consents = &repos.routine_consents;
+
+    let later = now + Elapsed::minutes(5);
+    assert_eq!(
+        consents
+            .withdraw_baseline_nudge(&withdrawal(&routine, Withdrawal::Pause, later))
+            .await
+            .unwrap(),
+        Withdrawn::Done,
+        "bug: an active routine could not be paused"
+    );
+    let paused = read(repos, tenant_id, id).await;
+    assert_eq!(
+        (paused.state, paused.next_slot, paused.next_fire),
+        (RoutineState::Paused, None, None),
+        "bug: a pause left the routine on, or scheduled"
+    );
+    assert_eq!(
+        consents
+            .withdraw_baseline_nudge(&withdrawal(&routine, Withdrawal::Pause, later))
+            .await
+            .unwrap(),
+        Withdrawn::AlreadyOff,
+        "bug: a second pause withdrew again"
+    );
+    assert_eq!(
+        receipts(repos, tenant_id, owner).await,
+        [
+            (ConsentEventKind::Granted, CONSENT_SOURCE_CARD.to_owned()),
+            (
+                ConsentEventKind::Withdrawn,
+                CONSENT_SOURCE_SETTINGS.to_owned()
+            ),
+        ],
+        "bug: two pauses wrote other than one withdrawal"
+    );
+    // The hour of a paused routine does not move: a new card turns it on.
+    assert!(
+        !consents
+            .set_baseline_hour(tenant_id, owner, id, 7, Some(later), later)
+            .await
+            .unwrap(),
+        "bug: a paused routine was given an hour, and a next slot, with no card"
+    );
+
+    // A new card resumes the same row, at the hour it names, with a receipt.
+    let resumed = consents
+        .grant_baseline_nudge(&grant(tenant_id, owner, 7, later))
+        .await
+        .unwrap();
+    assert_eq!(
+        resumed,
+        Granted::Resumed(id),
+        "bug: a new grant did not resume the paused row"
+    );
+    let on = read(repos, tenant_id, id).await;
+    assert_eq!(
+        (on.state, on.schedule().map(Schedule::hour), on.deferrals),
+        (RoutineState::Active, Some(7), 0),
+        "bug: a resumed routine is not on at the hour its new card named"
+    );
+    assert!(
+        consents
+            .set_baseline_hour(tenant_id, owner, id, 6, Some(later), later)
+            .await
+            .unwrap(),
+        "bug: the hour of a routine that is on could not be moved"
+    );
+
+    // Deleting takes the runs and the claims of the breaks it told; the
+    // receipts stay, and a claim of another purpose is not touched.
+    let claims = &repos.platform_post_claims;
+    let purpose = PostPurpose::Routine.as_str();
+    let told = format!("{id}:break:2026-11-20");
+    for subject in [told.as_str(), "someone-elses:break:2026-11-20"] {
+        claims
+            .claim_platform_post_once(tenant_id, owner, purpose, subject, later, later)
+            .await
+            .unwrap()
+            .expect("test setup bug: a fresh claim was refused");
+    }
+    repos
+        .routine_runs
+        .record_quiet_run(&NewRoutineRun {
+            routine: &on,
+            slot: later,
+            ran_at: later,
+            outcome: RunOutcome::Empty,
+            items: &[],
+            left_out: LeftOut::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        consents
+            .withdraw_baseline_nudge(&withdrawal(&on, Withdrawal::Delete, later))
+            .await
+            .unwrap(),
+        Withdrawn::Done,
+        "bug: an active routine could not be deleted"
+    );
+    assert_eq!(
+        repos.routines.routine(tenant_id, id).await.unwrap(),
+        None,
+        "bug: a deleted routine is still stored"
+    );
+    assert_eq!(
+        repos.routine_runs.last_run(tenant_id, id).await.unwrap(),
+        None,
+        "bug: a deleted routine left its runs behind"
+    );
+    assert!(
+        claims
+            .claim_platform_post_once(tenant_id, owner, purpose, &told, later, later)
+            .await
+            .unwrap()
+            .is_some(),
+        "bug: a deleted routine left the claim of a break it told"
+    );
+    assert_eq!(
+        claims
+            .claim_platform_post_once(
+                tenant_id,
+                owner,
+                purpose,
+                "someone-elses:break:2026-11-20",
+                later - Elapsed::hours(1),
+                later
+            )
+            .await
+            .unwrap(),
+        None,
+        "bug: deleting the routine removed a claim that is not one of its breaks"
+    );
+    assert_eq!(
+        receipts(repos, tenant_id, owner)
+            .await
+            .iter()
+            .map(|(event, _)| *event)
+            .collect::<Vec<_>>(),
+        [
+            ConsentEventKind::Granted,
+            ConsentEventKind::Withdrawn,
+            ConsentEventKind::Granted,
+            ConsentEventKind::Withdrawn,
+        ],
+        "bug: the receipts did not outlive the routine, each grant closed by its withdrawal"
+    );
+    assert_eq!(
+        consents
+            .withdraw_baseline_nudge(&withdrawal(&on, Withdrawal::Delete, later))
+            .await
+            .unwrap(),
+        Withdrawn::NotFound,
+        "bug: deleting a routine that is gone did something"
+    );
+}
+
+#[tokio::test]
+async fn a_quiet_routine_keeps_one_quiet_run_and_its_posted_ones() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let now = whole_millis();
+    let id = repos
+        .routine_consents
+        .grant_baseline_nudge(&grant(tenant_id, owner, 9, now))
+        .await
+        .unwrap()
+        .routine_id();
+    let routine = read(repos, tenant_id, id).await;
+    let run = |outcome, day: i64| NewRoutineRun {
+        routine: &routine,
+        slot: now + Elapsed::days(day),
+        ran_at: now + Elapsed::days(day),
+        outcome,
+        items: &[],
+        left_out: LeftOut::default(),
+    };
+    let runs = &repos.routine_runs;
+    runs.record_quiet_run(&run(RunOutcome::Empty, 0))
+        .await
+        .unwrap();
+    runs.record_run(&run(RunOutcome::Posted, 1)).await.unwrap();
+    runs.record_quiet_run(&run(RunOutcome::Skipped, 2))
+        .await
+        .unwrap();
+    runs.record_quiet_run(&run(RunOutcome::Empty, 3))
+        .await
+        .unwrap();
+
+    let last = runs.last_run(tenant_id, id).await.unwrap().expect("a run");
+    assert_eq!(
+        (last.outcome, last.ran_at),
+        (RunOutcome::Empty, now + Elapsed::days(3)),
+        "bug: the latest quiet run is not the routine's last run"
+    );
+    // Remove the rolling quiet row: what is left is the posted run alone,
+    // so the two earlier quiet rows were already replaced.
+    runs.record_quiet_run(&run(RunOutcome::Empty, -1))
+        .await
+        .unwrap();
+    let after = runs.last_run(tenant_id, id).await.unwrap().expect("a run");
+    assert_eq!(
+        (after.outcome, after.ran_at),
+        (RunOutcome::Posted, now + Elapsed::days(1)),
+        "bug: quiet runs piled up, or a posted run was swept with them"
+    );
+    assert!(
+        runs.record_quiet_run(&run(RunOutcome::Posted, 4))
+            .await
+            .is_err(),
+        "bug: a posted run was recorded as a quiet one, which would sweep it later"
+    );
+}
+
+#[tokio::test]
+async fn an_orphaned_grant_is_closed_by_the_reconcile() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let (other, other_tenant) = seed_user(&db).await;
+    let now = whole_millis();
+    let consents = &repos.routine_consents;
+    let id = consents
+        .grant_baseline_nudge(&grant(tenant_id, owner, 9, now))
+        .await
+        .unwrap()
+        .routine_id();
+    consents
+        .grant_baseline_nudge(&grant(other_tenant, other, 9, now))
+        .await
+        .unwrap();
+    assert_eq!(
+        consents.close_orphan_grants(tenant_id, now).await.unwrap(),
+        0,
+        "bug: a grant whose routine is on was closed"
+    );
+
+    // An older binary's reset wipes the row and knows nothing of receipts.
+    delete_routine_row(&db, id).await;
+
+    assert_eq!(
+        consents.close_orphan_grants(tenant_id, now).await.unwrap(),
+        1,
+        "bug: a grant with no routine left was not closed"
+    );
+    assert_eq!(
+        receipts(repos, tenant_id, owner).await,
+        [
+            (ConsentEventKind::Granted, CONSENT_SOURCE_CARD.to_owned()),
+            (
+                ConsentEventKind::Withdrawn,
+                CONSENT_SOURCE_RECONCILE.to_owned()
+            ),
+        ],
+        "bug: an orphaned grant does not end on a withdrawal the reconcile recorded"
+    );
+    assert_eq!(
+        consents.close_orphan_grants(tenant_id, now).await.unwrap(),
+        0,
+        "bug: a history already closed was closed again"
+    );
+    assert_eq!(
+        receipts(repos, other_tenant, other).await.len(),
+        1,
+        "bug: closing one tenant's orphans touched another tenant's receipts"
+    );
+}
+
+/// Delete a routine row behind the repository's back, as a binary from
+/// before the receipts would.
+async fn delete_routine_row(db: &Database, id: Uuid) {
+    const SQL: &str = "DELETE FROM routines WHERE CAST(id AS TEXT) = $1";
+    match db.backend() {
+        DatabaseBackend::SQLite(inner) => {
+            sqlx::query(SQL)
+                .bind(id.to_string())
+                .execute(inner.pool())
+                .await
+                .unwrap();
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(inner) => {
+            sqlx::query(SQL)
+                .bind(id.to_string())
+                .execute(inner.pool())
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_reset_records_the_withdrawal_and_keeps_the_history() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let id = repos
+        .routine_consents
+        .grant_baseline_nudge(&grant(tenant_id, owner, 9, Timestamp::now()))
+        .await
+        .unwrap()
+        .routine_id();
+    assert!(
+        RESET_KEEP
+            .iter()
+            .any(|(table, _)| *table == "routine_consent_events"),
+        "bug: an account reset is not told to keep the consent receipts"
+    );
+
+    repos.account_reset.reset_account(owner).await.unwrap();
+
+    assert_eq!(
+        repos.routines.routine(tenant_id, id).await.unwrap(),
+        None,
+        "bug: a reset left the routine behind"
+    );
+    assert_eq!(
+        receipts(repos, tenant_id, owner).await,
+        [
+            (ConsentEventKind::Granted, CONSENT_SOURCE_CARD.to_owned()),
+            (
+                ConsentEventKind::Withdrawn,
+                CONSENT_SOURCE_ACCOUNT_RESET.to_owned()
+            ),
+        ],
+        "bug: a reset wiped the receipts, or left them ending on a grant it took away"
+    );
+    // A second reset has no routine on to withdraw.
+    repos.account_reset.reset_account(owner).await.unwrap();
+    assert_eq!(
+        receipts(repos, tenant_id, owner).await.len(),
+        2,
+        "bug: a reset recorded a withdrawal for a routine that was not on"
+    );
+}
+
+#[tokio::test]
+async fn the_export_carries_the_consent_history() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let (other, other_tenant) = seed_user(&db).await;
+    let now = whole_millis();
+    let id = repos
+        .routine_consents
+        .grant_baseline_nudge(&grant(tenant_id, owner, 9, now))
+        .await
+        .unwrap()
+        .routine_id();
+    let routine = read(repos, tenant_id, id).await;
+    repos
+        .routine_consents
+        .withdraw_baseline_nudge(&withdrawal(&routine, Withdrawal::Delete, now))
+        .await
+        .unwrap();
+    repos
+        .routine_consents
+        .grant_baseline_nudge(&grant(other_tenant, other, 9, now))
+        .await
+        .unwrap();
+
+    let table = USER_EXPORT_TABLES
+        .iter()
+        .find(|table| table.name == "routine_consent_events")
+        .expect("bug: the consent receipts are not in the athlete's export");
+    let page = repos
+        .user_export
+        .export_page(table, owner, "")
+        .await
+        .unwrap();
+
+    let events: Vec<(&str, Option<&str>)> = page
+        .rows
+        .iter()
+        .map(|row| (row["event"].as_str().unwrap(), row["wording"].as_str()))
+        .collect();
+    assert_eq!(
+        events,
+        [("granted", Some(CARD_TEXT)), ("withdrawn", None)],
+        "bug: the export does not carry the athlete's own grant, with the card text, and its withdrawal"
     );
 }

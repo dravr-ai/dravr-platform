@@ -387,6 +387,23 @@ impl InAppDelivery<'_> {
         body: String,
         count: usize,
     ) -> Option<String> {
+        self.persist_derived(user_id, tenant_id, conversation_id, body, count, &[])
+            .await
+    }
+
+    /// [`Self::persist`] for a notice the platform wrote from the athlete's
+    /// provider data: `ai_consent_sources` are the AI-consent keys of what it
+    /// was derived from, so a consent withdrawn later keeps the row from the
+    /// history a model reads, as it does a reply derived from the same data.
+    pub(crate) async fn persist_derived(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        conversation_id: &str,
+        body: String,
+        count: usize,
+        ai_consent_sources: &[String],
+    ) -> Option<String> {
         let transport_policy = self.transport_policy;
         let owner = user_id.to_string();
         let params = AddMessageParams {
@@ -406,7 +423,7 @@ impl InAppDelivery<'_> {
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
-            ai_consent_sources: &[],
+            ai_consent_sources,
         };
         match self.repos.chat.add_message(&params).await {
             Ok(stored) => {

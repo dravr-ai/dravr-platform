@@ -171,6 +171,11 @@ pub(crate) mod custom_routine;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod coach_routine;
 
+/// One morning of the unusual-break routine: the reading under the athlete's
+/// grant, and the message written from its counts (carnet#1793).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod baseline_nudge;
+
 /// The claim on one firing of a routine: its day, or one landed activity
 /// (ADR-036).
 #[cfg(feature = "client-messaging")]

@@ -4,6 +4,7 @@
 // ABOUTME: The sheet that edits one routine — its days and hour or the activities it runs after, and for one built with the agent its name, what it does and whether it notifies (carnet#1793)
 // ABOUTME: Only the fields the routine's controls allow are drawn; a built-in says it can be paused, never deleted, in place of a delete that would do something else
 // ABOUTME: Who a coach's routine is about is shown and never edited: a routine keeps whom it is about (carnet#1886)
+// ABOUTME: The unusual-break routine's delete says what it ends: Dravr stops reading its owner's pattern (carnet#1793)
 
 import { useId, useState } from 'react';
 import { useTranslation } from '@pierre/i18n';
@@ -21,7 +22,9 @@ import {
   ROUTINE_TITLE_MAX,
   briefHourLabel,
   collapseInstruction,
+  isBaselineNudge,
   routineAboutWords,
+  routineDeleteWords,
   routineDayName,
   routineDraft,
   routineDraftProblems,
@@ -289,8 +292,9 @@ export default function RoutineEditor({ routine, onClose }: { routine: RoutineIt
         isOpen={confirmingDelete}
         onClose={() => setConfirmingDelete(false)}
         onConfirm={confirmDelete}
-        title={t(ROUTINE_KEYS.deleteTitle, { title })}
-        message={t(ROUTINE_KEYS.deleteBody)}
+        // The unusual-break routine's own sentence asks the question and says what deleting ends.
+        title={isBaselineNudge(routine) ? t(ROUTINE_KEYS.delete) : t(ROUTINE_KEYS.deleteTitle, { title })}
+        message={routineDeleteWords(t, routine)}
         confirmLabel={t('common.delete')}
         cancelLabel={t('common.cancel')}
         variant="danger"

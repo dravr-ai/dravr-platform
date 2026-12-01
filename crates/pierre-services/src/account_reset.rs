@@ -70,14 +70,15 @@ use std::fmt;
 use async_trait::async_trait;
 use pierre_cache::Cache;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::UserReference;
-use pierre_database::repositories::{AccountResetCommit, OwnedGroup};
+use pierre_core::models::{RoutineKind, RoutineState, UserReference};
+use pierre_database::repositories::{AccountResetCommit, OwnedGroup, CONSENT_SOURCE_ACCOUNT_RESET};
 use pierre_database::RepositoryRegistry;
 use pierre_groups::GroupService;
 use serde::Serialize;
-use tracing::info;
+use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::break_nudge_events;
 use crate::provider_revocation::DisconnectReason;
 use crate::user_removal::{
     self, DisconnectedProvider, HeldProvider, Interruption, ProviderDisconnector,
@@ -283,6 +284,36 @@ pub fn describe_interruption(interrupted: &AccountResetInterruption, cause: &str
     )
 }
 
+/// How many unusual-break routines the account has on, across its tenants:
+/// the withdrawals the wipe records, for the count its event reports.
+///
+/// Telemetry only: an unreadable tenant or routine counts none (logged) and
+/// never stops a reset; the withdrawal itself is written by the wipe.
+async fn break_nudges_on(repos: &RepositoryRegistry, user_id: Uuid) -> usize {
+    let tenants = match repos.tenants.list_for_user(user_id).await {
+        Ok(tenants) => tenants,
+        Err(e) => {
+            warn!(error = %e, "Account reset: the account's tenants are unreadable; its routine withdrawals go uncounted");
+            return 0;
+        }
+    };
+    let mut on = 0;
+    for tenant in tenants {
+        let routine = repos
+            .routines
+            .builtin_routine(tenant.id, user_id, RoutineKind::BaselineNudge)
+            .await;
+        match routine {
+            Ok(Some(routine)) if routine.state == RoutineState::Active => on += 1,
+            Ok(_) => {}
+            Err(e) => {
+                warn!(error = %e, "Account reset: a routine is unreadable; its withdrawal goes uncounted");
+            }
+        }
+    }
+    on
+}
+
 /// Reset a whole account, as the module documentation describes.
 ///
 /// # Errors
@@ -387,8 +418,16 @@ pub async fn reset_account(
         }
     };
 
+    // Counted before the wipe takes the rows: each routine that is on is a
+    // consent the reset withdraws.
+    let nudges_on = break_nudges_on(repos, user_id).await;
     let reset = match repos.account_reset.reset_account(user_id).await {
-        Ok(AccountResetCommit::Reset(reset)) => reset,
+        Ok(AccountResetCommit::Reset(reset)) => {
+            for _ in 0..nudges_on {
+                break_nudge_events::turned_off(true, CONSENT_SOURCE_ACCOUNT_RESET);
+            }
+            reset
+        }
         Ok(AccountResetCommit::Blocked(blockers)) => {
             return Ok(AccountResetOutcome::Blocked(AccountResetRefusal {
                 blockers,

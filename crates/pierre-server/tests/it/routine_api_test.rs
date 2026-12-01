@@ -16,15 +16,18 @@ use std::sync::Arc;
 
 use axum::Router;
 use dravr_tronc::dates::Timestamp;
+use pierre_core::models::BREAK_BASELINE_PURPOSE;
 use pierre_core::models::{
     ActivityFilter, CheckInCadence, CustomDraft, LeftOut, Routine, RoutineKind, RoutineScope,
     RoutineState, RoutineTrigger, RunOutcome, Schedule, SportFamily, TenantId, Weekdays,
     MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
 };
 use pierre_database::backends::factory::DatabaseBackend;
-use pierre_database::repositories::{NewBuiltinRoutine, NewRoutineRun};
+use pierre_database::repositories::{ConsentEventKind, NewBuiltinRoutine, NewRoutineRun};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::user_routines::UserRoutinesRoutes;
+use pierre_services::break_nudge::{self, ConfirmedCard};
+use pierre_services::coach_sharing::self_coached;
 use pierre_services::user_routines::{self, About, Owner, Written};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -1023,5 +1026,251 @@ async fn a_routine_about_an_athlete_off_the_roster_lists_no_name() {
         (after["scope"].as_str(), after["hour"].as_u64()),
         (Some("athlete"), Some(9)),
         "bug: a patch changed whom a routine is about: {after}"
+    );
+}
+
+/// Turn the unusual-break routine on for `who`, as a Turn on on its card
+/// does.
+async fn nudge_on(desk: &Desk, who: &Person) -> Routine {
+    let repos = &desk.res.common.repos;
+    let owner = Owner::resolve(repos, who.id, who.tenant).await.unwrap();
+    let alone = self_coached(repos, who.id)
+        .await
+        .unwrap()
+        .expect("test setup bug: the athlete shares with a human coach");
+    let card = ConfirmedCard {
+        hour: 9,
+        surface: "web_chat",
+        locale: "en",
+        wording: "the card as shown",
+    };
+    break_nudge::turn_on(repos, None, owner, &alone, &card, Timestamp::now())
+        .await
+        .unwrap()
+        .expect("bug: a self-coached athlete could not turn the routine on")
+}
+
+/// The caller's consent receipts for the unusual-break routine, as events.
+async fn nudge_receipts(desk: &Desk, who: &Person) -> Vec<ConsentEventKind> {
+    desk.res
+        .common
+        .repos
+        .routine_consents
+        .consent_events(who.tenant, who.id, BREAK_BASELINE_PURPOSE)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_nudge_is_listed_and_does_not_count_toward_three() {
+    let d = desk("nudge-list").await;
+    for n in 0..MAX_ACTIVE_CUSTOM_ROUTINES {
+        d.built(&format!("Routine {n}")).await;
+    }
+    let nudge = nudge_on(&d, &d.me).await;
+
+    let list = d.list(&d.me.auth).await;
+
+    assert_eq!(
+        (&list["active_custom"], &list["max_active_custom"]),
+        (
+            &json!(MAX_ACTIVE_CUSTOM_ROUTINES),
+            &json!(MAX_ACTIVE_CUSTOM_ROUTINES)
+        ),
+        "bug: the unusual-break routine counts toward the limit, or could not be turned on at it"
+    );
+    let listed = row(&list, nudge.id);
+    assert_eq!(
+        (
+            &listed["kind"],
+            &listed["state"],
+            &listed["hour"],
+            &listed["title"],
+            &listed["standing_by"],
+        ),
+        (
+            &json!("baseline_nudge"),
+            &json!("active"),
+            &json!(9),
+            &Value::Null,
+            &json!(false),
+        ),
+        "bug: the unusual-break routine is not listed as itself, on, at its hour: {listed}"
+    );
+    assert_eq!(
+        listed["controls"],
+        json!({
+            "pause": true, "resume": false, "days": false, "hour": true, "event": false,
+            "instruction": false, "push": false, "delete": true,
+        }),
+        "bug: the routine offers more than a pause, an hour and a delete: {listed}"
+    );
+    assert_eq!(
+        list["baseline_available"],
+        json!(false),
+        "bug: an athlete who has the routine is pointed to it"
+    );
+}
+
+#[tokio::test]
+async fn a_resume_from_settings_is_refused() {
+    let d = desk("nudge-resume").await;
+    let nudge = nudge_on(&d, &d.me).await;
+
+    let (status, paused) = d
+        .patch(nudge.id, &d.me.auth, &json!({"paused": true}))
+        .await;
+    assert_eq!(
+        (status, &paused["state"], &paused["next_run"]),
+        (200, &json!("paused"), &Value::Null),
+        "bug: the routine could not be paused from Settings: {paused}"
+    );
+    assert_eq!(
+        (
+            &paused["controls"]["resume"],
+            &paused["controls"]["pause"],
+            &paused["controls"]["hour"]
+        ),
+        (&json!(false), &json!(false), &json!(false)),
+        "bug: a paused routine offers a resume, a second pause or an hour: {paused}"
+    );
+    assert_eq!(
+        nudge_receipts(&d, &d.me).await,
+        [ConsentEventKind::Granted, ConsentEventKind::Withdrawn],
+        "bug: pausing from Settings did not record the withdrawal"
+    );
+
+    for body in [json!({"paused": false}), json!({"hour": 7})] {
+        let (status, refused) = d.patch(nudge.id, &d.me.auth, &body).await;
+        assert_eq!(
+            (status, &refused["details"]["reason"]),
+            (409, &json!("needs_card")),
+            "bug: {body} on a paused routine was not sent back to its card: {refused}"
+        );
+    }
+    assert_eq!(
+        d.stored(&nudge).await.map(|routine| routine.state),
+        Some(RoutineState::Paused),
+        "bug: a refused resume turned the routine back on with no card"
+    );
+    assert_eq!(
+        nudge_receipts(&d, &d.me).await.len(),
+        2,
+        "bug: a refused resume, or a second pause, wrote a receipt"
+    );
+    let (status, _) = d
+        .patch(nudge.id, &d.me.auth, &json!({"paused": true}))
+        .await;
+    assert_eq!(status, 200, "bug: pausing a paused routine is an error");
+    assert_eq!(
+        nudge_receipts(&d, &d.me).await.len(),
+        2,
+        "bug: a second pause wrote a second withdrawal"
+    );
+}
+
+#[tokio::test]
+async fn the_hour_can_be_changed_and_days_cannot() {
+    let d = desk("nudge-hour").await;
+    let nudge = nudge_on(&d, &d.me).await;
+
+    let (status, moved) = d.patch(nudge.id, &d.me.auth, &json!({"hour": 6})).await;
+    assert_eq!(
+        (status, &moved["hour"], &moved["state"]),
+        (200, &json!(6), &json!("active")),
+        "bug: the routine's hour could not be moved: {moved}"
+    );
+    assert!(
+        moved["next_run"].is_string(),
+        "bug: a routine moved to another hour has no next run: {moved}"
+    );
+    assert_eq!(
+        nudge_receipts(&d, &d.me).await,
+        [ConsentEventKind::Granted],
+        "bug: moving the hour wrote a receipt: the hour is not what was consented to"
+    );
+    for body in [
+        json!({"days": ["mon"]}),
+        json!({"instruction": "Tell me why I stopped training."}),
+        json!({"title": "Injury watch"}),
+        json!({"push": false}),
+    ] {
+        let (status, refused) = d.patch(nudge.id, &d.me.auth, &body).await;
+        assert_eq!(
+            status, 400,
+            "bug: {body} was accepted on the unusual-break routine: {refused}"
+        );
+    }
+    for hour in [4, 24] {
+        let (status, refused) = d.patch(nudge.id, &d.me.auth, &json!({"hour": hour})).await;
+        assert_eq!(status, 400, "bug: hour {hour} was accepted: {refused}");
+    }
+    assert_eq!(
+        d.stored(&nudge)
+            .await
+            .and_then(|routine| routine.schedule())
+            .map(|schedule| (schedule.days(), schedule.hour())),
+        Some((Weekdays::EVERY_DAY, 6)),
+        "bug: a refused change moved the routine's days or hour"
+    );
+
+    // Deleting it is a real delete, which withdraws.
+    let (status, removal) = d.delete(nudge.id, &d.me.auth).await;
+    assert_eq!(
+        (status, &removal["removed"]),
+        (200, &json!(true)),
+        "bug: the unusual-break routine was paused in place of deleted: {removal}"
+    );
+    assert_eq!(
+        d.stored(&nudge).await,
+        None,
+        "bug: a deleted routine is still stored"
+    );
+    assert_eq!(
+        nudge_receipts(&d, &d.me).await,
+        [ConsentEventKind::Granted, ConsentEventKind::Withdrawn],
+        "bug: the receipts did not outlive the routine, or its delete recorded no withdrawal"
+    );
+}
+
+#[tokio::test]
+async fn the_pointer_shows_only_to_a_self_coached_athlete_without_one() {
+    use crate::helpers::coach_roster_fixtures::{coach, coached_group, group_agent, join_at};
+
+    let d = desk("nudge-pointer").await;
+    assert_eq!(
+        d.list(&d.me.auth).await["baseline_available"],
+        json!(true),
+        "bug: a self-coached athlete with no routine is not pointed to it"
+    );
+
+    let nudge = nudge_on(&d, &d.me).await;
+    assert_eq!(
+        d.list(&d.me.auth).await["baseline_available"],
+        json!(false),
+        "bug: an athlete who has the routine is still pointed to it"
+    );
+
+    // They start sharing with a human coach: the routine stands by.
+    let casey = coach(&d.res, "casey@nudge-pointer.test", "Casey Coach").await;
+    let agent = group_agent(&d.res, &casey).await;
+    let group = coached_group(&d.res, casey.tenant, casey.id, &agent, "Squad").await;
+    join_at(&d.res, group, d.me.id, d.me.tenant, true, Timestamp::now()).await;
+    let list = d.list(&d.me.auth).await;
+    assert_eq!(
+        (&row(&list, nudge.id)["standing_by"], &row(&list, nudge.id)["state"]),
+        (&json!(true), &json!("active")),
+        "bug: the routine of an athlete sharing with a coach is not listed as standing by, still on"
+    );
+
+    // Deleted while they share: nobody points a coached athlete to it.
+    d.delete(nudge.id, &d.me.auth).await;
+    assert_eq!(
+        d.list(&d.me.auth).await["baseline_available"],
+        json!(false),
+        "bug: an athlete who shares with a human coach is pointed to the routine"
     );
 }

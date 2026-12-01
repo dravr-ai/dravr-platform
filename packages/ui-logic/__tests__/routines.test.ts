@@ -24,7 +24,9 @@ import {
   ROUTINE_SPORT_NAME_KEY,
   applyRoutineUpdate,
   collapseInstruction,
+  customRoutines,
   draftMinMinutes,
+  isBaselineNudge,
   isRoutineItem,
   isRoutineLimitRefusal,
   listIsCoachs,
@@ -32,8 +34,10 @@ import {
   routineAbout,
   routineAboutWords,
   routineActiveCountWords,
+  routineConsentNote,
   routineDayName,
   routineDaysWords,
+  routineDeleteWords,
   routineDraft,
   routineDraftProblems,
   routineDraftUpdate,
@@ -75,6 +79,7 @@ function routine(over: Partial<RoutineItem> = {}): RoutineItem {
     controls: ALL_CONTROLS,
     last_run: null,
     next_run: null,
+    standing_by: false,
     ...over,
   };
 }
@@ -99,6 +104,7 @@ function list(routines: RoutineItem[], max = 3): RoutineList {
     routines,
     active_custom: routines.filter((r) => r.kind === 'custom' && r.state === 'active').length,
     max_active_custom: max,
+    baseline_available: false,
   };
 }
 
@@ -600,6 +606,68 @@ describe('a routine a human coach built about their athletes', () => {
   it('knows a coach by their brief', () => {
     expect(listIsCoachs(list([routine()]))).toBe(false);
     expect(listIsCoachs(list([routine({ id: 'r-brief', kind: 'morning_brief', scope: 'roster', title: null })]))).toBe(true);
+  });
+});
+
+describe('the unusual-break routine', () => {
+  const NUDGE_CONTROLS = { pause: true, resume: false, days: false, hour: true, event: false, instruction: false, push: false, delete: true };
+  const nudge = (over: Partial<RoutineItem> = {}): RoutineItem =>
+    routine({
+      id: 'r-nudge',
+      kind: 'baseline_nudge',
+      title: null,
+      instruction: null,
+      days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+      hour: 9,
+      controls: NUDGE_CONTROLS,
+      ...over,
+    });
+
+  it('a baseline nudge is drawn and is not one built with the agent', () => {
+    const parsed = parseRoutineList({ ...list([routine(), nudge()]), baseline_available: false });
+    expect(parsed?.routines.map((r) => r.kind)).toEqual(['custom', 'baseline_nudge']);
+    // The limit counts what the user built with the agent, never this one.
+    expect(parsed === null ? [] : customRoutines(parsed).map((r) => r.id)).toEqual(['r-1']);
+    expect(parsed?.active_custom).toBe(1);
+    expect(isBaselineNudge(nudge())).toBe(true);
+    expect(isBaselineNudge(routine())).toBe(false);
+    expect(routineTitle(echo, nudge())).toBe(ROUTINE_BUILT_IN_NAME_KEY.baseline_nudge);
+    expect(routineAbout(echo, nudge())).toBe(ROUTINE_BUILT_IN_ABOUT_KEY.baseline_nudge);
+    expect(routineAboutWords(echo, nudge())).toBeNull();
+  });
+
+  it('says it is paused, or on hold while its owner shares with a human coach, and nothing while it reads', () => {
+    expect(routineConsentNote(echo, nudge())).toBeNull();
+    expect(routineConsentNote(echo, nudge({ standing_by: true }))).toBe(ROUTINE_KEYS.baselineStandingBy);
+    expect(routineConsentNote(echo, nudge({ state: 'paused' }))).toBe(ROUTINE_KEYS.baselinePaused);
+    // Paused wins: a withdrawn consent is not "on hold".
+    expect(routineConsentNote(echo, nudge({ state: 'paused', standing_by: true }))).toBe(ROUTINE_KEYS.baselinePaused);
+    // Any other routine says nothing of consent, paused or not.
+    expect(routineConsentNote(echo, routine({ state: 'paused' }))).toBeNull();
+  });
+
+  it('reads a list from a server that predates it as offering none and standing by never', () => {
+    const { standing_by: _standing, ...older } = routine();
+    const answer = { routines: [older], active_custom: 1, max_active_custom: 3 };
+    const parsed = parseRoutineList(answer);
+    expect(parsed?.baseline_available).toBe(false);
+    expect(parsed?.routines[0].standing_by).toBe(false);
+    expect(parseRoutineList({ ...list([nudge({ standing_by: true })]), baseline_available: true })).toMatchObject({
+      baseline_available: true,
+      routines: [{ standing_by: true }],
+    });
+  });
+
+  it('makes one available again once it is deleted, unless it was standing by', () => {
+    expect(withoutRoutine(list([routine(), nudge()]), 'r-nudge').baseline_available).toBe(true);
+    expect(withoutRoutine(list([nudge({ standing_by: true })]), 'r-nudge').baseline_available).toBe(false);
+    // Deleting another routine leaves what the server said.
+    expect(withoutRoutine({ ...list([routine(), nudge()]), baseline_available: false }, 'r-1').baseline_available).toBe(false);
+  });
+
+  it('words its delete as the end of the reading, and any other as the end of its history', () => {
+    expect(routineDeleteWords(echo, nudge())).toBe(ROUTINE_KEYS.baselineDeleteConfirm);
+    expect(routineDeleteWords(echo, routine())).toBe(ROUTINE_KEYS.deleteBody);
   });
 });
 

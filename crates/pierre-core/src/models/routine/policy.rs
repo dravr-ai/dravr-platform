@@ -12,7 +12,7 @@
 //!
 //! | Kind (trigger) | Quiet hours | Mid-conversation | Read | Daily cap |
 //! |---|---|---|---|---|
-//! | check-in, morning brief, custom (schedule) | wait | wait | any surface | held |
+//! | check-in, morning brief, custom, unusual breaks (schedule) | wait | wait | any surface | held |
 //! | the landing reaction (activity) | skip | skip | where it would land | exempt |
 //! | custom (activity) | skip | skip | where it would land | held |
 //!
@@ -111,7 +111,9 @@ impl RoutineKind {
                 // cap, or three of them would each post for every ride.
                 cap: match self {
                     Self::ActivityLanded => DailyCap::Exempt,
-                    Self::CheckIn | Self::MorningBrief | Self::Custom => DailyCap::Held,
+                    Self::CheckIn | Self::MorningBrief | Self::Custom | Self::BaselineNudge => {
+                        DailyCap::Held
+                    }
                 },
             },
         }
@@ -161,6 +163,25 @@ mod tests {
             (built.cap, reaction.cap),
             (DailyCap::Held, DailyCap::Exempt),
             "bug: a person's event routine passes the daily cap, or the reaction is held by it"
+        );
+    }
+
+    #[test]
+    fn a_baseline_nudge_waits_like_a_scheduled_routine_and_is_held_by_the_cap() {
+        let policy = RoutineKind::BaselineNudge.gates(TriggerKind::Schedule);
+        assert_eq!(
+            (policy.quiet_hours, policy.conversation, policy.reach),
+            (
+                WhenCaught::Defer,
+                WhenCaught::Defer,
+                ConversationReach::AnySurface
+            ),
+            "bug: an unusual-break finding no longer waits for quiet hours or a conversation to end"
+        );
+        assert_eq!(
+            policy.cap,
+            DailyCap::Held,
+            "bug: an unusual-break finding passes the day's cap of unprompted posts"
         );
     }
 
