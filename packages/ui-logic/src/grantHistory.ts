@@ -140,6 +140,19 @@ export function grantReceiptOutcome(receipt: OAuthGrantReceipt): GrantReceiptOut
   return 'allowed';
 }
 
+/** The scope of an agent-write grant: its app may propose records for the athlete to review. */
+const AGENT_WRITE_SCOPE = 'pdpp:agent_write';
+
+/**
+ * Whether `receipt` is about an agent-write grant, from its signed payload's
+ * scope: one approval can issue a read grant and an agent-write grant together,
+ * and the history tells the two apart.
+ */
+export function grantReceiptProposes(receipt: OAuthGrantReceipt): boolean {
+  const scope = member(receipt.payload, 'grant')?.scope;
+  return typeof scope === 'string' && scope.split(' ').includes(AGENT_WRITE_SCOPE);
+}
+
 /** The client a receipt's grant was given to, from its signed payload; null when the payload names none. */
 export function grantReceiptClientId(receipt: OAuthGrantReceipt): string | null {
   const clientId = member(receipt.payload, 'grant')?.client_id;

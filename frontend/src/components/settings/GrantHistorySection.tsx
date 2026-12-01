@@ -14,6 +14,7 @@ import {
   GRANT_RECEIPT_PAGE,
   grantReceiptAppName,
   grantReceiptOutcome,
+  grantReceiptProposes,
 } from '@pierre/ui-logic';
 import { formatDateTime } from '@pierre/chat-utils';
 import { ACCESS_FEED_KEYS } from '@pierre/shared-constants';
@@ -64,7 +65,11 @@ function ReceiptPage({ page, last, names, onOlder }: ReceiptPageProps) {
             >
               <div className="min-w-0">
                 <p className="text-sm text-on-surface break-all">{app}</p>
-                <p className="text-xs text-on-surface-variant">{t(GRANT_RECEIPT_OUTCOME_KEYS[grantReceiptOutcome(receipt)])}</p>
+                <p className="text-xs text-on-surface-variant">
+                  {t(GRANT_RECEIPT_OUTCOME_KEYS[grantReceiptOutcome(receipt)])}
+                  {/* One approval can issue a read grant and an agent-write grant: name the second. */}
+                  {grantReceiptProposes(receipt) && ` · ${t('tokens.connectedAppsAgentWrite')}`}
+                </p>
               </div>
               <time className="text-xs text-outline flex-shrink-0" dateTime={receipt.at}>
                 {formatDateTime(receipt.at, language)}

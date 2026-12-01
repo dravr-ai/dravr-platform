@@ -869,8 +869,16 @@ describe('UserSettings Component', () => {
 
       const line = await screen.findByTestId('connected-app-agent-write-writer-1');
       expect(line).toHaveTextContent(i18n.t('tokens.connectedAppsAgentWrite'));
-      const link = within(line).getByRole('link', { name: i18n.t('agentProposals.title') });
-      expect(link).toHaveAttribute('href', '#agent-proposals');
+      // The app routes on the hash: the jump to the list scrolls, never sets #agent-proposals.
+      const jump = within(line).getByRole('button', { name: i18n.t('agentProposals.title') });
+      const scrolled = vi.fn();
+      const scrollIntoView = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = scrolled;
+      const hash = window.location.hash;
+      await userEvent.click(jump);
+      Element.prototype.scrollIntoView = scrollIntoView;
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(window.location.hash).toBe(hash);
       expect(screen.queryByTestId('connected-app-agent-write-reader-1')).not.toBeInTheDocument();
     });
 

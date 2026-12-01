@@ -21,6 +21,7 @@ import {
   grantReceiptAppName,
   grantReceiptClientId,
   grantReceiptOutcome,
+  grantReceiptProposes,
   STEP_UP_STREAM_KEYS,
   stepUpLines,
 } from '../src/grantHistory';
@@ -190,5 +191,29 @@ describe('stepUpLines', () => {
         expect(stream[key.replace('oauth.stepUp.stream.', '')], key).toBeTruthy();
       }
     }
+  });
+});
+
+describe('grantReceiptProposes', () => {
+  const receipt = (scope: unknown): OAuthGrantReceipt =>
+    ({
+      id: 'r',
+      client_grant_id: 'g',
+      event: 'issue',
+      actor: 'user',
+      at: '2026-12-01T07:37:16Z',
+      payload: { grant: { client_id: 'c', scope } },
+      payload_sha256: '',
+      jws: null,
+      logged_at: null,
+    }) as OAuthGrantReceipt;
+
+  it('names an agent-write grant by its signed scope', () => {
+    expect(grantReceiptProposes(receipt('pdpp:agent_write'))).toBe(true);
+  });
+
+  it('leaves a read grant and a payload with no scope alone', () => {
+    expect(grantReceiptProposes(receipt('fitness:read profile:read'))).toBe(false);
+    expect(grantReceiptProposes(receipt(undefined))).toBe(false);
   });
 });

@@ -1597,10 +1597,21 @@ Authorization: Bearer <your-token-here>`}
                                       className="mt-1 text-xs text-on-surface-variant break-words"
                                       data-testid={`connected-app-agent-write-${app.id}`}
                                     >
-                                      {t('tokens.connectedAppsAgentWrite')}{' '}
-                                      <a className="text-primary underline" href={`#${AGENT_PROPOSALS_ANCHOR}`}>
+                                      {t('tokens.connectedAppsAgentWrite')}
+                                      {' · '}
+                                      {/* A button, not a #anchor link: the app routes on the hash, so
+                                          an anchor would leave Settings for Home. */}
+                                      <button
+                                        type="button"
+                                        className="text-primary underline"
+                                        onClick={() =>
+                                          document
+                                            .getElementById(AGENT_PROPOSALS_ANCHOR)
+                                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                                        }
+                                      >
                                         {t('agentProposals.title')}
-                                      </a>
+                                      </button>
                                     </p>
                                   )}
                                   {app.step_up && (
