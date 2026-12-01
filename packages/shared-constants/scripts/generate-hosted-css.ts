@@ -902,6 +902,15 @@ ${glyphRules}
   font-weight: 600;
 }
 
+/* An agent-write target: its stream on one line, the fields it may hold
+   under it, so a long field list never squeezes the stream's name. */
+.agent-write-fields {
+  display: block;
+  color: rgb(var(--color-on-surface-variant));
+  font-size: 13px;
+  line-height: 18px;
+}
+
 .grant-hint {
   margin: 4px 0 0 28px;
   font-size: 13px;
