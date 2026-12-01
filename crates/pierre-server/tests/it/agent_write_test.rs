@@ -11,17 +11,26 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
+use dravr_barrage::agent_write::{review_content, ReviewDecision as LoggedDecision};
+use dravr_barrage::record_log::entry::EntryKind;
+use dravr_barrage::{Scope, SourceKey};
 use dravr_tronc::dates::{Timestamp, Zone};
 
 use pierre_core::models::AGENT_WRITE_SCOPE;
-use pierre_database::repositories::{AgentReviewState, AGENT_WRITE_PROVIDER};
+use pierre_database::repositories::{AgentReviewState, ReviewDecision, AGENT_WRITE_PROVIDER};
+use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_mcp_server::services::lab_documents::upload_lab_document;
+use pierre_services::lab_document_model::LabReaderModel;
 use pierre_services::record_log_worker::{GrantReceiptOutbox, RecordLogWorker};
 use pierre_test_support::dpop::{Key, A, B};
 use serde_json::{json, Value};
 
 use crate::agent_write_grant_test::{approve, redeem, screen, word_agent_write, write_resource};
+use crate::archive_import_test::seed_athlete;
 use crate::common;
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
+use crate::lab_document_test::{context, REPORT};
 use crate::oauth2_grant_details_test::{
     app, approve_with, code_of, exchange, live_grants, register, tokens, world, Client, World,
 };
@@ -636,18 +645,11 @@ async fn a_revoked_grant_writes_no_more_and_leaves_its_pending_records() {
     );
 }
 
-#[tokio::test]
-async fn the_record_log_holds_one_ingest_and_one_review_per_record() {
-    let writer = writer().await;
-    let ids = pending_ids(
-        &writer
-            .propose(RECOVERY, vec![recovery(20), recovery(21)])
-            .await,
-    );
-    writer.review(&[ids[0].as_str()], "reject").await;
-    let resources = &writer.world.resources;
+/// The `record_log` worker over `resources`, draining agent records and
+/// clinical review decisions.
+fn record_log(resources: &ServerContext) -> RecordLogWorker {
     let repos = &resources.common.repos;
-    let worker = RecordLogWorker::new(
+    RecordLogWorker::new(
         Arc::clone(&resources.common.activity_records),
         Arc::clone(&repos.import_tombstones),
         Arc::clone(&repos.account_deletion),
@@ -659,7 +661,19 @@ async fn the_record_log_holds_one_ingest_and_one_review_per_record() {
         None,
         None,
     )
-    .with_agent_records(Arc::clone(&repos.agent_written_records));
+    .with_agent_records(Arc::clone(&repos.agent_written_records))
+}
+
+#[tokio::test]
+async fn the_record_log_holds_one_ingest_and_one_review_per_record() {
+    let writer = writer().await;
+    let ids = pending_ids(
+        &writer
+            .propose(RECOVERY, vec![recovery(20), recovery(21)])
+            .await,
+    );
+    writer.review(&[ids[0].as_str()], "reject").await;
+    let worker = record_log(&writer.world.resources);
     let tick = worker.run().await.unwrap();
     assert_eq!(
         tick.agent_entries_logged, 3,
@@ -764,4 +778,88 @@ async fn connected_apps_names_the_app_that_may_propose_records() {
         .find(|grant| grant["id"] == writer.grant_id.as_str())
         .unwrap_or_else(|| panic!("bug: the agent-write grant is listed: {grants:?}"));
     assert_eq!(line["agent_write"], true, "bug: {line}");
+}
+
+#[tokio::test]
+async fn the_record_log_holds_one_review_per_decided_lab_record() {
+    let resources = context(LabReaderModel::rules()).await;
+    let athlete = seed_athlete(&resources, "lab-review-log").await;
+    let (user, tenant) = (athlete.user_id, athlete.tenant);
+    let repos = &resources.common.repos;
+    let view = upload_lab_document(&resources, tenant, user, Bytes::from_static(REPORT))
+        .await
+        .unwrap();
+    let (confirmed, rejected) = (&view.records[0].id, &view.records[1].id);
+    for (id, decision) in [
+        (confirmed, ReviewDecision::Confirmed),
+        (rejected, ReviewDecision::Rejected),
+    ] {
+        assert!(
+            repos
+                .health_records
+                .decide_clinical_record(&tenant, user, id, decision, Timestamp::now())
+                .await
+                .unwrap(),
+            "bug: {decision:?} was not recorded"
+        );
+    }
+    // The two decisions, as the outbox lists them, before the worker drains
+    // them: a pending record has nothing to log.
+    let decided = repos
+        .agent_written_records
+        .list_unlogged_clinical_reviews(500)
+        .await
+        .unwrap();
+    let mut ids: Vec<&str> = decided.iter().map(|row| row.id.as_str()).collect();
+    ids.sort_unstable();
+    let mut expected = vec![confirmed.as_str(), rejected.as_str()];
+    expected.sort_unstable();
+    assert_eq!(ids, expected, "bug: the outbox is not the two decisions");
+
+    let worker = record_log(&resources);
+    let tick = worker.run().await.unwrap();
+    assert_eq!(
+        tick.clinical_reviews_logged, 2,
+        "bug: one review per decision: {tick:?}"
+    );
+    assert!(
+        repos
+            .agent_written_records
+            .list_unlogged_clinical_reviews(500)
+            .await
+            .unwrap()
+            .is_empty(),
+        "bug: a logged review was left unmarked"
+    );
+    // Each review is in the athlete's log already: appending it again adds
+    // nothing.
+    let scope = Scope::new(tenant.as_uuid(), user);
+    for row in &decided {
+        let decision = match row.review_decision.as_str() {
+            "confirmed" => LoggedDecision::Confirmed,
+            _ => LoggedDecision::Rejected,
+        };
+        let appended = resources
+            .common
+            .activity_records
+            .log_agent_write(
+                &scope,
+                EntryKind::Review,
+                SourceKey::parse(&row.provider).unwrap(),
+                &row.record_id,
+                review_content(&row.record_id, decision),
+            )
+            .await
+            .unwrap();
+        assert!(
+            !appended,
+            "bug: the {} review of {} was not in the log",
+            row.review_decision, row.id
+        );
+    }
+    assert_eq!(
+        worker.run().await.unwrap().clinical_reviews_logged,
+        0,
+        "bug: a logged review was appended again"
+    );
 }

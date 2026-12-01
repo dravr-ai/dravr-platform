@@ -60,7 +60,7 @@ use crate::archive_import_test::seed_athlete;
 use crate::common::{self, TestLlmProvider};
 
 /// owl's synthetic French table report.
-const REPORT: &[u8] = include_bytes!("../fixtures/owl-labs/t25-000-table-fr.pdf");
+pub(crate) const REPORT: &[u8] = include_bytes!("../fixtures/owl-labs/t25-000-table-fr.pdf");
 
 /// The one sentence the athlete reads for every refusal but a bound, as the
 /// upload answers it: no parser, no internal reason.
@@ -95,7 +95,7 @@ fn the_pdf_child_is_where_cargo_built_it() {
 }
 
 /// A server context whose lab reader reads with `model`.
-async fn context(model: LabReaderModel) -> Arc<ServerContext> {
+pub(crate) async fn context(model: LabReaderModel) -> Arc<ServerContext> {
     context_with(model, pdf_child()).await
 }
 

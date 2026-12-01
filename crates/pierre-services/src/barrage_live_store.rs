@@ -287,6 +287,9 @@ fn live_source(provider: &str) -> AppResult<LiveSource> {
         SourceKey::AgentWrite => Err(AppError::invalid_input(format!(
             "{provider} is not an activity source: it names an outside client's proposals"
         ))),
+        SourceKey::LabDocument => Err(AppError::invalid_input(format!(
+            "{provider} is not an activity source: it names an uploaded lab report's reviews"
+        ))),
     }
 }
 

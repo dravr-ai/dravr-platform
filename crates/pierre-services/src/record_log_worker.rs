@@ -70,8 +70,9 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{GrantEvent, OAuthGrantEvent};
 use pierre_database::repositories::{
     subject_hash, AccountDeletionRepository, AgentRecordOutboxRow, AgentWrittenRecordRepository,
-    ContentNamedFile, ImportTombstoneRepository, OAuthGrantEventRepository, ReceiptAnchor,
-    UploadHolder, UserRepository, WorkerRunRepository, MAX_GRANT_RECEIPT_ATTEMPTS,
+    ClinicalReviewOutboxRow, ContentNamedFile, ImportTombstoneRepository,
+    OAuthGrantEventRepository, ReceiptAnchor, UploadHolder, UserRepository, WorkerRunRepository,
+    MAX_GRANT_RECEIPT_ATTEMPTS,
 };
 use pierre_providers::originals::OriginalsStore;
 use tokio::task::AbortHandle;
@@ -120,6 +121,10 @@ pub struct RecordLogTick {
     /// `ingest` and `review` entries of agent-written records appended (or
     /// found appended) this tick; 0 without the store wired.
     pub agent_entries_logged: u64,
+    /// `review` entries of the athlete's decisions on clinical records
+    /// (lab results) appended (or found appended) this tick; 0 without the
+    /// store wired.
+    pub clinical_reviews_logged: u64,
     /// Legacy Apple records re-keyed; `None` without an importer.
     pub legacy_apple: Option<LegacyApplePage>,
 }
@@ -323,7 +328,8 @@ impl RecordLogWorker {
     }
 
     /// This worker, also appending the `ingest` and `review` entries of the
-    /// agent-written records `agent_records` holds.
+    /// agent-written records `agent_records` holds, and the `review` entry of
+    /// each decision on a clinical record its outbox lists.
     #[must_use]
     pub fn with_agent_records(
         mut self,
@@ -376,6 +382,8 @@ impl RecordLogWorker {
         }
         if let Some(agent_records) = &self.agent_records {
             tick.agent_entries_logged = self.log_agent_records(agent_records.as_ref()).await?;
+            tick.clinical_reviews_logged =
+                self.log_clinical_reviews(agent_records.as_ref()).await?;
         }
         if let Some(importer) = self
             .renames
@@ -653,6 +661,84 @@ impl RecordLogWorker {
             appended += 1;
         }
         Ok(appended)
+    }
+
+    /// Append one page of the athlete's decisions on clinical records (the
+    /// review queue's lab results) to their logs as `review` entries, under
+    /// the record's own source and the digest an agent record's review
+    /// carries, and mark each.
+    ///
+    /// `clinical_records` keeps no attempt count, so a row that fails is
+    /// retried next tick, uncounted. The page is bounded and a failing row
+    /// never stops the rows after it, so one bad row costs one slot of each
+    /// tick and never starves the rest. `log_agent_write` appends nothing for
+    /// an entry the log holds, so a crash between append and mark only marks
+    /// it next tick.
+    async fn log_clinical_reviews(
+        &self,
+        repo: &dyn AgentWrittenRecordRepository,
+    ) -> AppResult<u64> {
+        let mut logged = 0;
+        for row in repo
+            .list_unlogged_clinical_reviews(BACKFILL_PER_TICK)
+            .await?
+        {
+            match self.log_clinical_review(repo, &row).await {
+                Ok(()) => logged += 1,
+                Err(error) => warn!(
+                    record_id = %row.id,
+                    error = %error,
+                    "A clinical review decision could not be logged; retried next tick"
+                ),
+            }
+        }
+        Ok(logged)
+    }
+
+    /// Append `row`'s `review` entry and mark it.
+    async fn log_clinical_review(
+        &self,
+        repo: &dyn AgentWrittenRecordRepository,
+        row: &ClinicalReviewOutboxRow,
+    ) -> AppResult<()> {
+        let uuid = |field: &str, value: &str| {
+            Uuid::parse_str(value).map_err(|e| {
+                AppError::internal(format!(
+                    "clinical record {}: {field} `{value}`: {e}",
+                    row.id
+                ))
+            })
+        };
+        let scope = Scope::new(
+            uuid("tenant_id", &row.tenant_id)?,
+            uuid("user_id", &row.user_id)?,
+        );
+        let barrage = |e: BarrageError| {
+            AppError::internal(format!("record_log clinical review {}: {e}", row.id))
+        };
+        let source = SourceKey::parse(&row.provider).map_err(barrage)?;
+        let decision = match row.review_decision.as_str() {
+            "confirmed" => ReviewDecision::Confirmed,
+            "rejected" => ReviewDecision::Rejected,
+            other => {
+                return Err(AppError::internal(format!(
+                    "clinical record {}: review_decision `{other}`",
+                    row.id
+                )))
+            }
+        };
+        self.records
+            .log_agent_write(
+                &scope,
+                EntryKind::Review,
+                source,
+                &row.record_id,
+                review_content(&row.record_id, decision),
+            )
+            .await
+            .map_err(barrage)?;
+        repo.mark_clinical_review_logged(&row.tenant_id, &row.user_id, &row.id, Timestamp::now())
+            .await
     }
 
     /// Sign one page of unsigned grant receipts with `signer`. A receipt
