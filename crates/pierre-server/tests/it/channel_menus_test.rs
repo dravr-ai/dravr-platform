@@ -170,6 +170,19 @@ mod channel_menu_publish {
                 .is_some_and(|actions| !actions.is_empty()),
             "the persistent menu carries the catalogue"
         );
+        let titles: Vec<&str> = body["persistent_menu"][0]["call_to_actions"]
+            .as_array()
+            .map_or_default(|actions| actions.iter().filter_map(|a| a["title"].as_str()).collect());
+        assert!(
+            !titles.contains(&"/timezone") && titles.contains(&"/help"),
+            "the boot publishes the menu a tap can run, the catalogue's argument \
+             signatures applied: {titles:?}"
+        );
+        assert_eq!(
+            body["get_started"]["payload"], "/help",
+            "Meta refuses a persistent menu on a page with no Get Started button, \
+             so the same write sets one: {body}"
+        );
     }
 
     /// The boot awaits the publish before it binds, rather than detaching it:

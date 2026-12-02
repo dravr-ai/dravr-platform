@@ -74,6 +74,34 @@ pub struct CommandCatalog {
     pub personal: HashSet<String>,
 }
 
+/// Whether a command whose argument signature is `signature` needs a value
+/// typed after it.
+///
+/// The signature convention puts every optional part in square brackets
+/// (`[week|today]`), so a signature with anything left outside them names a
+/// value the command cannot run without (`area/city`, `fr|en|es|de|pt`,
+/// `[coach] yes|no`). A menu row is a bare command with nothing after it, so
+/// such a command is the one a tap cannot run. A bracket left open or closed
+/// without an opening one is read as required: a malformed signature never
+/// passes for optional.
+#[must_use]
+pub fn requires_argument(signature: &str) -> bool {
+    let mut depth = 0_i32;
+    let mut outside = false;
+    for c in signature.chars() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            c if depth == 0 && !c.is_whitespace() => outside = true,
+            _ => {}
+        }
+        if depth < 0 {
+            return true;
+        }
+    }
+    outside || depth != 0
+}
+
 /// One command as parsed from its markdown file: the canonical definition plus
 /// the argument signature [`CommandDefinition`] has no field for.
 struct ParsedCommand {
@@ -206,4 +234,41 @@ fn add_to_catalog(path: &Path, content: &str, catalog: &mut CommandCatalog) {
         catalog.personal.insert(def.name.clone());
     }
     catalog.definitions.push(def);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::requires_argument;
+
+    #[test]
+    fn a_signature_with_a_part_outside_brackets_requires_an_argument() {
+        for signature in [
+            "area/city",
+            "fr|en|es|de|pt",
+            "action-id",
+            "[coach] yes|no",
+            "[week|today",
+            "]week",
+        ] {
+            assert!(
+                requires_argument(signature),
+                "bug: `{signature}` names a value the command cannot run without"
+            );
+        }
+    }
+
+    #[test]
+    fn a_signature_made_only_of_optional_groups_requires_none() {
+        for signature in [
+            "[week|today]",
+            "[athlete] [week|today]",
+            "[query|category]",
+            "",
+        ] {
+            assert!(
+                !requires_argument(signature),
+                "bug: `{signature}` is optional throughout, so the bare command runs"
+            );
+        }
+    }
 }

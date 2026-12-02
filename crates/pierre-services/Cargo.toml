@@ -137,7 +137,10 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 pierre-test-support = { version = "0.3.0", path = "../pierre-test-support", features = ["groups"] }
 # The scheduled refresh's span test and the periodic spawner's global capture
 # build their subscribers from a registry and a layer of their own.
-tracing-subscriber = { version = "0.3", features = ["std", "registry"], default-features = false }
+tracing-subscriber = { version = "0.3", features = ["std", "registry", "fmt"], default-features = false }
+# The Messenger menu's refusal test serves Meta's error body from a local
+# listener.
+tokio = { version = "1.54", features = ["net", "io-util"] }
 # The header type dravr-enforme's SyncProvider::validate_webhook takes, for
 # the scheduled-sync test's stand-in provider.
 http = "1"
