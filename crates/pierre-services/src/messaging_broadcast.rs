@@ -286,10 +286,12 @@ pub fn channel_allows_proactive(
     }
 }
 
-/// The person's last inbound message on a messaging session row — the
-/// `last_inbound` [`channel_allows_proactive`] reads. Only an inbound message
-/// touches the session, so its `last_message_at` is that instant; `None` when
-/// the row carries none that parses, which the window reads as closed.
+/// The person's last inbound message on a messaging session row.
+///
+/// That is the `last_inbound` [`channel_allows_proactive`] reads. Only an
+/// inbound message touches the session, so its `last_message_at` is that
+/// instant; `None` when the row carries none that parses, which the window
+/// reads as closed.
 #[must_use]
 pub fn session_last_inbound(session: &Value) -> Option<Timestamp> {
     session
