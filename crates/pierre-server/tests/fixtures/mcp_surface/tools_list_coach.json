@@ -16091,7 +16091,7 @@
                 "type": "string"
               },
               "handled": {
-                "description": "The coach has since marked them Handled or opened them in Dravr.",
+                "description": "Their human coach has since marked them Handled or opened them in Dravr.",
                 "type": "boolean"
               },
               "listed_at": {
@@ -16240,7 +16240,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:1c89b01f4fd7d520e4f35929c20b655c6e77db9710c5688467ec7729a32cd60d"
+          "def_hash": "sha256:0cd615339341d1eccc7ba9f03dd6930fa85dc8f94ff2e11dbc5d93ccb4bec531"
         }
       }
     },

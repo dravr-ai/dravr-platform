@@ -484,7 +484,7 @@ async fn list_routines(context: &ToolExecutionContext, args: &Value) -> AppResul
     let mut listed = user_routines::listed(repos, owner).await?;
     // Stable: what the owner built stays oldest first under the built-ins.
     listed.sort_by_key(|listed| listed.routine.kind == RoutineKind::Custom);
-    let routines = listed
+    let routines: Vec<RoutineView> = listed
         .iter()
         .filter_map(|Listed { routine, last_run }| {
             RoutineView::of(routine, last_run.as_ref(), &zone)
@@ -754,8 +754,9 @@ async fn delete_routine(context: &ToolExecutionContext, args: &Value) -> AppResu
     }
 }
 
-// The list reads its caller's own routines and passes the instruction they
-// wrote through. The two writes store no text: a state and a deletion, so a
+// The list reads its caller's own routines and passes the title and the
+// instruction they wrote through, and a pause or a resume answers with the
+// same view. The two writes store no text: a state and a deletion, so a
 // connection that read another member is still let through them.
 crate::declare_security!(
     ListRoutinesTool => empty,
@@ -763,7 +764,9 @@ crate::declare_security!(
 );
 crate::declare_security!(
     SetRoutineStateTool => empty,
-    reads: ToolData::own(&[]).writes(WriteKind::Structured),
+    reads: ToolData::own(&[])
+        .with_athlete_text()
+        .writes(WriteKind::Structured),
 );
 crate::declare_security!(
     DeleteRoutineTool => IRREVERSIBLE,

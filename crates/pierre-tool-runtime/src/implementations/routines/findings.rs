@@ -236,7 +236,7 @@ pub struct RoutineFinding {
     pub what: String,
     /// When they were listed (RFC 3339).
     pub listed_at: String,
-    /// The coach has since marked them Handled or opened them in Dravr.
+    /// Their human coach has since marked them Handled or opened them in Dravr.
     pub handled: bool,
 }
 
@@ -327,7 +327,8 @@ async fn window_runs<'listed>(
 fn listed_athletes(runs: &[WindowRun<'_>]) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
     let mut served = BTreeSet::new();
     let mut all = BTreeSet::new();
-    for item in runs.iter().flat_map(|run| run.read.items.iter()) {
+    let items = runs.iter().flat_map(|run| run.read.items.iter());
+    for item in items {
         if known_reason(&item.reason).is_none() {
             warn!(
                 reason = %item.reason,
@@ -378,7 +379,7 @@ fn named_findings(
     });
     let truncated = findings.len() > MAX_FINDINGS;
     findings.truncate(MAX_FINDINGS);
-    let findings = findings.into_iter().map(|(_, finding)| finding).collect();
+    let findings: Vec<RoutineFinding> = findings.into_iter().map(|(_, finding)| finding).collect();
     (findings, truncated)
 }
 
@@ -460,7 +461,7 @@ fn routine_findings(
             RosterAccess::Granted(groups) => Some(roster_part(&context, &groups, &runs).await?),
             RosterAccess::NoCoachAccess(_) | RosterAccess::NotACoach => None,
         };
-        let shown_runs = runs
+        let shown_runs: Vec<RoutineRunView> = runs
             .iter()
             .filter_map(|run| {
                 Some(RoutineRunView {
@@ -550,10 +551,11 @@ impl McpTool<dyn ToolRuntime> for GetRoutineFindingsTool {
 // Findings are derived from training: the caller's own runs, and for a human
 // coach the reasons their brief listed athletes for. The tool serves everyone
 // and decides its coach part inside, so it is not declared a coach tool and
-// an athlete is offered it. It passes no written text through.
+// an athlete is offered it. Each run carries the title its owner gave the
+// routine, which is written text.
 crate::declare_security!(
     GetRoutineFindingsTool => empty,
-    reads: ToolData::own(&[Stream::Workout, Stream::TrainingLoad]),
+    reads: ToolData::own(&[Stream::Workout, Stream::TrainingLoad]).with_athlete_text(),
 );
 
 #[cfg(test)]
