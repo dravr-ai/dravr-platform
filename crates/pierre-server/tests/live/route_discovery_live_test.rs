@@ -66,6 +66,7 @@ async fn discover_with_retry(
     // production hands the service.
     let service = RouteDiscoveryService::new(OverpassConfig {
         origin: None,
+        own_instance: None,
         user_agent: project::user_agent(),
         client: api_inner_client().clone(),
     });

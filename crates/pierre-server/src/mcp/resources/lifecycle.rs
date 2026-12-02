@@ -73,6 +73,7 @@ use pierre_commands::{
     timezone::TimezoneHandler,
     CommandHandler, CommandHandlerRegistry,
 };
+use pierre_config::api_providers::ExternalServicesConfig;
 use pierre_config::environment::ServerConfig;
 use pierre_contremaitre::cageux_config::CageuxConfigRegistry;
 use pierre_contremaitre::harness_config_registry::HarnessConfigRegistry;
@@ -87,15 +88,18 @@ use pierre_services::originals_bundle::OriginalsBundleService;
 use pierre_services::provider_purge::ProviderPurgeService;
 
 use crate::mcp::tool_selection::start_tool_def_hash_task;
+use dravr_arpenteur::OwnOverpass;
 #[cfg(feature = "slash-commands")]
 use dravr_canot::commands::CommandRegistry;
 #[cfg(feature = "client-messaging")]
 use dravr_canot::ChannelRegistry;
+use dravr_tronc::iam::IdTokenSource;
 use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
 use pierre_core::billing::dummy::DummyProvider;
 use pierre_core::constants::oauth_providers;
 use pierre_core::errors::AppResult;
 use pierre_core::http_client::api_inner_client;
+use pierre_core::redaction;
 use pierre_database::backends::factory::Database;
 #[cfg(feature = "client-notifications")]
 use pierre_database::backends::factory::DatabaseBackend;
@@ -658,6 +662,7 @@ impl ServerContext {
             weather: Arc::new(WeatherClients::new(
                 common.config.fitness.weather_api.as_ref(),
             )),
+            own_overpass: Self::build_own_overpass(&common.config.external_services),
             #[cfg(feature = "health-sync")]
             sync_orchestrator: Some(sync_orchestrator),
             #[cfg(feature = "health-sync")]
@@ -804,6 +809,27 @@ impl ServerContext {
             })
             .ok()
             .map(Arc::new)
+    }
+
+    /// Dravr's own Overpass instance, from `OVERPASS_SELF_HOSTED_URL` and
+    /// `OVERPASS_SELF_HOSTED_AUDIENCE` (carnet#1940), or `None` when the
+    /// deployment runs none and route discovery walks the public instances.
+    ///
+    /// One identity-token source for the process: a token is minted once an
+    /// hour, not once per route search. No audience sends no token, the shape
+    /// of a loopback instance.
+    fn build_own_overpass(services: &ExternalServicesConfig) -> Option<OwnOverpass> {
+        let origin = services.overpass_self_hosted_url.clone()?;
+        let id_tokens = services
+            .overpass_self_hosted_audience
+            .as_ref()
+            .map(|audience| Arc::new(IdTokenSource::new(audience, api_inner_client().clone())));
+        info!(
+            origin = %redaction::redact_url(&origin),
+            authenticated = id_tokens.is_some(),
+            "Route discovery asks Dravr's own Overpass instance first"
+        );
+        Some(OwnOverpass { origin, id_tokens })
     }
 
     /// Load messaging slash-command definitions and register their handlers.

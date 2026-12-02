@@ -1,0 +1,7 @@
+# What dravr-arpenteur's route discovery reads (src/discovery.rs, the four
+# build_*_query functions). A clause added there needs its family here, or the
+# self-hosted instance answers it with nothing while the public ones answer it.
+r/route=foot,hiking,running,bicycle,mtb,ski,piste
+w/highway=path,track,bridleway,footway,cycleway
+w/bicycle=designated
+w/piste:type=downhill,nordic,skitour

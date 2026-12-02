@@ -207,6 +207,13 @@ backend_photograveur = true
 # ever created while claiming to govern the service.
 photograveur_image = "northamerica-northeast1-docker.pkg.dev/dravr-artifacts/dravr-images/photograveur:latest"
 
+# Self-hosted Overpass for route discovery (carnet#1940): min=0, cpu_idle=true,
+# no probe or scheduler traffic, so ~$0 idle. backend_overpass makes the API ask
+# it before the public instances; rollback = set backend_overpass false + apply.
+enable_overpass_service = true
+backend_overpass        = true
+overpass_image          = "northamerica-northeast1-docker.pkg.dev/dravr-artifacts/dravr-images/overpass:latest"
+
 # Cloud Trace: off (no spend yet, few users). Flip to true + apply to add the
 # OpenTelemetry Collector sidecar, the Telemetry/Cloud Trace APIs and the
 # app SA's roles/telemetry.tracesWriter. Runbook: dravr-vault

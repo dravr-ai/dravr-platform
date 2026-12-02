@@ -187,6 +187,7 @@ fn startup_captures_the_sciotte_service_and_admin_settings() {
     );
 
     assert_overpass_origin_read_at_startup();
+    assert_own_overpass_read_at_startup();
     assert_weather_configuration_read_at_startup();
 
     for key in [
@@ -402,4 +403,53 @@ fn assert_overpass_origin_read_at_startup() {
         "bug: the exported OVERPASS_API_BASE was not read"
     );
     env::remove_var("OVERPASS_API_BASE");
+}
+
+/// Dravr's own Overpass instance (carnet#1940): no URL is none, a blank or
+/// slash-only one is none, and the audience is read only when non-empty.
+fn assert_own_overpass_read_at_startup() {
+    env::remove_var("OVERPASS_SELF_HOSTED_URL");
+    env::remove_var("OVERPASS_SELF_HOSTED_AUDIENCE");
+    let unset = ExternalServicesConfig::from_env();
+    assert_eq!(
+        (
+            unset.overpass_self_hosted_url,
+            unset.overpass_self_hosted_audience
+        ),
+        (None, None),
+        "bug: unset OVERPASS_SELF_HOSTED_* named an instance"
+    );
+    for blank in ["", "/"] {
+        env::set_var("OVERPASS_SELF_HOSTED_URL", blank);
+        assert_eq!(
+            ExternalServicesConfig::from_env().overpass_self_hosted_url,
+            None,
+            "bug: OVERPASS_SELF_HOSTED_URL={blank:?} named an instance"
+        );
+    }
+    env::set_var("OVERPASS_SELF_HOSTED_AUDIENCE", "");
+    assert_eq!(
+        ExternalServicesConfig::from_env().overpass_self_hosted_audience,
+        None,
+        "bug: an empty OVERPASS_SELF_HOSTED_AUDIENCE named an audience"
+    );
+    env::set_var(
+        "OVERPASS_SELF_HOSTED_URL",
+        "https://dravr-mcp-server-overpass-1.northamerica-northeast1.run.app",
+    );
+    env::set_var("OVERPASS_SELF_HOSTED_AUDIENCE", "dravr-overpass-dev");
+    let set = ExternalServicesConfig::from_env();
+    assert_eq!(
+        (
+            set.overpass_self_hosted_url.as_deref(),
+            set.overpass_self_hosted_audience.as_deref()
+        ),
+        (
+            Some("https://dravr-mcp-server-overpass-1.northamerica-northeast1.run.app"),
+            Some("dravr-overpass-dev")
+        ),
+        "bug: the exported OVERPASS_SELF_HOSTED_* were not read"
+    );
+    env::remove_var("OVERPASS_SELF_HOSTED_URL");
+    env::remove_var("OVERPASS_SELF_HOSTED_AUDIENCE");
 }

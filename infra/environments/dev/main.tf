@@ -647,6 +647,11 @@ module "backend" {
       # minting tokens for a service it will never call.
       PHOTOGRAVEUR_AUDIENCE = var.backend_photograveur ? local.photograveur_audience : ""
 
+      # Route discovery's own Overpass instance (overpass.tf), asked before
+      # the public ones. Empty = the public instances alone, as before.
+      OVERPASS_SELF_HOSTED_URL      = var.backend_overpass ? module.overpass[0].service_url : ""
+      OVERPASS_SELF_HOSTED_AUDIENCE = var.backend_overpass ? local.overpass_audience : ""
+
       # Detail-page enrichment. The all-activities N+1 (navigate to each detail
       # page) ran ~4.5 min and timed out on a real coaching turn, handing the
       # coach 0 activities — so it's OFF. The list page already carries type,

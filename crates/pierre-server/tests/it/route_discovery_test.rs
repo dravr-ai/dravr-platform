@@ -53,6 +53,7 @@ async fn test_unsupported_sport_returns_empty() {
     // refused origin so a regression is refused on this machine.
     let service = RouteDiscoveryService::new(OverpassConfig {
         origin: Some(common::REFUSED_ORIGIN.to_owned()),
+        own_instance: None,
         user_agent: project::user_agent(),
         client: api_inner_client().clone(),
     });

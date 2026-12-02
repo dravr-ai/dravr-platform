@@ -562,6 +562,8 @@ async fn test_oauth_callback_error_handling() {
             sciotte: SciotteServiceConfig::default(),
             meta_graph_api_base: None,
             overpass_api_base: None,
+            overpass_self_hosted_url: None,
+            overpass_self_hosted_audience: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -887,6 +889,8 @@ async fn test_oauth_state_csrf_protection() {
             sciotte: SciotteServiceConfig::default(),
             meta_graph_api_base: None,
             overpass_api_base: None,
+            overpass_self_hosted_url: None,
+            overpass_self_hosted_audience: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,

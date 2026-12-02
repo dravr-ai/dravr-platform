@@ -260,6 +260,8 @@ impl DashboardTestSetup {
                 sciotte: SciotteServiceConfig::default(),
                 meta_graph_api_base: None,
                 overpass_api_base: None,
+                overpass_self_hosted_url: None,
+                overpass_self_hosted_audience: None,
             },
             app_behavior: AppBehaviorConfig {
                 max_activities_fetch: 100,

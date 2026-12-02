@@ -255,6 +255,8 @@ async fn test_multitenant_auth_flow() -> Result<()> {
             sciotte: SciotteServiceConfig::default(),
             meta_graph_api_base: None,
             overpass_api_base: None,
+            overpass_self_hosted_url: None,
+            overpass_self_hosted_audience: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -748,6 +750,8 @@ async fn test_input_validation() -> Result<()> {
             sciotte: SciotteServiceConfig::default(),
             meta_graph_api_base: None,
             overpass_api_base: None,
+            overpass_self_hosted_url: None,
+            overpass_self_hosted_audience: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,

@@ -24,6 +24,7 @@
 use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
+use dravr_arpenteur::OwnOverpass;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::models::TenantId;
 use uuid::Uuid;
@@ -325,6 +326,11 @@ pub trait ToolRuntime: Send + Sync + 'static {
     /// the origins the deployment's weather configuration names. Every
     /// weather call a tool makes goes through these.
     fn weather(&self) -> &Arc<WeatherClients>;
+
+    /// Dravr's own Overpass instance, which route discovery asks before the
+    /// public ones; `None` when the deployment runs none. One value for the
+    /// process, so its identity-token cache outlives a single search.
+    fn own_overpass(&self) -> Option<&OwnOverpass>;
 
     /// Hot-reloadable `IntelligenceConfig` snapshot registry.
     fn cageux_config_registry(&self) -> &Arc<CageuxConfigRegistry>;

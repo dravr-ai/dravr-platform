@@ -59,6 +59,7 @@ use crate::services::lab_documents::PdfChild;
 use crate::services::photograveur_client::PhotograveurClient;
 use crate::services::turn_lifecycle::InFlightTurns;
 use crate::services::turn_runner::TurnRunner;
+use dravr_arpenteur::OwnOverpass;
 use dravr_barrage::store::ActivityRecordStore;
 #[cfg(feature = "slash-commands")]
 use dravr_canot::commands::CommandRegistry;
@@ -332,6 +333,11 @@ pub struct FitnessSlice {
     /// The weather clients (history, forecast, place geocoder), built on the
     /// origins the deployment configuration's `weather_api` names.
     pub weather: Arc<WeatherClients>,
+    /// Dravr's own Overpass instance route discovery asks before the public
+    /// ones, with the one identity-token source every search shares, built
+    /// from `external_services.overpass_self_hosted_*`; `None` when the
+    /// deployment runs none (carnet#1940).
+    pub own_overpass: Option<OwnOverpass>,
     /// Health data sync orchestrator for wearable provider synchronization.
     #[cfg(feature = "health-sync")]
     pub sync_orchestrator: Option<Arc<dravr_enforme::SyncOrchestrator>>,

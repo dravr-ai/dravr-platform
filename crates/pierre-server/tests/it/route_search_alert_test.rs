@@ -55,6 +55,7 @@ async fn an_unavailable_route_search_logs_the_one_line_the_alert_counts() {
     let origin = closed_loopback_origin().await;
     let service = RouteDiscoveryService::new(OverpassConfig {
         origin: Some(origin),
+        own_instance: None,
         user_agent: project::user_agent(),
         client: api_inner_client().clone(),
     });

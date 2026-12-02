@@ -1,12 +1,12 @@
-# ABOUTME: Log-based metric and alert for discover_routes finding no public OpenStreetMap (Overpass) server answering
+# ABOUTME: Log-based metric and alert for discover_routes finding no OpenStreetMap (Overpass) server answering
 # ABOUTME: Reads the api's one warning per unavailable search; sends no request, so it keeps no service awake
 #
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 #
-# discover_routes asks the public Overpass instances for named routes
-# (dravr-arpenteur, src/discovery/overpass.rs). When none answers
-# within the walk's budget, the athlete is told the route search is down
+# discover_routes asks our own Overpass instance (overpass.tf), then the
+# public ones, for named routes (dravr-arpenteur, src/discovery/overpass.rs).
+# When none answers within the walk's budget, the athlete is told the route search is down
 # (overloaded when every instance said it was saturated) and gets only their
 # own loops, or none. Nobody else hears of it:
 # the daily live-apis lane catches a day-long outage (carnet#1705), not an
@@ -30,7 +30,7 @@ resource "google_logging_metric" "route_search_unavailable" {
   project = var.project_id
   name    = "dravr-route-search-unavailable"
 
-  description = "Counts discover_routes searches that found no public OpenStreetMap (Overpass) server answering."
+  description = "Counts discover_routes searches that found no OpenStreetMap (Overpass) server answering, ours or a public one."
 
   filter = <<-EOT
     resource.type="cloud_run_revision"
@@ -61,25 +61,31 @@ locals {
 
 resource "google_monitoring_alert_policy" "route_search_unavailable" {
   project      = var.project_id
-  display_name = "Route search down: no public OpenStreetMap server answering"
+  display_name = "Route search down: no OpenStreetMap server answering"
   combiner     = "OR"
 
   documentation {
     content   = <<-EOT
-      More than ${var.alert_thresholds["route_search.unavailable.threshold"]} route searches in ${local.route_search_window_minutes} minutes found no public OpenStreetMap
-      (Overpass) server answering. Athletes asking for a route get only their own
+      More than ${var.alert_thresholds["route_search.unavailable.threshold"]} route searches in ${local.route_search_window_minutes} minutes found no OpenStreetMap
+      (Overpass) server answering, ours or a public one. Athletes asking for a route get only their own
       loops, or none, with a message that the route search is down and that
       trying again later may work.
 
-      First read `cause` on the logged lines. `overloaded` means every instance
-      said it was saturated (busy, rate limited, hung, or stopping the query).
-      That is a known, accepted dependency: on 2026-11-27 ChefFamille chose not
-      to self-host an Overpass instance or pay for one, so there is nothing to
-      deploy or roll back, and this alert says how long athletes have been
-      without map routes. `failed` means at least one instance refused the
-      query, answered something unreadable, or could not be reached. The fault
-      may be ours: a query or parser regression in the last deploy, or DNS or
-      egress from Cloud Run. Check the recent deploys before blaming the servers.
+      Route discovery asks our own Overpass instance first
+      (dravr-mcp-server-overpass, overpass.tf, carnet#1940), then the public
+      ones, so this fires only when ours failed too. First read `outcomes` for
+      our instance's host (*.run.app): refused (HTTP 401/403) is the API's
+      identity token or the invoker binding; connection failed is the service
+      itself or the API failing to mint that token (the api's "Overpass
+      instance failed" line for that host: its `detail` starts with "identity
+      token:" for the latter); no answer is the service itself (Cloud Run logs of
+      dravr-mcp-server-overpass, its last weekly image build in "Deploy:
+      Overpass Image"). Then read `cause`:
+      `overloaded` means every instance said it was saturated (busy, rate
+      limited, hung, or stopping the query); `failed` means at least one refused
+      the query, answered something unreadable, or could not be reached. The
+      fault may be a query or parser regression in the last deploy, or DNS or
+      egress from Cloud Run: check the recent deploys before blaming the servers.
 
       What to check:
       1. Logs Explorer on the api service:
@@ -89,8 +95,10 @@ resource "google_monitoring_alert_policy" "route_search_unavailable" {
       2. The main instance's own status page: https://overpass-api.de/api/status
          (free slots, queries running). The other one is overpass.private.coffee;
          maps.mail.ru is never asked (a Russian operator, removed 2026-11-30).
-      3. Every instance busy or hung for days: raise it with ChefFamille again;
-         the remedy is an instance of our own, which he declined on 2026-11-27.
+      3. Our instance down: roll its service back to the previous
+         `overpass` image in Cloud Run, or set backend_overpass = false and
+         apply to send searches to the public instances alone. The runbook is
+         "Self-hosted Overpass on Cloud Run" in the vault.
 
       The count is over a rolling ${local.route_search_window_minutes} minutes. The incident closes as soon as that
       count falls back to ${var.alert_thresholds["route_search.unavailable.threshold"]} or fewer, which can happen while searches still fail.
