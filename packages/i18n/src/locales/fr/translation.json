@@ -3694,6 +3694,7 @@
         "delete_agent": "Supprimer l'agent",
         "delete_fitness_config": "Supprimer la configuration de fitness",
         "delete_recipe": "Supprimer la recette",
+        "delete_routine": "Supprimer la routine",
         "disconnect_provider": "Déconnecter le service de fitness",
         "forget_playbook": "Oublier le playbook",
         "hide_agent": "Masquer l'agent",
@@ -3714,6 +3715,7 @@
         "set_goal": "Définir l'objectif",
         "set_physiology": "Définir la physiologie",
         "set_preferred_calendar": "Définir le calendrier préféré",
+        "set_routine_state": "Mettre la routine en pause ou la reprendre",
         "show_agent": "Afficher l'agent",
         "toggle_agent_favorite": "Changer le statut favori de l'agent",
         "update_agent": "Modifier l'agent",
@@ -6321,6 +6323,14 @@
         "subtitleRoom": "toi, {{name}} et {{agent}}",
         "subtitlePrivate": "toi et {{agent}} · à propos de {{name}}",
         "openFailed": "La salle de {{name}} n'a pas pu s'ouvrir."
+      },
+      "draft": {
+        "title": "Changements proposés pour {{name}}",
+        "publish": "Proposer à {{name}}",
+        "later": "Plus tard",
+        "setAside": "Mis de côté · le plan de {{name}} reste tel quel.",
+        "publishFailed": "Rien n'a été envoyé à {{name}}.",
+        "laterFailed": "La proposition n'a pas pu être mise de côté."
       }
     }
   },

@@ -3694,6 +3694,7 @@
         "delete_agent": "Delete agent",
         "delete_fitness_config": "Delete fitness configuration",
         "delete_recipe": "Delete recipe",
+        "delete_routine": "Delete routine",
         "disconnect_provider": "Disconnect fitness provider",
         "forget_playbook": "Forget playbook",
         "hide_agent": "Hide agent",
@@ -3714,6 +3715,7 @@
         "set_goal": "Set goal",
         "set_physiology": "Set physiology",
         "set_preferred_calendar": "Set preferred calendar",
+        "set_routine_state": "Pause or resume routine",
         "show_agent": "Show agent",
         "toggle_agent_favorite": "Toggle agent favorite",
         "update_agent": "Update agent",
@@ -6321,6 +6323,14 @@
         "subtitleRoom": "you, {{name}} and {{agent}}",
         "subtitlePrivate": "you and {{agent}} · about {{name}}",
         "openFailed": "{{name}}'s room couldn't be opened."
+      },
+      "draft": {
+        "title": "Proposed changes for {{name}}",
+        "publish": "Propose to {{name}}",
+        "later": "Later",
+        "setAside": "Set aside · {{name}}'s plan stays as it is.",
+        "publishFailed": "Nothing was sent to {{name}}.",
+        "laterFailed": "The proposal couldn't be set aside."
       }
     }
   },
