@@ -66,6 +66,7 @@ use pierre_core::models::{
 use pierre_core::untrusted::display_line;
 use pierre_database::repositories::{ClaimOutcome, PendingAgentDraft, ROUTINE_CHANGE_OFFER_ACTION};
 use pierre_database::RepositoryRegistry;
+use pierre_services::routine_change_cards;
 use pierre_services::user_routines::{self, Change, Owner, Removed, Written};
 use pierre_tool_runtime::tool_execution;
 use serde::{Deserialize, Serialize};
@@ -349,42 +350,13 @@ pub(super) async fn retire_for_redraft(
     routine_id: Uuid,
 ) -> AppResult<bool> {
     let (user_id, tenant_id) = (drafter.user_id.to_string(), drafter.tenant_id.to_string());
-    let mut waited = false;
-    for card in waiting_cards(repos, &user_id, &tenant_id, routine_id).await? {
-        let claimed = repos
-            .agent_drafts
-            .claim_pending_action(&card, &user_id, &tenant_id, "denied")
-            .await?;
-        waited |= matches!(claimed, ClaimOutcome::Claimed(_));
-    }
+    let waited = routine_change_cards::retire(repos, &user_id, &tenant_id, routine_id).await?;
     if waited {
         if let Some(routine) = user_routines::built(repos, owner, routine_id).await? {
             close_review(repos, &routine).await?;
         }
     }
     Ok(waited)
-}
-
-/// The ids of the change cards about `routine_id` that still wait for their
-/// answer: parked for `user_id` in `tenant_id`, and not elapsed.
-async fn waiting_cards(
-    repos: &RepositoryRegistry,
-    user_id: &str,
-    tenant_id: &str,
-    routine_id: Uuid,
-) -> AppResult<Vec<String>> {
-    let pending = repos
-        .agent_drafts
-        .pending_actions_of(user_id, tenant_id, ROUTINE_CHANGE_OFFER_ACTION)
-        .await?;
-    let now = Timestamp::now();
-    Ok(pending
-        .into_iter()
-        .filter(|(action, expires_at)| {
-            *expires_at > now && parked(action).is_some_and(|offer| offer.routine_id == routine_id)
-        })
-        .map(|(action, _)| action.id)
-        .collect())
 }
 
 /// Record on `routine` that no offer waits for an answer any more.
@@ -461,7 +433,8 @@ pub(super) async fn lapsed_press(
         // review's open offer is that one's, and this card's lapse was
         // reported when the routine fired before making it.
         let (user_id, tenant_id) = (tap.user_id.to_string(), tap.tenant_id.to_string());
-        let later = waiting_cards(repos, &user_id, &tenant_id, offer.routine_id).await?;
+        let later =
+            routine_change_cards::waiting(repos, &user_id, &tenant_id, offer.routine_id).await?;
         if let Some(routine) = waiting.filter(|_| later.is_empty()) {
             close_review(repos, &routine).await?;
             report_declined(&routine, "lapsed");

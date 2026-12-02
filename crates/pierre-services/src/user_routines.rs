@@ -42,7 +42,10 @@
 //!
 //! A routine carries where that count starts and what its owner answered
 //! when the platform offered to change it ([`pierre_core::models::Review`]).
-//! Every [`change`] restarts it: an edit, a pause and a resume alike.
+//! Every [`change`] restarts it: an edit, a pause and a resume alike. A
+//! [`change`] or a [`remove`] also retires the card of an offer still
+//! waiting ([`routine_change_cards`]): its buttons then answer that it was
+//! already answered.
 //!
 //! ## Built-in routines
 //!
@@ -79,6 +82,7 @@ use uuid::Uuid;
 use crate::break_nudge;
 use crate::coach_roster::{roster_access, RosterAccess};
 use crate::coached_athlete::on_roster;
+use crate::routine_change_cards;
 
 /// Whom a routine is about, as the server resolved it: never an id a model
 /// wrote.
@@ -450,6 +454,9 @@ pub async fn change(
         Activation::Done(false) => return Ok(Written::NotFound),
         Activation::AtLimit { active } => return Ok(Written::AtLimit { active }),
     }
+    // The card that offered to change it was about the routine as it was:
+    // whatever its owner changed, that card is answered.
+    retire_change_cards(repos, &routine).await?;
     let Some(after) = repos.routines.routine(routine.tenant_id, id).await? else {
         return Ok(Written::NotFound);
     };
@@ -546,6 +553,8 @@ pub async fn remove(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppRe
     if !deleted {
         return Ok(Removed::NotFound);
     }
+    // A card that offered to change it has nothing left to pause or delete.
+    retire_change_cards(repos, &routine).await?;
     info!(
         target: "notify",
         event = "routine.deleted",
@@ -572,6 +581,21 @@ pub async fn built(
     Ok(find(repos, owner, id)
         .await?
         .filter(|routine| routine.kind == RoutineKind::Custom && routine.custom.is_some()))
+}
+
+/// Retire the card that offers to change `routine`, if one waits: its owner
+/// just changed or deleted the routine themselves, which answers the offer.
+/// The card was shown, so nothing is given back, and the change is what is
+/// reported.
+async fn retire_change_cards(repos: &RepositoryRegistry, routine: &Routine) -> AppResult<()> {
+    routine_change_cards::retire(
+        repos,
+        &routine.owner_user_id.to_string(),
+        &routine.tenant_id.to_string(),
+        routine.id,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// `owner`'s routine `id`, in whichever of their tenants it lives. A routine

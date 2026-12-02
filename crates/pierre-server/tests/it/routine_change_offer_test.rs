@@ -37,13 +37,15 @@ use pierre_contremaitre::messaging_strings::{
 };
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
-    AddMessageParams, CheckInCadence, CustomDraft, LeftOut, MessageRecord, Review, Routine,
-    RoutineKind, RoutineScope, RoutineState, RunOutcome, Schedule, Tenant, TenantId, Weekdays,
-    SUPPORTED_LOCALES,
+    AddMessageParams, CheckInCadence, CustomDraft, CustomSettings, LeftOut, MessageRecord, Review,
+    Routine, RoutineKind, RoutineScope, RoutineState, RunOutcome, Schedule, Tenant, TenantId,
+    Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, SUPPORTED_LOCALES,
 };
 use pierre_core::transport::TransportPolicy;
 use pierre_database::backends::factory::DatabaseBackend;
-use pierre_database::repositories::{NewRoutineRun, ROUTINE_CHANGE_OFFER_ACTION};
+use pierre_database::repositories::{
+    Activation, CustomChange, NewRoutineRun, ROUTINE_CHANGE_OFFER_ACTION,
+};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::platform_post::{PipelinePlatformPost, PostSurface};
 use pierre_mcp_server::services::routine_engine::{RoutineEngine, WakeOutcome};
@@ -278,6 +280,45 @@ pub(crate) async fn cards_waiting(
         .await
         .unwrap()
         .len()
+}
+
+/// Pause `routine`'s row underneath the service, as nothing a person does
+/// can: the one way a card is left waiting on a paused routine.
+async fn pause_underneath(res: &ServerContext, routine: &Routine) {
+    let standing = stored(res, routine).await.unwrap();
+    let custom = standing.custom.clone().unwrap();
+    let settings = CustomSettings {
+        title: custom.title.clone(),
+        asks: custom.asks,
+        push: custom.push,
+        on: None,
+        review: custom.review,
+    };
+    let paused = res
+        .common
+        .repos
+        .routines
+        .update_custom_routine(
+            standing.tenant_id,
+            standing.owner_user_id,
+            standing.id,
+            &CustomChange {
+                trigger: standing.trigger.unwrap(),
+                instruction: &custom.instruction,
+                settings: &settings,
+                state: RoutineState::Paused,
+                next: None,
+            },
+            MAX_ACTIVE_CUSTOM_ROUTINES,
+            day(0, 9),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        paused,
+        Activation::Done(true),
+        "test setup bug: the row was not paused"
+    );
 }
 
 // ── The counting desk ──────────────────────────────────────────────────────
@@ -1566,25 +1607,16 @@ async fn a_press_by_someone_else_or_on_a_spent_card_changes_nothing() {
     );
 }
 
-/// Pause on a routine its owner already paused in Settings: answered so,
-/// with nothing written.
+/// Pause on a routine that is already paused: answered so, with nothing
+/// written. A pause its owner makes in Settings retires the card, so the row
+/// is paused underneath the service to reach this answer.
 #[tokio::test]
 async fn a_press_on_a_routine_already_paused_or_gone_says_so() {
     let desk = card_desk().await;
     let owner = desk.owner().clone();
     let built = desk.unanswered(&owner, TITLE).await;
     let token = desk.drawn(&owner).await;
-    let repos = &desk.res().common.repos;
-    let whose = Owner::resolve(repos, owner.user, owner.tenant)
-        .await
-        .unwrap();
-    let pause = Change {
-        paused: Some(true),
-        ..Change::default()
-    };
-    user_routines::change(repos, None, whose, built.id, &pause, day(0, 9))
-        .await
-        .unwrap();
+    pause_underneath(desk.res(), &built).await;
     let (events, _guard) = capture_notify();
 
     assert_eq!(
@@ -1644,4 +1676,306 @@ async fn a_late_press_on_an_old_card_leaves_a_later_offer_waiting() {
         1,
         "bug: the later offer's card no longer waits"
     );
+}
+
+// ── A change made in Settings while a card waits ───────────────────────────
+
+/// What its owner does to the routine from Settings, through the service
+/// the REST routes call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InSettings {
+    Edit,
+    Pause,
+    Delete,
+}
+
+impl InSettings {
+    /// The event Settings reports the change with.
+    const fn event(self) -> &'static str {
+        match self {
+            Self::Edit => "routine.modified",
+            Self::Pause => "routine.paused",
+            Self::Delete => "routine.deleted",
+        }
+    }
+}
+
+/// Apply `change` to `routine` as its owner's Settings do.
+async fn in_settings(res: &ServerContext, who: &Person, routine: &Routine, change: &Change) {
+    let repos = &res.common.repos;
+    let owner = Owner::resolve(repos, who.user, who.tenant).await.unwrap();
+    let written = user_routines::change(repos, None, owner, routine.id, change, day(0, 9))
+        .await
+        .unwrap();
+    assert!(
+        matches!(written, Written::Done(_)),
+        "test setup bug: the change from Settings was not applied: {written:?}"
+    );
+}
+
+/// Every button of the card `token`, pressed by `who`: each line answered.
+async fn press_all(desk: &CardDesk, who: &Person, token: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for choice in ["ok", "no", "rm"] {
+        lines.push(press(&desk.server, who, &format!("rt:{choice}:{token}")).await);
+    }
+    lines
+}
+
+/// Phil's ruling of 2026-12-01: a change made in Settings while a change
+/// card waits retires that card, as a redraft through the agent does. The
+/// card then answers that it was already answered, Delete included, and the
+/// change is reported once, by Settings.
+#[tokio::test]
+async fn a_settings_edit_pause_or_delete_retires_the_waiting_card() {
+    for change in [InSettings::Edit, InSettings::Pause, InSettings::Delete] {
+        let desk = card_desk().await;
+        let owner = desk.owner().clone();
+        let built = desk.unanswered(&owner, TITLE).await;
+        let token = desk.drawn(&owner).await;
+        let res = desk.res();
+        let (events, _guard) = capture_notify();
+
+        match change {
+            InSettings::Edit => {
+                let renamed = Change {
+                    title: Some("Morning legs".to_owned()),
+                    ..Change::default()
+                };
+                in_settings(res, &owner, &built, &renamed).await;
+            }
+            InSettings::Pause => {
+                let paused = Change {
+                    paused: Some(true),
+                    ..Change::default()
+                };
+                in_settings(res, &owner, &built, &paused).await;
+            }
+            InSettings::Delete => {
+                let repos = &res.common.repos;
+                let whose = Owner::resolve(repos, owner.user, owner.tenant)
+                    .await
+                    .unwrap();
+                let removed = user_routines::remove(repos, whose, built.id).await.unwrap();
+                assert_eq!(removed, user_routines::Removed::Deleted);
+            }
+        }
+
+        assert_eq!(
+            cards_waiting(res, owner.user, built.tenant_id).await,
+            0,
+            "bug: the change card still waits after {change:?} in Settings"
+        );
+        let as_settings_left_it = stored(res, &built).await;
+        let gone = rendered(KEY_ROUTINES_CARD_GONE, &[]);
+        assert_eq!(
+            press_all(&desk, &owner, &token).await,
+            [gone.clone(), gone.clone(), gone],
+            "bug: the card still answers after {change:?} in Settings"
+        );
+        assert_eq!(
+            stored(res, &built).await,
+            as_settings_left_it,
+            "bug: a press on the retired card changed the routine after {change:?} in Settings"
+        );
+        match (change, &as_settings_left_it) {
+            (InSettings::Delete, None) => {}
+            (InSettings::Edit, Some(routine)) => {
+                let custom = routine.custom.as_ref().unwrap();
+                assert_eq!(
+                    (routine.state, custom.title.as_str(), custom.review.keep),
+                    (RoutineState::Active, "Morning legs", false),
+                    "bug: the retired card's Pause, Keep or Delete acted on the edited routine"
+                );
+                assert!(!custom.review.open, "bug: the retired offer still waits");
+            }
+            (InSettings::Pause, Some(routine)) => {
+                assert_eq!(routine.state, RoutineState::Paused);
+            }
+            other => panic!("bug: the routine is not as Settings left it: {other:?}"),
+        }
+        // The offer's outcome is counted once, by the event Settings emits:
+        // the retirement and the dead presses report nothing of their own.
+        assert_eq!(
+            named(&events, change.event()).len(),
+            1,
+            "bug: {change:?} in Settings was not reported exactly once"
+        );
+        for offer_event in ["routine.accepted", "routine.declined", "routine.edited"] {
+            assert!(
+                named(&events, offer_event).is_empty(),
+                "bug: retiring the card on {change:?} in Settings also emitted {offer_event}"
+            );
+        }
+    }
+}
+
+/// A card can wait on a routine that is paused only if something paused it
+/// without telling the card: here the row is paused underneath the service.
+/// Resuming it from Settings retires the card like any other change.
+#[tokio::test]
+async fn a_settings_resume_retires_the_waiting_card() {
+    let desk = card_desk().await;
+    let owner = desk.owner().clone();
+    let built = desk.unanswered(&owner, TITLE).await;
+    let token = desk.drawn(&owner).await;
+    let res = desk.res();
+    pause_underneath(res, &built).await;
+    assert_eq!(
+        cards_waiting(res, owner.user, built.tenant_id).await,
+        1,
+        "test setup bug: pausing the row underneath the service retired the card"
+    );
+
+    let resume = Change {
+        paused: Some(false),
+        ..Change::default()
+    };
+    in_settings(res, &owner, &built, &resume).await;
+
+    let gone = rendered(KEY_ROUTINES_CARD_GONE, &[]);
+    assert_eq!(
+        press_all(&desk, &owner, &token).await,
+        [gone.clone(), gone.clone(), gone],
+        "bug: the card still answers after a resume in Settings"
+    );
+    let after = stored(res, &built)
+        .await
+        .expect("bug: a retired card deleted the routine");
+    assert_eq!(
+        (after.state, after.custom.unwrap().review.keep),
+        (RoutineState::Active, false),
+        "bug: a press on the retired card paused or kept the resumed routine"
+    );
+}
+
+/// Retiring the card gives nothing back: it was shown, so the week's one
+/// offer stays spent, and another routine of the same person waits its week.
+#[tokio::test]
+async fn a_card_retired_from_settings_keeps_the_week_spent() {
+    let desk = card_desk().await;
+    let owner = desk.owner().clone();
+    let first = desk.unanswered(&owner, "Legs").await;
+    let second = desk.unanswered(&owner, "Sleep").await;
+    assert_eq!(
+        desk.fire(0).await.len(),
+        2,
+        "test setup bug: both routines did not fire"
+    );
+    let res = desk.res();
+    let offered_first = review_of(res, &first).await.open;
+    let (offered, other) = if offered_first {
+        (&first, &second)
+    } else {
+        (&second, &first)
+    };
+    assert!(
+        review_of(res, offered).await.open && review_of(res, other).await.is_untouched(),
+        "test setup bug: day zero did not offer exactly one of the two routines"
+    );
+
+    let paused = Change {
+        paused: Some(true),
+        ..Change::default()
+    };
+    in_settings(res, &owner, offered, &paused).await;
+    assert_eq!(cards_waiting(res, owner.user, owner.tenant).await, 0);
+
+    // The other routine is due an offer every day; none comes within the week.
+    let before = desk.posts(&owner).await.len();
+    for on in 1..=7 {
+        desk.fire(on).await;
+    }
+    let week = desk.posts(&owner).await;
+    assert!(
+        week.len() - before >= 7,
+        "test setup bug: the other routine did not post through the week"
+    );
+    assert_eq!(
+        week[before..].iter().filter_map(Post::token).count(),
+        0,
+        "bug: retiring a card from Settings gave the week's offer back"
+    );
+    desk.fire(8).await;
+    assert!(
+        desk.posts(&owner).await[week.len()..]
+            .iter()
+            .any(|post| post.token().is_some()),
+        "test setup bug: the other routine was never due, so the week proved nothing"
+    );
+}
+
+/// Two cards wait for one person, about two routines. A change in Settings
+/// to one routine retires its card alone.
+#[tokio::test]
+async fn a_settings_change_leaves_another_routines_card_waiting() {
+    let desk = card_desk().await;
+    let owner = desk.owner().clone();
+    let first = desk.unanswered(&owner, "Legs").await;
+    let second = desk.unanswered(&owner, "Sleep").await;
+    desk.fire(0).await;
+    let res = desk.res();
+    let (early, late) = if review_of(res, &first).await.open {
+        (&first, &second)
+    } else {
+        (&second, &first)
+    };
+    let early_card = desk
+        .posts(&owner)
+        .await
+        .iter()
+        .find_map(Post::token)
+        .expect("test setup bug: day zero drew no card");
+    // The first routine is offered out, so the next free week goes to the
+    // other; its day-zero card stays parked, for the wall clock's seven days.
+    let offered_out = Review {
+        offers: 3,
+        ..review_of(res, early).await
+    };
+    set_review(res, early, offered_out).await;
+    let before = desk.posts(&owner).await.len();
+    for on in 1..=8 {
+        desk.fire(on).await;
+    }
+    let late_card = desk.posts(&owner).await[before..]
+        .iter()
+        .find_map(Post::token)
+        .expect("test setup bug: the second routine was never offered");
+    assert_eq!(
+        cards_waiting(res, owner.user, owner.tenant).await,
+        2,
+        "test setup bug: two cards do not wait"
+    );
+
+    let renamed = Change {
+        title: Some("Renamed".to_owned()),
+        ..Change::default()
+    };
+    in_settings(res, &owner, late, &renamed).await;
+
+    assert_eq!(
+        cards_waiting(res, owner.user, owner.tenant).await,
+        1,
+        "bug: a change to one routine did not retire exactly its own card"
+    );
+    assert_eq!(
+        press(&desk.server, &owner, &format!("rt:rm:{late_card}")).await,
+        rendered(KEY_ROUTINES_CARD_GONE, &[]),
+        "bug: the changed routine's card still deletes"
+    );
+    assert!(
+        stored(res, late).await.is_some(),
+        "bug: a retired card deleted its routine"
+    );
+    let early_title = if early.id == first.id {
+        "Legs"
+    } else {
+        "Sleep"
+    };
+    assert_eq!(
+        press(&desk.server, &owner, &format!("rt:rm:{early_card}")).await,
+        rendered(KEY_ROUTINES_CHANGE_CARD_DELETED, &[early_title]),
+        "bug: a change to one routine retired the card of another"
+    );
+    assert!(stored(res, early).await.is_none());
 }

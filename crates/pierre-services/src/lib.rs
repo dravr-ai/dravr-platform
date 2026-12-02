@@ -565,6 +565,9 @@ pub mod usage_pruning;
 /// The routines a person built with the agent: listed, created, changed, deleted (carnet#1793).
 pub mod user_routines;
 
+/// The parked cards that offer to change a routine: which wait, and retiring them (carnet#1793)
+pub mod routine_change_cards;
+
 /// Account-status authorization gate shared by HTTP middleware and messaging ingress.
 pub mod user_status_gate;
 
