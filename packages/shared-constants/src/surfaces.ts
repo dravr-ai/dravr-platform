@@ -103,7 +103,7 @@ export const USER_SURFACES: readonly UserSurface[] = [
     mobile: null,
     webNav: 'Plan',
     blocks: CHAT_BLOCKS,
-    why: 'Web first: the phone app (dravr-pitoune) gets its own plan surface in Phase 4 (carnet#1844). Until then the phone shows the plan card on Home.',
+    why: 'Web first: the React Native phone app is being retired, and the native iOS app (dravr-ios) brings the plan as its « Mon plan » tab (carnet#1864).',
   },
   {
     // The rooms the athlete shares with other people. Web calls it Groups and
