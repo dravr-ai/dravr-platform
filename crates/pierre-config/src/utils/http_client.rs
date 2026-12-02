@@ -18,6 +18,8 @@ use pierre_core::http_client::{
 /// `OAUTH_CLIENT_TIMEOUT_SECS` / `OAUTH_CLIENT_CONNECT_TIMEOUT_SECS` ones.
 /// The first call wins; a client asked for before any call is built with the
 /// compiled defaults.
+///
+/// LIMITATION(registre#1960): every reqwest client in the binary, the ones `initialize_http_clients` configures included, gets hybrid ML-KEM TLS only because reqwest's `default-tls` feature selects native-tls, which runs on the image's OpenSSL 3.5.
 pub fn initialize_http_clients(config: &HttpClientConfig) {
     // Propagate API client timeouts to the shared singleton in pierre-core,
     // so pierre-providers and pierre-llm use the server's configured values.

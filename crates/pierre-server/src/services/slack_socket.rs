@@ -162,6 +162,7 @@ async fn connect_and_stream(
     let wss_url = open_connection(api_origin, app_token).await?;
     debug!("Slack Socket Mode: opening WSS connection");
 
+    // LIMITATION(registre#1962): `connect_async` runs rustls on ring, so Socket Mode cannot offer X25519MLKEM768 although Slack accepts it.
     let (mut ws, _) = tokio_tungstenite::connect_async(&wss_url)
         .await
         .map_err(|e| format!("WSS connect failed: {e}"))?;

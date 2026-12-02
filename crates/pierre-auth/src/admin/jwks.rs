@@ -108,6 +108,8 @@ pub struct JsonWebKeySet {
 }
 
 /// RSA key pair with metadata
+///
+/// LIMITATION(registre#1964): `RsaKeyPair` carries no `alg`; RS256 is written at each signing and validation site instead of read from the key.
 #[derive(Clone)]
 pub struct RsaKeyPair {
     /// Unique key identifier

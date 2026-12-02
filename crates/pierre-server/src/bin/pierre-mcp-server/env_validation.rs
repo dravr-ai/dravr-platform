@@ -45,6 +45,7 @@ pub(crate) fn validate_required_environment() -> Result<()> {
             required: true,
             description: "Database connection string (e.g., sqlite:./data/users.db)",
         },
+        // LIMITATION(registre#1961): `PIERRE_MASTER_ENCRYPTION_KEY` goes unread on a KMS deployment, yet `scripts/sync-secrets-to-github.sh` mirrors its Secret Manager copy to GitHub repository secrets.
         EnvValidation {
             name: "PIERRE_MASTER_ENCRYPTION_KEY",
             value: env::var("PIERRE_MASTER_ENCRYPTION_KEY").ok(),

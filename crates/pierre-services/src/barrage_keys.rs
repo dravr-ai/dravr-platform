@@ -216,6 +216,8 @@ pub fn memory_records() -> MemoryActivityRecordStore {
 }
 
 /// Barrage's [`Signer`] over Dravr's Cloud KMS checkpoint key.
+///
+/// LIMITATION(registre#1959): `KmsSigner` signs with the one permanent Ed25519 key every checkpoint and grant receipt pins, with no post-quantum key or key transition.
 #[derive(Debug)]
 pub struct KmsSigner(GcpKmsEd25519Signer);
 

@@ -119,6 +119,8 @@ pub const WAHOO_AUTH_URL: &str = "https://api.wahooligan.com/oauth/authorize";
 pub const WAHOO_TOKEN_URL: &str = "https://api.wahooligan.com/oauth/token";
 
 /// Wahoo Cloud API base URL; calls carry the access token as `Bearer`.
+///
+/// LIMITATION(registre#1965): TLS to `WAHOO_API_BASE_URL` gets classical X25519 only (Wahoo refuses ML-KEM), so the workouts read from it and the plans written to it are open to harvest-now-decrypt-later.
 pub const WAHOO_API_BASE_URL: &str = "https://api.wahooligan.com/v1";
 
 /// Wahoo's deauthorization endpoint: a `DELETE` revokes every permission the
