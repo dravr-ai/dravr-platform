@@ -33,9 +33,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use pierre_config::timeouts::ServerTimeouts;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{NotificationRoom, TenantId};
-use pierre_config::timeouts::ServerTimeouts;
 use pierre_notifications::triggers::trigger_agent_message_in_room;
 use serde::{Deserialize, Serialize};
 use tokio::time;
@@ -153,12 +153,7 @@ async fn queue_task(runner: &CloudTasksRunner, reply: &UnseenReply, grace: Durat
     };
     let task_id = reply.task_id();
     let created = runner
-        .enqueue_internal(
-            &task_id,
-            UNSEEN_REPLY_PATH,
-            body,
-            schedule_after(grace),
-        )
+        .enqueue_internal(&task_id, UNSEEN_REPLY_PATH, body, schedule_after(grace))
         .await;
     task_created(&task_id, created)
 }

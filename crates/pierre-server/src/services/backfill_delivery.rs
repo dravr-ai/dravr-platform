@@ -37,7 +37,6 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::services::adapter_resolver::AdapterResolver;
-use pierre_services::messaging_broadcast::channel_allows_proactive;
 use crate::services::messaging_ingress::block_render::{channel_ceiling, fan_out, RenderedReply};
 use crate::services::messaging_ingress::outbound_persist::{
     persist_outbound_row, OutboundRowParams,
@@ -45,6 +44,7 @@ use crate::services::messaging_ingress::outbound_persist::{
 use crate::services::messaging_ingress::outbound_retry::{
     enqueue_failed_outbound, FailedOutbound, TranscriptRecord,
 };
+use pierre_services::messaging_broadcast::channel_allows_proactive;
 
 #[cfg(feature = "client-notifications")]
 use pierre_notifications::{

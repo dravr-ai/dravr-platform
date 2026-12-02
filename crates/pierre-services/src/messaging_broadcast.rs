@@ -343,7 +343,12 @@ pub async fn dm_windows(
         let channel_str = target.channel_type.to_string();
         // `None` is the DM's empty chat id.
         let session = match messaging
-            .get_session_by_channel_identity(person_tenant, &channel_str, &target.recipient_id, None)
+            .get_session_by_channel_identity(
+                person_tenant,
+                &channel_str,
+                &target.recipient_id,
+                None,
+            )
             .await
         {
             Ok(Some(session)) => session,

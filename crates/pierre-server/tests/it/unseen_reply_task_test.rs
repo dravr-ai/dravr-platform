@@ -228,9 +228,10 @@ mod queued {
         )
         .unwrap()
         .epoch_millis();
-        let grace =
-            i64::try_from(unseen_reply_grace(&instance.resources.common.config.timeouts).as_millis())
-                .unwrap();
+        let grace = i64::try_from(
+            unseen_reply_grace(&instance.resources.common.config.timeouts).as_millis(),
+        )
+        .unwrap();
         assert!(
             due - before >= grace - 1_000 && due - before <= grace + 5_000,
             "the check is due once the grace has passed, {} ms out",

@@ -43,8 +43,8 @@ use pierre_llm::{
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::chat::ChatRoutes;
-use pierre_notifications::models::Notification;
 use pierre_mcp_server::services::unseen_reply::unseen_reply_grace;
+use pierre_notifications::models::Notification;
 use pierre_notifications::TenantId as CommereTenantId;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::Client;

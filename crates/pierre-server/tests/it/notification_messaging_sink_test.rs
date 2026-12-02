@@ -33,11 +33,15 @@
 mod sink_tests {
     use crate::common::{create_test_server_resources, create_test_tenant};
     use async_trait::async_trait;
+    use dravr_tronc::dates::{Elapsed, Timestamp};
     use pierre_contremaitre::messaging_strings::DEFAULT_LOCALE;
     use pierre_core::models::messaging::ChannelType;
+    use pierre_core::models::TenantId;
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::factory::{Database, DatabaseBackend};
+    use pierre_database::backends::CreateSessionParams;
     use pierre_database::backends::{CreateChannelLinkParams, UpsertChannelConfigParams};
+    use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_notifications::models::TransportPolicy as PushTransportPolicy;
     use pierre_notifications::models::{NotificationCategory, UpsertNotificationPreferenceParams};
     use pierre_notifications::{
@@ -45,10 +49,6 @@ mod sink_tests {
         NotificationEvent, NotificationService, PushTier, SuppressionReason,
         TenantId as CommTenantId,
     };
-    use dravr_tronc::dates::{Elapsed, Timestamp};
-    use pierre_core::models::TenantId;
-    use pierre_database::backends::CreateSessionParams;
-    use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_services::messaging_broadcast::{
         dm_windows, resolve_linked_targets, resolve_target_sender, LinkedChannelTarget,
     };
@@ -595,15 +595,30 @@ mod sink_tests {
             .id;
         let now = Timestamp::now();
         let hours_ago = |hours: i64| now - Elapsed::hours(hours);
-        linked_dm(&resources, tenant, user.id, "messenger", hours_ago(2) - Elapsed::hours(28)).await;
+        linked_dm(
+            &resources,
+            tenant,
+            user.id,
+            "messenger",
+            hours_ago(2) - Elapsed::hours(28),
+        )
+        .await;
         linked_dm(&resources, tenant, user.id, "whatsapp", hours_ago(1)).await;
         linked_dm(&resources, tenant, user.id, "telegram", hours_ago(3)).await;
         let messaging = resources.common.repos.messaging.as_ref();
 
         let windows = dm_windows(messaging, user.id, tenant, now).await;
         let open = windows.open.expect("an open DM");
-        assert_eq!(open.target.channel_type, ChannelType::WhatsApp, "the DM last written from");
-        assert_eq!(windows.held, vec![ChannelType::Messenger], "past its window, held");
+        assert_eq!(
+            open.target.channel_type,
+            ChannelType::WhatsApp,
+            "the DM last written from"
+        );
+        assert_eq!(
+            windows.held,
+            vec![ChannelType::Messenger],
+            "past its window, held"
+        );
 
         let a_day_later = now + Elapsed::hours(24);
         let windows = dm_windows(messaging, user.id, tenant, a_day_later).await;
