@@ -18,7 +18,7 @@
 //! It is raised only for a reply the athlete did not see: a question asked
 //! from the open thread is answered on screen, and a "message from your agent"
 //! row and push for that answer would only fill the inbox. The notification
-//! waits [`UNSEEN_REPLY_GRACE`] and is raised only while the reply is still
+//! waits the server's unseen-reply grace and is raised only while the reply is still
 //! unread, and reading the thread marks read every notification that opens it.
 
 #![cfg(feature = "client-notifications")]
@@ -44,7 +44,7 @@ use pierre_llm::{
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::chat::ChatRoutes;
 use pierre_notifications::models::Notification;
-use pierre_notifications::triggers::UNSEEN_REPLY_GRACE;
+use pierre_mcp_server::services::unseen_reply::unseen_reply_grace;
 use pierre_notifications::TenantId as CommereTenantId;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::Client;
@@ -134,7 +134,7 @@ async fn agent_notifications(
     tenant_id: TenantId,
 ) -> Vec<Notification> {
     // The notification waits out the grace before it is raised.
-    let deadline = Instant::now() + UNSEEN_REPLY_GRACE + SETTLE;
+    let deadline = Instant::now() + grace(resources) + SETTLE;
     loop {
         let rows = coach_rows(resources, user_id, tenant_id).await;
         if !rows.is_empty() || Instant::now() >= deadline {
@@ -144,7 +144,13 @@ async fn agent_notifications(
     }
 }
 
-/// Time past [`UNSEEN_REPLY_GRACE`] for the check and its dispatch to land.
+/// How long `resources`' server lets a reply sit unread before it tells the
+/// athlete of it.
+fn grace(resources: &ServerContext) -> Duration {
+    unseen_reply_grace(&resources.common.config.timeouts)
+}
+
+/// Time past [`grace`] for the check and its dispatch to land.
 const SETTLE: Duration = Duration::from_secs(3);
 
 /// The `coach` notifications the athlete holds right now, read or not.
@@ -620,7 +626,7 @@ async fn a_reply_read_within_the_grace_raises_nothing() {
         .expect("POST read");
     assert_eq!(marked.status().as_u16(), 204, "the marker advances");
 
-    sleep(UNSEEN_REPLY_GRACE + SETTLE).await;
+    sleep(grace(&resources) + SETTLE).await;
     let rows = coach_rows(&resources, user.id, tenant_id).await;
     assert!(
         rows.is_empty(),
@@ -647,7 +653,7 @@ async fn reading_the_thread_marks_its_notifications_read() {
 
     let read_thread = turn_in_new_thread(&base_url, &token, thread.clone()).await;
     let other_thread = turn_in_new_thread(&base_url, &token, thread).await;
-    let deadline = Instant::now() + UNSEEN_REPLY_GRACE + SETTLE;
+    let deadline = Instant::now() + grace(&resources) + SETTLE;
     let mut rows = coach_rows(&resources, user.id, tenant_id).await;
     while rows.len() < 2 && Instant::now() < deadline {
         sleep(Duration::from_millis(100)).await;
@@ -766,7 +772,7 @@ async fn an_api_key_turn_raises_nothing() {
     let turn: Value = response.json().await.expect("turn json");
     assert_eq!(turn["assistant"]["message"]["content"], REPLY, "{turn}");
 
-    sleep(UNSEEN_REPLY_GRACE + SETTLE).await;
+    sleep(grace(&resources) + SETTLE).await;
     let rows = coach_rows(&resources, user.id, tenant_id).await;
     assert!(rows.is_empty(), "an API-key turn raises nothing: {rows:?}");
 }

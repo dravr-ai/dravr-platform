@@ -50,7 +50,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dravr_tronc::dates::{Elapsed, Timestamp};
+use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, DEFAULT_LOCALE, KEY_COMMITMENT_ACTIVITY_ANY, KEY_COMMITMENT_MET,
     KEY_COMMITMENT_MISSED, KEY_COMMITMENT_PARTIAL, KEY_COMMITMENT_PUSH_TITLE,
@@ -69,7 +69,9 @@ use uuid::Uuid;
 
 use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
 use crate::services::messaging_ingress::addressing::reply_recipient;
-use pierre_services::messaging_broadcast::proactive_text;
+use pierre_services::messaging_broadcast::{
+    channel_allows_proactive, proactive_text, session_last_inbound,
+};
 use pierre_services::personal_thread::athlete_last_wrote_in_app;
 
 #[cfg(feature = "client-notifications")]
@@ -78,50 +80,9 @@ use pierre_notifications::{
     DispatchRequest, NotificationService, PushTier, TenantId as CommTenantId,
 };
 
-/// Meta's re-engagement window for `WhatsApp` and Messenger. Outside it a plain
-/// text send is rejected, so the verdict waits instead.
-const REENGAGEMENT_WINDOW: Elapsed = Elapsed::hours(24);
-
 /// Route label reported on the `commitment.reported` notify event when the
 /// verdict went out as an app push rather than into a chat.
 const PUSH_ROUTE: &str = "push";
-
-/// Whether an unsolicited message may be sent on this channel right now.
-///
-/// `last_inbound` is the athlete's last message on the exact session the
-/// promise was made in — per-session and not per-user, because one athlete can
-/// hold a DM plus a group chat on the same channel and only one of them may be
-/// open.
-///
-/// A missing or unparseable `last_inbound` reads as closed on the windowed
-/// channels: silently failing a send is worse than waiting a tick.
-#[must_use]
-pub fn channel_allows_proactive(
-    channel: ChannelType,
-    last_inbound: Option<Timestamp>,
-    now: Timestamp,
-) -> bool {
-    match channel {
-        // Bot-initiated messages are unrestricted for a user who started the bot.
-        ChannelType::Telegram | ChannelType::Slack | ChannelType::Discord => true,
-        // Meta's 24-hour customer-service window.
-        // LIMITATION(registre#832): `ChannelType::WhatsApp` has no template send.
-        ChannelType::WhatsApp | ChannelType::Messenger => {
-            last_inbound.is_some_and(|at| now - at < REENGAGEMENT_WINDOW)
-        }
-    }
-}
-
-/// The athlete's last inbound message on a messaging session row — the
-/// `last_inbound` [`channel_allows_proactive`] reads. Only an inbound message
-/// touches the session, so its `last_message_at` is that instant; `None` when
-/// the row carries none that parses, which the window reads as closed.
-pub(crate) fn session_last_inbound(session: &Value) -> Option<Timestamp> {
-    session
-        .get("last_message_at")
-        .and_then(Value::as_str)
-        .and_then(|raw| Timestamp::parse_from_rfc3339(raw).ok())
-}
 
 /// Where a verdict resolved to.
 struct ChannelRoute {

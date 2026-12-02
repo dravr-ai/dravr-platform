@@ -34,6 +34,9 @@ pub struct ServerTimeouts {
     /// runtime policy rows an admin edit changes may get before the next request
     /// re-reads them (positive).
     pub settings_poll_interval_secs: Option<u64>,
+    /// `PIERRE_UNSEEN_REPLY_GRACE_SECS`: how long an in-app reply may sit
+    /// unread before the athlete is told of it elsewhere (positive).
+    pub unseen_reply_grace_secs: Option<u64>,
 }
 
 impl ServerTimeouts {
@@ -47,6 +50,7 @@ impl ServerTimeouts {
             home_route_provider_read_secs: positive("PIERRE_HOME_ROUTE_PROVIDER_READ_SECS"),
             revalidation_timeout_secs: positive("PIERRE_REVALIDATION_TIMEOUT_SECS"),
             settings_poll_interval_secs: positive("PIERRE_SETTINGS_POLL_INTERVAL_SECS"),
+            unseen_reply_grace_secs: positive("PIERRE_UNSEEN_REPLY_GRACE_SECS"),
         }
     }
 }

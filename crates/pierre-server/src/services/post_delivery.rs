@@ -15,7 +15,7 @@
 //!   post ran.
 //! - **On a DM**: the messaging DM they last wrote from, among those whose
 //!   channel may be written to unprompted right now
-//!   ([`channel_allows_proactive`] — Meta's 24-hour window on `WhatsApp` and
+//!   ([`channel_allows_proactive`](pierre_services::messaging_broadcast::channel_allows_proactive) — Meta's 24-hour window on `WhatsApp` and
 //!   Messenger). A DM whose window is closed is *held*: no turn runs for it,
 //!   and the caller says so.
 //!
@@ -50,7 +50,7 @@ use pierre_core::models::{PostPurpose, TenantId};
 use pierre_notifications::triggers as notification_triggers;
 use pierre_providers::ai_scope::Provenance;
 use pierre_services::locale::{resolve_channel_locale, resolve_user_locale};
-use pierre_services::messaging_broadcast::resolve_linked_targets;
+use pierre_services::messaging_broadcast::{dm_windows, OpenDmSession};
 use pierre_services::personal_thread::{
     find_personal_thread, resolve_personal_thread, PersonalForge,
 };
@@ -61,7 +61,6 @@ use uuid::Uuid;
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
 use crate::services::backfill_delivery::{ChannelDelivery, InAppDelivery, ResolvedRoute};
-use crate::services::commitment_reporter::{channel_allows_proactive, session_last_inbound};
 use crate::services::conversation_title::fresh_title_fallback;
 use crate::services::messaging_ingress::block_render::{render_reply, RenderedReply};
 use crate::services::messaging_ingress::surface::messaging_render_profile;
@@ -182,6 +181,25 @@ pub(crate) struct OpenDm {
 }
 
 impl OpenDm {
+    /// The DM a platform post goes to, from the shared selection; `None` when
+    /// its session carries no id or conversation.
+    fn of(dm: OpenDmSession) -> Option<Self> {
+        let session_id = dm.session.get("id").and_then(Value::as_str)?.to_owned();
+        let conversation_id = dm
+            .session
+            .get("pierre_conversation_id")
+            .and_then(Value::as_str)?
+            .to_owned();
+        Some(Self {
+            session_id,
+            conversation_id,
+            channel_type: dm.target.channel_type,
+            recipient: dm.target.recipient_id,
+            channel_tenant_id: dm.target.tenant_id,
+            last_inbound: dm.last_inbound,
+        })
+    }
+
     /// The Pierre conversation the DM's turns are stored in.
     pub(crate) fn conversation_id(&self) -> &str {
         &self.conversation_id
@@ -577,55 +595,16 @@ pub(crate) async fn linked_dms(
     athlete: PostAthlete,
     now: Timestamp,
 ) -> LinkedDms {
-    let messaging = resources.common.repos.messaging.as_ref();
-    let mut open: Vec<OpenDm> = Vec::new();
-    let mut held: Vec<ChannelType> = Vec::new();
-    for target in resolve_linked_targets(messaging, athlete.user_id).await {
-        let channel_str = target.channel_type.to_string();
-        // A DM's session is stored under the athlete's own tenant, never the
-        // bot's; `None` is the DM's empty chat id.
-        let session = match messaging
-            .get_session_by_channel_identity(
-                athlete.tenant_id,
-                &channel_str,
-                &target.recipient_id,
-                None,
-            )
-            .await
-        {
-            Ok(Some(session)) => session,
-            Ok(None) => continue,
-            Err(e) => {
-                warn!(error = %e, channel = %channel_str, "Platform post: DM session lookup failed");
-                continue;
-            }
-        };
-        let last_inbound = session_last_inbound(&session);
-        if !channel_allows_proactive(target.channel_type, last_inbound, now) {
-            info!(channel = %channel_str, "Platform post: the DM's window is closed");
-            held.push(target.channel_type);
-            continue;
-        }
-        let (Some(session_id), Some(conversation_id)) = (
-            session.get("id").and_then(Value::as_str),
-            session
-                .get("pierre_conversation_id")
-                .and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        open.push(OpenDm {
-            session_id: session_id.to_owned(),
-            conversation_id: conversation_id.to_owned(),
-            channel_type: target.channel_type,
-            recipient: target.recipient_id,
-            channel_tenant_id: target.tenant_id,
-            last_inbound,
-        });
-    }
+    let windows = dm_windows(
+        resources.common.repos.messaging.as_ref(),
+        athlete.user_id,
+        athlete.tenant_id,
+        now,
+    )
+    .await;
     LinkedDms {
-        open: open.into_iter().max_by_key(|dm| dm.last_inbound),
-        held,
+        open: windows.open.and_then(OpenDm::of),
+        held: windows.held,
     }
 }
 

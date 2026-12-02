@@ -15,6 +15,12 @@
 //! [`send_to_linked_channels`] is that resolution, written once. Callers supply
 //! only the body, as a closure over the link's locale, so a user linked on two
 //! channels with two locales gets each in their own language from one call.
+//!
+//! A message that should reach the person once — a notification — goes
+//! instead to the one DM they last wrote from while its window is open
+//! ([`dm_windows`], [`send_to_last_open_dm`]): the rule every platform post
+//! and notice shares, with Meta's 24-hour window
+//! ([`channel_allows_proactive`]).
 
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -24,6 +30,7 @@ use std::sync::Arc;
 use dravr_canot::channel::MessagingChannel;
 use dravr_canot::rich_text::{parse_markdown, render_rich_text};
 use dravr_canot::turn::ConversationTurnId;
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_contremaitre::messaging_strings::DEFAULT_LOCALE;
 use pierre_core::models::messaging::{ChannelConfig, ChannelType, MessageContent, OutgoingMessage};
 use pierre_core::models::TenantId;
@@ -247,6 +254,170 @@ where
     }
 
     delivered
+}
+
+/// Meta's re-engagement window for `WhatsApp` and Messenger: outside it a text
+/// the platform starts is refused.
+const REENGAGEMENT_WINDOW: Elapsed = Elapsed::hours(24);
+
+/// Whether a message the platform starts may be sent on `channel` at `now`,
+/// the person having last written there at `last_inbound`.
+///
+/// `last_inbound` is the person's last message on the exact session the send
+/// would go to — per session and not per user, because one person can hold a
+/// DM plus a group chat on the same channel and only one of them may be open.
+///
+/// A missing `last_inbound` reads as closed on the windowed channels: a send
+/// that bounces is worse than one that waits.
+#[must_use]
+pub fn channel_allows_proactive(
+    channel: ChannelType,
+    last_inbound: Option<Timestamp>,
+    now: Timestamp,
+) -> bool {
+    match channel {
+        // Bot-initiated messages are unrestricted for a user who started the bot.
+        ChannelType::Telegram | ChannelType::Slack | ChannelType::Discord => true,
+        // Meta's 24-hour customer-service window.
+        // LIMITATION(registre#832): `ChannelType::WhatsApp` has no template send.
+        ChannelType::WhatsApp | ChannelType::Messenger => {
+            last_inbound.is_some_and(|at| now - at < REENGAGEMENT_WINDOW)
+        }
+    }
+}
+
+/// The person's last inbound message on a messaging session row — the
+/// `last_inbound` [`channel_allows_proactive`] reads. Only an inbound message
+/// touches the session, so its `last_message_at` is that instant; `None` when
+/// the row carries none that parses, which the window reads as closed.
+#[must_use]
+pub fn session_last_inbound(session: &Value) -> Option<Timestamp> {
+    session
+        .get("last_message_at")
+        .and_then(Value::as_str)
+        .and_then(|raw| Timestamp::parse_from_rfc3339(raw).ok())
+}
+
+/// A linked DM the platform may write into now: the link, the DM's session
+/// row, and when the person last wrote there.
+#[derive(Debug, Clone)]
+pub struct OpenDmSession {
+    /// The link that addresses the DM.
+    pub target: LinkedChannelTarget,
+    /// The DM's messaging session row; it carries an `id` and a
+    /// `pierre_conversation_id`.
+    pub session: Value,
+    /// When the person last wrote on the DM.
+    pub last_inbound: Option<Timestamp>,
+}
+
+/// A person's linked DMs as a platform message sees them at one instant.
+#[derive(Debug, Clone, Default)]
+pub struct DmWindows {
+    /// The DM they last wrote from, among those the platform may write into
+    /// unprompted: the one place a platform message goes.
+    pub open: Option<OpenDmSession>,
+    /// The channels whose DM may not be written into unprompted now: the
+    /// window closed.
+    pub held: Vec<ChannelType>,
+}
+
+/// `user_id`'s linked DMs at `now`: the one they last wrote from among those
+/// whose channel may be written to unprompted, and the channels a closed
+/// window holds.
+///
+/// A DM's session is stored under the person's own tenant (`person_tenant`),
+/// never the bot's. A link with no DM session, or whose session carries no id
+/// or conversation, is neither open nor held: no DM was ever opened there.
+pub async fn dm_windows(
+    messaging: &dyn MessagingRepository,
+    user_id: Uuid,
+    person_tenant: TenantId,
+    now: Timestamp,
+) -> DmWindows {
+    let mut open: Vec<OpenDmSession> = Vec::new();
+    let mut held: Vec<ChannelType> = Vec::new();
+    for target in resolve_linked_targets(messaging, user_id).await {
+        let channel_str = target.channel_type.to_string();
+        // `None` is the DM's empty chat id.
+        let session = match messaging
+            .get_session_by_channel_identity(person_tenant, &channel_str, &target.recipient_id, None)
+            .await
+        {
+            Ok(Some(session)) => session,
+            Ok(None) => continue,
+            Err(e) => {
+                warn!(error = %e, channel = %channel_str, "DM session lookup failed");
+                continue;
+            }
+        };
+        let last_inbound = session_last_inbound(&session);
+        if !channel_allows_proactive(target.channel_type, last_inbound, now) {
+            info!(channel = %channel_str, "the DM's window is closed");
+            held.push(target.channel_type);
+            continue;
+        }
+        let addressable = session.get("id").and_then(Value::as_str).is_some()
+            && session
+                .get("pierre_conversation_id")
+                .and_then(Value::as_str)
+                .is_some();
+        if addressable {
+            open.push(OpenDmSession {
+                target,
+                session,
+                last_inbound,
+            });
+        }
+    }
+    DmWindows {
+        open: open.into_iter().max_by_key(|dm| dm.last_inbound),
+        held,
+    }
+}
+
+/// Send a localized text into the one DM `user_id` last wrote from among those
+/// open now ([`dm_windows`]), and report whether it was delivered.
+///
+/// A platform message reaches a person once, in the chat they are using — not
+/// on every app they ever linked, where one copy lands per app and a
+/// Messenger or `WhatsApp` copy past its window bounces. `false` when no DM is
+/// open or the send failed, both logged.
+pub async fn send_to_last_open_dm<F>(
+    messaging: &dyn MessagingRepository,
+    adapters: &dyn ChannelAdapterFactory,
+    user_id: Uuid,
+    person_tenant: TenantId,
+    body_for_locale: F,
+) -> bool
+where
+    F: Fn(&str) -> String,
+{
+    let windows = dm_windows(messaging, user_id, person_tenant, Timestamp::now()).await;
+    let Some(dm) = windows.open else {
+        info!(held = ?windows.held, "no open DM for a proactive send");
+        return false;
+    };
+    let target = &dm.target;
+    let channel_str = target.channel_type.to_string();
+    let Some((adapter, config)) = resolve_target_sender(messaging, adapters, target).await else {
+        return false;
+    };
+    let outgoing = proactive_text(
+        target.channel_type,
+        target.recipient_id.clone(),
+        body_for_locale(&target.locale),
+    );
+    match adapter.send(&outgoing, &config).await {
+        Ok(_) => {
+            info!(channel = %channel_str, "Proactive message sent on the last open DM");
+            true
+        }
+        Err(e) => {
+            warn!(error = %e, channel = %channel_str, "Proactive channel send failed");
+            false
+        }
+    }
 }
 
 /// Resolve the adapter and config of the bot that posts into `target`'s chat.

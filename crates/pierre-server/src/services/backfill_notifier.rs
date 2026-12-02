@@ -101,7 +101,7 @@ use crate::services::backfill_delivery::{
     PURPOSE_BACKFILL_COMPLETE, PURPOSE_PROVIDER_REAUTH,
 };
 use crate::services::backfill_window::read_warmed_window;
-use crate::services::commitment_reporter::{channel_allows_proactive, session_last_inbound};
+use pierre_services::messaging_broadcast::{channel_allows_proactive, session_last_inbound};
 use crate::services::messaging_ingress::addressing::reply_recipient;
 use crate::services::messaging_ingress::block_render::{render_reply, RenderedReply};
 use crate::services::messaging_ingress::outbound_retry::{

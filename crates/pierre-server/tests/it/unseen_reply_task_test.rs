@@ -31,10 +31,9 @@ mod queued {
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_mcp_server::services::unseen_reply::{
-        queue_unseen_reply, UnseenReply, UNSEEN_REPLY_PATH,
+        queue_unseen_reply, unseen_reply_grace, UnseenReply, UNSEEN_REPLY_PATH,
     };
     use pierre_notifications::models::Notification;
-    use pierre_notifications::triggers::UNSEEN_REPLY_GRACE;
     use pierre_notifications::TenantId as CommereTenantId;
     use pierre_services::channel_adapters::ChannelAdapterFactory;
     use serde_json::Value;
@@ -229,7 +228,9 @@ mod queued {
         )
         .unwrap()
         .epoch_millis();
-        let grace = i64::try_from(UNSEEN_REPLY_GRACE.as_millis()).unwrap();
+        let grace =
+            i64::try_from(unseen_reply_grace(&instance.resources.common.config.timeouts).as_millis())
+                .unwrap();
         assert!(
             due - before >= grace - 1_000 && due - before <= grace + 5_000,
             "the check is due once the grace has passed, {} ms out",

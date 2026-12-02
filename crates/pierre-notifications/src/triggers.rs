@@ -30,7 +30,6 @@
 
 use pierre_core::transport::TransportPolicy;
 use std::sync::Arc;
-use std::time::Duration;
 
 use pierre_core::models::{NotificationRoom, NotificationScreen};
 use serde_json::{json, Map, Value};
@@ -245,14 +244,6 @@ pub async fn trigger_fitness_improvement(
 // ============================================================================
 // Agent Triggers (bypass frequency cap)
 // ============================================================================
-
-/// How long an agent's in-app reply may sit unread before
-/// [`trigger_agent_message`] is raised for it.
-///
-/// Both apps advance the thread's read marker the moment a reply lands on a
-/// thread the athlete is looking at; a reply still unread once this has
-/// passed was not seen, and is the one worth a push.
-pub const UNSEEN_REPLY_GRACE: Duration = Duration::from_secs(5);
 
 /// Trigger notification when an agent sends a message to an athlete.
 pub async fn trigger_agent_message(

@@ -697,6 +697,10 @@ pub(crate) fn placeholder_llm_chain() -> LlmChain {
     LlmChain::parse(&format!("gemini={PLACEHOLDER_LLM_MODEL}"))
 }
 
+/// How long a test server lets an in-app reply sit unread before it tells
+/// the athlete of it.
+pub(crate) const TEST_UNSEEN_REPLY_GRACE_SECS: u64 = 5;
+
 /// The config every test server runs with unless the test supplies its own.
 #[must_use]
 pub(crate) fn test_server_config() -> ServerConfig {
@@ -714,6 +718,9 @@ pub(crate) fn test_server_config() -> ServerConfig {
         activity_fetch_limit: 100,
         ..ServerConfig::default()
     };
+    // Production waits two minutes before telling the athlete of an unread
+    // reply; a test that waits it out reads the grace off the server's config.
+    config.timeouts.unseen_reply_grace_secs = Some(TEST_UNSEEN_REPLY_GRACE_SECS);
     refuse_unnamed_provider_endpoints(&mut config);
     config
 }

@@ -1,5 +1,5 @@
 // ABOUTME: The messaging sink for dispatched notifications — the third sink beside persist and push
-// ABOUTME: Renders through the messaging-strings registry and sends on every channel the user linked
+// ABOUTME: Renders through the messaging-strings registry and sends into the one DM the user last wrote from
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -17,6 +17,11 @@
 //! frequency cap) and this only decides *where else* it goes. Because it hangs
 //! off `dispatch` rather than off one caller, every category that raises a
 //! notification reaches messaging at once.
+//!
+//! It tells the person once, in the DM they last wrote from while its window
+//! is open ([`send_to_last_open_dm`]) — never on every app they linked, which
+//! put one copy in each (`WhatsApp` and Messenger both pinged for one missed
+//! reply) and bounced every Messenger copy past Meta's 24-hour window.
 
 use std::fmt;
 use std::sync::Arc;
@@ -25,15 +30,16 @@ use async_trait::async_trait;
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_NOTIFICATION_CHANNEL_BODY,
 };
+use pierre_core::models::TenantId;
 use pierre_database::RepositoryRegistry;
 use pierre_notifications::{DispatchRequest, NotificationChannelSink};
 use tracing::debug;
 
 use crate::channel_adapters::ChannelAdapterFactory;
-use crate::messaging_broadcast::send_to_linked_channels;
+use crate::messaging_broadcast::send_to_last_open_dm;
 
-/// Delivers accepted notifications on every messaging channel the target user
-/// has linked, in that link's locale.
+/// Delivers accepted notifications into the one DM the target user last wrote
+/// from while its window is open, in that link's locale.
 pub struct MessagingChannelSink {
     /// Repository registry — supplies the channel-link and channel-config rows.
     repos: Arc<RepositoryRegistry>,
@@ -73,17 +79,16 @@ impl MessagingChannelSink {
 #[async_trait]
 impl NotificationChannelSink for MessagingChannelSink {
     async fn deliver(&self, request: &DispatchRequest) -> usize {
-        // The notification's tenant does not scope the send: a user's links
-        // are theirs whichever bot's tenant stores them, and a link made
-        // through the deployment bot lives under the bot's tenant, not the
-        // athlete's personal one.
+        // The links are read by user, whichever bot's tenant stores them; the
+        // DM sessions live under the person's own tenant, the notification's.
         let title = request.title.clone();
         let body = request.body.clone();
 
-        let delivered = send_to_linked_channels(
+        let delivered = send_to_last_open_dm(
             self.repos.messaging.as_ref(),
             self.adapters.as_ref(),
             request.user_id,
+            TenantId::from_uuid(request.tenant_id.as_uuid()),
             |locale| {
                 self.strings
                     .render(KEY_NOTIFICATION_CHANNEL_BODY, locale, &[&title, &body])
@@ -96,8 +101,8 @@ impl NotificationChannelSink for MessagingChannelSink {
             category = %request.category,
             notification_type = %request.notification_type,
             delivered,
-            "Notification fanned out to linked messaging channels"
+            "Notification sent to the last open DM"
         );
-        delivered
+        usize::from(delivered)
     }
 }

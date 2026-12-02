@@ -22,13 +22,14 @@ use pierre_config::environment::{
 use pierre_core::config::fitness::{FitnessConfig, WeatherApiConfig};
 use secrecy::{ExposeSecret, SecretString};
 
-const TIMEOUT_VARS: [&str; 6] = [
+const TIMEOUT_VARS: [&str; 7] = [
     "PIERRE_MCP_TASK_FAST_PATH_MS",
     "MESSAGING_TURN_WATCHDOG_SECS",
     "PIERRE_HOME_ROUTE_ANSWER_SECS",
     "PIERRE_HOME_ROUTE_PROVIDER_READ_SECS",
     "PIERRE_REVALIDATION_TIMEOUT_SECS",
     "PIERRE_SETTINGS_POLL_INTERVAL_SECS",
+    "PIERRE_UNSEEN_REPLY_GRACE_SECS",
 ];
 
 #[test]
@@ -136,6 +137,7 @@ fn startup_captures_the_sciotte_service_and_admin_settings() {
     env::set_var("PIERRE_HOME_ROUTE_PROVIDER_READ_SECS", " 12 ");
     env::set_var("PIERRE_REVALIDATION_TIMEOUT_SECS", "90");
     env::set_var("PIERRE_SETTINGS_POLL_INTERVAL_SECS", "0");
+    env::set_var("PIERRE_UNSEEN_REPLY_GRACE_SECS", "120");
     assert_eq!(
         ServerTimeouts::from_env(),
         ServerTimeouts {
@@ -145,6 +147,7 @@ fn startup_captures_the_sciotte_service_and_admin_settings() {
             home_route_provider_read_secs: Some(12),
             revalidation_timeout_secs: Some(90),
             settings_poll_interval_secs: None,
+            unseen_reply_grace_secs: Some(120),
         }
     );
     env::set_var("PIERRE_SETTINGS_POLL_INTERVAL_SECS", "45");

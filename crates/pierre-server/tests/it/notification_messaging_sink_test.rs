@@ -1,5 +1,5 @@
 // ABOUTME: The notification dispatcher's third sink — an athlete who lives in chat finally gets told
-// ABOUTME: Asserts the fan-out fires only on accepted notifications, per link, in that link's locale
+// ABOUTME: Asserts the sink fires only on accepted notifications, into the one DM last written from
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -20,7 +20,11 @@
 //!   user has, in that link's own locale, which is what makes the sink's
 //!   registry render locale-correct per channel — including a link made
 //!   through the deployment bot, which is stored under the bot's tenant rather
-//!   than the athlete's (carnet#439), and is sent by that bot.
+//!   than the athlete's (carnet#439), and is sent by that bot;
+//! - where a notification goes: the one DM the athlete last wrote from while
+//!   its window is open (`dm_windows`), never every app they linked — a
+//!   missed reply pinged `WhatsApp` and Messenger at once, and every
+//!   Messenger copy past Meta's 24-hour window bounced.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
@@ -41,8 +45,12 @@ mod sink_tests {
         NotificationEvent, NotificationService, PushTier, SuppressionReason,
         TenantId as CommTenantId,
     };
+    use dravr_tronc::dates::{Elapsed, Timestamp};
+    use pierre_core::models::TenantId;
+    use pierre_database::backends::CreateSessionParams;
+    use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_services::messaging_broadcast::{
-        resolve_linked_targets, resolve_target_sender, LinkedChannelTarget,
+        dm_windows, resolve_linked_targets, resolve_target_sender, LinkedChannelTarget,
     };
     use pierre_services::notification_channel_sink::MessagingChannelSink;
     use serde_json::json;
@@ -500,5 +508,112 @@ mod sink_tests {
             targets.is_empty(),
             "an athlete with no channel link has nowhere to be messaged: {targets:?}"
         );
+    }
+
+    /// Link `channel` for `user` under `tenant`, and open its DM session last
+    /// written to at `last_inbound`.
+    async fn linked_dm(
+        resources: &ServerContext,
+        tenant: TenantId,
+        user: Uuid,
+        channel: &str,
+        last_inbound: Timestamp,
+    ) {
+        let messaging = resources.common.repos.messaging.as_ref();
+        let recipient = format!("{channel}-dm-user");
+        messaging
+            .create_channel_link(&CreateChannelLinkParams {
+                id: &Uuid::new_v4().to_string(),
+                tenant_id: tenant,
+                user_id: &user.to_string(),
+                channel_type: channel,
+                channel_user_id: &recipient,
+                display_name: Some("Test Athlete"),
+            })
+            .await
+            .unwrap();
+        let session_id = Uuid::new_v4().to_string();
+        messaging
+            .create_session(&CreateSessionParams {
+                id: &session_id,
+                user_id: &user.to_string(),
+                tenant_id: tenant,
+                channel_type: channel,
+                channel_user_id: &recipient,
+                channel_conversation_id: None,
+                pierre_conversation_id: Some(&format!("{channel}-thread")),
+            })
+            .await
+            .unwrap();
+        backdate_session(&resources.agent.database, &session_id, last_inbound).await;
+    }
+
+    /// Set when a session's athlete last wrote: `touch_session` only ever
+    /// stamps "now", and a window has to be tested shut as well as open.
+    async fn backdate_session(db: &Database, session_id: &str, last_message_at: Timestamp) {
+        const SQL: &str = "UPDATE messaging_sessions SET last_message_at = $1 WHERE id = $2";
+        match db.backend() {
+            DatabaseBackend::SQLite(inner) => {
+                sqlx::query(SQL)
+                    .bind(last_message_at.to_rfc3339())
+                    .bind(session_id)
+                    .execute(inner.pool())
+                    .await
+                    .unwrap();
+            }
+            #[cfg(feature = "postgresql")]
+            DatabaseBackend::PostgreSQL(inner) => {
+                sqlx::query(SQL)
+                    .bind(last_message_at)
+                    .bind(session_id)
+                    .execute(inner.pool())
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+
+    /// A notification goes to one DM: the one the athlete last wrote from
+    /// among those whose window is open. A Messenger DM silent for a day and
+    /// more is held, not sent to; once `WhatsApp`'s window shuts too, Telegram
+    /// — never windowed — is the one.
+    #[tokio::test]
+    async fn a_notification_goes_to_the_last_open_dm_only() {
+        let resources = create_test_server_resources().await.unwrap();
+        let (user, _token) = create_test_tenant(&resources, "sink_one_dm@example.com")
+            .await
+            .unwrap();
+        let tenant = resources
+            .common
+            .repos
+            .tenants
+            .list_for_user(user.id)
+            .await
+            .unwrap()
+            .first()
+            .unwrap()
+            .id;
+        let now = Timestamp::now();
+        let hours_ago = |hours: i64| now - Elapsed::hours(hours);
+        linked_dm(&resources, tenant, user.id, "messenger", hours_ago(2) - Elapsed::hours(28)).await;
+        linked_dm(&resources, tenant, user.id, "whatsapp", hours_ago(1)).await;
+        linked_dm(&resources, tenant, user.id, "telegram", hours_ago(3)).await;
+        let messaging = resources.common.repos.messaging.as_ref();
+
+        let windows = dm_windows(messaging, user.id, tenant, now).await;
+        let open = windows.open.expect("an open DM");
+        assert_eq!(open.target.channel_type, ChannelType::WhatsApp, "the DM last written from");
+        assert_eq!(windows.held, vec![ChannelType::Messenger], "past its window, held");
+
+        let a_day_later = now + Elapsed::hours(24);
+        let windows = dm_windows(messaging, user.id, tenant, a_day_later).await;
+        assert_eq!(
+            windows.open.map(|dm| dm.target.channel_type),
+            Some(ChannelType::Telegram),
+            "with both Meta windows shut, the one chat never windowed"
+        );
+        let mut held = windows.held;
+        held.sort_by_key(ToString::to_string);
+        assert_eq!(held, vec![ChannelType::Messenger, ChannelType::WhatsApp]);
     }
 }

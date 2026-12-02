@@ -1,4 +1,4 @@
-// ABOUTME: Notifies the athlete of an in-app reply they did not see, once a short grace has passed
+// ABOUTME: Notifies the athlete of an in-app reply they did not see, once a grace of two minutes has passed
 // ABOUTME: A Cloud Tasks task named after the reply on the turns queue, or a local timer where turns run in-process
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -9,9 +9,15 @@
 //! A reply lands on the athlete's screen when they are looking at the thread,
 //! and both apps then advance the read marker past it: notifying them of it
 //! is one more inbox row and push for every question they ask. So the check
-//! waits [`UNSEEN_REPLY_GRACE`] and notifies only while the reply is still
+//! waits [`unseen_reply_grace`] and notifies only while the reply is still
 //! unread — the athlete left the thread, hid the tab or locked the phone
-//! before it arrived.
+//! before it arrived, and has not come back since.
+//!
+//! The grace is two minutes, not seconds: a long turn tells the athlete they
+//! may leave, and on dev (2026-12-02) every web reply notified was read 19 s
+//! to 5 min after it landed, each by an athlete who switched tabs and came
+//! back. A five-second grace sent each of those a chat message about a reply
+//! already waiting on the screen they returned to.
 //!
 //! The wait cannot live in the process on Cloud Run: the request that
 //! produced the reply has answered by then, and under `cpu_idle` nothing runs
@@ -25,10 +31,12 @@
 //! created.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{NotificationRoom, TenantId};
-use pierre_notifications::triggers::{trigger_agent_message_in_room, UNSEEN_REPLY_GRACE};
+use pierre_config::timeouts::ServerTimeouts;
+use pierre_notifications::triggers::trigger_agent_message_in_room;
 use serde::{Deserialize, Serialize};
 use tokio::time;
 use tracing::{info, warn};
@@ -37,6 +45,26 @@ use uuid::Uuid;
 use crate::mcp::resources::ServerContext;
 use crate::services::cloud_tasks::TaskCreated;
 use crate::services::turn_runner::{schedule_after, CloudTasksRunner};
+
+/// How long an in-app reply may sit unread before the athlete is told of it,
+/// when `PIERRE_UNSEEN_REPLY_GRACE_SECS` names no other.
+pub const DEFAULT_UNSEEN_REPLY_GRACE_SECS: u64 = 120;
+
+/// How long an in-app reply may sit unread before the athlete is told of it,
+/// on a server under `timeouts`.
+///
+/// Both apps advance the thread's read marker the moment a reply lands on a
+/// thread the athlete is looking at, and again when they come back to it; a
+/// reply still unread once this has passed was not seen, and is the one
+/// worth telling them of.
+#[must_use]
+pub fn unseen_reply_grace(timeouts: &ServerTimeouts) -> Duration {
+    Duration::from_secs(
+        timeouts
+            .unseen_reply_grace_secs
+            .unwrap_or(DEFAULT_UNSEEN_REPLY_GRACE_SECS),
+    )
+}
 
 /// The route the task is delivered to.
 pub const UNSEEN_REPLY_PATH: &str = "/internal/chat/unseen-reply";
@@ -92,7 +120,7 @@ impl UnseenReplyCheck {
     }
 }
 
-/// Queue the check for `reply`, due once [`UNSEEN_REPLY_GRACE`] has passed.
+/// Queue the check for `reply`, due once [`unseen_reply_grace`] has passed.
 ///
 /// On the Cloud Tasks runner the task is created before this returns, inside
 /// the request that produced the reply; the runner never holds the grace as
@@ -107,13 +135,14 @@ pub async fn queue_unseen_reply(resources: &Arc<ServerContext>, reply: UnseenRep
         hold_in_process(resources, reply);
         return;
     };
-    if !queue_task(runner, &reply).await {
+    let grace = unseen_reply_grace(&resources.common.config.timeouts);
+    if !queue_task(runner, &reply, grace).await {
         check_at_once(resources, &reply).await;
     }
 }
 
 /// Create the check's task; `false`, having said why, when none was created.
-async fn queue_task(runner: &CloudTasksRunner, reply: &UnseenReply) -> bool {
+async fn queue_task(runner: &CloudTasksRunner, reply: &UnseenReply, grace: Duration) -> bool {
     // The delivery route is mounted by the messaging router alone.
     if !cfg!(feature = "client-messaging") {
         warn!("no unseen-reply route in this build; checking the reply at once");
@@ -128,7 +157,7 @@ async fn queue_task(runner: &CloudTasksRunner, reply: &UnseenReply) -> bool {
             &task_id,
             UNSEEN_REPLY_PATH,
             body,
-            schedule_after(UNSEEN_REPLY_GRACE),
+            schedule_after(grace),
         )
         .await;
     task_created(&task_id, created)
@@ -176,10 +205,11 @@ async fn check_at_once(resources: &ServerContext, reply: &UnseenReply) {
 fn hold_in_process(resources: &Arc<ServerContext>, reply: UnseenReply) {
     let turns = Arc::clone(&resources.common.turns);
     let drain = turns.drain_token();
+    let grace = unseen_reply_grace(&resources.common.config.timeouts);
     let resources = Arc::clone(resources);
     turns.spawn(async move {
         tokio::select! {
-            () = time::sleep(UNSEEN_REPLY_GRACE) => {}
+            () = time::sleep(grace) => {}
             () = drain.cancelled() => {}
         }
         check_at_once(&resources, &reply).await;
