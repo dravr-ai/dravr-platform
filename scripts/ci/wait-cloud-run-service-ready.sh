@@ -111,7 +111,7 @@ set -euo pipefail
 # The fixed dev Cloud Run services; the labelled session-read services are discovered
 # beside them (see the header). Every deploy workflow reaches both through this
 # script, and the test harness pins which jobs must call it.
-DEV_SERVICE_SUFFIXES=(api frontend photograveur sciotte)
+DEV_SERVICE_SUFFIXES=(api frontend photograveur sciotte overpass)
 # The label every session-read service carries (infra/environments/dev), read and
 # sign-in alike. deploy-satellite-cloud-run.yml's `also_label` deploys the same
 # set, so the two must name the same label: a service it deploys that this
