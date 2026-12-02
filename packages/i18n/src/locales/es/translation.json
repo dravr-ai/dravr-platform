@@ -3080,6 +3080,10 @@
       "notImported": "No importadas: {0}",
       "progress": "{0} de {1} actividades leídas",
       "stopped": "Importación detenida · {0} importadas"
+    },
+    "garminRelayConsent": {
+      "title": "Entrenamientos de Garmin a través de {0}",
+      "intro": "Si registras tus entrenamientos con un reloj o un ciclocomputador Garmin, {0} los envía a Dravr. Igual que con una conexión de Garmin, Dravr te pide permiso antes de que un agente de IA los lea. {0} se conecta en cualquier caso."
     }
   },
   "humanCoach": {
@@ -5024,9 +5028,10 @@
       "title": "Uso de tus datos por la IA",
       "blurb": "Algunos servicios te permiten elegir si tu agente de IA puede leer sus datos. Retirar el consentimiento detiene el uso por la IA al instante: tus datos siguen visibles en la app y la conexión sigue activa.",
       "label": "Permitir que mi agente de IA lea los datos de {{provider}}",
+      "relayedThrough": "Vale para los entrenamientos de {{provider}} que llegan a Dravr a través de {{relays}}.",
       "withdraw": "Retirar el uso por la IA",
       "withdrawn": "Uso por la IA retirado. Tu agente ya no lee los datos de {{provider}}.",
-      "allowed": "Uso por la IA permitido. Tu agente vuelve a leer los datos de {{provider}}.",
+      "allowed": "Uso por la IA permitido. Tu agente lee los datos de {{provider}} desde ahora.",
       "failed": "No se pudo actualizar tu consentimiento de IA. Inténtalo de nuevo.",
       "sensitive": {
         "title": "Registros de salud sensibles",
@@ -5054,6 +5059,9 @@
         "memoryLabelAgentOnly": "Permitir que mi agente use su memoria y mis notas: lo que le dije, mis objetivos y preferencias. Esto también permite que mi agente de Dravr lea mis registros de salud íntima (seguimiento del ciclo, salud mental y reproductiva). Las apps de IA que conecto a Dravr, como Claude o ChatGPT, nunca acceden a nada de esto."
       }
     },
+    "connectConsent": {
+      "optional": "Opcional"
+    },
     "garminConsent": {
       "title": "Antes de conectar Garmin",
       "intro": "Elige qué puede hacer Dravr con tus datos de Garmin. Puedes conectarte sin marcar ninguna casilla y cambiar ambas en cualquier momento en Privacidad y datos.",
@@ -5065,9 +5073,10 @@
       "continue": "Continuar"
     },
     "garminRelayConsent": {
-      "title": "Tus entrenamientos de Garmin",
-      "intro": "Los entrenamientos que registra un dispositivo Garmin y llegan a Dravr a través de este servicio necesitan tu consentimiento antes de que un agente de IA los lea. Puedes conectarte sin marcar la casilla y cambiarlo en cualquier momento en Privacidad y datos.",
-      "aiLabel": "Permitir que mi agente de IA lea los entrenamientos que registra mi dispositivo Garmin"
+      "title": "Entrenamientos de Garmin a través de {{provider}}",
+      "intro": "Si registras tus entrenamientos con un reloj o un ciclocomputador Garmin, {{provider}} los envía a Dravr. Igual que con una conexión de Garmin, Dravr te pide permiso antes de que un agente de IA los lea. {{provider}} se conecta en cualquier caso.",
+      "aiHint": "Sin este permiso, sigues viendo estos entrenamientos en Dravr, pero tu agente los deja fuera de sus respuestas. Puedes cambiarlo en cualquier momento en Privacidad y datos.",
+      "coachNote": "Esto vale para los entrenamientos que registras tú. Cada atleta al que entrenas da su propio consentimiento en sus ajustes de Privacidad y datos."
     },
     "transferConsent": {
       "title": "Entrenamientos enviados a tus servicios",
@@ -5705,6 +5714,8 @@
     "intervalsCloseModalAria": "Cerrar la ventana de conexión de Intervals.icu",
     "intervalsConnectAction": "Conectar",
     "intervalsConnectTitle": "Conectar Intervals.icu",
+    "intervalsConnected": "Intervals.icu conectado.",
+    "intervalsConnectedAs": "Intervals.icu conectado como {{name}}.",
     "intervalsHideApiKey": "Ocultar la clave de API",
     "intervalsLinkFailed": "No se pudo vincular Intervals.icu. Comprueba tu clave API e inténtalo de nuevo.",
     "intervalsShowApiKey": "Mostrar la clave de API",

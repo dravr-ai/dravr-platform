@@ -3080,6 +3080,10 @@
       "notImported": "Not imported: {0}",
       "progress": "{0} of {1} activities read",
       "stopped": "Import stopped · {0} imported"
+    },
+    "garminRelayConsent": {
+      "title": "Garmin workouts through {0}",
+      "intro": "If you record with a Garmin watch or bike computer, {0} passes those workouts on to Dravr. As with a Garmin connection, Dravr asks for your OK before an AI agent reads them. {0} connects either way."
     }
   },
   "humanCoach": {
@@ -5024,9 +5028,10 @@
       "title": "AI use of your data",
       "blurb": "Some services let you choose whether your AI agent may read their data. Withdrawing stops AI use at once: your data stays visible in the app and the connection stays active.",
       "label": "Let my AI agent read {{provider}} data",
+      "relayedThrough": "Covers the {{provider}} workouts that reach Dravr through {{relays}}.",
       "withdraw": "Withdraw AI use",
       "withdrawn": "AI use withdrawn. Your agent no longer reads {{provider}} data.",
-      "allowed": "AI use allowed. Your agent reads {{provider}} data again.",
+      "allowed": "AI use allowed. Your agent reads {{provider}} data from now on.",
       "failed": "Could not update your AI consent. Please try again.",
       "sensitive": {
         "title": "Sensitive health records",
@@ -5054,6 +5059,9 @@
         "memoryLabelAgentOnly": "Let my agent use its memory and my notes: what I told it, my goals and preferences. This also lets my Dravr agent read my intimate health records (cycle tracking, mental and reproductive health). AI apps I connect to Dravr, such as Claude or ChatGPT, never read any of these."
       }
     },
+    "connectConsent": {
+      "optional": "Optional"
+    },
     "garminConsent": {
       "title": "Before you connect Garmin",
       "intro": "Choose what Dravr may do with your Garmin data. You can connect without ticking either box and change both at any time in Privacy & Data.",
@@ -5065,9 +5073,10 @@
       "continue": "Continue"
     },
     "garminRelayConsent": {
-      "title": "Your Garmin workouts",
-      "intro": "Workouts a Garmin device records that reach Dravr through this service need your consent before an AI agent reads them. You can connect without ticking the box and change it at any time in Privacy & Data.",
-      "aiLabel": "Let my AI agent read the workouts my Garmin device records"
+      "title": "Garmin workouts through {{provider}}",
+      "intro": "If you record with a Garmin watch or bike computer, {{provider}} passes those workouts on to Dravr. As with a Garmin connection, Dravr asks for your OK before an AI agent reads them. {{provider}} connects either way.",
+      "aiHint": "Without it, you still see these workouts in Dravr, but your agent leaves them out of its answers. You can change this at any time in Privacy & Data.",
+      "coachNote": "This covers the workouts you record yourself. Each athlete you train gives their own consent in their Privacy & Data settings."
     },
     "transferConsent": {
       "title": "Workouts sent to your services",
@@ -5705,6 +5714,8 @@
     "intervalsCloseModalAria": "Close Intervals.icu link modal",
     "intervalsConnectAction": "Connect",
     "intervalsConnectTitle": "Connect Intervals.icu",
+    "intervalsConnected": "Intervals.icu connected.",
+    "intervalsConnectedAs": "Intervals.icu connected as {{name}}.",
     "intervalsHideApiKey": "Hide API key",
     "intervalsLinkFailed": "Could not link Intervals.icu. Check your API key and try again.",
     "intervalsShowApiKey": "Show API key",

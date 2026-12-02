@@ -3080,6 +3080,10 @@
       "notImported": "Non importées : {0}",
       "progress": "{0} activités lues sur {1}",
       "stopped": "Import arrêté · {0} importées"
+    },
+    "garminRelayConsent": {
+      "title": "Entraînements Garmin via {0}",
+      "intro": "Si tu enregistres tes entraînements avec une montre ou un compteur de vélo Garmin, {0} les transmet à Dravr. Comme pour une connexion Garmin, Dravr te demande ton accord avant qu’un agent IA les lise. {0} se connecte dans tous les cas."
     }
   },
   "humanCoach": {
@@ -5024,9 +5028,10 @@
       "title": "Utilisation de tes données par l’IA",
       "blurb": "Certains services te laissent choisir si ton agent IA peut lire leurs données. Retirer ton consentement arrête l’utilisation par l’IA immédiatement : tes données restent visibles dans l’app et la connexion reste active.",
       "label": "Autoriser mon agent IA à lire les données {{provider}}",
+      "relayedThrough": "Vaut pour les entraînements {{provider}} qui arrivent dans Dravr via {{relays}}.",
       "withdraw": "Retirer l’accès de l’IA",
-      "withdrawn": "Accès de l’IA retiré. Votre agent ne lit plus les données {{provider}}.",
-      "allowed": "Accès de l’IA autorisé. Votre agent lit de nouveau les données {{provider}}.",
+      "withdrawn": "Accès de l’IA retiré. Ton agent ne lit plus les données {{provider}}.",
+      "allowed": "Accès de l’IA autorisé. Ton agent lit les données {{provider}} dès maintenant.",
       "failed": "Impossible de mettre à jour ton consentement IA. Réessaie.",
       "sensitive": {
         "title": "Dossiers de santé sensibles",
@@ -5054,6 +5059,9 @@
         "memoryLabelAgentOnly": "Autoriser mon agent à utiliser sa mémoire et mes notes : ce que je lui ai dit, mes objectifs et mes préférences. Cela permet aussi à mon agent Dravr de lire mes dossiers de santé intime (suivi du cycle, santé mentale et reproductive). Les applications d’IA que je connecte à Dravr, comme Claude ou ChatGPT, n’y ont jamais accès."
       }
     },
+    "connectConsent": {
+      "optional": "Facultatif"
+    },
     "garminConsent": {
       "title": "Avant de connecter Garmin",
       "intro": "Choisis ce que Dravr peut faire de tes données Garmin. Tu peux te connecter sans cocher aucune case et changer les deux en tout temps dans Confidentialité et données.",
@@ -5065,9 +5073,10 @@
       "continue": "Continuer"
     },
     "garminRelayConsent": {
-      "title": "Tes entraînements Garmin",
-      "intro": "Les entraînements enregistrés par un appareil Garmin qui arrivent dans Dravr par ce service demandent ton consentement avant qu’un agent IA les lise. Tu peux te connecter sans cocher la case et changer d’avis en tout temps dans Confidentialité et données.",
-      "aiLabel": "Autoriser mon agent IA à lire les entraînements enregistrés par mon appareil Garmin"
+      "title": "Entraînements Garmin via {{provider}}",
+      "intro": "Si tu enregistres tes entraînements avec une montre ou un compteur de vélo Garmin, {{provider}} les transmet à Dravr. Comme pour une connexion Garmin, Dravr te demande ton accord avant qu’un agent IA les lise. {{provider}} se connecte dans tous les cas.",
+      "aiHint": "Sans cette autorisation, tu vois quand même ces entraînements dans Dravr, mais ton agent les laisse de côté dans ses réponses. Tu peux changer ce choix en tout temps dans Confidentialité et données.",
+      "coachNote": "Cela vaut pour les entraînements que tu enregistres toi-même. Chaque athlète que tu entraînes donne son propre accord dans ses réglages Confidentialité et données."
     },
     "transferConsent": {
       "title": "Entraînements envoyés à tes services",
@@ -5705,6 +5714,8 @@
     "intervalsCloseModalAria": "Fermer la fenêtre de connexion Intervals.icu",
     "intervalsConnectAction": "Connecter",
     "intervalsConnectTitle": "Connecter Intervals.icu",
+    "intervalsConnected": "Intervals.icu connecté.",
+    "intervalsConnectedAs": "Intervals.icu connecté en tant que {{name}}.",
     "intervalsHideApiKey": "Masquer la clé API",
     "intervalsLinkFailed": "Impossible de relier Intervals.icu. Vérifie ta clé API et réessaie.",
     "intervalsShowApiKey": "Afficher la clé API",

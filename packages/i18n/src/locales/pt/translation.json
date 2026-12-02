@@ -3080,6 +3080,10 @@
       "notImported": "Não importadas: {0}",
       "progress": "{0} de {1} atividades lidas",
       "stopped": "Importação interrompida · {0} importadas"
+    },
+    "garminRelayConsent": {
+      "title": "Treinos do Garmin através de {0}",
+      "intro": "Se você registra treinos com um relógio ou ciclocomputador Garmin, o {0} os repassa ao Dravr. Assim como em uma conexão com o Garmin, o Dravr pede sua permissão antes que um agente de IA os leia. A conexão com o {0} acontece de qualquer forma."
     }
   },
   "humanCoach": {
@@ -5024,9 +5028,10 @@
       "title": "Uso dos seus dados pela IA",
       "blurb": "Alguns serviços permitem que você escolha se o seu agente de IA pode ler os dados deles. Retirar o consentimento interrompe o uso pela IA na hora: seus dados continuam visíveis no app e a conexão continua ativa.",
       "label": "Permitir que meu agente de IA leia os dados de {{provider}}",
+      "relayedThrough": "Vale para os treinos de {{provider}} que chegam ao Dravr através de {{relays}}.",
       "withdraw": "Retirar o uso pela IA",
       "withdrawn": "Uso pela IA retirado. Seu agente não lê mais os dados de {{provider}}.",
-      "allowed": "Uso pela IA permitido. Seu agente volta a ler os dados de {{provider}}.",
+      "allowed": "Uso pela IA permitido. Seu agente lê os dados de {{provider}} a partir de agora.",
       "failed": "Não foi possível atualizar seu consentimento de IA. Tente novamente.",
       "sensitive": {
         "title": "Registros de saúde sensíveis",
@@ -5054,6 +5059,9 @@
         "memoryLabelAgentOnly": "Permitir que meu agente use a memória dele e minhas notas: o que eu disse a ele, meus objetivos e preferências. Isso também permite que meu agente Dravr leia meus registros de saúde íntima (acompanhamento do ciclo, saúde mental e reprodutiva). Os apps de IA que conecto ao Dravr, como Claude ou ChatGPT, nunca acessam nada disso."
       }
     },
+    "connectConsent": {
+      "optional": "Opcional"
+    },
     "garminConsent": {
       "title": "Antes de conectar o Garmin",
       "intro": "Escolha o que o Dravr pode fazer com seus dados do Garmin. Você pode se conectar sem marcar nenhuma caixa e mudar as duas a qualquer momento em Privacidade e dados.",
@@ -5065,9 +5073,10 @@
       "continue": "Continuar"
     },
     "garminRelayConsent": {
-      "title": "Seus treinos do Garmin",
-      "intro": "Os treinos que um dispositivo Garmin registra e que chegam ao Dravr por este serviço precisam do seu consentimento antes que um agente de IA os leia. Você pode se conectar sem marcar a caixa e mudar isso a qualquer momento em Privacidade e dados.",
-      "aiLabel": "Permitir que meu agente de IA leia os treinos que meu dispositivo Garmin registra"
+      "title": "Treinos do Garmin através de {{provider}}",
+      "intro": "Se você registra treinos com um relógio ou ciclocomputador Garmin, o {{provider}} os repassa ao Dravr. Assim como em uma conexão com o Garmin, o Dravr pede sua permissão antes que um agente de IA os leia. A conexão com o {{provider}} acontece de qualquer forma.",
+      "aiHint": "Sem essa permissão, você ainda vê esses treinos no Dravr, mas seu agente os deixa de fora das respostas. Você pode mudar isso a qualquer momento em Privacidade e dados.",
+      "coachNote": "Isso vale para os treinos que você registra por conta própria. Cada atleta que você treina dá o próprio consentimento nas configurações de Privacidade e dados da conta dele."
     },
     "transferConsent": {
       "title": "Treinos enviados aos seus serviços",
@@ -5705,6 +5714,8 @@
     "intervalsCloseModalAria": "Fechar a janela de ligação ao Intervals.icu",
     "intervalsConnectAction": "Ligar",
     "intervalsConnectTitle": "Ligar o Intervals.icu",
+    "intervalsConnected": "Intervals.icu ligado.",
+    "intervalsConnectedAs": "Intervals.icu ligado como {{name}}.",
     "intervalsHideApiKey": "Ocultar a chave de API",
     "intervalsLinkFailed": "Não foi possível ligar o Intervals.icu. Verifica a tua chave API e tenta de novo.",
     "intervalsShowApiKey": "Mostrar a chave de API",

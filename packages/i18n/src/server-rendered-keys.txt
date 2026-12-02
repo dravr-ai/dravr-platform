@@ -446,6 +446,8 @@ hosted.error.missingToken
 hosted.error.noticeRequired
 hosted.error.oauthStartFailed
 hosted.error.pageTitle
+hosted.garminRelayConsent.intro
+hosted.garminRelayConsent.title
 hosted.import.detailsInApp
 hosted.import.doneTitle
 hosted.import.notImported
@@ -1082,6 +1084,7 @@ providerDescription.synthetic_sleep
 providerDescription.terra
 providerDescription.trainingpeaks
 providerDescription.whoop
+providers.connectConsent.optional
 providers.garminConsent.aiHint
 providers.garminConsent.aiLabel
 providers.garminConsent.continue
@@ -1090,9 +1093,7 @@ providers.garminConsent.privacyLink
 providers.garminConsent.title
 providers.garminConsent.transferHint
 providers.garminConsent.transferLabel
-providers.garminRelayConsent.aiLabel
-providers.garminRelayConsent.intro
-providers.garminRelayConsent.title
+providers.garminRelayConsent.aiHint
 providers.import.garmin.failure.not_an_export
 providers.import.garmin.inProgress
 providers.import.garmin.intro
