@@ -14,9 +14,12 @@
 //! 1. **Nothing is created or reworded here.** A routine exists only once
 //!    its owner confirmed its card in Dravr. The list's description, the
 //!    `how_to_create` field of every list, and the refusal of a call that
-//!    carries anything but its own arguments ([`unsupported_arguments`]) all
-//!    say so in one fixed English text ([`SET_UP_IN_DRAVR`]), which the model
-//!    relays in the person's language.
+//!    asks for either all say so in one fixed English text
+//!    ([`SET_UP_IN_DRAVR`]), which the model relays in the person's
+//!    language. A tool that writes refuses every argument it does not take
+//!    ([`unsupported_arguments`]); a tool that only reads ignores one it
+//!    does not know, and refuses one that names a create or a reword
+//!    ([`asks_to_create_or_reword`]).
 //! 2. **One path with Settings.** A pause, a resume and a delete go through
 //!    [`user_routines::change`] and [`user_routines::remove`], and a built-in
 //!    through the runtime's [`BuiltinRoutines`](pierre_services::user_routines::BuiltinRoutines)
@@ -30,9 +33,10 @@
 //!    posted nothing, or the owner's own gates held it. "Nothing to report"
 //!    and "nothing could be read" are one value, so a human coach's model
 //!    cannot tell an athlete who stopped sharing from a quiet week.
-//! 5. **No athlete is named by a list.** A coach's routine about one athlete
-//!    says it is about an athlete and carries the coach's own title and
-//!    instruction; nothing of the athlete is read.
+//! 5. **Dravr names no athlete in a list.** A coach's routine about one
+//!    athlete says it is about an athlete, and nothing of the athlete is
+//!    read. Its title and instruction are the coach's own words and go out
+//!    as written, a name in them included (owner's ruling, 2026-12-02).
 //!
 //! The tools sit in the registry's `routines` category, which no chat turn
 //! is offered: in Dravr's own conversation the routine card stays the way.
@@ -348,6 +352,40 @@ pub(crate) fn unsupported_arguments(args: &Value, allowed: &[&str]) -> bool {
     }
 }
 
+/// The argument names that ask a read tool to create or reword a routine.
+const CREATE_OR_REWORD_ARGUMENTS: [&str; 12] = [
+    "action",
+    "create",
+    "days",
+    "do",
+    "edit",
+    "hour",
+    "instruction",
+    "prompt",
+    "reword",
+    "schedule",
+    "title",
+    "update",
+];
+
+/// Whether `args` ask a tool that only reads to create or reword a routine.
+///
+/// A read tool ignores an argument it does not know (`limit`, `format`,
+/// `until`): clients add those, and answering them with the way into Dravr
+/// would hide the list. Only an argument that names a create or a reword
+/// ([`CREATE_OR_REWORD_ARGUMENTS`]) is answered with it, as are arguments
+/// that are no object at all. The two tools that write refuse every argument
+/// they do not take ([`unsupported_arguments`]).
+pub(crate) fn asks_to_create_or_reword(args: &Value) -> bool {
+    match args {
+        Value::Null => false,
+        Value::Object(given) => given
+            .keys()
+            .any(|key| CREATE_OR_REWORD_ARGUMENTS.contains(&key.as_str())),
+        _ => true,
+    }
+}
+
 /// A refusal in the tool's error shape: a stable code, a reason and the
 /// words to relay.
 fn refused(code: &str, reason: &str, message: &str) -> ToolResult {
@@ -475,7 +513,7 @@ impl McpTool<dyn ToolRuntime> for ListRoutinesTool {
 }
 
 async fn list_routines(context: &ToolExecutionContext, args: &Value) -> AppResult<ToolResult> {
-    if unsupported_arguments(args, &[]) {
+    if asks_to_create_or_reword(args) {
         return set_up_in_dravr(context).await;
     }
     let repos = context.resources.repos();
@@ -823,9 +861,29 @@ mod tests {
             unsupported_arguments(&json!("create a routine"), &allowed),
             "bug: arguments that are no object are taken as the tool's own"
         );
+    }
+
+    #[test]
+    fn a_read_tool_ignores_an_argument_it_does_not_know_and_not_a_create() {
+        for ignored in ["limit", "format", "until", "cursor", "since"] {
+            assert!(
+                !asks_to_create_or_reword(&json!({ ignored: "anything" })),
+                "bug: a read tool answers `{ignored}` with the way into Dravr"
+            );
+        }
         assert!(
-            unsupported_arguments(&json!({ "title": "Sunday review" }), &[]),
-            "bug: the list takes a title as if it could create a routine"
+            !asks_to_create_or_reword(&Value::Null),
+            "bug: a read with no arguments is refused"
+        );
+        for asked in CREATE_OR_REWORD_ARGUMENTS {
+            assert!(
+                asks_to_create_or_reword(&json!({ "limit": 5, asked: "Sunday review" })),
+                "bug: a read tool takes `{asked}` as if it could create or reword a routine"
+            );
+        }
+        assert!(
+            asks_to_create_or_reword(&json!("create a routine")),
+            "bug: arguments that are no object are read as a plain list"
         );
     }
 

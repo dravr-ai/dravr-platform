@@ -561,15 +561,37 @@ pub async fn order_roster(
     Ok(ordered)
 }
 
+/// How many of the services `member` connected keep their data in Dravr by
+/// `terms`; none for a member who does not share, whose services are not
+/// read at all.
+fn kept_sources(terms: &dyn ProviderTerms, member: &RosterMember) -> usize {
+    if member.status != RosterAthleteStatus::Shared {
+        return 0;
+    }
+    member
+        .source_providers
+        .iter()
+        .filter(|provider| first_party_only(terms, provider, None))
+        .count()
+}
+
 /// Whether `member` shares, has connected services, and every one of them
 /// keeps its data in Dravr by `terms`.
 fn kept_in_dravr(terms: &dyn ProviderTerms, member: &RosterMember) -> bool {
-    member.status == RosterAthleteStatus::Shared
-        && !member.source_providers.is_empty()
-        && member
-            .source_providers
-            .iter()
-            .all(|provider| first_party_only(terms, provider, None))
+    !member.source_providers.is_empty()
+        && kept_sources(terms, member) == member.source_providers.len()
+}
+
+/// Whether `member` shares and connected at least one service that keeps its
+/// data in Dravr by `terms`.
+///
+/// Anything computed from such a member's training may rest on that service,
+/// so an outside client is served none of it (carnet#1794): only what comes
+/// from Dravr's own records about them. A member whose every service is kept
+/// ([`OrderedMember::kept_in_dravr`]) has one too.
+#[must_use]
+pub fn has_kept_source(terms: &dyn ProviderTerms, member: &RosterMember) -> bool {
+    kept_sources(terms, member) > 0
 }
 
 /// Cached sessions read per page while looking past withheld ones.

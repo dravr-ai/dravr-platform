@@ -17,7 +17,7 @@ use std::sync::Arc;
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp, Weekday};
 use pierre_auth::auth::DelegatedGrant;
-use pierre_core::constants::oauth::providers::INTERVALS_ICU;
+use pierre_core::constants::oauth::providers::{GARMIN, INTERVALS_ICU};
 use pierre_core::models::BREAK_BASELINE_PURPOSE;
 use pierre_core::models::{
     Activity, ActivityBuilder, ActivityFilter, CheckInCadence, CustomDraft, LeftOut, Routine,
@@ -1879,14 +1879,21 @@ async fn an_unusual_break_is_not_served_to_an_outside_client() {
     );
 }
 
-/// A routine a human coach built about one athlete, as its card creates it.
-async fn about_athlete(res: &ServerContext, casey: &Person, athlete: &Person) -> Routine {
+/// A routine a human coach built about one athlete, titled and worded as the
+/// coach wrote it, as its card creates it.
+async fn about_athlete(
+    res: &ServerContext,
+    casey: &Person,
+    athlete: &Person,
+    title: &str,
+    instruction: &str,
+) -> Routine {
     let repos = &res.common.repos;
     let draft = CustomDraft::try_new(
         Weekdays::of(&[Weekday::Mon]),
         7,
-        "Summarise the last seven days and tell me the one thing to raise.",
-        Some("Weekly look"),
+        instruction,
+        Some(title),
         RoutineScope::Athlete,
         false,
     )
@@ -1908,35 +1915,62 @@ async fn about_athlete(res: &ServerContext, casey: &Person, athlete: &Person) ->
     }
 }
 
+/// The owner's ruling of 2026-12-02: over MCP Dravr itself names no athlete
+/// in a list (`about` says "athlete", and there is no subject), and the
+/// coach's own title and instruction are returned as the coach wrote them,
+/// a name in them included. Nothing of the athlete is read to list it.
 #[tokio::test]
-async fn a_routine_about_an_athlete_names_nobody_over_mcp() {
+async fn a_coachs_own_title_and_instruction_go_out_as_written_and_about_names_nobody() {
+    const TITLE: &str = "Ana's weekly look";
+    const INSTRUCTION: &str = "Summarise Ana's last seven days and tell me what to raise.";
     let d = desk().await;
     let squad = squad(&d.res, "about-athlete").await;
     let ana = squad.athlete(&d.res, "Ana Able", true, true).await;
-    let weekly = about_athlete(&d.res, &squad.casey, &ana).await;
-
-    let list = call(
-        &d.app,
-        &grant(&d.res, &squad.casey),
-        "list_routines",
-        json!({}),
+    let weekly = about_athlete(&d.res, &squad.casey, &ana, TITLE, INSTRUCTION).await;
+    ran(
+        &d.res,
+        &weekly,
+        2,
+        RunOutcome::Posted,
+        &[],
+        LeftOut::default(),
     )
     .await;
+    let caseys = grant(&d.res, &squad.casey);
+
+    let list = call(&d.app, &caseys, "list_routines", json!({})).await;
 
     let row = listed_row(payload(&list), weekly.id)
         .unwrap_or_else(|| panic!("bug: a coach's routine about an athlete is not listed: {list}"));
     assert_eq!(
-        (&row["about"], &row["title"], &row["days"]),
-        (&json!("athlete"), &json!("Weekly look"), &json!(["mon"])),
-        "{row}"
+        (&row["title"], &row["instruction"]),
+        (&json!(TITLE), &json!(INSTRUCTION)),
+        "bug: the coach's own words are not returned as written: {row}"
+    );
+    assert_eq!(
+        (&row["about"], &row["days"]),
+        (&json!("athlete"), &json!(["mon"])),
+        "bug: `about` says more, or less, than that the routine is about an athlete: {row}"
     );
     assert!(
         row.get("subject").is_none(),
-        "bug: the list carries who the routine is about: {row}"
+        "bug: the list carries a field saying who the routine is about: {row}"
     );
+    // The roster name and the id are Dravr's to give, and it gives neither.
     assert!(
         !list.to_string().contains("Ana Able") && !list.to_string().contains(&ana.id.to_string()),
-        "bug: Dravr named a member to an outside AI tool through the list: {list}"
+        "bug: Dravr itself named a member to an outside AI tool through the list: {list}"
+    );
+    let findings = call(&d.app, &caseys, "get_routine_findings", json!({})).await;
+    let run = &payload(&findings)["runs"][0];
+    assert_eq!(
+        (&run["title"], &run["about"]),
+        (&json!(TITLE), &json!("athlete")),
+        "bug: a run does not carry the coach's own title as written: {findings}"
+    );
+    assert!(
+        !findings.to_string().contains("Ana Able"),
+        "bug: Dravr itself named a member through a run: {findings}"
     );
     assert_eq!(
         reads_of(&d.res, &ana, squad.group).await,
@@ -1950,7 +1984,14 @@ async fn stopped_sharing_reads_like_nothing_to_report() {
     let d = desk().await;
     let squad = squad(&d.res, "neutral").await;
     let ana = squad.athlete(&d.res, "Ana Able", true, true).await;
-    let weekly = about_athlete(&d.res, &squad.casey, &ana).await;
+    let weekly = about_athlete(
+        &d.res,
+        &squad.casey,
+        &ana,
+        "Weekly look",
+        "Summarise the last seven days and tell me the one thing to raise.",
+    )
+    .await;
     // One morning it found nothing to say; the next, after she stopped
     // sharing (or left, or had no data), it had nothing to work from.
     ran(
@@ -2013,6 +2054,230 @@ async fn stopped_sharing_reads_like_nothing_to_report() {
             "bug: a stored outcome (`{stored_word}`) reached an outside AI tool"
         );
     }
+}
+
+// ── An athlete with a service that keeps its data in Dravr ─────────────────
+
+/// An athlete of `squad` who shares and allowed AI tools, with Intervals.icu,
+/// which an outside tool may be shown, and Garmin, whose terms keep its data
+/// inside Dravr.
+async fn with_a_kept_source(res: &Arc<ServerContext>, squad: &Squad, name: &str) -> Person {
+    let athlete = squad.athlete(res, name, true, true).await;
+    seed_activities(res, &athlete, GARMIN, &[]).await;
+    athlete
+}
+
+/// The owner's ruling of 2026-12-02. A reason computed from training may
+/// rest on a service whose terms keep its data inside Dravr, so for an
+/// athlete who connected one, only a reason from Dravr's own records is
+/// served. With nothing servable left they are not named, they raise the
+/// count, and nothing is put on their record.
+#[tokio::test]
+async fn a_reason_from_training_is_not_served_for_an_athlete_with_a_kept_source() {
+    let d = desk().await;
+    let squad = squad(&d.res, "kept-source").await;
+    let mia = with_a_kept_source(&d.res, &squad, "Mia Mixed").await;
+    let ana = squad.athlete(&d.res, "Ana Able", true, true).await;
+    ran(
+        &d.res,
+        &squad.brief,
+        3,
+        RunOutcome::Posted,
+        &[
+            (mia.id, "deep_fatigue_streak"),
+            (ana.id, "deep_fatigue_streak"),
+        ],
+        LeftOut::default(),
+    )
+    .await;
+
+    let answered = call(
+        &d.app,
+        &grant(&d.res, &squad.casey),
+        "get_routine_findings",
+        json!({}),
+    )
+    .await;
+    let findings = payload(&answered);
+
+    let served: Vec<(&str, &str)> = findings["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            (
+                finding["athlete"].as_str().unwrap(),
+                finding["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        served,
+        [("Ana Able", "deep_fatigue_streak")],
+        "bug: an athlete with only readable sources is not named for a reason from training, \
+         or one with a kept source is: {answered}"
+    );
+    assert_eq!(
+        findings["left_out"],
+        json!(1),
+        "bug: the athlete whose only finding is withheld does not raise the count: {answered}"
+    );
+    assert!(
+        !answered.to_string().contains("Mia Mixed"),
+        "bug: an athlete with a kept source is named for a reason computed from training: \
+         {answered}"
+    );
+    assert_eq!(
+        reads_of(&d.res, &mia, squad.group).await,
+        [],
+        "bug: an athlete who was not named is recorded as read"
+    );
+    assert_eq!(
+        reads_of(&d.res, &ana, squad.group).await.len(),
+        1,
+        "bug: the athlete who was named has no line on their record"
+    );
+}
+
+#[tokio::test]
+async fn an_athlete_with_a_kept_source_is_named_for_what_dravr_itself_recorded() {
+    let d = desk().await;
+    let squad = squad(&d.res, "kept-source-plan").await;
+    let mia = with_a_kept_source(&d.res, &squad, "Mia Mixed").await;
+    // Two mornings: one reason from her plan, one from her training.
+    ran(
+        &d.res,
+        &squad.brief,
+        20,
+        RunOutcome::Posted,
+        &[(mia.id, "nothing_received")],
+        LeftOut::default(),
+    )
+    .await;
+    ran(
+        &d.res,
+        &squad.brief,
+        3,
+        RunOutcome::Posted,
+        &[(mia.id, "plan_ended")],
+        LeftOut::default(),
+    )
+    .await;
+
+    let answered = call(
+        &d.app,
+        &grant(&d.res, &squad.casey),
+        "get_routine_findings",
+        json!({}),
+    )
+    .await;
+    let findings = payload(&answered);
+
+    let served: Vec<(&str, &str)> = findings["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            (
+                finding["athlete"].as_str().unwrap(),
+                finding["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        served,
+        [("Mia Mixed", "plan_ended")],
+        "bug: an athlete with a kept source is not named for the one reason Dravr raised from \
+         its own records, or is served another: {answered}"
+    );
+    assert!(
+        !answered.to_string().contains("nothing_received"),
+        "bug: a reason computed from training reached an outside AI tool for an athlete with a \
+         kept source: {answered}"
+    );
+    assert_eq!(
+        findings["left_out"],
+        json!(0),
+        "bug: an athlete who is named is also counted as not covered: {answered}"
+    );
+    assert_eq!(
+        reads_of(&d.res, &mia, squad.group).await,
+        [(
+            "get_routine_findings".to_owned(),
+            RecordedTransport::Served(Transport::McpHttp)
+        )],
+        "bug: the athlete who was named has no line on their record"
+    );
+}
+
+// ── Arguments a read tool does not know ────────────────────────────────────
+
+#[tokio::test]
+async fn a_read_tool_ignores_an_argument_it_does_not_know() {
+    let d = desk().await;
+    let robin = person(&d.res, "robin@unknown-args.test", "Robin").await;
+    let legs = built(&d.res, &robin, "Legs check").await;
+    ran(
+        &d.res,
+        &legs,
+        2,
+        RunOutcome::Posted,
+        &[],
+        LeftOut::default(),
+    )
+    .await;
+    let robins = grant(&d.res, &robin);
+
+    let list = call(
+        &d.app,
+        &robins,
+        "list_routines",
+        json!({ "limit": 10, "format": "json" }),
+    )
+    .await;
+    assert!(
+        listed_row(payload(&list), legs.id).is_some(),
+        "bug: the list answers an argument it does not know with something other than the list: \
+         {list}"
+    );
+    let until = Timestamp::now().to_rfc3339();
+    let findings = call(
+        &d.app,
+        &robins,
+        "get_routine_findings",
+        json!({ "until": until, "limit": 5, "format": "toon" }),
+    )
+    .await;
+    assert_eq!(
+        payload(&findings)["runs"].as_array().map(Vec::len),
+        Some(1),
+        "bug: findings answer an argument they do not know with something other than the runs: \
+         {findings}"
+    );
+
+    // The two tools that write still refuse what they do not take.
+    for (tool, arguments) in [
+        (
+            "set_routine_state",
+            json!({ "routine_id": legs.id, "state": "paused", "limit": 10 }),
+        ),
+        (
+            "delete_routine",
+            json!({ "routine_id": legs.id, "format": "json" }),
+        ),
+    ] {
+        let answered = call(&d.app, &robins, tool, arguments).await;
+        assert_eq!(
+            refusal(&answered)["error_code"],
+            "set_up_in_dravr",
+            "bug: {tool} took an argument it does not know: {answered}"
+        );
+    }
+    assert_eq!(
+        stored(&d.res, &legs).await,
+        Some(legs),
+        "bug: a write carrying an argument it does not take still wrote"
+    );
 }
 
 // ── Routines that do not exist here ────────────────────────────────────────

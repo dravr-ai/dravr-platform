@@ -26,7 +26,10 @@
 //!    coaches, they share with the coach and allowed AI tools, their data is
 //!    not kept inside Dravr by a service's terms, the coach-read gate lets
 //!    the read through, and the reason is one this surface serves
-//!    ([`what_it_means`]). The rule applies whoever calls: the tool exists
+//!    ([`what_it_means`]). For an athlete who connected any service whose
+//!    terms keep its data inside Dravr, only a reason that comes from
+//!    Dravr's own records is served ([`from_dravr_records_alone`]): a reason
+//!    computed from their training may rest on that service. The rule applies whoever calls: the tool exists
 //!    for an AI tool outside Dravr.
 //! 4. **Everyone else is one number** ([`left_out`]): never who, never why.
 //!    It is present for every human coach, zero included.
@@ -54,7 +57,9 @@ use pierre_database::repositories::RunWithItems;
 use pierre_mcp_schema::PropertySchema;
 use pierre_providers::ai_scope;
 use pierre_services::coach_attention::AttentionKind;
-use pierre_services::coach_roster::{gather_roster, order_roster, roster_access, RosterAccess};
+use pierre_services::coach_roster::{
+    gather_roster, has_kept_source, order_roster, roster_access, RosterAccess,
+};
 use pierre_services::user_routines;
 use pierre_tools_core::ToolResult;
 use schemars::JsonSchema;
@@ -64,7 +69,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use super::{
-    outside_outcome, owner_of, set_up_in_dravr, unsupported_arguments, AboutView, OutsideOutcome,
+    asks_to_create_or_reword, outside_outcome, owner_of, set_up_in_dravr, AboutView, OutsideOutcome,
 };
 use crate::annotations::{annotations, Effect, Reach};
 use crate::coach_roster::gate_page_reads;
@@ -150,16 +155,47 @@ const fn what_it_means(kind: AttentionKind) -> Option<&'static str> {
     }
 }
 
+/// Whether a reason of `kind` is raised from Dravr's own records alone: the
+/// plan, a draft of it, a membership. Nothing a service the athlete connected
+/// supplied is read to raise it.
+///
+/// It decides what is served about an athlete with a service whose terms
+/// keep its data inside Dravr. A reason raised from sessions, load, a
+/// calendar or a connection's state may rest on that service. So may an
+/// unmatched figure: the check compares a reply with the athlete's data, and
+/// the reply was written from it. Every kind is named, so a new one is
+/// decided here before it compiles.
+const fn from_dravr_records_alone(kind: AttentionKind) -> bool {
+    match kind {
+        AttentionKind::PlanEnded
+        | AttentionKind::NewMemberNoPlan
+        | AttentionKind::PlanDraftWaiting => true,
+        AttentionKind::NothingReceived
+        | AttentionKind::DeepFatigueStreak
+        | AttentionKind::PlannedSessionsMissed
+        | AttentionKind::ProviderReconnect
+        | AttentionKind::UnverifiedFigure
+        | AttentionKind::UnusualBreak
+        | AttentionKind::ConsentRevoked => false,
+    }
+}
+
 /// The attention reason a stored spelling names; `None` for one this binary
 /// does not know.
 fn known_reason(stored: &str) -> Option<AttentionKind> {
     serde_json::from_value(Value::String(stored.to_owned())).ok()
 }
 
-/// What a stored reason means here: `None` for one this surface never
-/// serves, and for a spelling this binary does not know.
-fn served_reason(stored: &str) -> Option<&'static str> {
-    known_reason(stored).and_then(what_it_means)
+/// What a stored reason means here, for an athlete who has, or has not, a
+/// service whose terms keep its data inside Dravr (`kept_source`).
+///
+/// `None` for a reason this surface never serves, for one computed from a
+/// service's data when the athlete has a kept one, and for a spelling this
+/// binary does not know.
+fn served_reason(stored: &str, kept_source: bool) -> Option<&'static str> {
+    known_reason(stored)
+        .filter(|kind| !kept_source || from_dravr_records_alone(*kind))
+        .and_then(what_it_means)
 }
 
 /// Athletes these findings do not cover, as one number: never a cause.
@@ -322,9 +358,13 @@ async fn window_runs<'listed>(
     Ok((runs, truncated))
 }
 
-/// The athletes `runs` listed for a reason this surface serves, and every
-/// athlete they listed at all.
-fn listed_athletes(runs: &[WindowRun<'_>]) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
+/// The athletes `runs` listed for a reason this surface serves about them,
+/// and every athlete they listed at all. `kept` are the athletes with a
+/// service whose terms keep its data inside Dravr.
+fn listed_athletes(
+    runs: &[WindowRun<'_>],
+    kept: &BTreeSet<Uuid>,
+) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
     let mut served = BTreeSet::new();
     let mut all = BTreeSet::new();
     let items = runs.iter().flat_map(|run| run.read.items.iter());
@@ -336,7 +376,7 @@ fn listed_athletes(runs: &[WindowRun<'_>]) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
             );
         }
         all.insert(item.athlete_user_id);
-        if served_reason(&item.reason).is_some() {
+        if served_reason(&item.reason, kept.contains(&item.athlete_user_id)).is_some() {
             served.insert(item.athlete_user_id);
         }
     }
@@ -347,17 +387,19 @@ fn listed_athletes(runs: &[WindowRun<'_>]) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
 /// at [`MAX_FINDINGS`]; and whether any were cut.
 ///
 /// An athlete who is not in `names` has no entry, and no entry carries a
-/// reason this surface does not serve.
+/// reason this surface does not serve about that athlete (`kept` as in
+/// [`listed_athletes`]).
 fn named_findings(
     runs: &[WindowRun<'_>],
     names: &HashMap<Uuid, String>,
+    kept: &BTreeSet<Uuid>,
 ) -> (Vec<RoutineFinding>, bool) {
     let mut findings: Vec<(Timestamp, RoutineFinding)> = Vec::new();
     for run in runs {
         let routine_id = run.routine.id.to_string();
         let served = run.read.items.iter().filter_map(|item| {
             let name = names.get(&item.athlete_user_id)?;
-            let what = served_reason(&item.reason)?;
+            let what = served_reason(&item.reason, kept.contains(&item.athlete_user_id))?;
             Some((
                 item.listed_at,
                 RoutineFinding {
@@ -396,7 +438,17 @@ async fn roster_part(
     // Who the caller's AI tool is shown, before anyone is ordered, gated or
     // recorded as read.
     let (shown, not_shown_now) = gathered.included_by_coach_assistant();
-    let (served, listed) = listed_athletes(runs);
+    let terms = context.resources.provider_registry();
+    let outside: &dyn ProviderTerms = terms.as_ref();
+    // Decided from the services each athlete has connected now, before any
+    // reason of theirs is read as servable.
+    let kept: BTreeSet<Uuid> = shown
+        .members
+        .iter()
+        .filter(|member| has_kept_source(outside, member))
+        .map(|member| member.user_id)
+        .collect();
+    let (served, listed) = listed_athletes(runs, &kept);
     // An athlete with a stored item who is no longer shown is already in
     // `not_shown_now`, and one who left the roster is in no count: the
     // roster itself shows who is on it.
@@ -405,8 +457,6 @@ async fn roster_part(
         .into_iter()
         .filter(|member| listed.contains(&member.user_id))
         .partition(|member| served.contains(&member.user_id));
-    let terms = context.resources.provider_registry();
-    let outside: &dyn ProviderTerms = terms.as_ref();
     let ordered = order_roster(repos, candidates, Some(outside)).await?;
     let asked = ordered.len();
     let gated = gate_page_reads(repos, coach, ordered, TOOL_NAME).await?;
@@ -419,7 +469,7 @@ async fn roster_part(
         names.insert(member.member.user_id, member.name);
     }
     let withheld_now = without_served_reason.len() + asked.saturating_sub(names.len());
-    let (findings, truncated) = named_findings(runs, &names);
+    let (findings, truncated) = named_findings(runs, &names, &kept);
 
     // The newest run about the roster in the window: `runs` is newest first.
     let newest = runs
@@ -442,7 +492,7 @@ fn routine_findings(
     args: Value,
 ) -> Pin<Box<dyn Future<Output = AppResult<ToolResult>> + Send>> {
     Box::pin(async move {
-        if unsupported_arguments(&args, &["since"]) {
+        if asks_to_create_or_reword(&args) {
             return set_up_in_dravr(&context).await;
         }
         let window = Window::of(asked_since(&args)?, Timestamp::now());
@@ -674,25 +724,68 @@ mod tests {
     #[test]
     fn a_stopped_share_and_an_unusual_break_are_never_served_as_a_reason() {
         assert_eq!(
-            served_reason("consent_revoked"),
+            served_reason("consent_revoked", false),
             None,
             "bug: that an athlete stopped sharing is served to an outside AI tool"
         );
         assert_eq!(
-            served_reason("unusual_break"),
+            served_reason("unusual_break", false),
             None,
             "bug: an unusual break is served to an outside AI tool"
         );
         assert_eq!(
-            served_reason("a_reason_from_a_later_binary"),
+            served_reason("a_reason_from_a_later_binary", false),
             None,
             "bug: a reason this binary does not know is served"
         );
-        let missed = served_reason("planned_sessions_missed")
+        let missed = served_reason("planned_sessions_missed", false)
             .expect("bug: a missed-sessions finding is not served");
         assert!(
             !missed.chars().any(|c| c.is_ascii_digit()),
             "bug: what a reason means carries a figure nothing stored backs: {missed}"
         );
+    }
+
+    #[test]
+    fn an_athlete_with_a_kept_source_is_served_only_what_dravr_itself_recorded() {
+        let from_records = ["plan_ended", "new_member_no_plan", "plan_draft_waiting"];
+        let from_a_service = [
+            "nothing_received",
+            "deep_fatigue_streak",
+            "planned_sessions_missed",
+            "provider_reconnect",
+            "unverified_figure",
+        ];
+        for reason in from_records {
+            assert_eq!(
+                served_reason(reason, true),
+                served_reason(reason, false),
+                "bug: `{reason}`, which Dravr raises from its own records, is withheld for an \
+                 athlete with a kept source"
+            );
+            assert!(
+                served_reason(reason, true).is_some(),
+                "bug: `{reason}` is served to nobody"
+            );
+        }
+        for reason in from_a_service {
+            assert_eq!(
+                served_reason(reason, true),
+                None,
+                "bug: `{reason}`, which may rest on a service that keeps its data in Dravr, is \
+                 served for an athlete who has one"
+            );
+            assert!(
+                served_reason(reason, false).is_some(),
+                "bug: `{reason}` is no longer served for an athlete with only readable sources"
+            );
+        }
+        for never in ["unusual_break", "consent_revoked"] {
+            assert_eq!(
+                (served_reason(never, true), served_reason(never, false)),
+                (None, None),
+                "bug: `{never}` is served to an outside AI tool"
+            );
+        }
     }
 }
