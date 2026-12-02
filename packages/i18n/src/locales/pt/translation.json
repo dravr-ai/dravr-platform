@@ -1905,6 +1905,10 @@
       "invalid": "Fuso horário inválido. Indica um nome IANA, por exemplo `/timezone America/Toronto`.",
       "set": "Fuso horário definido para **{0}**. As horas de início das tuas atividades passam a aparecer neste fuso horário."
     },
+    "walk_parked": {
+      "accept": "Sim, vamos começar",
+      "offer": "Enquanto falávamos, pediu-me isto: {0}. Começamos agora?"
+    },
     "walk_plan_thread": "Esta conversa é para trabalhar no plano de {0}, por isso `{1}` não se usa aqui — usa-o na tua própria conversa comigo."
   },
   "common": {
@@ -3801,7 +3805,7 @@
     },
     "provider": {
       "reauth_required": "A tua ligação ao {0} expirou — não consigo aceder aos teus dados de momento. Liga novamente a tua conta aqui:\n\n{1}\n\nDepois de te reconectares, volta a perguntar-me.",
-      "reauth_required_no_link": "A tua ligação ao {0} expirou — não consigo aceder aos teus dados de momento. Liga novamente o {0} nas definições e volta a perguntar-me.",
+      "reauth_required_no_link": "A tua ligação ao {0} expirou — não consigo aceder aos teus dados de momento. Liga novamente o {0} e volta a perguntar-me.",
       "reauth_served": "A tua ligação ao {0} expirou, por isso já não recebo nada de novo do {0}. Liga novamente o {0} aqui:\n\n{1}",
       "reauth_served_no_link": "A tua ligação ao {0} expirou, por isso já não recebo nada de novo do {0}. Liga novamente o {0} para o recuperar.",
       "reauth_fallback_served": "Uma nota: o {0} continua a sincronizar por agora, mas a tua sessão no {0} expirou. Inicia sessão novamente no {0} aqui para continuar assim:\n\n{1}",

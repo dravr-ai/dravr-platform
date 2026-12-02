@@ -1905,6 +1905,10 @@
       "invalid": "Fuseau horaire invalide. Donne un nom IANA, par exemple : `/timezone America/Toronto`.",
       "set": "Fuseau horaire réglé sur **{0}**. Les heures de départ de tes activités s'afficheront désormais dans ce fuseau."
     },
+    "walk_parked": {
+      "accept": "Oui, on s'y met",
+      "offer": "Pendant qu'on parlait, tu m'as demandé ceci : {0}. On s'y met maintenant ?"
+    },
     "walk_plan_thread": "Ce fil sert à travailler sur le plan de {0}, alors `{1}` ne s'y lance pas — lance-le dans ta propre conversation avec moi."
   },
   "common": {
@@ -3801,7 +3805,7 @@
     },
     "provider": {
       "reauth_required": "La connexion à {0} a expiré — je ne peux pas récupérer tes données pour le moment. Reconnecte ton compte ici :\n\n{1}\n\nUne fois reconnecté, repose-moi ta question.",
-      "reauth_required_no_link": "La connexion à {0} a expiré — je ne peux pas récupérer tes données pour le moment. Reconnecte ton compte {0} depuis les réglages, puis repose-moi ta question.",
+      "reauth_required_no_link": "La connexion à {0} a expiré — je ne peux pas récupérer tes données pour le moment. Reconnecte ton compte {0}, puis repose-moi ta question.",
       "reauth_served": "Ta connexion à {0} a expiré : plus rien de nouveau ne m’arrive de {0}. Reconnecte {0} ici :\n\n{1}",
       "reauth_served_no_link": "Ta connexion à {0} a expiré : plus rien de nouveau ne m’arrive de {0}. Reconnecte {0} pour que ça reprenne.",
       "reauth_fallback_served": "Petite note : {0} se synchronise encore pour l'instant, mais ta connexion à {0} a expiré. Reconnecte-toi à {0} ici pour que ça continue :\n\n{1}",

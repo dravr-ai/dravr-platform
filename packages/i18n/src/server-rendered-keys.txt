@@ -286,6 +286,8 @@ commands.status.providers_none
 commands.timezone.description
 commands.timezone.invalid
 commands.timezone.set
+commands.walk_parked.accept
+commands.walk_parked.offer
 commands.walk_plan_thread
 dataAccess.letter.access
 dataAccess.letter.closing

@@ -1905,6 +1905,10 @@
       "invalid": "Invalid timezone. Provide an IANA name, e.g. `/timezone America/Toronto`.",
       "set": "Timezone set to **{0}**. Your activity start times will now display in this timezone."
     },
+    "walk_parked": {
+      "accept": "Yes, let's start",
+      "offer": "While we talked you asked me for this: {0}. Shall we start on it now?"
+    },
     "walk_plan_thread": "This thread is for working on {0}'s plan, so it doesn't run `{1}` — run it in your own conversation with me."
   },
   "common": {
@@ -3801,7 +3805,7 @@
     },
     "provider": {
       "reauth_required": "Your {0} connection has expired — I can't fetch your data right now. Reconnect here:\n\n{1}\n\nOnce reconnected, ask me again.",
-      "reauth_required_no_link": "Your {0} connection has expired — I can't fetch your data right now. Reconnect {0} from your settings, then ask me again.",
+      "reauth_required_no_link": "Your {0} connection has expired — I can't fetch your data right now. Reconnect {0}, then ask me again.",
       "reauth_served": "Your {0} connection has expired, so nothing new from {0} reaches me. Reconnect {0} here:\n\n{1}",
       "reauth_served_no_link": "Your {0} connection has expired, so nothing new from {0} reaches me. Reconnect {0} to bring it back.",
       "reauth_fallback_served": "One note: {0} is still syncing for now, but your {0} sign-in has expired. Sign in to {0} again here to keep it that way:\n\n{1}",

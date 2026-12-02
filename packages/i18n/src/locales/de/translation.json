@@ -1905,6 +1905,10 @@
       "invalid": "Ungültige Zeitzone. Gib einen IANA-Namen an, z. B. `/timezone America/Toronto`.",
       "set": "Zeitzone auf **{0}** gesetzt. Die Startzeiten deiner Aktivitäten werden jetzt in dieser Zeitzone angezeigt."
     },
+    "walk_parked": {
+      "accept": "Ja, fangen wir an",
+      "offer": "Während wir gesprochen haben, hast du mich darum gebeten: {0}. Sollen wir jetzt damit anfangen?"
+    },
     "walk_plan_thread": "Diese Unterhaltung ist für die Arbeit am Plan von {0} gedacht, deshalb läuft `{1}` hier nicht — nutze den Befehl in deiner eigenen Unterhaltung mit mir."
   },
   "common": {
@@ -3801,7 +3805,7 @@
     },
     "provider": {
       "reauth_required": "Deine Verbindung zu {0} ist abgelaufen — ich kann deine Daten gerade nicht abrufen. Verbinde dein Konto hier neu:\n\n{1}\n\nFrag mich nach der erneuten Verbindung noch einmal.",
-      "reauth_required_no_link": "Deine Verbindung zu {0} ist abgelaufen — ich kann deine Daten gerade nicht abrufen. Verbinde {0} in den Einstellungen neu und frag mich dann noch einmal.",
+      "reauth_required_no_link": "Deine Verbindung zu {0} ist abgelaufen — ich kann deine Daten gerade nicht abrufen. Verbinde {0} neu und frag mich dann noch einmal.",
       "reauth_served": "Deine Verbindung zu {0} ist abgelaufen, daher kommt von {0} nichts Neues mehr bei mir an. Verbinde {0} hier neu:\n\n{1}",
       "reauth_served_no_link": "Deine Verbindung zu {0} ist abgelaufen, daher kommt von {0} nichts Neues mehr bei mir an. Verbinde {0} neu, damit es weitergeht.",
       "reauth_fallback_served": "Kurzer Hinweis: {0} synchronisiert vorerst weiter, aber deine Anmeldung bei {0} ist abgelaufen. Melde dich hier erneut bei {0} an, damit das so bleibt:\n\n{1}",

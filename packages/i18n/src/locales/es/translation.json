@@ -1905,6 +1905,10 @@
       "invalid": "Zona horaria no válida. Indica un nombre IANA, por ejemplo `/timezone America/Toronto`.",
       "set": "Zona horaria establecida en **{0}**. Las horas de inicio de tus actividades se mostrarán ahora en esta zona horaria."
     },
+    "walk_parked": {
+      "accept": "Sí, empecemos",
+      "offer": "Mientras hablábamos me pediste esto: {0}. ¿Empezamos ahora?"
+    },
     "walk_plan_thread": "Este hilo es para trabajar en el plan de {0}, así que `{1}` no se usa aquí — úsalo en tu propia conversación conmigo."
   },
   "common": {
@@ -3801,7 +3805,7 @@
     },
     "provider": {
       "reauth_required": "Tu conexión con {0} ha expirado — no puedo recuperar tus datos en este momento. Vuelve a conectar tu cuenta aquí:\n\n{1}\n\nUna vez reconectado, vuelve a preguntarme.",
-      "reauth_required_no_link": "Tu conexión con {0} ha expirado — no puedo recuperar tus datos en este momento. Vuelve a conectar {0} desde los ajustes y pregúntame de nuevo.",
+      "reauth_required_no_link": "Tu conexión con {0} ha expirado — no puedo recuperar tus datos en este momento. Vuelve a conectar {0} y pregúntame de nuevo.",
       "reauth_served": "Tu conexión con {0} ha expirado, así que ya no me llega nada nuevo de {0}. Vuelve a conectar {0} aquí:\n\n{1}",
       "reauth_served_no_link": "Tu conexión con {0} ha expirado, así que ya no me llega nada nuevo de {0}. Vuelve a conectar {0} para recuperarlo.",
       "reauth_fallback_served": "Un apunte: {0} sigue sincronizándose por ahora, pero tu inicio de sesión en {0} ha expirado. Vuelve a iniciar sesión en {0} aquí para que siga así:\n\n{1}",
