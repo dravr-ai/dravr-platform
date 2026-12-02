@@ -12,10 +12,11 @@
 //! re-queuing a pending one queues nothing new. A routine an activity fires
 //! has no schedule and is never queued.
 //!
-//! Before it queues anything the reconcile gives every coach their brief and
+//! Before it queues anything the reconcile gives every coach their brief,
 //! keeps each coaching group's digest routine in step with the group's own
 //! digest mode, so a group switched on since the last run has a wake for its
-//! next Monday and one switched off costs none.
+//! next Monday and one switched off costs none, and gives every athlete who
+//! holds an unfinished commitment their verdict routine.
 
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppResult;
@@ -27,6 +28,7 @@ use uuid::Uuid;
 
 use super::{ReconcileOutcome, RoutineEngine};
 use crate::mcp::resources::ServerContext;
+use crate::services::commitment_verdict::ensure_commitment_routines;
 #[cfg(feature = "client-groups")]
 use crate::services::group_digest_routine::ensure_group_digests;
 use crate::services::morning_brief::ensure_morning_briefs;
@@ -63,6 +65,7 @@ impl RoutineEngine {
             &mut outcome,
         ))
         .await;
+        ensure_commitment_routines(&resources, now, &mut outcome).await;
         for tenant in tenants {
             self.reconcile_tenant(&resources, tenant.id, now, &mut outcome)
                 .await;

@@ -78,6 +78,19 @@ pub const BASELINE_NUDGE_HOUR: u32 = 9;
 /// morning's count told in the afternoon is no longer that morning's.
 const BASELINE_NUDGE_WINDOW_HOURS: u32 = 3;
 
+/// The local hour an athlete's commitment verdict goes out at (carnet#1795).
+///
+/// A commitment's window closes at the end of the athlete's local day, so
+/// this is the first civil morning after it; and it is the first whole hour
+/// after the check-in's own [`CHECK_IN_HOUR`], so the two never race for the
+/// same minute and the check-in's turn has usually just read the athlete's
+/// data.
+pub const COMMITMENT_VERDICT_HOUR: u32 = 9;
+
+/// How long after its slot a commitment verdict may still go out: past the
+/// morning it waits for the next one.
+const COMMITMENT_VERDICT_WINDOW_HOURS: u32 = 3;
+
 /// The local hour a group's weekly digest lands at on Monday, in the group's
 /// own zone (carnet#1795).
 pub const GROUP_DIGEST_HOUR: u32 = 8;
@@ -140,17 +153,25 @@ pub enum RoutineKind {
     /// text is written by the platform from the members' week, never by a
     /// model turn; the engine decides only when.
     GroupDigest,
+    /// The verdict on an athlete's commitments (carnet#1795): every morning
+    /// while they hold one still open or labeled, their due commitments are
+    /// counted against what they recorded and at most one verdict is sent.
+    /// Its text is written by the platform from the counts, never by a model
+    /// turn. It exists from the athlete's first commitment and rests,
+    /// paused, while they hold none.
+    CommitmentVerdict,
 }
 
 impl RoutineKind {
     /// Every kind.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::CheckIn,
         Self::MorningBrief,
         Self::Custom,
         Self::ActivityLanded,
         Self::BaselineNudge,
         Self::GroupDigest,
+        Self::CommitmentVerdict,
     ];
 
     /// The stored spelling. Persisted: rows carry it, so it never changes.
@@ -163,6 +184,7 @@ impl RoutineKind {
             Self::ActivityLanded => "activity_landed",
             Self::BaselineNudge => "baseline_nudge",
             Self::GroupDigest => "group_digest",
+            Self::CommitmentVerdict => "commitment_verdict",
         }
     }
 
@@ -185,6 +207,7 @@ impl RoutineKind {
             Self::ActivityLanded => Elapsed::ZERO,
             Self::BaselineNudge => Elapsed::hours(i64::from(BASELINE_NUDGE_WINDOW_HOURS)),
             Self::GroupDigest => Elapsed::hours(i64::from(GROUP_DIGEST_WINDOW_HOURS)),
+            Self::CommitmentVerdict => Elapsed::hours(i64::from(COMMITMENT_VERDICT_WINDOW_HOURS)),
         }
     }
 
@@ -192,12 +215,14 @@ impl RoutineKind {
     ///
     /// The landing reaction is not listed: it has no control of its own, the
     /// check-in cadence and the admin setting decide it. Nor is a group's
-    /// weekly digest: the group's digest mode is its control.
+    /// weekly digest: the group's digest mode is its control. Nor is the
+    /// commitment verdict: making and retracting a commitment are its
+    /// controls, and a pause would be one the athlete does not have today.
     #[must_use]
     pub const fn listed_to_owner(self) -> bool {
         match self {
             Self::CheckIn | Self::MorningBrief | Self::Custom | Self::BaselineNudge => true,
-            Self::ActivityLanded | Self::GroupDigest => false,
+            Self::ActivityLanded | Self::GroupDigest | Self::CommitmentVerdict => false,
         }
     }
 }
@@ -778,6 +803,45 @@ mod tests {
             !RoutineKind::GroupDigest.listed_to_owner(),
             "bug: a group's digest is listed among its owner's routines, with a pause the group's digest mode does not know"
         );
+    }
+
+    #[test]
+    fn a_commitment_verdict_reads_back_its_stored_spelling_and_stays_out_of_the_list() {
+        // Persisted: rows carry this spelling, and dravr-contremaitre's
+        // routine events name it.
+        assert_eq!(
+            RoutineKind::parse("commitment_verdict"),
+            Some(RoutineKind::CommitmentVerdict),
+            "bug: a verdict row no longer reads as one"
+        );
+        assert_eq!(
+            RoutineKind::CommitmentVerdict.as_str(),
+            "commitment_verdict",
+            "bug: the stored spelling changed under rows that carry it"
+        );
+        assert!(
+            !RoutineKind::CommitmentVerdict.listed_to_owner(),
+            "bug: the verdict routine is listed, with a pause the athlete does not have"
+        );
+    }
+
+    #[test]
+    fn a_commitment_verdict_is_a_morning_matter() -> TestResult {
+        let zone = montreal()?;
+        let daily =
+            Schedule::try_new(Weekdays::EVERY_DAY, COMMITMENT_VERDICT_HOUR).ok_or("no schedule")?;
+        let window = RoutineKind::CommitmentVerdict.window();
+        assert_eq!(
+            daily.current_or_next(&zone, local(&zone, 2026, 11, 24, 11, 59)?, window),
+            Some(local(&zone, 2026, 11, 24, 9, 0)?),
+            "bug: a 09:00 verdict is no longer open at 11:59"
+        );
+        assert_eq!(
+            daily.current_or_next(&zone, local(&zone, 2026, 11, 24, 12, 0)?, window),
+            Some(local(&zone, 2026, 11, 25, 9, 0)?),
+            "bug: a 09:00 verdict is still open at noon"
+        );
+        Ok(())
     }
 
     #[test]

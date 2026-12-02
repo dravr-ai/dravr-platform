@@ -781,6 +781,46 @@ async fn a_groups_digest_routine_is_not_in_its_owners_list() {
     );
 }
 
+/// The commitment verdict follows the athlete's commitments: its routine is
+/// not among their routines, and cannot be reached to pause or delete, which
+/// would be a control they do not have today.
+#[tokio::test]
+async fn the_commitment_verdicts_routine_is_not_in_the_list() {
+    let d = desk("verdict").await;
+    let built = d.built("Legs check").await;
+    let routines = &d.res.common.repos.routines;
+    routines
+        .wake_commitment_verdict(d.me.tenant, d.me.id, Timestamp::now())
+        .await
+        .unwrap();
+    let verdict = d.builtin(RoutineKind::CommitmentVerdict).await;
+
+    let list = d.list(&d.me.auth).await;
+
+    assert_eq!(
+        kinds(&list),
+        ["custom"],
+        "bug: the commitment verdict's routine is listed to its owner"
+    );
+    assert_eq!(
+        row(&list, built.id)["id"],
+        json!(built.id.to_string()),
+        "bug: hiding the verdict's routine hid what the owner built"
+    );
+    let (paused, body) = d
+        .patch(verdict.id, &d.me.auth, &json!({"paused": true}))
+        .await;
+    assert_eq!(
+        paused, 404,
+        "bug: the verdict's routine could be reached to pause it: {body}"
+    );
+    let (deleted, body) = d.delete(verdict.id, &d.me.auth).await;
+    assert_eq!(
+        deleted, 404,
+        "bug: the verdict's routine could be reached to delete it: {body}"
+    );
+}
+
 /// The reaction to a synced workout has no control of its own: its routine
 /// is not listed, and cannot be reached to pause, change or delete.
 #[tokio::test]

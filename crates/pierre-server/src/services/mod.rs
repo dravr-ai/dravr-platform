@@ -191,6 +191,11 @@ pub(crate) mod baseline_nudge;
 #[cfg(all(feature = "client-messaging", feature = "client-groups"))]
 pub(crate) mod group_digest_routine;
 
+/// The commitment verdict as a routine: one athlete's morning pass, and the
+/// routine kept in step with their commitments (carnet#1795).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod commitment_verdict;
+
 /// The claim on one firing of a routine: its day, or one landed activity
 /// (ADR-036).
 #[cfg(feature = "client-messaging")]
@@ -256,7 +261,7 @@ pub(crate) mod backfill_delivery;
 pub(crate) mod backfill_window;
 
 /// Spawns the coaching background workers (outcome evaluator, archetype
-/// aggregation, commitment sweep).
+/// aggregation, resumes).
 pub mod coaching_workers;
 
 /// Turns a commitment sweep's refresh request into background provider

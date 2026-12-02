@@ -972,7 +972,7 @@ fn spawn_background_workers(
     }
 
     // Coaching background workers: the outcome evaluator, archetype aggregation
-    // and the commitment sweep. Skipped for in-memory test servers.
+    // and the resumes. Skipped for in-memory test servers.
     {
         use pierre_mcp_server::start_coaching_workers;
         start_coaching_workers(&resources);

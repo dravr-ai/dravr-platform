@@ -31,8 +31,10 @@
 //!    unprompted posts a local day, counted across every sender that posts
 //!    through `PlatformPost`. Over it, the firing is held.
 //!
-//! One kind reads before gates 2 to 4: the unusual-break routine, which has
-//! nothing to say most mornings (the `nudge` child module).
+//! Two kinds read before gates 2 to 4: the unusual-break routine, which has
+//! nothing to say most mornings (the `nudge` child module), and the
+//! commitment verdict, which has something to say only once a window has
+//! closed (the `verdict` child module). The daily cap never holds a verdict.
 //!
 //! A coaching group's weekly digest (the `group` child module) fires on the
 //! group's own clock, not its owner's (the `clock` child module), and passes
@@ -117,6 +119,8 @@ mod nudge;
 mod reconcile;
 /// The events and the run a firing reports.
 mod report;
+/// The commitment verdict's firing: the look before the gates.
+mod verdict;
 
 use clock::Clock;
 pub use events::LandingReport;
@@ -353,6 +357,11 @@ impl RoutineEngine {
             // Boxed: the read behind it is as large as a routine's turn.
             return Box::pin(self.fire_nudge(&resources, &firing, now)).await;
         }
+        if routine.kind == RoutineKind::CommitmentVerdict {
+            // It looks before the gates too: a morning with nothing due
+            // sleeps, and only one with something to say waits its turn.
+            return Box::pin(self.fire_verdict(&resources, &firing, now)).await;
+        }
         let who = Recipient {
             tenant_id: routine.tenant_id,
             user_id: routine.owner_user_id,
@@ -485,10 +494,11 @@ impl RoutineEngine {
             }
             // The reaction to a landed workout fires at the landing; it has
             // no schedule, so no wake names it. The unusual-break routine
-            // reads before the gates, so its firing never reaches here.
-            RoutineKind::ActivityLanded | RoutineKind::BaselineNudge => {
-                return Ok(WakeOutcome::Stale)
-            }
+            // and the commitment verdict read before the gates, so their
+            // firing never reaches here.
+            RoutineKind::ActivityLanded
+            | RoutineKind::BaselineNudge
+            | RoutineKind::CommitmentVerdict => return Ok(WakeOutcome::Stale),
         };
         let fired = matches!(outcome, WakeOutcome::Posted(_) | WakeOutcome::Withheld(_));
         match outcome {
@@ -608,10 +618,22 @@ impl RoutineEngine {
         now: Timestamp,
         fired: bool,
     ) -> AppResult<()> {
+        self.advance_after(resources, firing, now.max(firing.slot), now, fired)
+            .await
+    }
+
+    /// Move the routine to its first slot after `after`, at `now`, recording
+    /// that it fired when `fired`, and queue that slot's wake.
+    async fn advance_after(
+        &self,
+        resources: &ServerContext,
+        firing: &Firing<'_>,
+        after: Timestamp,
+        now: Timestamp,
+        fired: bool,
+    ) -> AppResult<()> {
         let routine = firing.routine;
-        let slot = firing
-            .schedule
-            .next_after(&firing.zone, now.max(firing.slot));
+        let slot = firing.schedule.next_after(&firing.zone, after);
         let next = NextFiring {
             slot,
             fire: slot,

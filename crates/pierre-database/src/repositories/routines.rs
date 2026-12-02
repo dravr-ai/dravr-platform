@@ -33,6 +33,13 @@
 //! pauses and resumes it as the group's own digest mode changes
 //! ([`RoutineRepository::set_group_routine_state`]).
 //!
+//! An athlete's commitment verdict (carnet#1795) is a row per athlete,
+//! created and resumed in the transaction that records a commitment
+//! ([`ENSURE_COMMITMENT_VERDICT_SQL`], [`WAKE_COMMITMENT_VERDICT_SQL`], used
+//! by [`super::commitments`]) and by the engine's reconcile
+//! ([`RoutineRepository::wake_commitment_verdict`]), and rested once they
+//! hold none ([`RoutineRepository::rest_commitment_verdict`]).
+//!
 //! A coach's morning brief is created by the engine itself, for every coach
 //! it finds ([`RoutineRepository::ensure_builtin_routine`]), and its owner
 //! changes it from To handle ([`RoutineRepository::update_routine`]). Each
@@ -62,7 +69,7 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::check_in::CHECK_IN_HOUR;
 use pierre_core::models::{
     BriefSettings, CheckInCadence, CustomSettings, Review, Routine, RoutineKind, RoutineScope,
-    RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays,
+    RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays, COMMITMENT_VERDICT_HOUR,
 };
 use uuid::Uuid;
 
@@ -139,6 +146,30 @@ pub trait RoutineRepository: Send + Sync {
         tenant_id: TenantId,
         id: Uuid,
         state: RoutineState,
+        at: Timestamp,
+    ) -> AppResult<bool>;
+
+    /// Give `owner` their commitment verdict routine in `tenant_id`, active:
+    /// created unless they have one, and resumed when it rests. One that is
+    /// already active keeps its pending firing. Used by the reconcile for an
+    /// athlete who holds an unfinished commitment; making a commitment does
+    /// the same in the commitment's own transaction.
+    async fn wake_commitment_verdict(
+        &self,
+        tenant_id: TenantId,
+        owner: Uuid,
+        at: Timestamp,
+    ) -> AppResult<()>;
+
+    /// Rest the commitment verdict routine `id` of `owner`: pause it, unless
+    /// they hold a commitment still open or labeled. One guarded statement,
+    /// so a commitment made while the last one was being reported is not
+    /// lost. `true` when it was paused.
+    async fn rest_commitment_verdict(
+        &self,
+        tenant_id: TenantId,
+        id: Uuid,
+        owner: Uuid,
         at: Timestamp,
     ) -> AppResult<bool>;
 
@@ -442,6 +473,62 @@ pub(crate) const SET_GROUP_ROUTINE_STATE_SQL: &str = r"
                 updated_at_ms = $4
             WHERE tenant_id = $1 AND id = $2 AND scope = 'group' AND state <> $3
             ";
+
+/// Create an athlete's commitment verdict routine unless they have one:
+/// every day at `$4`, the local hour. Nothing is created for an owner who is
+/// not a user, so a commitment filed under ids that name nobody still
+/// inserts. It names no conflict target, for the reason
+/// [`INSERT_CHECK_IN_ROUTINE_SQL`] gives.
+pub(crate) const ENSURE_COMMITMENT_VERDICT_SQL: &str = r"
+            INSERT INTO routines (id, tenant_id, owner_user_id, kind, scope, trigger_kind,
+                                  days_mask, local_hour, state, created_at_ms, updated_at_ms)
+            SELECT $1, $2, $3, 'commitment_verdict', 'me', 'schedule', 127, $4, 'active', $5, $5
+            WHERE EXISTS (SELECT 1 FROM users WHERE id = $3)
+            ON CONFLICT DO NOTHING
+            ";
+
+/// Resume an athlete's resting verdict routine, and unschedule an active one
+/// that sleeps past `$4`: the engine then schedules it afresh, so a
+/// commitment whose window closes before the slot the routine was waiting
+/// for is not counted late. `$3` is now.
+pub(crate) const WAKE_COMMITMENT_VERDICT_SQL: &str = r"
+            UPDATE routines
+            SET state = 'active', next_slot_ms = NULL, next_fire_ms = NULL, deferrals = 0,
+                updated_at_ms = $3
+            WHERE tenant_id = $1 AND owner_user_id = $2 AND kind = 'commitment_verdict'
+              AND (state = 'paused' OR next_slot_ms > $4)
+            ";
+
+/// Pause an athlete's verdict routine once nothing is left to count or say.
+/// `$3` and `$4` are the tenant and the athlete as `athlete_commitments`
+/// spells them, `$5` is now.
+pub(crate) const REST_COMMITMENT_VERDICT_SQL: &str = r"
+            UPDATE routines
+            SET state = 'paused', next_slot_ms = NULL, next_fire_ms = NULL, deferrals = 0,
+                updated_at_ms = $5
+            WHERE tenant_id = $1 AND id = $2 AND kind = 'commitment_verdict'
+              AND NOT EXISTS (SELECT 1 FROM athlete_commitments
+                              WHERE tenant_id = $3 AND user_id = $4
+                                AND status IN ('open', 'labeled'))
+            ";
+
+/// The `$4` of [`ENSURE_COMMITMENT_VERDICT_SQL`]: the local hour a verdict
+/// routine fires at.
+pub(crate) fn commitment_verdict_hour() -> i64 {
+    i64::from(COMMITMENT_VERDICT_HOUR)
+}
+
+/// How long past a new commitment's window end a verdict routine may be
+/// sleeping before it is unscheduled: the routine's first slot after the
+/// window is under a day away, so a slot later than this is a later
+/// morning's.
+const SLEEPING_PAST_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The `$4` of [`WAKE_COMMITMENT_VERDICT_SQL`] for a commitment whose window
+/// ends at `window_end`.
+pub(crate) fn sleeping_past(window_end: Timestamp) -> i64 {
+    window_end.epoch_millis().saturating_add(SLEEPING_PAST_MS)
+}
 
 /// The owner's active routines an activity fires.
 pub(crate) const EVENT_ROUTINES_SQL: &str = concat!(
@@ -798,6 +885,57 @@ macro_rules! impl_routine_repository {
                     .await
                     .map_err(|e| {
                         AppError::database(format!("Failed to set a group routine's state: {e}"))
+                    })?;
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn wake_commitment_verdict(
+                &self,
+                tenant_id: TenantId,
+                owner: Uuid,
+                at: Timestamp,
+            ) -> AppResult<()> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to wake a verdict routine: {e}"))
+                };
+                sqlx::query(ENSURE_COMMITMENT_VERDICT_SQL)
+                    .bind($ids::bind(Uuid::new_v4()))
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(owner))
+                    .bind($crate::repositories::routines::commitment_verdict_hour())
+                    .bind(at.epoch_millis())
+                    .execute(self.pool())
+                    .await
+                    .map_err(failed)?;
+                // No slot is later than this: only a resting one is changed.
+                sqlx::query(WAKE_COMMITMENT_VERDICT_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(owner))
+                    .bind(at.epoch_millis())
+                    .bind(i64::MAX)
+                    .execute(self.pool())
+                    .await
+                    .map_err(failed)?;
+                Ok(())
+            }
+
+            async fn rest_commitment_verdict(
+                &self,
+                tenant_id: TenantId,
+                id: Uuid,
+                owner: Uuid,
+                at: Timestamp,
+            ) -> AppResult<bool> {
+                let result = sqlx::query(REST_COMMITMENT_VERDICT_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(id))
+                    .bind(tenant_id.to_string())
+                    .bind(owner.to_string())
+                    .bind(at.epoch_millis())
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to rest a verdict routine: {e}"))
                     })?;
                 Ok(result.rows_affected() > 0)
             }

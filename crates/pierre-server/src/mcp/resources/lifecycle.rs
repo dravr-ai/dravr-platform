@@ -710,7 +710,7 @@ impl ServerContext {
             base_url,
             Arc::clone(&channel_adapters),
             // The in-app arm's ping. Cloned from the already-assembled common
-            // slice, the same handle the commitment sweep is given.
+            // slice, the same handle a commitment verdict's reporter is given.
             #[cfg(feature = "client-notifications")]
             common.notification_service.clone(),
         ));

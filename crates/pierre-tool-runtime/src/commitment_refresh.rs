@@ -11,11 +11,11 @@
 //! athlete who promised something and then never opened a conversation has a
 //! cold window the sweep refuses to read as a miss — so instead of waiting for
 //! a chat that may never come, the sweep awaits one of these refreshes inside
-//! its tick, under a timeout of its own. Each refresh fetches the commitment window from every provider
+//! its pass, under a timeout of its own. Each refresh fetches the commitment window from every provider
 //! the athlete has connected, through the same authenticate-and-fetch path a
 //! chat turn uses (so every provider — OAuth API or session read — is covered by the
 //! one seam), and the write-through plus its fetch-freshness mark is what lets
-//! the next sweep tick trust the count. An OAuth grant beside a usr/pwd
+//! the athlete's next pass trust the count. An OAuth grant beside a usr/pwd
 //! session of its provider is passed over: its name resolves to the session,
 //! which its own connection reads once (carnet#1494). De-duplicated per
 //! `(tenant, user)` so the sweep and the break nudge, or two instances' ticks,

@@ -13,13 +13,20 @@ use pierre_memory::commitments::Commitment;
 use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 use tracing::warn;
+use uuid::Uuid;
 
 use crate::database::Database;
 use crate::repositories::commitments::{
-    commitment_from_row, CommitmentRepository, CommitmentRow, SweptVerdict, CANCEL_COMMITMENT_SQL,
-    DUE_COMMITMENTS_SQL, EXPIRE_COMMITMENT_SQL, INSERT_COMMITMENT_SQL, LAST_REPORT_SQL,
-    LIST_OPEN_COMMITMENTS_SQL, MARK_REPORTED_SQL, RECORD_VERDICT_SQL, UNREPORTED_COMMITMENTS_SQL,
+    commitment_from_row, verdict_owner, CommitmentRepository, CommitmentRow, SweptVerdict,
+    Unfinished, CANCEL_COMMITMENT_SQL, DUE_COMMITMENTS_OF_SQL, EXPIRE_COMMITMENT_SQL,
+    INSERT_COMMITMENT_SQL, LIST_OPEN_COMMITMENTS_SQL, MARK_REPORTED_SQL, RECORD_VERDICT_SQL,
+    UNFINISHED_ATHLETES_SQL, UNFINISHED_COMMITMENTS_SQL, UNREPORTED_COMMITMENTS_OF_SQL,
 };
+use crate::repositories::routines::{
+    commitment_verdict_hour, sleeping_past, ENSURE_COMMITMENT_VERDICT_SQL,
+    WAKE_COMMITMENT_VERDICT_SQL,
+};
+use crate::repositories::uuid_columns::TextUuid;
 
 /// Extract a [`CommitmentRow`] from a `SQLite` row via `try_get` only — keeps
 /// corrupt-row handling symmetric with the Postgres impl. `SQLite` type affinity
@@ -82,6 +89,8 @@ fn collect_commitments(rows: &[SqliteRow]) -> Vec<Commitment> {
 #[async_trait]
 impl CommitmentRepository for Database {
     async fn insert_commitment(&self, commitment: &Commitment) -> AppResult<bool> {
+        let failed = |e: sqlx::Error| AppError::database(format!("insert commitment: {e}"));
+        let mut tx = self.pool().begin().await.map_err(failed)?;
         let result = sqlx::query(INSERT_COMMITMENT_SQL)
             .bind(&commitment.id)
             .bind(&commitment.tenant_id)
@@ -98,10 +107,33 @@ impl CommitmentRepository for Database {
             .bind(commitment.updated_at.epoch_seconds())
             .bind(commitment.transport_policy.is_first_party_only())
             .bind(consent_sources_column(&commitment.ai_consent_sources))
-            .execute(self.pool())
+            .execute(&mut *tx)
             .await
-            .map_err(|e| AppError::database(format!("insert commitment: {e}")))?;
-        Ok(result.rows_affected() > 0)
+            .map_err(failed)?;
+        let inserted = result.rows_affected() > 0;
+        // The athlete's verdict routine, in the commitment's own transaction.
+        if let (true, Some((tenant, owner))) = (inserted, verdict_owner(commitment)) {
+            let at = commitment.updated_at.epoch_millis();
+            sqlx::query(ENSURE_COMMITMENT_VERDICT_SQL)
+                .bind(TextUuid::bind(Uuid::new_v4()))
+                .bind(TextUuid::bind(tenant))
+                .bind(TextUuid::bind(owner))
+                .bind(commitment_verdict_hour())
+                .bind(at)
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+            sqlx::query(WAKE_COMMITMENT_VERDICT_SQL)
+                .bind(TextUuid::bind(tenant))
+                .bind(TextUuid::bind(owner))
+                .bind(at)
+                .bind(sleeping_past(commitment.window_end))
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+        }
+        tx.commit().await.map_err(failed)?;
+        Ok(inserted)
     }
 
     async fn list_open_commitments(
@@ -122,8 +154,16 @@ impl CommitmentRepository for Database {
         Ok(collect_commitments(&rows))
     }
 
-    async fn due_commitments(&self, now_epoch: i64, limit: i64) -> AppResult<Vec<Commitment>> {
-        let rows = sqlx::query(DUE_COMMITMENTS_SQL)
+    async fn due_commitments_of(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+        now_epoch: i64,
+        limit: i64,
+    ) -> AppResult<Vec<Commitment>> {
+        let rows = sqlx::query(DUE_COMMITMENTS_OF_SQL)
+            .bind(tenant_id)
+            .bind(user_id)
             .bind(now_epoch)
             .bind(limit)
             .fetch_all(self.pool())
@@ -132,13 +172,54 @@ impl CommitmentRepository for Database {
         Ok(collect_commitments(&rows))
     }
 
-    async fn unreported_commitments(&self, limit: i64) -> AppResult<Vec<Commitment>> {
-        let rows = sqlx::query(UNREPORTED_COMMITMENTS_SQL)
+    async fn unreported_commitments_of(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+        limit: i64,
+    ) -> AppResult<Vec<Commitment>> {
+        let rows = sqlx::query(UNREPORTED_COMMITMENTS_OF_SQL)
+            .bind(tenant_id)
+            .bind(user_id)
             .bind(limit)
             .fetch_all(self.pool())
             .await
             .map_err(|e| AppError::database(format!("unreported commitments: {e}")))?;
         Ok(collect_commitments(&rows))
+    }
+
+    async fn unfinished_commitments(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+    ) -> AppResult<Unfinished> {
+        let failed = |e: sqlx::Error| AppError::database(format!("unfinished commitments: {e}"));
+        let row = sqlx::query(UNFINISHED_COMMITMENTS_SQL)
+            .bind(tenant_id)
+            .bind(user_id)
+            .fetch_one(self.pool())
+            .await
+            .map_err(failed)?;
+        Ok(Unfinished::from_columns(
+            row.try_get("next_window_end").map_err(failed)?,
+            row.try_get("labeled").map_err(failed)?,
+        ))
+    }
+
+    async fn athletes_with_unfinished_commitments(&self) -> AppResult<Vec<(String, String)>> {
+        let failed = |e: sqlx::Error| AppError::database(format!("unfinished athletes: {e}"));
+        let rows = sqlx::query(UNFINISHED_ATHLETES_SQL)
+            .fetch_all(self.pool())
+            .await
+            .map_err(failed)?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("tenant_id").map_err(failed)?,
+                    row.try_get("user_id").map_err(failed)?,
+                ))
+            })
+            .collect()
     }
 
     async fn record_commitment_verdict(&self, verdict: &SweptVerdict<'_>) -> AppResult<bool> {
@@ -192,25 +273,5 @@ impl CommitmentRepository for Database {
             .await
             .map_err(|e| AppError::database(format!("cancel commitment: {e}")))?;
         Ok(result.rows_affected() > 0)
-    }
-
-    async fn last_commitment_report(
-        &self,
-        tenant_id: &str,
-        user_id: &str,
-    ) -> AppResult<Option<Timestamp>> {
-        let row = sqlx::query(LAST_REPORT_SQL)
-            .bind(tenant_id)
-            .bind(user_id)
-            .fetch_optional(self.pool())
-            .await
-            .map_err(|e| AppError::database(format!("last commitment report: {e}")))?;
-        let epoch: Option<i64> = match row {
-            Some(r) => r
-                .try_get("last_reported")
-                .map_err(|e| AppError::database(format!("commitment col last_reported: {e}")))?,
-            None => None,
-        };
-        Ok(epoch.and_then(|s| Timestamp::from_epoch_seconds(s).ok()))
     }
 }

@@ -1,4 +1,4 @@
-// ABOUTME: Spawns the coaching background workers — outcome evaluator, archetype aggregation, commitment and data access sweeps, A2A reaper, resumes
+// ABOUTME: Spawns the coaching background workers — outcome evaluator, archetype aggregation, data access sweep, A2A reaper, resumes
 // ABOUTME: Keeps the assembly of each worker out of the binary, which only decides that they should start
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -18,23 +18,17 @@ use std::sync::Arc;
 use pierre_providers::registry::ProviderRegistry;
 use pierre_services::advice_capture::HeuristicGatedLlmExtraction;
 use pierre_services::archetype_aggregation::spawn_archetype_aggregation;
-use pierre_services::commitment_sweep::{
-    spawn_commitment_sweep, ActivityRefresher, CommitmentReporter,
-};
 use pierre_services::memory_extraction_resume::start_memory_extraction_resume;
 use pierre_services::outcome_evaluator::spawn_outcome_evaluator;
-
-use crate::services::commitment_refresher::ServerActivityRefresher;
-#[cfg(feature = "client-messaging")]
-use crate::services::commitment_reporter::ServerCommitmentReporter;
 
 use crate::mcp::resources::ServerContext;
 
 /// Start the coaching background workers.
 ///
 /// Takes the composition-root `Arc` rather than a bare reference because the
-/// commitment sweep's activity refresher holds the `ToolRuntime` handle for
-/// the life of its background fetches.
+/// backfill resume and the A2A reaper hold the runtime handle for the life of
+/// their workers. The commitment sweep is not one of them: the routine
+/// engine fires it (ADR-036).
 ///
 /// Skipped wholesale for an in-memory database — that is how the LLM health
 /// probe and other throwaway test servers avoid a sweep (and, for the outcome
@@ -115,36 +109,6 @@ pub fn start_coaching_workers(resources: &Arc<ServerContext>) {
         let runtime: Arc<dyn ToolRuntime> = Arc::<ServerContext>::clone(resources);
         start_activity_backfill_resume(runtime, Arc::clone(&resources.common.repos.worker_runs));
     }
-
-    // Counts due athlete commitments against their real activity data and
-    // reports the verdict back through the channel the promise was made in.
-    // DB-only (no LLM).
-    //
-    // The reporter is the messaging half, so it exists only on a build with the
-    // messaging rail compiled in. Without one the sweep still counts, still
-    // labels, and still ages verdicts out, so the unreported queue cannot grow
-    // while nothing can deliver.
-    #[cfg(feature = "client-messaging")]
-    let reporter: Option<Arc<dyn CommitmentReporter>> =
-        Some(ServerCommitmentReporter::from_handles(
-            Arc::clone(&resources.common.repos),
-            Arc::clone(&resources.mcp.messaging_strings_registry),
-            Arc::clone(&resources.mcp.channel_adapters),
-            #[cfg(feature = "client-notifications")]
-            resources.common.notification_service.clone(),
-        ));
-    #[cfg(not(feature = "client-messaging"))]
-    let reporter: Option<Arc<dyn CommitmentReporter>> = None;
-
-    // The refresher is the data half: when a due commitment's activity cache
-    // has not caught up, it fetches the window from every provider the athlete
-    // has connected — the same authenticated path a chat turn uses — so an
-    // athlete who never opens a conversation still gets a verdict.
-    let runtime = Arc::clone(resources);
-    let refresher: Option<Arc<dyn ActivityRefresher>> =
-        Some(Arc::new(ServerActivityRefresher::new(runtime)));
-
-    spawn_commitment_sweep(Arc::clone(&resources.common.repos), reporter, refresher);
 
     // Reminds the athlete, once per stage, that a company they sent a data
     // access request to must answer soon or has let the legal deadline pass

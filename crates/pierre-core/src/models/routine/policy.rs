@@ -16,11 +16,17 @@
 //! | the landing reaction (activity) | skip | skip | where it would land | exempt |
 //! | custom (activity) | skip | skip | where it would land | held |
 //! | a group's weekly digest (schedule) | pass | pass | not read | exempt |
+//! | a commitment verdict (schedule) | wait | wait | any surface | exempt |
 //!
 //! A group's digest speaks to a room and to its managers, not to one person:
 //! a room has no quiet hours and somebody is always writing in it, and each
 //! manager's copy goes through the notification service under their own
 //! preferences. Its Monday daytime window is what keeps it out of the night.
+//!
+//! A commitment verdict is one the athlete asked to be held to, and at most
+//! one arrives a day: the cap never holds it, or a verdict behind a check-in
+//! and a landing reaction would slip a day at a time toward its expiry. It
+//! still counts as one of the day's unprompted posts.
 //!
 //! A scheduled firing has a slot it can wait inside. A firing an activity
 //! caused has none: the moment is the landing, so a caught one is skipped and
@@ -113,6 +119,12 @@ impl RoutineKind {
                     reach: ConversationReach::AnySurface,
                     cap: DailyCap::Exempt,
                 },
+                Self::CommitmentVerdict => GatePolicy {
+                    quiet_hours: Some(WhenCaught::Defer),
+                    conversation: Some(WhenCaught::Defer),
+                    reach: ConversationReach::AnySurface,
+                    cap: DailyCap::Exempt,
+                },
                 Self::CheckIn
                 | Self::MorningBrief
                 | Self::Custom
@@ -137,7 +149,8 @@ impl RoutineKind {
                     | Self::MorningBrief
                     | Self::Custom
                     | Self::BaselineNudge
-                    | Self::GroupDigest => DailyCap::Held,
+                    | Self::GroupDigest
+                    | Self::CommitmentVerdict => DailyCap::Held,
                 },
             },
         }
@@ -206,6 +219,25 @@ mod tests {
             policy.cap,
             DailyCap::Held,
             "bug: an unusual-break finding passes the day's cap of unprompted posts"
+        );
+    }
+
+    #[test]
+    fn a_commitment_verdict_waits_for_a_quiet_moment_and_passes_the_cap() {
+        let policy = RoutineKind::CommitmentVerdict.gates(TriggerKind::Schedule);
+        assert_eq!(
+            (policy.quiet_hours, policy.conversation, policy.reach),
+            (
+                Some(WhenCaught::Defer),
+                Some(WhenCaught::Defer),
+                ConversationReach::AnySurface
+            ),
+            "bug: a verdict no longer waits for quiet hours or a conversation to end"
+        );
+        assert_eq!(
+            policy.cap,
+            DailyCap::Exempt,
+            "bug: the daily cap holds a verdict the athlete asked to be held to"
         );
     }
 

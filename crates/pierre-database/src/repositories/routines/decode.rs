@@ -143,7 +143,8 @@ impl RoutineColumns {
                         RoutineKind::CheckIn
                             | RoutineKind::MorningBrief
                             | RoutineKind::BaselineNudge
-                            | RoutineKind::GroupDigest,
+                            | RoutineKind::GroupDigest
+                            | RoutineKind::CommitmentVerdict,
                         TriggerKind::Schedule
                     )
                     | (RoutineKind::ActivityLanded, TriggerKind::ActivityLanded)
