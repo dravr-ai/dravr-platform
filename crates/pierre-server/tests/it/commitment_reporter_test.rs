@@ -16,11 +16,10 @@ use pierre_core::models::messaging::{ChannelType, MessageContent};
 use pierre_core::models::TenantId;
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::RepositoryRegistry;
-use pierre_mcp_server::services::commitment_reporter::{
-    channel_allows_proactive, ServerCommitmentReporter,
-};
+use pierre_mcp_server::services::commitment_reporter::ServerCommitmentReporter;
 use pierre_memory::commitments::{Commitment, CommitmentOutcome, CommitmentStatus};
 use pierre_services::commitment_sweep::CommitmentReporter;
+use pierre_services::messaging_broadcast::channel_allows_proactive;
 use uuid::Uuid;
 
 use crate::messaging_fixtures;
