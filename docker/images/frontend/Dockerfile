@@ -85,7 +85,12 @@ FROM alpine:3.23
 # CVE-2026-86142, CVE-2026-86143, CVE-2026-86144), code execution and buffer
 # overflows among them. Gated the 2026-11-28 dev deploy of b376f1f7e, which
 # touched no frontend Docker file.
-ARG APK_SECURITY_EPOCH=2026-11-28
+# openssl 3.5.10-r0 closes CVE-2026-107494 and CVE-2026-124709, two QUIC
+# denials of service (unbounded frame queueing, a stream-handling memory leak)
+# that Trivy reports against libcrypto3 and libssl3 3.5.9-r1. Gated the
+# 2026-12-02 dev deploys of 207825e83 and 2c614e217, which touched no frontend
+# Docker file.
+ARG APK_SECURITY_EPOCH=2026-12-02
 
 # nginx (patched, fixes CVE-2026-9256) + gettext for envsubst (the official nginx
 # image bundled envsubst; plain alpine does not). apk upgrade patches the rest of
