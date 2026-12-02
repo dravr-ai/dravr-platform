@@ -209,6 +209,38 @@ impl Fixture {
         }
     }
 
+    /// Link a DM the athlete wrote from just now, stored as the ingress
+    /// stores it: the session keyed on the chat id its channel reports and
+    /// recorded as a direct message.
+    async fn link_dm(&self, channel: &str, channel_user_id: &str, chat_id: Option<&str>) {
+        let owner = self.user_id.to_string();
+        seed_channel_link(
+            &self.database,
+            &owner,
+            self.tenant,
+            channel,
+            channel_user_id,
+        )
+        .await;
+        let conversation = seed_conversation(&self.database, &owner, self.tenant).await;
+        let session = seed_session(
+            &self.database,
+            &owner,
+            self.tenant,
+            channel,
+            channel_user_id,
+            chat_id,
+            &conversation,
+        )
+        .await;
+        self.database
+            .repositories()
+            .messaging
+            .record_session_chat(self.tenant, &session, true)
+            .await
+            .unwrap();
+    }
+
     async fn status(&self, provider: &str) -> ConnectionStatus {
         self.runtime
             .repos()
@@ -427,6 +459,54 @@ async fn a_signed_in_session_notice_links_each_chat_to_its_hosted_login() {
     assert_eq!(
         channel,
         ChannelType::WhatsApp.to_string(),
+        "minted for the chat it was sent on"
+    );
+}
+
+/// carnet#1946: `Messenger` names a DM's chat after the sender, and the
+/// ingress keys the DM's session on that id. A `Messenger` DM the athlete
+/// wrote from just now is told there, not held as though its window were
+/// shut.
+#[tokio::test]
+async fn a_messenger_dm_written_from_just_now_is_told_there() {
+    const PSID: &str = "7700112233445566";
+    let f = fixture().await;
+    f.connect("sciotte_garmin").await;
+    f.link_dm("messenger", PSID, Some(PSID)).await;
+
+    f.runtime
+        .repos()
+        .provider_connections
+        .mark_needs_reauth(
+            f.user_id,
+            f.tenant,
+            "sciotte_garmin",
+            Some("session_expired"),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let notice = notify_needs_reauth(&f.runtime, f.user_id, f.tenant, "sciotte_garmin").await;
+    assert!(
+        notice.claimed,
+        "bug: the first notice of a flagged connection was not claimed"
+    );
+    assert_eq!(
+        notice.chat_channels, 1,
+        "bug: the Messenger DM's session was never found, so its window read closed"
+    );
+
+    let chat = f.chat();
+    assert_eq!(
+        chat.len(),
+        1,
+        "bug: the notice is not one message on the Messenger DM: {chat:?}"
+    );
+    assert_eq!(chat[0].0, PSID, "addressed to the athlete on Messenger");
+    let (_, channel) = signed_in_target(&f, &chat[0].1).await;
+    assert_eq!(
+        channel,
+        ChannelType::Messenger.to_string(),
         "minted for the chat it was sent on"
     );
 }

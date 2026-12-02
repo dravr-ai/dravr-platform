@@ -583,14 +583,10 @@ pub(crate) async fn linked_dms(
     for target in resolve_linked_targets(messaging, athlete.user_id).await {
         let channel_str = target.channel_type.to_string();
         // A DM's session is stored under the athlete's own tenant, never the
-        // bot's; `None` is the DM's empty chat id.
+        // bot's, and keyed on whatever chat id its channel reports: an empty
+        // one is WhatsApp's alone (carnet#1946).
         let session = match messaging
-            .get_session_by_channel_identity(
-                athlete.tenant_id,
-                &channel_str,
-                &target.recipient_id,
-                None,
-            )
+            .get_direct_message_session(athlete.tenant_id, &channel_str, &target.recipient_id)
             .await
         {
             Ok(Some(session)) => session,

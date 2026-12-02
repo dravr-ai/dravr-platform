@@ -18,8 +18,10 @@
 )]
 
 use crate::db_fixtures;
+use crate::messaging_fixtures::backdate_session;
 use db_fixtures::{create_test_db, seed_tenant, seed_user};
 
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::TenantId;
 use pierre_database::backends::{
     factory::Database, CreateSessionParams, EnqueueOutboundParams, InsertMessageParams,
@@ -413,6 +415,144 @@ async fn test_session_tenant_isolation() {
         .await
         .unwrap();
     assert!(session.is_none());
+}
+
+/// Open a session for `sender`'s chat `chat_id` on `channel`, recorded as a
+/// direct message, a room, or not at all, as `recorded` says. Returns its id.
+async fn seed_chat_session(
+    db: &Database,
+    tenant_id: TenantId,
+    user_id: &str,
+    (channel, sender, chat_id): (&str, &str, Option<&str>),
+    recorded: Option<bool>,
+) -> String {
+    let session_id = Uuid::new_v4().to_string();
+    let messaging = &db.repositories().messaging;
+    messaging
+        .create_session(&CreateSessionParams {
+            id: &session_id,
+            user_id,
+            tenant_id,
+            channel_type: channel,
+            channel_user_id: sender,
+            channel_conversation_id: chat_id,
+            pierre_conversation_id: None,
+        })
+        .await
+        .unwrap();
+    if let Some(is_direct_message) = recorded {
+        messaging
+            .record_session_chat(tenant_id, &session_id, is_direct_message)
+            .await
+            .unwrap();
+    }
+    session_id
+}
+
+/// The id of the direct-message session `get_direct_message_session` finds.
+async fn direct_message_session(
+    db: &Database,
+    tenant_id: TenantId,
+    channel: &str,
+    sender: &str,
+) -> Option<String> {
+    db.repositories()
+        .messaging
+        .get_direct_message_session(tenant_id, channel, sender)
+        .await
+        .unwrap()
+        .map(|session| session["id"].as_str().unwrap().to_owned())
+}
+
+/// carnet#1946: a user's DM session is found whatever id its channel gave the
+/// chat — none, the sender's, the private chat's — and never a room's, nor
+/// one no turn recorded whose chat is named, nor another tenant's.
+#[tokio::test]
+async fn test_direct_message_session_whatever_the_chat_id() {
+    const PSID: &str = "7700112233445566";
+    let db = create_test_db().await;
+    let (user_uuid, tenant_id) = seed_user(&db).await;
+    let other_tenant = seed_tenant(&db).await;
+    let user = user_uuid.to_string();
+
+    let messenger = seed_chat_session(
+        &db,
+        tenant_id,
+        &user,
+        ("messenger", PSID, Some(PSID)),
+        Some(true),
+    )
+    .await;
+    assert_eq!(
+        direct_message_session(&db, tenant_id, "messenger", PSID).await,
+        Some(messenger.clone()),
+        "bug: a DM named after its sender is not found"
+    );
+    assert_eq!(
+        direct_message_session(&db, other_tenant, "messenger", PSID).await,
+        None,
+        "bug: another tenant's lookup reached this tenant's DM"
+    );
+
+    seed_chat_session(
+        &db,
+        tenant_id,
+        &user,
+        ("telegram", "4242", Some("-100777")),
+        Some(false),
+    )
+    .await;
+    assert_eq!(
+        direct_message_session(&db, tenant_id, "telegram", "4242").await,
+        None,
+        "bug: a room's session was taken for the DM"
+    );
+    let telegram = seed_chat_session(
+        &db,
+        tenant_id,
+        &user,
+        ("telegram", "4242", Some("4242")),
+        Some(true),
+    )
+    .await;
+    assert_eq!(
+        direct_message_session(&db, tenant_id, "telegram", "4242").await,
+        Some(telegram),
+        "bug: the private chat is not found beside the user's room"
+    );
+
+    seed_chat_session(&db, tenant_id, &user, ("slack", "U1", Some("C999")), None).await;
+    assert_eq!(
+        direct_message_session(&db, tenant_id, "slack", "U1").await,
+        None,
+        "bug: an unrecorded chat with an id may be a room, and was taken"
+    );
+    let whatsapp =
+        seed_chat_session(&db, tenant_id, &user, ("whatsapp", "+15550005", None), None).await;
+    assert_eq!(
+        direct_message_session(&db, tenant_id, "whatsapp", "+15550005").await,
+        Some(whatsapp),
+        "bug: an unrecorded chat with no id is a DM and was not found"
+    );
+
+    // Two DM sessions for one sender, as a chat id the channel changed
+    // leaves behind: the one last written to is the DM.
+    let unnamed =
+        seed_chat_session(&db, tenant_id, &user, ("messenger", PSID, None), Some(true)).await;
+    let now = Timestamp::now();
+    backdate_session(&db, &unnamed, now - Elapsed::days(2)).await;
+    backdate_session(&db, &messenger, now - Elapsed::hours(1)).await;
+    assert_eq!(
+        direct_message_session(&db, tenant_id, "messenger", PSID).await,
+        Some(messenger.clone()),
+        "bug: not the DM last written to"
+    );
+    backdate_session(&db, &messenger, now - Elapsed::days(3)).await;
+    assert_eq!(
+        direct_message_session(&db, tenant_id, "messenger", PSID).await,
+        Some(unnamed),
+        "bug: not the DM last written to"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

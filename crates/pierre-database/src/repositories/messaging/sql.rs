@@ -148,6 +148,23 @@ pub(crate) const SESSION_BY_CHANNEL_IDENTITY_SQL: &str = concat!(
        AND COALESCE(channel_conversation_id, '') = COALESCE($4, '')"
 );
 
+/// The session of a channel user's direct message with the bot, within one
+/// tenant, whatever id the channel gave the chat: `WhatsApp` gives none,
+/// `Messenger` the sender's page-scoped id, `Telegram` the private chat's,
+/// which is the user's own. A session counts when the ingress recorded its
+/// chat as a direct message; one no turn has recorded counts only with no
+/// chat id, which a room always has. The latest written to wins.
+pub(crate) const DIRECT_MESSAGE_SESSION_SQL: &str = concat!(
+    "SELECT ",
+    session_columns!(),
+    " FROM messaging_sessions \
+     WHERE tenant_id = $1 AND channel_type = $2 AND channel_user_id = $3 \
+       AND (is_direct_message = TRUE \
+            OR (is_direct_message IS NULL AND COALESCE(channel_conversation_id, '') = '')) \
+     ORDER BY last_message_at DESC, id \
+     LIMIT 1"
+);
+
 /// The session that owns a Pierre conversation, within one tenant.
 pub(crate) const SESSION_BY_CONVERSATION_SQL: &str = concat!(
     "SELECT ",

@@ -224,11 +224,10 @@ impl ServerBackfillNotifier {
         target: &LinkedChannelTarget,
     ) -> Option<Value> {
         let db: &dyn MessagingRepository = self.repos.messaging.as_ref();
-        db.get_session_by_channel_identity(
+        db.get_direct_message_session(
             tenant_id,
             &target.channel_type.to_string(),
             &target.recipient_id,
-            None,
         )
         .await
         .inspect_err(|e| warn!(error = %e, "Reconnect notice: linked chat session lookup failed"))

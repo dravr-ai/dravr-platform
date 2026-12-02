@@ -32,7 +32,6 @@ use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
     CheckInAnswer, CheckInAnswerKind, CheckInCadence, ConnectionType, TenantId, SUPPORTED_LOCALES,
 };
-use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::repositories::NewCheckInAnswer;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::platform_post::{PostAccess, PostSurface};
@@ -42,9 +41,11 @@ use uuid::Uuid;
 
 use crate::messaging_fixtures;
 use messaging_fixtures::{
-    seed_channel_link, seed_conversation, seed_session, seed_user, CapturingChannel, FakeResolver,
+    backdate_session, seed_channel_link, seed_conversation, seed_session, seed_user,
+    CapturingChannel, FakeResolver,
 };
 
+use crate::helpers::notify_capture::{capture_notify, named};
 use crate::recording_post;
 use crate::routine_harness::{routine_deliveries, run_until, QueuedWakes};
 use dravr_tronc::dates::{CivilDate, CivilDateTime};
@@ -417,54 +418,170 @@ pub(crate) async fn whatsapp_dm(
     tenant_id: TenantId,
     last_inbound: Timestamp,
 ) -> String {
+    channel_dm(fx, user_id, tenant_id, WHATSAPP_DM, last_inbound).await
+}
+
+/// A direct message as its channel reports it: the athlete's id there, which
+/// their channel link holds, and the chat id the ingress keys the DM's
+/// session on.
+#[derive(Debug, Clone, Copy)]
+struct DmChat {
+    channel: ChannelType,
+    sender: &'static str,
+    chat_id: Option<&'static str>,
+}
+
+/// A `WhatsApp` DM: the Cloud API gives the chat no id of its own.
+const WHATSAPP_DM: DmChat = DmChat {
+    channel: ChannelType::WhatsApp,
+    sender: "+15550002",
+    chat_id: None,
+};
+
+/// A `Messenger` DM: Meta names the chat after the sender's page-scoped id.
+const MESSENGER_DM: DmChat = DmChat {
+    channel: ChannelType::Messenger,
+    sender: "7700112233445566",
+    chat_id: Some("7700112233445566"),
+};
+
+/// A `Telegram` private chat, whose id is its user's own.
+const TELEGRAM_DM: DmChat = DmChat {
+    channel: ChannelType::Telegram,
+    sender: "5550004",
+    chat_id: Some("5550004"),
+};
+
+/// The DM `chat` the athlete wrote from at `last_inbound`, stored as the
+/// ingress stores it: the session keyed on the chat id its channel reports
+/// and recorded as a direct message. Returns the DM's conversation id.
+async fn channel_dm(
+    fx: &Fixture,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    chat: DmChat,
+    last_inbound: Timestamp,
+) -> String {
     let db = &fx.resources.agent.database;
+    let repos = &fx.resources.common.repos;
     let user = user_id.to_string();
+    let channel = chat.channel.to_string();
     let conversation = seed_conversation(db, &user, tenant_id).await;
-    fx.resources
-        .common
-        .repos
+    repos
         .chat
-        .set_conversation_channel(&conversation, &user, tenant_id, "whatsapp")
+        .set_conversation_channel(&conversation, &user, tenant_id, &channel)
         .await
         .unwrap();
     let session = seed_session(
         db,
         &user,
         tenant_id,
-        "whatsapp",
-        "+15550002",
-        None,
+        &channel,
+        chat.sender,
+        chat.chat_id,
         &conversation,
     )
     .await;
-    seed_channel_link(db, &user, tenant_id, "whatsapp", "+15550002").await;
+    repos
+        .messaging
+        .record_session_chat(tenant_id, &session, true)
+        .await
+        .unwrap();
+    seed_channel_link(db, &user, tenant_id, &channel, chat.sender).await;
     backdate_session(db, &session, last_inbound).await;
     conversation
 }
 
-/// Set when a session's athlete last wrote; `touch_session` only ever stamps
-/// "now", and the window has to be tested shut as well as open.
-pub(crate) async fn backdate_session(db: &Database, session_id: &str, last_message_at: Timestamp) {
-    const SQL: &str = "UPDATE messaging_sessions SET last_message_at = $1 WHERE id = $2";
-    match db.backend() {
-        DatabaseBackend::SQLite(inner) => {
-            sqlx::query(SQL)
-                .bind(last_message_at.to_rfc3339())
-                .bind(session_id)
-                .execute(inner.pool())
-                .await
-                .unwrap();
-        }
-        #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(inner) => {
-            sqlx::query(SQL)
-                .bind(last_message_at)
-                .bind(session_id)
-                .execute(inner.pool())
-                .await
-                .unwrap();
-        }
-    }
+/// The check-in of an athlete who wrote on `chat` two hours before it is due
+/// goes there — one turn, in the DM's thread, sent to the athlete's own id on
+/// the channel — and none in the app.
+async fn an_open_dm_gets_the_check_in_on(chat: DmChat) {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Weekly), None).await;
+    let dm = channel_dm(&fx, user_id, tenant_id, chat, at(0, 6, 0)).await;
+
+    fx.run(at(0, 0, 0), at(0, 9, 0)).await;
+
+    let asked = asked_for(&fx, user_id);
+    assert_eq!(asked.len(), 1, "one destination per check-in: {asked:?}");
+    assert_eq!(
+        asked[0].surface,
+        PostSurface::Channel(chat.channel),
+        "bug: the DM's session was never found, so the check-in landed in the app"
+    );
+    assert_eq!(asked[0].conversation_id, dm, "the DM's own thread");
+    let recipients: Vec<String> = fx
+        .channel
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|message| message.recipient_id.clone())
+        .collect();
+    assert!(
+        !recipients.is_empty() && recipients.iter().all(|to| to == chat.sender),
+        "the reply goes out to the athlete on the DM: {recipients:?}"
+    );
+}
+
+/// carnet#1946: `Messenger` names a DM's chat after the sender, and the
+/// ingress keys the DM's session on that id: the open DM still gets the
+/// check-in.
+#[tokio::test]
+async fn an_open_messenger_dm_gets_the_check_in() {
+    an_open_dm_gets_the_check_in_on(MESSENGER_DM).await;
+}
+
+/// carnet#1946: `Telegram` names a private chat after its user: the DM gets
+/// the check-in.
+#[tokio::test]
+async fn an_open_telegram_dm_gets_the_check_in() {
+    an_open_dm_gets_the_check_in_on(TELEGRAM_DM).await;
+}
+
+/// carnet#1946: a `Messenger` DM outside Meta's window is held — said so,
+/// nothing sent on it — not skipped as though the athlete had no DM; the
+/// check-in lands in the app.
+#[tokio::test]
+async fn a_closed_messenger_window_is_held_not_skipped() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Weekly), None).await;
+    let dm = channel_dm(
+        &fx,
+        user_id,
+        tenant_id,
+        MESSENGER_DM,
+        at(0, 8, 0) - Elapsed::hours(30),
+    )
+    .await;
+    let (events, _guard) = capture_notify();
+
+    fx.run(at(0, 0, 0), at(0, 9, 0)).await;
+
+    let held = named(&events, "messaging.proactive_held");
+    assert_eq!(
+        held.len(),
+        1,
+        "bug: the closed Messenger DM was skipped, never reported held"
+    );
+    assert_eq!(held[0].field("channel"), "messenger", "where it was held");
+    assert_eq!(held[0].field("reason"), "window_closed", "why");
+    let asked = asked_for(&fx, user_id);
+    assert_eq!(
+        asked.len(),
+        1,
+        "bug: a held DM's check-in is not posted exactly once elsewhere: {asked:?}"
+    );
+    assert_eq!(
+        asked[0].surface,
+        PostSurface::InApp,
+        "bug: a check-in held from its DM did not land in the app"
+    );
+    assert_ne!(asked[0].conversation_id, dm, "never the held DM's thread");
+    assert!(
+        fx.channel.sent.lock().unwrap().is_empty(),
+        "nothing goes out on a closed window"
+    );
 }
 
 /// An athlete who chats on `WhatsApp` with the window open gets the check-in

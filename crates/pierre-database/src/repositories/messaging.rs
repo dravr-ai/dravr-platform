@@ -439,6 +439,25 @@ pub trait MessagingRepository: Send + Sync {
         channel_conversation_id: Option<&str>,
     ) -> AppResult<Option<Value>>;
 
+    /// The session of `channel_user_id`'s direct message with the bot on
+    /// `channel_type`, under `tenant_id`, whatever id the channel gave the
+    /// chat.
+    ///
+    /// For a caller that knows the user but not the chat: a proactive post or
+    /// notice choosing where to write. Channels name a DM differently
+    /// (`WhatsApp` not at all, `Messenger` after the sender, `Telegram` after
+    /// the private chat), so [`Self::get_session_by_channel_identity`] with no
+    /// chat id finds only `WhatsApp`'s. This reads the direct-message record
+    /// the ingress keeps on every session instead. A session no turn has
+    /// recorded is taken only when its chat has no id, which a room always
+    /// has. When several qualify, the one last written to.
+    async fn get_direct_message_session(
+        &self,
+        tenant_id: TenantId,
+        channel_type: &str,
+        channel_user_id: &str,
+    ) -> AppResult<Option<Value>>;
+
     /// Look up a session by its originating Pierre conversation id.
     ///
     /// The reverse of [`Self::set_session_conversation`]: given a

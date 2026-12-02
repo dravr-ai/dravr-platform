@@ -51,10 +51,10 @@ use uuid::Uuid;
 
 use crate::messaging_fixtures;
 use messaging_fixtures::{
-    seed_channel_link, seed_conversation, seed_session, seed_user, CapturingChannel, FakeResolver,
+    backdate_session, seed_channel_link, seed_conversation, seed_session, seed_user,
+    CapturingChannel, FakeResolver,
 };
 
-use crate::check_in_post_test::backdate_session;
 use crate::recording_post;
 use crate::routine_harness::QueuedWakes;
 use recording_post::{Asked, RecordingPost};
