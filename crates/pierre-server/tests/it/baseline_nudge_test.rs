@@ -41,7 +41,7 @@ use pierre_mcp_server::services::routine_waker::Wake;
 use pierre_services::break_nudge::{self, ConfirmedCard};
 use pierre_services::coach_sharing::self_coached;
 use pierre_services::personal_thread::find_personal_thread;
-use pierre_services::user_routines::{self, Owner, Removed, RoutineScheduler};
+use pierre_services::user_routines::{self, ChangeOrigin, Owner, Removed, RoutineScheduler};
 use uuid::Uuid;
 
 use crate::check_in_post_test::{asked_for, at, athlete, fixture, whatsapp_dm, Fixture};
@@ -950,7 +950,7 @@ async fn deleting_withdraws_and_takes_its_runs_and_break_claims() {
     let repos = &fx.resources.common.repos;
     let owner = Owner::resolve(repos, user_id, tenant_id).await.unwrap();
 
-    let removed = user_routines::remove(repos, owner, routine.id)
+    let removed = user_routines::remove(repos, owner, routine.id, ChangeOrigin::Dravr)
         .await
         .unwrap();
 
@@ -1180,7 +1180,7 @@ async fn nothing_the_routine_reports_names_the_athlete() {
         .await
         .unwrap();
     let owner = Owner::resolve(repos, told_id, told_tenant).await.unwrap();
-    user_routines::remove(repos, owner, told_routine.id)
+    user_routines::remove(repos, owner, told_routine.id, ChangeOrigin::Dravr)
         .await
         .unwrap();
 

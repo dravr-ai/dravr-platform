@@ -67,7 +67,7 @@ use pierre_core::untrusted::display_line;
 use pierre_database::repositories::{ClaimOutcome, PendingAgentDraft, ROUTINE_CHANGE_OFFER_ACTION};
 use pierre_database::RepositoryRegistry;
 use pierre_services::routine_change_cards;
-use pierre_services::user_routines::{self, Change, Owner, Removed, Written};
+use pierre_services::user_routines::{self, Change, ChangeOrigin, Owner, Removed, Written};
 use pierre_tool_runtime::tool_execution;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
@@ -523,7 +523,17 @@ pub(super) async fn answer(
             };
             let scheduler = ctx.routine_scheduler.as_deref();
             let now = Timestamp::now();
-            match user_routines::change(repos, scheduler, owner, routine.id, &pause, now).await? {
+            let paused = user_routines::change(
+                repos,
+                scheduler,
+                owner,
+                routine.id,
+                &pause,
+                ChangeOrigin::Dravr,
+                now,
+            )
+            .await?;
+            match paused {
                 Written::Done(paused) => {
                     report_accepted(&paused, "pause");
                     Ok(named(KEY_ROUTINES_CHANGE_CARD_PAUSED))
@@ -531,13 +541,19 @@ pub(super) async fn answer(
                 _ => Ok(line(KEY_ROUTINES_CARD_ROUTINE_MISSING)),
             }
         }
-        CardChoice::Delete => match user_routines::remove(repos, owner, routine.id).await? {
-            Removed::Deleted => {
-                report_accepted(&routine, "delete");
-                Ok(named(KEY_ROUTINES_CHANGE_CARD_DELETED))
+        CardChoice::Delete => {
+            let removed =
+                user_routines::remove(repos, owner, routine.id, ChangeOrigin::Dravr).await?;
+            match removed {
+                Removed::Deleted => {
+                    report_accepted(&routine, "delete");
+                    Ok(named(KEY_ROUTINES_CHANGE_CARD_DELETED))
+                }
+                Removed::NotFound | Removed::Builtin(_) => {
+                    Ok(line(KEY_ROUTINES_CARD_ROUTINE_MISSING))
+                }
             }
-            Removed::NotFound | Removed::Builtin(_) => Ok(line(KEY_ROUTINES_CARD_ROUTINE_MISSING)),
-        },
+        }
     }
 }
 

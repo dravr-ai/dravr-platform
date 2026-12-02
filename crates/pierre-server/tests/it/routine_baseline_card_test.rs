@@ -36,7 +36,7 @@ use pierre_database::repositories::{
     ROUTINE_BASELINE_DRAFT_ACTION, ROUTINE_COACH_DRAFT_ACTION, ROUTINE_DRAFT_ACTION,
 };
 use pierre_services::break_nudge;
-use pierre_services::user_routines::{self, Owner};
+use pierre_services::user_routines::{self, ChangeOrigin, Owner};
 
 use crate::helpers::coach_roster_fixtures::{coach, coached_group, group_agent, join_at};
 use crate::helpers::notify_capture::{capture_notify, named, only, CapturedEvents};
@@ -808,7 +808,7 @@ async fn the_turn_says_on_or_paused_and_never_suggests_after_a_withdrawal() {
     let owner_of = Owner::resolve(repos, owner.user, owner.tenant)
         .await
         .unwrap();
-    user_routines::remove(repos, owner_of, routine.id)
+    user_routines::remove(repos, owner_of, routine.id, ChangeOrigin::Dravr)
         .await
         .unwrap();
     assert_eq!(

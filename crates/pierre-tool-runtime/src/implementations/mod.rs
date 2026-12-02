@@ -291,6 +291,10 @@ pub mod groups;
 /// (`tools-groups` feature).
 #[cfg(feature = "tools-groups")]
 pub mod provider_roster;
+/// A person's routines for an AI tool they connected from outside Dravr: list, pause or resume,
+/// delete, and what they did (`tools-groups` feature, carnet#1794).
+#[cfg(feature = "tools-groups")]
+pub mod routines;
 
 /// Shared helpers for every tool that writes to an athlete's provider calendar.
 pub mod calendar;

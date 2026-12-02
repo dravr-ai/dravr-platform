@@ -117,6 +117,7 @@ const COVERED: &[&str] = &[
     "get_health_snapshots",
     "get_recovery_metrics",
     "get_roster_overview",
+    "get_routine_findings",
     "get_segment_history",
     "get_sleep_sessions",
     "get_training_history",

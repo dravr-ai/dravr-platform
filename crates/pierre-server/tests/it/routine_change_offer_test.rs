@@ -52,7 +52,9 @@ use pierre_mcp_server::services::routine_engine::{RoutineEngine, WakeOutcome};
 use pierre_mcp_server::services::routine_waker::Wake;
 use pierre_services::locale::resolve_user_locale;
 use pierre_services::personal_thread::find_personal_thread;
-use pierre_services::user_routines::{self, About, Change, Owner, RoutineScheduler, Written};
+use pierre_services::user_routines::{
+    self, About, Change, ChangeOrigin, Owner, RoutineScheduler, Written,
+};
 use uuid::Uuid;
 
 use crate::check_in_post_test::{asked_for, athlete, fixture, Fixture};
@@ -506,9 +508,17 @@ async fn an_edit_or_a_resume_restarts_the_count() {
     let owner = Owner::resolve(repos, user_id, tenant_id).await.unwrap();
     let scheduler: &dyn RoutineScheduler = &fx.engine;
     let apply = |change: Change, at: Timestamp| async move {
-        let written = user_routines::change(repos, Some(scheduler), owner, built.id, &change, at)
-            .await
-            .unwrap();
+        let written = user_routines::change(
+            repos,
+            Some(scheduler),
+            owner,
+            built.id,
+            &change,
+            ChangeOrigin::Dravr,
+            at,
+        )
+        .await
+        .unwrap();
         assert!(
             matches!(written, Written::Done(_)),
             "test setup bug: the change was not applied: {written:?}"
@@ -1304,9 +1314,17 @@ async fn keep_is_final_for_that_routine() {
         title: Some("Morning legs".to_owned()),
         ..Change::default()
     };
-    user_routines::change(repos, None, whose, kept.id, &renamed, day(0, 12))
-        .await
-        .unwrap();
+    user_routines::change(
+        repos,
+        None,
+        whose,
+        kept.id,
+        &renamed,
+        ChangeOrigin::Dravr,
+        day(0, 12),
+    )
+    .await
+    .unwrap();
     assert!(
         review_of(desk.res(), &kept).await.keep,
         "bug: an edit forgot a Keep"
@@ -1704,9 +1722,17 @@ impl InSettings {
 async fn in_settings(res: &ServerContext, who: &Person, routine: &Routine, change: &Change) {
     let repos = &res.common.repos;
     let owner = Owner::resolve(repos, who.user, who.tenant).await.unwrap();
-    let written = user_routines::change(repos, None, owner, routine.id, change, day(0, 9))
-        .await
-        .unwrap();
+    let written = user_routines::change(
+        repos,
+        None,
+        owner,
+        routine.id,
+        change,
+        ChangeOrigin::Dravr,
+        day(0, 9),
+    )
+    .await
+    .unwrap();
     assert!(
         matches!(written, Written::Done(_)),
         "test setup bug: the change from Settings was not applied: {written:?}"
@@ -1756,7 +1782,9 @@ async fn a_settings_edit_pause_or_delete_retires_the_waiting_card() {
                 let whose = Owner::resolve(repos, owner.user, owner.tenant)
                     .await
                     .unwrap();
-                let removed = user_routines::remove(repos, whose, built.id).await.unwrap();
+                let removed = user_routines::remove(repos, whose, built.id, ChangeOrigin::Dravr)
+                    .await
+                    .unwrap();
                 assert_eq!(removed, user_routines::Removed::Deleted);
             }
         }
@@ -1978,4 +2006,91 @@ async fn a_settings_change_leaves_another_routines_card_waiting() {
         "bug: a change to one routine retired the card of another"
     );
     assert!(stored(res, early).await.is_none());
+}
+
+// ── A change made over MCP while a card waits (carnet#1794) ────────────────
+
+/// A pause and a delete made by an AI tool the owner connected go through the
+/// service Settings calls, so they retire a waiting change card the same way:
+/// its buttons then answer that it was already answered, and the change is
+/// reported once, naming where it came from.
+#[cfg(feature = "tools-groups")]
+#[tokio::test]
+async fn a_pause_or_a_delete_over_mcp_retires_the_waiting_card() {
+    use pierre_core::transport::Transport;
+    use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
+    use serde_json::json;
+
+    use crate::common::delegated_test_token_for_tenant;
+    use crate::routine_mcp_test::call;
+
+    for (tool, state, event) in [
+        ("set_routine_state", Some("paused"), "routine.paused"),
+        ("delete_routine", None, "routine.deleted"),
+    ] {
+        let desk = card_desk().await;
+        let owner = desk.owner().clone();
+        let built = desk.unanswered(&owner, TITLE).await;
+        let token = desk.drawn(&owner).await;
+        let res = &desk.server.res;
+        assert_eq!(
+            cards_waiting(res, owner.user, built.tenant_id).await,
+            1,
+            "test setup bug: no change card waits"
+        );
+        let app = ProviderToolRouter::build_http_app(res);
+        let grant = format!(
+            "Bearer {}",
+            delegated_test_token_for_tenant(res, owner.user, Some(owner.tenant.to_string()))
+        );
+        let (events, _guard) = capture_notify();
+
+        let mut arguments = json!({ "routine_id": built.id });
+        if let Some(state) = state {
+            arguments["state"] = json!(state);
+        }
+        let answered = call(&app, &grant, tool, arguments).await;
+        assert_eq!(
+            answered["result"]["isError"], false,
+            "test setup bug: {tool} was refused: {answered}"
+        );
+
+        assert_eq!(
+            cards_waiting(res, owner.user, built.tenant_id).await,
+            0,
+            "bug: the change card still waits after {tool} over MCP"
+        );
+        let as_the_tool_left_it = stored(res, &built).await;
+        let gone = rendered(KEY_ROUTINES_CARD_GONE, &[]);
+        assert_eq!(
+            press_all(&desk, &owner, &token).await,
+            [gone.clone(), gone.clone(), gone],
+            "bug: the card still answers after {tool} over MCP"
+        );
+        assert_eq!(
+            stored(res, &built).await,
+            as_the_tool_left_it,
+            "bug: a press on the retired card changed the routine after {tool} over MCP"
+        );
+        assert_eq!(
+            as_the_tool_left_it.map(|routine| routine.state),
+            state.map(|_| RoutineState::Paused),
+            "bug: {tool} over MCP did not leave the routine paused, or gone"
+        );
+        let reported = named(&events, event);
+        assert_eq!(
+            reported
+                .iter()
+                .map(|reported| reported.field("via").to_owned())
+                .collect::<Vec<_>>(),
+            [Transport::McpHttp.as_str()],
+            "bug: {tool} over MCP was not reported exactly once, naming MCP"
+        );
+        for offer_event in ["routine.accepted", "routine.declined", "routine.edited"] {
+            assert!(
+                named(&events, offer_event).is_empty(),
+                "bug: retiring the card on {tool} over MCP also emitted {offer_event}"
+            );
+        }
+    }
 }

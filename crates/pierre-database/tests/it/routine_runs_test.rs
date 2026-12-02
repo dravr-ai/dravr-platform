@@ -302,3 +302,145 @@ async fn a_listed_item_counts_as_acted_on_once_within_the_window_and_in_its_tena
         .unwrap();
     assert!(second.is_empty(), "bug: one item counted twice");
 }
+
+/// One run of `routine` at `ran_at` that listed `items`.
+async fn run_at(
+    repos: &RepositoryRegistry,
+    routine: &Routine,
+    ran_at: Timestamp,
+    outcome: RunOutcome,
+    items: &[ListedItem],
+) {
+    repos
+        .routine_runs
+        .record_run(&NewRoutineRun {
+            routine,
+            slot: ran_at,
+            ran_at,
+            outcome,
+            items,
+            left_out: LeftOut::default(),
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_window_of_runs_reads_newest_first_with_whom_each_listed_and_only_in_its_tenant() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let coach = fresh_user(repos).await;
+    let (ana, ben) = (fresh_user(repos).await, fresh_user(repos).await);
+    let tenant = TenantId::generate();
+    let created = brief(repos, tenant, coach).await;
+    let monday = Timestamp::parse_from_rfc3339("2026-11-30T12:00:00Z").unwrap();
+    let tuesday = monday + Elapsed::hours(24);
+    let wednesday = tuesday + Elapsed::hours(24);
+    let listed = |athlete: Uuid, reason: &str| ListedItem {
+        athlete_user_id: athlete,
+        reason: reason.to_owned(),
+    };
+    run_at(
+        repos,
+        &created,
+        monday,
+        RunOutcome::Posted,
+        &[listed(ana, "plan_ended")],
+    )
+    .await;
+    run_at(
+        repos,
+        &created,
+        tuesday,
+        RunOutcome::Posted,
+        &[
+            listed(ana, "nothing_received"),
+            listed(ben, "planned_sessions_missed"),
+        ],
+    )
+    .await;
+    run_at(repos, &created, wednesday, RunOutcome::Empty, &[]).await;
+    repos
+        .routine_runs
+        .mark_listed_acted(
+            tenant,
+            coach,
+            ben,
+            tuesday - Elapsed::hours(1),
+            "treated",
+            wednesday,
+        )
+        .await
+        .unwrap();
+
+    // The window opens after Monday's run: an instant is not after itself.
+    let runs = repos
+        .routine_runs
+        .runs_since(tenant, created.id, monday, 10)
+        .await
+        .unwrap();
+    let ran: Vec<(Timestamp, RunOutcome)> = runs
+        .iter()
+        .map(|read| (read.run.ran_at, read.run.outcome))
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            (wednesday, RunOutcome::Empty),
+            (tuesday, RunOutcome::Posted)
+        ],
+        "bug: the window does not hold exactly the runs after `since`, newest first"
+    );
+    assert!(
+        runs[0].items.is_empty(),
+        "bug: a run that listed nobody reads back with someone"
+    );
+    let mut on_tuesday: Vec<(Uuid, &str, bool)> = runs[1]
+        .items
+        .iter()
+        .map(|item| (item.athlete_user_id, item.reason.as_str(), item.acted))
+        .collect();
+    on_tuesday.sort_unstable_by_key(|(_, reason, _)| *reason);
+    assert_eq!(
+        on_tuesday,
+        [
+            (ana, "nothing_received", false),
+            (ben, "planned_sessions_missed", true)
+        ],
+        "bug: a run does not read back the athletes it listed, their reason and whether each \
+         was acted on"
+    );
+    assert!(
+        runs[1].items.iter().all(|item| item.listed_at == tuesday),
+        "bug: an item does not read back when it was listed"
+    );
+
+    let capped = repos
+        .routine_runs
+        .runs_since(tenant, created.id, monday - Elapsed::hours(1), 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        capped
+            .iter()
+            .map(|read| read.run.ran_at)
+            .collect::<Vec<_>>(),
+        [wednesday, tuesday],
+        "bug: the cap does not keep the newest runs"
+    );
+
+    let elsewhere = repos
+        .routine_runs
+        .runs_since(
+            TenantId::generate(),
+            created.id,
+            monday - Elapsed::hours(1),
+            10,
+        )
+        .await
+        .unwrap();
+    assert!(
+        elsewhere.is_empty(),
+        "bug: another tenant read this routine's runs by its id"
+    );
+}

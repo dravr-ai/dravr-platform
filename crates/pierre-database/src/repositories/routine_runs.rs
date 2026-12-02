@@ -10,7 +10,9 @@
 //! ([`RoutineRunRepository::record_run`]), so the Routines list can say when
 //! a routine last ran and how it ended. A morning brief's run also records
 //! the athletes it listed, so a later Handled or open counts as acted on
-//! ([`RoutineRunRepository::mark_listed_acted`]).
+//! ([`RoutineRunRepository::mark_listed_acted`]). A window of a routine's
+//! runs, each with whom it listed, is what its owner's own model is served
+//! over MCP ([`RoutineRunRepository::runs_since`], carnet#1794).
 //!
 //! Runs belong to their routine: deleting a routine deletes them. Every
 //! statement is keyed by `tenant_id`.
@@ -53,6 +55,16 @@ pub trait RoutineRunRepository: Send + Sync {
         limit: u32,
     ) -> AppResult<Vec<Timestamp>>;
 
+    /// The routine's runs after `since`, newest first, at most `limit`, each
+    /// with the athletes it listed.
+    async fn runs_since(
+        &self,
+        tenant_id: TenantId,
+        routine_id: Uuid,
+        since: Timestamp,
+        limit: u32,
+    ) -> AppResult<Vec<RunWithItems>>;
+
     /// Mark acted on, by `action`, every item a run of `owner_user_id`'s
     /// listed for `athlete_user_id` since `since` and not yet acted on. The
     /// attention reasons of the items it marked: each is acted on once.
@@ -93,6 +105,29 @@ pub struct ListedItem {
     pub reason: String,
 }
 
+/// One run of a routine with the athletes it listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunWithItems {
+    /// The run.
+    pub run: RoutineRun,
+    /// The athletes it listed; none for any routine but a morning brief.
+    pub items: Vec<ListedAthlete>,
+}
+
+/// One athlete a run listed, as it is read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedAthlete {
+    /// The athlete.
+    pub athlete_user_id: Uuid,
+    /// The attention reason it listed them for (its stored spelling).
+    pub reason: String,
+    /// When it listed them.
+    pub listed_at: Timestamp,
+    /// Whether the routine's owner has since marked them Handled or opened
+    /// them.
+    pub acted: bool,
+}
+
 pub(crate) const INSERT_ROUTINE_RUN_SQL: &str = r"
             INSERT INTO routine_runs (id, tenant_id, routine_id, owner_user_id, kind, slot_ms,
                                       ran_at_ms, outcome, items, not_sharing, unreadable,
@@ -124,6 +159,25 @@ pub(crate) const RECENT_POSTS_SQL: &str = r"
             SELECT ran_at_ms FROM routine_runs
             WHERE tenant_id = $1 AND routine_id = $2 AND outcome = 'posted' AND ran_at_ms > $3
             ORDER BY ran_at_ms DESC LIMIT $4
+            ";
+
+/// `$3` the instant runs are read after, `$4` how many at most.
+pub(crate) const RUNS_SINCE_SQL: &str = r"
+            SELECT id, slot_ms, ran_at_ms, outcome, items, not_sharing, unreadable,
+                   missed_unreadable, missed_off FROM routine_runs
+            WHERE tenant_id = $1 AND routine_id = $2 AND ran_at_ms > $3
+            ORDER BY ran_at_ms DESC LIMIT $4
+            ";
+
+/// The athletes the routine's runs after `$3` listed. An item is read only
+/// in its run's own tenant and for its run's own owner.
+pub(crate) const RUN_ITEMS_SINCE_SQL: &str = r"
+            SELECT i.run_id, i.athlete_user_id, i.reason, i.listed_at_ms, i.acted_at_ms
+            FROM routine_run_items i
+            JOIN routine_runs r ON r.id = i.run_id
+            WHERE r.tenant_id = $1 AND r.routine_id = $2 AND r.ran_at_ms > $3
+              AND i.tenant_id = r.tenant_id AND i.owner_user_id = r.owner_user_id
+            ORDER BY i.listed_at_ms DESC
             ";
 
 /// `$4` the earliest listing that still counts, `$5` the action.
@@ -326,6 +380,84 @@ macro_rules! impl_routine_run_repository {
                         })
                     })
                     .collect()
+            }
+
+            async fn runs_since(
+                &self,
+                tenant_id: TenantId,
+                routine_id: Uuid,
+                since: Timestamp,
+                limit: u32,
+            ) -> AppResult<Vec<$crate::repositories::routine_runs::RunWithItems>> {
+                use $crate::repositories::routine_runs::{
+                    routine_run, ListedAthlete, RunColumns, RunWithItems, RUNS_SINCE_SQL,
+                    RUN_ITEMS_SINCE_SQL,
+                };
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to read a routine's runs: {e}"))
+                };
+                let run_rows = sqlx::query(RUNS_SINCE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(routine_id))
+                    .bind(since.epoch_millis())
+                    .bind(i64::from(limit))
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(failed)?;
+                if run_rows.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let item_rows = sqlx::query(RUN_ITEMS_SINCE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(routine_id))
+                    .bind(since.epoch_millis())
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(failed)?;
+                let mut listed: Vec<(Uuid, ListedAthlete)> = Vec::with_capacity(item_rows.len());
+                for row in &item_rows {
+                    let listed_at_ms: i64 = row.try_get("listed_at_ms").map_err(failed)?;
+                    let acted_at_ms: Option<i64> = row.try_get("acted_at_ms").map_err(failed)?;
+                    listed.push((
+                        $ids::read(row, "run_id")?,
+                        ListedAthlete {
+                            athlete_user_id: $ids::read(row, "athlete_user_id")?,
+                            reason: row.try_get("reason").map_err(failed)?,
+                            listed_at: Timestamp::from_epoch_millis(listed_at_ms).map_err(
+                                |_| {
+                                    AppError::database(format!(
+                                        "routine_run_items.listed_at_ms {listed_at_ms} is not \
+                                         readable"
+                                    ))
+                                },
+                            )?,
+                            acted: acted_at_ms.is_some(),
+                        },
+                    ));
+                }
+                let mut runs = Vec::with_capacity(run_rows.len());
+                for row in &run_rows {
+                    let column =
+                        |name: &str| -> AppResult<i64> { row.try_get(name).map_err(failed) };
+                    let run_id: Uuid = $ids::read(row, "id")?;
+                    let run = routine_run(&RunColumns {
+                        slot_ms: column("slot_ms")?,
+                        ran_at_ms: column("ran_at_ms")?,
+                        outcome: row.try_get("outcome").map_err(failed)?,
+                        items: column("items")?,
+                        not_sharing: column("not_sharing")?,
+                        unreadable: column("unreadable")?,
+                        missed_unreadable: column("missed_unreadable")?,
+                        missed_off: column("missed_off")?,
+                    })?;
+                    let items = listed
+                        .iter()
+                        .filter(|(of_run, _)| *of_run == run_id)
+                        .map(|(_, item)| item.clone())
+                        .collect();
+                    runs.push(RunWithItems { run, items });
+                }
+                Ok(runs)
             }
 
             async fn mark_listed_acted(

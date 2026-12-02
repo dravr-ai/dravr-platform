@@ -46,7 +46,9 @@ use pierre_mcp_server::routes::user_routines::UserRoutinesRoutes;
 use pierre_mcp_server::services::platform_post::{PostAccess, PostSurface};
 use pierre_mcp_server::services::routine_engine::{HoldReason, WakeOutcome, ATHLETE_DAILY_CAP};
 use pierre_mcp_server::services::routine_waker::Wake;
-use pierre_services::user_routines::{self, About, Change, Owner, RoutineScheduler, Written};
+use pierre_services::user_routines::{
+    self, About, Change, ChangeOrigin, Owner, RoutineScheduler, Written,
+};
 use pierre_test_support::account::delete_account;
 use pierre_tool_runtime::chat_catalogue::{self, OfferedTo, SwitchedOff, TurnReaders};
 use pierre_tool_runtime::coach_seat::{MemberReads, TurnSeat, NO_TOOLS_ERROR_CODE};
@@ -245,10 +247,17 @@ impl Desk {
             hour: Some(13),
             ..Change::default()
         };
-        let moved =
-            user_routines::change(repos, Some(scheduler), owner, routine.id, &hour_on, fired)
-                .await
-                .unwrap();
+        let moved = user_routines::change(
+            repos,
+            Some(scheduler),
+            owner,
+            routine.id,
+            &hour_on,
+            ChangeOrigin::Dravr,
+            fired,
+        )
+        .await
+        .unwrap();
         assert!(
             matches!(moved, Written::Done(_)),
             "test setup bug: the routine was not moved: {moved:?}"

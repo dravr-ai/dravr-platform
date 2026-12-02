@@ -44,6 +44,7 @@ use pierre_middleware::AuthenticatedUser;
 use pierre_services::coach_attention::AttentionKind;
 use pierre_services::coach_plan_draft::DraftState;
 use pierre_services::locale::resolve_user_locale;
+use pierre_services::user_routines::ChangeOrigin;
 use pierre_tool_runtime::first_party_tools::EXTERNAL_TRANSPORT_REASON;
 use pierre_tool_runtime::implementations::training_plans_output::CalendarPushOutcome;
 use serde::{Deserialize, Serialize};
@@ -242,14 +243,15 @@ pub async fn handle_put(
     let coach = auth.into_inner().user_id;
     roster_groups(&resources.common.repos, coach).await?;
     let routine = coach_brief(&resources, coach).await?;
-    let updated = change_brief(&resources, &routine, &change).await?;
+    let updated = change_brief(&resources, &routine, &change, ChangeOrigin::Dravr).await?;
     let body = respond(&resources, &updated).await?;
     Ok((StatusCode::OK, Json(body)).into_response())
 }
 
 /// Apply `change` to the brief `routine` and schedule it afresh when its
-/// state or hour moved: the one path a brief is changed by, from To handle
-/// and from the Routines list alike. The brief as it now stands.
+/// state or hour moved: the one path a brief is changed by, from To handle,
+/// from the Routines list and from an AI tool its coach connected alike
+/// (`origin` says which). The brief as it now stands.
 ///
 /// # Errors
 ///
@@ -259,6 +261,7 @@ pub(crate) async fn change_brief(
     resources: &ServerContext,
     routine: &Routine,
     change: &BriefChange,
+    origin: ChangeOrigin,
 ) -> AppResult<Routine> {
     if let Some(hour) = change.hour {
         if !(NO_WAKE_BEFORE_HOUR..24).contains(&hour) {
@@ -280,7 +283,7 @@ pub(crate) async fn change_brief(
         .routines
         .update_routine(routine.tenant_id, routine.id, &applied, now)
         .await?;
-    report_changes(routine, &before, &after);
+    report_changes(routine, &before, &after, origin);
     if (after.state, after.hour) != (before.state, before.hour) {
         if let Some(engine) = resources.mcp.routines.get() {
             engine
@@ -544,7 +547,7 @@ async fn respond(resources: &ServerContext, routine: &Routine) -> AppResult<Brie
 
 /// Report what the coach changed: paused or resumed, a new hour, and each
 /// athlete newly left out or reason newly switched off.
-fn report_changes(routine: &Routine, before: &Current, after: &Current) {
+fn report_changes(routine: &Routine, before: &Current, after: &Current, origin: ChangeOrigin) {
     if after.state != before.state {
         info!(
             target: "notify",
@@ -553,6 +556,7 @@ fn report_changes(routine: &Routine, before: &Current, after: &Current) {
             tenant_id = %routine.tenant_id,
             kind = routine.kind.as_str(),
             paused = after.state == RoutineState::Paused,
+            via = origin.via(),
             "routine paused or resumed"
         );
     }

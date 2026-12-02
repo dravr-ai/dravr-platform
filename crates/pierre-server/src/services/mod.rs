@@ -167,6 +167,11 @@ pub(crate) mod check_in_proposal;
 #[cfg(feature = "client-messaging")]
 pub mod morning_brief;
 
+/// Pausing and resuming a built-in routine through the setting it encodes
+/// (carnet#1794).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod builtin_routines;
+
 /// The human coach's morning digest inside the brief: the day's check-ins,
 /// the proposals waiting on their call, and the 15 h default (carnet#1856).
 #[cfg(feature = "client-messaging")]
