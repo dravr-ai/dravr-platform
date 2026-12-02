@@ -5350,7 +5350,7 @@
     },
     "settings": {
       "title": "Rutinas",
-      "description": "Lo que Dravr hace por su cuenta, según un horario. Para añadir una, pídelo en el chat.",
+      "description": "Lo que Dravr hace por su cuenta, según un horario o después de una actividad. Para añadir una, pídelo en el chat.",
       "activeCount": "{{active}} de {{max}} activas",
       "loading": "Cargando tus rutinas",
       "loadFailed": "No se pudieron cargar tus rutinas.",

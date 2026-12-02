@@ -5350,7 +5350,7 @@
     },
     "settings": {
       "title": "Routinen",
-      "description": "Was Dravr von sich aus tut, nach einem Zeitplan. Um eine hinzuzufügen, frag im Chat.",
+      "description": "Was Dravr von sich aus tut, nach einem Zeitplan oder nach einer Aktivität. Um eine hinzuzufügen, frag im Chat.",
       "activeCount": "{{active}} von {{max}} aktiv",
       "loading": "Deine Routinen werden geladen",
       "loadFailed": "Deine Routinen konnten nicht geladen werden.",

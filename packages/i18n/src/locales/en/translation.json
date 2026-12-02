@@ -5350,7 +5350,7 @@
     },
     "settings": {
       "title": "Routines",
-      "description": "What Dravr does on its own, on a schedule. To add one, ask in chat.",
+      "description": "What Dravr does on its own, on a schedule or after an activity. To add one, ask in chat.",
       "activeCount": "{{active}} of {{max}} active",
       "loading": "Loading your routines",
       "loadFailed": "Couldn’t load your routines.",

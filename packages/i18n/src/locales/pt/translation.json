@@ -5350,7 +5350,7 @@
     },
     "settings": {
       "title": "Rotinas",
-      "description": "O que o Dravr faz por si, segundo um horário. Para adicionar uma, pede na conversa.",
+      "description": "O que o Dravr faz por si, segundo um horário ou depois de uma atividade. Para adicionar uma, pede na conversa.",
       "activeCount": "{{active}} de {{max}} ativas",
       "loading": "A carregar as tuas rotinas",
       "loadFailed": "Não foi possível carregar as tuas rotinas.",

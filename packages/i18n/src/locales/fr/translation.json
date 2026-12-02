@@ -5350,7 +5350,7 @@
     },
     "settings": {
       "title": "Routines",
-      "description": "Ce que Dravr fait de lui-même, selon un horaire. Pour en ajouter une, demande-le dans la discussion.",
+      "description": "Ce que Dravr fait de lui-même, selon un horaire ou après une activité. Pour en ajouter une, demande-le dans la discussion.",
       "activeCount": "{{active}} sur {{max}} actives",
       "loading": "Chargement de tes routines",
       "loadFailed": "Impossible de charger tes routines.",
