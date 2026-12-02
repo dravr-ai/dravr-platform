@@ -77,12 +77,30 @@ cmd_sent() {
     printf '%s\t%s\n' "$sha" "$scope" >> "$SENT"
 }
 
+# The base prepare takes on a pushed branch: where HEAD meets its upstream, when that is at or
+# past the merge-base with origin/main. Fails when the branch has no upstream to narrow to.
+upstream_base() {
+    local main_base="$1" upstream up_base
+    upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || return 1
+    up_base=$(git merge-base HEAD "$upstream" 2>/dev/null) || return 1
+    git merge-base --is-ancestor "$main_base" "$up_base" || return 1
+    [ "$up_base" != "$main_base" ] || return 1
+    printf '%s\n' "$up_base"
+}
+
 cmd_record() {
     local reported="${1:?usage: record <patch-sha> <scope>}" scope="${2:?usage: record <patch-sha> <scope>}"
-    local base actual tree
+    local base actual tree candidate
     git fetch -q origin main 2>/dev/null || true
     base=$(git merge-base HEAD origin/main) || die "no merge-base with origin/main"
     actual=$(cmd_patch "$base" | sha256)
+    # prepare sends a pushed branch's unpushed delta only, from where HEAD meets its upstream,
+    # so the report's patch is taken against that base too. Either base pins the same tree:
+    # the base is a commit the cloud fetched by sha, and base + patch is this working state.
+    if [ "$reported" != "$actual" ] && candidate=$(upstream_base "$base"); then
+        base=$candidate
+        actual=$(cmd_patch "$base" | sha256)
+    fi
     [ "$reported" = "$actual" ] || die "the report's patch sha $reported is not this checkout's ($actual): the tree changed since the run, or the report is another run's. Nothing recorded."
     [ -f "$SENT" ] && grep -qxF -- "$(printf '%s\t%s' "$actual" "$scope")" "$SENT" \
         || die "no run with scope '$scope' was prepared for this patch ($actual): a CLEAN counts only for the command that produced it. Nothing recorded."
