@@ -234,7 +234,7 @@ case_quiesce_reads_every_dev_service_in_the_given_region() {
   quiesce --timeout-seconds 5
   expect_code 0 || return 1
   for s in "${ALL[@]}"; do expect_calls "${PREFIX}-${s}" -eq 1 || return 1; done
-  # Four describes and the one discovery list, which finds only the session-read
+  # Five describes and the one discovery list, which finds only the session-read
   # service the fixed list already names, so it adds no describe.
   local lines other lists
   lines=$(wc -l <"${STUB_DIR}/calls.log" | tr -d ' ')

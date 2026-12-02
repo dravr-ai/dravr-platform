@@ -119,8 +119,10 @@ DEV_SERVICE_SUFFIXES=(api frontend photograveur sciotte overpass)
 DISCOVERY_LABEL_KEY="component"
 DISCOVERY_LABEL_VALUE="sciotte"
 
-# The dev Cloud SQL instance every service above shares, named from the same
-# prefix as the services (infra/modules/database). It is a db-f1-micro:
+# The dev Cloud SQL instance, named from the same prefix as the services
+# (infra/modules/database). The API connects to it (with its seed and SQL
+# client jobs); the other services do not, but their rollouts are serialised
+# beside the API's all the same. It is a db-f1-micro:
 # max_connections 25, of which 3 are reserved for superusers, so 22 slots serve
 # the app.
 DEV_CLOUD_SQL_SUFFIX="postgres"
