@@ -182,15 +182,9 @@ impl McpTool<dyn ToolRuntime> for ListAgentsTool {
             };
 
             let manager = ctx.resources.agents_manager();
-            let agents = manager
-                .list(user_id, tenant_id, &filter)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to list coaches: {e}")))?;
+            let agents = manager.list(user_id, tenant_id, &filter).await?;
             let agents = visible_to_caller(&ctx, agents, |item| &item.agent).await;
-            let total = manager
-                .count(user_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to count coaches: {e}")))?;
+            let total = manager.count(user_id, tenant_id).await?;
 
             let payload = list_agents_payload(&agents, total, offset, limit);
             ok_typed("list_agents", apply_format(payload, format))
@@ -334,10 +328,7 @@ impl McpTool<dyn ToolRuntime> for CreateAgentTool {
             };
 
             let manager = ctx.resources.agents_manager();
-            let agent = manager
-                .create(user_id, tenant_id, &create_request)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to create coach: {e}")))?;
+            let agent = manager.create(user_id, tenant_id, &create_request).await?;
 
             ok_typed("create_agent", create_agent_payload(&agent))
         }
@@ -398,10 +389,7 @@ impl McpTool<dyn ToolRuntime> for GetAgentTool {
                 .ok_or_else(|| AppError::invalid_input("Missing required parameter: agent_id"))?;
 
             let manager = ctx.resources.agents_manager();
-            let agent = manager
-                .get_by_id(agent_id, user_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to get coach: {e}")))?;
+            let agent = manager.get_by_id(agent_id, user_id, tenant_id).await?;
 
             agent.map_or_else(
                 || {
@@ -549,8 +537,7 @@ impl McpTool<dyn ToolRuntime> for UpdateAgentTool {
             // The tool schema carries no change-summary argument.
             let agent = manager
                 .update(agent_id, user_id, tenant_id, &update_request, None)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to update coach: {e}")))?;
+                .await?;
 
             agent.map_or_else(
                 || {
@@ -617,10 +604,7 @@ impl McpTool<dyn ToolRuntime> for DeleteAgentTool {
                 .ok_or_else(|| AppError::invalid_input("Missing required parameter: agent_id"))?;
 
             let manager = ctx.resources.agents_manager();
-            let deleted = manager
-                .delete(agent_id, user_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to delete coach: {e}")))?;
+            let deleted = manager.delete(agent_id, user_id, tenant_id).await?;
 
             if deleted {
                 ok_typed(
@@ -699,8 +683,7 @@ impl McpTool<dyn ToolRuntime> for ToggleAgentFavoriteTool {
             let manager = ctx.resources.agents_manager();
             let is_favorite = manager
                 .toggle_favorite(agent_id, user_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to toggle favorite: {e}")))?;
+                .await?;
 
             is_favorite.map_or_else(
                 || {
@@ -814,8 +797,7 @@ impl McpTool<dyn ToolRuntime> for SearchAgentsTool {
             let manager = ctx.resources.agents_manager();
             let agents = manager
                 .search(user_id, tenant_id, query, category, limit, offset)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to search coaches: {e}")))?;
+                .await?;
             let agents = visible_to_caller(&ctx, agents, |agent| agent).await;
 
             let payload = search_agents_payload(query, &agents, offset, limit);

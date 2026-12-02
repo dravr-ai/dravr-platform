@@ -19,6 +19,7 @@ use embacle::types::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider as EmbacleLlmProvider,
     RunnerError,
 };
+use pierre_chat_pipeline::hooks::StoredAs;
 use pierre_chat_pipeline::recorders::ChatRepoToolMessageRecorder;
 use pierre_chat_pipeline::TurnOrigin;
 use pierre_core::models::{CarriedRead, MessageRecord, TenantId};
@@ -226,7 +227,7 @@ impl Thread {
         )
         .await
         .expect("the turn finishes");
-        recorder.persist_held().await;
+        recorder.persist_held(StoredAs::Turn).await;
         result
     }
 

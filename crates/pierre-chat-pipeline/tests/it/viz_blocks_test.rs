@@ -681,3 +681,17 @@ fn replayed_history_loses_quick_reply_fences_too() {
         "bug: both platform fences must leave replayed history"
     );
 }
+
+/// A parked-request fence leaves replayed history like the others
+/// (carnet#1938): the agent must not read its own bookkeeping back as words
+/// it said to the athlete.
+#[test]
+fn replayed_history_loses_parked_request_fences_too() {
+    let replayed = "Noted, after the interview. How do you sleep?\n\
+                    ```dravr-parked\na plan for next season\n```";
+    assert_eq!(
+        strip_fences(replayed),
+        "Noted, after the interview. How do you sleep?",
+        "bug: a parked-request fence must leave replayed history"
+    );
+}

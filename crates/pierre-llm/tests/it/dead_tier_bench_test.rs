@@ -18,12 +18,14 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use embacle::types::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider as EmbacleLlmProvider,
     RunnerError,
 };
 use pierre_core::errors::ErrorCode;
+use pierre_llm::config::LlmProviderType;
 use pierre_llm::{ChatMessage, ChatProvider, EmbacleProvider, QuotaCooldowns};
 use tokio::sync::Barrier;
 
@@ -80,6 +82,17 @@ struct Tier {
 impl Tier {
     fn new(label: &'static str, behaviour: Behaviour) -> (EmbacleProvider, Self) {
         Self::built(label, behaviour, None)
+    }
+
+    /// A tier built as `kind` names it, which the boot probe reads to decide
+    /// whether to ask it: only a tier that answers over HTTP is asked.
+    fn of_kind(
+        label: &'static str,
+        kind: LlmProviderType,
+        behaviour: Behaviour,
+    ) -> (EmbacleProvider, Self) {
+        let (provider, tier) = Self::built(label, behaviour, None);
+        (provider.of_kind(kind), tier)
     }
 
     /// A tier that answers its questions only once `gate` has them all.
@@ -270,13 +283,27 @@ async fn a_rejected_request_from_a_live_head_stays_rejected() {
 #[tokio::test]
 async fn a_tier_benched_at_boot_is_never_asked_by_a_turn() {
     let _chain_guard = fresh_chain_guard().await;
-    let (head_tier, head) = Tier::new("anthropic", Behaviour::RejectsEverything);
-    let (second_tier, second) = Tier::new("anthropic#2", Behaviour::Answers);
-    let (third_tier, third) = Tier::new("copilot_sdk", Behaviour::Answers);
+    let (head_tier, head) = Tier::of_kind(
+        "anthropic",
+        LlmProviderType::Anthropic,
+        Behaviour::RejectsEverything,
+    );
+    let (second_tier, second) = Tier::of_kind(
+        "anthropic#2",
+        LlmProviderType::Anthropic,
+        Behaviour::Answers,
+    );
+    let (third_tier, third) = Tier::of_kind(
+        "copilot_sdk",
+        LlmProviderType::CopilotSdk,
+        Behaviour::Answers,
+    );
     let chain = chain_of(vec![head_tier, second_tier, third_tier]);
 
-    let probes = chain.probe_and_bench_chain_tiers().await;
-    assert!(probes[0].outcome.is_err(), "the head failed its probe");
+    let boot = chain
+        .probe_and_bench_boot_tiers(Duration::from_secs(5))
+        .await;
+    assert!(boot.probed[0].outcome.is_err(), "the head failed its probe");
     assert_eq!(head.calls(), 1, "the startup probe asked the head once");
 
     let served = chain.complete(&question()).await.expect("served");
@@ -284,7 +311,11 @@ async fn a_tier_benched_at_boot_is_never_asked_by_a_turn() {
     assert_eq!(served.model, "anthropic#2-model");
     assert_eq!(head.calls(), 1, "the turn passed the benched head over");
     assert_eq!(second.calls(), 2, "its own probe, then the turn");
-    assert_eq!(third.calls(), 1, "its own probe only");
+    assert_eq!(
+        third.calls(),
+        0,
+        "a Copilot runtime is never asked at boot, and the turn never reached it"
+    );
 }
 
 /// Two dead tiers in a row: each is found by its own probe, and the third
@@ -456,24 +487,33 @@ async fn a_probe_that_faults_benches_nothing_and_the_rejection_stands() {
 #[tokio::test]
 async fn a_tier_that_faults_at_boot_is_reported_but_not_benched() {
     let _chain_guard = fresh_chain_guard().await;
-    let (head_tier, _) = Tier::new("copilot_sdk", Behaviour::Faults);
-    let (second_tier, _) = Tier::new("anthropic", Behaviour::RejectsEverything);
-    let (third_tier, _) = Tier::new("gemini", Behaviour::Answers);
+    let (head_tier, _) = Tier::of_kind("gemini", LlmProviderType::Gemini, Behaviour::Faults);
+    let (second_tier, _) = Tier::of_kind(
+        "anthropic",
+        LlmProviderType::Anthropic,
+        Behaviour::RejectsEverything,
+    );
+    let (third_tier, _) = Tier::of_kind("groq", LlmProviderType::Groq, Behaviour::Answers);
     let chain = chain_of(vec![head_tier, second_tier, third_tier]);
 
-    let probes = chain.probe_and_bench_chain_tiers().await;
+    let boot = chain
+        .probe_and_bench_boot_tiers(Duration::from_secs(5))
+        .await;
 
-    assert!(probes[0].outcome.is_err(), "the faulting head is reported");
-    assert!(probes[1].outcome.is_err(), "the dead tier is reported");
     assert!(
-        !chain.is_tier_benched("copilot_sdk"),
+        boot.probed[0].outcome.is_err(),
+        "the faulting head is reported"
+    );
+    assert!(boot.probed[1].outcome.is_err(), "the dead tier is reported");
+    assert!(
+        !chain.is_tier_benched("gemini"),
         "a provider fault is not a bench"
     );
     assert!(chain.is_tier_benched("anthropic"));
 
     let served = chain.complete(&question()).await.expect("served");
     assert_eq!(
-        served.model, "gemini-model",
+        served.model, "groq-model",
         "the chain falls through the faulting head and passes the benched tier over"
     );
 }

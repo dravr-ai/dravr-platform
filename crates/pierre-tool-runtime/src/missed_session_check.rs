@@ -41,20 +41,18 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use dravr_cageux::training_gap::{training_gap, TrainingGap};
-use dravr_tronc::dates::civil_clock;
+use dravr_cageux::training_gap::TrainingGap;
 use dravr_tronc::dates::{CivilDate, Timestamp, Zone};
 use pierre_config::coach_home::CoachHomeConfig;
-use pierre_core::errors::{AppError, AppResult};
+use pierre_core::errors::AppResult;
 use pierre_core::models::groups::CoachConsents;
 use pierre_core::models::{CalendarKey, TenantId};
 use pierre_database::repositories::CoachReadClass;
 use pierre_memory::training_plans::parse_plan_date;
-use pierre_providers::ai_scope;
-use pierre_services::break_baseline::{self, BreakCheck};
+use pierre_services::break_baseline::BreakCheck;
 use pierre_services::coached_athlete::CoachedAthleteAccess;
 use pierre_services::missed_sessions::{
-    self, DoneActivity, Pairing, PlannedSession, PlannedVsDone, WellnessNote,
+    self, Pairing, PlannedSession, PlannedVsDone, WellnessNote,
 };
 use pierre_services::plan_calendar_push::plan_sport;
 use pierre_services::stored_health::{self, SourceFilter};
@@ -63,14 +61,11 @@ use uuid::Uuid;
 use crate::implementations::planned_workouts::{read_coached_calendars, CoachedCalendars};
 use crate::read_subject::record_coach_read;
 use crate::runtime::ToolRuntime;
+use crate::session_days::{midnight_utc, recorded_activities, score_breaks};
 
 /// The most activities the missed-session check reads: two weeks of several
 /// a day.
 const ACTIVITY_LIMIT: i64 = 200;
-
-/// The most activities the break baseline reads: eight weeks at the same
-/// rate.
-const BASELINE_ACTIVITY_LIMIT: i64 = 800;
 
 /// What the session checks found for one athlete.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,24 +229,17 @@ async fn read_breaks(
     request: &MissedCheckRequest<'_>,
 ) -> AppResult<BreakCheck> {
     let access = request.access;
-    let rule = break_baseline::gap_rule(request.thresholds);
-    let today = request.today;
-    let first = today
-        .checked_sub_days(i64::from(rule.window_days))
-        .unwrap_or(today);
-    let Some(activities) = recorded_activities(
+    let scored = score_breaks(
         resources,
         (access.athlete_user_id, access.tenant),
         request.zone,
-        (first, today),
-        BASELINE_ACTIVITY_LIMIT,
+        request.today,
+        request.thresholds,
     )
-    .await?
-    else {
+    .await?;
+    let Some(gap) = scored else {
         return Ok(BreakCheck::Unreadable);
     };
-    let days: Vec<CivilDate> = activities.iter().map(|activity| activity.date).collect();
-    let gap = training_gap(&days, today, &rule);
     let wellness = match &gap {
         TrainingGap::Unusual(reading) if quotes_wellness(request) => {
             last_wellness_note(resources, request, reading.last_session).await?
@@ -364,47 +352,6 @@ async fn plan_sessions(
     Ok(sessions)
 }
 
-/// The athlete's recorded activities over `[first, last]`, a day either side.
-///
-/// On their own calendar days; `None` when the gates in force hold any of
-/// them back, or the read stopped at `limit` (newest first, so the window's
-/// oldest days may be cut), since a session left out and read as absent
-/// would be a miss, or a break, that did not happen.
-async fn recorded_activities(
-    resources: &Arc<dyn ToolRuntime>,
-    (athlete, tenant): (Uuid, TenantId),
-    zone: &Zone,
-    (first, last): (CivilDate, CivilDate),
-    limit: i64,
-) -> AppResult<Option<Vec<DoneActivity>>> {
-    // A day either side of the window, in UTC: the zone moves the edges by
-    // less than a day, and the days are read back in the athlete's zone.
-    let start = midnight_utc(first.checked_sub_days(1).unwrap_or(first))?;
-    let end = midnight_utc(last.checked_add_days(2).unwrap_or(last))?;
-    let rows = resources
-        .repos()
-        .activity_cache
-        .get_cached_activities(athlete, &tenant, None, start, end, limit)
-        .await?;
-    let read = rows.len();
-    if i64::try_from(read).unwrap_or(i64::MAX) >= limit {
-        return Ok(None);
-    }
-    let terms = resources.provider_registry();
-    let kept = ai_scope::filter_activities(terms.as_ref(), rows);
-    if kept.len() < read {
-        return Ok(None);
-    }
-    Ok(Some(
-        kept.iter()
-            .map(|activity| DoneActivity {
-                date: civil_clock::local_date(activity.start_date(), zone),
-                sport: activity.sport_type().clone(),
-            })
-            .collect(),
-    ))
-}
-
 /// The athlete's last wellness note from `since` through today.
 ///
 /// Recorded on their who-read record as their coach's wellness read before
@@ -444,11 +391,4 @@ async fn last_wellness_note(
             text,
         })
     }))
-}
-
-/// The instant `date` begins in UTC.
-fn midnight_utc(date: CivilDate) -> AppResult<Timestamp> {
-    date.at_midnight()
-        .and_utc()
-        .map_err(|e| AppError::internal(format!("midnight of {date} in UTC: {e}")))
 }

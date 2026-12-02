@@ -80,6 +80,33 @@ pub trait McpTaskRepository: Send + Sync {
     /// Delete tasks whose expiry has passed at `now_ms` (unix milliseconds),
     /// returning the ids of the rows removed.
     async fn delete_expired_tasks(&self, now_ms: i64) -> AppResult<Vec<String>>;
+
+    /// Settle as `failed`, with `failure`, every task still `working` that was
+    /// created before `created_before_ms` (unix milliseconds), returning the
+    /// ids of the rows failed.
+    ///
+    /// The work behind a task runs detached on the instance that minted it; an
+    /// instance reaped or starved of CPU leaves its row `working` until the TTL
+    /// hides it. Failing it tells the polling client to retry instead. A task
+    /// with no TTL has no creation instant this store can compare, and is left
+    /// alone; the platform mints none.
+    async fn fail_stale_working_tasks(
+        &self,
+        created_before_ms: i64,
+        failure: &StaleTaskFailure,
+    ) -> AppResult<Vec<String>>;
+}
+
+/// What a stale task is settled with: the extension's `failed` state, the
+/// time of the change and the JSON-RPC error the client reads.
+#[derive(Debug, Clone)]
+pub struct StaleTaskFailure {
+    /// Human-readable description of the failure, shown with the status.
+    pub status_message: String,
+    /// ISO 8601 timestamp of the change, in the engine's format.
+    pub last_updated_at: String,
+    /// JSON object holding the JSON-RPC error, as a failed task carries it.
+    pub error: String,
 }
 
 /// The thirteen columns every read of `mcp_tasks` returns, in the order
@@ -155,6 +182,22 @@ pub(crate) const GET_TASK_SQL: &str = concat!(
 /// so a caller that still runs one of them can cancel it.
 pub(crate) const SWEEP_EXPIRED_TASKS_SQL: &str =
     "DELETE FROM mcp_tasks WHERE expires_at_ms IS NOT NULL AND expires_at_ms < $1 \
+     RETURNING task_id";
+
+/// Fail every `working` task created before `$4`: the creation instant is
+/// `expires_at_ms - ttl_ms`, the two integer columns the row carries, so the
+/// comparison never parses the engine's RFC3339 strings and reads the same on
+/// both backends.
+pub(crate) const FAIL_STALE_WORKING_TASKS_SQL: &str = "UPDATE mcp_tasks SET \
+        status = 'failed', \
+        status_message = $1, \
+        last_updated_at = $2, \
+        input_requests = NULL, \
+        result = NULL, \
+        error = $3 \
+     WHERE status = 'working' \
+       AND ttl_ms IS NOT NULL AND expires_at_ms IS NOT NULL \
+       AND expires_at_ms - ttl_ms < $4 \
      RETURNING task_id";
 
 /// Extract an [`McpTaskRow`] from a row of either backend via `try_get` only —
@@ -286,6 +329,29 @@ macro_rules! impl_mcp_task_repository {
                     .await
                     .map_err(|e| {
                         AppError::database(format!("Failed to sweep expired MCP tasks: {e}"))
+                    })?;
+                rows.iter()
+                    .map(|row| {
+                        sqlx::Row::try_get::<String, _>(row, "task_id")
+                            .map_err(|e| AppError::database(format!("mcp_tasks task_id: {e}")))
+                    })
+                    .collect()
+            }
+
+            async fn fail_stale_working_tasks(
+                &self,
+                created_before_ms: i64,
+                failure: &StaleTaskFailure,
+            ) -> AppResult<Vec<String>> {
+                let rows = sqlx::query(FAIL_STALE_WORKING_TASKS_SQL)
+                    .bind(&failure.status_message)
+                    .bind(&failure.last_updated_at)
+                    .bind(&failure.error)
+                    .bind(created_before_ms)
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to fail stale MCP tasks: {e}"))
                     })?;
                 rows.iter()
                     .map(|row| {

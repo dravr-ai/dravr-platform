@@ -72,9 +72,9 @@ pub struct DiscoverRoutesResult {
     /// first within each class, or, when a target distance was given, the
     /// ones whose usable distance lands closest to it first.
     pub routes: Vec<DiscoveredRouteEntry>,
-    /// Why no OpenStreetMap route is listed: no public Overpass server
-    /// answered within the search's few seconds, and the athlete's own loops
-    /// answer alone. Absent when OpenStreetMap answered.
+    /// Why no OpenStreetMap route is listed: no Overpass server, ours or a
+    /// public one, answered within the search's few seconds, and the
+    /// athlete's own loops answer alone. Absent when OpenStreetMap answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub osm_unavailable: Option<String>,
     /// What to read before planning a session on one of the routes.
@@ -406,6 +406,7 @@ impl McpTool<dyn ToolRuntime> for DiscoverRoutesTool {
             // the ones the deployment configuration names.
             let service = RouteDiscoveryService::new(OverpassConfig {
                 origin: state.config().external_services.overpass_api_base.clone(),
+                own_instance: state.own_overpass().cloned(),
                 user_agent: project::user_agent(),
                 client: api_inner_client().clone(),
             });

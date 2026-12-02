@@ -333,7 +333,7 @@ async fn head_call(
     };
     match response_result {
         Ok(response) => {
-            call.record_success(served_provider, &response);
+            call.record_success(served_provider, &response).await;
             tally.note_provider_warnings(response.warnings.as_deref());
             log_iteration_response(iteration, call_seq, served_provider, latency_ms, &response);
             if let Some(usage) = response.usage.as_ref() {
@@ -342,7 +342,7 @@ async fn head_call(
             Ok(response)
         }
         Err(error) => {
-            call.record_failure(llm_messages);
+            call.record_failure(llm_messages).await;
             Err(ApiLoopError::Head {
                 error,
                 prior: Box::new(mem::take(tally).interrupted(spend.reported())),
@@ -362,7 +362,11 @@ struct CallFacts<'a> {
 impl CallFacts<'_> {
     /// Bill a call `served_provider` answered with `response`; the recorder
     /// announces it.
-    fn record_success(&self, served_provider: &'static str, response: &ChatResponseWithTools) {
+    async fn record_success(
+        &self,
+        served_provider: &'static str,
+        response: &ChatResponseWithTools,
+    ) {
         // The row's `tools_called` is what the admin tool-usage view counts
         // as run, and an iteration-model write is discarded unrun.
         let discarded_write = self.model != self.params.model
@@ -386,12 +390,13 @@ impl CallFacts<'_> {
             success: true,
             call_sequence: self.call_seq,
             tools_called: tools_in_response,
-        });
+        })
+        .await;
     }
 
     /// Bill a call that failed after `llm_messages` were sent; the recorder
     /// announces it.
-    fn record_failure(&self, llm_messages: &[ChatMessage]) {
+    async fn record_failure(&self, llm_messages: &[ChatMessage]) {
         // The prompt reached the provider before it failed, so the abandoned
         // leg is charged for what it actually sent.
         let prompt_text = join_prompt_text(llm_messages.iter().map(|m| m.content.as_str()));
@@ -410,6 +415,7 @@ impl CallFacts<'_> {
             },
             Some(&prompt_text),
             None,
-        );
+        )
+        .await;
     }
 }

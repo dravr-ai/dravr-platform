@@ -5,6 +5,7 @@
 // Copyright (c) 2026 dravr.ai
 
 use crate::transport::TransportPolicy;
+use crate::untrusted;
 use std::collections::BTreeMap;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
@@ -225,7 +226,31 @@ pub struct OnboardingState {
     /// existed — hence `serde(default)`, which reads as zero.
     #[serde(default)]
     pub turns_owned: u8,
+    /// What the athlete asked for during the walk that the walk would not do
+    /// then, in a few words, oldest first (carnet#1938).
+    ///
+    /// An interview owns its turns: it asks its question and does not build a
+    /// plan or run an analysis, so the agent answers a request made mid-walk
+    /// with "I'll come back to it once we're done". This is where that request
+    /// is kept. The wrap-up offers it back, and the release directive tells the
+    /// next turn it is owed; before this, it lived only in the transcript, and
+    /// the wrap-up closed on the walk's own next steps. Survives
+    /// [`Self::completed`] for exactly that reason. Absent from rows written
+    /// before the field existed, hence `serde(default)`; an empty list is not
+    /// written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parked: Vec<String>,
 }
+
+/// How many requests one walk keeps for its end. An athlete who asked for more
+/// than this inside one interview has stopped answering it; the first ones are
+/// the ones the walk made them wait on longest.
+const MAX_PARKED_REQUESTS: usize = 3;
+
+/// Longest parked request kept, in characters. The agent states it in a few
+/// words; this bounds what an unruly reply can put into the wrap-up the
+/// athlete reads and into the next turn's prompt.
+const MAX_PARKED_REQUEST_CHARS: usize = 120;
 
 /// How long after a guided interview ends its release directive keeps firing.
 ///
@@ -250,7 +275,42 @@ impl OnboardingState {
             subject_user_id: None,
             audience: WalkAudience::Private,
             turns_owned: 0,
+            parked: Vec::new(),
         }
+    }
+
+    /// This state with `request` kept for the end of the walk.
+    ///
+    /// The request is flattened to one line and capped at
+    /// `MAX_PARKED_REQUEST_CHARS` characters. It is dropped when it is blank,
+    /// already kept (case aside), or past `MAX_PARKED_REQUESTS`.
+    #[must_use]
+    pub fn with_parked_request(mut self, request: &str) -> Self {
+        let request = untrusted::cap(&untrusted::flatten_line(request), MAX_PARKED_REQUEST_CHARS);
+        if request.is_empty() || self.parked.len() >= MAX_PARKED_REQUESTS {
+            return self;
+        }
+        let lowered = request.to_lowercase();
+        if self
+            .parked
+            .iter()
+            .any(|kept| kept.to_lowercase() == lowered)
+        {
+            return self;
+        }
+        self.parked.push(request);
+        self
+    }
+
+    /// The requests a retired marker kept for the end of its walk.
+    ///
+    /// The release directive tells the next turn they are owed. Empty for an
+    /// active flow, an absent or unparseable column, or a marker with no
+    /// completion stamp, the same markers [`Self::retired_flow`] reads as
+    /// `None`.
+    #[must_use]
+    pub fn retired_parked(raw: Option<&str>) -> Vec<String> {
+        Self::retired(raw).map_or_default(|(state, _)| state.parked)
     }
 
     /// This state with one more owned turn counted against its budget.
@@ -297,11 +357,11 @@ impl OnboardingState {
     /// marker with no completion stamp.
     #[must_use]
     pub fn retired_flow(raw: Option<&str>) -> Option<GuidedFlow> {
-        Self::retired(raw).map(|(flow, _)| flow)
+        Self::retired(raw).map(|(state, _)| state.flow)
     }
 
-    /// A retired marker's flow and completion instant.
-    fn retired(raw: Option<&str>) -> Option<(GuidedFlow, Timestamp)> {
+    /// A retired marker and its completion instant.
+    fn retired(raw: Option<&str>) -> Option<(Self, Timestamp)> {
         let state = raw.and_then(|s| serde_json::from_str::<Self>(s).ok())?;
         if state.active {
             return None;
@@ -310,7 +370,7 @@ impl OnboardingState {
             .completed_at
             .as_deref()
             .and_then(|s| Timestamp::parse_from_rfc3339(s).ok())?;
-        Some((state.flow, at))
+        Some((state, at))
     }
 
     /// This state with the flow-start load snapshot attached.
@@ -599,5 +659,85 @@ mod tests {
             told_in_private.audible_progress(WalkAudience::Private),
             (dm_only.len(), Pillar::ALL.len())
         );
+    }
+
+    fn pillars_walk() -> OnboardingState {
+        OnboardingState::start("2026-12-01T20:00:00Z".to_owned(), GuidedFlow::Pillars)
+    }
+
+    #[test]
+    fn a_parked_request_is_kept_once_on_one_line() {
+        let state = pillars_walk()
+            .with_parked_request("  a plan for\nnext season ")
+            .with_parked_request("A plan for next season")
+            .with_parked_request(" \n ");
+        assert_eq!(
+            state.parked,
+            ["a plan for next season"],
+            "bug: a request is kept flattened, once whatever its case, and a blank one never"
+        );
+    }
+
+    #[test]
+    fn a_parked_request_is_capped() {
+        let state = pillars_walk().with_parked_request(&"x".repeat(MAX_PARKED_REQUEST_CHARS * 2));
+        assert_eq!(
+            state.parked.first().map(|kept| kept.chars().count()),
+            Some(MAX_PARKED_REQUEST_CHARS),
+            "bug: an over-long request is kept, cut at the cap"
+        );
+    }
+
+    #[test]
+    fn a_walk_keeps_its_first_parked_requests() {
+        let state = (0..=MAX_PARKED_REQUESTS).fold(pillars_walk(), |state, i| {
+            state.with_parked_request(&format!("request {i}"))
+        });
+        let kept: Vec<String> = (0..MAX_PARKED_REQUESTS)
+            .map(|i| format!("request {i}"))
+            .collect();
+        assert_eq!(
+            state.parked, kept,
+            "bug: the walk keeps its first requests and drops the ones past the cap"
+        );
+    }
+
+    #[test]
+    fn a_retired_marker_keeps_what_the_walk_parked() -> Result<(), serde_json::Error> {
+        let running = pillars_walk().with_parked_request("a plan for next season");
+        let active_column = running.to_column()?;
+        assert!(
+            OnboardingState::retired_parked(Some(&active_column)).is_empty(),
+            "a running walk owes nothing yet"
+        );
+
+        let retired = running
+            .completed("2026-12-01T20:30:00Z".to_owned())
+            .to_column()?;
+        assert_eq!(
+            OnboardingState::retired_parked(Some(&retired)),
+            ["a plan for next season"],
+            "bug: retiring the walk dropped what it owes the next turn"
+        );
+        assert!(
+            OnboardingState::retired_parked(None).is_empty(),
+            "bug: an absent marker owes the next turn a request"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_row_from_before_parking_parses_with_nothing_parked() -> Result<(), serde_json::Error> {
+        let state: OnboardingState =
+            serde_json::from_str(r#"{"active":true,"started_at":"","flow":"pillars"}"#)?;
+        assert!(
+            state.parked.is_empty(),
+            "bug: a row written before parking reads as having parked something"
+        );
+        assert!(
+            !pillars_walk().to_column()?.contains("parked"),
+            "a walk that parked nothing writes no list"
+        );
+        Ok(())
     }
 }

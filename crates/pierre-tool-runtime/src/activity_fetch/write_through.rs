@@ -162,7 +162,8 @@ pub(crate) async fn write_through_at(
         user_id,
         tenant_id,
         persisted.landed.clone(),
-    );
+    )
+    .await;
     Some(persisted)
 }
 
@@ -351,7 +352,7 @@ pub async fn write_through_served_window(
             if stamp.is_sync {
                 stamp_fetch_freshness(cache.as_ref(), user_id, *tenant_id, provider_slug).await;
             }
-            announce(runtime, user_id, *tenant_id, ingest.landed);
+            announce(runtime, user_id, *tenant_id, ingest.landed).await;
         }
     }
 }

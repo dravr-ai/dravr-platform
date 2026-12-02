@@ -25,15 +25,20 @@ use crate::lease_guard::{keep_lease, LeaseGuard};
 /// decides it: a write that fails is logged and the run stands.
 ///
 /// A run that lost a write is failed, and it still counts the facts it did
-/// write; a run whose provider failed wrote none.
+/// write; a run whose provider failed wrote none. The run is the whole job,
+/// so one whose advice step failed is failed too, with the facts it wrote:
+/// its row is still owed, and the screen must not read it as landed.
 pub(super) async fn record_extraction_run(
     jobs: &dyn MemoryExtractionJobRepository,
     tenant_id: TenantId,
     result: &AppResult<CountedRun>,
+    advice_failed: bool,
 ) {
     let written = |run: &CountedRun| i64::try_from(run.outcome.persisted.len()).unwrap_or(i64::MAX);
     let (outcome, facts) = match result {
-        Ok(run) if run.lost_writes > 0 => (ExtractionRunOutcome::Failed, written(run)),
+        Ok(run) if run.lost_writes > 0 || advice_failed => {
+            (ExtractionRunOutcome::Failed, written(run))
+        }
         Ok(run) if run.outcome.persisted.is_empty() => (ExtractionRunOutcome::Empty, 0),
         Ok(run) => (ExtractionRunOutcome::Persisted, written(run)),
         Err(_) => (ExtractionRunOutcome::Failed, 0),
@@ -72,7 +77,9 @@ pub(super) async fn record_extraction_job(
         tenant_id: req.tenant_id,
         usage_tenant_id: Some(req.usage_tenant_id),
         payload,
-        created_at_ms: now,
+        // The turn's instant, so a resumed run anchors the advice it
+        // captures where the turn would have.
+        created_at_ms: req.recorded_at.epoch_millis(),
         leased_until_ms: now.saturating_add(lease_ms),
         attempts: 1,
         lease_token: Some(Uuid::new_v4().to_string()),

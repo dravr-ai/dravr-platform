@@ -915,6 +915,7 @@ async fn the_groups_peer_switch_does_not_govern_the_coach() {
                 digest_mode: None,
                 is_active: None,
             },
+            None,
         )
         .await
         .unwrap();

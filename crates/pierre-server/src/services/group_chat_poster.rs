@@ -6,7 +6,7 @@
 
 //! Binary-side implementation of [`GroupChatPoster`].
 //!
-//! The weekly-digest scheduler in `pierre-routes-groups` renders the digest a
+//! The weekly digest in `pierre-routes-groups` renders the digest a
 //! group's chat reads and hands the text here, because the messaging adapters
 //! live in this crate. Posting it is three decisions:
 //!
@@ -31,8 +31,8 @@
 //!   backslash, the ceiling is lowered by the escapes the whole text will gain.
 //!
 //! Addressing is that of a room notice: the recipient is the chat itself, with
-//! no reply or thread linkage. Nothing is queued for retry — the scheduler
-//! closes the week after one attempt, since a resend would repeat parts
+//! no reply or thread linkage. Nothing is queued for retry: the digest closes
+//! its week in the ledger before it posts, since a resend would repeat parts
 //! already delivered.
 
 use std::fmt;
@@ -81,9 +81,10 @@ impl ServerGroupChatPoster {
 
     /// Build a poster with an explicit adapter resolver.
     ///
-    /// Test seam: lets the escape, split and send path run against a fake
-    /// adapter that captures the outgoing messages instead of calling a
-    /// channel API.
+    /// The weekly digest posts through one built over the routine engine's
+    /// own resolver. It is also the test seam: the escape, split and send
+    /// path runs against a fake adapter that captures the outgoing messages
+    /// instead of calling a channel API.
     #[must_use]
     pub fn with_resolver(resolver: Arc<dyn AdapterResolver>) -> Self {
         Self { resolver }

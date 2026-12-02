@@ -813,4 +813,42 @@ mod group_chat_connect_tests {
             chat_sends(&e2e)
         );
     }
+
+    /// The relay is awaited inside the turn: by the time the app's post
+    /// request answers, the attributed post and the agent's reply have
+    /// reached the chat's poster, with no wait. A post spawned to run after
+    /// the request answers gets no CPU on a Cloud Run instance with
+    /// `cpu_idle` (carnet#1352). The test runs on one thread, so a relay
+    /// spawned instead of awaited would not have run when the request returns.
+    #[tokio::test]
+    #[serial]
+    async fn an_app_post_has_reached_the_chat_by_the_time_its_turn_returns() {
+        let e2e = start_capturing().await;
+        let coach = e2e.linked_member(true).await;
+        let alice = e2e.linked_member(true).await;
+        let group = web_group(&e2e, &coach, "Les Grimpeurs").await;
+        enrol_sharing(&e2e, &group, &alice).await;
+        let code = mint(&e2e, &group, &coach).await;
+        say(&e2e, &coach, &format!("/start {code}")).await;
+        delivered(&e2e).await;
+        let before = chat_sends(&e2e).len();
+
+        e2e.llm.set_turn_replies(&["Summit at 9, bring a jacket."]);
+        post_in_app(&e2e, &group, &alice, "Climb on Saturday?").await;
+
+        let sent = chat_sends(&e2e);
+        let relayed = &sent[before..];
+        assert!(
+            relayed
+                .iter()
+                .any(|body| body.contains(": Climb on Saturday?")),
+            "bug: the member's post had not reached the chat when the turn returned: {sent:?}"
+        );
+        assert!(
+            relayed
+                .iter()
+                .any(|body| body.contains("Summit at 9, bring a jacket.")),
+            "bug: the agent's reply had not reached the chat when the turn returned: {sent:?}"
+        );
+    }
 }

@@ -16,17 +16,19 @@ use crate::common;
 use crate::helpers;
 use secrecy::ExposeSecret;
 
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
 use anyhow::Result;
 use common::create_test_server_resources;
 use helpers::axum_test::AxumTestRequest;
 use pierre_core::admin::models::{AdminPermission, CreateAdminTokenRequest};
+use pierre_core::errors::AppResult;
 use pierre_core::models::{User, UserStatus};
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::constants::system_config::STARTER_MONTHLY_LIMIT;
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_routes_admin::handlers::website::{WebsiteSignInLink, WebsiteSignInLinks};
 use pierre_routes_admin::{AdminApiContext, AdminApiContextInit, AdminRoutes};
 use pierre_services::link_token::generate_link_token;
 use serde_json::{json, Value};
@@ -48,6 +50,11 @@ async fn sends_settled() {
 /// The admin-token mount, as the composition root builds it, its background
 /// work on [`SENDS`].
 fn website_api(resources: &Arc<ServerContext>) -> axum::Router {
+    AdminRoutes::routes(website_context(resources))
+}
+
+/// The context [`website_api`] mounts, with no link queue installed.
+fn website_context(resources: &Arc<ServerContext>) -> AdminApiContext {
     let mut context = AdminApiContext::new(AdminApiContextInit {
         database: resources.agent.database.clone(),
         repos: resources.common.repos.clone(),
@@ -68,7 +75,7 @@ fn website_api(resources: &Arc<ServerContext>) -> axum::Router {
         app_behavior: resources.common.config.app_behavior.clone(),
     });
     context.background = SENDS.clone();
-    AdminRoutes::routes(context)
+    context
 }
 
 /// `"Bearer <jwt>"` for a fresh service token holding `permissions`.
@@ -426,6 +433,75 @@ async fn the_answer_leaves_before_the_link_is_minted() -> Result<()> {
         token_rows(&resources, active.id).await,
         1,
         "the link is minted once the route has answered"
+    );
+    Ok(())
+}
+
+/// A link queue that records what the send route handed it.
+#[derive(Debug, Default)]
+struct QueuedLinks(Mutex<Vec<WebsiteSignInLink>>);
+
+#[async_trait::async_trait]
+impl WebsiteSignInLinks for QueuedLinks {
+    async fn queue(&self, link: WebsiteSignInLink) -> AppResult<()> {
+        self.0.lock().unwrap().push(link);
+        Ok(())
+    }
+}
+
+/// Where a link queue is installed (Cloud Tasks delivers work, carnet#1352),
+/// the send route hands every request to it before answering — an address
+/// with an account and one without alike — and runs nothing after its
+/// answer: the lookup, mint and mail run in the queued delivery.
+#[tokio::test]
+#[serial]
+async fn with_a_queue_every_request_is_queued_and_nothing_runs_after_the_answer() -> Result<()> {
+    let resources = create_test_server_resources().await?;
+    let token = website_token(&resources).await;
+    let active = account(&resources, "queued@example.com", UserStatus::Active).await;
+    let queued = Arc::new(QueuedLinks::default());
+    let mut context = website_context(&resources);
+    let links: Arc<dyn WebsiteSignInLinks> = Arc::<QueuedLinks>::clone(&queued);
+    context.sign_in_links = Some(links);
+    let router = AdminRoutes::routes(context);
+
+    for email in ["Queued@Example.com", "nobody-queued@example.com"] {
+        let response = AxumTestRequest::post("/admin/website/sign-in-link")
+            .header("authorization", &token)
+            .json(&json!({ "email": email, "next": "/docs", "lang": "en" }))
+            .send(router.clone())
+            .await;
+        assert_eq!(
+            response.status(),
+            200,
+            "bug: a queued sign-in link request is not answered 200"
+        );
+        assert_eq!(
+            response.json::<Value>(),
+            json!({ "status": "ok" }),
+            "bug: a known and an unknown address are answered differently"
+        );
+        assert_eq!(SENDS.len(), 0, "bug: work was left running past the answer");
+    }
+
+    let link = |email: &str| WebsiteSignInLink {
+        email: email.to_owned(),
+        next: "/docs".to_owned(),
+        lang: "en".to_owned(),
+    };
+    assert_eq!(
+        *queued.0.lock().unwrap(),
+        vec![
+            link("queued@example.com"),
+            link("nobody-queued@example.com")
+        ],
+        "bug: a request was not queued, or not as the route validated it"
+    );
+    sends_settled().await;
+    assert_eq!(
+        token_rows(&resources, active.id).await,
+        0,
+        "the delivery mints the link, never the send route"
     );
     Ok(())
 }

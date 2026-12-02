@@ -18,6 +18,8 @@ use pierre_core::pagination::{CursorPage, StoreSortOrder};
 use sqlx::{ColumnIndex, Decode, Row, Type};
 use uuid::Uuid;
 
+use super::agents::release::coach_tool_tagged;
+
 /// Whether a catalogue read may return coach-facing agents (tagged
 /// [`Agent::COACH_TOOL_TAG`]).
 ///
@@ -59,7 +61,11 @@ pub trait StoreListingsRepository: Send + Sync {
         admin_user_id: Option<Uuid>,
         reason: &str,
     ) -> AppResult<AgentWithListing>;
-    /// Unpublish an agent (revert from published to draft)
+    /// Unpublish an agent (revert from published to draft). A user's agent is
+    /// private again: the memberships people gave themselves on it end, with
+    /// their selections and own conversations, and a group none of whose
+    /// admins could read it otherwise moves to the deployment's default agent.
+    /// The install count is read again from who still holds it.
     async fn unpublish_agent(
         &self,
         agent_id: &str,
@@ -130,8 +136,6 @@ pub trait StoreListingsRepository: Send + Sync {
     ) -> AppResult<Option<AgentWithListing>>;
     /// Increment install count for an agent's store listing
     async fn increment_install_count(&self, agent_id: &str) -> AppResult<()>;
-    /// Decrement install count for an agent's store listing
-    async fn decrement_install_count(&self, agent_id: &str) -> AppResult<()>;
     /// Whether the user already holds a Store agent: a membership on the
     /// origin itself, or their own copy of it in the tenant. Exactly the
     /// check [`Self::install_from_store`] refuses a second install on, so a
@@ -408,36 +412,6 @@ pub(crate) const LEAVE_MEMBERSHIP_SQL: &str = "UPDATE agent_assignments SET is_m
      WHERE agent_id = $1 AND user_id = $2 AND is_member = TRUE \
      AND agent_id IN (SELECT id FROM agents WHERE id = $1 AND (tenant_id = $3 OR is_system = TRUE))";
 
-/// Before an agent is deleted, hand the conversations that ran on it to the
-/// agent it was forked from (`$2`, NULL when it is no fork) when the caller's
-/// tenant (`$3`) can still run that origin, else detach them:
-/// `chat_conversations.agent_id` has no `ON DELETE` rule, so a conversation
-/// left pointing at the agent would block the delete. Keyed by the agent id
-/// alone, deliberately: besides the owner's own conversations (whatever
-/// tenant they were opened under), a coaching group running the agent gives
-/// each member a conversation row on it, and those follow the group, which
-/// [`REPOINT_AGENT_GROUPS_SQL`] moves to the same origin.
-pub(crate) const HAND_ON_AGENT_CONVERSATIONS_SQL: &str =
-    "UPDATE chat_conversations SET agent_id = \
-     (SELECT o.id FROM agents o WHERE o.id = $2 AND (o.tenant_id = $3 OR o.is_system = TRUE)) \
-     WHERE agent_id = $1";
-
-/// Before an agent is deleted, hand the coaching groups of its tenant that
-/// run on it to the agent it was forked from (`$2`), when that tenant can run
-/// the origin: `coaching_groups.agent_id` is `NOT NULL` with no `ON DELETE`
-/// rule, so a group can neither keep the agent nor go without one. `$3` is
-/// the tenant as `coaching_groups` stores it (TEXT on both engines), `$4` the
-/// same tenant as `agents` stores it.
-pub(crate) const REPOINT_AGENT_GROUPS_SQL: &str = "UPDATE coaching_groups SET agent_id = $2 \
-     WHERE agent_id = $1 AND tenant_id = $3 \
-     AND EXISTS (SELECT 1 FROM agents o WHERE o.id = $2 AND (o.tenant_id = $4 OR o.is_system = TRUE))";
-
-/// Groups of the tenant (`$2`, as TEXT) still running on the agent `$1` once
-/// [`REPOINT_AGENT_GROUPS_SQL`] ran: nothing they can move to, so the agent
-/// cannot be deleted from under them.
-pub(crate) const AGENT_GROUPS_LEFT_SQL: &str =
-    "SELECT id FROM coaching_groups WHERE agent_id = $1 AND tenant_id = $2 LIMIT 1";
-
 /// The copy just installed, owner-scoped.
 pub(crate) const INSTALLED_AGENT_SQL: &str = concat!(
     "SELECT ",
@@ -518,11 +492,10 @@ macro_rules! search_published_sql {
 pub(crate) use search_published_sql;
 
 /// The filter that leaves coach-facing agents out of a catalogue read.
-/// `tags` is a JSON array stored as text on both backends, so the quoted tag
-/// matches only a whole tag; an agent with no tags is kept.
+/// An agent with no tags is kept.
 macro_rules! coach_tool_exclusion {
     () => {
-        "AND COALESCE(c.tags, '') NOT LIKE '%\"coach-tool\"%'"
+        concat!("AND NOT (", coach_tool_tagged!("c.tags"), ")")
     };
 }
 pub(crate) use coach_tool_exclusion;

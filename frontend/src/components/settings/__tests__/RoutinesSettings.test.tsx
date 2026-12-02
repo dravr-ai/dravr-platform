@@ -61,6 +61,7 @@ function routine(over: Partial<RoutineItem> = {}): RoutineItem {
     controls: CUSTOM,
     last_run: null,
     next_run: null,
+    standing_by: false,
     ...over,
   };
 }
@@ -80,11 +81,26 @@ const fuelling = routine({
 const checkIn = routine({ id: 'r-check', kind: 'check_in', title: null, instruction: null, days: ['mon', 'wed', 'fri'], hour: 7, controls: CHECK_IN });
 const brief = routine({ id: 'r-brief', kind: 'morning_brief', title: null, instruction: null, days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], hour: 7, controls: BUILT_IN });
 
-function listOf(routines: RoutineItem[]): RoutineList {
+/** The unusual-break routine, on: a pause, an hour and a delete, and no resume. */
+const NUDGE = { pause: true, resume: false, days: false, hour: true, event: false, instruction: false, push: false, delete: true };
+const nudge = (over: Partial<RoutineItem> = {}) =>
+  routine({
+    id: 'r-nudge',
+    kind: 'baseline_nudge',
+    title: null,
+    instruction: null,
+    days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+    hour: 9,
+    controls: NUDGE,
+    ...over,
+  });
+
+function listOf(routines: RoutineItem[], baselineAvailable = false): RoutineList {
   return {
     routines,
     active_custom: routines.filter((r) => r.kind === 'custom' && r.state === 'active').length,
     max_active_custom: 3,
+    baseline_available: baselineAvailable,
   };
 }
 
@@ -264,6 +280,85 @@ describe('RoutinesSettings — pause and resume', () => {
     api.list.mockResolvedValue(listOf([routine({ controls: { ...CUSTOM, pause: false } })]));
     renderSection();
     expect(await screen.findByTestId('routine-toggle-r-week')).toBeDisabled();
+  });
+});
+
+describe('RoutinesSettings — the unusual-break routine', () => {
+  it('the nudge offers pause, an hour and delete, and no resume', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, nudge()]));
+    api.update.mockResolvedValue(nudge({ state: 'paused', controls: { ...NUDGE, pause: false, hour: false } }));
+    api.remove.mockResolvedValue({ removed: true, routine: null });
+    renderSection();
+    const row = await screen.findByTestId('routine-r-nudge');
+    expect(within(row).getByRole('heading', { level: 3 })).toHaveTextContent(tr(ROUTINE_BUILT_IN_NAME_KEY.baseline_nudge));
+    expect(screen.queryByTestId('routine-consent-note-r-nudge')).not.toBeInTheDocument();
+    // On: its switch pauses it, which withdraws the consent.
+    const toggle = screen.getByTestId('routine-toggle-r-nudge');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(toggle).toBeEnabled();
+
+    // Its sheet draws an hour and a delete, and no day, instruction or push.
+    await userEvent.click(screen.getByTestId('routine-edit-r-nudge'));
+    const sheet = await screen.findByTestId('routine-editor');
+    expect(within(sheet).getByTestId('routine-editor-hour')).toHaveValue('9');
+    expect(within(sheet).getByTestId('routine-editor-delete')).toBeInTheDocument();
+    expect(within(sheet).queryByTestId('routine-editor-day-mon')).not.toBeInTheDocument();
+    expect(within(sheet).queryByTestId('routine-editor-instruction')).not.toBeInTheDocument();
+    expect(within(sheet).queryByTestId('routine-editor-push')).not.toBeInTheDocument();
+    expect(within(sheet).queryByTestId('routine-editor-built-in')).not.toBeInTheDocument();
+    await userEvent.click(within(sheet).getByTestId('routine-editor-cancel'));
+
+    // Paused: the note says how to turn it back on, and there is no switch to do it with.
+    api.list.mockResolvedValue(listOf([checkIn, nudge({ state: 'paused', controls: { ...NUDGE, pause: false, hour: false } })]));
+    await userEvent.click(screen.getByTestId('routine-toggle-r-nudge'));
+    expect(api.update).toHaveBeenCalledWith('r-nudge', { paused: true });
+    expect(await screen.findByTestId('routine-consent-note-r-nudge')).toHaveTextContent(tr(ROUTINE_KEYS.baselinePaused));
+    await waitFor(() => expect(screen.queryByTestId('routine-toggle-r-nudge')).not.toBeInTheDocument());
+    expect(api.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('says what deleting it ends, and deletes it only once confirmed', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, nudge()]));
+    api.remove.mockResolvedValue({ removed: true, routine: null });
+    renderSection();
+    await userEvent.click(await screen.findByTestId('routine-edit-r-nudge'));
+    await userEvent.click(await screen.findByTestId('routine-editor-delete'));
+    // The delete says what it ends: the reading of the pattern.
+    expect(await screen.findByText(tr(ROUTINE_KEYS.baselineDeleteConfirm))).toBeInTheDocument();
+    expect(api.remove).not.toHaveBeenCalled();
+    api.list.mockResolvedValue(listOf([checkIn], true));
+    await userEvent.click(screen.getByRole('button', { name: tr('common.delete') }));
+    expect(api.remove).toHaveBeenCalledWith('r-nudge');
+    await waitFor(() => expect(screen.queryByTestId('routine-r-nudge')).not.toBeInTheDocument());
+    // Deleted, one can be asked for again.
+    expect(await screen.findByTestId('routines-baseline-pointer')).toBeInTheDocument();
+  });
+
+  it('says it is on hold while its owner shares their training with a human coach', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, nudge({ standing_by: true })]));
+    renderSection();
+    const note = await screen.findByTestId('routine-consent-note-r-nudge');
+    expect(note).toHaveTextContent(tr(ROUTINE_KEYS.baselineStandingBy));
+    expect(note).toHaveAttribute('data-standing-by', 'true');
+    // It is still theirs to turn off.
+    expect(screen.getByTestId('routine-toggle-r-nudge')).toBeEnabled();
+  });
+
+  it('points an athlete who could have one to their agent, and nobody else', async () => {
+    api.list.mockResolvedValue(listOf([checkIn], true));
+    renderSection();
+    const pointer = await screen.findByTestId('routines-baseline-pointer');
+    expect(pointer).toHaveTextContent(tr(ROUTINE_KEYS.baselinePointer));
+    // A pointer, never a consent: nothing in it grants anything.
+    expect(within(pointer).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(pointer).queryByRole('switch')).not.toBeInTheDocument();
+  });
+
+  it('draws no pointer for someone who has one, or who shares with a human coach', async () => {
+    api.list.mockResolvedValue(listOf([checkIn, nudge()], false));
+    renderSection();
+    await screen.findByTestId('routine-r-nudge');
+    expect(screen.queryByTestId('routines-baseline-pointer')).not.toBeInTheDocument();
   });
 });
 

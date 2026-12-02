@@ -1905,6 +1905,10 @@
       "invalid": "Ungültige Zeitzone. Gib einen IANA-Namen an, z. B. `/timezone America/Toronto`.",
       "set": "Zeitzone auf **{0}** gesetzt. Die Startzeiten deiner Aktivitäten werden jetzt in dieser Zeitzone angezeigt."
     },
+    "walk_parked": {
+      "accept": "Ja, fangen wir an",
+      "offer": "Während wir gesprochen haben, hast du mich darum gebeten: {0}. Sollen wir jetzt damit anfangen?"
+    },
     "walk_plan_thread": "Diese Unterhaltung ist für die Arbeit am Plan von {0} gedacht, deshalb läuft `{1}` hier nicht — nutze den Befehl in deiner eigenen Unterhaltung mit mir."
   },
   "common": {
@@ -3690,6 +3694,7 @@
         "delete_agent": "Agent löschen",
         "delete_fitness_config": "Fitnesskonfiguration löschen",
         "delete_recipe": "Rezept löschen",
+        "delete_routine": "Routine löschen",
         "disconnect_provider": "Fitness-Dienst trennen",
         "forget_playbook": "Playbook vergessen",
         "hide_agent": "Agent ausblenden",
@@ -3710,6 +3715,7 @@
         "set_goal": "Ziel festlegen",
         "set_physiology": "Physiologie festlegen",
         "set_preferred_calendar": "Bevorzugten Kalender festlegen",
+        "set_routine_state": "Routine pausieren oder fortsetzen",
         "show_agent": "Agent einblenden",
         "toggle_agent_favorite": "Favoritenstatus des Agenten ändern",
         "update_agent": "Agent aktualisieren",
@@ -3801,9 +3807,9 @@
     },
     "provider": {
       "reauth_required": "Deine Verbindung zu {0} ist abgelaufen — ich kann deine Daten gerade nicht abrufen. Verbinde dein Konto hier neu:\n\n{1}\n\nFrag mich nach der erneuten Verbindung noch einmal.",
-      "reauth_required_no_link": "Deine Verbindung zu {0} ist abgelaufen — ich kann deine Daten gerade nicht abrufen. Verbinde {0} in den Einstellungen neu und frag mich dann noch einmal.",
-      "reauth_served": "Kurzer Hinweis: Deine Verbindung zu {0} ist abgelaufen, das eben Gezeigte stammt daher aus deinen anderen verbundenen Konten. Verbinde {0} hier neu, damit ich alles sehe:\n\n{1}",
-      "reauth_served_no_link": "Kurzer Hinweis: Deine Verbindung zu {0} ist abgelaufen, das eben Gezeigte stammt daher aus deinen anderen verbundenen Konten. Verbinde {0} in den Einstellungen neu, damit ich alles sehe.",
+      "reauth_required_no_link": "Deine Verbindung zu {0} ist abgelaufen — ich kann deine Daten gerade nicht abrufen. Verbinde {0} neu und frag mich dann noch einmal.",
+      "reauth_served": "Deine Verbindung zu {0} ist abgelaufen, daher kommt von {0} nichts Neues mehr bei mir an. Verbinde {0} hier neu:\n\n{1}",
+      "reauth_served_no_link": "Deine Verbindung zu {0} ist abgelaufen, daher kommt von {0} nichts Neues mehr bei mir an. Verbinde {0} neu, damit es weitergeht.",
       "reauth_fallback_served": "Kurzer Hinweis: {0} synchronisiert vorerst weiter, aber deine Anmeldung bei {0} ist abgelaufen. Melde dich hier erneut bei {0} an, damit das so bleibt:\n\n{1}",
       "reauth_fallback_served_no_link": "Kurzer Hinweis: {0} synchronisiert vorerst weiter, aber deine Anmeldung bei {0} ist abgelaufen. Melde dich in den Einstellungen erneut bei {0} an, damit das so bleibt.",
       "reauth_oauth_served": "Kurzer Hinweis: Deine Verbindung zu {0} ist abgelaufen, das eben Gezeigte stammt daher aus deinen anderen verbundenen Konten. {0} verbindet sich jetzt über die offizielle Anmeldung: Verbinde {0} hier (Link 1 Stunde gültig):\n\n{1}\n\nSobald es verbunden ist, frag mich noch einmal.",
@@ -5058,6 +5064,11 @@
       "privacyLink": "Datenschutzerklärung von Garmin",
       "continue": "Weiter"
     },
+    "garminRelayConsent": {
+      "title": "Deine Garmin-Trainings",
+      "intro": "Trainings, die ein Garmin-Gerät aufzeichnet und die über diesen Dienst zu Dravr gelangen, brauchen deine Einwilligung, bevor ein KI-Agent sie liest. Du kannst dich verbinden, ohne das Kästchen anzukreuzen, und das jederzeit unter Datenschutz & Daten ändern.",
+      "aiLabel": "Meinem KI-Agenten erlauben, die Trainings zu lesen, die mein Garmin-Gerät aufzeichnet"
+    },
     "transferConsent": {
       "title": "An deine Dienste gesendete Workouts",
       "blurb": "Manche Dienste können die Workouts empfangen, die dein Agent plant. Ein Widerruf stoppt das Senden sofort; sonst ändert sich nichts.",
@@ -5346,7 +5357,7 @@
     },
     "settings": {
       "title": "Routinen",
-      "description": "Was Dravr von sich aus tut, nach einem Zeitplan. Um eine hinzuzufügen, frag im Chat.",
+      "description": "Was Dravr von sich aus tut, nach einem Zeitplan oder nach einer Aktivität. Um eine hinzuzufügen, frag im Chat.",
       "activeCount": "{{active}} von {{max}} aktiv",
       "loading": "Deine Routinen werden geladen",
       "loadFailed": "Deine Routinen konnten nicht geladen werden.",
@@ -5474,6 +5485,21 @@
         "turned_off": "Erledigt. Ungewöhnliche Pausen ist aus, und Dravr liest dein Muster nicht mehr dafür.",
         "kept_on": "Sie bleibt eingeschaltet.",
         "coached": "Diese Routine ist für Athleten, die auf Dravr ohne menschlichen Coach trainieren. Du teilst dein Training mit einem menschlichen Coach. Ob er über ungewöhnliche Pausen informiert wird, entscheidest du in den Einstellungen dieser Gruppe."
+      }
+    },
+    "change": {
+      "card": {
+        "lead": "Ich habe dir {1}-mal zu „{0}“ geschrieben, seit du mir zuletzt geschrieben hast.",
+        "how": "Wenn dir eine andere Uhrzeit oder weniger Tage besser passen, sag es mir, dann entwerfe ich sie neu. Sonst genügt ein Tipp.",
+        "how_event": "Wenn sie nach anderen Aktivitäten laufen soll, sag es mir, dann entwerfe ich sie neu. Sonst genügt ein Tipp.",
+        "pause": "Pausieren",
+        "keep": "Behalten",
+        "delete": "Löschen",
+        "paused": "Erledigt. „{0}“ ist pausiert. Du kannst sie in den Einstellungen unter Routinen wieder einschalten.",
+        "deleted": "Erledigt. „{0}“ ist gelöscht. Frag mich, wenn du sie zurückhaben willst.",
+        "kept": "Sie bleibt, wie sie ist. Zu dieser frage ich nicht mehr nach.",
+        "already_paused": "„{0}“ ist schon pausiert.",
+        "expired": "Diese Karte ist abgelaufen. Du kannst die Routine weiterhin in den Einstellungen unter Routinen pausieren, ändern oder löschen."
       }
     }
   },
@@ -6302,6 +6328,14 @@
         "subtitleRoom": "du, {{name}} und {{agent}}",
         "subtitlePrivate": "du und {{agent}} · über {{name}}",
         "openFailed": "Der Raum von {{name}} konnte nicht geöffnet werden."
+      },
+      "draft": {
+        "title": "Vorgeschlagene Änderungen für {{name}}",
+        "publish": "{{name}} vorschlagen",
+        "later": "Später",
+        "setAside": "Zurückgestellt · der Plan von {{name}} bleibt, wie er ist.",
+        "publishFailed": "An {{name}} wurde nichts gesendet.",
+        "laterFailed": "Der Vorschlag konnte nicht zurückgestellt werden."
       }
     }
   },

@@ -194,8 +194,12 @@ pub mod agent_store;
 /// Agent lifecycle operations: prerequisites, assignments, and generation
 pub mod agents;
 
-/// Commitment sweep: counts due athlete commitments against real activity data
-/// and hands the verdict to a reporter for delivery.
+/// Which agent may answer in a conversation: its bound agent while its owner can read it, else its room's.
+pub mod answering_agent;
+
+/// Commitment sweep: counts one athlete's due commitments against real
+/// activity data and hands the verdict to a reporter for delivery, when the
+/// routine engine fires their verdict routine.
 pub mod commitment_sweep;
 
 /// The daily sweep sending each data access request's reminders once per
@@ -227,6 +231,12 @@ pub mod missed_sessions;
 
 /// Whether a coached athlete with nothing planned is in a break unusual for them (carnet#1792, P3b)
 pub mod break_baseline;
+
+/// The unusual-break routine's switch: turned on from its card, paused, deleted, its hour moved (carnet#1793)
+pub mod break_nudge;
+
+/// The unusual-break routine's telemetry: events that count what happened and name no person (carnet#1797)
+pub mod break_nudge_events;
 
 /// The platform's keys for barrage: the Index-key HMAC and the checkpoint signer (carnet#1542).
 pub mod barrage_keys;
@@ -565,6 +575,9 @@ pub mod usage_pruning;
 
 /// The routines a person built with the agent: listed, created, changed, deleted (carnet#1793).
 pub mod user_routines;
+
+/// The parked cards that offer to change a routine: which wait, and retiring them (carnet#1793)
+pub mod routine_change_cards;
 
 /// Account-status authorization gate shared by HTTP middleware and messaging ingress.
 pub mod user_status_gate;

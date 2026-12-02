@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { i18n } from '@pierre/i18n';
 import StoreScreen from '../StoreScreen';
+import { apiRefusal } from '../../test/apiRefusal';
 
 // Mock the store API - define mock data inline to avoid hoisting issues
 vi.mock('../../services/api', () => ({
@@ -587,6 +588,24 @@ describe('StoreScreen', () => {
       expect(mockOnNavigate).not.toHaveBeenCalledWith(expect.stringMatching(/^home\/chat\//));
     });
 
+    it('Open chat refused by the server shows its reason and stays on the hint', async () => {
+      vi.mocked(chatApi.getPersonalConversation).mockResolvedValue({ id: 'conv-personal', personal: true } as never);
+      vi.mocked(chatApi.createConversation).mockRejectedValueOnce(
+        apiRefusal(400, { message: 'This agent is no longer available' }),
+      );
+      const user = userEvent.setup();
+      renderStoreScreen();
+      await openMarathonListing(user);
+      await user.click(await screen.findByRole('button', { name: 'Add Agent' }));
+      await screen.findByTestId('post-install-hint');
+
+      await user.click(screen.getByRole('button', { name: 'Open chat' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('This agent is no longer available');
+      expect(screen.getByTestId('post-install-hint')).toBeInTheDocument();
+      expect(mockOnNavigate).not.toHaveBeenCalledWith(expect.stringMatching(/^home\/chat\//));
+    });
+
     it('Dismiss hides the hint and leaves the agent installed', async () => {
       const user = userEvent.setup();
       renderStoreScreen();
@@ -636,14 +655,14 @@ describe('StoreScreen', () => {
 
     it('surfaces a refused fork and opens no sheet', async () => {
       vi.mocked(coachesApi.list).mockResolvedValue({ agents: [coach1OnTeam], total: 1, metadata: metadata() });
-      vi.mocked(coachesApi.fork).mockRejectedValueOnce(new Error('Agent not found'));
+      vi.mocked(coachesApi.fork).mockRejectedValueOnce(apiRefusal(404, { message: 'Agent not found' }));
       const user = userEvent.setup();
       renderStoreScreen();
       await openMarathonListing(user);
 
       await user.click(await screen.findByRole('button', { name: 'Edit agent' }));
 
-      expect(await screen.findByText('Agent not found')).toBeInTheDocument();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Agent not found');
       expect(screen.queryByRole('heading', { name: 'Edit Agent' })).not.toBeInTheDocument();
       expect(coachesApi.get).not.toHaveBeenCalled();
     });
@@ -719,6 +738,25 @@ describe('StoreScreen', () => {
       confirmSpy.mockRestore();
     });
 
+    it.each([
+      ['the server\'s reason', apiRefusal(400, { code: 'InvalidInput', message: 'A coaching group runs this agent' }), 'A coaching group runs this agent'],
+      ['the catalogue sentence when the server gives none', apiRefusal(400), 'Failed to remove agent'],
+    ])('a refused removal shows %s and keeps the agent', async (_label, refusal, shown) => {
+      vi.mocked(coachesApi.list).mockResolvedValue({ agents: [editedCopyOfCoach1], total: 1, metadata: metadata() });
+      vi.mocked(storeApi.uninstall).mockRejectedValueOnce(refusal);
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+      const user = userEvent.setup();
+      renderStoreScreen();
+      await openMarathonListing(user);
+      await user.click(await screen.findByRole('button', { name: 'Remove' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(shown);
+      expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled();
+
+      confirmSpy.mockRestore();
+    });
+
     it('offers neither Add, Remove nor Edit on the author\'s own listing', async () => {
       // The author's own published agent is on their team as their creation
       // (an owner membership), not as a Store install: nothing to add or remove.
@@ -787,7 +825,7 @@ describe('StoreScreen', () => {
   describe('failed install', () => {
     it('should surface the server error instead of failing silently', async () => {
       vi.mocked(storeApi.install).mockRejectedValueOnce(
-        new Error('Coach Marathon Training Coach is already installed')
+        apiRefusal(400, { message: 'Coach Marathon Training Coach is already installed' })
       );
 
       const user = userEvent.setup();
@@ -803,11 +841,9 @@ describe('StoreScreen', () => {
       });
       await user.click(screen.getByRole('button', { name: 'Add Agent' }));
 
-      await waitFor(() => {
-        expect(
-          screen.getByText('Coach Marathon Training Coach is already installed')
-        ).toBeInTheDocument();
-      });
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Coach Marathon Training Coach is already installed',
+      );
     });
   });
 

@@ -203,7 +203,7 @@ jobs:
             exit 1
           fi
           COPILOT=false; CLAUDE=false; CLAUDE2=false; GEMINI=false
-          ANTHROPIC=false; ANTHROPIC2=false; ANTHROPIC3=false
+          ANTHROPIC=false; ANTHROPIC2=false
           IFS=',' read -ra ENTRIES <<< "${CHAIN}"
           for ENTRY in "${ENTRIES[@]}"; do
             if [ "${ENTRY#*=}" = "${ENTRY}" ] || [ -z "${ENTRY#*=}" ]; then
@@ -226,7 +226,6 @@ jobs:
               gemini) GEMINI=true ;;
               anthropic) ANTHROPIC=true ;;
               anthropic#2) ANTHROPIC2=true ;;
-              anthropic#3) ANTHROPIC3=true ;;
               *)
                 echo "::error::chain entry '${NAME}' is a pooled account this lane has no credential for" >&2
                 exit 1
@@ -246,7 +245,6 @@ jobs:
             echo "gemini=${GEMINI}"
             echo "anthropic=${ANTHROPIC}"
             echo "anthropic2=${ANTHROPIC2}"
-            echo "anthropic3=${ANTHROPIC3}"
           } >> "$GITHUB_OUTPUT"
           echo "PIERRE_LLM_CHAIN set from ${CHAIN_LABEL} (${#ENTRIES[@]} entries)"
 
@@ -328,7 +326,6 @@ jobs:
           NEED_GEMINI: ${{ steps.chain.outputs.gemini }}
           NEED_ANTHROPIC: ${{ steps.chain.outputs.anthropic }}
           NEED_ANTHROPIC2: ${{ steps.chain.outputs.anthropic2 }}
-          NEED_ANTHROPIC3: ${{ steps.chain.outputs.anthropic3 }}
         run: |
           set -euo pipefail
           PROJECT="${GOOGLE_CLOUD_PROJECT:-$CLOUDSDK_CORE_PROJECT}"
@@ -349,7 +346,6 @@ jobs:
           [ "${NEED_GEMINI}" = true ] && fetch gemini dravr-mcp-server-gemini-api-key
           [ "${NEED_ANTHROPIC}" = true ] && fetch anthropic dravr-mcp-server-anthropic-api-key
           [ "${NEED_ANTHROPIC2}" = true ] && fetch anthropic2 dravr-mcp-server-anthropic-api-key-2
-          [ "${NEED_ANTHROPIC3}" = true ] && fetch anthropic3 dravr-mcp-server-anthropic-api-key-phil
           true
 
       # The lane refuses to run without CONTREMAITRE_REPO: only the contremaitre
@@ -405,7 +401,6 @@ jobs:
           CARGO_NET_RETRY: "10"
           ANTHROPIC_API_KEY: ${{ steps.tokens.outputs.anthropic }}
           ANTHROPIC_API_KEY_2: ${{ steps.tokens.outputs.anthropic2 }}
-          ANTHROPIC_API_KEY_3: ${{ steps.tokens.outputs.anthropic3 }}
           COPILOT_GITHUB_TOKEN: ${{ steps.tokens.outputs.copilot }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ steps.tokens.outputs.claude }}
           CLAUDE_CODE_OAUTH_TOKEN_2: ${{ steps.tokens.outputs.claude2 }}

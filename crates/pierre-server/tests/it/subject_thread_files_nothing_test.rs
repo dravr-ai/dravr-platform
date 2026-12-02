@@ -603,6 +603,12 @@ impl Fixture {
         let repos = self.repos();
         let now = Timestamp::now();
         grant_coach_access(repos, self.coach.id).await.unwrap();
+        // The room's owner reads the agent they chose for it.
+        assert!(repos
+            .agents
+            .assign_agent(&self.agent_id, self.coach.id, self.coach.id)
+            .await
+            .unwrap());
         let group = repos
             .groups
             .create_group(

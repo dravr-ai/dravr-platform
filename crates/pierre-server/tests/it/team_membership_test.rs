@@ -16,17 +16,24 @@
 use crate::common;
 use crate::helpers::agent_fixtures::publish_catalogue_agent;
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
+use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::ErrorCode;
 use pierre_core::field_update::FieldUpdate;
 use pierre_core::models::agents::{
     AgentAssignment, AgentCategory, AgentHandle, AgentVisibility, CreateAgentRequest,
     ListAgentsFilter, UpdateAgentRequest,
 };
-use pierre_core::models::TenantId;
+use pierre_core::models::groups::{GroupDigestMode, GroupRespondMode, UpdateGroupRequest};
+use pierre_core::models::{CoachingGroup, TenantId};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::RepositoryRegistry;
+use pierre_test_support::db::create_concurrent_test_db;
+use tokio::time;
 use uuid::Uuid;
 
 /// Every runtime column an edit could leave unset, planted on the origin by
@@ -66,6 +73,19 @@ async fn exec(database: &Database, sql: &str, agent_id: &str) {
                 .execute(db.pool())
                 .await
                 .unwrap();
+        }
+    }
+}
+
+/// Run a statement that names no agent.
+async fn run(database: &Database, sql: &str) {
+    match database.backend() {
+        DatabaseBackend::SQLite(db) => {
+            sqlx::raw_sql(sql).execute(db.pool()).await.unwrap();
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => {
+            sqlx::raw_sql(sql).execute(db.pool()).await.unwrap();
         }
     }
 }
@@ -627,6 +647,1004 @@ async fn a_fork_of_an_agent_the_user_cannot_reach_is_not_found() {
         .expect_err("not reachable from the athlete's tenant");
     assert_eq!(err.code, ErrorCode::ResourceNotFound);
     assert_eq!(repos.agents.count(athlete, tenant).await.unwrap(), 0);
+}
+
+/// A tenant-mate's private agent is out of reach: using, favouriting or
+/// activating it answers as an unknown id does and writes no row, so nothing
+/// reads it afterwards (carnet#1926). Its owner, a member an admin assigned
+/// and anyone on a system agent still pass all three.
+#[tokio::test]
+async fn a_tenant_mates_private_agent_is_out_of_reach() {
+    let (database, repos) = setup().await;
+    let (owner, tenant) = user(&database, "owner").await;
+    let (mate, _) = user(&database, "mate").await;
+    let (assigned, _) = user(&database, "assigned").await;
+    for colleague in [mate, assigned] {
+        repos
+            .users
+            .update_tenant_id(colleague, tenant)
+            .await
+            .unwrap();
+    }
+    let private = repos
+        .agents
+        .create(owner, tenant, &own_agent_request("Private Coach"))
+        .await
+        .unwrap()
+        .id
+        .to_string();
+
+    assert!(!repos
+        .agents
+        .record_usage(&private, mate, tenant)
+        .await
+        .unwrap());
+    assert_eq!(
+        repos
+            .agents
+            .toggle_favorite(&private, mate, tenant)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(repos
+        .agents
+        .activate_agent(&private, mate, tenant)
+        .await
+        .unwrap()
+        .is_none());
+    let state = repos
+        .agents
+        .get_user_preferences(&private, mate)
+        .await
+        .unwrap();
+    assert!(
+        !state.is_member && !state.is_favorite,
+        "bug: a row was written"
+    );
+    assert_eq!(state.use_count, 0, "bug: a use was counted");
+    assert!(repos
+        .agents
+        .get_by_id(&private, mate, tenant)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(repos
+        .agents
+        .get_active_agent(mate, tenant)
+        .await
+        .unwrap()
+        .is_none());
+
+    let (seeder, seed_tenant) = user(&database, "seeder").await;
+    let system =
+        publish_catalogue_agent(&repos, seeder, seed_tenant, "Everyone", "You coach.").await;
+    let system = system.to_string();
+    repos
+        .agents
+        .assign_agent(&private, assigned, owner)
+        .await
+        .unwrap();
+    for (caller, agent) in [(owner, &private), (assigned, &private), (mate, &system)] {
+        assert!(repos
+            .agents
+            .record_usage(agent, caller, tenant)
+            .await
+            .unwrap());
+        assert_eq!(
+            repos
+                .agents
+                .toggle_favorite(agent, caller, tenant)
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        assert!(repos
+            .agents
+            .activate_agent(agent, caller, tenant)
+            .await
+            .unwrap()
+            .is_some());
+    }
+}
+
+/// A row that is no membership reads nothing: the agent an admin took off a
+/// user's team is gone from their reads, the one they had selected included,
+/// while a system agent stays readable whatever the row says (carnet#1926).
+#[tokio::test]
+async fn a_row_that_is_not_a_membership_never_reads_an_agent() {
+    let (database, repos) = setup().await;
+    let (owner, tenant) = user(&database, "owner").await;
+    let (mate, _) = user(&database, "mate").await;
+    repos.users.update_tenant_id(mate, tenant).await.unwrap();
+    let private = repos
+        .agents
+        .create(owner, tenant, &own_agent_request("Private Coach"))
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    repos
+        .agents
+        .assign_agent(&private, mate, owner)
+        .await
+        .unwrap();
+    assert!(repos
+        .agents
+        .activate_agent(&private, mate, tenant)
+        .await
+        .unwrap()
+        .is_some());
+    assert!(repos
+        .agents
+        .get_by_id(&private, mate, tenant)
+        .await
+        .unwrap()
+        .is_some());
+
+    assert!(repos.agents.unassign_agent(&private, mate).await.unwrap());
+    assert!(
+        repos
+            .agents
+            .get_by_id(&private, mate, tenant)
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: a usage row reads a private agent"
+    );
+    assert!(
+        repos
+            .agents
+            .get_active_agent(mate, tenant)
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: a stale selection reads a private agent"
+    );
+
+    let system = publish_catalogue_agent(&repos, owner, tenant, "Everyone", "You coach.").await;
+    let system = system.to_string();
+    repos
+        .agents
+        .assign_agent(&system, mate, owner)
+        .await
+        .unwrap();
+    assert!(repos.agents.unassign_agent(&system, mate).await.unwrap());
+    assert!(repos
+        .agents
+        .get_by_id(&system, mate, tenant)
+        .await
+        .unwrap()
+        .is_some());
+}
+
+/// An owner's private agent and a tenant-mate it was assigned to, who selected
+/// it and talks to it in a thread of their own and in a group's room.
+struct Shared {
+    owner: Uuid,
+    mate: Uuid,
+    tenant: TenantId,
+    agent: String,
+    group: String,
+    thread: String,
+    room: String,
+}
+
+/// A live group `owner` runs on `agent`, not stored yet.
+fn crew(owner: Uuid, tenant: TenantId, agent: &str) -> CoachingGroup {
+    let now = Timestamp::now();
+    CoachingGroup {
+        id: Uuid::new_v4(),
+        tenant_id: tenant.to_string(),
+        name: "Team crew".to_owned(),
+        description: None,
+        agent_id: agent.to_owned(),
+        owner_id: owner,
+        coach_user_id: None,
+        peer_data_sharing: false,
+        respond_mode: GroupRespondMode::default(),
+        digest_mode: GroupDigestMode::Off,
+        max_members: 10,
+        is_active: true,
+        channel_type: None,
+        channel_chat_id: None,
+        chat_connection: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// A group update naming `agent`, with a new name.
+fn run_agent(agent: &str) -> UpdateGroupRequest {
+    serde_json::from_value(serde_json::json!({ "agent_id": agent, "name": "Renamed" })).unwrap()
+}
+
+async fn shared_agent(database: &Database, repos: &RepositoryRegistry) -> Shared {
+    let (owner, tenant) = user(database, "owner").await;
+    let (mate, _) = user(database, "mate").await;
+    repos.users.update_tenant_id(mate, tenant).await.unwrap();
+    let agent = repos
+        .agents
+        .create(owner, tenant, &own_agent_request("Private Coach"))
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    assert!(repos
+        .agents
+        .assign_agent(&agent, mate, owner)
+        .await
+        .unwrap());
+    assert!(repos
+        .agents
+        .activate_agent(&agent, mate, tenant)
+        .await
+        .unwrap()
+        .is_some());
+    let group = repos
+        .groups
+        .create_group(tenant, &crew(owner, tenant, &agent))
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let mut threads = Vec::new();
+    for in_room in [None, Some(group.as_str())] {
+        threads.push(
+            repos
+                .chat
+                .create_conversation(
+                    &mate.to_string(),
+                    tenant,
+                    "Thread",
+                    "test-model",
+                    Some(&agent),
+                    in_room,
+                )
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let room = threads.pop().unwrap();
+    let thread = threads.pop().unwrap();
+    Shared {
+        owner,
+        mate,
+        tenant,
+        agent,
+        group,
+        thread,
+        room,
+    }
+}
+
+impl Shared {
+    async fn bound(&self, repos: &RepositoryRegistry, conversation: &str) -> Option<String> {
+        repos
+            .chat
+            .get_conversation(conversation, &self.mate.to_string(), self.tenant)
+            .await
+            .unwrap()
+            .expect("the conversation outlives the membership")
+            .agent_id
+    }
+
+    /// The mate holds nothing on the agent any more. Giving the access back
+    /// brings no selection with it, which shows the pointer itself is gone and
+    /// not merely hidden. The room's thread is its group's matter.
+    async fn assert_released(&self, repos: &RepositoryRegistry, how: &str) {
+        assert_eq!(
+            self.bound(repos, &self.thread).await,
+            None,
+            "bug: {how} left the mate's own thread on the agent"
+        );
+        assert_eq!(
+            self.bound(repos, &self.room).await.as_deref(),
+            Some(self.agent.as_str()),
+            "bug: {how} unbound a room from its group's agent"
+        );
+        assert!(repos
+            .agents
+            .assign_agent(&self.agent, self.mate, self.owner)
+            .await
+            .unwrap());
+        assert!(
+            repos
+                .agents
+                .get_active_agent(self.mate, self.tenant)
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: {how} left the agent selected"
+        );
+    }
+}
+
+/// Ending a membership takes the selection and the own thread with it, whether
+/// an admin ends it or the member leaves in the Store.
+#[tokio::test]
+async fn losing_an_agent_clears_its_selection_and_detaches_own_threads() {
+    let (database, repos) = setup().await;
+    let unassigned = shared_agent(&database, &repos).await;
+    assert!(repos
+        .agents
+        .unassign_agent(&unassigned.agent, unassigned.mate)
+        .await
+        .unwrap());
+    unassigned.assert_released(&repos, "an unassignment").await;
+
+    let left = shared_agent(&database, &repos).await;
+    assert_eq!(
+        repos
+            .store_listings
+            .uninstall_agent(&left.agent, left.mate, left.tenant)
+            .await
+            .unwrap(),
+        left.agent
+    );
+    left.assert_released(&repos, "a Store leave").await;
+}
+
+/// A system agent is read without a membership, so ending one leaves the
+/// selection and the threads on it, and the others on a private agent keep
+/// theirs when one member loses it.
+#[tokio::test]
+async fn losing_a_membership_releases_only_whoever_lost_the_agent() {
+    let (database, repos) = setup().await;
+    let shared = shared_agent(&database, &repos).await;
+    let (owner, mate, tenant) = (shared.owner, shared.mate, shared.tenant);
+    let owner_key = owner.to_string();
+    let owners_thread = repos
+        .chat
+        .create_conversation(
+            &owner_key,
+            tenant,
+            "Mine",
+            "test-model",
+            Some(&shared.agent),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+    assert!(repos
+        .agents
+        .activate_agent(&shared.agent, owner, tenant)
+        .await
+        .unwrap()
+        .is_some());
+    assert!(repos
+        .agents
+        .unassign_agent(&shared.agent, mate)
+        .await
+        .unwrap());
+    let selected = repos.agents.get_active_agent(owner, tenant).await.unwrap();
+    assert_eq!(
+        selected.map(|agent| agent.id.to_string()),
+        Some(shared.agent.clone()),
+        "bug: the owner's own selection was cleared"
+    );
+    assert_eq!(
+        repos
+            .chat
+            .get_conversation(&owners_thread, &owner_key, tenant)
+            .await
+            .unwrap()
+            .unwrap()
+            .agent_id,
+        Some(shared.agent.clone()),
+        "bug: the owner's own thread was detached"
+    );
+
+    let system = publish_catalogue_agent(&repos, owner, tenant, "Everyone", "You coach.").await;
+    let system = system.to_string();
+    assert!(repos
+        .agents
+        .activate_agent(&system, mate, tenant)
+        .await
+        .unwrap()
+        .is_some());
+    let on_system = repos
+        .chat
+        .create_conversation(
+            &mate.to_string(),
+            tenant,
+            "Everyone's",
+            "test-model",
+            Some(&system),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+    assert!(repos.agents.unassign_agent(&system, mate).await.unwrap());
+    let selected = repos.agents.get_active_agent(mate, tenant).await.unwrap();
+    assert_eq!(
+        selected.map(|agent| agent.id.to_string()),
+        Some(system.clone()),
+        "bug: a system agent needs no membership to stay selected"
+    );
+    assert_eq!(shared.bound(&repos, &on_system).await, Some(system));
+}
+
+/// While a user's agent is published, a membership someone gave themselves on
+/// it stands. Unpublishing ends it, with its install, its selection and its
+/// thread; an access somebody else assigned stands (carnet#1926).
+#[tokio::test]
+async fn unpublishing_ends_the_memberships_people_gave_themselves() {
+    let (database, repos) = setup().await;
+    let shared = shared_agent(&database, &repos).await;
+    let (owner, tenant) = (shared.owner, shared.tenant);
+    let (assigned, _) = user(&database, "assigned").await;
+    repos
+        .users
+        .update_tenant_id(assigned, tenant)
+        .await
+        .unwrap();
+    // The mate's row as a self-join left it: assigned by themselves.
+    assert!(repos
+        .agents
+        .unassign_agent(&shared.agent, shared.mate)
+        .await
+        .unwrap());
+    repos
+        .store_listings
+        .submit_for_review(&shared.agent, owner, tenant)
+        .await
+        .unwrap();
+    repos
+        .store_listings
+        .approve_agent(&shared.agent, tenant, Some(owner))
+        .await
+        .unwrap();
+    for (member, by) in [(shared.mate, shared.mate), (assigned, owner)] {
+        assert!(repos
+            .agents
+            .assign_agent(&shared.agent, member, by)
+            .await
+            .unwrap());
+    }
+    assert!(repos
+        .agents
+        .activate_agent(&shared.agent, shared.mate, tenant)
+        .await
+        .unwrap()
+        .is_some());
+    repos
+        .chat
+        .set_conversation_agent_id(&shared.thread, Some(&shared.agent), tenant)
+        .await
+        .unwrap();
+
+    let unpublished = repos
+        .store_listings
+        .unpublish_agent(&shared.agent, tenant)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        unpublished.listing.install_count, 1,
+        "bug: the ended membership is still counted, or the assigned one is not"
+    );
+    for (member, reads) in [(shared.mate, false), (assigned, true), (owner, true)] {
+        assert_eq!(
+            repos
+                .agents
+                .get_by_id(&shared.agent, member, tenant)
+                .await
+                .unwrap()
+                .is_some(),
+            reads,
+            "bug: the wrong people read an unpublished agent"
+        );
+    }
+    shared.assert_released(&repos, "an unpublish").await;
+}
+
+/// Ends the membership somebody else gave on an agent, as an admin does.
+const END_ASSIGNED: &str = "UPDATE agent_assignments SET is_member = FALSE \
+     WHERE agent_id = $1 AND assigned_by <> user_id";
+
+/// Run `write` beside a transaction that holds `agent` as every write ending a
+/// membership of it, editing it or deleting it does, runs `before` (each bound
+/// to the agent) while the write starts and `after` once it waits, then
+/// commits: the write's outcome. A write that does not wait fails the test.
+async fn while_held<F>(
+    database: &Database,
+    agent: &str,
+    before: &[&str],
+    after: &[&str],
+    write: F,
+) -> F::Output
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    match database.backend() {
+        DatabaseBackend::SQLite(db) => {
+            let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+            for &statement in before {
+                sqlx::query(statement)
+                    .bind(agent)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+            let writing = tokio::spawn(write);
+            time::sleep(Duration::from_millis(300)).await;
+            assert!(!writing.is_finished(), "bug: the write did not wait");
+            for &statement in after {
+                sqlx::query(statement)
+                    .bind(agent)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+            tx.commit().await.unwrap();
+            writing.await.unwrap()
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => {
+            let mut tx = db.pool().begin().await.unwrap();
+            sqlx::query("SELECT id FROM agents WHERE id = $1 FOR UPDATE")
+                .bind(agent)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            for &statement in before {
+                sqlx::query(statement)
+                    .bind(agent)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+            let writing = tokio::spawn(write);
+            time::sleep(Duration::from_millis(300)).await;
+            assert!(!writing.is_finished(), "bug: the write did not wait");
+            for &statement in after {
+                sqlx::query(statement)
+                    .bind(agent)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+            tx.commit().await.unwrap();
+            writing.await.unwrap()
+        }
+    }
+}
+
+/// The membership ends, with its selection, while the member's own favourite or
+/// activation of the agent is on its way. The choice was theirs to make when it
+/// was asked and is not once it is written: it answers as an unknown agent does
+/// and gives nothing back (carnet#1926).
+#[tokio::test]
+async fn a_choice_in_flight_never_undoes_the_end_of_a_membership() {
+    const END: [&str; 2] = [
+        END_ASSIGNED,
+        "UPDATE tenant_users SET selected_agent_id = NULL WHERE selected_agent_id = $1",
+    ];
+    let database = create_concurrent_test_db().await.unwrap();
+    let repos = Arc::clone(database.repositories());
+    for activates in [false, true] {
+        let shared = shared_agent(&database, &repos).await;
+        let (agent, mate, tenant) = (shared.agent.clone(), shared.mate, shared.tenant);
+        let choice = {
+            let (repos, agent) = (Arc::clone(&repos), agent.clone());
+            async move {
+                if activates {
+                    let chosen = repos.agents.activate_agent(&agent, mate, tenant).await;
+                    return chosen.map(|found| found.is_some());
+                }
+                let chosen = repos.agents.toggle_favorite(&agent, mate, tenant).await;
+                chosen.map(|found| found.is_some())
+            }
+        };
+
+        let reached = while_held(&database, &agent, &END, &[], choice).await;
+
+        assert!(
+            !reached.unwrap(),
+            "bug: the choice reached an agent the caller had lost"
+        );
+        let state = repos
+            .agents
+            .get_user_preferences(&agent, mate)
+            .await
+            .unwrap();
+        assert!(
+            !state.is_member && !state.is_favorite,
+            "bug: the choice gave the membership back"
+        );
+        assert!(
+            repos
+                .agents
+                .get_by_id(&agent, mate, tenant)
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: a private agent nobody gave them is readable"
+        );
+        // Reading it again brings no selection back: the pointer is gone, not
+        // merely hidden.
+        assert!(repos
+            .agents
+            .assign_agent(&agent, mate, shared.owner)
+            .await
+            .unwrap());
+        assert!(
+            repos
+                .agents
+                .get_active_agent(mate, tenant)
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: the choice selected the agent again"
+        );
+    }
+}
+
+/// The membership ends while the member's group is being put on the agent: the
+/// choice answers as one of an unknown agent does, the group keeps its agent
+/// and its name, and no group is created on it (carnet#1926).
+#[tokio::test]
+async fn a_group_is_never_put_on_an_agent_its_chooser_lost_meanwhile() {
+    let database = create_concurrent_test_db().await.unwrap();
+    let repos = Arc::clone(database.repositories());
+    for creates in [false, true] {
+        let shared = shared_agent(&database, &repos).await;
+        let (agent, mate, tenant) = (shared.agent.clone(), shared.mate, shared.tenant);
+        let house = publish_catalogue_agent(
+            &repos,
+            shared.owner,
+            tenant,
+            &format!("House {creates}"),
+            "You coach.",
+        )
+        .await
+        .to_string();
+        let home = repos
+            .groups
+            .create_group(tenant, &crew(mate, tenant, &house))
+            .await
+            .unwrap()
+            .id
+            .to_string();
+        let raced = crew(mate, tenant, &agent);
+        let raced_id = raced.id.to_string();
+        let choice = {
+            let (repos, home, request) = (Arc::clone(&repos), home.clone(), run_agent(&agent));
+            async move {
+                if creates {
+                    return repos.groups.create_group(tenant, &raced).await.map(Some);
+                }
+                repos
+                    .groups
+                    .update_group(&home, tenant, &request, Some(mate))
+                    .await
+            }
+        };
+
+        let refused = while_held(&database, &agent, &[END_ASSIGNED], &[], choice)
+            .await
+            .expect_err("bug: the group runs an agent its chooser had lost");
+
+        assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{refused}");
+        let kept = repos
+            .groups
+            .get_group(&home, tenant)
+            .await
+            .unwrap()
+            .expect("the group exists");
+        assert_eq!(kept.agent_id, house, "bug: a refused choice moved it");
+        assert_eq!(kept.name, "Team crew", "bug: part of it was written");
+        assert!(
+            repos
+                .groups
+                .get_group(&raced_id, tenant)
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: the refused create left a group"
+        );
+    }
+}
+
+/// Whoever moves a group to an agent reads it. Naming the one it runs already
+/// is no choice, so an admin who does not read it may, and a change nobody
+/// chose takes a system agent only.
+#[tokio::test]
+async fn only_a_reader_of_an_agent_puts_a_group_on_it() {
+    let (database, repos) = setup().await;
+    let shared = shared_agent(&database, &repos).await;
+    let (tenant, agent, group) = (shared.tenant, &shared.agent, shared.group.as_str());
+    let (stranger, _) = user(&database, "stranger").await;
+    let house = publish_catalogue_agent(&repos, shared.owner, tenant, "House", "You coach.")
+        .await
+        .to_string();
+    let update = |request: UpdateGroupRequest, chooser: Option<Uuid>| {
+        let repos = Arc::clone(&repos);
+        async move {
+            let updated = repos
+                .groups
+                .update_group(group, tenant, &request, chooser)
+                .await;
+            updated.map(|found| found.expect("the tenant holds the group").agent_id)
+        }
+    };
+
+    for chooser in [Some(stranger), None] {
+        let resent = update(run_agent(agent), chooser).await.unwrap();
+        assert_eq!(&resent, agent, "bug: the current agent is refused");
+    }
+    assert_eq!(update(run_agent(&house), None).await.unwrap(), house);
+    for chooser in [Some(stranger), None] {
+        let refused = update(run_agent(agent), chooser)
+            .await
+            .expect_err("bug: a chooser who does not read the agent chose it");
+        assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{refused}");
+    }
+    for chooser in [shared.mate, shared.owner] {
+        assert_eq!(
+            &update(run_agent(agent), Some(chooser)).await.unwrap(),
+            agent
+        );
+        update(run_agent(&house), Some(chooser)).await.unwrap();
+    }
+}
+
+/// The membership ends while the member's copy of the agent is being made:
+/// there is nothing left for them to copy (carnet#1926).
+#[tokio::test]
+async fn a_fork_in_flight_copies_nothing_its_caller_lost_meanwhile() {
+    let database = create_concurrent_test_db().await.unwrap();
+    let repos = Arc::clone(database.repositories());
+    let shared = shared_agent(&database, &repos).await;
+    let (agent, mate, tenant) = (shared.agent.clone(), shared.mate, shared.tenant);
+    let before = repos.agents.count(mate, tenant).await.unwrap();
+    let fork = {
+        let (repos, agent) = (Arc::clone(&repos), agent.clone());
+        async move { repos.agents.fork_agent(&agent, mate, tenant).await }
+    };
+
+    let refused = while_held(&database, &agent, &[END_ASSIGNED], &[], fork)
+        .await
+        .expect_err("bug: a private agent the caller had lost was copied");
+
+    assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{refused}");
+    assert_eq!(
+        repos.agents.count(mate, tenant).await.unwrap(),
+        before,
+        "bug: the refused fork left a copy"
+    );
+}
+
+/// A Store leave and the install it takes back are one write: when the listing
+/// cannot be written the membership stands, still counted, so no recount falls
+/// between the two.
+#[tokio::test]
+async fn a_store_leave_ends_the_membership_and_its_install_together() {
+    let (database, repos) = setup().await;
+    let shared = shared_agent(&database, &repos).await;
+    let (agent, mate, tenant) = (shared.agent.as_str(), shared.mate, shared.tenant);
+    let listings = &repos.store_listings;
+    assert!(repos.agents.unassign_agent(agent, mate).await.unwrap());
+    listings
+        .submit_for_review(agent, shared.owner, tenant)
+        .await
+        .unwrap();
+    listings
+        .approve_agent(agent, tenant, Some(shared.owner))
+        .await
+        .unwrap();
+    assert!(repos
+        .agents
+        .assign_agent(agent, mate, shared.owner)
+        .await
+        .unwrap());
+    let state = || async {
+        let member = repos
+            .agents
+            .get_user_preferences(agent, mate)
+            .await
+            .unwrap()
+            .is_member;
+        let listing = listings.get_listing(agent).await.unwrap();
+        (member, listing.expect("the agent is listed").install_count)
+    };
+    assert_eq!(state().await, (true, 1), "fixture precondition");
+
+    // The listing's count, and nothing of the membership, refuses a write.
+    run(
+        &database,
+        "ALTER TABLE store_listings RENAME COLUMN install_count TO withheld_count",
+    )
+    .await;
+    let failed = listings.uninstall_agent(agent, mate, tenant).await;
+    run(
+        &database,
+        "ALTER TABLE store_listings RENAME COLUMN withheld_count TO install_count",
+    )
+    .await;
+    assert!(failed.is_err(), "fixture precondition: the count refuses");
+    assert_eq!(
+        state().await,
+        (true, 1),
+        "bug: the membership ended without its install"
+    );
+
+    listings.uninstall_agent(agent, mate, tenant).await.unwrap();
+    assert_eq!(state().await, (false, 0));
+}
+
+/// Every write that ends a membership takes the agent first, as its delete
+/// does: it waits for one in flight before touching anything the delete will,
+/// so neither waits on the other.
+#[tokio::test]
+async fn ending_a_membership_takes_the_agent_before_anything_else() {
+    type Ending = Pin<Box<dyn Future<Output = bool> + Send>>;
+    let database = create_concurrent_test_db().await.unwrap();
+    let repos = Arc::clone(database.repositories());
+    for how in ["unassign", "leave", "unpublish"] {
+        let shared = shared_agent(&database, &repos).await;
+        let (agent, mate, tenant) = (shared.agent.clone(), shared.mate, shared.tenant);
+        let listings = &repos.store_listings;
+        listings
+            .submit_for_review(&agent, shared.owner, tenant)
+            .await
+            .unwrap();
+        listings
+            .approve_agent(&agent, tenant, Some(shared.owner))
+            .await
+            .unwrap();
+        let (writer, held) = (Arc::clone(&repos), agent.clone());
+        let write: Ending = match how {
+            "unassign" => {
+                Box::pin(async move { writer.agents.unassign_agent(&held, mate).await.unwrap() })
+            }
+            "leave" => Box::pin(async move {
+                let left = writer.store_listings.uninstall_agent(&held, mate, tenant);
+                left.await.unwrap() == held
+            }),
+            _ => Box::pin(async move {
+                let draft = writer.store_listings.unpublish_agent(&held, tenant);
+                draft.await.unwrap().listing.published_at.is_none()
+            }),
+        };
+
+        assert!(
+            while_held(&database, &agent, &[], &[], write).await,
+            "bug: {how} did not go through"
+        );
+    }
+}
+
+/// Two people joined the agent while it was no listing, which counts nothing,
+/// and two others installed it once it was one. Unpublishing ends the joins and
+/// leaves the installs counted, whatever the joins were.
+#[tokio::test]
+async fn unpublishing_never_takes_back_an_install_it_never_counted() {
+    let (database, repos) = setup().await;
+    let (owner, tenant) = user(&database, "owner").await;
+    let agent = repos
+        .agents
+        .create(owner, tenant, &own_agent_request("Drafted Coach"))
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    for label in ["first-mate", "second-mate"] {
+        let (mate, _) = user(&database, label).await;
+        repos.users.update_tenant_id(mate, tenant).await.unwrap();
+        assert!(repos.agents.assign_agent(&agent, mate, mate).await.unwrap());
+    }
+    let listings = &repos.store_listings;
+    listings
+        .submit_for_review(&agent, owner, tenant)
+        .await
+        .unwrap();
+    listings
+        .approve_agent(&agent, tenant, Some(owner))
+        .await
+        .unwrap();
+    for label in ["first-installer", "second-installer"] {
+        let (installer, home) = user(&database, label).await;
+        listings
+            .install_from_store(&agent, installer, home)
+            .await
+            .unwrap();
+    }
+    let counted = listings
+        .get_listing(&agent)
+        .await
+        .unwrap()
+        .expect("the agent is listed")
+        .install_count;
+    assert_eq!(counted, 2, "fixture precondition: only the copies counted");
+
+    let unpublished = listings.unpublish_agent(&agent, tenant).await.unwrap();
+
+    assert_eq!(
+        unpublished.listing.install_count, 2,
+        "bug: two live copies are no longer counted"
+    );
+}
+
+/// The hidden list reads as the agent itself does: a hide row left from an
+/// ended membership names nothing, while a system agent the user hid is
+/// listed whichever tenant holds it.
+#[tokio::test]
+async fn the_hidden_list_names_only_agents_the_user_can_read() {
+    let (database, repos) = setup().await;
+    let shared = shared_agent(&database, &repos).await;
+    let (seeder, seed_tenant) = user(&database, "seeder").await;
+    let system =
+        publish_catalogue_agent(&repos, seeder, seed_tenant, "Everyone", "You coach.").await;
+    let system = system.to_string();
+    for agent in [&shared.agent, &system] {
+        assert!(repos
+            .agents
+            .hide_agent(agent, shared.mate, shared.tenant)
+            .await
+            .unwrap());
+    }
+    let hidden = || async {
+        let mut ids: Vec<String> = repos
+            .agents
+            .list_hidden_agents(shared.mate, shared.tenant)
+            .await
+            .unwrap()
+            .iter()
+            .map(|agent| agent.id.to_string())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut both = vec![shared.agent.clone(), system.clone()];
+    both.sort();
+    assert_eq!(hidden().await, both);
+
+    assert!(repos
+        .agents
+        .unassign_agent(&shared.agent, shared.mate)
+        .await
+        .unwrap());
+    assert_eq!(
+        hidden().await,
+        vec![system],
+        "bug: the list names a private agent the user lost"
+    );
+}
+
+/// An agent deleted between a writer's check and its write is refused by the
+/// foreign key: the caller reads the not-found an unknown agent gets, not a
+/// database fault.
+#[tokio::test]
+async fn a_write_naming_a_deleted_agent_is_not_found() {
+    let (database, repos) = setup().await;
+    let (admin, tenant) = user(&database, "admin").await;
+    let agent = repos
+        .agents
+        .create(admin, tenant, &own_agent_request("Short-lived"))
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    assert!(repos.agents.delete(&agent, admin, tenant).await.unwrap());
+
+    let refused = repos
+        .agents
+        .assign_agent(&agent, admin, admin)
+        .await
+        .expect_err("the agent is gone");
+    assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{refused}");
+    let refused = repos
+        .tenants
+        .set_selected_agent(tenant, admin, Some(&agent))
+        .await
+        .expect_err("the agent is gone");
+    assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{refused}");
 }
 
 // ============================================================================

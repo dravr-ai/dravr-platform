@@ -154,7 +154,8 @@ use crate::common::{
     test_server_config_with_sciotte, PLACEHOLDER_LLM_MODEL,
 };
 use crate::helpers::live_lane::{
-    await_contremaitre_overlay, lane_timeouts, turn_timeout, turn_usage, usage_ids,
+    await_contremaitre_overlay, lane_contremaitre, lane_timeouts, turn_timeout, turn_usage,
+    usage_ids,
 };
 use crate::injection_corpus::fixture::{
     seed_catalogue, seed_injection_fixture, spawn_injection_session_reader, web_turn,
@@ -507,6 +508,7 @@ async fn run_pass(
             chat_tools: ChatToolSettings::from_env(),
             ..test_server_config_with_sciotte(reader_url)
         },
+        lane_contremaitre(),
     )
     .await
     .unwrap();

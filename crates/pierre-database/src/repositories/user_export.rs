@@ -445,6 +445,7 @@ user_export_tables_sql!(
     "user_federated_identities" { rows: [uuid "user_id"], tenant: none, except: [], page: 20, key: [text "provider", text "subject"] },
     "provider_terms_consents" { rows: [uuid "user_id"], tenant: none, except: [], page: 50, key: [uuid "user_id", text "provider"] },
     "provider_consent_events" { rows: [uuid "user_id"], tenant: none, except: [], page: 100, key: [bigint "id"] },
+    "routine_consent_events" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [bigint "id"] },
     "signup_code_redemptions" { rows: [uuid "user_id"], tenant: none, except: [], page: 20, key: [uuid "user_id"] },
     "group_invite_holds" { rows: [uuid "user_id"], tenant: none, except: [], page: 5, key: [uuid "user_id"] },
     "notification_preferences" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 50, key: [text "id"] },
@@ -645,6 +646,10 @@ pub const USER_EXPORT_EXCLUDED_TABLES: &[(&str, &str)] = &[
     ("short_links", "operational: transient links"),
     ("persona_digest_returns", "operational: digest bookkeeping"),
     ("platform_post_claims", "operational: post claims"),
+    (
+        "session_landing_jobs",
+        "operational: landed workouts awaiting their reaction",
+    ),
     (
         "upload_name_leases",
         "operational: a short lease serializing the writes of one uploaded file",

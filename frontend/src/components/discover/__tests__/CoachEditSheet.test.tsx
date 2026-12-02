@@ -127,6 +127,37 @@ describe('CoachEditSheet', () => {
     expect(updateCoach).not.toHaveBeenCalled();
   });
 
+  it('a refused delete shows the server\'s reason inside the dialog and keeps the sheet open', async () => {
+    const user = userEvent.setup();
+    const refusal = 'A coaching group still runs on this agent';
+    deleteCoach.mockRejectedValueOnce(apiRefusal(400, { code: 'InvalidInput', message: refusal }));
+    const { onClose } = renderSheet();
+    await screen.findByRole('heading', { name: 'Edit Agent' });
+
+    await user.click(screen.getByRole('button', { name: 'Delete this agent' }));
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Delete Agent?' })).getByRole('button', { name: 'Delete' }),
+    );
+
+    // What lies beside an aria-modal dialog is hidden from a screen reader.
+    const sheet = screen.getByRole('dialog', { name: 'Edit Agent' });
+    expect(await within(sheet).findByRole('alert')).toHaveTextContent(refusal);
+    expect(screen.queryByRole('dialog', { name: 'Delete Agent?' })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a refused save shows the server\'s reason and keeps the sheet open', async () => {
+    const user = userEvent.setup();
+    updateCoach.mockRejectedValueOnce(apiRefusal(400, { code: 'InvalidInput', message: 'The prompt is too long' }));
+    const { onClose } = renderSheet();
+    await screen.findByRole('heading', { name: 'Edit Agent' });
+
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The prompt is too long');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('cancelling the confirmation keeps the agent', async () => {
     const user = userEvent.setup();
     const { onClose } = renderSheet();

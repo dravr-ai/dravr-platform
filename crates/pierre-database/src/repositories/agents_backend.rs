@@ -128,8 +128,14 @@ macro_rules! impl_agents_repository {
                     .rows_affected();
 
                 // The creator's own agent is on their team.
-                self.ensure_agent_assignment(&id.to_string(), user_id, true)
-                    .await?;
+                let agent_id = id.to_string();
+                let mut conn = self.agent_connection().await?;
+                let joined =
+                    Self::ensure_agent_assignment(&mut conn, &agent_id, user_id, true).await?;
+                drop(conn);
+                if joined {
+                    self.count_membership(&agent_id).await?;
+                }
 
                 Ok((inserted > 0).then_some(Agent {
                     token_count,
@@ -305,10 +311,6 @@ macro_rules! impl_agents_repository {
                 if !self.agent_owned(agent_id, user_id, tenant_id).await? {
                     return Ok(None);
                 }
-                // Snapshot before the change, carrying the caller's summary.
-                self.create_version(agent_id, user_id, change_summary)
-                    .await?;
-
                 let title = request.title.as_ref().unwrap_or(&existing.title);
                 let description = request.description.clone().or(existing.description);
                 let system_prompt = request
@@ -366,6 +368,10 @@ macro_rules! impl_agents_repository {
                     .filter(|s| !s.is_empty())
                     .unwrap_or(system_prompt);
 
+                let mut tx = self.begin_agent_write().await?;
+                Self::guard_coach_facing(&mut tx, agent_id, tags).await?;
+                // Snapshot before the change, carrying the caller's summary.
+                Self::snapshot_agent(&mut tx, agent_id, user_id, change_summary).await?;
                 let result = sqlx::query(UPDATE_AGENT_SQL)
                     .bind(title)
                     .bind(&description)
@@ -387,12 +393,15 @@ macro_rules! impl_agents_repository {
                     .bind(&example_outputs)
                     .bind(&success_criteria)
                     .bind(max_tool_iterations)
-                    .execute(self.pool())
+                    .execute(&mut *tx)
                     .await
                     .map_err(|e| AppError::database(format!("Failed to update coach: {e}")))?;
                 if result.rows_affected() == 0 {
                     return Ok(None);
                 }
+                tx.commit()
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to commit update: {e}")))?;
                 AgentsRepository::get_by_id(self, agent_id, user_id, tenant_id).await
             }
 
@@ -420,18 +429,18 @@ macro_rules! impl_agents_repository {
                 user_id: Uuid,
                 tenant_id: TenantId,
             ) -> AppResult<bool> {
-                if !self.agent_reachable(agent_id, tenant_id).await? {
+                let mut conn = self.agent_connection().await?;
+                if !Self::agent_reachable(&mut conn, agent_id, user_id, tenant_id).await? {
                     return Ok(false);
                 }
                 // Usage counts on the user's row without making it a
                 // membership: a first use creates a non-member row.
-                self.ensure_agent_assignment(agent_id, user_id, false)
-                    .await?;
+                Self::ensure_agent_assignment(&mut conn, agent_id, user_id, false).await?;
                 sqlx::query(RECORD_USAGE_SQL)
                     .bind(Timestamp::now())
                     .bind(agent_id)
                     .bind($ids::bind(user_id))
-                    .execute(self.pool())
+                    .execute(&mut *conn)
                     .await
                     .map_err(|e| {
                         AppError::database(format!("Failed to record coach usage: {e}"))
@@ -445,13 +454,14 @@ macro_rules! impl_agents_repository {
                 user_id: Uuid,
                 tenant_id: TenantId,
             ) -> AppResult<Option<bool>> {
-                if !self.agent_reachable(agent_id, tenant_id).await? {
+                let mut tx = self.begin_agent_write().await?;
+                if !Self::hold_reachable_agent(&mut tx, agent_id, user_id, tenant_id).await? {
                     return Ok(None);
                 }
                 let row = sqlx::query(FAVORITE_STATUS_SQL)
                     .bind(agent_id)
                     .bind($ids::bind(user_id))
-                    .fetch_optional(self.pool())
+                    .fetch_optional(&mut *tx)
                     .await
                     .map_err(|e| {
                         AppError::database(format!("Failed to get favorite status: {e}"))
@@ -463,15 +473,21 @@ macro_rules! impl_agents_repository {
                 let new_value = !current;
                 // Favouriting is an explicit choice and puts the agent on the
                 // team; un-favouriting leaves the membership as it was.
-                self.ensure_agent_assignment(agent_id, user_id, new_value)
-                    .await?;
+                let changed =
+                    Self::ensure_agent_assignment(&mut tx, agent_id, user_id, new_value).await?;
                 sqlx::query(SET_FAVORITE_SQL)
                     .bind(new_value)
                     .bind(agent_id)
                     .bind($ids::bind(user_id))
-                    .execute(self.pool())
+                    .execute(&mut *tx)
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to toggle favorite: {e}")))?;
+                    .map_err(|e| agent_write_error("toggle favorite", &e))?;
+                tx.commit()
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to commit favorite: {e}")))?;
+                if new_value && changed {
+                    self.count_membership(agent_id).await?;
+                }
                 Ok(Some(new_value))
             }
 
@@ -514,19 +530,26 @@ macro_rules! impl_agents_repository {
                 user_id: Uuid,
                 tenant_id: TenantId,
             ) -> AppResult<Option<Agent>> {
-                if !self.agent_reachable(agent_id, tenant_id).await? {
+                let mut tx = self.begin_agent_write().await?;
+                if !Self::hold_reachable_agent(&mut tx, agent_id, user_id, tenant_id).await? {
                     return Ok(None);
                 }
                 // Activating is an explicit choice: the agent joins the team.
-                self.ensure_agent_assignment(agent_id, user_id, true)
-                    .await?;
+                let joined =
+                    Self::ensure_agent_assignment(&mut tx, agent_id, user_id, true).await?;
                 sqlx::query(SELECT_AGENT_SQL)
                     .bind(agent_id)
                     .bind($ids::bind(user_id))
                     .bind(tenant_id)
-                    .execute(self.pool())
+                    .execute(&mut *tx)
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to activate coach: {e}")))?;
+                    .map_err(|e| agent_reference_error("activate coach", agent_id, &e))?;
+                tx.commit()
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to commit activation: {e}")))?;
+                if joined {
+                    self.count_membership(agent_id).await?;
+                }
                 AgentsRepository::get_by_id(self, agent_id, user_id, tenant_id).await
             }
 
@@ -680,9 +703,6 @@ macro_rules! impl_agents_repository {
                 let Some(existing) = self.get_system_agent(agent_id, tenant_id).await? else {
                     return Ok(None);
                 };
-                // The version is recorded against the admin who created the agent.
-                self.create_version(agent_id, existing.user_id, None)
-                    .await?;
                 let title = request.title.as_ref().unwrap_or(&existing.title);
                 let description = request.description.clone().or(existing.description);
                 let system_prompt = request
@@ -695,6 +715,10 @@ macro_rules! impl_agents_repository {
                     .sample_prompts
                     .as_ref()
                     .unwrap_or(&existing.sample_prompts);
+                let mut tx = self.begin_agent_write().await?;
+                Self::guard_coach_facing(&mut tx, agent_id, tags).await?;
+                // The version is recorded against the admin who created the agent.
+                Self::snapshot_agent(&mut tx, agent_id, existing.user_id, None).await?;
                 let result = sqlx::query(UPDATE_SYSTEM_AGENT_SQL)
                     .bind(title)
                     .bind(&description)
@@ -706,7 +730,7 @@ macro_rules! impl_agents_repository {
                     .bind(Timestamp::now())
                     .bind(agent_id)
                     .bind(tenant_id)
-                    .execute(self.pool())
+                    .execute(&mut *tx)
                     .await
                     .map_err(|e| {
                         AppError::database(format!("Failed to update system agent: {e}"))
@@ -714,6 +738,9 @@ macro_rules! impl_agents_repository {
                 if result.rows_affected() == 0 {
                     return Ok(None);
                 }
+                tx.commit()
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to commit update: {e}")))?;
                 self.get_system_agent(agent_id, tenant_id).await
             }
 
@@ -722,15 +749,7 @@ macro_rules! impl_agents_repository {
                 agent_id: &str,
                 tenant_id: TenantId,
             ) -> AppResult<bool> {
-                let result = sqlx::query(DELETE_SYSTEM_AGENT_SQL)
-                    .bind(agent_id)
-                    .bind(tenant_id)
-                    .execute(self.pool())
-                    .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to delete system agent: {e}"))
-                    })?;
-                Ok(result.rows_affected() > 0)
+                self.delete_catalogue_agent(agent_id, tenant_id).await
             }
 
             async fn get_user_preferences(
@@ -772,26 +791,40 @@ macro_rules! impl_agents_repository {
                     .bind(Timestamp::now())
                     .execute(self.pool())
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to assign coach: {e}")))?;
+                    .map_err(|e| agent_reference_error("assign coach", agent_id, &e))?;
                 let joined = result.rows_affected() > 0;
                 if joined {
-                    self.count_membership_change(agent_id, true).await?;
+                    self.count_membership(agent_id).await?;
                 }
                 Ok(joined)
             }
 
             async fn unassign_agent(&self, agent_id: &str, user_id: Uuid) -> AppResult<bool> {
-                let result = sqlx::query(UNASSIGN_AGENT_SQL)
+                let mut tx = self.begin_agent_write().await?;
+                if Self::lock_agent_row(&mut tx, agent_id).await?.is_none() {
+                    return Ok(false);
+                }
+                let ended = sqlx::query(UNASSIGN_AGENT_SQL)
                     .bind(agent_id)
                     .bind($ids::bind(user_id))
-                    .execute(self.pool())
+                    .execute(&mut *tx)
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to unassign coach: {e}")))?;
-                let left = result.rows_affected() > 0;
-                if left {
-                    self.count_membership_change(agent_id, false).await?;
+                    .map_err(|e| agent_write_error("unassign coach", &e))?;
+                if ended.rows_affected() == 0 {
+                    return Ok(false);
                 }
-                Ok(left)
+                // The membership was one install of the listing.
+                sqlx::query(DECREMENT_INSTALLS_SQL)
+                    .bind(Timestamp::now())
+                    .bind(agent_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| agent_write_error("update install count", &e))?;
+                Self::release_unreadable(&mut tx, agent_id).await?;
+                tx.commit()
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to commit unassign: {e}")))?;
+                Ok(true)
             }
 
             async fn list_assignments(&self, agent_id: &str) -> AppResult<Vec<AgentAssignment>> {
@@ -835,7 +868,7 @@ macro_rules! impl_agents_repository {
                     .bind(Timestamp::now())
                     .execute(self.pool())
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to hide coach: {e}")))?;
+                    .map_err(|e| agent_reference_error("hide coach", agent_id, &e))?;
                 Ok(true)
             }
 
@@ -871,28 +904,11 @@ macro_rules! impl_agents_repository {
                 user_id: Uuid,
                 change_summary: Option<&str>,
             ) -> AppResult<i32> {
-                let agent = self
-                    .fetch_one_agent(
-                        sqlx::query(AGENT_BY_ID_SQL).bind(agent_id),
-                        "get coach for versioning",
-                    )
-                    .await?
-                    .ok_or_else(|| AppError::not_found(format!("Coach {agent_id}")))?;
-                let new_version = self.get_current_version(agent_id).await? + 1;
-                let content_snapshot = agent.content_snapshot();
-                sqlx::query(INSERT_VERSION_SQL)
-                    .bind(Uuid::new_v4().to_string())
-                    .bind(agent_id)
-                    .bind(new_version)
-                    .bind(compute_content_hash(&content_snapshot))
-                    .bind(content_snapshot.to_string())
-                    .bind(change_summary)
-                    .bind(Timestamp::now())
-                    .bind($ids::bind(user_id))
-                    .execute(self.pool())
-                    .await
-                    .map_err(|e| AppError::database(format!("Failed to create version: {e}")))?;
-                Ok(new_version)
+                let mut conn =
+                    self.pool().acquire().await.map_err(|e| {
+                        AppError::database(format!("Failed to create version: {e}"))
+                    })?;
+                Self::snapshot_agent(&mut conn, agent_id, user_id, change_summary).await
             }
 
             async fn get_versions(
@@ -987,8 +1003,9 @@ macro_rules! impl_agents_repository {
                 // exactly as `update` does, so the latest edit stays in history
                 // and the revert itself can be undone.
                 let summary = format!("Reverted to version {version}");
-                self.create_version(agent_id, user_id, Some(&summary))
-                    .await?;
+                let mut tx = self.begin_agent_write().await?;
+                Self::guard_coach_facing(&mut tx, agent_id, &tags).await?;
+                Self::snapshot_agent(&mut tx, agent_id, user_id, Some(&summary)).await?;
 
                 let result = sqlx::query(REVERT_AGENT_SQL)
                     .bind(title)
@@ -1002,12 +1019,15 @@ macro_rules! impl_agents_repository {
                     .bind(agent_id)
                     .bind($ids::bind(user_id))
                     .bind(tenant_id)
-                    .execute(self.pool())
+                    .execute(&mut *tx)
                     .await
                     .map_err(|e| AppError::database(format!("Failed to revert coach: {e}")))?;
                 if result.rows_affected() == 0 {
                     return Err(AppError::not_found(format!("Coach {agent_id}")));
                 }
+                tx.commit()
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to commit revert: {e}")))?;
 
                 self.fetch_one_agent(
                     sqlx::query(AGENT_OF_TENANT_SQL)

@@ -722,7 +722,9 @@ impl GroupService {
 
     /// Update a group.
     ///
-    /// `actor` is who changed it; `None` when the system does.
+    /// `actor` is who changed it; `None` when the system does. A change of the
+    /// group's agent is refused unless `actor` can read the new one when it is
+    /// written; the system may only choose a system agent.
     ///
     /// An inactive group carries no live delegated connection: deactivating a
     /// group ends every link it held, exactly as archiving it does, and a
@@ -741,7 +743,10 @@ impl GroupService {
         request: &UpdateGroupRequest,
         actor: Option<Uuid>,
     ) -> AppResult<Option<CoachingGroup>> {
-        let updated = self.repo.update_group(group_id, tenant_id, request).await?;
+        let updated = self
+            .repo
+            .update_group(group_id, tenant_id, request, actor)
+            .await?;
         if let Some(group) = updated.as_ref().filter(|group| !group.is_active) {
             self.delegation
                 .end_for_group(group.id, actor, DelegationEndReason::GroupArchived)

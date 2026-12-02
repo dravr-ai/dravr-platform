@@ -28,7 +28,8 @@ use pierre_core::llm::{
     StreamChunk, TokenUsage,
 };
 use pierre_core::models::agents::{
-    AgentCategory, AgentVisibility, CreateAgentRequest, CreateSystemAgentRequest, ListAgentsFilter,
+    Agent, AgentCategory, AgentVisibility, CreateAgentRequest, CreateSystemAgentRequest,
+    ListAgentsFilter,
 };
 use pierre_core::models::groups::{
     CoachConsents, CoachingGroup, GroupDigestMode, GroupMember, GroupRespondMode, GroupRole,
@@ -933,10 +934,11 @@ async fn agent_add_by_handle_in_chat_binds_the_conversation() {
 }
 
 /// In a group thread `/agent add` is a group setting: an owner points the
-/// group at the agent — every member gets it — and the thread rebinds, while
-/// the owner's personal selection is left alone.
+/// group at the agent — every member gets it — and the thread, which another
+/// agent answered, follows the group from then on, while the owner's personal
+/// selection is left alone.
 #[tokio::test]
-async fn agent_add_in_a_group_thread_by_an_owner_sets_the_group_agent_and_binds() {
+async fn agent_add_in_a_group_thread_by_an_owner_sets_the_group_agent_the_thread_follows() {
     let resources = create_test_server_resources().await.unwrap();
     let (user_id, tenant_id, auth) = seed_user_tenant(&resources, "coach-add-owner@test.com").await;
     let first_coach = seed_agent(&resources, user_id, tenant_id, "First Coach", "First.").await;
@@ -952,6 +954,14 @@ async fn agent_add_in_a_group_thread_by_an_owner_sets_the_group_agent_and_binds(
 
     let router = ChatRoutes::routes(Arc::clone(&resources));
     let conv_id = group_conversation(&resources, router.clone(), &auth, tenant_id, group_id).await;
+    let chosen = seed_agent(&resources, user_id, tenant_id, "Own Coach", "Own.").await;
+    assert!(resources
+        .common
+        .repos
+        .chat
+        .set_conversation_agent_id(&conv_id, Some(&chosen), tenant_id)
+        .await
+        .unwrap());
     let body = send_command(router, &auth, &conv_id, "/coach add @recovery-coach").await;
 
     let text = &body.assistant.message.content;
@@ -966,17 +976,129 @@ async fn agent_add_in_a_group_thread_by_an_owner_sets_the_group_agent_and_binds(
         "the group's coach changed"
     );
     assert_eq!(
-        conversation_agent(&resources, &conv_id, user_id, tenant_id)
-            .await
-            .as_deref(),
-        Some(installed_id.as_str()),
-        "the group thread is bound"
+        conversation_agent(&resources, &conv_id, user_id, tenant_id).await,
+        None,
+        "the group thread is bound to no agent of its own, so it runs the group's"
     );
     assert_eq!(
         selected_agent(&resources, user_id, tenant_id).await,
         None,
         "a group setting does not move the owner's personal selection"
     );
+}
+
+/// `/group create` in a thread a coach-facing agent answers: the group takes
+/// an athlete-facing agent, and the adopted thread, like the room a second
+/// create files beside it, follows its group rather than the coach's agent
+/// (carnet#910).
+#[tokio::test]
+async fn group_create_never_leaves_its_room_on_the_threads_coach_facing_agent() {
+    let resources = create_test_server_resources().await.unwrap();
+    let (user_id, tenant_id, auth) =
+        seed_user_tenant(&resources, "group-create-tool@test.com").await;
+    let repos = &resources.common.repos;
+    let request: CreateAgentRequest = serde_json::from_value(json!({
+        "title": "Roster Builder",
+        "system_prompt": "Review the coach's roster.",
+        "category": "training",
+        "tags": [Agent::COACH_TOOL_TAG],
+    }))
+    .unwrap();
+    let coach_tool = repos
+        .agents
+        .create(user_id, tenant_id, &request)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let shared = seed_system_agent(&resources, user_id, tenant_id, "Shared Coach").await;
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+    let conv_id = create_conversation(router.clone(), &auth).await;
+    assert!(repos
+        .chat
+        .set_conversation_agent_id(&conv_id, Some(&coach_tool), tenant_id)
+        .await
+        .unwrap());
+
+    for name in ["Sunday Runners", "Second Wind"] {
+        send_command(
+            router.clone(),
+            &auth,
+            &conv_id,
+            &format!("/group create {name}"),
+        )
+        .await;
+        let group = repos
+            .groups
+            .list_groups_for_user(user_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|group| group.name == name)
+            .expect("the group was created");
+        assert_eq!(group.agent_id, shared, "{name} runs an athlete's agent");
+        let room = repos
+            .chat
+            .find_group_conversation(&user_id.to_string(), tenant_id, &group.id.to_string())
+            .await
+            .unwrap()
+            .expect("the creator holds the group's room");
+        assert_eq!(room.agent_id, None, "{name}'s room follows its group");
+        assert_eq!(
+            room.id == conv_id,
+            name == "Sunday Runners",
+            "the first create adopts the thread, the second files a room beside it"
+        );
+    }
+}
+
+/// `/group join` files a room bound to no agent, so it runs whichever agent
+/// the group's admins choose later.
+#[tokio::test]
+async fn group_join_files_a_room_that_follows_the_groups_agent() {
+    let resources = create_test_server_resources().await.unwrap();
+    let repos = &resources.common.repos;
+    let (owner_id, owner_tenant, owner_auth) =
+        seed_user_tenant(&resources, "join-follow-owner@test.com").await;
+    let agent_id = seed_agent(&resources, owner_id, owner_tenant, "First Coach", "First.").await;
+    let group_id = seed_group_membership(
+        &resources,
+        owner_id,
+        owner_tenant,
+        &agent_id,
+        GroupRole::Owner,
+    )
+    .await
+    .to_string();
+    let (member_id, member_tenant, member_auth) =
+        seed_user_tenant(&resources, "join-follow-member@test.com").await;
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+    let owner_conv = create_conversation(router.clone(), &owner_auth).await;
+    send_command(
+        router.clone(),
+        &owner_auth,
+        &owner_conv,
+        &format!("/group invite {group_id}"),
+    )
+    .await;
+    let invites = repos.groups.list_invites(&group_id).await.unwrap();
+    assert_eq!(invites.len(), 1, "fixture precondition: {invites:?}");
+    let member_conv = create_conversation(router.clone(), &member_auth).await;
+    send_command(
+        router,
+        &member_auth,
+        &member_conv,
+        &format!("/group join {}", invites[0].code),
+    )
+    .await;
+
+    let room = repos
+        .chat
+        .find_group_conversation(&member_id.to_string(), member_tenant, &group_id)
+        .await
+        .unwrap()
+        .expect("joining files the member's room");
+    assert_eq!(room.agent_id, None, "the member's room follows the group");
 }
 
 /// A plain member may not change the group's agent: refused in their locale,
@@ -2206,9 +2328,24 @@ async fn help_shows_own_group_commands_when_the_room_belongs_to_another_group() 
     seed_group_membership(&resources, user_id, tenant_id, &agent_id, GroupRole::Member).await;
 
     // A second group the caller does NOT belong to, bound to the conversation.
-    let (other_id, _, _) = seed_user_tenant(&resources, "help-room-owner@test.com").await;
-    let foreign_group =
-        seed_group_membership(&resources, other_id, tenant_id, &agent_id, GroupRole::Owner).await;
+    let (other_id, other_tenant, _) =
+        seed_user_tenant(&resources, "help-room-owner@test.com").await;
+    let foreign_agent = seed_agent(
+        &resources,
+        other_id,
+        other_tenant,
+        "Other Room Coach",
+        "Coaches a group.",
+    )
+    .await;
+    let foreign_group = seed_group_membership(
+        &resources,
+        other_id,
+        tenant_id,
+        &foreign_agent,
+        GroupRole::Owner,
+    )
+    .await;
 
     let router = ChatRoutes::routes(Arc::clone(&resources));
     let conv_id = create_conversation(router.clone(), &auth).await;

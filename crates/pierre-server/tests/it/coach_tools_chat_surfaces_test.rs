@@ -46,6 +46,7 @@ mod coach_tools_chat_surfaces_tests {
     use dravr_tronc::dates::{Elapsed, Timestamp};
     use embacle::types::ToolCallRequest;
     use futures_util::stream;
+    use pierre_chat_pipeline::stages::persistence::get_conversation_history;
     use pierre_chat_pipeline::{
         dispatch_slash, CommandPersistence, InputSource, PipelineHooks, SlashRequest, SurfaceId,
         SurfaceProfile, SurfaceRequest, TurnOrigin, TurnRequest,
@@ -66,13 +67,14 @@ mod coach_tools_chat_surfaces_tests {
         ConversationRecord, ConversationSubject, ConversationTurnId, DataSource, DeviceType,
         ListAgentsFilter, MessageRecord, ReadWay, SportType, StoredSleepSession, TenantId,
         UserPhysiologicalProfile, COMMAND_FINISH_REASON, DIVIDER_FINISH_REASON,
+        NOTICE_FINISH_REASON,
     };
     use pierre_core::permissions::scopes::OAuthScope;
     use pierre_core::transport::Transport;
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::factory::DatabaseBackend;
     use pierre_database::repositories::{
-        CreateSessionParams, InsertCompactionBlockParams, InsertMessageParams,
+        CreateSessionParams, InsertCompactionBlockParams, InsertMessageParams, MemberReplay,
         NewSubjectConversation,
     };
     use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
@@ -3178,6 +3180,7 @@ mod coach_tools_chat_surfaces_tests {
                     digest_mode: None,
                     is_active: None,
                 },
+                None,
             )
             .await
             .unwrap()
@@ -3483,6 +3486,298 @@ mod coach_tools_chat_surfaces_tests {
             coach_ftp(&squad).await,
             Some(250),
             "the coach's FTP is unchanged"
+        );
+    }
+
+    // ── A coach's morning brief in their own thread (carnet#1937) ──────────
+
+    /// What a coach's morning brief says as it lists Alex and Bea.
+    const BRIEF: &str =
+        "morning-brief-1937: Alex has sent nothing for nine days; Bea missed Tuesday's session.";
+
+    /// The coach's own free-text writes, which a turn replaying reads of two
+    /// athletes withholds (`coach_seat::offer_after_member_read`): what it
+    /// writes may be theirs.
+    const OWN_FREE_TEXT_WRITES: [&str; 2] = ["save_training_plan", "remember_fact"];
+
+    /// Store [`BRIEF`] in `conversation` as an assistant row of the coach's
+    /// ending on `finish_reason`, carrying the coach's reads of Alex and Bea
+    /// beyond their activities, as a brief that lists them records them
+    /// (`morning_brief`). Returns the row's id.
+    async fn plant_brief(squad: &Squad, conversation: &str, finish_reason: &str) -> String {
+        squad
+            .res
+            .common
+            .repos
+            .chat
+            .add_message_about(
+                &AddMessageParams {
+                    tenant_id: squad.casey.tenant,
+                    conversation_id: conversation,
+                    user_id: &squad.casey.id.to_string(),
+                    role: "assistant",
+                    content: BRIEF,
+                    token_count: None,
+                    finish_reason: Some(finish_reason),
+                    prompt_tokens: None,
+                    model: None,
+                    content_blocks: None,
+                    transport_policy: TransportPolicy::AnyTransport,
+                    channel_type: Some("web"),
+                    about_user_id: None,
+                    turn_attempted_write: None,
+                    ai_consent_sources: &[],
+                },
+                &[
+                    CarriedRead::coach(squad.alex.id, squad.group, squad.casey.id)
+                        .beyond_activities(),
+                    CarriedRead::coach(squad.bea.id, squad.group, squad.casey.id)
+                        .beyond_activities(),
+                ],
+            )
+            .await
+            .unwrap()
+            .id
+    }
+
+    /// The coach's next typed turn in `conversation`, in the app. The model
+    /// checks the coach's own connections, which reads no member, so any
+    /// read the turn carries came from the rows it replays. Every request it
+    /// sends the model is in `squad.model.requests` afterwards.
+    async fn next_typed_turn(squad: &Squad, conversation: &str) -> Turn {
+        *squad.model.call.lock().unwrap() = ("get_connection_status".to_owned(), json!({}));
+        squad.model.requests.lock().unwrap().clear();
+        let served = turn_in(
+            squad,
+            &squad.casey,
+            Transport::WebApp,
+            &OAuthScope::self_grant(),
+            conversation.to_owned(),
+            true,
+        )
+        .await;
+        *squad.model.call.lock().unwrap() = (ROSTER.to_owned(), json!({}));
+        served
+    }
+
+    /// Every row of `conversation` as stored, oldest first.
+    async fn stored_rows(squad: &Squad, conversation: &str) -> Vec<MessageRecord> {
+        squad
+            .res
+            .common
+            .repos
+            .chat
+            .get_messages(
+                conversation,
+                &squad.casey.id.to_string(),
+                squad.casey.tenant,
+            )
+            .await
+            .unwrap()
+    }
+
+    /// The id of the first assistant row stored after the row `after`: the
+    /// reply of the turn that followed it.
+    async fn reply_after(squad: &Squad, conversation: &str, after: &str) -> String {
+        let rows = stored_rows(squad, conversation).await;
+        let from = rows
+            .iter()
+            .position(|row| row.id == after)
+            .unwrap_or_else(|| panic!("test setup bug: the planted row is not stored: {rows:?}"));
+        let reply = rows[from + 1..]
+            .iter()
+            .find(|row| row.role == "assistant")
+            .unwrap_or_else(|| panic!("bug: the turn after the brief stored no reply: {rows:?}"));
+        reply.id.clone()
+    }
+
+    /// What the next turn's prompt history holds of `conversation`, as
+    /// every coaching turn loads it.
+    async fn prompt_history(squad: &Squad, conversation: &str) -> Vec<MessageRecord> {
+        get_conversation_history(
+            squad.res.common.repos.chat.as_ref(),
+            conversation,
+            &squad.casey.id.to_string(),
+            squad.casey.tenant,
+            50,
+            MemberReplay::about_nobody(),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// carnet#1937: a coach's morning brief lands in their own thread as a
+    /// notice carrying the coach's reads of the two athletes it lists. It is
+    /// shown there, yet it is never replayed: the coach's next typed turn
+    /// sends the model none of its words, loads none of it into the prompt
+    /// history, stores a reply carrying none of its reads, and is still
+    /// offered the coach's own free-text writes, which a turn replaying reads
+    /// of two athletes withholds until a divider.
+    #[tokio::test]
+    async fn a_brief_stored_as_a_notice_is_shown_and_the_next_turn_still_offers_the_coachs_writes()
+    {
+        let squad = squad().await;
+        let app = ProviderToolRouter::build_http_app(&squad.res);
+        let own = own_conversation(&squad, "Personal thread").await;
+        let notice = plant_brief(&squad, &own, NOTICE_FINISH_REASON).await;
+        let listed = BTreeSet::from([squad.alex.id, squad.bea.id]);
+        assert_eq!(
+            carried_members(&squad, &own, &notice).await,
+            listed,
+            "test setup bug: the notice does not carry the coach's reads of Alex and Bea"
+        );
+
+        let stored = stored_rows(&squad, &own).await;
+        let row = stored
+            .iter()
+            .find(|row| row.id == notice)
+            .unwrap_or_else(|| panic!("bug: the thread does not list the notice: {stored:?}"));
+        assert!(
+            row.is_notice(),
+            "test setup bug: the planted row is not read as a notice: {:?}",
+            row.finish_reason
+        );
+        let shown = transcript_as(&app, &squad.casey.auth, &own).await;
+        assert!(
+            shown.contains(BRIEF),
+            "bug: the messages route does not show the coach their brief: {shown}"
+        );
+
+        let next = next_typed_turn(&squad, &own).await;
+        for write in OWN_FREE_TEXT_WRITES {
+            assert!(
+                next.declared.contains(write),
+                "bug: the brief's reads withheld the coach's own {write} on the next turn: {:?}",
+                next.declared
+            );
+        }
+        let requests = squad.model.requests.lock().unwrap().clone();
+        assert!(
+            !requests.is_empty(),
+            "test setup bug: the next turn sent the model no request"
+        );
+        assert!(
+            requests.iter().all(|request| !request.contains(BRIEF)),
+            "bug: the notice's words reached the model on the next turn: {requests:?}"
+        );
+        let history = prompt_history(&squad, &own).await;
+        assert!(
+            history.iter().all(|row| row.id != notice),
+            "bug: the notice is in the prompt history a later turn loads: {history:?}"
+        );
+        assert!(
+            history.iter().any(|row| row.content == REPLY),
+            "test setup bug: the prompt history holds nothing of the turn after the notice: \
+             {history:?}"
+        );
+
+        let reply = reply_after(&squad, &own, &notice).await;
+        let carried = carried_members(&squad, &own, &reply).await;
+        assert!(
+            carried.is_disjoint(&listed),
+            "bug: the reply after the notice carries its reads on: {carried:?}"
+        );
+        for row in stored_rows(&squad, &own).await {
+            if row.id == notice {
+                continue;
+            }
+            let carried = carried_members(&squad, &own, &row.id).await;
+            assert!(
+                carried.is_disjoint(&listed),
+                "bug: the {} row after the notice carries its reads: {carried:?}",
+                row.role
+            );
+        }
+        assert_eq!(
+            carried_members(&squad, &own, &notice).await,
+            listed,
+            "bug: the notice lost the reads that guard who may read it in the transcript"
+        );
+    }
+
+    /// The control for carnet#1937, the rule of carnet#1511 as it stands: the
+    /// same brief stored as an ordinary reply replays into the coach's next
+    /// turn, whose reply carries its reads of Alex and Bea on, and which is
+    /// offered neither of the coach's own free-text writes.
+    #[tokio::test]
+    async fn a_brief_stored_as_a_reply_replays_and_withholds_the_coachs_writes() {
+        let squad = squad().await;
+        let own = own_conversation(&squad, "Personal thread").await;
+        let brief = plant_brief(&squad, &own, "stop").await;
+        let listed = BTreeSet::from([squad.alex.id, squad.bea.id]);
+        assert_eq!(
+            carried_members(&squad, &own, &brief).await,
+            listed,
+            "test setup bug: the reply does not carry the coach's reads of Alex and Bea"
+        );
+        assert!(
+            prompt_history(&squad, &own)
+                .await
+                .iter()
+                .any(|row| row.id == brief),
+            "premise: an ordinary reply is in the prompt history a later turn loads"
+        );
+
+        let next = next_typed_turn(&squad, &own).await;
+        let requests = squad.model.requests.lock().unwrap().clone();
+        assert!(
+            requests.iter().any(|request| request.contains(BRIEF)),
+            "premise: an ordinary reply replays into the next turn: {requests:?}"
+        );
+        for write in OWN_FREE_TEXT_WRITES {
+            assert!(
+                !next.declared.contains(write),
+                "bug: a turn replaying reads of two athletes offered the coach's own {write}: {:?}",
+                next.declared
+            );
+        }
+        let reply = reply_after(&squad, &own, &brief).await;
+        assert_eq!(
+            carried_members(&squad, &own, &reply).await,
+            listed,
+            "bug: the reply drawn from the replayed brief does not carry its reads on"
+        );
+    }
+
+    /// carnet#1937 at the quick-reply tap (carnet#1511 call 21): a tapped
+    /// model quick reply is dropped in a thread whose rows read another
+    /// member, as the same brief stored as an ordinary reply shows. A notice
+    /// is no such row: no later turn replays it, so no quick reply is drawn
+    /// from it, and a tap after the coach's brief is the coach's own words.
+    #[tokio::test]
+    async fn a_tapped_model_quick_reply_after_a_brief_stored_as_a_notice_is_taken() {
+        const WORDS: &str = "Plan my own long run";
+        let squad = squad().await;
+        let app = ProviderToolRouter::build_http_app(&squad.res);
+
+        let replayed = own_conversation(&squad, "Personal thread").await;
+        plant_brief(&squad, &replayed, "stop").await;
+        let (status, body) =
+            post_text_over_api_key(&app, &squad.casey.auth, &replayed, &format!("qr:0:{WORDS}"))
+                .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "test setup bug: the tap failed: {body}"
+        );
+        assert!(
+            !history(&squad, &replayed).await.contains(WORDS),
+            "premise: a tap after a brief stored as an ordinary reply is dropped (call 21)"
+        );
+
+        let own = own_conversation(&squad, "Personal thread").await;
+        plant_brief(&squad, &own, NOTICE_FINISH_REASON).await;
+        let (status, body) =
+            post_text_over_api_key(&app, &squad.casey.auth, &own, &format!("qr:0:{WORDS}")).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "test setup bug: the tap failed: {body}"
+        );
+        assert!(
+            history(&squad, &own).await.contains(WORDS),
+            "bug: the notice's reads dropped the coach's tapped quick reply as a replayed row's \
+             would"
         );
     }
 
@@ -4145,13 +4440,16 @@ mod coach_tools_chat_surfaces_tests {
             agent.id.to_string(),
             "the group route binds the agent to the Squad"
         );
-        // A room carries the group's agent from when it is opened.
-        res.common
+        // A room bound to no agent of its own runs its group's.
+        let row = res
+            .common
             .repos
             .chat
-            .set_conversation_agent_id(&room, Some(&group_agent), squad.casey.tenant)
+            .get_conversation(&room, &squad.casey.id.to_string(), squad.casey.tenant)
             .await
-            .unwrap();
+            .unwrap()
+            .expect("Casey's room is stored");
+        assert_eq!(row.agent_id, None, "the room follows its group's agent");
         squad.model.requests.lock().unwrap().clear();
         let (status, body) =
             post_text_over_api_key(&app, &squad.casey.auth, &room, "What should we do today?")

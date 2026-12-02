@@ -37,9 +37,10 @@ use crate::repositories::{
     PlatformPostClaimRepository, PlaybookRepository, PreApprovedEmailRepository,
     PrescribedWorkoutRepository, ProfileRepository, ProviderConnectionRepository,
     ProviderDataRepository, PushedDataRepository, RecipeRepository, RecoveryRepository,
-    ResumableTurnRepository, RouteSummaryRepository, RoutineRepository, RoutineRunRepository,
-    SecurityRepository, SeederRepository, SessionRefreshTokenRepository, ShortLinkRepository,
-    SignupCodeRepository, SignupCohortRepository, SleepRepository, StoreListingsRepository,
+    ResumableTurnRepository, RouteSummaryRepository, RoutineConsentRepository, RoutineRepository,
+    RoutineRunRepository, SecurityRepository, SeederRepository, SessionLandingJobRepository,
+    SessionRefreshTokenRepository, ShortLinkRepository, SignupCodeRepository,
+    SignupCohortRepository, SleepRepository, StoreListingsRepository,
     StravaSeatReclaimWarningRepository, SubscriptionsRepository, SyncCursorRepository,
     SystemSettingsRepository, TenantRepository, ToolSelectionRepository, TrainingHistoryRepository,
     TrainingPlanRepository, UnitPreferencesRepository, UploadedActivityFileRepository,
@@ -177,6 +178,9 @@ pub struct RepositoryRegistry {
     pub routines: Arc<dyn RoutineRepository>,
     /// What each firing of a routine did, and the athletes a brief listed
     pub routine_runs: Arc<dyn RoutineRunRepository>,
+    /// The unusual-break routine's switch and its consent receipts
+    /// (carnet#1793): a grant or a withdrawal moves both in one transaction
+    pub routine_consents: Arc<dyn RoutineConsentRepository>,
     /// The athletes' in-app feedback threads with the Dravr team (carnet#1235)
     pub feedback_messages: Arc<dyn FeedbackMessageRepository>,
     /// The T2–T3 health records imports and lab documents yield (carnet#1544)
@@ -304,6 +308,10 @@ pub struct RepositoryRegistry {
     /// worked through under a lease, so a push outlives the instance that
     /// received it.
     pub garmin_push_inbox: Arc<dyn GarminPushInboxRepository>,
+    /// Each workout a live write landed, recorded before the write returns
+    /// and run as its own delivery, so the reaction to it outlives the
+    /// instance that saw it land (carnet#1352).
+    pub session_landing_jobs: Arc<dyn SessionLandingJobRepository>,
     /// Writes for data a provider pushes out of order: newest receipt wins,
     /// day rows merge, one-shot files are kept until their samples land.
     pub pushed_data: Arc<dyn PushedDataRepository>,
@@ -419,6 +427,7 @@ impl RepositoryRegistry {
             athlete_notice_claims: db.clone(),
             routines: db.clone(),
             routine_runs: db.clone(),
+            routine_consents: db.clone(),
             feedback_messages: db.clone(),
             health_records: db.clone(),
             agent_written_records: db.clone(),
@@ -480,6 +489,7 @@ impl RepositoryRegistry {
             host_profile_claims: db.clone(),
             firebase_identity_deletions: db.clone(),
             garmin_push_inbox: db.clone(),
+            session_landing_jobs: db.clone(),
             pushed_data: db.clone(),
             account_deletion: db.clone(),
             account_reset: db.clone(),
@@ -550,6 +560,7 @@ impl RepositoryRegistry {
             athlete_notice_claims: db.clone(),
             routines: db.clone(),
             routine_runs: db.clone(),
+            routine_consents: db.clone(),
             feedback_messages: db.clone(),
             health_records: db.clone(),
             agent_written_records: db.clone(),
@@ -611,6 +622,7 @@ impl RepositoryRegistry {
             host_profile_claims: db.clone(),
             firebase_identity_deletions: db.clone(),
             garmin_push_inbox: db.clone(),
+            session_landing_jobs: db.clone(),
             pushed_data: db.clone(),
             account_deletion: db.clone(),
             account_reset: db.clone(),

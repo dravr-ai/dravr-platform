@@ -122,10 +122,10 @@ fn a_drained_server_exits_within_the_budget_while_a_sync_is_mid_tick() {
 }
 
 /// The server's own notification service — built by production wiring, not
-/// by the test — spawns every trigger dispatch onto the drain's tracker, so a
-/// notification fired just before SIGTERM is awaited like a turn. That the
-/// drain then waits for such a dispatch before `serve_until_drained` returns
-/// is pinned next to the drain, in `turn_lifecycle`'s unit tests.
+/// by the test — finishes a trigger's dispatch before the trigger returns, so
+/// a request that raised a notification leaves nothing running once it
+/// answers (carnet#1352). That the drain waits for a trigger awaited on its
+/// tracker is pinned next to the drain, in `turn_lifecycle`'s unit tests.
 #[cfg(feature = "client-notifications")]
 mod notification_drain {
     use pierre_notifications::triggers::trigger_agent_message;
@@ -134,11 +134,10 @@ mod notification_drain {
 
     use crate::common::create_test_server_resources;
 
-    /// The trigger's dispatch is counted the moment the trigger returns. On
-    /// the single-threaded test runtime nothing else runs between the two
-    /// reads, so the difference is that one dispatch.
+    /// Once the trigger returns, its row is stored and nothing of it is left
+    /// on the drain's tracker.
     #[tokio::test]
-    async fn the_server_notification_service_dispatches_on_the_drain_tracker() {
+    async fn the_server_notification_service_dispatches_before_the_trigger_returns() {
         let resources = create_test_server_resources().await.unwrap();
         let service = resources
             .common
@@ -146,19 +145,22 @@ mod notification_drain {
             .as_ref()
             .expect("the server builds a notification service");
         let turns = &resources.common.turns;
+        let (user_id, tenant_id) = (Uuid::new_v4(), CommTenantId(Uuid::new_v4()));
 
         let before = turns.len();
-        trigger_agent_message(
-            service,
-            Uuid::new_v4(),
-            CommTenantId(Uuid::new_v4()),
-            "conversation-tracked",
-            "Coach",
-        );
+        trigger_agent_message(service, user_id, tenant_id, "conversation-tracked", "Coach").await;
         assert_eq!(
             turns.len(),
-            before + 1,
-            "the trigger's dispatch is tracked by the drain, not spawned bare"
+            before,
+            "the trigger leaves no dispatch running after it returns"
+        );
+        let (_, total, _) = service
+            .list_notifications(user_id, tenant_id, 10, 0, None, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            total, 1,
+            "the notification is stored before the trigger returns"
         );
     }
 }

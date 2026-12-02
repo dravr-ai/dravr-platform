@@ -73,7 +73,8 @@ pub async fn tell_plan_published(
         &coach_name,
         plan.goal_race.as_ref().map(|race| race.name.as_str()),
         plan.transport_policy,
-    );
+    )
+    .await;
     true
 }
 
@@ -127,7 +128,8 @@ pub async fn tell_plan_pushed(
             provider,
             name: brand_name(registry, push.backend).unwrap_or(provider),
         },
-    );
+    )
+    .await;
     true
 }
 

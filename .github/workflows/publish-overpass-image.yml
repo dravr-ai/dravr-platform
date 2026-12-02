@@ -1,0 +1,288 @@
+# ABOUTME: Builds the self-hosted Overpass image (docker/images/overpass) from the latest Canada extract
+# ABOUTME: Weekly refresh: publishes images/overpass, then deploys it to the dev Cloud Run service
+
+name: "Deploy: Overpass Image"
+
+# The self-hosted Overpass instance route discovery asks first (carnet#1940).
+# Its database is baked into the image from the Canada extract
+# (openstreetmap.fr, Geofabrik as fallback), so the weekly run is the refresh: a new extract builds a new image, and the deploy
+# job rolls the dev service onto it.
+#
+# On a branch the image is published under its short SHA only and nothing is
+# deployed, so a branch can be measured without moving :latest.
+on:
+  schedule:
+    # Mondays 09:43 UTC, hours after both sources cut the day's extract
+    # (openstreetmap.fr's was stamped 01:19 UTC on 2026-12-01); crons stay off
+    # :00 (bump-arpenteur.yml).
+    - cron: "43 9 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "docker/images/overpass/**"
+      - ".github/workflows/publish-overpass-image.yml"
+
+permissions:
+  contents: read
+  id-token: write
+  actions: read # List and download the Trivy layer-cache artifacts
+
+concurrency:
+  group: overpass-image
+  cancel-in-progress: false
+
+env:
+  DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
+  EXTRACT_URL: https://download.openstreetmap.fr/extracts/north-america/canada-latest.osm.pbf
+  EXTRACT_FALLBACK_URL: https://download.geofabrik.de/north-america/canada-latest.osm.pbf
+
+jobs:
+  publish-overpass:
+    name: Publish Overpass Image
+    runs-on: ubuntu-24.04
+    # Each heavy step carries its own timeout below.
+    timeout-minutes: 150
+
+    outputs:
+      image: ${{ steps.tags.outputs.registry }}/overpass@${{ steps.build.outputs.digest }}
+      digest: ${{ steps.build.outputs.digest }}
+      extract: ${{ steps.extract.outputs.stamp }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # The runner's root volume holds ~20 GB free; the extract and the
+      # filtered files need more while they coexist.
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      # openstreetmap.fr first, then Geofabrik: the same OSM data, each cut
+      # daily. From GitHub runners on 2026-12-01 Geofabrik refused every
+      # connection, then accepted one and throttled it under 1 MB/s for 17 min,
+      # while openstreetmap.fr delivered at 22-37 MB/s. A transfer under 1 MB/s
+      # for a minute is abandoned for the next source; no retry, because a
+      # retry restarts the 6.7 GB file from zero.
+      - name: Download the extract
+        id: extract
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          for URL in "${EXTRACT_URL}" "${EXTRACT_FALLBACK_URL}"; do
+            STAMP="$(curl -fsSIL -m 30 "${URL}" | tr -d '\r' | awk -F': ' 'tolower($1)=="last-modified"{v=$2} END{print v}')" || STAMP=""
+            if [ -z "${STAMP}" ]; then
+              echo "::warning::${URL} answered no Last-Modified; trying the next source"
+              continue
+            fi
+            if curl -fL --no-progress-meter \
+                 --speed-limit 1000000 --speed-time 60 \
+                 -o "${RUNNER_TEMP}/extract.osm.pbf" \
+                 -w 'downloaded %{size_download} bytes in %{time_total}s (%{speed_download} B/s)\n' \
+                 "${URL}" > "${RUNNER_TEMP}/download.txt"; then
+              cat "${RUNNER_TEMP}/download.txt"
+              echo "source=${URL}" >> "${RUNNER_TEMP}/download.txt"
+              echo "stamp=${STAMP}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::warning::${URL} did not deliver the extract; trying the next source"
+          done
+          echo "::error::no source delivered the Canada extract"
+          exit 1
+
+      - name: Install osmium
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends osmium-tool
+
+      # Two passes, because one tags-filter expression cannot AND two keys:
+      # the first keeps the families arpenteur queries, the second the named
+      # ones (every arpenteur clause requires "name"). Both keep what a match
+      # references, so relations keep their member ways and ways their nodes.
+      - name: Filter the extract to what route discovery reads
+        timeout-minutes: 45
+        working-directory: docker/images/overpass
+        # The stamp is a remote server's Last-Modified header: it reaches the
+        # script as data through env, never spliced into its text.
+        env:
+          EXTRACT_STAMP: ${{ steps.extract.outputs.stamp }}
+        run: |
+          set -euo pipefail
+          T="${RUNNER_TEMP}"
+          start=$(date +%s)
+          osmium tags-filter "${T}/extract.osm.pbf" --expressions=overpass-filter.txt -o "${T}/families.osm.pbf"
+          mid=$(date +%s)
+          osmium tags-filter "${T}/families.osm.pbf" r/name w/name -o trails.osm.pbf
+          end=$(date +%s)
+          {
+            echo "extract_stamp=${EXTRACT_STAMP}"
+            echo "extract_bytes=$(stat -c %s "${T}/extract.osm.pbf")"
+            sed 's/^/download /' "${T}/download.txt"
+            echo "families_bytes=$(stat -c %s "${T}/families.osm.pbf")"
+            echo "trails_bytes=$(stat -c %s trails.osm.pbf)"
+            echo "filter_seconds=$((mid - start))+$((end - mid))"
+            for kind in nodes ways relations; do
+              echo "trails_${kind}=$(osmium fileinfo -e -g "data.count.${kind}" trails.osm.pbf)"
+            done
+          } | tee build-report.txt
+          rm -f "${T}/extract.osm.pbf" "${T}/families.osm.pbf"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Authenticate to GCP (Artifact Registry)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_ARTIFACTS_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_IMAGE_PUBLISHER_SA }}
+
+      - name: Configure Docker credential helper
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          skip_install: true
+
+      - name: Configure Docker for Artifact Registry
+        run: |
+          REGISTRY_HOST="$(echo '${{ vars.GCP_ARTIFACTS_REGISTRY_URL }}' | cut -d'/' -f1)"
+          gcloud auth configure-docker "${REGISTRY_HOST}" --quiet
+
+      - name: Compute overpass image tags
+        id: tags
+        run: |
+          REGISTRY="${{ vars.GCP_ARTIFACTS_REGISTRY_URL }}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          RUN_TAG="${REGISTRY}/overpass:${SHORT_SHA}-${{ github.run_number }}"
+          TAGS="${RUN_TAG}"
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            TAGS="${TAGS},${REGISTRY}/overpass:latest"
+          fi
+          {
+            echo "tags=${TAGS}"
+            echo "registry=${REGISTRY}"
+            echo "run_tag=${RUN_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push overpass image
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: docker/images/overpass
+          file: docker/images/overpass/Dockerfile
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          # Own cache package, as photograveur-cache: the retention floor
+          # counts versions per package.
+          cache-from: type=registry,ref=${{ steps.tags.outputs.registry }}/overpass-cache:buildcache
+          cache-to: type=registry,ref=${{ steps.tags.outputs.registry }}/overpass-cache:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
+
+      # The same build again, into the runner's Docker, where the report and
+      # the Trivy gate read it: every layer comes from this builder's local
+      # cache, while pulling the image back from Artifact Registry is billed
+      # egress. A separate step, because loading in the push step would change
+      # its digest output (the deploy's) and drop its provenance to mode=min.
+      - name: Load overpass image into the runner
+        uses: docker/build-push-action@v7
+        with:
+          context: docker/images/overpass
+          file: docker/images/overpass/Dockerfile
+          load: true
+          tags: ${{ steps.tags.outputs.run_tag }}
+
+      - name: Report the data sizes
+        run: |
+          IMAGE="${{ steps.tags.outputs.run_tag }}"
+          {
+            echo "### Overpass image"
+            echo '```'
+            docker run --rm --entrypoint cat "${IMAGE}" /db/build-report.txt
+            echo "image_bytes=$(docker image inspect --format '{{.Size}}' "${IMAGE}")"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install Trivy
+        run: scripts/ci/install-trivy.sh 0.70.0
+
+      - name: Restore Trivy layer cache
+        uses: $/.github/actions/trivy-layer-cache
+        with:
+          mode: restore
+          name: trivy-fanal-overpass-${{ hashFiles('docker/images/overpass/Dockerfile') }}
+
+      # The gating scan only: this lane uploads no SARIF, which would need
+      # codeql-action relocked past the commit actions.lock pins today.
+      # --image-src docker: the image the build loaded, never a registry
+      # download (billed egress); a missing local image fails the gate.
+      - name: Scan overpass image for vulnerabilities (gate)
+        run: |
+          trivy image \
+            --format table \
+            --severity CRITICAL,HIGH --ignore-unfixed \
+            --ignorefile "${GITHUB_WORKSPACE}/.trivyignore" \
+            --scanners vuln --exit-code 1 \
+            --image-src docker \
+            "${{ steps.tags.outputs.run_tag }}"
+
+      # After the scan, the only one that fills the cache, and whatever it
+      # concluded: a gate that failed still analyzed every layer.
+      - name: Save Trivy layer cache
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/trivy-layer-cache
+        with:
+          mode: save
+          name: trivy-fanal-overpass-${{ hashFiles('docker/images/overpass/Dockerfile') }}
+
+  # The service exists only once Terraform created it (enable_overpass_service):
+  # before the first apply, or with the service turned off, the lane publishes
+  # the image and deploys nothing, instead of failing on a missing service.
+  service:
+    name: Overpass service exists (dev)
+    needs: publish-overpass
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      exists: ${{ steps.describe.outputs.exists }}
+    steps:
+      - name: Authenticate to GCP (dev deployer)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEV_DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Describe the service
+        id: describe
+        env:
+          SVC: ${{ vars.GCP_DEV_SERVICE_NAME }}-overpass
+          REGION: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+        run: |
+          if gcloud run services describe "${SVC}" --region "${REGION}" --format='value(metadata.name)' >/dev/null 2>"${RUNNER_TEMP}/describe.err"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif grep -q 'Cannot find service' "${RUNNER_TEMP}/describe.err"; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "${SVC} does not exist (enable_overpass_service is off, or not yet applied): image published, nothing deployed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            cat "${RUNNER_TEMP}/describe.err"
+            exit 1
+          fi
+
+  deploy-overpass:
+    name: Deploy Overpass (dev)
+    needs: [publish-overpass, service]
+    if: needs.service.outputs.exists == 'true'
+    # The reusable deploy's platform-dispatch job asks for actions: write.
+    permissions:
+      contents: read
+      id-token: write
+      actions: write
+    uses: ./.github/workflows/deploy-satellite-cloud-run.yml
+    with:
+      service: overpass
+      image: ${{ needs.publish-overpass.outputs.image }}
+      digest: ${{ needs.publish-overpass.outputs.digest }}
+      # Route discovery reaches the instance over HTTP; no platform rebuild.
+      ship_platform: false
+      release: overpass extract ${{ needs.publish-overpass.outputs.extract }}
+      platform_summary: The self-hosted Overpass service serves the latest Canada extract.
+    secrets: inherit

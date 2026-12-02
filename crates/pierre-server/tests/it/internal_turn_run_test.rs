@@ -29,7 +29,9 @@ mod delivered {
     use pierre_contremaitre::messaging_strings::{DEFAULT_LOCALE, KEY_TURN_INTERRUPTED};
     use pierre_core::llm::LlmProvider;
     use pierre_core::models::TenantId;
+    use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::MessagingRepository;
+    use pierre_database::repositories::SubjectThreads;
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_mcp_server::services::turn_runner::TurnRunner;
@@ -37,6 +39,7 @@ mod delivered {
     use serde_json::Value;
     use tokio::task::JoinHandle;
     use tokio::time::{sleep, Instant};
+    use uuid::Uuid;
 
     use crate::common::{
         create_sibling_server_resources_with_chat_provider_and_runner,
@@ -73,6 +76,7 @@ mod delivered {
         queue: Arc<QueueStub>,
         signer: Arc<TestSigner>,
         runner: Arc<TurnRunner>,
+        user_id: Uuid,
         tenant_id: TenantId,
         sender_id: String,
     }
@@ -101,6 +105,7 @@ mod delivered {
                 queue,
                 signer,
                 runner,
+                user_id,
                 tenant_id,
                 sender_id: sender_id.to_owned(),
             }
@@ -124,6 +129,7 @@ mod delivered {
                 queue: Arc::clone(&self.queue),
                 signer: Arc::clone(&self.signer),
                 runner: Arc::clone(&self.runner),
+                user_id: self.user_id,
                 tenant_id: self.tenant_id,
                 sender_id: self.sender_id.clone(),
             }
@@ -227,6 +233,36 @@ mod delivered {
 
         async fn answers(&self) -> usize {
             self.replies().await.iter().filter(|b| *b == ANSWER).count()
+        }
+
+        /// How many times `text` is stored as the athlete's own row across
+        /// their threads.
+        async fn questions_stored(&self, text: &str) -> usize {
+            let chat = &self.resources.common.repos.chat;
+            let user = self.user_id.to_string();
+            let page = chat
+                .list_conversations(
+                    &user,
+                    self.tenant_id,
+                    50,
+                    0,
+                    TransportPolicy::AnyTransport,
+                    SubjectThreads::All,
+                )
+                .await
+                .unwrap();
+            let mut stored = 0;
+            for conversation in page.items {
+                let messages = chat
+                    .get_messages(&conversation.id, &user, self.tenant_id)
+                    .await
+                    .unwrap();
+                stored += messages
+                    .iter()
+                    .filter(|m| m.role == "user" && m.content == text)
+                    .count();
+            }
+            stored
         }
 
         fn interrupted_notice(&self) -> String {
@@ -428,6 +464,11 @@ mod delivered {
             next.answers().await,
             1,
             "the athlete gets their answer exactly once, from the next instance"
+        );
+        assert_eq!(
+            next.questions_stored(QUESTION).await,
+            1,
+            "the resumed run answers the question the drained run stored, never stores it again"
         );
     }
 

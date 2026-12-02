@@ -1,5 +1,5 @@
 // ABOUTME: The server's one SessionLandedSink — what happens when a live write lands a workout for an athlete
-// ABOUTME: Runs the landing on the routine engine when one is installed, and the per-session digest unless a post replaced it
+// ABOUTME: Records each landing before the write returns, then runs it on the routine engine and the per-session digest
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -23,18 +23,25 @@
 //!   with no coach thread, a landing the reaction skipped or withheld — the
 //!   per-session digest is sent as it always was, so the notifications the
 //!   athlete's persona held back return.
+//!
+//! A writer never waits on that reaction, and never leaves it on a task
+//! nothing waits for either (carnet#1352): `record_landing` writes the
+//! landing to the ledger before it returns and starts its run where a
+//! request holds it — a Cloud Tasks delivery, or the in-process tracker
+//! locally ([`crate::services::session_landing_jobs`]). That run calls
+//! [`SessionLandedRouter::land`].
 
 use std::fmt;
+use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use pierre_core::models::TenantId;
+use pierre_providers::request_budget::keep_scope;
 use pierre_services::live_activities::LandedSession;
 use pierre_tool_runtime::runtime::SessionLandedSink;
-use tracing::debug;
+use tracing::{debug, warn};
 use uuid::Uuid;
 
-#[cfg(any(feature = "client-notifications", feature = "client-messaging"))]
-use std::sync::Arc;
 #[cfg(feature = "client-messaging")]
 use std::sync::OnceLock;
 
@@ -46,13 +53,14 @@ use pierre_database::RepositoryRegistry;
 use pierre_notifications::NotificationService;
 #[cfg(feature = "client-notifications")]
 use pierre_services::notification_digest_scheduler;
-#[cfg(feature = "client-notifications")]
-use tracing::warn;
 
 #[cfg(feature = "client-messaging")]
 use crate::services::post_delivery::PostAthlete;
 #[cfg(feature = "client-messaging")]
 use crate::services::routine_engine::RoutineEngine;
+use crate::services::session_landing_jobs::{
+    enqueue_landing, run_landing_job, LandingJobs, Recorded,
+};
 
 /// The per-session digest's handles: what the digest reads and sends with.
 #[cfg(feature = "client-notifications")]
@@ -79,7 +87,6 @@ impl fmt::Debug for SessionDigest {
 
 /// The server's one [`SessionLandedSink`]. It always exists; the routine
 /// engine is layered on at install.
-#[derive(Default)]
 pub struct SessionLandedRouter {
     /// The per-session digest a landing sends when no post replaced it.
     #[cfg(feature = "client-notifications")]
@@ -88,6 +95,10 @@ pub struct SessionLandedRouter {
     /// shared with every landing task the router runs on it.
     #[cfg(feature = "client-messaging")]
     engine: OnceLock<Arc<RoutineEngine>>,
+    /// The landing ledger and where its runs start.
+    jobs: LandingJobs,
+    /// This router, for the in-process runs it spawns.
+    me: Weak<Self>,
 }
 
 impl fmt::Debug for SessionLandedRouter {
@@ -98,14 +109,27 @@ impl fmt::Debug for SessionLandedRouter {
 }
 
 impl SessionLandedRouter {
-    /// A router that sends the per-session digest through `digest`.
-    #[cfg(feature = "client-notifications")]
+    /// A router recording its landings in `jobs`, sending the per-session
+    /// digest through `digest` when one is given.
     #[must_use]
-    pub fn with_digest(digest: SessionDigest) -> Self {
-        Self {
-            digest: Some(digest),
-            ..Self::default()
-        }
+    pub fn new(
+        jobs: LandingJobs,
+        #[cfg(feature = "client-notifications")] digest: Option<SessionDigest>,
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            #[cfg(feature = "client-notifications")]
+            digest,
+            #[cfg(feature = "client-messaging")]
+            engine: OnceLock::new(),
+            jobs,
+            me: me.clone(),
+        })
+    }
+
+    /// The landing ledger this router records in.
+    #[must_use]
+    pub(crate) const fn jobs(&self) -> &LandingJobs {
+        &self.jobs
     }
 
     /// Layer the routine engine on, so a landing fires the routines an
@@ -141,11 +165,11 @@ impl SessionLandedRouter {
             );
         }
     }
-}
 
-#[async_trait]
-impl SessionLandedSink for SessionLandedRouter {
-    async fn session_landed(&self, user_id: Uuid, tenant_id: TenantId, session: LandedSession) {
+    /// Run the reaction to `session`, landed for the athlete: the routine
+    /// engine's when one is installed, then the per-session digest unless a
+    /// post replaced it. Awaited by the run that claimed the landing's row.
+    pub async fn land(&self, user_id: Uuid, tenant_id: TenantId, session: LandedSession) {
         debug!(
             user_id = %user_id,
             tenant_id = %tenant_id,
@@ -165,5 +189,55 @@ impl SessionLandedSink for SessionLandedRouter {
         // A build without notifications has no digest to send.
         #[cfg(feature = "client-notifications")]
         self.send_digest(user_id, tenant_id).await;
+    }
+
+    /// Start the run of the recorded row `id`: a Cloud Tasks delivery, or a
+    /// spawn on the in-process tracker.
+    async fn start_run(&self, tenant_id: TenantId, id: String) {
+        if let Some(runner) = self.jobs.runner().cloud_tasks() {
+            // A refusal is logged; the row is on file and the sweep
+            // enqueues it again.
+            enqueue_landing(runner, tenant_id, &id, 0).await;
+            return;
+        }
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        self.jobs.turns().spawn(keep_scope(async move {
+            if let Err(e) = run_landing_job(&me, tenant_id, &id).await {
+                warn!(landing_id = %id, error = %e, "landed session run failed; the sweep runs it again");
+            }
+        }));
+    }
+
+    /// Run a landing nothing could record. Inline where turns run on Cloud
+    /// Tasks, so the request that saw it land holds it: nothing would ever
+    /// run it again. Spawned on the tracker in-process, as a recorded one is.
+    async fn land_unrecorded(&self, user_id: Uuid, tenant_id: TenantId, session: LandedSession) {
+        if self.jobs.runner().cloud_tasks().is_some() {
+            self.land(user_id, tenant_id, session).await;
+            return;
+        }
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        self.jobs.turns().spawn(keep_scope(async move {
+            me.land(user_id, tenant_id, session).await;
+        }));
+    }
+}
+
+#[async_trait]
+impl SessionLandedSink for SessionLandedRouter {
+    async fn record_landing(&self, user_id: Uuid, tenant_id: TenantId, session: LandedSession) {
+        match self.jobs.record(user_id, tenant_id, &session).await {
+            Recorded::New(id) => self.start_run(tenant_id, id).await,
+            Recorded::Already => debug!(
+                user_id = %user_id,
+                provider = %session.provider,
+                "the landed session is already on file"
+            ),
+            Recorded::Failed => self.land_unrecorded(user_id, tenant_id, session).await,
+        }
     }
 }

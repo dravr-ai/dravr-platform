@@ -196,6 +196,23 @@ pub(crate) const UPDATE_GROUP_SQL: &str = r"UPDATE coaching_groups SET
               updated_at = $8
               WHERE id = $9 AND tenant_id = $10";
 
+/// Lock a group's row under its tenant and read the agent it runs now. A
+/// write that changes nothing takes the row lock on both engines, and makes
+/// `SQLite`'s transaction a writing one from its first statement.
+pub(crate) const LOCK_GROUP_SQL: &str = r"UPDATE coaching_groups SET updated_at = updated_at
+              WHERE id = $1 AND tenant_id = $2
+              RETURNING agent_id";
+
+/// Move the conversations of group `$3` off the agent it ran (`$2`): a room's
+/// is left bound to none, so it follows the group from then on, and a coach's
+/// thread about one member, which names the agent answering it, takes the
+/// group's new one (`$1`). A conversation on any other agent was bound to it
+/// by its owner's choice and stays. Keyed by the group, whose tenant the
+/// caller's update checked: members hold their rooms under their own tenants.
+pub(crate) const MOVE_GROUP_CONVERSATIONS_SQL: &str = r"UPDATE chat_conversations
+              SET agent_id = CASE WHEN group_id IS NULL THEN $1 ELSE NULL END
+              WHERE agent_id = $2 AND (group_id = $3 OR subject_group_id = $3)";
+
 /// Archive a group under its tenant: the authoritative, tenant-scoped step
 /// of a delete.
 pub(crate) const ARCHIVE_GROUP_SQL: &str = r"UPDATE coaching_groups SET is_active = FALSE, updated_at = $1

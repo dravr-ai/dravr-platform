@@ -1,4 +1,4 @@
-// ABOUTME: Lane mechanics the live-model lanes share: the contremaitre overlay wait, per-turn usage rows, the turn wait
+// ABOUTME: Lane mechanics the live-model lanes share: the contremaitre overlay and its wait, per-turn usage rows, the turn wait
 // ABOUTME: Generic over what a lane grades; used by the incident corpus and the injection eval, and their offline guards
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -15,6 +15,7 @@
 //! binary that includes the helpers may use none of it.
 
 use pierre_config::timeouts::ServerTimeouts;
+use pierre_contremaitre::ContremaitreConfig;
 use pierre_core::models::TenantId;
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -47,6 +48,19 @@ const TURN_WAIT_MARGIN: Duration = Duration::from_secs(120);
 // Waiting
 // -----------------------------------------------------------------------
 
+/// The contremaitre overlay a lane's servers sync: the one the environment
+/// names, read as the server binary reads it at startup
+/// (`ContremaitreConfig::from_env`), or none when `CONTREMAITRE_REPO` is
+/// unset.
+///
+/// A test context syncs no overlay unless handed one (carnet#1788), so a
+/// lane passes this to its context's constructor; without it the server
+/// grades the compiled-in descriptions and [`await_contremaitre_overlay`]
+/// stops the pass.
+pub(crate) fn lane_contremaitre() -> Option<ContremaitreConfig> {
+    ContremaitreConfig::from_env()
+}
+
 /// Hold the pass until the server has applied its contremaitre overlays, when
 /// the lane was pointed at a contremaitre ref (`CONTREMAITRE_REPO`).
 ///
@@ -59,10 +73,20 @@ const TURN_WAIT_MARGIN: Duration = Duration::from_secs(120);
 /// a non-empty tool-description registry means both are live. A sync that
 /// never lands is a lane fault, not a draw: the pass stops rather than grade
 /// a surface it was not asked to.
+///
+/// A context built without the overlay ([`lane_contremaitre`] not handed to
+/// its constructor, or no `CONTREMAITRE_GITHUB_PAT`) runs no sync at all, so
+/// it stops at once rather than wait out the deadline on a sync that cannot
+/// start.
 pub(crate) async fn await_contremaitre_overlay(resources: &Arc<ServerContext>) {
     if !env::var("CONTREMAITRE_REPO").is_ok_and(|v| !v.is_empty()) {
         return;
     }
+    assert!(
+        resources.mcp.contremaitre_config.is_some(),
+        "test setup: CONTREMAITRE_REPO is set but the lane's server context syncs no contremaitre \
+         overlay — hand it lane_contremaitre(), and check CONTREMAITRE_GITHUB_PAT is set"
+    );
     let started = Instant::now();
     let registry = &resources.mcp.tool_description_registry;
     while registry.count() == 0 {

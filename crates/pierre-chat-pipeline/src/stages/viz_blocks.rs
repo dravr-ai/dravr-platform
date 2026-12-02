@@ -45,7 +45,7 @@ use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use super::viz_route::{hydrate_route, RouteTracks};
-use super::{quick_replies, routine_draft};
+use super::{parked_requests, quick_replies, routine_draft};
 use serde_json::Value;
 use tracing::warn;
 
@@ -455,8 +455,8 @@ pub fn extract_viz_blocks(
     })
 }
 
-/// Remove every ```` ```dravr-viz ```` and ```` ```dravr-actions ```` fence
-/// from replayed transcript text.
+/// Remove every platform fence (`dravr-viz`, `dravr-actions`,
+/// `dravr-routine`, `dravr-parked`) from replayed transcript text.
 ///
 /// Nothing written today persists a raw fence — a lifted block leaves a marker
 /// and a refused one is stripped — so any fence still sitting in stored history
@@ -473,6 +473,7 @@ pub fn strip_fences(text: &str) -> Cow<'_, str> {
         FENCE_INFO,
         quick_replies::FENCE_INFO,
         routine_draft::FENCE_INFO,
+        parked_requests::FENCE_INFO,
     ];
     if !infos.iter().any(|info| text.contains(info)) {
         return Cow::Borrowed(text);

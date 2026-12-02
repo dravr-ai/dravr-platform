@@ -16,64 +16,48 @@
 //! outcome. There is no second stream and no per-turn handshake to open one.
 
 use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_stream::stream;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
-use axum::http::{header::ACCEPT, HeaderMap, StatusCode};
+use axum::http::header::{ACCEPT, CONTENT_TYPE};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use dravr_tronc::dates::Timestamp;
-use pierre_core::models::{ConversationTurnId, RoomQuote, COMMAND_FINISH_REASON};
+use pierre_core::models::ConversationTurnId;
 use pierre_services::call_room::CallRoom;
 use pierre_services::locale::resolve_user_locale;
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 use tracing::{field, info, instrument, trace, warn, Span};
-use uuid::Uuid;
 
-use crate::mcp::resources::ServerContext;
 use crate::services::conversation_turn_lock::{acquire_turn_lock, evict_idle_turn_lock};
-use crate::services::failed_turn_notice::{
-    close_failed_turn, close_unanswered_turn, FailedTurn, TurnThread,
-};
-use pierre_auth::auth::{AuthMethod, AuthResult, ImpersonationGrant};
-use pierre_chat_pipeline::suggestions::is_postback;
+use crate::services::failed_turn_notice::{close_failed_turn, close_unanswered_turn, FailedTurn};
+use crate::services::turn_lease::LeasedTurn;
+use crate::services::turn_runner::CloudTasksRunner;
+use pierre_auth::auth::{AuthMethod, AuthResult};
 use pierre_chat_pipeline::turn_stop::TurnStop;
 use pierre_chat_pipeline::{self as pipeline, ServedTurn};
 use pierre_commands::dispatch::command_outliving_support_session;
+use pierre_contremaitre::messaging_strings::KEY_TURN_QUEUED;
 use pierre_core::errors::AppError;
-#[cfg(feature = "client-notifications")]
-use pierre_core::models::NotificationRoom;
-use pierre_core::models::TenantId;
-use pierre_core::permissions::impersonation::CallerCredential;
-use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::{Transport, CLIENT_PLATFORM_HEADER};
-use pierre_database::database::ConversationRecord;
-#[cfg(feature = "client-notifications")]
-use pierre_notifications::triggers::{self as notification_triggers, UNSEEN_REPLY_GRACE};
 use pierre_tool_runtime::context::SUPPORT_SESSION;
-#[cfg(feature = "client-notifications")]
-use tokio::time;
 
 use super::common::{conversation_not_found, get_tenant_id, refuse_unshared_subject};
-use super::dto::{MessageResponse, SendMessageRequest};
+use super::dto::SendMessageRequest;
+use super::recorded_turn::{claim, record_live, recording_runner, HeldRow, Recording};
 use super::room_quote::verify_room_quote;
-use super::turn_response::{
-    message_response, platform_blocks, welcome_response, AssistantResponse, TurnResponse,
-    TurnTelemetryResponse,
-};
+use super::turn_egress::{OwedWork, TurnEgress};
+use super::turn_response::TurnResponse;
+use crate::mcp::resources::ServerContext;
 use pierre_middleware::AuthenticatedUser;
-
-/// Model label recorded for a turn a slash-command handler answered. Named
-/// rather than blank so a telemetry row with no token counts is explicable.
-const COMMAND_MODEL: &str = "command";
-/// Provider label for the same. The finish reason is
-/// [`COMMAND_FINISH_REASON`] — the stamp the persisted rows carry, so the wire
-/// and the transcript name a command turn the same way.
-const COMMAND_PROVIDER: &str = "platform";
 
 /// Which first-party client sent the turn.
 ///
@@ -348,246 +332,49 @@ pub(super) async fn send_message(
     }
     drop(held);
     evict_idle_turn_lock(&egress.conversation.id, &lock);
-    let response = egress.into_response_body(served?, &request, start_time);
-
-    Ok((StatusCode::OK, Json(response)).into_response())
+    let resources = Arc::clone(&egress.resources);
+    let (response, owed) = egress.into_response_body(served?, &request, start_time);
+    json_body(&resources, &response, owed)
 }
 
-/// Everything the egress needs to turn a served turn into an HTTP body.
+/// The blocking branch's body: the JSON document, then the work the reply
+/// still owes (`OwedWork`), while the request is still live (carnet#1352).
 ///
-/// One bundle for both branches, so the JSON body a blocking caller reads and
-/// the `done` frame a streaming caller reads are produced by the same code and
-/// cannot describe the same turn differently.
-struct TurnEgress {
-    resources: Arc<ServerContext>,
-    /// The conversation as it stood when the request arrived.
-    conversation: ConversationRecord,
-    /// Whether only the athlete reads what is written into the conversation
-    /// ([`CallRoom::of_conversation`]).
-    is_direct_message: bool,
-    user_id: Uuid,
-    tenant_id: TenantId,
-    turn_id: ConversationTurnId,
-    channel_type: String,
-    /// The transport the turn is served over, from the request's credential.
-    transport: Transport,
-    /// The room words the message quotes, verified before the turn began.
-    quote: Option<RoomQuote>,
-    /// The admin's support session the message was typed in, scoped around
-    /// the turn as [`SUPPORT_SESSION`]: what the turn would leave behind for
-    /// the athlete, such as a connection link, it refuses (carnet#1634).
-    support_session: Option<ImpersonationGrant>,
-    /// The credential the message came through, which the turn's row names
-    /// when it is an outside caller's (the athlete's API key, carnet#1543).
-    caller: CallerCredential,
-}
-
-impl TurnEgress {
-    /// The thread this turn runs on, as a failed or interrupted turn's
-    /// closing notice is written into it.
-    fn thread(&self) -> TurnThread<'_> {
-        TurnThread {
-            resources: &self.resources,
-            conversation_id: self.conversation.id.as_str(),
-            user_id: self.user_id.to_string(),
-            tenant_id: self.tenant_id,
+/// The document's bytes are sent first, but the body ends only once that
+/// work is done: a client that parses the whole body (`response.json()`)
+/// still waits for it — one Cloud Tasks create — and only one that reads the
+/// bytes as they arrive has the reply sooner. The work runs on the in-flight
+/// tracker, so a client that closes the connection once it has the document
+/// cannot cut it short.
+fn json_body(
+    resources: &ServerContext,
+    response: &TurnResponse,
+    owed: Option<OwedWork>,
+) -> Result<Response, AppError> {
+    let Some(owed) = owed else {
+        return Ok((StatusCode::OK, Json(response)).into_response());
+    };
+    let document = serde_json::to_vec(response)
+        .map_err(|e| AppError::internal(format!("turn response did not serialize: {e}")))?;
+    let (done_tx, done_rx) = oneshot::channel();
+    resources.common.turns.spawn(async move {
+        owed.await;
+        if done_tx.send(()).is_err() {
+            trace!("turn response body dropped before its owed work finished");
         }
-    }
-
-    /// Shape this request as the turn service's input.
-    fn turn_request<'a>(
-        &'a self,
-        request: &SendMessageRequest,
-        hooks: pipeline::PipelineHooks<'a>,
-    ) -> pipeline::TurnRequest<'a> {
-        pipeline::TurnRequest {
-            // The athlete typed this into the app.
-            origin: pipeline::TurnOrigin::Athlete,
-            conversation_id: self.conversation.id.clone(),
-            user_id: self.user_id,
-            // Web and mobile conversations are per-user by construction: the
-            // athlete's own tenant owns the conversation and their tool
-            // credentials alike, so there is no bot tenant to diverge from.
-            conversation_tenant_id: self.tenant_id,
-            tool_tenant_id: self.tenant_id,
-            content: request.content.clone(),
-            input_source: request.origin.into(),
-            turn_id: self.turn_id,
-            // In-app conversations are single-user; no room transcript exists.
-            ambient_context: None,
-            quote: self.quote.clone(),
-            channel_type: &self.channel_type,
-            transport: self.transport,
-            // The athlete's own session, or their own API key: not narrowed.
-            grant: OAuthScope::self_grant(),
-            // A thread bound to a coaching group is a group thread, whichever
-            // surface it is read on: `/agent add` binds the group's agent there
-            // and `/group …` acts on that group. Unbound, the athlete is alone
-            // with the agent unless a group chat writes into the thread
-            // (`CallRoom::of_conversation`).
-            is_direct_message: self.is_direct_message,
-            // A solo thread is exactly that. The group commands resolve no
-            // group here and are refused, instead of being aimed at whichever
-            // group the athlete touched last — the messaging DM's answer, where
-            // one thread stands for the whole relationship.
-            ambient_group_fallback: false,
-            // The in-app transcript keeps every command turn, as Telegram does.
-            command_persistence: pipeline::CommandPersistence::Always,
-            // No channel link on this surface, so nothing for `/logout` to
-            // unlink.
-            sender_id: None,
-            // Only a turn an outside caller drives writes it (an API key's).
-            caller: Some(self.caller.clone()),
-            hooks,
+    });
+    let body = stream! {
+        yield Ok::<_, Infallible>(Bytes::from(document));
+        if done_rx.await.is_err() {
+            trace!("turn's owed work was dropped before it finished");
         }
-    }
-
-    /// Serialize whatever the turn service produced.
-    fn into_response_body(
-        self,
-        served: ServedTurn,
-        request: &SendMessageRequest,
-        start_time: Instant,
-    ) -> TurnResponse {
-        // Safe cast: execution time will never exceed u64::MAX milliseconds
-        // (~584 million years).
-        #[allow(clippy::cast_possible_truncation)]
-        let execution_time_ms = start_time.elapsed().as_millis() as u64;
-        match served {
-            ServedTurn::Pipeline(envelope) => {
-                #[cfg(feature = "client-notifications")]
-                if envelope.posted {
-                    notify_unseen_reply(UnseenReply {
-                        resources: Arc::clone(&self.resources),
-                        transport: self.transport,
-                        answered_by: envelope.answered_by.clone(),
-                        user_id: self.user_id,
-                        tenant_id: self.tenant_id,
-                        conversation_id: self.conversation.id.clone(),
-                        room: NotificationRoom::of_conversation(&self.conversation),
-                        message_id: envelope.assistant.message.id.clone(),
-                    });
-                }
-                let mut response = TurnResponse::from_envelope(
-                    *envelope,
-                    execution_time_ms,
-                    &self.resources.mcp.messaging_strings_registry,
-                );
-                // The one quote a send shows is the one this request verified
-                // under the thread's coaching gates, which its row now holds.
-                response.user_message.quote = self.quote.map(Into::into);
-                response
-            }
-            ServedTurn::Command { command, quota } => {
-                self.command_response(*command, &quota, request)
-            }
-        }
-    }
-
-    /// Serialize a slash-command answer as a turn.
-    ///
-    /// A command turn is history like any other: the turn service wrote the
-    /// `/…` line and the answer to the transcript, both stamped `command`, and
-    /// the answer's controls with them — so a reload shows the same reply and
-    /// the same buttons, and the next coaching turn's prompt sees none of it.
-    /// The ids and `conversation_updated_at` here are those persisted rows'.
-    ///
-    /// When the rows could not be written the reply is still delivered — the
-    /// athlete asked a question and has its answer — under fresh ids the
-    /// transcript will not know, with the conversation's pre-turn `updated_at`;
-    /// the write failure is logged where it happened.
-    fn command_response(
-        &self,
-        command: pipeline::CommandTurn,
-        quota: &pipeline::QuotaState,
-        request: &SendMessageRequest,
-    ) -> TurnResponse {
-        let pipeline::CommandTurn {
-            text,
-            card_title,
-            actions,
-            rotated_to,
-            opened_topic,
-            persisted,
-            welcome,
-            ..
-        } = command;
-
-        let (user_message, assistant_message, conversation_updated_at) =
-            if let Some(rows) = persisted {
-                (
-                    message_response(rows.user_message),
-                    message_response(rows.assistant_message),
-                    rows.conversation.updated_at,
-                )
-            } else {
-                let now = Timestamp::now().to_rfc3339();
-                // A suggestion's postback that no longer resolves means nothing
-                // to the athlete: the line is echoed empty, and the client keeps
-                // the label it showed for the tap (carnet#828).
-                let echoed = if is_postback(&request.content) {
-                    String::new()
-                } else {
-                    request.content.clone()
-                };
-                (
-                    unpersisted_message("user", echoed, now.clone()),
-                    unpersisted_message("assistant", text.clone(), now),
-                    self.conversation.updated_at.clone(),
-                )
-            };
-
-        // A card's title labels its controls, so it rides the actions block
-        // rather than being pre-folded onto the front of the body.
-        let blocks = platform_blocks(text, card_title, actions, quota);
-        TurnResponse {
-            turn_id: self.turn_id.to_string(),
-            user_message,
-            assistant: AssistantResponse {
-                message: assistant_message,
-                blocks,
-                finish_reason: Some(COMMAND_FINISH_REASON.to_owned()),
-            },
-            conversation_updated_at,
-            // A rotated turn's welcome opens the fresh thread, which the client
-            // reads whole; carried here it would be drawn under the thread the
-            // athlete left.
-            welcome_message: welcome
-                .filter(|_| rotated_to.is_none())
-                .map(|posted| welcome_response(posted.message)),
-            rotated_to_conversation_id: rotated_to.map(pipeline::RotatedTo::into_conversation_id),
-            opened_topic_divider_id: opened_topic,
-            telemetry: TurnTelemetryResponse {
-                model: COMMAND_MODEL.to_owned(),
-                provider_name: COMMAND_PROVIDER.to_owned(),
-                tool_calls_count: 0,
-                tools_called: Vec::new(),
-                tool_steps: Vec::new(),
-                execution_time_ms: 0,
-                provider_warnings: Vec::new(),
-            },
-        }
-    }
-}
-
-/// A command-turn message the transcript does not hold, rendered for the
-/// reply that is still owed to the athlete.
-fn unpersisted_message(role: &str, content: String, created_at: String) -> MessageResponse {
-    MessageResponse {
-        id: Uuid::new_v4().to_string(),
-        role: role.to_owned(),
-        content,
-        token_count: None,
-        scene_blocks: None,
-        finish_reason: Some(COMMAND_FINISH_REASON.to_owned()),
-        actions: None,
-        envelope_notice: None,
-        channel_type: None,
-        quote: None,
-        check_in: None,
-        created_at,
-        turn_attempted_write: None,
-    }
+    };
+    Ok((
+        StatusCode::OK,
+        [(CONTENT_TYPE, "application/json")],
+        Body::from_stream(body),
+    )
+        .into_response())
 }
 
 /// Inputs threaded into [`send_message_sse`].
@@ -614,6 +401,8 @@ struct SseInputs {
 /// - `event: done` — the whole [`TurnResponse`], identical to the body the
 ///   blocking branch returns
 /// - `event: failed` — the sanitized reason the turn did not finish
+/// - `event: queued` — the turn is on file, behind an older turn of its
+///   thread, and will be answered in the thread rather than on this stream
 ///
 /// A turn the athlete stops (`POST …/stop`) ends on `done` too: the turn
 /// service hands back an envelope whose assistant message is the stopped
@@ -626,95 +415,58 @@ struct SseInputs {
 /// `proxy_read_timeout`) from dropping the connection during long LLM-side
 /// stalls between events.
 ///
-/// The turn is spawned under the server's in-flight tracker, not bare: while
-/// the athlete holds the stream the request itself keeps the instance busy,
-/// but once they hang up (app backgrounded, tab closed) the turn runs on an
-/// instance Cloud Run reads as idle, and a deploy in that window used to cut
-/// it silently — the athlete's question persisted, the answer never
-/// (carnet#463). Tracked, the shutdown drain waits for it; and if the drain
-/// still has to give up, [`close_interrupted_turn`] leaves the localized
-/// interrupted notice in the conversation so the next reload shows why
-/// there is no answer rather than a question hanging in the air.
+/// The turn runs on the server's in-flight tracker, so the shutdown drain
+/// sees it. While the athlete holds the stream the request keeps the
+/// instance busy; when they hang up (app backgrounded, tab closed) the body
+/// is dropped, and what becomes of the turn depends on whether it was
+/// recorded (`super::recorded_turn`, carnet#1352):
+///
+/// - On the Cloud Tasks runner the athlete's own question is recorded and
+///   claimed before it starts, since an instance with no request in flight
+///   gets no CPU (`cpu_idle`). A hang-up before its reply is committed hands
+///   it to a delivery that runs it again inside a request — unless the run
+///   already sent a write to the dispatch gate, which a re-run would make a
+///   second time: that turn is closed with the interrupted notice instead. A
+///   hang-up after the commit lets the reply land.
+/// - Every other turn — in-process, a slash command, a tapped suggestion, an
+///   outside caller, a support session — is carried to its end by the
+///   tracker, as it always has been.
+///
+/// The body is read to the channel's close, not to the terminal frame: the
+/// turn's task sends that frame, then does the work the reply still owes —
+/// the unseen-reply check — while the request is still live, and only then
+/// lets the body end.
+///
+/// A drain that gives up on a running turn hands a recorded one back while
+/// it has attempts left and wrote nothing; otherwise [`close_interrupted_turn`]
+/// leaves the localized interrupted notice in the conversation, so the next
+/// reload shows why there is no answer rather than a question hanging in the
+/// air (carnet#463).
 fn send_message_sse(inputs: SseInputs) -> Response {
-    let SseInputs {
-        egress,
-        profile,
-        request,
-    } = inputs;
-    let start_time = Instant::now();
-
     let (events_tx, mut events_rx) = mpsc::unbounded_channel::<pipeline::TurnEvent>();
-
-    let terminal_tx = events_tx.clone();
-    let turns = Arc::clone(&egress.resources.common.turns);
-    let drain = turns.drain_token();
-    turns.spawn(async move {
-        let stop = TurnStop::armed();
-        let hooks = pipeline::PipelineHooks {
-            stream_sink: Some(events_tx),
-            // The athlete can stop this turn: `POST …/stop` (see `stop_turn`).
-            stop: Some(Arc::clone(&stop)),
-            ..pipeline::PipelineHooks::none()
-        };
-        let ctx = egress.resources.chat_pipeline_context();
-        // One turn at a time on the thread, which the athlete's messaging DM
-        // may share (carnet#840). Taken inside the turn's own future, so a
-        // drain that fires while it waits drops the wait with the turn.
-        let conversation_id = egress.conversation.id.clone();
-        let lock = acquire_turn_lock(&conversation_id);
-        // Pinned to the heap: `select!` holds every branch inline, and the
-        // chat state machine is far too large for the task's stack.
-        let run = Box::pin(async {
-            let held = lock.lock().await;
-            let served = SUPPORT_SESSION
-                .scope(
-                    egress.support_session.clone(),
-                    pipeline::execute(&ctx, egress.turn_request(&request, hooks), &profile),
-                )
-                .await;
-            // Closed under the thread's lock, and before the `failed` frame
-            // goes out, so a client that re-reads the thread on it already
-            // finds the notice and a messaging turn cannot take it instead.
-            if let Err(error) = &served {
-                close_failed_turn(
-                    &egress.thread(),
-                    &stop,
-                    FailedTurn::of(error),
-                    &profile.locale,
-                )
-                .await;
-            }
-            drop(held);
-            served
-        });
-        let outcome = tokio::select! {
-            // Biased: a turn that finished in the same poll as the drain is
-            // the truthful answer, not an interruption.
-            biased;
-            served = run => served.map(|served| egress.into_response_body(served, &request, start_time)),
-            () = drain.cancelled() => {
-                close_interrupted_turn(&egress, &profile.locale, start_time).await;
-                Err(AppError::internal("turn interrupted by shutdown"))
-            }
-        };
-        evict_idle_turn_lock(&conversation_id, &lock);
-        for event in terminal_events(outcome) {
-            // A send error means the client hung up; the turn is already
-            // persisted, so there is nothing left to do about it.
-            if terminal_tx.send(event).is_err() {
-                trace!("chat stream receiver dropped; terminal event not delivered");
-            }
-        }
-    });
+    // Cancelled when the body below is dropped before its terminal frame:
+    // the athlete hung up.
+    let detached = CancellationToken::new();
+    let hang_up = detached.clone().drop_guard();
+    let turns = Arc::clone(&inputs.egress.resources.common.turns);
+    turns.spawn(Box::pin(stream_turn(inputs, events_tx, detached)));
 
     let body = stream! {
+        let mut hang_up = Some(hang_up);
         while let Some(event) = events_rx.recv().await {
             let terminal = event.is_terminal();
             let (name, data) = event.frame();
             yield Ok::<_, Infallible>(Event::default().event(name).data(data));
             if terminal {
-                break;
+                // The athlete holds the turn's outcome: nobody hung up on it.
+                if let Some(guard) = hang_up.take() {
+                    drop(guard.disarm());
+                }
             }
+        }
+        // The channel closed: the turn's task is done with this request.
+        if let Some(guard) = hang_up.take() {
+            drop(guard.disarm());
         }
     };
 
@@ -727,8 +479,320 @@ fn send_message_sse(inputs: SseInputs) -> Response {
         .into_response()
 }
 
-/// Leave the interrupted notice in the conversation when the drain gives up
-/// on a running in-app turn.
+/// How a streamed turn's run ended.
+enum Ended<S = Result<ServedTurn, AppError>> {
+    /// The turn service returned.
+    Served(S),
+    /// The shutdown drain gave up on it.
+    Drained,
+    /// The athlete hung up on a recorded turn before its reply was
+    /// committed: a turn on the Cloud Tasks runner is never left running
+    /// without a request.
+    HungUp,
+}
+
+/// A streamed turn's row, and the runner a hand-off enqueues it on.
+type HeldTurn = (HeldRow, Arc<CloudTasksRunner>);
+
+/// The streamed turn: recorded where it is recorded, run, its row settled,
+/// its terminal frames sent, and the work its reply still owes done.
+async fn stream_turn(
+    inputs: SseInputs,
+    events_tx: mpsc::UnboundedSender<pipeline::TurnEvent>,
+    detached: CancellationToken,
+) {
+    let start_time = Instant::now();
+    let terminal_tx = events_tx.clone();
+    let drain = inputs.egress.resources.common.turns.drain_token();
+    let Ok(held) = start_recording(&inputs, &drain, &detached).await else {
+        send_event(&terminal_tx, queued_event(&inputs));
+        return;
+    };
+    let SseInputs {
+        egress,
+        profile,
+        request,
+    } = inputs;
+
+    let stop = TurnStop::armed();
+    let leased = held
+        .as_ref()
+        .map(|(row, _)| row.leased(&egress.resources, None));
+    let heartbeat = held
+        .as_ref()
+        .map(|(row, _)| row.heartbeat(&egress.resources));
+    let superseded = || leased.as_ref().is_some_and(LeasedTurn::superseded);
+    let hooks = pipeline::PipelineHooks {
+        stream_sink: Some(events_tx),
+        // The athlete can stop this turn: `POST …/stop` (see `stop_turn`).
+        stop: Some(Arc::clone(&stop)),
+        recorded: leased.as_ref().map(LeasedTurn::hook),
+        ..pipeline::PipelineHooks::none()
+    };
+    let ctx = egress.resources.chat_pipeline_context();
+    // One turn at a time on the thread, which the athlete's messaging DM
+    // may share (carnet#840). Taken inside the turn's own future, so a
+    // drain that fires while it waits drops the wait with the turn.
+    let conversation_id = egress.conversation.id.clone();
+    let lock = acquire_turn_lock(&conversation_id);
+    // Pinned to the heap: `select!` holds every branch inline, and the
+    // chat state machine is far too large for the task's stack.
+    let mut run = Box::pin(async {
+        let held_lock = lock.lock().await;
+        let served = SUPPORT_SESSION
+            .scope(
+                egress.support_session.clone(),
+                pipeline::execute(&ctx, egress.turn_request(&request, hooks), &profile),
+            )
+            .await;
+        // Closed under the thread's lock, and before the `failed` frame
+        // goes out, so a client that re-reads the thread on it already
+        // finds the notice and a messaging turn cannot take it instead. A
+        // run another took the row from closes nothing: that run answers.
+        if let Err(error) = &served {
+            if !superseded() {
+                close_failed_turn(
+                    &egress.thread(),
+                    &stop,
+                    FailedTurn::of(error),
+                    &profile.locale,
+                )
+                .await;
+            }
+        }
+        drop(held_lock);
+        served
+    });
+    // Only a recorded turn ends on a hang-up: it can be handed to a
+    // delivery. Every other turn is carried to its end by the tracker.
+    let ended = run_until_cut(run.as_mut(), [&drain, &detached], held.is_some(), || {
+        stop.committed()
+    })
+    .await;
+    drop(run);
+    drop(heartbeat);
+    evict_idle_turn_lock(&conversation_id, &lock);
+    // Read once the run is gone, so no call can reach the gate after it.
+    let wrote = TurnStop::dispatched_a_write(&ctx, egress.tenant_id, egress.turn_id);
+    let streamed = StreamedTurn {
+        egress,
+        profile,
+        request,
+        start_time,
+    };
+    let (outcome, owed) = streamed
+        .settle(ended, held.as_ref(), superseded(), wrote)
+        .await;
+    send_terminal(&terminal_tx, outcome);
+    // After the terminal frame, while the body still holds the request open.
+    if let Some(owed) = owed {
+        owed.await;
+    }
+}
+
+/// Run `run` until it ends, or until the drain or — when `watch_hang_up`, on
+/// a recorded turn — the athlete hanging up cuts it short, whichever comes
+/// first. `cut` is `[drain, hang-up]`.
+///
+/// A hang-up once `committed()` says the reply is being stored is let pass:
+/// the run goes on to store it, and nothing hands the turn off.
+async fn run_until_cut<F: Future>(
+    mut run: Pin<&mut F>,
+    cut: [&CancellationToken; 2],
+    mut watch_hang_up: bool,
+    committed: impl Fn() -> bool,
+) -> Ended<F::Output> {
+    let [drain, hung_up] = cut;
+    loop {
+        tokio::select! {
+            // Biased: a turn that finished in the same poll as the drain or
+            // the hang-up is the truthful answer, not an interruption.
+            biased;
+            served = &mut run => return Ended::Served(served),
+            () = drain.cancelled() => return Ended::Drained,
+            () = hung_up.cancelled(), if watch_hang_up => {
+                // Past the commit the reply is being stored: let it land.
+                if committed() {
+                    watch_hang_up = false;
+                } else {
+                    return Ended::HungUp;
+                }
+            }
+        }
+    }
+}
+
+/// A live turn left on file for its watch delivery, which answers it in the
+/// thread: an older turn of the thread held it past the claim wait, or the
+/// drain or a hang-up came first.
+struct Queued;
+
+/// Record and claim the live turn where turns are recorded.
+///
+/// `Ok(None)` serves it unrecorded.
+async fn start_recording(
+    inputs: &SseInputs,
+    drain: &CancellationToken,
+    detached: &CancellationToken,
+) -> Result<Option<HeldTurn>, Queued> {
+    let Some(runner) = recording_runner(&inputs.egress, &inputs.request).map(Arc::clone) else {
+        return Ok(None);
+    };
+    let Some(row_id) = record_live(
+        &inputs.egress,
+        &inputs.request,
+        &inputs.profile.locale,
+        &runner,
+    )
+    .await
+    else {
+        return Ok(None);
+    };
+    match claim(&inputs.egress, row_id, &runner, [drain, detached]).await {
+        Recording::Held(row) => Ok(Some((row, runner))),
+        Recording::Unrecorded => Ok(None),
+        Recording::Queued => Err(Queued),
+    }
+}
+
+/// The frame a queued turn ends its stream on: the athlete's question is
+/// saved and will be answered in the thread, so it is not a failure to send
+/// again.
+///
+/// The sentence is [`KEY_TURN_QUEUED`], authored in dravr-contremaitre. A
+/// catalogue that renders it blank ends the stream on the sanitized `failed`
+/// frame instead, so the client never shows an empty notice.
+fn queued_event(inputs: &SseInputs) -> pipeline::TurnEvent {
+    let message = inputs
+        .egress
+        .resources
+        .mcp
+        .messaging_strings_registry
+        .get(KEY_TURN_QUEUED, &inputs.profile.locale);
+    if message.trim().is_empty() {
+        warn!(
+            key = KEY_TURN_QUEUED,
+            "queued turn's sentence is blank in the catalogue; ending on a failed frame"
+        );
+        return pipeline::TurnEvent::Failed(
+            AppError::internal("turn queued behind an older turn of its thread").into(),
+        );
+    }
+    info!(turn_id = %inputs.egress.turn_id, "streamed turn queued for its watch delivery");
+    pipeline::TurnEvent::Queued(pipeline::TurnQueued {
+        key: KEY_TURN_QUEUED,
+        message,
+    })
+}
+
+/// What a streamed turn settles its row and its answer from.
+struct StreamedTurn {
+    egress: TurnEgress,
+    profile: pipeline::SurfaceProfile,
+    request: SendMessageRequest,
+    start_time: Instant,
+}
+
+impl StreamedTurn {
+    /// Settle the row however the run ended, and say what the stream ends on
+    /// and what the reply still owes once it has.
+    ///
+    /// A served turn finishes its row, unless the run lost the row to another,
+    /// which answers instead. A recorded turn the drain or a hang-up cut is
+    /// handed to a delivery while it has attempts left and `wrote` nothing;
+    /// any other is closed with the interrupted notice.
+    async fn settle(
+        self,
+        ended: Ended,
+        held: Option<&HeldTurn>,
+        superseded: bool,
+        wrote: bool,
+    ) -> (Result<TurnResponse, AppError>, Option<OwedWork>) {
+        let resources = Arc::clone(&self.egress.resources);
+        match ended {
+            Ended::Served(Ok(served)) => {
+                if let Some((row, _)) = held {
+                    row.finish(&resources).await;
+                }
+                let (response, owed) =
+                    self.egress
+                        .into_response_body(served, &self.request, self.start_time);
+                (Ok(response), owed)
+            }
+            Ended::Served(Err(error)) => {
+                if let Some((row, _)) = held.filter(|_| !superseded) {
+                    row.finish(&resources).await;
+                }
+                (Err(error), None)
+            }
+            Ended::Drained => {
+                self.cut(held, "shutdown_drain", wrote).await;
+                (
+                    Err(AppError::internal("turn interrupted by shutdown")),
+                    None,
+                )
+            }
+            Ended::HungUp => {
+                self.cut(held, "client_hung_up", wrote).await;
+                let error = AppError::internal("client hung up before the turn was answered");
+                (Err(error), None)
+            }
+        }
+    }
+
+    /// A run cut short: hand a recorded turn with attempts left to a
+    /// delivery, and close any other with the interrupted notice.
+    ///
+    /// A run that `wrote` — sent a call that may change the athlete's data to
+    /// the dispatch gate — is never handed off: the delivery would run the
+    /// turn again from its question and make that call a second time.
+    async fn cut(&self, held: Option<&HeldTurn>, cause: &'static str, wrote: bool) {
+        let resources = &self.egress.resources;
+        match held {
+            Some((row, runner)) if row.has_attempts_left() && !wrote => {
+                row.hand_off(resources, runner).await;
+            }
+            Some((row, _)) => {
+                if wrote {
+                    info!(turn_id = %self.egress.turn_id, cause, "cut in-app turn already sent a write; closing it rather than running it again");
+                }
+                close_interrupted_turn(&self.egress, &self.profile.locale, self.start_time, cause)
+                    .await;
+                row.finish(resources).await;
+            }
+            None => {
+                close_interrupted_turn(&self.egress, &self.profile.locale, self.start_time, cause)
+                    .await;
+            }
+        }
+    }
+}
+
+/// Send a turn's terminal frames. A send error means the client hung up; the
+/// turn is already settled, so there is nothing left to do about it.
+fn send_terminal(
+    terminal_tx: &mpsc::UnboundedSender<pipeline::TurnEvent>,
+    outcome: Result<TurnResponse, AppError>,
+) {
+    for event in terminal_events(outcome) {
+        send_event(terminal_tx, event);
+    }
+}
+
+/// Send one frame down the turn's stream.
+fn send_event(
+    terminal_tx: &mpsc::UnboundedSender<pipeline::TurnEvent>,
+    event: pipeline::TurnEvent,
+) {
+    if terminal_tx.send(event).is_err() {
+        trace!("chat stream receiver dropped; terminal event not delivered");
+    }
+}
+
+/// Leave the interrupted notice in the conversation when a running in-app
+/// turn is given up on: the drain gave up on it (`shutdown_drain`), or the
+/// athlete hung up on a recorded turn that cannot be run again
+/// (`client_hung_up`).
 ///
 /// The turn future has just been dropped. Its user message was persisted at
 /// stage 2, so the conversation shows a question; whether it also shows an
@@ -741,9 +805,14 @@ fn send_message_sse(inputs: SseInputs) -> Response {
 ///
 /// The log line shares its message with the messaging path's, so the
 /// turn-loss metric counts both; `channel` tells them apart.
-async fn close_interrupted_turn(egress: &TurnEgress, locale: &str, start_time: Instant) {
+async fn close_interrupted_turn(
+    egress: &TurnEgress,
+    locale: &str,
+    start_time: Instant,
+    cause: &'static str,
+) {
     warn!(
-        cause = "shutdown_drain",
+        cause,
         elapsed_ms = start_time.elapsed().as_millis() as u64,
         channel = %egress.channel_type,
         conversation_id = egress.conversation.id.as_str(),
@@ -790,94 +859,79 @@ fn terminal_events(outcome: Result<TurnResponse, AppError>) -> Vec<pipeline::Tur
     events
 }
 
-/// An agent's reply the athlete may not have seen, and what notifying them
-/// of it needs.
-#[cfg(feature = "client-notifications")]
-struct UnseenReply {
-    /// Shared with the spawned grace check, which outlives the request.
-    resources: Arc<ServerContext>,
-    transport: Transport,
-    /// The agent the reply spoke as; `None` when no agent answered — a
-    /// thread with none bound, or a reply the platform wrote itself.
-    answered_by: Option<String>,
-    user_id: Uuid,
-    tenant_id: TenantId,
-    conversation_id: String,
-    /// The room the thread belongs to, whose door decides where the athlete
-    /// is told (carnet#1860).
-    room: NotificationRoom,
-    /// The stored assistant row.
-    message_id: String,
-}
-
-/// Raise the agent-message notification for a reply the athlete did not see.
-///
-/// A reply lands on the athlete's screen when they are looking at the
-/// thread, and both apps then advance the read marker past it: notifying
-/// them of it is one more inbox row and push for every question they ask.
-/// So this waits [`UNSEEN_REPLY_GRACE`] and notifies only while the reply is
-/// still unread — the athlete left the thread, hid the tab or locked the
-/// phone before it arrived.
-///
-/// A caller outside Dravr's apps — an API key — read the reply in its own
-/// response and never moves the marker, so it is never notified. The wait is
-/// tracked by the shutdown drain; when the drain gives up, the check runs at
-/// once instead of being dropped.
-#[cfg(feature = "client-notifications")]
-fn notify_unseen_reply(mut reply: UnseenReply) {
-    if !reply.transport.is_app_session() {
-        return;
-    }
-    let (Some(agent_name), Some(service)) = (
-        reply.answered_by.take(),
-        reply.resources.common.notification_service.clone(),
-    ) else {
-        return;
-    };
-    let turns = Arc::clone(&reply.resources.common.turns);
-    let drain = turns.drain_token();
-    turns.spawn(async move {
-        tokio::select! {
-            () = time::sleep(UNSEEN_REPLY_GRACE) => {}
-            () = drain.cancelled() => {}
-        }
-        let seen = reply
-            .resources
-            .common
-            .repos
-            .chat
-            .has_read_message(
-                &reply.conversation_id,
-                &reply.user_id.to_string(),
-                reply.tenant_id,
-                &reply.message_id,
-            )
-            .await;
-        match seen {
-            Ok(true) => return,
-            Ok(false) => {}
-            // Unknown is treated as unseen: a missed reply costs the athlete
-            // more than one extra notification.
-            Err(e) => warn!(
-                conversation_id = %reply.conversation_id,
-                error = %e,
-                "could not read the read marker; notifying of the reply"
-            ),
-        }
-        notification_triggers::trigger_agent_message_in_room(
-            &service,
-            reply.user_id,
-            pierre_notifications::TenantId(reply.tenant_id.as_uuid()),
-            &reply.conversation_id,
-            &agent_name,
-            reply.room,
-        );
-    });
-}
-
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
+    use std::pin::pin;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use tokio::task::yield_now;
+
     use super::*;
+
+    /// A hang-up that arrives after the reply was committed lets the run
+    /// store it: the loop keeps waiting, and ends on what the run returns,
+    /// never on `HungUp` — which would hand off a turn whose reply is
+    /// landing, and answer the athlete twice.
+    #[tokio::test]
+    async fn a_hang_up_after_the_commit_lets_the_reply_land() {
+        let drain = CancellationToken::new();
+        let hung_up = CancellationToken::new();
+        let committed = AtomicBool::new(false);
+        let (stored_tx, stored_rx) = oneshot::channel::<()>();
+        let run = pin!(async {
+            // The turn commits to its reply, then stores it.
+            committed.store(true, Ordering::SeqCst);
+            let _ = stored_rx.await;
+            "stored"
+        });
+        let ending = run_until_cut(run, [&drain, &hung_up], true, || {
+            committed.load(Ordering::SeqCst)
+        });
+        let athlete = async {
+            while !committed.load(Ordering::SeqCst) {
+                yield_now().await;
+            }
+            // The athlete hangs up between the commit and the stored reply.
+            hung_up.cancel();
+            for _ in 0..8 {
+                yield_now().await;
+            }
+            let _ = stored_tx.send(());
+        };
+        let (ended, ()) = tokio::join!(ending, athlete);
+        assert!(
+            matches!(ended, Ended::Served("stored")),
+            "bug: a hang-up after the commit cut the run before its reply was stored"
+        );
+    }
+
+    /// Before the commit, a hang-up cuts a recorded turn so it can be handed
+    /// to a delivery; an unrecorded turn is not watched and runs on.
+    #[tokio::test]
+    async fn a_hang_up_before_the_commit_cuts_only_a_recorded_turn() {
+        let drain = CancellationToken::new();
+        let hung_up = CancellationToken::new();
+        hung_up.cancel();
+        let ended = run_until_cut(pin!(pending::<()>()), [&drain, &hung_up], true, || false).await;
+        assert!(
+            matches!(ended, Ended::HungUp),
+            "a hang-up before the commit cuts a recorded turn"
+        );
+
+        let ended = run_until_cut(pin!(async {}), [&drain, &hung_up], false, || false).await;
+        assert!(
+            matches!(ended, Ended::Served(())),
+            "an unrecorded turn is carried to its end"
+        );
+
+        drain.cancel();
+        let ended = run_until_cut(pin!(pending::<()>()), [&drain, &hung_up], false, || false).await;
+        assert!(
+            matches!(ended, Ended::Drained),
+            "a drain cuts even an unrecorded turn before its commit"
+        );
+    }
 
     fn jwt() -> AuthMethod {
         AuthMethod::JwtToken {

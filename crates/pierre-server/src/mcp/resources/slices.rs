@@ -59,6 +59,7 @@ use crate::services::lab_documents::PdfChild;
 use crate::services::photograveur_client::PhotograveurClient;
 use crate::services::turn_lifecycle::InFlightTurns;
 use crate::services::turn_runner::TurnRunner;
+use dravr_arpenteur::OwnOverpass;
 use dravr_barrage::store::ActivityRecordStore;
 #[cfg(feature = "slash-commands")]
 use dravr_canot::commands::CommandRegistry;
@@ -336,6 +337,11 @@ pub struct FitnessSlice {
     /// The weather clients (history, forecast, place geocoder), built on the
     /// origins the deployment configuration's `weather_api` names.
     pub weather: Arc<WeatherClients>,
+    /// Dravr's own Overpass instance route discovery asks before the public
+    /// ones, with the one identity-token source every search shares, built
+    /// from `external_services.overpass_self_hosted_*`; `None` when the
+    /// deployment runs none (carnet#1940).
+    pub own_overpass: Option<OwnOverpass>,
     /// Health data sync orchestrator for wearable provider synchronization.
     #[cfg(feature = "health-sync")]
     pub sync_orchestrator: Option<Arc<dravr_enforme::SyncOrchestrator>>,
@@ -453,9 +459,9 @@ pub struct McpSlice {
     pub channel_adapters: Arc<dyn ChannelAdapterFactory>,
     /// Posts into a group's own bound chat — the room post a coach's plan
     /// publish leaves there (carnet#1249). Exposed to the publish through
-    /// [`pierre_tool_runtime::runtime::ToolRuntime::group_chat_poster`], and
-    /// shared (same `Arc`) with the weekly-digest scheduler, so every post
-    /// into a group's chat goes out through one poster.
+    /// [`pierre_tool_runtime::runtime::ToolRuntime::group_chat_poster`]. The
+    /// weekly digest posts through a poster of the same kind, built over the
+    /// routine engine's own adapters.
     #[cfg(all(feature = "client-messaging", feature = "client-groups"))]
     pub group_chat_poster: Arc<dyn GroupChatPoster>,
     /// The verified coach post the platform makes on its own initiative,

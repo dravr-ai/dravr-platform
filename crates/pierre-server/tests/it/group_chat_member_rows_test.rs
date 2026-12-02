@@ -32,6 +32,7 @@ use std::time::Duration as StdDuration;
 
 use async_trait::async_trait;
 use futures_util::stream;
+use pierre_chat_pipeline::hooks::StoredAs;
 use pierre_chat_pipeline::recorders::ChatRepoToolMessageRecorder;
 use pierre_chat_pipeline::TurnOrigin;
 use pierre_core::config::CompactionConfig;
@@ -1037,20 +1038,24 @@ async fn every_round_is_kept_with_every_read_it_made_in_the_link_rows() {
         tenant,
         TurnOrigin::Platform,
     );
-    recorder.record(ToolRoundRecord {
-        assistant_text: "Comparing both.".to_owned(),
-        tool_result_text: "[Tool Result for get_roster_overview]: both athletes".to_owned(),
-        members_read: BTreeSet::from([
-            CarriedRead::coach(alice, group, coach_id),
-            CarriedRead::coach(bruno, group, coach_id),
-        ]),
-    });
-    recorder.record(ToolRoundRecord {
-        assistant_text: "Reading Alice.".to_owned(),
-        tool_result_text: "[Tool Result for get_group_member_plan_status]: Alice".to_owned(),
-        members_read: BTreeSet::from([CarriedRead::coach(alice, group, coach_id)]),
-    });
-    recorder.persist_held().await;
+    recorder
+        .record(ToolRoundRecord {
+            assistant_text: "Comparing both.".to_owned(),
+            tool_result_text: "[Tool Result for get_roster_overview]: both athletes".to_owned(),
+            members_read: BTreeSet::from([
+                CarriedRead::coach(alice, group, coach_id),
+                CarriedRead::coach(bruno, group, coach_id),
+            ]),
+        })
+        .await;
+    recorder
+        .record(ToolRoundRecord {
+            assistant_text: "Reading Alice.".to_owned(),
+            tool_result_text: "[Tool Result for get_group_member_plan_status]: Alice".to_owned(),
+            members_read: BTreeSet::from([CarriedRead::coach(alice, group, coach_id)]),
+        })
+        .await;
+    recorder.persist_held(StoredAs::Turn).await;
 
     let rows = repos
         .chat

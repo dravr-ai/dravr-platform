@@ -405,7 +405,10 @@ macro_rules! impl_tenant_repository {
                     .execute(self.pool())
                     .await
                     .map_err(|e| {
-                        AppError::database(format!("Failed to set selected coach: {e}"))
+                        agent_id.map_or_else(
+                            || AppError::database(format!("Failed to clear selected coach: {e}")),
+                            |id| agent_reference_error("set selected coach", id, &e),
+                        )
                     })?;
 
                 Ok(())

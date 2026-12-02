@@ -15,18 +15,21 @@ use helpers::axum_test::AxumTestRequest;
 use helpers::impersonation::{assert_refusal_audited, assert_support_refused, impersonation_of};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::agents::{
-    Agent, AgentCategory, AgentVisibility, CreateAgentRequest, CreateSystemAgentRequest,
+    first_athlete_facing, Agent, AgentCategory, AgentVisibility, CreateAgentRequest,
+    CreateSystemAgentRequest, UpdateAgentRequest,
 };
 use pierre_core::models::groups::{GroupRole, UpdateGroupRequest};
-use pierre_core::models::{CreateGroupRequest, GroupMember, GroupSummary};
+use pierre_core::models::{ConversationSubject, CreateGroupRequest, GroupMember, GroupSummary};
 use pierre_core::models::{TenantId, User};
 use pierre_core::usage_log;
+use pierre_database::repositories::NewSubjectConversation;
 use pierre_database::seed_models::SeedAgentTranslation;
 use pierre_groups::strategies::tier::tier_strategy_for;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_agents::build_agents_router;
 use pierre_routes_groups::group_analytics::GroupAnalyticsRoutes;
 use pierre_routes_groups::GroupRoutes;
+use pierre_services::group_staff::{self, GroupStaff};
 use pierre_test_support::log_capture::{capture_target, drain};
 
 use axum::http::StatusCode;
@@ -2094,8 +2097,8 @@ async fn setup_roster() -> RosterFixture {
 
 /// A plain member who joined from another tenant reads the group's agent by
 /// its title in their own language and by its handle, and the human coach by
-/// name — the agent is resolved in the group's tenant, where it runs, not in
-/// the reader's. Every route that answers with a group names them the same
+/// name — the agent is resolved as the group's own, not in the reader's
+/// tenant. Every route that answers with a group names them the same
 /// way: create, read, update and the coach's own list.
 #[tokio::test]
 async fn test_cross_tenant_member_reads_the_agent_and_coach_by_name() {
@@ -2147,10 +2150,9 @@ async fn test_cross_tenant_member_reads_the_agent_and_coach_by_name() {
     assert_eq!(updated["coach_display_name"], "Karine Tremblay");
 }
 
-/// Point the fixture's group at `agent_id` straight through the repository:
-/// the create route does not check that an agent id belongs to the group's
-/// tenant, so a row naming a foreign agent is a state the read must handle.
-async fn repoint_group_agent(fx: &RosterFixture, agent_id: &str) {
+/// Point the fixture's group at `agent_id`, which `chooser` can read, straight
+/// through the repository.
+async fn repoint_group_agent(fx: &RosterFixture, agent_id: &str, chooser: Uuid) {
     let updated = fx
         .res
         .agent
@@ -2169,6 +2171,7 @@ async fn repoint_group_agent(fx: &RosterFixture, agent_id: &str) {
                 digest_mode: None,
                 is_active: None,
             },
+            Some(chooser),
         )
         .await
         .unwrap();
@@ -2179,22 +2182,89 @@ async fn repoint_group_agent(fx: &RosterFixture, agent_id: &str) {
     );
 }
 
-/// A group row naming a third tenant's private agent reads as an agent that
-/// cannot be resolved: its title and handle stay private to that tenant,
-/// while the rest of the group, the human coach included, still reads.
+/// An admin who joined from another tenant chooses their own private agent
+/// for the group: every reader sees it by its title and handle, the owner in
+/// the group's tenant included, while its prompt stays out of the body.
+/// Another private agent of theirs, which the group's row does not run, stays
+/// unnamed while the human coach still reads (carnet#1919).
 #[tokio::test]
-async fn test_a_third_tenants_private_agent_is_never_named() {
+async fn test_the_agent_a_cross_tenant_admin_chose_is_named_to_the_group() {
     let fx = Box::pin(setup_roster()).await;
-    let db = &fx.res.agent.database;
-    let (_, stranger, stranger_tenant) =
-        create_test_user_with_plan(db, "roster-stranger@test.com", "professional")
+    let repos = fx.res.agent.database.repositories();
+    let doors = Doors::new(&fx.res);
+    let (_, admin_tenant) = doors.caller(&fx.member_auth);
+    assert_ne!(admin_tenant, fx.owner_tenant, "fixture precondition");
+
+    let private_agent = doors.agent(&fx.member_auth).await;
+    let handle = repos
+        .store_listings
+        .assign_catalogue_handle(&private_agent, admin_tenant)
+        .await
+        .unwrap();
+    assert!(
+        repos
+            .agents
+            .get_in_tenant(&private_agent, fx.owner_tenant)
             .await
-            .unwrap();
-    assert_ne!(stranger_tenant, fx.owner_tenant, "fixture precondition");
-    let stranger_auth = format!("Bearer {}", generate_test_token(&fx.res, &stranger).await);
-    let private_agent = Doors::new(&fx.res).agent(&stranger_auth).await;
-    repoint_group_agent(&fx, &private_agent).await;
-    let repos = db.repositories();
+            .unwrap()
+            .is_none(),
+        "fixture precondition: the group's tenant cannot read the agent"
+    );
+
+    // Before the promotion the same request is refused, so the choice below
+    // is a manager's.
+    let choice = json!({ "agent_id": private_agent });
+    let (refused, _) = put_group(&fx.router, &fx.member_auth, &fx.group_id, choice.clone()).await;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    let promoted = AxumTestRequest::put(&format!(
+        "/api/groups/{}/members/{}/role",
+        fx.group_id, fx.member_id
+    ))
+    .header("authorization", &fx.owner_auth)
+    .json(&json!({ "role": "admin" }))
+    .send(fx.router.clone())
+    .await;
+    assert_success(&promoted, "promote to admin");
+    let (status, updated) = put_group(&fx.router, &fx.member_auth, &fx.group_id, choice).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["agent_title"], "Test Coach");
+
+    for auth in [&fx.owner_auth, &fx.member_auth] {
+        let read = get_group_as(&fx.router, auth, &fx.group_id).await;
+        assert_eq!(read["agent_id"], private_agent.as_str());
+        assert_eq!(read["agent_title"], "Test Coach");
+        assert_eq!(read["agent_handle"], handle.as_str());
+        assert!(
+            read.get("system_prompt").is_none(),
+            "no agent internals reach the group body: {read}"
+        );
+    }
+
+    // The owner cannot read the agent, and may still resend the current one.
+    let (resent, _) = put_group(
+        &fx.router,
+        &fx.owner_auth,
+        &fx.group_id,
+        json!({ "agent_id": private_agent, "description": "Hills" }),
+    )
+    .await;
+    assert_eq!(resent, StatusCode::OK);
+
+    // With no system agent the group could move to, its owner is told to move
+    // the group first, rather than the delete failing on the foreign key.
+    let refused = repos
+        .agents
+        .delete(&private_agent, fx.member_id, admin_tenant)
+        .await
+        .expect_err("a group of another tenant still runs the agent");
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert_eq!(
+        get_group_as(&fx.router, &fx.owner_auth, &fx.group_id).await["agent_id"],
+        private_agent.as_str()
+    );
+
+    // The foreign key keeps a row from naming an agent that does not exist,
+    // so the unnamed case is a group value its row disagrees with.
     assert!(repos
         .groups
         .set_group_coach_user(&fx.group_id, Some(fx.coach_id), fx.owner_tenant)
@@ -2205,12 +2275,179 @@ async fn test_a_third_tenants_private_agent_is_never_named() {
         .update_display_name(fx.coach_id, "Karine Tremblay")
         .await
         .unwrap();
+    let mut group = repos
+        .groups
+        .get_group(&fx.group_id, fx.owner_tenant)
+        .await
+        .unwrap()
+        .expect("the group exists");
+    group.agent_id = doors.agent(&fx.member_auth).await;
+    assert_eq!(
+        group_staff::resolve_group_staff(repos, &group, "en")
+            .await
+            .unwrap(),
+        GroupStaff {
+            agent_title: None,
+            agent_handle: None,
+            coach_display_name: Some("Karine Tremblay".to_owned()),
+        },
+        "bug: an agent the group's row does not run was named"
+    );
+}
 
-    let as_member = get_group_as(&fx.router, &fx.member_auth, &fx.group_id).await;
-    assert_eq!(as_member["agent_id"], private_agent.as_str());
-    assert_eq!(as_member["agent_title"], Value::Null);
-    assert_eq!(as_member["agent_handle"], Value::Null);
-    assert_eq!(as_member["coach_display_name"], "Karine Tremblay");
+/// A system agent created in `tenant_id`, as its id.
+async fn system_agent(
+    fx: &RosterFixture,
+    tenant_id: TenantId,
+    title: &str,
+    tags: &[&str],
+) -> String {
+    fx.res
+        .agent
+        .database
+        .repositories()
+        .agents
+        .create_system_agent(
+            fx.coach_id,
+            tenant_id,
+            &CreateSystemAgentRequest {
+                title: title.to_owned(),
+                description: None,
+                system_prompt: "You coach the group.".to_owned(),
+                category: AgentCategory::Training,
+                tags: tags.iter().map(|&tag| tag.to_owned()).collect(),
+                visibility: AgentVisibility::Tenant,
+                sample_prompts: vec![],
+            },
+        )
+        .await
+        .unwrap()
+        .id
+        .to_string()
+}
+
+/// Deleting a fork a group of another tenant runs moves the group, and the
+/// room conversations on it, to a system origin. An origin private to the
+/// fork's own tenant is not one that group can move to, nor is a coach-facing
+/// one (carnet#1919): it moves to the deployment's default instead, the first
+/// athlete-facing system agent (carnet#1924).
+#[tokio::test]
+async fn test_deleting_a_fork_moves_another_tenants_group_to_a_system_origin_or_the_default() {
+    let fx = Box::pin(setup_roster()).await;
+    let repos = fx.res.agent.database.repositories();
+    let doors = Doors::new(&fx.res);
+    let (_, fork_tenant) = doors.caller(&fx.member_auth);
+    assert_ne!(fork_tenant, fx.owner_tenant, "fixture precondition");
+    let member = fx.member_id.to_string();
+
+    let marathon = system_agent(&fx, fork_tenant, "Shared Marathon Agent", &[]).await;
+    let trail = system_agent(&fx, fork_tenant, "Shared Trail Agent", &[]).await;
+    let coach_origin = system_agent(
+        &fx,
+        fork_tenant,
+        "Shared Roster Agent",
+        &[Agent::COACH_TOOL_TAG],
+    )
+    .await;
+    let request: CreateAgentRequest = serde_json::from_value(json!({
+        "title": "House Agent",
+        "system_prompt": "Test.",
+        "category": "training",
+        "tags": [],
+    }))
+    .unwrap();
+    let private_origin = repos
+        .agents
+        .create(fx.coach_id, fork_tenant, &request)
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    assert!(repos
+        .agents
+        .assign_agent(&private_origin, fx.member_id, fx.coach_id)
+        .await
+        .unwrap());
+
+    let catalogue = repos.agents.list_catalogue_system_agents().await.unwrap();
+    let default = first_athlete_facing(&catalogue)
+        .expect("fixture precondition: an athlete-facing system agent")
+        .id
+        .to_string();
+    // Whichever is not the default, so the origin and the default differ.
+    let system_origin = if default == marathon { trail } else { marathon };
+
+    for (origin, expected) in [
+        (&private_origin, &default),
+        (&coach_origin, &default),
+        (&system_origin, &system_origin),
+    ] {
+        let fork = repos
+            .agents
+            .fork_agent(origin, fx.member_id, fork_tenant)
+            .await
+            .unwrap();
+        assert_eq!(
+            fork.forked_from.map(|id| id.to_string()).as_ref(),
+            Some(origin),
+            "fixture precondition: a copy of the origin"
+        );
+        let fork_id = fork.id.to_string();
+        // A copy of a coach-facing agent may not answer a group itself; its
+        // owner made it athlete-facing, and only its origin stays a coach tool.
+        if fork.is_coach_facing() {
+            let untagged: UpdateAgentRequest =
+                serde_json::from_value(json!({ "tags": [] })).unwrap();
+            let edited = repos
+                .agents
+                .update(&fork_id, fx.member_id, fork_tenant, &untagged, None)
+                .await
+                .unwrap()
+                .expect("fixture precondition: the owner edits the copy");
+            assert!(!edited.is_coach_facing(), "fixture precondition");
+        }
+        repoint_group_agent(&fx, &fork_id, fx.member_id).await;
+        let room = repos
+            .chat
+            .create_conversation(
+                &member,
+                fork_tenant,
+                "Room",
+                "test-model",
+                Some(&fork_id),
+                Some(&fx.group_id),
+            )
+            .await
+            .unwrap()
+            .id;
+
+        assert!(
+            repos
+                .agents
+                .delete(&fork_id, fx.member_id, fork_tenant)
+                .await
+                .unwrap(),
+            "deleting a fork of {origin}"
+        );
+
+        let group = repos
+            .groups
+            .get_group(&fx.group_id, fx.owner_tenant)
+            .await
+            .unwrap()
+            .expect("the group exists");
+        assert_eq!(&group.agent_id, expected, "the group's agent");
+        let conversation = repos
+            .chat
+            .get_conversation(&room, &member, fork_tenant)
+            .await
+            .unwrap()
+            .expect("the conversation exists");
+        assert_eq!(
+            conversation.agent_id, None,
+            "the room's conversation follows the group's agent"
+        );
+    }
 }
 
 /// A system agent is shared across tenants, so a group running one is named
@@ -2244,7 +2481,7 @@ async fn test_a_system_agent_from_another_tenant_is_named() {
         .unwrap()
         .id
         .to_string();
-    repoint_group_agent(&fx, &system_agent).await;
+    repoint_group_agent(&fx, &system_agent, fx.owner_id).await;
 
     let as_member = get_group_as(&fx.router, &fx.member_auth, &fx.group_id).await;
     assert_eq!(as_member["agent_id"], system_agent.as_str());
@@ -2315,14 +2552,14 @@ async fn test_members_are_named_by_display_name_else_email() {
     assert_eq!(name_of(fx.member_id), "roster-member@test.com");
 }
 
-/// A group owner cannot rebind the group to a coach-facing agent another user
-/// of the tenant owns: the owner cannot read it, but the group's turns would
-/// run it (carnet#910).
+/// A group owner cannot rebind the group to an agent of another user of the
+/// tenant, which they cannot read (carnet#1919), nor to a coach-facing agent
+/// of their own (carnet#910); resending the group's current agent is accepted.
 #[tokio::test]
-async fn test_update_group_refuses_another_users_coach_facing_agent() {
+async fn test_update_group_refuses_an_unreadable_or_coach_facing_agent() {
     let (router, auth1, auth2, _u1, _u2, agent_id, doors) = Box::pin(setup_two_users()).await;
     let (group_id, _code) = create_group_with_invite(&doors, &router, &auth1, &agent_id).await;
-    let (user2, shared_tenant) = doors.caller(&auth2);
+    let (user1, shared_tenant) = doors.caller(&auth1);
     let request: CreateAgentRequest = serde_json::from_value(json!({
         "title": "Roster Builder",
         "system_prompt": "Plan the coach's roster.",
@@ -2330,34 +2567,59 @@ async fn test_update_group_refuses_another_users_coach_facing_agent() {
         "tags": [Agent::COACH_TOOL_TAG],
     }))
     .unwrap();
-    let coach_agent = doors
+    let coach_facing = doors
         .res
         .common
         .repos
         .agents
-        .create(user2, shared_tenant, &request)
+        .create(user1, shared_tenant, &request)
         .await
         .unwrap()
         .id
         .to_string();
-
-    let resp = AxumTestRequest::put(&format!("/api/groups/{group_id}"))
-        .header("authorization", &auth1)
-        .json(&json!({ "agent_id": coach_agent }))
-        .send(router.clone())
-        .await;
-
-    assert_eq!(resp.status_code(), StatusCode::BAD_REQUEST);
-    let group: Value = AxumTestRequest::get(&format!("/api/groups/{group_id}"))
-        .header("authorization", &auth1)
-        .send(router)
-        .await
-        .json();
+    let colleagues = doors.agent(&auth2).await;
     assert_eq!(
-        group["agent_id"],
-        agent_id.as_str(),
-        "the group keeps its agent"
+        doors.caller(&auth2).1,
+        shared_tenant,
+        "fixture precondition: the colleague shares the tenant"
     );
+    // Using, favouriting or activating it first gives no way in (carnet#1926).
+    let repos = &doors.res.common.repos;
+    assert!(!repos
+        .agents
+        .record_usage(&colleagues, user1, shared_tenant)
+        .await
+        .unwrap());
+    assert_eq!(
+        repos
+            .agents
+            .toggle_favorite(&colleagues, user1, shared_tenant)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(repos
+        .agents
+        .activate_agent(&colleagues, user1, shared_tenant)
+        .await
+        .unwrap()
+        .is_none());
+
+    for (chosen, expected) in [
+        (&colleagues, StatusCode::NOT_FOUND),
+        (&coach_facing, StatusCode::BAD_REQUEST),
+        (&agent_id, StatusCode::OK),
+    ] {
+        let (status, body) =
+            put_group(&router, &auth1, &group_id, json!({ "agent_id": chosen })).await;
+        assert_eq!(status, expected, "choosing {chosen}: {body}");
+        let group = get_group_as(&router, &auth1, &group_id).await;
+        assert_eq!(
+            group["agent_id"],
+            agent_id.as_str(),
+            "the group keeps its agent"
+        );
+    }
 }
 
 /// An id the group's turns could not resolve is refused, not stored.
@@ -2376,4 +2638,338 @@ async fn test_update_group_refuses_an_unknown_agent() {
         .await;
 
     assert_eq!(resp.status_code(), StatusCode::NOT_FOUND);
+}
+
+/// A conversation of `user` on `agent`, in `group`'s room when one is given.
+async fn conversation_on(
+    fx: &RosterFixture,
+    user: Uuid,
+    tenant: TenantId,
+    agent: &str,
+    group: Option<&str>,
+) -> String {
+    fx.res
+        .common
+        .repos
+        .chat
+        .create_conversation(
+            &user.to_string(),
+            tenant,
+            "Room",
+            "test-model",
+            Some(agent),
+            group,
+        )
+        .await
+        .unwrap()
+        .id
+}
+
+/// The agent a conversation is bound to.
+async fn bound_agent(
+    fx: &RosterFixture,
+    conversation_id: &str,
+    user: Uuid,
+    tenant: TenantId,
+) -> Option<String> {
+    fx.res
+        .common
+        .repos
+        .chat
+        .get_conversation(conversation_id, &user.to_string(), tenant)
+        .await
+        .unwrap()
+        .expect("the conversation exists")
+        .agent_id
+}
+
+/// Changing a group's agent takes the rooms still on the former one with it,
+/// whichever tenant they are in, and the coach's thread about a member. What a
+/// member chose for themselves stays: their selection, a room on an agent of
+/// their own, a thread outside the group, and another group's room.
+#[tokio::test]
+async fn test_a_change_of_agent_moves_the_groups_conversations_off_the_former_one() {
+    let fx = Box::pin(setup_roster()).await;
+    let doors = Doors::new(&fx.res);
+    let repos = &fx.res.common.repos;
+    let (_, member_tenant) = doors.caller(&fx.member_auth);
+    let former = fx.created["agent_id"].as_str().unwrap().to_owned();
+    let chosen = doors.agent(&fx.owner_auth).await;
+    let own = doors.agent(&fx.member_auth).await;
+    let other_group = doors
+        .group(
+            &fx.owner_auth,
+            json!({ "name": "Other Club", "agent_id": former }),
+        )
+        .await;
+    let other_group = other_group["id"].as_str().unwrap();
+    let group = Some(fx.group_id.as_str());
+    let (owner, owner_tenant) = (fx.owner_id, fx.owner_tenant);
+    let member = fx.member_id;
+
+    let stale_member = conversation_on(&fx, member, member_tenant, &former, group).await;
+    let stale_owner = conversation_on(&fx, owner, owner_tenant, &former, group).await;
+    let own_room = conversation_on(&fx, member, member_tenant, &own, group).await;
+    let alone = conversation_on(&fx, owner, owner_tenant, &former, None).await;
+    let elsewhere = conversation_on(&fx, owner, owner_tenant, &former, Some(other_group)).await;
+    let owner_key = owner.to_string();
+    let subject = repos
+        .chat
+        .open_subject_conversation(&NewSubjectConversation {
+            user_id: &owner_key,
+            tenant_id: owner_tenant,
+            title: "About the member",
+            model: "test-model",
+            agent_id: &former,
+            subject: ConversationSubject {
+                athlete_user_id: member,
+                group_id: Uuid::parse_str(&fx.group_id).unwrap(),
+            },
+        })
+        .await
+        .unwrap()
+        .conversation
+        .id;
+    repos
+        .tenants
+        .set_selected_agent(owner_tenant, owner, Some(&former))
+        .await
+        .unwrap();
+
+    // A patch that names no agent, or the one it runs, moves nothing.
+    for unchanged in [
+        json!({ "description": "Hills" }),
+        json!({ "agent_id": former }),
+    ] {
+        let (status, body) =
+            put_group(&fx.router, &fx.owner_auth, &fx.group_id, unchanged.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{unchanged}: {body}");
+        assert_eq!(
+            bound_agent(&fx, &stale_member, member, member_tenant).await,
+            Some(former.clone()),
+            "{unchanged} changes no agent"
+        );
+    }
+
+    let (status, body) = put_group(
+        &fx.router,
+        &fx.owner_auth,
+        &fx.group_id,
+        json!({ "agent_id": chosen }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["agent_id"], chosen.as_str());
+
+    for (id, user, tenant, expected, what) in [
+        (
+            &stale_member,
+            member,
+            member_tenant,
+            None,
+            "a member's room in another tenant follows the group",
+        ),
+        (
+            &stale_owner,
+            owner,
+            owner_tenant,
+            None,
+            "the owner's room follows the group",
+        ),
+        (
+            &subject,
+            owner,
+            owner_tenant,
+            Some(&chosen),
+            "the coach's thread about a member takes the group's new agent",
+        ),
+        (
+            &own_room,
+            member,
+            member_tenant,
+            Some(&own),
+            "a room on the member's own agent stays",
+        ),
+        (
+            &alone,
+            owner,
+            owner_tenant,
+            Some(&former),
+            "a thread outside the group stays",
+        ),
+        (
+            &elsewhere,
+            owner,
+            owner_tenant,
+            Some(&former),
+            "another group's room stays",
+        ),
+    ] {
+        assert_eq!(
+            bound_agent(&fx, id, user, tenant).await.as_ref(),
+            expected,
+            "{what}"
+        );
+    }
+    assert_eq!(
+        repos
+            .tenants
+            .get_selected_agent(owner_tenant, owner)
+            .await
+            .unwrap(),
+        Some(former),
+        "a person's own selection is not the group's to move"
+    );
+}
+
+/// An agent deleted between a handler's check and its write fails the foreign
+/// key: the write answers not found, as for an unknown agent, and changes
+/// nothing, the group's conversations included.
+#[tokio::test]
+async fn test_a_group_write_naming_a_deleted_agent_is_not_found() {
+    let fx = Box::pin(setup_roster()).await;
+    let repos = &fx.res.common.repos;
+    let former = fx.created["agent_id"].as_str().unwrap().to_owned();
+    let room = conversation_on(
+        &fx,
+        fx.owner_id,
+        fx.owner_tenant,
+        &former,
+        Some(fx.group_id.as_str()),
+    )
+    .await;
+    let deleted = Uuid::new_v4().to_string();
+
+    let request: UpdateGroupRequest =
+        serde_json::from_value(json!({ "name": "Renamed", "agent_id": deleted })).unwrap();
+    let refused = repos
+        .groups
+        .update_group(&fx.group_id, fx.owner_tenant, &request, Some(fx.owner_id))
+        .await
+        .expect_err("no such agent");
+    assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{refused}");
+    let mut group = repos
+        .groups
+        .get_group(&fx.group_id, fx.owner_tenant)
+        .await
+        .unwrap()
+        .expect("the group exists");
+    assert_eq!(group.agent_id, former, "a refused change moves nothing");
+    assert_eq!(group.name, "Roster Club");
+    assert_eq!(
+        bound_agent(&fx, &room, fx.owner_id, fx.owner_tenant).await,
+        Some(former),
+        "a refused change unbinds no room"
+    );
+
+    group.id = Uuid::new_v4();
+    group.agent_id = deleted;
+    let refused = repos
+        .groups
+        .create_group(fx.owner_tenant, &group)
+        .await
+        .expect_err("no such agent");
+    assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{refused}");
+    let refused = repos
+        .groups
+        .create_group_if_absent(fx.owner_tenant, &group)
+        .await
+        .expect_err("no such agent");
+    assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{refused}");
+}
+
+/// An agent made coach-facing between a handler's check and its write is
+/// refused by the write itself (carnet#1931), whole: the group keeps its agent
+/// and its name, its rooms stay bound, and no group is created.
+#[tokio::test]
+async fn test_a_group_write_naming_a_coach_facing_agent_writes_nothing() {
+    let fx = Box::pin(setup_roster()).await;
+    let repos = &fx.res.common.repos;
+    let former = fx.created["agent_id"].as_str().unwrap().to_owned();
+    let coach_tool = system_agent(
+        &fx,
+        fx.owner_tenant,
+        "Roster desk",
+        &["roster", Agent::COACH_TOOL_TAG],
+    )
+    .await;
+    let room = conversation_on(
+        &fx,
+        fx.owner_id,
+        fx.owner_tenant,
+        &former,
+        Some(fx.group_id.as_str()),
+    )
+    .await;
+
+    let request: UpdateGroupRequest =
+        serde_json::from_value(json!({ "name": "Renamed", "agent_id": coach_tool })).unwrap();
+    let refused = repos
+        .groups
+        .update_group(&fx.group_id, fx.owner_tenant, &request, Some(fx.owner_id))
+        .await
+        .expect_err("a coach-facing agent never answers a group");
+    assert_eq!(refused.code, ErrorCode::InvalidInput, "{refused}");
+    assert!(refused.message.contains("coach-facing"), "{refused}");
+    let mut group = repos
+        .groups
+        .get_group(&fx.group_id, fx.owner_tenant)
+        .await
+        .unwrap()
+        .expect("the group exists");
+    assert_eq!(group.agent_id, former, "a refused change moves nothing");
+    assert_eq!(group.name, "Roster Club");
+    assert_eq!(
+        bound_agent(&fx, &room, fx.owner_id, fx.owner_tenant).await,
+        Some(former.clone()),
+        "a refused change unbinds no room"
+    );
+
+    group.id = Uuid::new_v4();
+    group.agent_id = coach_tool.clone();
+    let refused = repos
+        .groups
+        .create_group(fx.owner_tenant, &group)
+        .await
+        .expect_err("a coach-facing agent never answers a group");
+    assert_eq!(refused.code, ErrorCode::InvalidInput, "{refused}");
+    let refused = repos
+        .groups
+        .create_group_if_absent(fx.owner_tenant, &group)
+        .await
+        .expect_err("a coach-facing agent never answers a group");
+    assert_eq!(refused.code, ErrorCode::InvalidInput, "{refused}");
+    assert!(
+        repos
+            .groups
+            .get_group(&group.id.to_string(), fx.owner_tenant)
+            .await
+            .unwrap()
+            .is_none(),
+        "bug: a refused create left a group"
+    );
+
+    // A group already there is left alone, whatever agent the caller names.
+    group.agent_id = former.clone();
+    assert!(repos
+        .groups
+        .create_group_if_absent(fx.owner_tenant, &group)
+        .await
+        .unwrap());
+    group.agent_id = coach_tool;
+    assert!(!repos
+        .groups
+        .create_group_if_absent(fx.owner_tenant, &group)
+        .await
+        .unwrap());
+    assert_eq!(
+        repos
+            .groups
+            .get_group(&group.id.to_string(), fx.owner_tenant)
+            .await
+            .unwrap()
+            .expect("the group exists")
+            .agent_id,
+        former
+    );
 }

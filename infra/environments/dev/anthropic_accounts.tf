@@ -1,15 +1,20 @@
-# ABOUTME: Brings an API key secret of the anthropic tier, created by hand, under terraform
-# ABOUTME: An import block, so the apply adopts the existing secret and its real key instead of recreating it
+# ABOUTME: Takes the anthropic tier's third API key out of terraform without destroying its secret
+# ABOUTME: A removed block, so the apply forgets the secret instead of deleting it and its key versions
 #
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 #
-# The secret was created in Secret Manager by hand so the key could be stored
-# the moment it was minted; the resource now lives in the secrets module.
-# Without this block the first apply would try to create a secret that already
-# exists and fail with a 409. Once an apply has adopted it the block is inert
-# and can be deleted.
-import {
-  to = module.secrets.google_secret_manager_secret.anthropic_api_key_3
-  id = "projects/${var.project_id}/secrets/${var.service_name}-anthropic-api-key-phil"
+# The third key (the secret below, created by hand and adopted by an import
+# block) was rejected by Anthropic as an invalid x-api-key at every startup
+# probe, so the chain and the service no longer use it (2026-12-01). The
+# secret belongs to the account that minted it, so terraform lets go of it
+# rather than destroying it: deleting a secret also deletes every version.
+# Once an apply has dropped it from the state the block is inert and can be
+# deleted; the secret itself is deleted by hand, if ever.
+removed {
+  from = module.secrets.google_secret_manager_secret.anthropic_api_key_3
+
+  lifecycle {
+    destroy = false
+  }
 }

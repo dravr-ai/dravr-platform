@@ -240,9 +240,9 @@ export default function StoreScreen({
       });
       track({ name: 'feature_engaged', props: { feature: 'coach_installed' } });
     },
-    onError: (error: Error) => {
+    onError: (error) => {
       setInstalledAgent(null);
-      setActionError(error.message || t('app.failedAddAgent'));
+      setActionError(describeApiError(error, { t, fallbackKey: 'app.failedAddAgent' }));
     },
   });
 
@@ -256,9 +256,9 @@ export default function StoreScreen({
       setInstalledAgent(null);
       setSuccessMessage(t('app.agentRemovedFromLibrary'));
     },
-    onError: (error: Error) => {
+    onError: (error) => {
       setSuccessMessage(null);
-      setActionError(error.message || t('app.failedRemoveAgent'));
+      setActionError(describeApiError(error, { t, fallbackKey: 'app.failedRemoveAgent' }));
     },
   });
 
@@ -275,12 +275,12 @@ export default function StoreScreen({
       setInstalledAgent(null);
       onNavigate?.(homeConversationRoute(id));
     },
-    onError: (error: Error) => {
+    onError: (error) => {
       const cap = conversationCapOf(error);
       setActionError(
         cap
           ? t('chat.conversationLimitBody', { limit: cap.limit ?? '' })
-          : error.message || t('app.couldNotOpenChat'),
+          : describeApiError(error, { t, fallbackKey: 'app.couldNotOpenChat' }),
       );
     },
   });
@@ -318,8 +318,8 @@ export default function StoreScreen({
       setActionError(null);
       setDetailEditCoachId(copy.id);
     },
-    onError: (error: Error) => {
-      setActionError(error.message || t('app.failedUpdateAgent'));
+    onError: (error) => {
+      setActionError(describeApiError(error, { t, fallbackKey: 'app.failedUpdateAgent' }));
     },
   });
 
@@ -896,7 +896,7 @@ function CoachDetailView({
 
           {/* Install/remove failure */}
           {actionError && (
-            <Alert tone="error" className="border p-4">
+            <Alert tone="error" role="alert" className="border p-4">
               <p>{actionError}</p>
             </Alert>
           )}

@@ -212,6 +212,12 @@ pub const KEY_EMPTY_REPLY: &str = "messaging.empty_reply";
 /// Closes the status placeholder that would otherwise stay open forever.
 /// No format placeholders.
 pub const KEY_TURN_INTERRUPTED: &str = "messaging.turn_interrupted";
+/// Key: a live in-app turn is saved behind an older turn of its thread and
+/// will be answered there shortly.
+///
+/// Ends the turn's stream in place of a failure, so the athlete does not
+/// send the question again. No format placeholders.
+pub const KEY_TURN_QUEUED: &str = "messaging.turn_queued";
 /// Key: the turn was refused because no LLM tier can answer right now.
 ///
 /// Written as the assistant row that closes the refused turn. Unlike
@@ -879,6 +885,107 @@ pub const KEY_ROUTINES_EVENT_SWIMMING: &str = "routines.event.swimming";
 /// Key: the event phrase for a swim of a shortest time. `{0}` = the minutes.
 pub const KEY_ROUTINES_EVENT_SWIMMING_MIN: &str = "routines.event.swimming_min";
 
+// ── Unusual-break routine keys (carnet#1793) ──────────────────────────────
+
+/// Key: the consent card's heading. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_HEADING: &str = "routines.baseline.card.heading";
+/// Key: what the routine does. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_WHAT: &str = "routines.baseline.card.what";
+/// Key: what it reads: the dates of the athlete's sessions over the baseline's
+/// window, which it names in weeks. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_HOW: &str = "routines.baseline.card.how";
+/// Key: that on an unusual morning the check-in answers since the last session
+/// are read, and nothing else. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_DECLARED: &str = "routines.baseline.card.declared";
+/// Key: that this is profiling and stays off until turned on. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_PROFILING: &str = "routines.baseline.card.profiling";
+/// Key: how often it writes, and the weeks of training it needs first. No
+/// placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_EFFECT: &str = "routines.baseline.card.effect";
+/// Key: who sees the result and who writes it. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_WHO: &str = "routines.baseline.card.who";
+/// Key: how to stop it, and what stopping does. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_STOP: &str = "routines.baseline.card.stop";
+/// Key: where the athlete's rights are set out. `{0}` = the privacy policy's
+/// address.
+pub const KEY_ROUTINES_BASELINE_CARD_POLICY: &str = "routines.baseline.card.policy";
+/// Key: the button that grants. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_TURN_ON: &str = "routines.baseline.card.turn_on";
+/// Key: the button that declines. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_NO_THANKS: &str = "routines.baseline.card.no_thanks";
+/// Key: the line answering Turn on. `{0}` = the hour as `HH:00`, `{1}` = the
+/// athlete's zone.
+pub const KEY_ROUTINES_BASELINE_CARD_CONFIRMED: &str = "routines.baseline.card.confirmed";
+/// Key: the line answering No thanks. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_DECLINED: &str = "routines.baseline.card.declined";
+/// Key: the card shown while the routine is on. `{0}` = the hour as `HH:00`,
+/// `{1}` = the athlete's zone.
+pub const KEY_ROUTINES_BASELINE_CARD_STATUS_ON: &str = "routines.baseline.card.status_on";
+/// Key: the button that withdraws. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_TURN_OFF: &str = "routines.baseline.card.turn_off";
+/// Key: the button that leaves it on. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_KEEP_ON: &str = "routines.baseline.card.keep_on";
+/// Key: the line answering Turn off. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_TURNED_OFF: &str = "routines.baseline.card.turned_off";
+/// Key: the line answering Keep on. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_KEPT_ON: &str = "routines.baseline.card.kept_on";
+/// Key: the line refusing the card to an athlete who shares their training
+/// with a human coach. No placeholders.
+pub const KEY_ROUTINES_BASELINE_CARD_COACHED: &str = "routines.baseline.card.coached";
+/// Key: the first sentence of the card that offers to change a routine its
+/// recipient left unanswered. `{0}` = the routine's title, `{1}` = how many
+/// posts were counted.
+///
+/// Like every string of that card it carries no question mark: the card
+/// rides a routine's own post, and a question mark would make a reply that
+/// asked nothing read as a question.
+pub const KEY_ROUTINES_CHANGE_CARD_LEAD: &str = "routines.change.card.lead";
+/// Key: how to change a scheduled routine, by telling the agent. No
+/// placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_HOW: &str = "routines.change.card.how";
+/// Key: how to change a routine an activity fires. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_HOW_EVENT: &str = "routines.change.card.how_event";
+/// Key: the change card's Pause button. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_PAUSE: &str = "routines.change.card.pause";
+/// Key: the change card's Keep button. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_KEEP: &str = "routines.change.card.keep";
+/// Key: the change card's Delete button. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_DELETE: &str = "routines.change.card.delete";
+/// Key: the line answering Pause. `{0}` = the routine's title.
+pub const KEY_ROUTINES_CHANGE_CARD_PAUSED: &str = "routines.change.card.paused";
+/// Key: the line answering Delete. `{0}` = the routine's title.
+pub const KEY_ROUTINES_CHANGE_CARD_DELETED: &str = "routines.change.card.deleted";
+/// Key: the line answering Keep. No placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_KEPT: &str = "routines.change.card.kept";
+/// Key: the line answering Pause on a routine that is already paused. `{0}`
+/// = the routine's title.
+pub const KEY_ROUTINES_CHANGE_CARD_ALREADY_PAUSED: &str = "routines.change.card.already_paused";
+/// Key: the line answering a press on a change card that expired. No
+/// placeholders.
+pub const KEY_ROUTINES_CHANGE_CARD_EXPIRED: &str = "routines.change.card.expired";
+
+/// Key: the unusual-break message. `{0}` = the current break as a days phrase,
+/// `{1}` = the weeks of history, `{2}` = the longest earlier break as a days
+/// phrase, `{3}` = the last training day.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_MESSAGE: &str = "platform_post.baseline_nudge.message";
+/// Key: the unusual-break message for an athlete who never went a day without
+/// a session. `{0}` = the current break as a days phrase, `{1}` = the weeks of
+/// history, `{2}` = the last training day.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_MESSAGE_NO_BREAK: &str =
+    "platform_post.baseline_nudge.message_no_break";
+/// Key: a count of days, plural. `{0}` = the count.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_DAYS: &str = "platform_post.baseline_nudge.days";
+/// Key: one day. No placeholders.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_DAYS_ONE: &str = "platform_post.baseline_nudge.days_one";
+/// Key: the line saying how many days a week the athlete usually trains. `{0}`
+/// = the days.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_RATE: &str = "platform_post.baseline_nudge.rate";
+/// Key: that line for one day a week. No placeholders.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_RATE_ONE: &str = "platform_post.baseline_nudge.rate_one";
+/// Key: the message's closing lines: a count and no judgement, and how to
+/// stop. No placeholders.
+pub const KEY_PLATFORM_POST_BASELINE_NUDGE_CLOSE: &str = "platform_post.baseline_nudge.close";
+
 /// Key: the days phrase of a routine that fires every day. No placeholders.
 pub const KEY_ROUTINES_DAYS_EVERY_DAY: &str = "routines.days.every_day";
 /// Key: the days phrase of a routine that fires Monday to Friday. No
@@ -1322,6 +1429,15 @@ pub const KEY_PILLARS_START_FAILED: &str = "commands.pillars.start_failed";
 /// Key: the pillars walk's wrap-up — how many of the pillars its audience may
 /// hear are covered. Format placeholders: `{0}` covered, `{1}` pillars.
 pub const KEY_PILLARS_COMPLETED: &str = "commands.pillars.completed";
+/// Key: a walk wrap-up's offer to start on the requests the walk deferred.
+///
+/// It takes the place of the walk's own closing question (carnet#1938).
+/// Format placeholder: `{0}` the requests, in the agent's few words, joined
+/// by "; ".
+pub const KEY_WALK_PARKED_OFFER: &str = "commands.walk_parked.offer";
+/// Key: the quick reply that accepts [`KEY_WALK_PARKED_OFFER`], sent as the
+/// athlete's own words when tapped.
+pub const KEY_WALK_PARKED_ACCEPT: &str = "commands.walk_parked.accept";
 /// Key: `/reset` note appended when the reset ended an in-progress profile walk.
 pub const KEY_RESET_WALK_INTERRUPTED: &str = "commands.reset.walk_interrupted";
 /// Key: the word a freshly opened conversation is named after.

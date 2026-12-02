@@ -760,7 +760,8 @@ impl PersonalBests {
                     run,
                     result.distance,
                     result.elapsed_seconds,
-                );
+                )
+                .await;
             }
         }
         self.repo
@@ -776,7 +777,7 @@ impl PersonalBests {
     }
 
     /// Send the one "new personal record" notice a beaten best owes.
-    fn announce(
+    async fn announce(
         &self,
         user_id: Uuid,
         tenant_id: TenantId,
@@ -800,7 +801,8 @@ impl PersonalBests {
                 distance,
                 &format_effort_time(elapsed_seconds),
                 transport_policy,
-            );
+            )
+            .await;
         }
     }
 }

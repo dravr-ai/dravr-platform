@@ -205,7 +205,7 @@ async fn a_group_without_a_digest_mode_reads_off_until_an_update_sets_one() {
     };
     let updated = repos
         .groups
-        .update_group(&group_id, tenant_id, &set_managers)
+        .update_group(&group_id, tenant_id, &set_managers, None)
         .await
         .unwrap()
         .expect("the group is updated");
@@ -218,7 +218,7 @@ async fn a_group_without_a_digest_mode_reads_off_until_an_update_sets_one() {
     };
     let renamed = repos
         .groups
-        .update_group(&group_id, tenant_id, &rename)
+        .update_group(&group_id, tenant_id, &rename, None)
         .await
         .unwrap()
         .expect("the group is updated");

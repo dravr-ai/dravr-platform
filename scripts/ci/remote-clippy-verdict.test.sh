@@ -126,6 +126,20 @@ if git -C "$dir" ls-files --error-unmatch untracked.txt >/dev/null 2>&1; then
   fail "the untracked file was staged"
 else pass "the untracked file stays untracked"; fi
 
+echo "  case 9: a pushed branch's CLEAN, taken from its upstream as prepare sends it, records"
+dir="$(make_repo)"
+git -C "$dir" push -q -u origin HEAD:feature 2>/dev/null
+printf 'unpushed\n' >>"$dir/work.txt"
+git -C "$dir" commit -qam "unpushed"
+sha="$(v "$dir" patch "$(git -C "$dir" rev-parse origin/feature)" | sha256)"
+v "$dir" sent "$sha" workspace
+if v "$dir" record "$sha" workspace >/dev/null 2>&1; then pass "the upstream-based patch records"
+else fail "the upstream-based patch records"; fi
+expect_check "check passes on that tree" "$dir" 0 "cloud clippy CLEAN (workspace)"
+printf 'later\n' >>"$dir/work.txt"
+git -C "$dir" commit -qam "later"
+expect_check "a later edit still invalidates it" "$dir" 1 "is not HEAD's tree"
+
 echo ""
 if [ "$failures" -ne 0 ]; then
   echo "❌ remote-clippy-verdict.test.sh: $failures case(s) failed"

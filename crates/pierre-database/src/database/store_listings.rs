@@ -16,7 +16,10 @@ use uuid::Uuid;
 
 use super::agents::row_to_agent;
 use super::Database;
-use crate::repositories::agents::AgentsRepository;
+use crate::repositories::agents::reference::{agent_reference_error, agent_write_error};
+use crate::repositories::agents::release::coach_tool_tagged;
+use crate::repositories::agents::{AgentsRepository, END_SELF_JOINS_SQL};
+use crate::repositories::seeder::AGENT_INSTALL_COUNT_RESYNC;
 use crate::repositories::store_listings::{
     agent_columns_aliased, agent_with_listing_from_row, agent_with_listing_select,
     coach_tool_exclusion, column, contains_pattern, ensure_catalogue_handle,

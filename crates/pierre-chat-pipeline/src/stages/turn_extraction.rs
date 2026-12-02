@@ -1,18 +1,21 @@
-// ABOUTME: Fires the post-turn memory extraction for a finished turn, stamped with the onboarding pillar when one applies
+// ABOUTME: Fires the post-turn learning job (facts, and the reply's advice when owed), stamped with the onboarding pillar when one applies
 // ABOUTME: Kept as its own stage so the pipeline root stays under the file-size ceiling
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use dravr_tronc::dates::Timestamp;
 use pierre_providers::ai_scope;
 use std::sync::Arc;
 
-use pierre_core::constants::oauth_providers::names_kept_out_source;
+use pierre_core::constants::oauth_providers::{kept_out_of_ai_memory, names_kept_out_source};
 use pierre_core::models::TenantId;
 use pierre_database::database::ConversationRecord;
+use pierre_services::advice_capture::HeuristicGatedLlmExtraction;
 use pierre_services::memory_dedup::DedupConfig;
 use pierre_services::memory_extraction::{
-    spawn_extract_for_turn, ExtractionJobPayload, SpawnedExtractionRequest,
+    spawn_extract_for_turn, AdviceSink, ExtractionJobPayload, ExtractionJobRunner,
+    SpawnedExtractionRequest,
 };
 use tracing::debug;
 
@@ -58,6 +61,56 @@ impl ExtractionTenants {
     }
 }
 
+/// Stand-in for the agent reply on a turn that served data kept out of the
+/// agent's memory ([`KEPT_OUT_OF_AI_MEMORY`]).
+///
+/// The reply drew on that data, so it never reaches the extractor; the
+/// athlete's message is theirs and is extracted with this marker in the
+/// reply's place, the split `WITHHELD_REPLY_TRANSCRIPT_MARKER` makes for a
+/// withheld reply.
+///
+/// [`KEPT_OUT_OF_AI_MEMORY`]: pierre_core::constants::oauth_providers::KEPT_OUT_OF_AI_MEMORY
+const KEPT_OUT_REPLY_TRANSCRIPT_MARKER: &str =
+    "(kept out — the agent's reply for this turn drew on data kept out of its \
+     memory; extract only from the user turn above)";
+
+/// What one turn's extraction reads of the reply, and what its facts name.
+#[derive(Debug, PartialEq, Eq)]
+struct LearnedFrom<'reply> {
+    /// The reply the extractor reads beside the athlete's message.
+    reply: &'reply str,
+    /// The AI-consent keys every fact the pass writes names.
+    ai_consent_sources: Vec<String>,
+}
+
+/// What a turn that served `served` may learn from.
+///
+/// A turn that served data kept out of the agent's memory — Garmin's, whose
+/// agreement bars building an AI knowledge base from it (v9 §15.11(c),
+/// carnet#1158) — learns from the athlete's own message alone. Their words are
+/// not derived from that data (Phil, 2026-12-01, carnet#1921), so the facts
+/// drawn from them do not name its key; the reply is, so the extractor reads
+/// [`KEPT_OUT_REPLY_TRANSCRIPT_MARKER`] in its place (no advice is captured
+/// from it either: `follow_through::advice_is_owed`). Dropping the whole turn
+/// instead would drop every guided-walk answer it carries, and the walk would
+/// never advance.
+fn learned_from(reply: &str, served: Vec<String>) -> LearnedFrom<'_> {
+    if !names_kept_out_source(&served) {
+        return LearnedFrom {
+            reply,
+            ai_consent_sources: served,
+        };
+    }
+    debug!(sources = ?served, "the turn served data kept out of AI memory: only the athlete's message is extracted");
+    LearnedFrom {
+        reply: KEPT_OUT_REPLY_TRANSCRIPT_MARKER,
+        ai_consent_sources: served
+            .into_iter()
+            .filter(|key| !kept_out_of_ai_memory(key))
+            .collect(),
+    }
+}
+
 /// The finished turn one extraction reads.
 pub(crate) struct ExtractedTurn<'a> {
     /// Shared pipeline context.
@@ -78,6 +131,10 @@ pub(crate) struct ExtractedTurn<'a> {
     pub answered: Option<GuidedTarget>,
     /// Whether `save_training_plan` ran on the turn.
     pub plan_was_saved: bool,
+    /// The reply is advice the agent gave the athlete, which the same job
+    /// captures as pending playbook advice after the facts
+    /// (`follow_through::advice_is_owed`). Never on a platform reply.
+    pub capture_advice: bool,
 }
 
 /// Fire the Tier 2 background fact extraction for a completed turn, stamping the
@@ -108,33 +165,42 @@ pub(crate) async fn spawn_turn_extraction(turn: ExtractedTurn<'_>) {
         assistant_message_id,
         answered,
         plan_was_saved,
+        capture_advice,
     } = turn;
     if !standing.files_on_sender_after_reads(&input.user_id) {
         debug!(seat = ?standing.seat, "the turn is not about its sender: nothing it says is extracted");
         return;
     }
-    // A turn drawn from data kept out of the agent's memory files nothing:
-    // Garmin's agreement bars building an AI knowledge base from its data
-    // (v9 §15.11(c), carnet#1158). What it served names the key.
-    let ai_consent_sources = ai_scope::derived_consent_sources();
-    if names_kept_out_source(&ai_consent_sources) {
-        debug!(sources = ?ai_consent_sources, "the turn served data kept out of AI memory: no fact is extracted");
-        return;
-    }
+    let LearnedFrom {
+        reply: assistant_reply,
+        ai_consent_sources,
+    } = learned_from(assistant_reply, ai_scope::derived_consent_sources());
     let (pillar, source, force_kind) = extraction_params_or_default(answered);
     let tenants = ExtractionTenants::for_turn(input);
     // The de-dup tunables are read per turn, so a harness config save reaches
     // the next extraction without a deploy.
     let memory_config = ctx.harness_config_registry.current_memory();
-    spawn_extract_for_turn(
-        Arc::clone(&ctx.repos.memory),
-        Arc::clone(&ctx.repos.memory_extraction_jobs),
-        usage_sink(ctx),
-        ctx.chat_provider.as_ref().map(Arc::clone),
-        DedupConfig {
+    let runner = ExtractionJobRunner {
+        memory_repo: Arc::clone(&ctx.repos.memory),
+        jobs: Arc::clone(&ctx.repos.memory_extraction_jobs),
+        usage: usage_sink(ctx),
+        dedup: DedupConfig {
             candidate_limit: memory_config.dedup_candidate_limit as usize,
         },
-        ctx.memory_extraction_prompt.clone(),
+        system_prompt: ctx.memory_extraction_prompt.clone(),
+        // The v1 strategy; swapping it (see `DRAVR-BACKLOG.md`) is a
+        // one-line change here and in the resume sweep's wiring once a config
+        // selector exists.
+        advice: AdviceSink {
+            playbooks: Arc::clone(&ctx.repos.playbooks),
+            strategy: Arc::new(HeuristicGatedLlmExtraction::new(Arc::clone(
+                &ctx.prompt_registry,
+            ))),
+        },
+    };
+    spawn_extract_for_turn(
+        runner,
+        ctx.chat_provider.as_ref().map(Arc::clone),
         SpawnedExtractionRequest {
             tenant_id: tenants.facts,
             usage_tenant_id: tenants.usage,
@@ -155,7 +221,9 @@ pub(crate) async fn spawn_turn_extraction(turn: ExtractedTurn<'_>) {
                 conversation_id: Some(input.conversation_id.clone()),
                 turn_id: Some(input.turn_id),
                 ai_consent_sources,
+                capture_advice,
             },
+            recorded_at: Timestamp::now(),
         },
     )
     .await;
@@ -164,6 +232,49 @@ pub(crate) async fn spawn_turn_extraction(turn: ExtractedTurn<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_core::constants::oauth_providers::{GARMIN, WHOOP};
+
+    const REPLY: &str = "Ta sortie de 187 km domine ta semaine.";
+
+    #[test]
+    fn a_turn_serving_no_kept_out_data_learns_from_the_whole_turn() {
+        let served = vec![WHOOP.to_owned()];
+
+        assert_eq!(
+            learned_from(REPLY, served.clone()),
+            LearnedFrom {
+                reply: REPLY,
+                ai_consent_sources: served,
+            },
+            "bug: a turn serving no kept-out data is extracted whole, naming every consent it served"
+        );
+    }
+
+    #[test]
+    fn a_garmin_turn_learns_from_the_athletes_message_alone() {
+        // carnet#1921: dropping the whole turn would drop every guided-walk
+        // answer of a Garmin athlete, so their walks would never advance.
+        let learned = learned_from(REPLY, vec![GARMIN.to_owned(), WHOOP.to_owned()]);
+
+        assert_eq!(
+            learned,
+            LearnedFrom {
+                reply: KEPT_OUT_REPLY_TRANSCRIPT_MARKER,
+                // The athlete's words are not Garmin's; another consent the
+                // turn served still binds what it files.
+                ai_consent_sources: vec![WHOOP.to_owned()],
+            },
+            "bug: a Garmin turn hands the extractor the marker, never the reply, and its facts name no Garmin consent"
+        );
+    }
+
+    #[test]
+    fn the_kept_out_marker_scopes_extraction_to_the_user_turn() {
+        assert!(
+            KEPT_OUT_REPLY_TRANSCRIPT_MARKER.contains("only from the user turn"),
+            "the marker must scope extraction to the user turn"
+        );
+    }
 
     #[test]
     fn a_room_turn_stamps_facts_at_home_and_bills_the_conversation() {

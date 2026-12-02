@@ -29,8 +29,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use futures_util::stream;
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
-use pierre_chat_pipeline::stages::persistence::persist_assistant_response;
+use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
+use pierre_chat_pipeline::stages::persistence::{
+    get_conversation_history, persist_assistant_response,
+};
 use pierre_chat_pipeline::{
     InputSource, PipelineHooks, QuotaState, ReplyBlock, SurfaceId, SurfaceProfile, SurfaceRequest,
     TurnInput, TurnOrigin,
@@ -44,11 +46,11 @@ use pierre_core::llm::{
 use pierre_core::models::agents::{AgentCategory, CreateAgentRequest};
 use pierre_core::models::{
     AddMessageParams, ConnectionType, ConversationSubject, ConversationTurnId, DataSource,
-    DeviceType, MessageRecord, StoredRecoveryMetrics, TenantId,
+    DeviceType, MessageRecord, StoredRecoveryMetrics, TenantId, NOTICE_FINISH_REASON,
 };
 use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
-use pierre_database::repositories::{NewSubjectConversation, SubjectThreads};
+use pierre_database::repositories::{MemberReplay, NewSubjectConversation, SubjectThreads};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::platform_post::{
     PipelinePlatformPost, PlatformPost, PlatformPostRequest, PostAccess, PostSurface,
@@ -266,6 +268,11 @@ async fn seed_whoop_morning(resources: &ServerContext, user_id: Uuid, tenant_id:
 /// Post `INSTRUCTION` into the fixture's in-app thread through the production
 /// pipeline post.
 async fn post(fx: &Fixture) -> Option<MessageRecord> {
+    post_stored_as(fx, StoredAs::Turn).await
+}
+
+/// [`post`], its rows kept as `stored_as` says.
+async fn post_stored_as(fx: &Fixture, stored_as: StoredAs) -> Option<MessageRecord> {
     PipelinePlatformPost::new(Arc::downgrade(&fx.resources))
         .post(PlatformPostRequest {
             user_id: fx.user_id,
@@ -278,6 +285,8 @@ async fn post(fx: &Fixture) -> Option<MessageRecord> {
             findings: None,
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
+            stored_as,
+            closing: None,
         })
         .await
         .ok()
@@ -363,6 +372,123 @@ async fn a_grounded_post_is_stored_once_unread_and_reported_as_a_platform_answer
     let delivered = only(&events, "chat.answer_delivered");
     assert_eq!(delivered.field("origin"), "platform");
     assert_eq!(delivered.field("grounded"), "true");
+}
+
+/// What the model is given of the fixture's thread on its next turn, as
+/// every coaching turn loads it.
+async fn prompt_history(fx: &Fixture) -> Vec<MessageRecord> {
+    get_conversation_history(
+        fx.resources.common.repos.chat.as_ref(),
+        &fx.conversation_id,
+        &fx.user_id.to_string(),
+        fx.tenant_id,
+        50,
+        MemberReplay::about_nobody(),
+    )
+    .await
+    .unwrap()
+}
+
+/// The thread's tool-round rows, `tool_call` and `tool_result` (a round's
+/// result is stored only when something is left of it once its scaffolding
+/// is stripped).
+fn tool_round(rows: &[MessageRecord]) -> Vec<&MessageRecord> {
+    rows.iter()
+        .filter(|row| row.role == "tool_call" || row.role == "tool_result")
+        .collect()
+}
+
+/// carnet#1937: a post kept as a notice, as a coach's morning brief is, is
+/// stored and shown like any post, yet its reply and the tool round it read
+/// from are each stamped as a notice, so no later turn's prompt history holds
+/// any of them.
+#[tokio::test]
+async fn a_post_stored_as_a_notice_stamps_its_reply_and_tool_round_and_reaches_no_later_prompt() {
+    let fx = fixture(ScriptedModel::reads_recovery_then(GROUNDED_ANSWER), true).await;
+
+    let posted = post_stored_as(&fx, StoredAs::Notice)
+        .await
+        .expect("bug: a grounded post kept as a notice was not posted");
+
+    let rows = rows(&fx).await;
+    let reply = rows
+        .iter()
+        .find(|row| row.id == posted.id)
+        .unwrap_or_else(|| panic!("bug: the thread does not list the notice's reply: {rows:?}"));
+    assert_eq!(
+        reply.finish_reason.as_deref(),
+        Some(NOTICE_FINISH_REASON),
+        "bug: the notice's reply is not stored as a notice"
+    );
+    assert!(
+        reply.content.contains("71%"),
+        "bug: the stored notice is not the model's reply: {}",
+        reply.content
+    );
+    let round = tool_round(&rows);
+    assert!(
+        round.iter().any(|row| row.role == "tool_call"),
+        "premise: the recovery read is kept with the notice as its tool round: {rows:?}"
+    );
+    for row in round {
+        assert_eq!(
+            row.finish_reason.as_deref(),
+            Some(NOTICE_FINISH_REASON),
+            "bug: the notice's {} row is not stored as a notice",
+            row.role
+        );
+    }
+    let history = prompt_history(&fx).await;
+    assert!(
+        history.is_empty(),
+        "bug: a later turn's prompt history holds the notice's rows: {history:?}"
+    );
+}
+
+/// The control for carnet#1937: a post kept as a turn, as every post but the
+/// brief is, stores the model's own finish reason on its reply and none of a
+/// notice's on its tool round, and a later turn's prompt history holds them.
+#[tokio::test]
+async fn a_post_stored_as_a_turn_keeps_the_models_finish_reason_and_replays() {
+    let fx = fixture(ScriptedModel::reads_recovery_then(GROUNDED_ANSWER), true).await;
+
+    let posted = post_stored_as(&fx, StoredAs::Turn)
+        .await
+        .expect("bug: a grounded post kept as a turn was not posted");
+
+    let rows = rows(&fx).await;
+    let reply = rows
+        .iter()
+        .find(|row| row.id == posted.id)
+        .unwrap_or_else(|| panic!("bug: the thread does not list the post's reply: {rows:?}"));
+    assert_eq!(
+        reply.finish_reason.as_deref(),
+        Some("stop"),
+        "bug: the post's reply does not keep the model's own finish reason"
+    );
+    let round = tool_round(&rows);
+    assert!(
+        round.iter().any(|row| row.role == "tool_call"),
+        "premise: the recovery read is kept with the post as its tool round: {rows:?}"
+    );
+    for row in round {
+        assert_ne!(
+            row.finish_reason.as_deref(),
+            Some(NOTICE_FINISH_REASON),
+            "bug: the {} row of a post kept as a turn is stored as a notice",
+            row.role
+        );
+    }
+    let history = prompt_history(&fx).await;
+    assert!(
+        history.iter().any(|row| row.id == posted.id),
+        "bug: a later turn's prompt history does not hold the post's reply: {history:?}"
+    );
+    assert_eq!(
+        history.len(),
+        rows.len(),
+        "bug: a later turn's prompt history does not hold every row of the post: {history:?}"
+    );
 }
 
 /// A reply with nothing of the athlete's in front of it is not worth speaking
@@ -638,6 +764,8 @@ async fn a_stored_post_ends_on_at_most_three_ranked_use_cases() {
             findings: None,
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
+            stored_as: StoredAs::Turn,
+            closing: None,
         })
         .await
         .expect("a reply grounded in the athlete's recovery is posted");
@@ -787,6 +915,8 @@ async fn post_as_routine(fx: &Fixture) -> Option<MessageRecord> {
             findings: None,
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
+            stored_as: StoredAs::Turn,
+            closing: None,
         })
         .await
         .ok()

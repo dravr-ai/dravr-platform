@@ -293,8 +293,8 @@ export default function HarnessConfigTab() {
             <p className="mt-1 text-sm text-on-surface-variant">
               Tunables for conversation compaction and response text guardrails,
               one document for every tenant. A save applies at once on the
-              instance that took it and reaches every other instance within its
-              settings poll (30 seconds unless
+              instance that took it and reaches every other instance on the
+              first request it serves once its copy is 30 seconds old (unless
               PIERRE_SETTINGS_POLL_INTERVAL_SECS says otherwise), with no
               restart.
             </p>

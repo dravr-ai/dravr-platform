@@ -27,7 +27,9 @@
 use anyhow::Result;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, ErrorCode};
-use pierre_core::models::{Tenant, TenantId, User, UserStatus};
+use pierre_core::models::agents::CreateAgentRequest;
+use pierre_core::models::groups::{GroupDigestMode, GroupRespondMode};
+use pierre_core::models::{CoachingGroup, Tenant, TenantId, User, UserStatus};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::permissions::UserRole;
 use pierre_tool_runtime::protocols::ProtocolError;
@@ -529,6 +531,60 @@ async fn test_admin_delete_system_agent_happy_path() -> Result<()> {
     Ok(())
 }
 
+/// A group runs the agent: the refusal reaches the admin as the request error
+/// it is, with its reason, not as an internal failure (carnet#1928).
+#[tokio::test]
+async fn test_admin_delete_system_agent_a_group_runs_says_why() -> Result<()> {
+    let executor = create_admin_test_executor().await?;
+    let (admin_id, tenant) = create_admin_user(&executor).await?;
+    let agent_id = create_system_agent(&executor, admin_id, &tenant, "Group's agent").await?;
+    let tenant_id = TenantId::parse_str(&tenant)?;
+    let now = Timestamp::now();
+    executor
+        .resources
+        .repos()
+        .groups
+        .create_group(
+            tenant_id,
+            &CoachingGroup {
+                id: Uuid::new_v4(),
+                tenant_id: tenant.clone(),
+                name: "Admin crew".to_owned(),
+                description: None,
+                agent_id: agent_id.clone(),
+                owner_id: admin_id,
+                coach_user_id: None,
+                peer_data_sharing: false,
+                respond_mode: GroupRespondMode::default(),
+                digest_mode: GroupDigestMode::Off,
+                max_members: 10,
+                is_active: true,
+                channel_type: None,
+                channel_chat_id: None,
+                chat_connection: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await?;
+
+    let err = executor
+        .execute_tool(make_request(
+            "admin_delete_system_agent",
+            json!({ "agent_id": agent_id }),
+            admin_id,
+            &tenant,
+        ))
+        .await
+        .expect_err("a group still runs the agent");
+    assert!(
+        matches!(&err, ProtocolError::InvalidParameters(reason)
+            if reason.contains("A coaching group still runs on this agent")),
+        "bug: the refusal lost its reason: {err:?}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn test_admin_delete_system_agent_not_found() -> Result<()> {
     let executor = create_admin_test_executor().await?;
@@ -674,6 +730,60 @@ async fn test_admin_unassign_agent_happy_path() -> Result<()> {
         unassign.success,
         "unassign should succeed: {:?}",
         unassign.error
+    );
+    Ok(())
+}
+
+/// The tool ends an access to a system agent of the admin's tenant only, as the
+/// console does: an access to a user's own agent is not the admin's to end.
+#[tokio::test]
+async fn test_admin_unassign_agent_refuses_an_agent_that_is_not_a_system_agent() -> Result<()> {
+    let executor = create_admin_test_executor().await?;
+    let (admin_id, tenant) = create_admin_user(&executor).await?;
+    let (member_id, _) = create_regular_user(&executor).await?;
+    let tenant_id = TenantId::parse_str(&tenant)?;
+    let repos = executor.resources.repos();
+    repos.users.update_tenant_id(member_id, tenant_id).await?;
+    let request: CreateAgentRequest = serde_json::from_value(json!({
+        "title": "Private",
+        "system_prompt": "Mine.",
+        "category": "training",
+        "tags": [],
+    }))?;
+    let agent_id = repos
+        .agents
+        .create(admin_id, tenant_id, &request)
+        .await?
+        .id
+        .to_string();
+    assert!(
+        repos
+            .agents
+            .assign_agent(&agent_id, member_id, admin_id)
+            .await?
+    );
+
+    let err = executor
+        .execute_tool(make_request(
+            "admin_unassign_agent",
+            json!({ "agent_id": agent_id, "user_id": member_id.to_string() }),
+            admin_id,
+            &tenant,
+        ))
+        .await
+        .expect_err("not a system agent");
+    assert!(
+        matches!(&err, ProtocolError::InvalidParameters(reason)
+            if reason.contains("System agent not found")),
+        "{err:?}"
+    );
+    assert!(
+        repos
+            .agents
+            .get_by_id(&agent_id, member_id, tenant_id)
+            .await?
+            .is_some(),
+        "bug: the refused call ended the access"
     );
     Ok(())
 }

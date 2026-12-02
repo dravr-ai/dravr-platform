@@ -67,6 +67,8 @@ pub(crate) mod history_scope;
 pub mod introduction;
 pub mod memory;
 pub mod onboarding;
+/// What the athlete asked for mid-walk, lifted out of the reply's `dravr-parked` fence (carnet#1938).
+pub(crate) mod parked_requests;
 /// Peer-mention grounding: a turn naming a roster member fetches their data.
 pub mod peer_grounding;
 pub mod persistence;

@@ -11,6 +11,8 @@ const CUSTOM: RoutineControls = { pause: true, resume: true, days: true, hour: t
 const AFTER_ACTIVITY: RoutineControls = { ...CUSTOM, days: false, hour: false, event: true };
 const BRIEF: RoutineControls = { pause: true, resume: true, days: false, hour: true, event: false, instruction: false, push: false, delete: false };
 const CHECK_IN: RoutineControls = { pause: true, resume: false, days: false, hour: false, event: false, instruction: false, push: false, delete: false };
+/** The unusual-break routine: a pause, an hour while it is on, a delete, and never a resume. */
+const NUDGE: RoutineControls = { pause: true, resume: false, days: false, hour: true, event: false, instruction: false, push: false, delete: true };
 
 /** A routine with the pause and resume its state allows, as the server answers them: one or the other, never both. */
 function inState(routine: RoutineItem): RoutineItem {
@@ -43,6 +45,7 @@ function item(over: Partial<RoutineItem> & Pick<RoutineItem, 'id' | 'kind'>): Ro
     controls: CUSTOM,
     last_run: null,
     next_run: null,
+    standing_by: false,
     ...over,
   });
 }
@@ -131,16 +134,38 @@ export function coachRoutines(): RoutineItem[] {
   ];
 }
 
+/**
+ * A self-coached athlete's list with the unusual-break routine (carnet#1793):
+ * on by default, or as `over` says (paused, or standing by while they share
+ * with a human coach).
+ */
+export function nudgeRoutines(over: Partial<RoutineItem> = {}): RoutineItem[] {
+  const hourMoves = (over.state ?? 'active') === 'active';
+  return [
+    ...builtInRoutines(),
+    item({
+      id: 'r-nudge',
+      kind: 'baseline_nudge',
+      hour: 9,
+      controls: { ...NUDGE, hour: hourMoves },
+      last_run: { ran_at: ago(2), outcome: 'empty' },
+      ...over,
+    }),
+  ];
+}
+
 /** An athlete's list before they have built anything: the check-in alone. */
 export function builtInRoutines(): RoutineItem[] {
   return populatedRoutines().filter((routine) => routine.kind === 'check_in');
 }
 
-function listOf(routines: RoutineItem[]): RoutineList {
+function listOf(routines: RoutineItem[], selfCoached = false): RoutineList {
   return {
     routines,
     active_custom: routines.filter((routine) => routine.kind === 'custom' && routine.state === 'active').length,
     max_active_custom: MAX_ACTIVE,
+    // One is on offer to an athlete no human coach reads, until they have one.
+    baseline_available: selfCoached && !routines.some((routine) => routine.kind === 'baseline_nudge'),
   };
 }
 
@@ -153,15 +178,23 @@ export interface RoutineCalls {
 /**
  * Serve `/api/routines` over a list held in memory: a PATCH answers the
  * routine with the change applied, a resume past the limit is refused with
- * 409 `routine_limit`, and a DELETE removes a user-built routine.
+ * 409 `routine_limit`, and a DELETE removes a user-built routine. The
+ * unusual-break routine is paused and deleted as the server does it, and a
+ * resume of it is refused with 409 `needs_card`. `selfCoached` says the
+ * athlete could turn one on, so a list without one offers it.
  */
-export async function mockRoutines(page: Page, start: RoutineItem[], cadence: string | null = 'three_per_week'): Promise<RoutineCalls> {
+export async function mockRoutines(
+  page: Page,
+  start: RoutineItem[],
+  cadence: string | null = 'three_per_week',
+  selfCoached = false,
+): Promise<RoutineCalls> {
   let routines = start;
   const calls: RoutineCalls = { patched: [], deleted: [] };
   const json = (status: number, body: unknown) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
   await page.route('**/api/me/check-in', (route) => route.fulfill(json(200, { cadence })));
-  await page.route('**/api/routines', (route) => route.fulfill(json(200, listOf(routines))));
+  await page.route('**/api/routines', (route) => route.fulfill(json(200, listOf(routines, selfCoached))));
   await page.route('**/api/routines/*', async (route, request) => {
     const id = decodeURIComponent(new URL(request.url()).pathname.split('/').pop() ?? '');
     const current = routines.find((routine) => routine.id === id);
@@ -179,8 +212,15 @@ export async function mockRoutines(page: Page, start: RoutineItem[], cadence: st
         json(409, { code: 'ResourceLocked', message: 'routine limit', details: { reason: 'routine_limit', active, max: MAX_ACTIVE } }),
       );
     }
+    if (body.paused === false && current.kind === 'baseline_nudge') {
+      return route.fulfill(json(409, { code: 'ResourceLocked', message: 'needs a card', details: { reason: 'needs_card' } }));
+    }
     const customControls = current.trigger === 'activity' ? AFTER_ACTIVITY : CUSTOM;
-    const kindControls = current.kind === 'custom' ? customControls : current.kind === 'morning_brief' ? BRIEF : CHECK_IN;
+    const builtInControls = current.kind === 'morning_brief' ? BRIEF : CHECK_IN;
+    // Paused, the unusual-break routine has no hour to move: a new card turns it back on.
+    const nudgeControls = { ...NUDGE, hour: body.paused === undefined ? current.state === 'active' : !body.paused };
+    const kindControls =
+      current.kind === 'custom' ? customControls : current.kind === 'baseline_nudge' ? nudgeControls : builtInControls;
     const next: RoutineItem = inState({
       ...current,
       controls: kindControls,

@@ -56,7 +56,6 @@ use pierre_memory::playbooks::{LabelSource, OutcomeLabel, OutcomeMetric, Pending
 use pierre_providers::ai_scope;
 use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
 use serde::Deserialize;
-use tokio_util::task::TaskTracker;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -439,22 +438,20 @@ async fn run_judge(
 /// is logged, never propagated. Needs the shared [`ChatProvider`] singleton for
 /// the LLM judge; without it, ambiguous cases fall back to the data heuristic.
 /// `provider_terms` (the provider registry) governs what the judge may see,
-/// `cageux` scores a history recomputed without withheld sessions, and the
-/// judge's `llm_usage` rows are written on `usage_writes`.
+/// and `cageux` scores a history recomputed without withheld sessions.
 pub fn spawn_outcome_evaluator(
     repos: Arc<RepositoryRegistry>,
     chat_provider: Option<Arc<ChatProvider>>,
     prompt_registry: Arc<PromptRegistry>,
     provider_terms: Arc<dyn ProviderTerms>,
     cageux: Arc<CageuxConfigRegistry>,
-    usage_writes: TaskTracker,
 ) {
     let interval_secs = env::var(OUTCOME_EVAL_INTERVAL_ENV_VAR)
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(DEFAULT_OUTCOME_EVAL_INTERVAL_SECS);
     let ledger = Arc::clone(&repos.worker_runs);
-    let usage = LlmUsageSink::new(Arc::clone(&repos.llm_usage), usage_writes);
+    let usage = LlmUsageSink::new(Arc::clone(&repos.llm_usage));
     spawn_periodic(
         "outcome evaluator",
         Duration::from_secs(interval_secs),
@@ -740,10 +737,7 @@ mod tests {
     async fn judge_reads(fx: &Athlete, advice: &PendingAdvice) -> (AdviceResolution, Vec<String>) {
         let (judge, asked) = RecordingJudge::wired();
         let algorithms = AlgorithmConfig::default();
-        let usage = LlmUsageSink::new(
-            Arc::clone(&fx.db.repositories().llm_usage),
-            TaskTracker::new(),
-        );
+        let usage = LlmUsageSink::new(Arc::clone(&fx.db.repositories().llm_usage));
         let inputs = SweepInputs {
             repos: fx.db.repositories(),
             chat_provider: Some(&judge),
@@ -880,10 +874,7 @@ mod tests {
         let fx = athlete().await;
         let advice = whoop_advice(&fx).await;
         let algorithms = AlgorithmConfig::default();
-        let usage = LlmUsageSink::new(
-            Arc::clone(&fx.db.repositories().llm_usage),
-            TaskTracker::new(),
-        );
+        let usage = LlmUsageSink::new(Arc::clone(&fx.db.repositories().llm_usage));
         let inputs = SweepInputs {
             repos: fx.db.repositories(),
             chat_provider: None,
@@ -1084,10 +1075,7 @@ mod tests {
             )),
         );
         let algorithms = AlgorithmConfig::default();
-        let usage = LlmUsageSink::new(
-            Arc::clone(&fx.db.repositories().llm_usage),
-            TaskTracker::new(),
-        );
+        let usage = LlmUsageSink::new(Arc::clone(&fx.db.repositories().llm_usage));
         let inputs = SweepInputs {
             repos: fx.db.repositories(),
             chat_provider: Some(&judge),

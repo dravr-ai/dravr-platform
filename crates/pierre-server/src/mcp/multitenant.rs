@@ -52,13 +52,14 @@ use crate::routes::user_routines::UserRoutinesRoutes;
 use crate::routes::{
     agent_proposals, agent_write, calendar_preference::CalendarPreferenceRoutes,
     check_in::CheckInRoutes, coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes,
-    onboarding::OnboardingRoutes, viz::VizRoutes,
+    onboarding::OnboardingRoutes, session_landings::internal_landing_routes, viz::VizRoutes,
 };
 #[cfg(feature = "client-settings")]
 use crate::routes::{
     athlete_gear, athlete_home, device_health, health_records, imports,
     user_profile::routes as user_profile_routes,
 };
+use crate::services::settings_freshness::{settings_freshness_middleware, SettingsFreshness};
 #[cfg(feature = "client-messaging")]
 use crate::services::user_approval_notifier::ApprovalNotifier;
 use axum::body::Body;
@@ -419,8 +420,10 @@ impl ProviderToolRouter {
         // HEALTH ROUTES - Always enabled
         // ═══════════════════════════════════════════════════════════════
 
+        // Merged last, below the settings freshness layer: the startup probe
+        // and uptime checks never wait on a database read.
         let health_routes = Self::create_axum_health_routes();
-        let app = Router::new().merge(health_routes);
+        let app = Router::new();
 
         // ═══════════════════════════════════════════════════════════════
         // CLIENT-ADMIN-API ROUTES
@@ -432,7 +435,9 @@ impl ProviderToolRouter {
                 routes as diagnostics_routes, DiagnosticsContext,
             };
             use crate::routes::coach_access::coach_access_notices;
+            use crate::routes::website_sign_in_link;
             use crate::services::archive_import::sweeps::ServerArchiveEraser;
+            use crate::services::website_sign_in_link::CloudTasksSignInLinks;
             use pierre_routes_admin::tool_selection::{ToolSelectionContext, ToolSelectionRoutes};
             let admin_api_key_limit = resources
                 .common
@@ -477,6 +482,13 @@ impl ProviderToolRouter {
                 .website_base_url
                 .clone_from(&resources.common.config.website_base_url);
             admin_context.background = resources.common.turns.tracker();
+            // Where work is delivered by Cloud Tasks, the docs sign-in link is
+            // queued and delivered back, so it runs inside a request
+            // (carnet#1352).
+            if let Some(runner) = resources.common.turn_runner.cloud_tasks() {
+                admin_context.sign_in_links =
+                    Some(Arc::new(CloudTasksSignInLinks::over(Arc::clone(runner))));
+            }
             // The console's coach-access decisions reach the coach the way the
             // Slack card's do: the room line, the in-app notice and the email.
             admin_context.coach_access_notices = Some(Arc::new(coach_access_notices(resources)));
@@ -575,6 +587,7 @@ impl ProviderToolRouter {
                     record_admin_writes::<ServerContext>,
                 ));
             app.merge(audited_admin)
+                .merge(website_sign_in_link::internal_routes(resources))
         };
 
         // ═══════════════════════════════════════════════════════════════
@@ -672,6 +685,11 @@ impl ProviderToolRouter {
             use crate::routes::webhooks::WebhookRoutes;
             app.merge(WebhookRoutes::routes(Arc::clone(resources)))
         };
+
+        // The landing delivery (carnet#1352): every live writer records its
+        // landings, so the door exists in every build where Cloud Tasks
+        // delivers.
+        let app = app.merge(internal_landing_routes(resources).with_state(Arc::clone(resources)));
 
         // Contremaitre prompt hot-reload: webhook + admin routes
         // Contremaitre admin write-back routes (`/api/admin/contremaitre/*`)
@@ -833,6 +851,20 @@ impl ProviderToolRouter {
             use pierre_routes_groups::NotificationRoutes;
             app.merge(NotificationRoutes::routes(Arc::clone(resources)))
         };
+
+        // ═══════════════════════════════════════════════════════════════
+        // SETTINGS FRESHNESS LAYER
+        // ═══════════════════════════════════════════════════════════════
+        // The first request to find this instance's Guardian and harness
+        // policy older than its bound re-reads both rows before it runs, so
+        // an admin save on another instance reaches this one without a timer
+        // that would not tick between requests under `cpu_idle` (ADR-037).
+        let app = app
+            .layer(from_fn_with_state(
+                Arc::new(SettingsFreshness::of(resources)),
+                settings_freshness_middleware,
+            ))
+            .merge(health_routes);
 
         // ═══════════════════════════════════════════════════════════════
         // CSRF PROTECTION LAYER

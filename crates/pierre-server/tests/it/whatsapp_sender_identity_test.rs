@@ -556,6 +556,11 @@ mod whatsapp_sender_identity_tests {
             attempts: 0,
             enqueue_seq: 0,
             created_at_ms: 1_000,
+            surface: None,
+            input_source: None,
+            question_message_id: None,
+            quote_entry_id: None,
+            write_dispatched_at_ms: None,
         };
         assert!(
             turns.record_resumable_turn(&turn).await.unwrap(),

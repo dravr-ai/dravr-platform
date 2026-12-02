@@ -27,6 +27,19 @@
 //! firing: the engine reads an owner's ones when an activity lands for them
 //! ([`RoutineRepository::event_routines`]).
 //!
+//! A coaching group's weekly digest (carnet#1795) is a row per group, owned
+//! by the group's owner and created by the engine for every group whose
+//! digest is on ([`RoutineRepository::ensure_group_routine`]); the engine
+//! pauses and resumes it as the group's own digest mode changes
+//! ([`RoutineRepository::set_group_routine_state`]).
+//!
+//! An athlete's commitment verdict (carnet#1795) is a row per athlete,
+//! created and resumed in the transaction that records a commitment
+//! ([`ENSURE_COMMITMENT_VERDICT_SQL`], [`WAKE_COMMITMENT_VERDICT_SQL`], used
+//! by [`super::commitments`]) and by the engine's reconcile
+//! ([`RoutineRepository::wake_commitment_verdict`]), and rested once they
+//! hold none ([`RoutineRepository::rest_commitment_verdict`]).
+//!
 //! A coach's morning brief is created by the engine itself, for every coach
 //! it finds ([`RoutineRepository::ensure_builtin_routine`]), and its owner
 //! changes it from To handle ([`RoutineRepository::update_routine`]). Each
@@ -55,8 +68,8 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::check_in::CHECK_IN_HOUR;
 use pierre_core::models::{
-    BriefSettings, CheckInCadence, CustomSettings, Routine, RoutineKind, RoutineScope,
-    RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays,
+    BriefSettings, CheckInCadence, CustomSettings, Review, Routine, RoutineKind, RoutineScope,
+    RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays, COMMITMENT_VERDICT_HOUR,
 };
 use uuid::Uuid;
 
@@ -113,6 +126,53 @@ pub trait RoutineRepository: Send + Sync {
     /// was created.
     async fn ensure_builtin_routine(&self, new: &NewBuiltinRoutine) -> AppResult<bool>;
 
+    /// Give `new.group` its routine of `new.kind`, active, unless the group
+    /// already has one, whatever its state. `true` when it was created.
+    async fn ensure_group_routine(&self, new: &NewGroupRoutine) -> AppResult<bool>;
+
+    /// Every routine of `kind` a coaching group has in `tenant_id` that this
+    /// binary knows, any state, oldest first.
+    async fn group_routines(
+        &self,
+        tenant_id: TenantId,
+        kind: RoutineKind,
+    ) -> AppResult<Vec<Routine>>;
+
+    /// Pause or resume the group routine `id`, which the platform manages
+    /// from the group's own settings. A change leaves it unscheduled, so a
+    /// wake queued before it finds nothing to fire. `true` when it changed.
+    async fn set_group_routine_state(
+        &self,
+        tenant_id: TenantId,
+        id: Uuid,
+        state: RoutineState,
+        at: Timestamp,
+    ) -> AppResult<bool>;
+
+    /// Give `owner` their commitment verdict routine in `tenant_id`, active:
+    /// created unless they have one, and resumed when it rests. One that is
+    /// already active keeps its pending firing. Used by the reconcile for an
+    /// athlete who holds an unfinished commitment; making a commitment does
+    /// the same in the commitment's own transaction.
+    async fn wake_commitment_verdict(
+        &self,
+        tenant_id: TenantId,
+        owner: Uuid,
+        at: Timestamp,
+    ) -> AppResult<()>;
+
+    /// Rest the commitment verdict routine `id` of `owner`: pause it, unless
+    /// a committed commitment of theirs is still open or labeled. One made in
+    /// a transaction not yet committed is not seen, and can leave the routine
+    /// paused until the next reconcile wakes it. `true` when it was paused.
+    async fn rest_commitment_verdict(
+        &self,
+        tenant_id: TenantId,
+        id: Uuid,
+        owner: Uuid,
+        at: Timestamp,
+    ) -> AppResult<bool>;
+
     /// Every active routine `owner` has in `tenant_id` that fires when an
     /// activity lands and that this binary knows, oldest first.
     async fn event_routines(&self, tenant_id: TenantId, owner: Uuid) -> AppResult<Vec<Routine>>;
@@ -168,6 +228,19 @@ pub trait RoutineRepository: Send + Sync {
         tenant_id: TenantId,
         owner: Uuid,
         id: Uuid,
+    ) -> AppResult<bool>;
+
+    /// Set where the count of unanswered posts starts on the routine `id`,
+    /// built with the agent, and what its owner answered when asked about
+    /// it. The rest of its settings is read and written back as it stands,
+    /// in one transaction. `false` when `tenant_id` has no such routine
+    /// built with the agent: a built-in's row is never touched.
+    async fn note_review(
+        &self,
+        tenant_id: TenantId,
+        id: Uuid,
+        review: Review,
+        at: Timestamp,
     ) -> AppResult<bool>;
 }
 
@@ -239,6 +312,23 @@ pub struct NewBuiltinRoutine {
     pub scope: RoutineScope,
     /// What makes it fire.
     pub trigger: RoutineTrigger,
+    /// When it is created.
+    pub at: Timestamp,
+}
+
+/// A coaching group's routine, as the engine creates it.
+#[derive(Debug, Clone, Copy)]
+pub struct NewGroupRoutine {
+    /// The group's tenant.
+    pub tenant_id: TenantId,
+    /// The group's owner: the person the row belongs to.
+    pub owner: Uuid,
+    /// What it does.
+    pub kind: RoutineKind,
+    /// The group it speaks to.
+    pub group: Uuid,
+    /// When it fires, before the group's own clock is applied.
+    pub schedule: Schedule,
     /// When it is created.
     pub at: Timestamp,
 }
@@ -355,6 +445,91 @@ pub(crate) const ENSURE_BUILTIN_ROUTINE_SQL: &str = r"
             ON CONFLICT DO NOTHING
             ";
 
+/// Create a group's routine unless the group already has one of that kind:
+/// `$4` kind, `$5` the group's id, `$6` days mask, `$7` local hour. It names
+/// no conflict target, for the reason [`INSERT_CHECK_IN_ROUTINE_SQL`] gives.
+pub(crate) const ENSURE_GROUP_ROUTINE_SQL: &str = r"
+            INSERT INTO routines (id, tenant_id, owner_user_id, kind, scope, scope_ref,
+                                  trigger_kind, days_mask, local_hour, state, created_at_ms,
+                                  updated_at_ms)
+            VALUES ($1, $2, $3, $4, 'group', $5, 'schedule', $6, $7, 'active', $8, $8)
+            ON CONFLICT DO NOTHING
+            ";
+
+/// A tenant's group routines of one kind, whatever their state.
+pub(crate) const GROUP_ROUTINES_SQL: &str = concat!(
+    "SELECT ",
+    routine_columns!(),
+    " FROM routines WHERE tenant_id = $1 AND kind = $2 AND scope = 'group' \
+     ORDER BY created_at_ms, id"
+);
+
+/// `$3` the state it moves to. Only a group's row is changed this way, and
+/// only when its state differs, so a row already there keeps its pending
+/// firing.
+pub(crate) const SET_GROUP_ROUTINE_STATE_SQL: &str = r"
+            UPDATE routines
+            SET state = $3, next_slot_ms = NULL, next_fire_ms = NULL, deferrals = 0,
+                updated_at_ms = $4
+            WHERE tenant_id = $1 AND id = $2 AND scope = 'group' AND state <> $3
+            ";
+
+/// Create an athlete's commitment verdict routine unless they have one:
+/// every day at `$4`, the local hour. Nothing is created for an owner who is
+/// not a user, so a commitment filed under ids that name nobody still
+/// inserts. It names no conflict target, for the reason
+/// [`INSERT_CHECK_IN_ROUTINE_SQL`] gives.
+pub(crate) const ENSURE_COMMITMENT_VERDICT_SQL: &str = r"
+            INSERT INTO routines (id, tenant_id, owner_user_id, kind, scope, trigger_kind,
+                                  days_mask, local_hour, state, created_at_ms, updated_at_ms)
+            SELECT $1, $2, $3, 'commitment_verdict', 'me', 'schedule', 127, $4, 'active', $5, $5
+            WHERE EXISTS (SELECT 1 FROM users WHERE id = $3)
+            ON CONFLICT DO NOTHING
+            ";
+
+/// Resume an athlete's resting verdict routine, and unschedule an active one
+/// that sleeps past `$4`: the engine then schedules it afresh, so a
+/// commitment whose window closes before the slot the routine was waiting
+/// for is not counted late. `$3` is now.
+pub(crate) const WAKE_COMMITMENT_VERDICT_SQL: &str = r"
+            UPDATE routines
+            SET state = 'active', next_slot_ms = NULL, next_fire_ms = NULL, deferrals = 0,
+                updated_at_ms = $3
+            WHERE tenant_id = $1 AND owner_user_id = $2 AND kind = 'commitment_verdict'
+              AND (state = 'paused' OR next_slot_ms > $4)
+            ";
+
+/// Pause an athlete's verdict routine once nothing is left to count or say.
+/// `$3` and `$4` are the tenant and the athlete as `athlete_commitments`
+/// spells them, `$5` is now.
+pub(crate) const REST_COMMITMENT_VERDICT_SQL: &str = r"
+            UPDATE routines
+            SET state = 'paused', next_slot_ms = NULL, next_fire_ms = NULL, deferrals = 0,
+                updated_at_ms = $5
+            WHERE tenant_id = $1 AND id = $2 AND kind = 'commitment_verdict'
+              AND NOT EXISTS (SELECT 1 FROM athlete_commitments
+                              WHERE tenant_id = $3 AND user_id = $4
+                                AND status IN ('open', 'labeled'))
+            ";
+
+/// The `$4` of [`ENSURE_COMMITMENT_VERDICT_SQL`]: the local hour a verdict
+/// routine fires at.
+pub(crate) fn commitment_verdict_hour() -> i64 {
+    i64::from(COMMITMENT_VERDICT_HOUR)
+}
+
+/// How long past a new commitment's window end a verdict routine may be
+/// sleeping before it is unscheduled: the routine's first slot after the
+/// window is under a day away, so a slot later than this is a later
+/// morning's.
+const SLEEPING_PAST_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The `$4` of [`WAKE_COMMITMENT_VERDICT_SQL`] for a commitment whose window
+/// ends at `window_end`.
+pub(crate) fn sleeping_past(window_end: Timestamp) -> i64 {
+    window_end.epoch_millis().saturating_add(SLEEPING_PAST_MS)
+}
+
 /// The owner's active routines an activity fires.
 pub(crate) const EVENT_ROUTINES_SQL: &str = concat!(
     "SELECT ",
@@ -432,6 +607,34 @@ pub(crate) const DELETE_CUSTOM_ROUTINE_SQL: &str = r"
             DELETE FROM routines
             WHERE tenant_id = $1 AND owner_user_id = $2 AND id = $3 AND kind = 'custom'
             ";
+
+/// Lock one custom row for the rest of the transaction, so its settings are
+/// read and written back with nothing in between. It changes nothing.
+pub(crate) const LOCK_CUSTOM_ROUTINE_SQL: &str = r"
+            UPDATE routines SET updated_at_ms = updated_at_ms
+            WHERE tenant_id = $1 AND id = $2 AND kind = 'custom'
+            ";
+
+pub(crate) const CUSTOM_ROUTINE_SETTINGS_SQL: &str = r"
+            SELECT settings FROM routines
+            WHERE tenant_id = $1 AND id = $2 AND kind = 'custom'
+            ";
+
+/// `$3` settings, `$4` now. Nothing of its schedule is written, so its
+/// pending firing stays.
+pub(crate) const SET_CUSTOM_ROUTINE_SETTINGS_SQL: &str = r"
+            UPDATE routines SET settings = $3, updated_at_ms = $4
+            WHERE tenant_id = $1 AND id = $2 AND kind = 'custom'
+            ";
+
+/// The stored `settings` with `review` in place of the one they carried.
+pub(crate) fn reviewed_settings_column(stored: &str, review: Review) -> AppResult<String> {
+    let mut settings: CustomSettings = serde_json::from_str(stored).map_err(|e| {
+        AppError::database(format!("a custom routine's settings are unreadable: {e}"))
+    })?;
+    settings.review = review;
+    custom_settings_column(&settings)
+}
 
 /// The stored `settings` of a routine built with the agent, as JSON.
 pub(crate) fn custom_settings_column(settings: &CustomSettings) -> AppResult<String> {
@@ -624,6 +827,115 @@ macro_rules! impl_routine_repository {
                     .await
                     .map_err(|e| {
                         AppError::database(format!("Failed to create a built-in routine: {e}"))
+                    })?;
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn ensure_group_routine(&self, new: &NewGroupRoutine) -> AppResult<bool> {
+                let result = sqlx::query(ENSURE_GROUP_ROUTINE_SQL)
+                    .bind($ids::bind(Uuid::new_v4()))
+                    .bind($ids::bind(new.tenant_id.as_uuid()))
+                    .bind($ids::bind(new.owner))
+                    .bind(new.kind.as_str())
+                    .bind(new.group.to_string())
+                    .bind(i64::from(new.schedule.days().bits()))
+                    .bind(i64::from(new.schedule.hour()))
+                    .bind(new.at.epoch_millis())
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to create a group's routine: {e}"))
+                    })?;
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn group_routines(
+                &self,
+                tenant_id: TenantId,
+                kind: RoutineKind,
+            ) -> AppResult<Vec<Routine>> {
+                let rows = sqlx::query(GROUP_ROUTINES_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind(kind.as_str())
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to list a tenant's group routines: {e}"))
+                    })?;
+                let mut routines = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    routines.extend(routine_from_row(row)?.known());
+                }
+                Ok(routines)
+            }
+
+            async fn set_group_routine_state(
+                &self,
+                tenant_id: TenantId,
+                id: Uuid,
+                state: RoutineState,
+                at: Timestamp,
+            ) -> AppResult<bool> {
+                let result = sqlx::query(SET_GROUP_ROUTINE_STATE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(id))
+                    .bind(state.as_str())
+                    .bind(at.epoch_millis())
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to set a group routine's state: {e}"))
+                    })?;
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn wake_commitment_verdict(
+                &self,
+                tenant_id: TenantId,
+                owner: Uuid,
+                at: Timestamp,
+            ) -> AppResult<()> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to wake a verdict routine: {e}"))
+                };
+                sqlx::query(ENSURE_COMMITMENT_VERDICT_SQL)
+                    .bind($ids::bind(Uuid::new_v4()))
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(owner))
+                    .bind($crate::repositories::routines::commitment_verdict_hour())
+                    .bind(at.epoch_millis())
+                    .execute(self.pool())
+                    .await
+                    .map_err(failed)?;
+                // No slot is later than this: only a resting one is changed.
+                sqlx::query(WAKE_COMMITMENT_VERDICT_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(owner))
+                    .bind(at.epoch_millis())
+                    .bind(i64::MAX)
+                    .execute(self.pool())
+                    .await
+                    .map_err(failed)?;
+                Ok(())
+            }
+
+            async fn rest_commitment_verdict(
+                &self,
+                tenant_id: TenantId,
+                id: Uuid,
+                owner: Uuid,
+                at: Timestamp,
+            ) -> AppResult<bool> {
+                let result = sqlx::query(REST_COMMITMENT_VERDICT_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(id))
+                    .bind(tenant_id.to_string())
+                    .bind(owner.to_string())
+                    .bind(at.epoch_millis())
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to rest a verdict routine: {e}"))
                     })?;
                 Ok(result.rows_affected() > 0)
             }
@@ -836,6 +1148,47 @@ macro_rules! impl_routine_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to delete a custom routine: {e}"))
                     })?;
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn note_review(
+                &self,
+                tenant_id: TenantId,
+                id: Uuid,
+                review: Review,
+                at: Timestamp,
+            ) -> AppResult<bool> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to note a routine's review: {e}"))
+                };
+                let mut tx = self.pool().begin().await.map_err(failed)?;
+                sqlx::query(LOCK_CUSTOM_ROUTINE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(id))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                let stored: Option<Option<String>> =
+                    sqlx::query_scalar(CUSTOM_ROUTINE_SETTINGS_SQL)
+                        .bind($ids::bind(tenant_id.as_uuid()))
+                        .bind($ids::bind(id))
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(failed)?;
+                let Some(Some(stored)) = stored else {
+                    return Ok(false);
+                };
+                let settings =
+                    $crate::repositories::routines::reviewed_settings_column(&stored, review)?;
+                let result = sqlx::query(SET_CUSTOM_ROUTINE_SETTINGS_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(id))
+                    .bind(settings)
+                    .bind(at.epoch_millis())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                tx.commit().await.map_err(failed)?;
                 Ok(result.rows_affected() > 0)
             }
         }

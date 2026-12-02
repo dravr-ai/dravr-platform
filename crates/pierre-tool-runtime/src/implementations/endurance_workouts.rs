@@ -306,11 +306,7 @@ async fn turn_agent(
         &context.user_id.to_string(),
     )
     .await?;
-    Ok(resolve_turn_agent(
-        context,
-        conversation.as_ref(),
-        arg_agent,
-    ))
+    resolve_turn_agent(context, conversation.as_ref(), arg_agent).await
 }
 
 /// The catalogue as this athlete's agent lays it out: the agent's package

@@ -424,7 +424,7 @@ export function createGroupHooks(groupsApi: GroupsApi, freshness: GroupFreshness
    * The tenant's group permissions and tier flags.
    *
    * `weeklyDigest` is the plan-tier flag resolved server-side — the same read
-   * the digest scheduler sweeps on. Surfaces that render the weekly report or
+   * the routine engine makes before it sends a digest. Surfaces that render the weekly report or
    * health flags gate on it rather than deriving a tier locally.
    */
   function useGroupPermissions() {

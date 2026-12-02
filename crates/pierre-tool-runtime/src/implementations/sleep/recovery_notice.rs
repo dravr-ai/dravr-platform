@@ -20,7 +20,7 @@ const LOW_RECOVERY_THRESHOLD: f64 = 40.0;
 ///
 /// The notification names the conversation the tool is answering in, when it
 /// runs in one, so a tap opens the thread where the agent explained the score.
-pub(super) fn fire_low_recovery_notification(
+pub(super) async fn fire_low_recovery_notification(
     resources: &Arc<dyn ToolRuntime>,
     user_id: Uuid,
     tenant_id_str: Option<&str>,
@@ -44,5 +44,6 @@ pub(super) fn fire_low_recovery_notification(
         TenantId(tenant_uuid),
         score,
         scoped_conversation_id().as_deref(),
-    );
+    )
+    .await;
 }

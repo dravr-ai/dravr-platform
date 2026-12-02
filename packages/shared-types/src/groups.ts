@@ -423,7 +423,7 @@ export interface GroupPermissionsResponse {
   policy: string;
   /**
    * Whether the tenant's plan tier enables the weekly digest. Same flag the
-   * digest scheduler sweeps on; the group detail surfaces render the weekly
+   * routine engine reads before it sends one; the group detail surfaces render the weekly
    * report and health-flag panels off it rather than deriving a tier locally.
    */
   weekly_digest: boolean;

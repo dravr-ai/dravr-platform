@@ -143,6 +143,11 @@ pub struct RowRead {
     pub message_id: String,
     /// The read it carries.
     pub key: String,
+    /// Whether the row is a notice
+    /// ([`NOTICE_FINISH_REASON`](pierre_core::models::NOTICE_FINISH_REASON)):
+    /// shown, never replayed, so no later turn draws on what it carries
+    /// (carnet#1937). The row's own readers still read it by its reads.
+    pub notice: bool,
 }
 
 /// The key prefix of a row's author when another participant wrote it.
@@ -160,9 +165,10 @@ pub const UNATTRIBUTED_READ_KEY: &str = "unattributed|";
 
 /// [`GET_RECENT_MESSAGES_SQL`] for a turn's prompt, under a
 /// [`MemberReplay`]: a legacy row about a group member only when the member
-/// is one of the `readable_about` ids bound from `$10` on (carnet#1174), with
+/// is one of the `readable_about` ids bound from `$11` on (carnet#1174), with
 /// none only legacy rows about nobody; no legacy row at all when `$9`
-/// (`recorded_only`); and no row at or after the tainted row `$6`, nor any
+/// (`recorded_only`); no notice `$10`, which is shown but never replayed
+/// (carnet#1937); and no row at or after the tainted row `$6`, nor any
 /// when `$8`, but the turn's own `$7` (carnet#1422). One placeholder per id,
 /// as `users_by_ids_sql` binds its batch, so the ids bind through the codec
 /// on both drivers: the count is all that is formatted.
@@ -172,7 +178,7 @@ pub(crate) fn recent_prompt_messages_sql(readable_about: usize) -> String {
     let about = if readable_about == 0 {
         "m.about_user_id IS NULL".to_owned()
     } else {
-        let placeholders = (10..10 + readable_about)
+        let placeholders = (11..11 + readable_about)
             .map(|i| format!("${i}"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -183,6 +189,7 @@ pub(crate) fn recent_prompt_messages_sql(readable_about: usize) -> String {
          JOIN chat_conversations c ON m.conversation_id = c.id \
          JOIN conversation_participants p ON p.conversation_id = c.id \
          WHERE m.conversation_id = $1 AND (m.first_party_only = FALSE OR $5) AND {about} AND {} \
+         AND COALESCE(m.finish_reason, '') <> $10 \
          AND (m.audience_recorded = TRUE OR NOT $9 OR m.id = $7) \
          AND (m.id = $7 OR ($6 IS NULL AND NOT $8) \
               OR (m.created_at, m.id) < (SELECT t.created_at, t.id FROM chat_messages t \
@@ -225,7 +232,9 @@ macro_rules! thread_row_reads {
 /// `/reset` open a topic the model starts over, so nothing before one is
 /// restated after it.
 pub(crate) const MEMBER_READS_SQL: &str = concat!(
-    "SELECT r.rid AS message_id, r.rkey AS rkey FROM ( ",
+    "SELECT r.rid AS message_id, r.rkey AS rkey, \
+            (SELECT x.finish_reason FROM chat_messages x WHERE x.id = r.rid) AS rfin \
+     FROM ( ",
     thread_row_reads!(),
     " UNION ALL \
      SELECT m.id AS rid, m.created_at AS rat, '",
@@ -408,7 +417,8 @@ macro_rules! impl_chat_member_rows {
                     .bind(replay.tainted_from)
                     .bind(replay.current)
                     .bind(replay.withhold_all)
-                    .bind(replay.recorded_only);
+                    .bind(replay.recorded_only)
+                    .bind(NOTICE_FINISH_REASON);
                 for member in replay.readable_about {
                     query = query.bind($ids::bind(*member));
                 }
@@ -447,9 +457,11 @@ macro_rules! impl_chat_member_rows {
                 };
                 rows.iter()
                     .map(|row| {
+                        let finish_reason: Option<String> = row.try_get("rfin").map_err(column)?;
                         Ok(RowRead {
                             message_id: row.try_get("message_id").map_err(column)?,
                             key: row.try_get("rkey").map_err(column)?,
+                            notice: finish_reason.as_deref() == Some(NOTICE_FINISH_REASON),
                         })
                     })
                     .collect()

@@ -25,6 +25,7 @@ fn sample_turn() -> CapturedTurn {
         source_msg_id: Some("m1".to_owned()),
         transport_policy: TransportPolicy::AnyTransport,
         ai_consent_sources: Vec::new(),
+        observed_at: Timestamp::now(),
     }
 }
 
@@ -65,7 +66,14 @@ fn raw_to_pending_maps_types_and_schedules_due_date() {
         outcome_sport: None,
         window_days: 7,
     };
-    let advice = raw_to_pending(&raw, &sample_turn(), now).expect("maps");
+    let advice = raw_to_pending(
+        &raw,
+        &CapturedTurn {
+            observed_at: now,
+            ..sample_turn()
+        },
+    )
+    .expect("maps");
 
     assert_eq!(advice.status, AdviceStatus::Pending);
     assert_eq!(advice.trigger.kind, TriggerKind::HrvDrop);
@@ -97,7 +105,14 @@ fn raw_to_pending_rejects_non_slug_sport() {
         window_days: 5,
     };
     // A clean lowercase/underscore slug survives.
-    let ok = raw_to_pending(&base("bike_ride"), &sample_turn(), now).expect("maps");
+    let ok = raw_to_pending(
+        &base("bike_ride"),
+        &CapturedTurn {
+            observed_at: now,
+            ..sample_turn()
+        },
+    )
+    .expect("maps");
     assert_eq!(ok.trigger.sport.as_deref(), Some("bike_ride"));
     // Free text / prompt-injection-shaped sports are dropped to None so they
     // never reach the agent's system prompt verbatim.
@@ -108,7 +123,14 @@ fn raw_to_pending_rejects_non_slug_sport() {
         "trail run",
         "réunion",
     ] {
-        let advice = raw_to_pending(&base(bad), &sample_turn(), now).expect("maps");
+        let advice = raw_to_pending(
+            &base(bad),
+            &CapturedTurn {
+                observed_at: now,
+                ..sample_turn()
+            },
+        )
+        .expect("maps");
         assert_eq!(
             advice.trigger.sport, None,
             "non-slug sport {bad:?} rejected"
@@ -129,7 +151,14 @@ fn raw_to_pending_clamps_window_and_defaults_unknowns() {
         outcome_sport: Some("run".to_owned()),
         window_days: 99, // out of range -> clamped to 30
     };
-    let advice = raw_to_pending(&raw, &sample_turn(), now).expect("maps");
+    let advice = raw_to_pending(
+        &raw,
+        &CapturedTurn {
+            observed_at: now,
+            ..sample_turn()
+        },
+    )
+    .expect("maps");
 
     assert_eq!((advice.due_by - now).num_days(), 30, "window clamped to 30");
     // Unknown metric falls back to ActivityCompleted carrying the sport.
@@ -163,6 +192,6 @@ fn raw_to_pending_names_the_consents_of_the_reply() {
         ai_consent_sources: vec!["whoop".to_owned()],
         ..sample_turn()
     };
-    let advice = raw_to_pending(&raw, &turn, Timestamp::now()).expect("maps");
+    let advice = raw_to_pending(&raw, &turn).expect("maps");
     assert_eq!(advice.ai_consent_sources, vec!["whoop".to_owned()]);
 }

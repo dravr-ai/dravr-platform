@@ -28,8 +28,9 @@
 //! - **Only a chat connected from the web app.** A group the chat created
 //!   keeps its old behaviour; nothing is posted into it unasked.
 //!
-//! Best-effort: the post runs in the background once the row is stored, so a
-//! chat that refuses it never fails or delays the turn.
+//! Best-effort: the post is awaited inside the turn once the row is stored,
+//! so it reaches the chat before the request answers (carnet#1352); a chat
+//! that refuses it is logged and never fails the turn.
 
 use std::sync::Arc;
 
@@ -39,14 +40,12 @@ use pierre_core::models::{CarriedRead, TenantId, TurnOrigin};
 use pierre_database::database::ConversationRecord;
 use pierre_providers::ai_scope::{self, RoomView};
 use pierre_services::coach_roster::coaches_group;
-use pierre_services::group_chat_poster::{proactive_chat, GroupChatPoster};
+use pierre_services::group_chat_poster::{proactive_chat, GroupChatPoster, ProactiveChat};
 use pierre_services::member_reads;
-use tokio::runtime::Handle;
 use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::context::ChatPipelineContext;
-use crate::supervised::{spawn_supervised, TaskOwner};
 use crate::surface_profile::SurfaceId;
 
 /// Which row of a turn is relayed.
@@ -349,6 +348,10 @@ async fn relay_body(
 /// a messaging group chat is delivered by ([`reply_held_from_chat`]), so one
 /// rule decides a reply wherever the chat reads it (carnet#1511 I7), beside
 /// the author's own sharing.
+///
+/// The post is awaited, so it reaches the chat inside the turn's request
+/// rather than after it answers, where a Cloud Run instance with `cpu_idle`
+/// has no CPU for it and may be reaped (carnet#1352).
 pub(crate) async fn relay_to_connected_chat(
     ctx: &ChatPipelineContext,
     surface: SurfaceId,
@@ -382,17 +385,26 @@ pub(crate) async fn relay_to_connected_chat(
         return;
     };
     let body = relay_body(ctx, &target.members, author, row, text).await;
-    let (channel, chat_id, tenant_id) = (chat.channel, chat.chat_id.to_owned(), chat.tenant_id);
-    let poster = target.poster;
-    let owner = TaskOwner::Conversation(conversation.id.clone());
-    spawn_supervised(&Handle::current(), "room_relay_post", owner, async move {
-        let parts = poster.post(tenant_id, channel, &chat_id, &body).await;
-        if parts == 0 {
-            warn!(%group_id, channel = %channel, row = ?row, "room relay: nothing reached the chat");
-        } else {
-            info!(%group_id, channel = %channel, row = ?row, parts, "room relay: posted into the chat");
-        }
-    });
+    post_into_chat(target.poster.as_ref(), chat, &body, group_id, row).await;
+}
+
+/// Post `body` into `group_id`'s `chat`, and log whether it reached it.
+async fn post_into_chat(
+    poster: &dyn GroupChatPoster,
+    chat: ProactiveChat<'_>,
+    body: &str,
+    group_id: Uuid,
+    row: RelayedRow,
+) {
+    let channel = chat.channel;
+    let parts = poster
+        .post(chat.tenant_id, channel, chat.chat_id, body)
+        .await;
+    if parts == 0 {
+        warn!(%group_id, channel = %channel, row = ?row, "room relay: nothing reached the chat");
+    } else {
+        info!(%group_id, channel = %channel, row = ?row, parts, "room relay: posted into the chat");
+    }
 }
 
 /// Whether the agent's reply to a turn may follow it into the chat.

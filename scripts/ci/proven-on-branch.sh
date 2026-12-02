@@ -30,7 +30,7 @@
 #   query parameter the API ignores cannot let a red or pull_request run in.
 #
 # Output: one job name per line, as the API names it (matrix jobs carry their
-# matrix value: "Database Tests (PostgreSQL 1/4)"), and one "<job> -> <step>"
+# matrix value: "Database Tests (PostgreSQL <shard>/<count>)"), and one "<job> -> <step>"
 # line per step that concluded success inside such a job. A job whose work is
 # gated at step level (clippy reads its filter inside the job, so it concludes
 # success having linted nothing on a push no Rust input touches) is proven by

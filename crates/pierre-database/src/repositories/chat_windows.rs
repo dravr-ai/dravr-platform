@@ -177,6 +177,18 @@ pub(crate) const LATEST_USER_MESSAGE_SQL: &str = concat!(
      LIMIT 1"
 );
 
+/// The row `$4` of conversation `$1`, for its participant `$2`.
+pub(crate) const GET_MESSAGE_SQL: &str = concat!(
+    "SELECT ",
+    message_columns!(),
+    " FROM chat_messages m \
+     JOIN chat_conversations c ON m.conversation_id = c.id \
+     JOIN conversation_participants p ON p.conversation_id = c.id \
+     WHERE m.conversation_id = $1 AND m.id = $4 AND ",
+    participant_scope!(),
+    " LIMIT 1"
+);
+
 /// The newest divider row of a conversation in a tenant. `$3` is the divider
 /// stamp, bound rather than spelled so the one constant names it.
 pub(crate) const LATEST_DIVIDER_SQL: &str = r"
@@ -189,8 +201,8 @@ pub(crate) const LATEST_DIVIDER_SQL: &str = r"
 /// Emit the window and topic reads for one backend type: the bodies behind
 /// [`ChatRepository::get_message_page`], [`ChatRepository::get_readable_messages`],
 /// [`ChatRepository::message_withheld`], [`ChatRepository::list_topics`],
-/// [`ChatRepository::get_recent_messages`] and
-/// [`ChatRepository::latest_user_message_id`].
+/// [`ChatRepository::get_recent_messages`],
+/// [`ChatRepository::latest_user_message_id`] and [`ChatRepository::get_message`].
 /// Invoked inside `impl_chat_repository!`, whose row parsers and helpers it
 /// names unqualified.
 ///
@@ -200,6 +212,7 @@ pub(crate) const LATEST_DIVIDER_SQL: &str = r"
 /// [`ChatRepository::list_topics`]: super::chat::ChatRepository::list_topics
 /// [`ChatRepository::get_recent_messages`]: super::chat::ChatRepository::get_recent_messages
 /// [`ChatRepository::latest_user_message_id`]: super::chat::ChatRepository::latest_user_message_id
+/// [`ChatRepository::get_message`]: super::chat::ChatRepository::get_message
 macro_rules! impl_chat_windows {
     ($ty:ty, $ids:ident) => {
         impl $ty {
@@ -339,6 +352,25 @@ macro_rules! impl_chat_windows {
                     })?;
                 row.map(|row| row.try_get("id").map_err(|e| chat_column_error("id", &e)))
                     .transpose()
+            }
+
+            /// One row of a conversation by id, for a participant.
+            async fn message_by_id(
+                &self,
+                conversation_id: &str,
+                user_id: &str,
+                tenant_id: TenantId,
+                message_id: &str,
+            ) -> AppResult<Option<MessageRecord>> {
+                let row = sqlx::query($crate::repositories::chat_windows::GET_MESSAGE_SQL)
+                    .bind(conversation_id)
+                    .bind($ids::bind_text(user_id)?)
+                    .bind(tenant_id.to_string())
+                    .bind(message_id)
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to read a message: {e}")))?;
+                row.as_ref().map(message_from_row).transpose()
             }
 
             /// The newest `limit` readable rows of a conversation for a

@@ -1,4 +1,4 @@
-// ABOUTME: Hands the workout a live activity write landed to the server's landing sink, off the write's path
+// ABOUTME: Hands the workout a live activity write landed to the server's landing sink, which records it before returning
 // ABOUTME: The store decided the landing; this only announces it, so a fetch never waits on a post or a digest
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use pierre_core::models::TenantId;
-use pierre_providers::request_budget::keep_scope;
 use pierre_services::live_activities::LandedSession;
 use uuid::Uuid;
 
@@ -15,12 +14,12 @@ use crate::runtime::ToolRuntime;
 
 /// Announce `landed`, the workout a live write landed for the athlete
 /// ([`pierre_services::live_activities::LiveIngest::landed`]), to the
-/// runtime's [`SessionLandedSink`](crate::runtime::SessionLandedSink), off
-/// the write's path: the sink may post the coach's reaction or send the
-/// per-session digest, and a turn's fetch must not wait on either. Nothing
-/// happens when nothing landed or no sink is wired. The sink's reads count as
-/// the fetch's do: background when it is ([`keep_scope`]).
-pub(super) fn announce(
+/// runtime's [`SessionLandedSink`](crate::runtime::SessionLandedSink). The
+/// sink records the landing and returns; the coach's reaction or the
+/// per-session digest runs later, in a request of its own (carnet#1352), so
+/// a turn's fetch waits on one write, never on a post. Nothing happens when
+/// nothing landed or no sink is wired.
+pub(super) async fn announce(
     runtime: &Arc<dyn ToolRuntime>,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -29,7 +28,5 @@ pub(super) fn announce(
     let (Some(session), Some(sink)) = (landed, runtime.session_landed_sink()) else {
         return;
     };
-    tokio::spawn(keep_scope(async move {
-        sink.session_landed(user_id, tenant_id, session).await;
-    }));
+    sink.record_landing(user_id, tenant_id, session).await;
 }

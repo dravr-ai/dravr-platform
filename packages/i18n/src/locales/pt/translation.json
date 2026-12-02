@@ -1905,6 +1905,10 @@
       "invalid": "Fuso horário inválido. Indica um nome IANA, por exemplo `/timezone America/Toronto`.",
       "set": "Fuso horário definido para **{0}**. As horas de início das tuas atividades passam a aparecer neste fuso horário."
     },
+    "walk_parked": {
+      "accept": "Sim, vamos começar",
+      "offer": "Enquanto falávamos, pediu-me isto: {0}. Começamos agora?"
+    },
     "walk_plan_thread": "Esta conversa é para trabalhar no plano de {0}, por isso `{1}` não se usa aqui — usa-o na tua própria conversa comigo."
   },
   "common": {
@@ -3690,6 +3694,7 @@
         "delete_agent": "Eliminar o agente",
         "delete_fitness_config": "Eliminar a configuração de fitness",
         "delete_recipe": "Eliminar a receita",
+        "delete_routine": "Eliminar a rotina",
         "disconnect_provider": "Desligar o serviço de fitness",
         "forget_playbook": "Esquecer o playbook",
         "hide_agent": "Ocultar o agente",
@@ -3710,6 +3715,7 @@
         "set_goal": "Definir o objetivo",
         "set_physiology": "Definir a fisiologia",
         "set_preferred_calendar": "Definir o calendário preferido",
+        "set_routine_state": "Pausar ou retomar a rotina",
         "show_agent": "Mostrar o agente",
         "toggle_agent_favorite": "Alterar o estado de favorito do agente",
         "update_agent": "Atualizar o agente",
@@ -3801,9 +3807,9 @@
     },
     "provider": {
       "reauth_required": "A tua ligação ao {0} expirou — não consigo aceder aos teus dados de momento. Liga novamente a tua conta aqui:\n\n{1}\n\nDepois de te reconectares, volta a perguntar-me.",
-      "reauth_required_no_link": "A tua ligação ao {0} expirou — não consigo aceder aos teus dados de momento. Liga novamente o {0} nas definições e volta a perguntar-me.",
-      "reauth_served": "Uma nota: a tua ligação ao {0} expirou, por isso o que acabei de te mostrar vem das tuas outras contas ligadas. Liga novamente o {0} aqui para eu ver tudo:\n\n{1}",
-      "reauth_served_no_link": "Uma nota: a tua ligação ao {0} expirou, por isso o que acabei de te mostrar vem das tuas outras contas ligadas. Liga novamente o {0} nas definições para eu ver tudo.",
+      "reauth_required_no_link": "A tua ligação ao {0} expirou — não consigo aceder aos teus dados de momento. Liga novamente o {0} e volta a perguntar-me.",
+      "reauth_served": "A tua ligação ao {0} expirou, por isso já não recebo nada de novo do {0}. Liga novamente o {0} aqui:\n\n{1}",
+      "reauth_served_no_link": "A tua ligação ao {0} expirou, por isso já não recebo nada de novo do {0}. Liga novamente o {0} para o recuperar.",
       "reauth_fallback_served": "Uma nota: o {0} continua a sincronizar por agora, mas a tua sessão no {0} expirou. Inicia sessão novamente no {0} aqui para continuar assim:\n\n{1}",
       "reauth_fallback_served_no_link": "Uma nota: o {0} continua a sincronizar por agora, mas a tua sessão no {0} expirou. Inicia sessão novamente no {0} nas definições para continuar assim.",
       "reauth_oauth_served": "Uma nota: a tua ligação ao {0} expirou, por isso o que acabei de te mostrar vem das tuas outras contas ligadas. O {0} liga-se agora através do início de sessão oficial: liga-o aqui (ligação válida durante 1 hora):\n\n{1}\n\nDepois de ligado, pergunta-me outra vez.",
@@ -5058,6 +5064,11 @@
       "privacyLink": "Política de privacidade do Garmin",
       "continue": "Continuar"
     },
+    "garminRelayConsent": {
+      "title": "Seus treinos do Garmin",
+      "intro": "Os treinos que um dispositivo Garmin registra e que chegam ao Dravr por este serviço precisam do seu consentimento antes que um agente de IA os leia. Você pode se conectar sem marcar a caixa e mudar isso a qualquer momento em Privacidade e dados.",
+      "aiLabel": "Permitir que meu agente de IA leia os treinos que meu dispositivo Garmin registra"
+    },
     "transferConsent": {
       "title": "Treinos enviados aos seus serviços",
       "blurb": "Alguns serviços podem receber os treinos que seu agente planeja. Retirar a permissão interrompe o envio na hora; nada mais muda.",
@@ -5346,7 +5357,7 @@
     },
     "settings": {
       "title": "Rotinas",
-      "description": "O que o Dravr faz por si, segundo um horário. Para adicionar uma, pede na conversa.",
+      "description": "O que o Dravr faz por si, segundo um horário ou depois de uma atividade. Para adicionar uma, pede na conversa.",
       "activeCount": "{{active}} de {{max}} ativas",
       "loading": "A carregar as tuas rotinas",
       "loadFailed": "Não foi possível carregar as tuas rotinas.",
@@ -5474,6 +5485,21 @@
         "turned_off": "Feito. Pausas invulgares está desligada, e o Dravr já não lê o teu padrão para isto.",
         "kept_on": "Fica ligada.",
         "coached": "Esta é para atletas que treinam sem treinador humano no Dravr. Tu partilhas o teu treino com um treinador humano. Se ele é avisado das pausas invulgares é uma escolha tua, nas definições desse grupo."
+      }
+    },
+    "change": {
+      "card": {
+        "lead": "Escrevi-te {1} vezes por «{0}» desde a última vez que me escreveste.",
+        "how": "Se outra hora ou menos dias te servirem melhor, diz-me e eu preparo-a de novo. Caso contrário, basta um toque.",
+        "how_event": "Se deve correr depois de outras atividades, diz-me e eu preparo-a de novo. Caso contrário, basta um toque.",
+        "pause": "Pausar",
+        "keep": "Manter",
+        "delete": "Eliminar",
+        "paused": "Feito. «{0}» está em pausa. Podes voltar a ligá-la nas Definições, em Rotinas.",
+        "deleted": "Feito. «{0}» foi eliminada. Pede-me se a quiseres de volta.",
+        "kept": "Fica como está. Não volto a perguntar por esta.",
+        "already_paused": "«{0}» já está em pausa.",
+        "expired": "Esse cartão expirou. Ainda podes pausar, alterar ou eliminar a rotina nas Definições, em Rotinas."
       }
     }
   },
@@ -6302,6 +6328,14 @@
         "subtitleRoom": "tu, {{name}} e {{agent}}",
         "subtitlePrivate": "tu e {{agent}} · sobre {{name}}",
         "openFailed": "Não foi possível abrir a sala de {{name}}."
+      },
+      "draft": {
+        "title": "Alterações propostas para {{name}}",
+        "publish": "Propor a {{name}}",
+        "later": "Mais tarde",
+        "setAside": "Posto de lado · o plano de {{name}} fica como está.",
+        "publishFailed": "Nada foi enviado a {{name}}.",
+        "laterFailed": "Não foi possível pôr a proposta de lado."
       }
     }
   },

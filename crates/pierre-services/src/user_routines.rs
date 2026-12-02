@@ -38,6 +38,15 @@
 //! read each time the routine fires. Whom a routine is about is fixed when it
 //! is created, as its trigger is.
 //!
+//! ## The count of unanswered posts
+//!
+//! A routine carries where that count starts and what its owner answered
+//! when the platform offered to change it ([`pierre_core::models::Review`]).
+//! Every [`change`] restarts it: an edit, a pause and a resume alike. A
+//! [`change`] or a [`remove`] also retires the card of an offer still
+//! waiting ([`routine_change_cards`]): its buttons then answer that it was
+//! already answered.
+//!
 //! ## Built-in routines
 //!
 //! The check-in and the morning brief are listed beside what their owner
@@ -59,16 +68,21 @@ use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    ActivityFilter, CustomDraft, DraftRefusal, Routine, RoutineKind, RoutineRun, RoutineScope,
-    RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES,
+    ActivityFilter, CustomDraft, CustomSettings, DraftRefusal, Routine, RoutineKind, RoutineRun,
+    RoutineScope, RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays,
+    MAX_ACTIVE_CUSTOM_ROUTINES,
 };
-use pierre_database::repositories::{Activation, CustomChange, NewCustomRoutine};
+use pierre_database::repositories::{
+    Activation, CustomChange, NewCustomRoutine, Withdrawal, Withdrawn, CONSENT_SOURCE_SETTINGS,
+};
 use pierre_database::RepositoryRegistry;
 use tracing::info;
 use uuid::Uuid;
 
+use crate::break_nudge;
 use crate::coach_roster::{roster_access, RosterAccess};
 use crate::coached_athlete::on_roster;
+use crate::routine_change_cards;
 
 /// Whom a routine is about, as the server resolved it: never an id a model
 /// wrote.
@@ -217,6 +231,13 @@ pub enum Written {
     /// It is a built-in routine, changed by the setting it encodes; nothing
     /// was written here.
     Builtin(Box<Routine>),
+    /// It is the unusual-break routine and was asked to resume: it is turned
+    /// back on only through a new card, which states what it reads. Nothing
+    /// was written.
+    NeedsCard,
+    /// It is the unusual-break routine and was asked for a setting it does
+    /// not have: it takes a pause, an hour and a delete. Nothing was written.
+    NoSuchSetting,
 }
 
 /// What a delete did.
@@ -356,6 +377,9 @@ pub async fn change(
     let Some(routine) = find(repos, owner, id).await? else {
         return Ok(Written::NotFound);
     };
+    if routine.kind == RoutineKind::BaselineNudge {
+        return change_nudge(repos, scheduler, &routine, change, now).await;
+    }
     let (Some(custom), Some(trigger)) = (routine.custom.as_ref(), routine.trigger) else {
         return Ok(if routine.kind == RoutineKind::Custom {
             Written::NotFound
@@ -397,7 +421,12 @@ pub async fn change(
         None => routine.state,
     };
     let zone = owner_zone(repos, owner.user_id).await?;
-    let settings = draft.settings();
+    // Whatever its owner changes, pauses or resumes, the count of its
+    // unanswered posts starts over; a Keep they pressed stays.
+    let settings = CustomSettings {
+        review: custom.review.restarted(now),
+        ..draft.settings()
+    };
     let applied = CustomChange {
         trigger: draft.trigger(),
         instruction: draft.instruction(),
@@ -425,6 +454,9 @@ pub async fn change(
         Activation::Done(false) => return Ok(Written::NotFound),
         Activation::AtLimit { active } => return Ok(Written::AtLimit { active }),
     }
+    // The card that offered to change it was about the routine as it was:
+    // whatever its owner changed, that card is answered.
+    retire_change_cards(repos, &routine).await?;
     let Some(after) = repos.routines.routine(routine.tenant_id, id).await? else {
         return Ok(Written::NotFound);
     };
@@ -435,7 +467,65 @@ pub async fn change(
     Ok(Written::Done(Box::new(after)))
 }
 
+/// Apply `change` to the unusual-break routine `routine`: a pause, which
+/// withdraws its owner's consent, or an hour. A resume is
+/// [`Written::NeedsCard`], and any other setting [`Written::NoSuchSetting`].
+async fn change_nudge(
+    repos: &RepositoryRegistry,
+    scheduler: Option<&dyn RoutineScheduler>,
+    routine: &Routine,
+    change: &Change,
+    now: Timestamp,
+) -> AppResult<Written> {
+    let Change {
+        paused,
+        days,
+        hour,
+        filter,
+        instruction,
+        title,
+        push,
+        asks,
+    } = change;
+    let other_setting = days.is_some()
+        || filter.is_some()
+        || instruction.is_some()
+        || title.is_some()
+        || push.is_some()
+        || asks.is_some();
+    if other_setting {
+        return Ok(Written::NoSuchSetting);
+    }
+    if *paused == Some(false) && routine.state != RoutineState::Active {
+        return Ok(Written::NeedsCard);
+    }
+    if hour.is_some_and(|hour| !break_nudge::hour_allowed(hour)) {
+        return Ok(Written::Refused(DraftRefusal::HourOutOfRange));
+    }
+    let mut standing = routine.clone();
+    if let (Some(hour), None | Some(false)) = (*hour, *paused) {
+        match break_nudge::set_hour(repos, scheduler, routine, hour, now).await? {
+            Some(moved) => standing = moved,
+            // A paused routine has no hour to move until a card turns it on.
+            None => return Ok(Written::NeedsCard),
+        }
+    }
+    if *paused == Some(true) {
+        let off = (CONSENT_SOURCE_SETTINGS, None);
+        break_nudge::turn_off(repos, routine, Withdrawal::Pause, off, now).await?;
+    }
+    let after = repos
+        .routines
+        .routine(standing.tenant_id, standing.id)
+        .await?;
+    Ok(after.map_or(Written::NotFound, |after| Written::Done(Box::new(after))))
+}
+
 /// Delete `owner`'s routine `id` and its runs.
+///
+/// The unusual-break routine is deleted for real, which withdraws its
+/// owner's consent: nothing recreates it, so there is no reason to keep a
+/// paused row as there is for a brief.
 ///
 /// # Errors
 ///
@@ -444,6 +534,15 @@ pub async fn remove(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppRe
     let Some(routine) = find(repos, owner, id).await? else {
         return Ok(Removed::NotFound);
     };
+    if routine.kind == RoutineKind::BaselineNudge {
+        let off = (CONSENT_SOURCE_SETTINGS, None);
+        let how = Withdrawal::Delete;
+        let withdrawn = break_nudge::turn_off(repos, &routine, how, off, Timestamp::now()).await?;
+        return Ok(match withdrawn {
+            Withdrawn::Done | Withdrawn::AlreadyOff => Removed::Deleted,
+            Withdrawn::NotFound => Removed::NotFound,
+        });
+    }
     if routine.kind != RoutineKind::Custom {
         return Ok(Removed::Builtin(Box::new(routine)));
     }
@@ -454,6 +553,8 @@ pub async fn remove(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppRe
     if !deleted {
         return Ok(Removed::NotFound);
     }
+    // A card that offered to change it has nothing left to pause or delete.
+    retire_change_cards(repos, &routine).await?;
     info!(
         target: "notify",
         event = "routine.deleted",
@@ -464,6 +565,37 @@ pub async fn remove(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppRe
         "routine deleted"
     );
     Ok(Removed::Deleted)
+}
+
+/// `owner`'s routine `id` when it is one they built with the agent; `None`
+/// for a built-in, another person's, or one that is gone.
+///
+/// # Errors
+///
+/// A database error when the routine cannot be read.
+pub async fn built(
+    repos: &RepositoryRegistry,
+    owner: Owner,
+    id: Uuid,
+) -> AppResult<Option<Routine>> {
+    Ok(find(repos, owner, id)
+        .await?
+        .filter(|routine| routine.kind == RoutineKind::Custom && routine.custom.is_some()))
+}
+
+/// Retire the card that offers to change `routine`, if one waits: its owner
+/// just changed or deleted the routine themselves, which answers the offer.
+/// The card was shown, so nothing is given back, and the change is what is
+/// reported.
+async fn retire_change_cards(repos: &RepositoryRegistry, routine: &Routine) -> AppResult<()> {
+    routine_change_cards::retire(
+        repos,
+        &routine.owner_user_id.to_string(),
+        &routine.tenant_id.to_string(),
+        routine.id,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// `owner`'s routine `id`, in whichever of their tenants it lives. A routine
@@ -558,7 +690,7 @@ fn changed_fields(before: &Routine, after: &Routine) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use dravr_tronc::dates::Weekday;
-    use pierre_core::models::{BriefSettings, CustomRoutine, RoutineScope, SportFamily};
+    use pierre_core::models::{BriefSettings, CustomRoutine, Review, RoutineScope, SportFamily};
 
     use super::*;
 
@@ -577,6 +709,7 @@ mod tests {
             last_fired_at: None,
             brief: BriefSettings::default(),
             subject: None,
+            group: None,
             custom: Some(custom),
         }
     }
@@ -587,6 +720,7 @@ mod tests {
             title: "Legs check".to_owned(),
             asks: true,
             push: true,
+            review: Review::default(),
         }
     }
 
@@ -605,6 +739,7 @@ mod tests {
                 title: "Morning legs".to_owned(),
                 asks: false,
                 push: false,
+                review: Review::default(),
             },
         );
         assert_eq!(

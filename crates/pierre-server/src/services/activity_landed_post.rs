@@ -54,7 +54,7 @@
 use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_config::activity_landed::{LandingDigest, LandingFrequency, DIGEST_KEY, FREQUENCY_KEY};
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT;
 use pierre_core::models::{CheckInCadence, PostPurpose, UserStatus};
@@ -152,9 +152,10 @@ impl SkipReason {
         match reason {
             HoldReason::QuietHours => Self::QuietHours,
             HoldReason::MidConversation => Self::MidConversation,
-            HoldReason::WindowPassed | HoldReason::DailyCap | HoldReason::Unattempted => {
-                Self::NothingAttempted
-            }
+            HoldReason::WindowPassed
+            | HoldReason::DailyCap
+            | HoldReason::Unattempted
+            | HoldReason::DataNotFresh => Self::NothingAttempted,
         }
     }
 }
@@ -331,6 +332,8 @@ pub(crate) async fn run_landing(
             push: false,
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
+            stored_as: StoredAs::Turn,
+            closing: None,
         },
     )
     .await;

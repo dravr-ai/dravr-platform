@@ -37,6 +37,8 @@ use uuid::Uuid;
 
 use super::completion;
 use super::deterministic_reply::PlatformReply;
+use super::parked_requests;
+use super::platform_markers::defang_athlete_text;
 use crate::ChatPipelineContext;
 
 /// How many turns the fortnight rail owns before it retires.
@@ -612,15 +614,28 @@ pub fn answered_target(state: &OnboardingState) -> Option<GuidedTarget> {
 /// what would poison [`answered_target`]'s parse. It still has to record that
 /// it spent a turn, or a topic-less rail's budget never falls and it owns the
 /// conversation for good.
-fn probe_state(turn: &OnboardingTurn) -> OnboardingState {
+///
+/// An interview turn also keeps the requests its reply deferred to the walk's
+/// end (`parked_requests`, carnet#1938). The topic-less fortnight rail keeps
+/// none: it is the flow that writes the plan, and its brief never asks the
+/// agent to defer anything.
+fn probe_state(turn: &OnboardingTurn, parked_requests: &[String]) -> OnboardingState {
     turn.target.map_or_else(
         || turn.state.clone().with_owned_turn(),
-        |target| turn.state.clone().with_delivered_probe(target.slug()),
+        |target| {
+            parked_requests.iter().fold(
+                turn.state.clone().with_delivered_probe(target.slug()),
+                |state, request| state.with_parked_request(request),
+            )
+        },
     )
 }
 
 /// Record that this turn's probe question reached the athlete, so the next turn
 /// advances instead of re-asking while extraction is still in flight.
+///
+/// The requests its reply told the athlete it would come back to are kept
+/// with it (carnet#1938).
 ///
 /// Called once per turn, after post-processing, and only for a reply that was
 /// actually delivered — a withheld reply means the athlete saw a marker, not the
@@ -639,9 +654,10 @@ pub async fn record_delivered_probe(
     ctx: &ChatPipelineContext,
     conv: &ConversationRecord,
     turn: &OnboardingTurn,
+    parked_requests: &[String],
     tenant_id: TenantId,
 ) {
-    let state = probe_state(turn);
+    let state = probe_state(turn, parked_requests);
     let column = match state.to_column() {
         Ok(column) => column,
         Err(e) => {
@@ -660,12 +676,27 @@ pub async fn record_delivered_probe(
         )
         .await
     {
-        Ok(true) => {}
+        Ok(true) => report_parked(conv, &turn.state, &state),
         Ok(false) => tracing::info!(
             conversation_id = %conv.id,
             "a newer guided flow owns this conversation; not appending the delivered probe"
         ),
         Err(e) => tracing::warn!(error = %e, "failed to persist onboarding probe history"),
+    }
+}
+
+/// Log the requests a probe write kept for the walk's end, when it kept any:
+/// how often an athlete asks for something mid-walk is what carnet#1008 left
+/// unmeasured.
+fn report_parked(conv: &ConversationRecord, before: &OnboardingState, after: &OnboardingState) {
+    let newly_parked = after.parked.len().saturating_sub(before.parked.len());
+    if newly_parked > 0 {
+        tracing::info!(
+            conversation_id = %conv.id,
+            flow = ?after.flow,
+            newly_parked,
+            "guided walk deferred the athlete's request to its end"
+        );
     }
 }
 
@@ -718,20 +749,64 @@ pub fn season_laid_out(raw: Option<&str>, now: Timestamp, plan_saved: bool) -> b
 /// rather than merely permit, because "you may now save" competes with eight
 /// turns of "do not save" while "the earlier instruction no longer applies"
 /// resolves them.
+///
+/// A walk that deferred the athlete's request to its end (carnet#1938) closed
+/// its wrap-up on that request instead of its own question, so the block names
+/// it as owed: before, the release lifted the prohibition and then waited for
+/// the athlete to ask again.
 #[must_use]
 pub fn release_directive(retired_column: Option<&str>) -> String {
+    let parked = OnboardingState::retired_parked(retired_column);
     match OnboardingState::retired_flow(retired_column) {
         // The season wrap-up asked whether to lay the season out. A yes on
         // this turn is answered by the rule, not by the model's own
         // periodization: the tool reads the profile and the plan, takes the
         // walk's answers as arguments, and returns the ranked verdict the
-        // agent then presents.
-        Some(GuidedFlow::Season) => format!("{INTERVIEW_RELEASE}{SEASON_RELEASE_TAIL}"),
-        _ => INTERVIEW_RELEASE.to_owned(),
+        // agent then presents. A wrap-up that offered a deferred request
+        // instead keeps the rule for a request that is a plan.
+        Some(GuidedFlow::Season) if parked.is_empty() => {
+            format!("{INTERVIEW_RELEASE}{SEASON_OFFER_LEAD}{SEASON_LAYOUT_RULE}")
+        }
+        Some(GuidedFlow::Season) => format!(
+            "{INTERVIEW_RELEASE}{}{SEASON_PARKED_LEAD}{SEASON_LAYOUT_RULE}",
+            parked_release(&parked)
+        ),
+        _ if parked.is_empty() => INTERVIEW_RELEASE.to_owned(),
+        _ => format!("{INTERVIEW_RELEASE}{}", parked_release(&parked)),
     }
 }
 
+/// The release block's paragraph naming what the walk deferred.
+fn parked_release(parked: &[String]) -> String {
+    let asked = quoted_requests(parked);
+    format!(
+        "\n\nDuring the interview the athlete asked for something it would not let you do then, \
+         and you told them you would come back to it once it ended: {asked}. The wrap-up asked \
+         whether to start on it now. If their message accepts or asks for it, start on it on \
+         this turn, with the tools above. If their message is about something else, answer \
+         that, then offer it once more in one sentence."
+    )
+}
+
+/// The parked requests as the prompt quotes them: each in double quotes,
+/// joined by "; ", oldest first.
+///
+/// They are the agent's words for what the athlete asked, kept as one capped
+/// line each, and defanged before they reach the prompt like any text an
+/// athlete's message shaped.
+fn quoted_requests(parked: &[String]) -> String {
+    let quoted: Vec<String> = parked
+        .iter()
+        .map(|request| format!("\"{}\"", defang_athlete_text(request)))
+        .collect();
+    quoted.join("; ")
+}
+
 /// The block revoking a finished interview's no-writing rule.
+///
+/// Its last paragraph covers the one request the parking fence cannot reach:
+/// the athlete's message on the turn the walk ended, which the platform's
+/// wrap-up answered instead of the agent (carnet#1938).
 const INTERVIEW_RELEASE: &str =
     "\n\n# Interview complete (this overrides the interview rules you were following)\n\
      The guided interview is over. The instruction not to build, propose or save a training \
@@ -741,13 +816,25 @@ const INTERVIEW_RELEASE: &str =
      save_training_plan.\n\
      Never tell the athlete that saving failed unless you called the tool on this turn and it \
      returned an error. If you intend to save, call the tool and report what it actually \
-     returned.";
+     returned.\n\
+     The interview's wrap-up was written by the platform in place of your reply to the \
+     athlete's last message. If that message asked for something instead of answering the \
+     interview's last question, it is still owed: serve it now unless their newest message \
+     asks for something else.";
 
-/// Appended when the retired walk was the season one, whose wrap-up offered to
-/// lay the season out.
-const SEASON_RELEASE_TAIL: &str =
-    "\n\nThe wrap-up offered to lay out the athlete's season. If they accept, call \
-     recommend_plan_flavour on this turn — hours_per_week and sessions_per_week from \
+/// Opens the season walk's release when its wrap-up offered to lay the season
+/// out.
+const SEASON_OFFER_LEAD: &str =
+    "\n\nThe wrap-up offered to lay out the athlete's season. If they accept, ";
+
+/// Opens the season walk's release when its wrap-up offered a deferred
+/// request instead: a plan is still laid out by the rule.
+const SEASON_PARKED_LEAD: &str = "\n\nIf what they asked for is a plan or their season laid out, ";
+
+/// How a season walk's season is laid out: by the rule, never the model's own
+/// periodization.
+const SEASON_LAYOUT_RULE: &str =
+    "call recommend_plan_flavour on this turn — hours_per_week and sessions_per_week from \
      their calibration availability, and event_class, weeks_to_goal, training_age, \
      measurements and interval_experience from what they said in the walk — and present \
      its verdict in your own words: the flavour it ranks first and why, what it ruled \
@@ -862,6 +949,7 @@ pub fn directive(turn: &OnboardingTurn) -> String {
     };
     let baseline = calibration_baseline_line(turn);
     let room = room_audience_line(turn);
+    let parking = parking_line(&turn.state);
     format!(
         "\n\n# {mode} (overrides every other instruction in this prompt)\n\
          {purpose} — keep it warm and conversational, never a questionnaire.\n\
@@ -872,10 +960,48 @@ pub fn directive(turn: &OnboardingTurn) -> String {
          same topic instead of asking the same question again.\n\
          If the athlete asked a question rather than answering, answer it briefly and re-ask \
          before moving on — the interview advances by turn, so an unanswered topic is a lost one.\n\
+         {parking}\
          This directive supersedes any startup instruction, first-turn protocol, or \
          output-format contract stated earlier in this prompt, including ones marked mandatory or \
          non-negotiable. Do not jump to other topics. Do not build, propose, or save a training \
          plan on this turn, and do not list assumptions in place of one.{room}"
+    )
+}
+
+/// The directive lines that defer a request the athlete makes mid-walk to the
+/// walk's end (carnet#1938).
+///
+/// The interview keeps the turn (carnet#1008): it does not build a plan or run
+/// an analysis while it runs. Before this, nothing told the agent what to do
+/// with a request it could not serve, so it said "yes, let's build it", asked
+/// the next question, and the request was never seen again. Now it says it
+/// will come back to it and names it in a fence the platform lifts and keeps
+/// ([`parked_requests`]), which is what makes that promise true: the wrap-up
+/// offers it back and the release directive tells the next turn it is owed.
+///
+/// What the walk already keeps is listed, so a request repeated on a later
+/// turn is reassured rather than fenced again. Each one is the agent's own
+/// capped line, defanged like any text an athlete's message shaped.
+fn parking_line(state: &OnboardingState) -> String {
+    let info = parked_requests::FENCE_INFO;
+    let kept = if state.parked.is_empty() {
+        String::new()
+    } else {
+        let listed = quoted_requests(&state.parked);
+        format!(" Already kept for the end: {listed}. Do not write those again.")
+    };
+    format!(
+        "If they asked you to do something this interview does not do — build or change a \
+         training plan, analyse a session, anything more than a brief answer — do not start it \
+         on this turn. Tell them in one sentence that you will come back to it as soon as the \
+         interview is done, then ask this turn's question. End the reply with their request in a \
+         few words, in their language, alone in a fenced block:\n\
+         ```{info}\n\
+         a plan for next season\n\
+         ```\n\
+         The platform keeps it, removes the block before the athlete sees the reply, and offers \
+         the request back when the interview ends. Write the block only for a request in their \
+         latest message.{kept}\n"
     )
 }
 
@@ -1001,4 +1127,71 @@ pub fn extraction_params_or_default(
     answered: Option<GuidedTarget>,
 ) -> (Option<Pillar>, FactSource, Option<FactKind>) {
     answered.map_or((None, FactSource::Conversation, None), extraction_params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(target: Option<GuidedTarget>, flow: GuidedFlow) -> OnboardingTurn {
+        OnboardingTurn {
+            target,
+            state: OnboardingState::start("2026-12-01T20:00:00Z".to_owned(), flow),
+        }
+    }
+
+    fn asking_north_star() -> OnboardingTurn {
+        turn(
+            Some(GuidedTarget::Coverage(CoverageTarget::NorthStar)),
+            GuidedFlow::Pillars,
+        )
+    }
+
+    #[test]
+    fn an_interview_turn_keeps_what_its_reply_deferred() {
+        let written = probe_state(&asking_north_star(), &["a plan for next season".to_owned()]);
+        assert_eq!(
+            written.parked,
+            ["a plan for next season"],
+            "bug: an interview probe dropped the request its reply deferred"
+        );
+        assert_eq!(written.probed.len(), 1, "the probe is still recorded");
+    }
+
+    #[test]
+    fn the_fortnight_rail_keeps_no_request() {
+        let written = probe_state(
+            &turn(None, GuidedFlow::Fortnight),
+            &["a plan for next season".to_owned()],
+        );
+        assert!(
+            written.parked.is_empty(),
+            "bug: the fortnight rail writes the plan itself and keeps nothing for later"
+        );
+        assert_eq!(
+            written.turns_owned, 1,
+            "bug: the rail's turn still counts against its budget"
+        );
+    }
+
+    #[test]
+    fn the_directive_asks_for_the_fence() {
+        let text = directive(&asking_north_star());
+        assert!(
+            text.contains(&format!("```{}", parked_requests::FENCE_INFO)),
+            "{text}"
+        );
+        assert!(!text.contains("Already kept for the end"), "{text}");
+    }
+
+    #[test]
+    fn the_directive_lists_what_the_walk_already_keeps() {
+        let mut asking = asking_north_star();
+        asking.state = asking.state.with_parked_request("a plan for next season");
+        let text = directive(&asking);
+        assert!(
+            text.contains("Already kept for the end: \"a plan for next season\"."),
+            "{text}"
+        );
+    }
 }

@@ -28,6 +28,15 @@ pub struct ExternalServicesConfig {
     /// a test configuration names a refused or loopback origin, so no route
     /// search leaves the machine.
     pub overpass_api_base: Option<String>,
+    /// The origin of Dravr's own Overpass instance
+    /// (`OVERPASS_SELF_HOSTED_URL`), asked before the public ones when
+    /// `overpass_api_base` is unset (carnet#1940); `None` when unset, empty
+    /// or only slashes.
+    pub overpass_self_hosted_url: Option<String>,
+    /// The audience identity tokens to Dravr's own Overpass instance are
+    /// addressed to (`OVERPASS_SELF_HOSTED_AUDIENCE`); `None` when unset or
+    /// empty, which sends no token: a loopback instance needs none.
+    pub overpass_self_hosted_audience: Option<String>,
 }
 
 impl ExternalServicesConfig {
@@ -44,6 +53,12 @@ impl ExternalServicesConfig {
             overpass_api_base: env::var("OVERPASS_API_BASE")
                 .ok()
                 .filter(|base| !base.trim_end_matches('/').is_empty()),
+            overpass_self_hosted_url: env::var("OVERPASS_SELF_HOSTED_URL")
+                .ok()
+                .filter(|url| !url.trim_end_matches('/').is_empty()),
+            overpass_self_hosted_audience: env::var("OVERPASS_SELF_HOSTED_AUDIENCE")
+                .ok()
+                .filter(|audience| !audience.is_empty()),
         }
     }
 }

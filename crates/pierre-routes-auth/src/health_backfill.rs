@@ -9,80 +9,79 @@ use std::sync::Arc;
 use dravr_enforme::{EnformeError, SyncOrchestrator};
 use pierre_database::RepositoryRegistry;
 use pierre_providers::backend_resolver;
-use pierre_providers::connect_prefetch::PrefetchWait;
+use pierre_providers::connect_prefetch::{ConnectPrefetches, PrefetchKey, PrefetchTicket};
 use pierre_providers::request_budget::in_background;
 use pierre_services::health_sync::{sync_error_is_push_stand_down, wellness_pull_stands_down};
 use pierre_services::provider_refresh::token_tenant;
 use pierre_services::sync_failure_notice::SyncFailureNotices;
-use tokio::task::JoinHandle;
 use tracing::{error, info};
 use uuid::Uuid;
 
-use crate::first_sync::{
-    backfill_verdict, health_sync_backfills, spawn_prefetch_landing, BackfillVerdict, FirstSyncSlot,
-};
-use crate::AuthRoutesContext;
+use crate::connect_follow_up::ConnectFollowUpRunner;
+use crate::first_sync::{backfill_verdict, BackfillVerdict, FirstSyncSlot};
 
-/// Spawn background health data backfill after a provider connects.
+/// Run the health data backfill a provider connect owes, inside the caller's
+/// request or task, and report its outcome.
 ///
 /// Runs the sync orchestrator's incremental sync, whose reach is the
 /// provider's own recent window, so the user gets recent data immediately
 /// after connecting a wearable provider, whether through OAuth, a pasted API
 /// key (intervals.icu) or a provider sign-in (Garmin, COROS). `provider` is the
 /// name the sync knows it under; a provider the sync does not manage
-/// (Strava's activities, read on demand) has nothing to backfill. A backfill
-/// that fails tells the athlete once, through the sync-failure notices; one
-/// that lands re-arms them.
+/// (Strava's activities, read on demand) has nothing to backfill, and
+/// nothing runs. A backfill that fails tells the athlete once, through the
+/// sync-failure notices; one that lands re-arms them.
 ///
-/// `after` is the activity pre-fetch a sign-in connect started on the same
-/// session: the backfill's first read waits for it, because each read is a
-/// browser on the session-read service and a connect that fires both at once sheds
-/// its own reads (carnet#736). An API connect has none to wait on.
+/// A sign-in connect queues its follow-up only once the activity pre-fetch it
+/// started on the same session has finished, so the backfill never reads the
+/// session beside it: each read is a browser on the session-read service, and
+/// a connect that fires both at once sheds its own reads (carnet#736). For
+/// as long as it reads a session, the backfill holds the connection's key in
+/// the same per-connection registry the pre-fetch held
+/// ([`ConnectPrefetches::begin_after`]), so a list read that arrives after the
+/// pre-fetch has finished waits for the backfill and reads after it, never
+/// beside it (carnet#1920).
 ///
-/// A backfill that lands records is reported to the [`crate::FirstSyncHook`] as the
-/// athlete's data landing (carnet#831); whether it is their first is the
-/// hook's to decide. A provider the sync does not manage lands its data
-/// through the session-read pre-fetch instead, when the connect started one, and
-/// that is reported the same way.
-///
-/// Returns the task the backfill (or the pre-fetch's landing) runs on, which
-/// ends once its report did, for what must not read the session before it:
-/// the connection's history walk ([`crate::first_sync::spawn_connection_report`]).
-/// `None` when nothing was started.
-pub(crate) fn spawn_health_backfill(
-    resources: &AuthRoutesContext,
-    user_id: &str,
+/// A backfill that lands records is reported to the [`crate::FirstSyncHook`]
+/// as the athlete's data landing (carnet#831); whether it is their first is
+/// the hook's to decide. It returns once that report did, so the connection's
+/// history walk, which must not read the session before it, follows it
+/// ([`ConnectFollowUpRunner::run`]).
+pub(crate) async fn run_health_backfill(
+    runner: &ConnectFollowUpRunner,
+    user_id: Uuid,
     provider: &str,
-    after: Option<PrefetchWait>,
-) -> Option<JoinHandle<()>> {
-    if !health_sync_backfills(resources, provider) {
+) {
+    if !runner.health_sync_backfills(provider) {
         tracing::debug!(
             provider,
             "No health sync for this provider; nothing to backfill"
         );
-        return after
-            .and_then(|prefetch| spawn_prefetch_landing(resources, user_id, provider, prefetch));
+        return;
     }
+    let Some(orchestrator) = runner.sync_orchestrator() else {
+        return;
+    };
     let backfill = HealthBackfill {
-        orchestrator: resources.sync_orchestrator.clone()?,
-        repos: Arc::clone(&resources.repos),
-        notices: resources.sync_failure_notices.clone(),
-        first_sync: Arc::clone(&resources.first_sync),
-        user_id: user_id.to_owned(),
+        orchestrator: Arc::clone(orchestrator),
+        repos: Arc::clone(runner.repos()),
+        notices: runner.notices().clone(),
+        first_sync: Arc::clone(runner.first_sync()),
+        user_id: user_id.to_string(),
         provider: provider.to_owned(),
     };
-    // Nobody waits on the backfill: its session reads count as background
-    // (carnet#1661).
-    Some(tokio::spawn(in_background(backfill.run(after))))
+    // Nobody waits on the backfill but its own follow-up: its session reads
+    // count as background (carnet#1661).
+    in_background(backfill.run()).await;
 }
 
 /// One connect's health backfill of `provider` for `user_id`, and its report.
 struct HealthBackfill {
     /// The orchestrator the backfill syncs on, shared with the server's
-    /// other syncs; the spawned task holds its own handle.
+    /// other syncs.
     orchestrator: Arc<SyncOrchestrator>,
     /// The registry the stand-down checks and the token tenant are read from,
-    /// shared with the server; the spawned task holds its own handle.
+    /// shared with the server.
     repos: Arc<RepositoryRegistry>,
     /// The sync-failure notice a failed backfill tells, and a landed one re-arms.
     notices: SyncFailureNotices,
@@ -95,18 +94,14 @@ struct HealthBackfill {
 }
 
 impl HealthBackfill {
-    /// Wait for the connect's pre-fetch, run the sync unless the provider's
-    /// wellness reaches the athlete by push, and report its outcome.
-    async fn run(self, after: Option<PrefetchWait>) {
-        if let Some(prefetch) = after {
-            // What the pre-fetch read is the activity readers'; the backfill
-            // only needs the session to itself.
-            drop(prefetch.finished().await);
-        }
+    /// Run the sync unless the provider's wellness reaches the athlete by
+    /// push, and report its outcome.
+    async fn run(self) {
         // Wellness the provider pushes has nothing to pull (carnet#1257).
         if wellness_pull_stands_down(&self.repos, &self.user_id, &self.provider).await {
             return;
         }
+        let session = self.hold_session().await;
         info!(
             user_id = %self.user_id,
             provider = %self.provider,
@@ -116,12 +111,31 @@ impl HealthBackfill {
             .orchestrator
             .sync_user(&self.user_id, &self.provider)
             .await;
+        // The session is free before the report: the history walk it starts
+        // reads the session next.
+        drop(session);
         self.report(outcome.as_ref().map(|landed| {
             landed
                 .records_created
                 .saturating_add(landed.records_updated)
         }))
         .await;
+    }
+
+    /// Hold the connection's key in the connect registry while the backfill
+    /// reads its session, once any read holding it has finished; `None` when
+    /// the sync reads an API rather than a session (an API serves reads side
+    /// by side), the connection has no token row, or the holder is wedged.
+    async fn hold_session(&self) -> Option<PrefetchTicket> {
+        let backend = backend_resolver::sync_backend(&self.provider);
+        if !backend_resolver::is_mirror_backend(&backend) {
+            return None;
+        }
+        let user_id = Uuid::parse_str(&self.user_id).ok()?;
+        let tenant = token_tenant(&self.repos.auth_repos(), user_id, &backend).await?;
+        ConnectPrefetches::global()
+            .begin_after(PrefetchKey::new(tenant, user_id, backend))
+            .await
     }
 
     /// Report a finished backfill, `Ok` with the records it landed: a failure
@@ -288,6 +302,67 @@ mod tests {
             settle_failed_backfill(&repos, &session_only.to_string(), "garmin", &push_fed).await,
             FailedBackfill::Failed(BackfillVerdict::FailedUntold),
             "bug: no grant serves this athlete, so the error is a failure, and an untold one"
+        );
+    }
+
+    /// carnet#1920: a session backfill holds the connection's key in the
+    /// connect registry, so a list read of that session finds a read in
+    /// flight and waits for it; the key is free once the backfill lets go.
+    #[tokio::test]
+    async fn a_session_backfill_holds_the_connection_a_list_read_waits_on() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let (athlete, tenant) = create_athlete(&repos).await.unwrap();
+        connect_garmin_session(&repos, athlete, tenant)
+            .await
+            .unwrap();
+        let backfill = HealthBackfill {
+            orchestrator: Arc::new(PierreSyncStorage::new(&repos))
+                .build_orchestrator(None, WellnessOrigins::default(), None)
+                .unwrap(),
+            repos: Arc::clone(&repos),
+            notices: SyncFailureNotices::new(Arc::clone(&repos.provider_connections), None),
+            first_sync: FirstSyncSlot::default(),
+            user_id: athlete.to_string(),
+            provider: "garmin".to_owned(),
+        };
+        let key = PrefetchKey::new(tenant, athlete, SESSION_BACKEND);
+
+        let held = backfill
+            .hold_session()
+            .await
+            .expect("bug: the session backfill read without holding its connection");
+        assert!(
+            ConnectPrefetches::global().in_flight(&key).is_some(),
+            "bug: a list read of the session finds nothing to wait on during the backfill"
+        );
+        drop(held);
+        assert!(
+            ConnectPrefetches::global().in_flight(&key).is_none(),
+            "bug: the backfill pinned the connection after it finished"
+        );
+    }
+
+    /// An API's backfill holds nothing: an API serves reads side by side, and
+    /// a list read must not wait on it.
+    #[tokio::test]
+    async fn an_api_backfill_holds_no_connection() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let (athlete, _) = create_athlete(&repos).await.unwrap();
+        let backfill = HealthBackfill {
+            orchestrator: Arc::new(PierreSyncStorage::new(&repos))
+                .build_orchestrator(None, WellnessOrigins::default(), None)
+                .unwrap(),
+            repos: Arc::clone(&repos),
+            notices: SyncFailureNotices::new(Arc::clone(&repos.provider_connections), None),
+            first_sync: FirstSyncSlot::default(),
+            user_id: athlete.to_string(),
+            provider: "whoop".to_owned(),
+        };
+        assert!(
+            backfill.hold_session().await.is_none(),
+            "bug: an API backfill made list reads wait on it"
         );
     }
 }

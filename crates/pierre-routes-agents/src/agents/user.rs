@@ -888,6 +888,9 @@ pub(super) async fn handle_get<C: AgentsCtx + MiddlewareCtx>(
 }
 
 /// Handle PUT /api/agents/:id - Update an agent
+///
+/// 400 when the tags make it coach-facing while a coaching group runs it: the
+/// group's athletes would be answered by it.
 pub(super) async fn handle_update<C: AgentsCtx + MiddlewareCtx>(
     State(ctx): State<Arc<C>>,
     auth: AuthenticatedUser,
@@ -965,6 +968,9 @@ pub(super) async fn handle_fork<C: AgentsCtx + MiddlewareCtx>(
 }
 
 /// Handle DELETE /api/agents/:id - Delete an agent
+///
+/// The groups running it move to its origin or to the default agent; 400 when
+/// there is none they may run (carnet#1924).
 pub(super) async fn handle_delete<C: AgentsCtx + MiddlewareCtx>(
     State(ctx): State<Arc<C>>,
     auth: AuthenticatedUser,
@@ -986,10 +992,10 @@ pub(super) async fn handle_delete<C: AgentsCtx + MiddlewareCtx>(
 /// Handle POST /api/agents/:id/submit - Submit one of the caller's agents to
 /// the Store review queue.
 ///
-/// Only the agent's author may submit it: an agent in the caller's tenant
-/// that someone else wrote is refused with 403, one the caller cannot see at
-/// all reads as 404. The listing lands in the admin review queue as
-/// `pending_review`, where an admin approves or rejects it.
+/// Only the agent's author may submit it: an agent the caller can read but
+/// someone else wrote is refused with 403, one they cannot read is a 404
+/// exactly as an unknown id is (carnet#1929). The listing lands in the admin
+/// review queue as `pending_review`, where an admin approves or rejects it.
 #[tracing::instrument(
     skip(ctx, auth),
     fields(
@@ -1010,7 +1016,7 @@ pub(super) async fn handle_submit_for_review<C: AgentsCtx + MiddlewareCtx>(
     span.record("tenant_id", field::display(&tenant_id));
 
     let agent = super::get_agents_manager(&ctx)
-        .get_in_tenant(&id, tenant_id)
+        .get_by_id(&id, auth.user_id, tenant_id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("Coach {id}")))?;
     if agent.user_id != auth.user_id {

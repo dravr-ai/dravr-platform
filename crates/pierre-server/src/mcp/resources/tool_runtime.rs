@@ -6,6 +6,7 @@
 
 use super::ServerContext;
 use crate::config::admin::AdminConfigService;
+use dravr_arpenteur::OwnOverpass;
 #[cfg(feature = "health-sync")]
 use dravr_enforme::SyncOrchestrator;
 use pierre_cache::Cache;
@@ -70,6 +71,10 @@ impl ToolRuntime for ServerContext {
 
     fn weather(&self) -> &Arc<WeatherClients> {
         &self.fitness.weather
+    }
+
+    fn own_overpass(&self) -> Option<&OwnOverpass> {
+        self.fitness.own_overpass.as_ref()
     }
 
     fn cageux_config_registry(&self) -> &Arc<CageuxConfigRegistry> {

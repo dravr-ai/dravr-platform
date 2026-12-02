@@ -20,7 +20,6 @@ use pierre_notifications::{NotificationEvent, NotificationService, TenantId as C
 use pierre_services::data_access_request_sweep::{sweep, SweepOutcome};
 use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
 use pierre_test_support::db::{create_concurrent_test_db, create_test_db};
-use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 fn day(y: i32, m: u32, d: u32) -> CivilDate {
@@ -35,13 +34,9 @@ fn morning(date: CivilDate) -> Timestamp {
 /// the localizer that writes each reminder in the athlete's language.
 fn notifications(db: &Database) -> NotificationService {
     let service = match db.backend() {
-        DatabaseBackend::SQLite(sqlite) => {
-            NotificationService::from_sqlite(sqlite.pool().clone(), TaskTracker::new())
-        }
+        DatabaseBackend::SQLite(sqlite) => NotificationService::from_sqlite(sqlite.pool().clone()),
         #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(pg) => {
-            NotificationService::from_postgres(pg.pool().clone(), TaskTracker::new())
-        }
+        DatabaseBackend::PostgreSQL(pg) => NotificationService::from_postgres(pg.pool().clone()),
     };
     service.with_localizer(Arc::new(UserLocaleNotificationLocalizer::new(
         Arc::clone(db.repositories()),

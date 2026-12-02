@@ -8,10 +8,12 @@
 //!
 //! Resolves the boot-built [`ChatProvider`] singleton for callers, builds a
 //! tenant's own provider from stored credentials, and runs the LLM health
-//! probe. Lives in the service layer so downstream services (chat pipeline,
-//! memory extraction) can use it without importing from `crate::routes`, and
-//! so the routes layer can depend on the services layer — not the other way
-//! around.
+//! probe: once before the listener binds ([`run_boot_llm_probe`]), and again
+//! from the turn gate while the chain reads `Unhealthy` ([`recover_if_due`]),
+//! so no probe needs CPU between requests (carnet#1352). Lives in the service
+//! layer so downstream services (chat pipeline, memory extraction) can use it
+//! without importing from `crate::routes`, and so the routes layer can depend
+//! on the services layer — not the other way around.
 
 use secrecy::ExposeSecret;
 use std::env;
@@ -25,10 +27,10 @@ use pierre_auth::tenant::llm_manager::{LlmCredentials, LlmProvider as TenantLlmP
 use pierre_core::errors::AppError;
 use pierre_llm::chain_guard::{copilot_headroom_checker, RateLimitTransition, CHAIN_GUARD};
 use pierre_llm::config::LlmChain;
-use pierre_llm::health::{LlmHealthState, LlmHealthStatus, TierProbe};
+use pierre_llm::health::{BootVerdict, LlmHealthState, LlmHealthStatus, TierProbe};
 use pierre_llm::tier_bench::{probe_request, BENCH_REPROBE_INTERVAL};
 use pierre_llm::{http_env, ChatProvider, LlmProvider};
-use tokio::time::{interval, MissedTickBehavior};
+use tokio::time;
 use tracing::{debug, error, info, warn};
 
 /// Return the [`ChatProvider`] singleton resolved from the two provider
@@ -93,46 +95,83 @@ pub const LLM_PROBE_INTERVAL_ENV_VAR: &str = "PIERRE_LLM_HEALTH_PROBE_INTERVAL_S
 /// synthetic round-trip: each periodic probe is a billed `copilot --acp`
 /// premium request, so a 5-minute cadence cost ~288 requests/day even with
 /// zero user traffic. Combined with the real-traffic piggyback in
-/// [`spawn_llm_health_probe`], an idle service now probes 48×/day and a busy
+/// [`spawn_periodic_llm_probe`], an idle service now probes 48×/day and a busy
 /// one effectively never probes synthetically.
 const DEFAULT_LLM_PROBE_INTERVAL_SECS: u64 = 1800;
 
-/// Spawn the LLM probe task — runs once at startup, then re-probes on a
-/// configurable interval (default 30 minutes).
+/// The whole budget of the boot probe, and each tier's own.
 ///
-/// Startup asks every tier alone first and benches the ones that cannot
-/// answer ([`pierre_llm::tier_bench`]), then asks the chain, which passes the
-/// benched tiers over. `Unhealthy` therefore means no tier answers, never
-/// that the head is dead in front of tiers that would serve. A second task
-/// ([`recover_while_degraded`]) re-asks benched tiers, and the chain while it
-/// is `Unhealthy`, so an instance recovers without a new revision; it makes
-/// no call while nothing is benched and the chain is healthy, and it runs
-/// whatever the interval is.
+/// Its tiers are asked at once, so a tier that has not answered by then
+/// failed with a timeout. It holds up the listener, well inside Cloud Run's
+/// 240 s startup probe (`infra/environments/dev/main.tf`).
+pub const BOOT_PROBE_BUDGET: Duration = Duration::from_secs(20);
+
+/// The longest a turn waits on the recovery pass it claimed
+/// ([`recover_if_due`]): the boot probe's budget, since the pass asks the
+/// same tiers the same question.
 ///
-/// On every periodic tick, the task first checks whether a real chat turn
-/// already proved the provider live within the interval (via
+/// It is sized for tiers that answer over HTTP. When the periodic probe
+/// interval ([`LLM_PROBE_INTERVAL_ENV_VAR`]) is above 0, the pass's round-trip
+/// through the chain can reach a tier that runs as a subprocess (a Copilot
+/// runtime, a CLI runner), and that tier's cold start alone can use up the
+/// budget: the pass then times out, the chain stays `Unhealthy`, the turn
+/// that claimed it is refused, and a later turn claims the next pass.
+const RECOVERY_PASS_BUDGET: Duration = BOOT_PROBE_BUDGET;
+
+/// The LLM boot probe, awaited before the server binds its listener.
+///
+/// Under Cloud Run's `cpu_idle` an instance has CPU only while a request is in
+/// flight, and before the listener binds: work spawned to run after startup
+/// is throttled, and a timeout that fires while throttled reads as a dead
+/// provider (carnet#1352). So the probe runs here, and asks only what answers
+/// over HTTP ([`ChatProvider::probe_and_bench_boot_tiers`]): a Copilot
+/// runtime or CLI tier is not asked, so no child process is started before
+/// any request exists to give it CPU. Such a tier starts lazily, inside the
+/// first turn that reaches it.
+///
+/// Each tier asked that rejects "ping" is benched ([`pierre_llm::tier_bench`]).
+/// The status recorded is the boot's verdict ([`BootVerdict`]): `Healthy`
+/// when any tier answered, `Unhealthy` only when every tier of the chain was
+/// asked and none answered, and otherwise left `Unknown` — the gate admits
+/// turns, and the first one is the probe. No round-trip through the chain
+/// follows: it would fall through to a tier that spawns.
+///
+/// A transition into `Unhealthy` emits the `error!` line the
+/// `dravr-llm-startup-probe-failed` alert filters on, which the
+/// [`pierre_logging::ErrorNotificationLayer`] also routes to Slack. Recovery
+/// from it is the turn gate's ([`recover_if_due`]), not a timer's.
+pub async fn run_boot_llm_probe(
+    llm_chain: &LlmChain,
+    health_state: &LlmHealthState,
+    chat_provider: Option<&Arc<ChatProvider>>,
+) {
+    let provider_name = llm_chain.head().provider.to_string();
+    info!(
+        provider = %provider_name,
+        chat_provider_singleton = chat_provider.is_some(),
+        budget_secs = BOOT_PROBE_BUDGET.as_secs(),
+        "Running the LLM boot probe before the listener binds"
+    );
+    run_boot_probe(&provider_name, health_state, chat_provider).await;
+}
+
+/// Start the periodic synthetic probe when
+/// [`LLM_PROBE_INTERVAL_ENV_VAR`] asks for one; spawns nothing when it is `0`
+/// (dev's setting), so no LLM work runs off-request there.
+///
+/// On every tick, the task first checks whether a real chat turn already
+/// proved the provider live within the interval (via
 /// [`LlmHealthState::since_last_success`], stamped by the chat pipeline). If
 /// so it skips the synthetic round-trip — a real served turn is stronger
 /// proof of life than the synthetic ping and, crucially, the ping is a
-/// *billed* `copilot --acp` request, so piggybacking on real traffic avoids
-/// paying for redundant probes on a busy service. The free GitHub
-/// rate-limit probe still runs every tick.
+/// *billed* request, so piggybacking on real traffic avoids paying for
+/// redundant probes on a busy service. The free GitHub rate-limit probe
+/// still runs every tick.
 ///
-/// When the probe does run:
-///
-/// * Records the outcome onto [`LlmHealthState`] so the chat pipeline's
-///   turn gate reflects the latest round-trip.
-/// * On `Healthy -> Unhealthy` (or `Unknown -> Unhealthy`) transitions,
-///   emits an `error!` line — the [`pierre_logging::ErrorNotificationLayer`]
-///   wired in `init_from_env` auto-routes that line to the
-///   `SLACK_ERROR_CHANNEL` so an admin pages without extra plumbing. A
-///   failure at startup pages like any other: the chat pipeline refuses
-///   every turn while the status reads `Unhealthy`.
-/// * On `Unhealthy -> Healthy` transitions, emits an `info!` recovery line.
-///
-/// The task is fire-and-forget; failures only surface via the dedicated
-/// readiness route + Slack alert.
-pub fn spawn_llm_health_probe(
+/// When the probe does run it records the outcome onto [`LlmHealthState`];
+/// a transition into `Unhealthy` emits an `error!` line, a recovery an
+/// `info!` one.
+pub fn spawn_periodic_llm_probe(
     llm_chain: &LlmChain,
     health_state: Arc<LlmHealthState>,
     chat_provider: Option<Arc<ChatProvider>>,
@@ -142,30 +181,20 @@ pub fn spawn_llm_health_probe(
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(DEFAULT_LLM_PROBE_INTERVAL_SECS);
+    if interval_secs == 0 {
+        info!(
+            provider = %provider_name,
+            "Periodic LLM probe disabled ({LLM_PROBE_INTERVAL_ENV_VAR}=0); ran the boot probe only"
+        );
+        return;
+    }
 
     tokio::spawn(async move {
         info!(
             provider = %provider_name,
             interval_secs,
-            chat_provider_singleton = chat_provider.is_some(),
-            "Starting LLM health probe task"
+            "Starting periodic LLM probe task"
         );
-
-        run_startup_probe(&provider_name, &health_state, chat_provider.as_ref()).await;
-
-        tokio::spawn(recover_while_degraded(
-            provider_name.clone(),
-            Arc::clone(&health_state),
-            chat_provider.clone(),
-        ));
-
-        if interval_secs == 0 {
-            info!(
-                provider = %provider_name,
-                "Periodic LLM probe disabled ({LLM_PROBE_INTERVAL_ENV_VAR}=0); ran startup probe only"
-            );
-            return;
-        }
 
         // Boot-time GitHub rate-limit probe so CHAIN_GUARD has a value
         // before any chat request lands; without this, the very first
@@ -177,7 +206,7 @@ pub fn spawn_llm_health_probe(
         }
 
         let probe_interval = Duration::from_secs(interval_secs);
-        let mut ticker = interval(probe_interval);
+        let mut ticker = time::interval(probe_interval);
         ticker.tick().await; // consume the immediate first tick
         loop {
             ticker.tick().await;
@@ -334,59 +363,126 @@ impl Display for ProbeKind {
     }
 }
 
-/// The boot-time probe: every tier alone, then the chain.
+/// The boot probe: every tier that answers over HTTP, alone and at once.
 ///
-/// The tiers go first. Each is asked on its own, once — a call through the
-/// chain proves only that somebody answers, so a dead tier behind a live one
-/// stays invisible until it is the only one left — and each one that rejects
-/// the probe is benched (`ChatProvider::probe_and_bench_chain_tiers`). The
-/// chain is asked second, so its verdict is the verdict of the tiers that can
-/// serve: a dead head in front of a live tier reads `Healthy`, served by that
-/// tier, and turns are admitted.
+/// Each is asked on its own, once — a call through the chain proves only that
+/// somebody answers, so a dead tier behind a live one stays invisible until
+/// it is the only one left — and each one that rejects the probe is benched.
+/// A tier that starts a process is named as left for the first turn.
 ///
-/// Startup only for the per-tier pass: it costs one billed completion per
-/// tier, which a periodic tick must not.
-async fn run_startup_probe(
+/// Startup only: it costs one billed completion per tier asked, which a
+/// periodic tick must not.
+async fn run_boot_probe(
     provider_name: &str,
     health_state: &LlmHealthState,
     chat_provider: Option<&Arc<ChatProvider>>,
 ) {
-    if let Some(provider) = chat_provider {
-        for probe in provider.probe_and_bench_chain_tiers().await {
-            log_tier_probe(&probe, provider.is_tier_benched(probe.provider));
-        }
+    let Some(provider) = chat_provider else {
+        let msg = "no chat_provider singleton wired; probe skipped";
+        let previous = health_state
+            .record_unhealthy(provider_name.to_owned(), msg)
+            .await;
+        log_probe_outcome(provider_name, ProbeKind::Startup, previous, None, Some(msg));
+        return;
+    };
+    let boot = provider.probe_and_bench_boot_tiers(BOOT_PROBE_BUDGET).await;
+    for probe in &boot.probed {
+        log_tier_probe(probe, provider.is_tier_benched(probe.provider));
     }
-    run_one_probe(
-        provider_name,
-        health_state,
-        chat_provider,
-        ProbeKind::Startup,
-    )
-    .await;
+    for skipped in &boot.skipped {
+        info!(
+            tier = skipped.provider,
+            position = skipped.position,
+            "LLM chain tier not probed at boot; it starts in the first turn that reaches it"
+        );
+    }
+    match boot.verdict() {
+        BootVerdict::Healthy { served_by } => {
+            let previous = health_state
+                .record_healthy_served(provider_name.to_owned(), served_by.clone())
+                .await;
+            log_probe_outcome(
+                provider_name,
+                ProbeKind::Startup,
+                previous,
+                Some(&served_by),
+                None,
+            );
+        }
+        BootVerdict::Unhealthy { error } => {
+            let previous = health_state
+                .record_unhealthy(provider_name.to_owned(), error.clone())
+                .await;
+            log_probe_outcome(
+                provider_name,
+                ProbeKind::Startup,
+                previous,
+                None,
+                Some(&error),
+            );
+        }
+        BootVerdict::Unknown => info!(
+            provider = provider_name,
+            probed = boot.probed.len(),
+            skipped = boot.skipped.len(),
+            "LLM boot probe: no tier asked answered, and a tier was left for the first turn; \
+             status stays unknown and turns are admitted"
+        ),
+    }
 }
 
-/// Re-ask what is out of service, every [`BENCH_REPROBE_INTERVAL`], for the
-/// life of the process.
+/// The turn gate's recovery pass, run inline by the turn that claims it.
 ///
-/// Without it a bad boot is permanent wherever the periodic probe is disabled
-/// (`PIERRE_LLM_HEALTH_PROBE_INTERVAL_SECS=0`, dev's setting): nothing else
-/// writes the status again, the gate refuses every turn, and so no turn can
-/// prove the instance healthy. On 2026-11-21 that kept every instance that
-/// booted `Unhealthy` refusing turns for close to 14 hours.
-async fn recover_while_degraded(
-    provider_name: String,
-    health_state: Arc<LlmHealthState>,
-    chat_provider: Option<Arc<ChatProvider>>,
+/// While the chain reads `Unhealthy`, the one turn that claims the pass
+/// ([`LlmHealthState::claim_recovery`], at most once per
+/// [`BENCH_REPROBE_INTERVAL`]) runs [`run_recovery_tick`] before the gate
+/// reads the status. A tier that answers flips the status to `Healthy` and
+/// that same turn is admitted.
+///
+/// This replaces a 5-minute timer. Under Cloud Run's `cpu_idle` a timer gets
+/// no CPU between requests (carnet#1352), and a bad boot would then be
+/// permanent: on 2026-11-21 the status was never written again, the gate
+/// refused every turn, and every instance that booted `Unhealthy` refused
+/// turns for close to 14 hours. The turn that would otherwise be refused
+/// holds a request, and so the CPU the pass needs. Turns that lose the claim
+/// are refused as before. A healthy chain makes no call here.
+pub async fn recover_if_due(
+    health_state: &LlmHealthState,
+    chat_provider: Option<&Arc<ChatProvider>>,
 ) {
-    let mut ticker = interval(BENCH_REPROBE_INTERVAL);
-    // A pass that outlasts the interval (several benched tiers each running
-    // into their own timeout) must not be followed by the ticks it missed,
-    // back to back: the next pass waits a full interval.
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    ticker.tick().await; // consume the immediate first tick
-    loop {
-        ticker.tick().await;
-        run_recovery_tick(&provider_name, &health_state, chat_provider.as_ref()).await;
+    recover_when_due(health_state, chat_provider, BENCH_REPROBE_INTERVAL).await;
+}
+
+/// [`recover_if_due`] with the spacing passed in.
+async fn recover_when_due(
+    health_state: &LlmHealthState,
+    chat_provider: Option<&Arc<ChatProvider>>,
+    every: Duration,
+) {
+    let snapshot = health_state.snapshot().await;
+    if snapshot.status != LlmHealthStatus::Unhealthy || !health_state.claim_recovery(every) {
+        return;
+    }
+    let provider_name = snapshot.provider.unwrap_or_else(|| "llm".to_owned());
+    info!(
+        provider = %provider_name,
+        "LLM chain reads Unhealthy; this turn runs the recovery pass"
+    );
+    // The turn waits on the pass, so a tier that hangs must not hold it past
+    // the boot probe's own budget: the status then stays `Unhealthy`, this
+    // turn is refused, and a later one claims the next pass.
+    if time::timeout(
+        RECOVERY_PASS_BUDGET,
+        run_recovery_tick(&provider_name, health_state, chat_provider),
+    )
+    .await
+    .is_err()
+    {
+        warn!(
+            provider = %provider_name,
+            budget_secs = RECOVERY_PASS_BUDGET.as_secs(),
+            "LLM recovery pass did not finish within its budget; the chain stays Unhealthy"
+        );
     }
 }
 
@@ -772,17 +868,20 @@ pub fn chat_provider_from_credentials(
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::time::Duration;
 
     use async_trait::async_trait;
     use embacle::types::{
         ChatRequest as RunnerRequest, ChatResponse as RunnerResponse, ChatStream as RunnerStream,
         LlmCapabilities, LlmProvider as RunnerProvider, RunnerError,
     };
+    use futures_util::future::join;
     use pierre_auth::tenant::llm_manager::{
         CredentialSource, LlmCredentials, LlmProvider as TenantLlmProvider,
     };
     use pierre_core::models::TenantId;
     use pierre_llm::chain_guard::CHAIN_GUARD;
+    use pierre_llm::config::LlmProviderType;
     use pierre_llm::health::{LlmHealthState, LlmHealthStatus};
     use pierre_llm::{ChatProvider, EmbacleProvider, QuotaCooldowns};
     use secrecy::SecretString;
@@ -790,8 +889,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        builds_from_credentials, chat_provider_from_credentials, run_recovery_tick,
-        run_startup_probe,
+        builds_from_credentials, chat_provider_from_credentials, recover_if_due, recover_when_due,
+        run_boot_probe, run_recovery_tick,
     };
 
     /// A tier that rejects every request as invalid while `alive` is unset —
@@ -816,7 +915,13 @@ mod tests {
         }
     }
 
-    fn account(label: &'static str, alive: bool) -> (EmbacleProvider, Handle) {
+    /// An account built as `kind`: the boot probe asks only a kind that
+    /// answers over HTTP.
+    fn account(
+        label: &'static str,
+        kind: LlmProviderType,
+        alive: bool,
+    ) -> (EmbacleProvider, Handle) {
         let alive = Arc::new(AtomicBool::new(alive));
         let calls = Arc::new(AtomicUsize::new(0));
         let runner = Account {
@@ -826,7 +931,7 @@ mod tests {
             models: vec![format!("{label}-model")],
         };
         (
-            EmbacleProvider::from_runner(Box::new(runner), label),
+            EmbacleProvider::from_runner(Box::new(runner), label).of_kind(kind),
             Handle { alive, calls },
         )
     }
@@ -905,43 +1010,62 @@ mod tests {
     #[tokio::test]
     async fn a_dead_head_at_boot_leaves_the_chain_healthy_and_benched() {
         let _chain_guard = fresh_chain_guard().await;
-        let (head_tier, head) = account("anthropic", false);
-        let (second_tier, _) = account("anthropic#2", true);
+        let (head_tier, head) = account("anthropic", LlmProviderType::Anthropic, false);
+        let (second_tier, _) = account("anthropic#2", LlmProviderType::Anthropic, true);
         let chain = chain_of(vec![head_tier, second_tier]);
         let health = LlmHealthState::new();
 
-        run_startup_probe("anthropic", &health, Some(&chain)).await;
+        run_boot_probe("anthropic", &health, Some(&chain)).await;
 
         let snapshot = health.snapshot().await;
         assert_eq!(snapshot.status, LlmHealthStatus::Healthy);
         assert_eq!(snapshot.served_by.as_deref(), Some("anthropic#2-model"));
         assert!(chain.is_tier_benched("anthropic"));
+        assert_eq!(head.calls(), 1, "the head is asked once, alone");
+    }
+
+    /// carnet#1352: the boot probe runs before the listener binds, and a
+    /// Copilot runtime started there would outlive it with no request to give
+    /// it CPU. That tier is never asked at boot; a dead HTTP head in front of
+    /// it leaves the status `Unknown`, so the first turn reaches the tier.
+    #[tokio::test]
+    async fn the_boot_probe_never_asks_a_subprocess_tier() {
+        let _chain_guard = fresh_chain_guard().await;
+        let (head_tier, head) = account("anthropic", LlmProviderType::Anthropic, false);
+        let (sdk_tier, sdk) = account("copilot_sdk", LlmProviderType::CopilotSdk, true);
+        let chain = chain_of(vec![head_tier, sdk_tier]);
+        let health = LlmHealthState::new();
+
+        run_boot_probe("anthropic", &health, Some(&chain)).await;
+
+        assert_eq!(sdk.calls(), 0, "no Copilot child is started at boot");
+        assert_eq!(head.calls(), 1, "the HTTP head is asked once at boot");
         assert_eq!(
-            head.calls(),
-            1,
-            "the head is asked once, alone; the chain probe passes it over"
+            health.snapshot().await.status,
+            LlmHealthStatus::Unknown,
+            "the gate admits the first turn, which is the probe for the tier left unasked"
         );
     }
 
-    /// A boot that finds no tier alive is `Unhealthy`, and stays so only
-    /// until a tier answers again: the next recovery tick brings the instance
-    /// back without a new revision.
+    /// A boot that asked every tier and found none alive is `Unhealthy`, and
+    /// stays so only until a tier answers again: the turn gate's recovery pass
+    /// brings the instance back without a new revision and without a timer.
     #[tokio::test]
     async fn an_instance_that_booted_unhealthy_recovers_when_a_tier_answers() {
         let _chain_guard = fresh_chain_guard().await;
-        let (head_tier, head) = account("anthropic", false);
-        let (last_tier, last) = account("copilot_sdk", false);
+        let (head_tier, head) = account("anthropic", LlmProviderType::Anthropic, false);
+        let (last_tier, last) = account("gemini", LlmProviderType::Gemini, false);
         let chain = chain_of(vec![head_tier, last_tier]);
         let health = LlmHealthState::new();
 
-        run_startup_probe("anthropic", &health, Some(&chain)).await;
+        run_boot_probe("anthropic", &health, Some(&chain)).await;
         assert_eq!(
             health.snapshot().await.status,
             LlmHealthStatus::Unhealthy,
             "no tier answers"
         );
 
-        run_recovery_tick("anthropic", &health, Some(&chain)).await;
+        recover_when_due(&health, Some(&chain), Duration::ZERO).await;
         assert_eq!(
             health.snapshot().await.status,
             LlmHealthStatus::Unhealthy,
@@ -949,16 +1073,17 @@ mod tests {
         );
 
         last.alive.store(true, Ordering::SeqCst);
-        run_recovery_tick("anthropic", &health, Some(&chain)).await;
+        recover_when_due(&health, Some(&chain), Duration::ZERO).await;
 
         let snapshot = health.snapshot().await;
         assert_eq!(snapshot.status, LlmHealthStatus::Healthy);
-        assert_eq!(snapshot.served_by.as_deref(), Some("copilot_sdk-model"));
+        let served = snapshot.served_by.as_deref();
+        assert_eq!(served, Some("gemini-model"), "the answering tier serves");
         assert!(
             chain.is_tier_benched("anthropic"),
             "the head is still dead and stays benched"
         );
-        assert!(!chain.is_tier_benched("copilot_sdk"));
+        assert!(!chain.is_tier_benched("gemini"), "an answer unbenches it");
 
         head.alive.store(true, Ordering::SeqCst);
         run_recovery_tick("anthropic", &health, Some(&chain)).await;
@@ -968,53 +1093,74 @@ mod tests {
         );
     }
 
-    /// A provider that is not a chain has no tier to bench, and recovers the
-    /// same way: the recovery tick asks it again while it reads `Unhealthy`,
-    /// and stops asking once it answers.
+    /// The pass runs on the turn that claims it: two turns arriving together
+    /// on an `Unhealthy` instance make one probe, not two.
     #[tokio::test]
-    async fn a_solo_provider_that_booted_unhealthy_recovers_when_it_answers() {
-        let (solo_tier, solo) = account("anthropic", false);
+    async fn an_unhealthy_instance_recovers_on_the_first_due_turn_and_only_once() {
+        let (solo_tier, solo) = account("anthropic", LlmProviderType::Anthropic, false);
         let provider = Arc::new(ChatProvider::Embacle(solo_tier));
         let health = LlmHealthState::new();
 
-        run_startup_probe("anthropic", &health, Some(&provider)).await;
-        assert_eq!(
-            health.snapshot().await.status,
-            LlmHealthStatus::Unhealthy,
-            "the only provider cannot answer"
-        );
-
+        run_boot_probe("anthropic", &health, Some(&provider)).await;
+        let status = health.snapshot().await.status;
+        assert_eq!(status, LlmHealthStatus::Unhealthy, "a dead solo boots down");
+        let calls_at_boot = solo.calls();
         solo.alive.store(true, Ordering::SeqCst);
-        run_recovery_tick("anthropic", &health, Some(&provider)).await;
 
-        let snapshot = health.snapshot().await;
-        assert_eq!(snapshot.status, LlmHealthStatus::Healthy);
-        assert_eq!(snapshot.served_by.as_deref(), Some("anthropic-model"));
+        join(
+            recover_if_due(&health, Some(&provider)),
+            recover_if_due(&health, Some(&provider)),
+        )
+        .await;
 
-        let calls_once_healthy = solo.calls();
-        run_recovery_tick("anthropic", &health, Some(&provider)).await;
         assert_eq!(
             solo.calls(),
-            calls_once_healthy,
-            "a healthy provider is not asked again"
+            calls_at_boot + 1,
+            "one of the two turns ran the pass"
+        );
+        let status = health.snapshot().await.status;
+        assert_eq!(status, LlmHealthStatus::Healthy, "the pass recovered it");
+    }
+
+    /// Inside the interval, a turn that loses the claim makes no call, and the
+    /// gate refuses it as before.
+    #[tokio::test]
+    async fn a_turn_inside_the_recovery_interval_makes_no_call() {
+        let (solo_tier, solo) = account("anthropic", LlmProviderType::Anthropic, false);
+        let provider = Arc::new(ChatProvider::Embacle(solo_tier));
+        let health = LlmHealthState::new();
+
+        run_boot_probe("anthropic", &health, Some(&provider)).await;
+        recover_if_due(&health, Some(&provider)).await;
+        let calls_after_first_pass = solo.calls();
+
+        recover_if_due(&health, Some(&provider)).await;
+
+        let calls = solo.calls();
+        assert_eq!(calls, calls_after_first_pass, "no call inside the interval");
+        let status = health.snapshot().await.status;
+        assert_eq!(
+            status,
+            LlmHealthStatus::Unhealthy,
+            "still down until a pass"
         );
     }
 
     /// The 2026-09-21 "startup only" decision: nothing is spent on a probe
-    /// while the chain works. A recovery tick on a healthy chain with nothing
-    /// benched asks nobody.
+    /// while the chain works. The gate's recovery on a healthy chain asks
+    /// nobody.
     #[tokio::test]
-    async fn a_recovery_tick_on_a_healthy_chain_makes_no_call() {
+    async fn recover_if_due_on_a_healthy_chain_makes_no_call() {
         let _chain_guard = fresh_chain_guard().await;
-        let (head_tier, head) = account("anthropic", true);
-        let (second_tier, second) = account("copilot_sdk", true);
+        let (head_tier, head) = account("anthropic", LlmProviderType::Anthropic, true);
+        let (second_tier, second) = account("gemini", LlmProviderType::Gemini, true);
         let chain = chain_of(vec![head_tier, second_tier]);
         let health = LlmHealthState::new();
 
-        run_startup_probe("anthropic", &health, Some(&chain)).await;
+        run_boot_probe("anthropic", &health, Some(&chain)).await;
         let (head_at_boot, second_at_boot) = (head.calls(), second.calls());
 
-        run_recovery_tick("anthropic", &health, Some(&chain)).await;
+        recover_when_due(&health, Some(&chain), Duration::ZERO).await;
 
         assert_eq!(head.calls(), head_at_boot);
         assert_eq!(second.calls(), second_at_boot);

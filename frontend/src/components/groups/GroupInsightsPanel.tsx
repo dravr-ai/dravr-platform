@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Renders a group's computed weekly report and per-member health flags
-// ABOUTME: Admin-only panel gated on the tenant tier flag the digest scheduler sweeps on
+// ABOUTME: Admin-only panel gated on the tenant tier flag the weekly digest is gated on
 
 import { AlertTriangle, CheckCircle2, Info, Lightbulb } from 'lucide-react';
 import { BADGE_TONE } from '../ui';
@@ -47,7 +47,7 @@ const SEVERITY_TONE: Record<HealthFlagSeverity, BadgeTone> = {
  *
  * Both are computed server-side on every request from the same member fitness
  * snapshots the chat agent sees, and until now neither had a caller outside
- * the digest scheduler: an admin could read the numbers only if a digest
+ * the weekly digest: an admin could read the numbers only if a digest
  * happened to be delivered to them.
  *
  * The server sends numbers and evidence, never sentences, so every line here

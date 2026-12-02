@@ -29,10 +29,14 @@
 //! [`EmbacleProvider::from_provider_type`], and the tiers that built are
 //! chained in order by [`EmbacleProvider::chain`].
 
+use embacle::types::RunnerError;
 use embacle::QuotaCooldowns;
+use futures_util::future;
 use pierre_core::llm::is_llm_provider_fault;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time;
 use tracing::{error, info, warn};
 
 use super::{
@@ -41,7 +45,7 @@ use super::{
 };
 use crate::config::{LlmChain, LlmProviderType};
 use crate::errors::AppError;
-use crate::health::TierProbe;
+use crate::health::{BootProbe, SkippedTier, TierProbe};
 use crate::model_check::validate_model_for_provider;
 use crate::served_tier::observe_reached_tier;
 use crate::stage::{LlmStage, StageModels};
@@ -409,47 +413,82 @@ impl ChatProvider {
             .any(|tier| !tier.capabilities().supports_function_calling())
     }
 
-    /// Ask every tier of the chain, alone and in order, for one completion.
-    ///
-    /// One billed round-trip per tier, so this belongs at startup and nowhere
-    /// periodic. An empty completion counts as a failure, as it does inside the
-    /// chain, where the strict policy passes such a tier over. Empty when this
-    /// is not a chain.
-    pub async fn probe_chain_tiers(&self, request: &ChatRequest) -> Vec<TierProbe> {
-        let mut probes = Vec::new();
-        for (position, tier) in self.chain_tiers().iter().enumerate() {
-            probes.push(TierProbe {
-                provider: tier.name(),
-                position,
-                outcome: tier.answer_alone(request).await.into_outcome(),
-            });
+    /// The tiers the boot probe looks at: every tier of the chain, or this
+    /// provider itself when it is not a chain. A custom provider has none.
+    fn boot_tiers(&self) -> Vec<Self> {
+        let tiers = self.chain_tiers();
+        if !tiers.is_empty() {
+            return tiers;
         }
-        probes
+        match self {
+            Self::Embacle(solo) => vec![Self::Embacle(solo.head_alone())],
+            Self::Custom(_) => Vec::new(),
+        }
     }
 
-    /// [`Self::probe_chain_tiers`] with the probe request, benching each tier
-    /// the probe finds dead ([`Self::is_tier_benched`] then says which).
+    /// Whether the boot probe asks this provider: an Embacle provider whose
+    /// head answers over HTTP. A custom provider is never asked.
+    fn probes_at_boot(&self) -> bool {
+        match self {
+            Self::Embacle(provider) => provider.probes_at_boot(),
+            Self::Custom(_) => false,
+        }
+    }
+
+    /// Ask, concurrently and once each, every tier that answers over HTTP for
+    /// the probe completion, and bench each one the probe finds dead
+    /// ([`Self::is_tier_benched`] then says which). A tier whose serving
+    /// starts a process ([`EmbacleProvider::probes_at_boot`]) is not asked
+    /// and is reported as skipped: it starts inside the first turn that
+    /// reaches it, never before the listener binds (carnet#1352). A provider
+    /// that is not a chain is its own only tier.
     ///
-    /// Dead means the tier rejected "ping" with an error the chain does not
-    /// fall through on. A tier that failed the probe with a provider fault —
-    /// a timeout on a cold start, an overloaded vendor, a signed-out CLI — is
-    /// reported and left in the chain: every call falls through it on that
-    /// same fault, so the bench would add nothing but a window during which a
-    /// tier that recovered is not asked.
-    pub async fn probe_and_bench_chain_tiers(&self) -> Vec<TierProbe> {
-        let mut probes = Vec::new();
-        for (position, tier) in self.chain_tiers().iter().enumerate() {
-            let answer = tier.answer_alone(&probe_request()).await;
+    /// Each tier gets `per_tier`; one that runs past it failed with a
+    /// timeout. Dead means the tier rejected "ping" with an error the chain
+    /// does not fall through on. A tier that failed with a provider fault — a
+    /// timeout on a cold start, an overloaded vendor — is reported and left in
+    /// the chain: every call falls through it on that same fault, so the bench
+    /// would add nothing but a window during which a tier that recovered is
+    /// not asked. An empty completion counts as a failure, as it does inside
+    /// the chain, where the strict policy passes such a tier over.
+    ///
+    /// One billed round-trip per probed tier, so this belongs at startup and
+    /// nowhere periodic.
+    pub async fn probe_and_bench_boot_tiers(&self, per_tier: Duration) -> BootProbe {
+        let mut boot = BootProbe::default();
+        let mut asked = Vec::new();
+        for (position, tier) in self.boot_tiers().into_iter().enumerate() {
+            if tier.probes_at_boot() {
+                asked.push((position, tier));
+            } else {
+                boot.skipped.push(SkippedTier {
+                    provider: tier.name(),
+                    position,
+                });
+            }
+        }
+        let answers = future::join_all(asked.iter().map(|(_, tier)| async move {
+            time::timeout(per_tier, tier.answer_alone(&probe_request()))
+                .await
+                .unwrap_or_else(|_| {
+                    ProbeAnswer::Failed(AppError::from(RunnerError::timeout(format!(
+                        "no answer to the boot probe within {}s",
+                        per_tier.as_secs()
+                    ))))
+                })
+        }))
+        .await;
+        for ((position, tier), answer) in asked.iter().zip(answers) {
             if let Some(reason) = answer.death() {
                 self.bench_tier(tier.name(), &reason);
             }
-            probes.push(TierProbe {
+            boot.probed.push(TierProbe {
                 provider: tier.name(),
-                position,
+                position: *position,
                 outcome: answer.into_outcome(),
             });
         }
-        probes
+        boot
     }
 
     /// One completion from this provider's own runner.
@@ -602,6 +641,11 @@ impl ChatProvider {
     /// that answers is reinstated; one that does not, for any reason, has its
     /// window renewed. Empty when nothing is benched, so a healthy chain
     /// costs no call.
+    ///
+    /// Run by the turn gate's recovery pass while the chain reads `Unhealthy`
+    /// (`pierre_services::chat_provider_factory::recover_if_due`), inside the
+    /// turn that claimed it. Under a `Healthy` chain a benched tier is asked
+    /// again once its [`BENCH_WINDOW`] runs out and a real turn reaches it.
     pub async fn reprobe_benched_tiers(&self) -> Vec<TierProbe> {
         let mut probes = Vec::new();
         if self.tier_bench().is_none_or(TierBench::is_empty) {

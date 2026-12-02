@@ -27,7 +27,7 @@ CASES_FAILED=0
 
 REGION="northamerica-northeast1"
 PREFIX="dravr-mcp-server"
-ALL=(api frontend photograveur sciotte)
+ALL=(api frontend photograveur sciotte overpass)
 PROJECT="dravr-dev"
 
 # ---------------------------------------------------------------------------
@@ -234,11 +234,11 @@ case_quiesce_reads_every_dev_service_in_the_given_region() {
   quiesce --timeout-seconds 5
   expect_code 0 || return 1
   for s in "${ALL[@]}"; do expect_calls "${PREFIX}-${s}" -eq 1 || return 1; done
-  # Four describes and the one discovery list, which finds only the session-read
+  # Five describes and the one discovery list, which finds only the session-read
   # service the fixed list already names, so it adds no describe.
   local lines other lists
   lines=$(wc -l <"${STUB_DIR}/calls.log" | tr -d ' ')
-  [ "${lines}" = "5" ] || { REASON="${lines} gcloud calls, expected 5"; return 1; }
+  [ "${lines}" = "6" ] || { REASON="${lines} gcloud calls, expected 6"; return 1; }
   lists=$(grep -c -- "^run services list --region=${REGION} --filter=metadata.labels.component=sciotte " "${STUB_DIR}/calls.log" || true)
   [ "${lists}" = "1" ] || { REASON="${lists} discovery lists in ${REGION} filtered on component=sciotte, expected 1"; return 1; }
   other=$(grep -v -- "^run services list " "${STUB_DIR}/calls.log" | grep -vc -- "--region=${REGION} --format=json" || true)
@@ -248,7 +248,7 @@ case_quiesce_reads_every_dev_service_in_the_given_region() {
 }
 
 case_quiesce_waits_for_a_rollout_then_passes() {
-  for s in api frontend photograveur; do settled "${s}"; done
+  for s in api frontend photograveur overpass; do settled "${s}"; done
   rolling sciotte .1; settled sciotte .2
   quiesce --timeout-seconds 20
   expect_code 0 && expect_out "rolling sciotte-00004 created (Ready=True), sciotte-00003 ready" \
@@ -259,7 +259,7 @@ case_quiesce_waits_for_a_rollout_then_passes() {
 # A waiter released by one rollout settling re-checks after its jitter, and a
 # rollout another waiter started in between sends it back to waiting.
 case_quiesce_rechecks_after_the_jitter() {
-  for s in frontend photograveur; do settled "${s}"; done
+  for s in frontend photograveur overpass; do settled "${s}"; done
   rolling sciotte .1; settled sciotte .2
   settled api .1; rolling api .3; settled api .4
   quiesce --timeout-seconds 30
@@ -268,7 +268,7 @@ case_quiesce_rechecks_after_the_jitter() {
 }
 
 case_quiesce_waits_for_an_unobserved_generation() {
-  for s in api frontend sciotte; do settled "${s}"; done
+  for s in api frontend sciotte overpass; do settled "${s}"; done
   svc_json "${STUB_DIR}/${PREFIX}-photograveur.1.json" 5 4 p-00003 p-00003 True p-00003 100
   settled photograveur .2
   quiesce --timeout-seconds 20
@@ -276,7 +276,7 @@ case_quiesce_waits_for_an_unobserved_generation() {
 }
 
 case_quiesce_waits_while_ready_is_unknown() {
-  for s in api frontend sciotte; do settled "${s}"; done
+  for s in api frontend sciotte overpass; do settled "${s}"; done
   svc_json "${STUB_DIR}/${PREFIX}-photograveur.1.json" 3 3 p-00003 p-00003 Unknown p-00003 100
   settled photograveur .2
   quiesce --timeout-seconds 20
@@ -284,7 +284,7 @@ case_quiesce_waits_while_ready_is_unknown() {
 }
 
 case_quiesce_times_out_on_a_stuck_rollout() {
-  for s in api frontend photograveur; do settled "${s}"; done
+  for s in api frontend photograveur overpass; do settled "${s}"; done
   rolling sciotte
   quiesce --timeout-seconds 2
   expect_code 1 && expect_out "::error::dev Cloud Run did not reach quiescence within 2s" \
@@ -294,7 +294,7 @@ case_quiesce_times_out_on_a_stuck_rollout() {
 # A pin nothing in flight will clear (only the API's deploy moves traffic):
 # blocking on it would fail every deploy, terraform's repair included.
 case_quiesce_lets_split_traffic_through_with_a_warning() {
-  for s in frontend photograveur sciotte; do settled "${s}"; done
+  for s in frontend photograveur sciotte overpass; do settled "${s}"; done
   svc_json "${STUB_DIR}/${PREFIX}-api.json" 3 3 api-00003 api-00003 True api-00002 100
   quiesce --timeout-seconds 5
   expect_code 0 && expect_out "::warning::${PREFIX}-api has traffic pinned off its latest revision and nothing in progress" \
@@ -306,7 +306,7 @@ case_quiesce_lets_split_traffic_through_with_a_warning() {
 # The API's one-pod canary holds part of the traffic on the new revision
 # (carnet#1269): a rollout is in flight, so the next roll waits for it.
 case_quiesce_waits_while_the_api_canary_holds_a_share() {
-  for s in frontend photograveur sciotte; do settled "${s}"; done
+  for s in frontend photograveur sciotte overpass; do settled "${s}"; done
   jq -n '{ metadata: { generation: 3 },
            status: { observedGeneration: 3, latestCreatedRevisionName: "api-00003",
                      latestReadyRevisionName: "api-00003",
@@ -325,7 +325,7 @@ case_quiesce_waits_while_the_api_canary_holds_a_share() {
 # A canary share older than any canary lasts was left behind by a runner that
 # died: waiting on it would wedge every deploy, so it reads as SPLIT.
 case_quiesce_lets_a_leftover_canary_share_through_with_a_warning() {
-  for s in frontend photograveur sciotte; do settled "${s}"; done
+  for s in frontend photograveur sciotte overpass; do settled "${s}"; done
   jq -n '{ metadata: { generation: 3 },
            status: { observedGeneration: 3, latestCreatedRevisionName: "api-00003",
                      latestReadyRevisionName: "api-00003",
@@ -345,7 +345,7 @@ case_quiesce_lets_a_leftover_canary_share_through_with_a_warning() {
 # flight will change that. Waiting on it wedged every dev deploy on 2026-10-30
 # (carnet#1269), so it reads as SPLIT and the next roll goes through.
 case_quiesce_lets_a_leftover_no_traffic_revision_through_with_a_warning() {
-  for s in frontend photograveur sciotte; do settled "${s}"; done
+  for s in frontend photograveur sciotte overpass; do settled "${s}"; done
   svc_json "${STUB_DIR}/${PREFIX}-api.json" 3 3 api-00004 api-00003 True api-00003 100
   echo "2026-01-01T00:00:00.5Z" > "${STUB_DIR}/api-00004.created"
   quiesce --timeout-seconds 5
@@ -357,7 +357,7 @@ case_quiesce_lets_a_leftover_no_traffic_revision_through_with_a_warning() {
 # The same revision minutes after its deploy is the canary's to move: a
 # rollout in flight, so the next roll waits.
 case_quiesce_waits_on_a_fresh_no_traffic_revision() {
-  for s in frontend photograveur sciotte; do settled "${s}"; done
+  for s in frontend photograveur sciotte overpass; do settled "${s}"; done
   svc_json "${STUB_DIR}/${PREFIX}-api.json" 3 3 api-00004 api-00003 True api-00003 100
   quiesce --timeout-seconds 2
   expect_code 1 && expect_out "rolling api-00004 created (Ready=True), api-00003 ready" && expect_no_out "Quiescent:"
@@ -366,7 +366,7 @@ case_quiesce_waits_on_a_fresh_no_traffic_revision() {
 # Old but not Ready on its own: not a leftover the canary could promote, so it
 # is never let through as SPLIT.
 case_quiesce_waits_on_an_old_no_traffic_revision_that_is_not_ready() {
-  for s in frontend photograveur sciotte; do settled "${s}"; done
+  for s in frontend photograveur sciotte overpass; do settled "${s}"; done
   svc_json "${STUB_DIR}/${PREFIX}-api.json" 3 3 api-00004 api-00003 True api-00003 100
   echo "2026-01-01T00:00:00.5Z" > "${STUB_DIR}/api-00004.created"
   echo Unknown > "${STUB_DIR}/api-00004.ready"
@@ -378,7 +378,7 @@ case_quiesce_waits_on_an_old_no_traffic_revision_that_is_not_ready() {
 # A no-traffic revision that itself failed: nothing in flight will clear it,
 # so it reads as FAILED and the next roll goes through with a warning.
 case_quiesce_lets_a_failed_no_traffic_revision_through_with_a_warning() {
-  for s in frontend photograveur sciotte; do settled "${s}"; done
+  for s in frontend photograveur sciotte overpass; do settled "${s}"; done
   svc_json "${STUB_DIR}/${PREFIX}-api.json" 3 3 api-00004 api-00003 True api-00003 100
   echo False > "${STUB_DIR}/api-00004.ready"
   quiesce --timeout-seconds 5
@@ -387,7 +387,7 @@ case_quiesce_lets_a_failed_no_traffic_revision_through_with_a_warning() {
 }
 
 case_quiesce_fails_when_the_revision_cannot_be_read() {
-  for s in frontend photograveur sciotte; do settled "${s}"; done
+  for s in frontend photograveur sciotte overpass; do settled "${s}"; done
   svc_json "${STUB_DIR}/${PREFIX}-api.json" 3 3 api-00004 api-00003 True api-00003 100
   : > "${STUB_DIR}/api-00004.fail"
   quiesce --timeout-seconds 20
@@ -396,7 +396,7 @@ case_quiesce_fails_when_the_revision_cannot_be_read() {
 }
 
 case_quiesce_lets_a_failed_rollout_through_with_a_warning() {
-  for s in api frontend sciotte; do settled "${s}"; done
+  for s in api frontend sciotte overpass; do settled "${s}"; done
   svc_json "${STUB_DIR}/${PREFIX}-photograveur.json" 3 3 p-00004 p-00003 False p-00003 100 "Revision p-00004 is not ready"
   quiesce --timeout-seconds 5
   expect_code 0 && expect_out "::warning::${PREFIX}-photograveur has a failed rollout and nothing in progress" \
@@ -404,7 +404,7 @@ case_quiesce_lets_a_failed_rollout_through_with_a_warning() {
 }
 
 case_quiesce_fails_on_a_missing_service() {
-  for s in api frontend sciotte; do settled "${s}"; done
+  for s in api frontend sciotte overpass; do settled "${s}"; done
   touch "${STUB_DIR}/${PREFIX}-photograveur.missing"
   quiesce --timeout-seconds 30
   expect_code 1 && expect_out "::error::gcloud run services describe ${PREFIX}-photograveur --region=${REGION} failed" \
@@ -412,21 +412,21 @@ case_quiesce_fails_on_a_missing_service() {
 }
 
 case_quiesce_fails_on_an_empty_answer() {
-  for s in frontend photograveur sciotte; do settled "${s}"; done
+  for s in frontend photograveur sciotte overpass; do settled "${s}"; done
   touch "${STUB_DIR}/${PREFIX}-api.empty"
   quiesce --timeout-seconds 30
   expect_code 1 && expect_out "::error::gcloud run services describe ${PREFIX}-api --region=${REGION} returned nothing"
 }
 
 case_quiesce_fails_on_an_answer_that_is_not_a_service() {
-  for s in api photograveur sciotte; do settled "${s}"; done
+  for s in api photograveur sciotte overpass; do settled "${s}"; done
   echo "Listed 0 items." > "${STUB_DIR}/${PREFIX}-frontend.json"
   quiesce --timeout-seconds 30
   expect_code 1 && expect_out "did not return a service object: Listed 0 items."
 }
 
 case_quiesce_fails_on_an_object_without_status() {
-  for s in api frontend photograveur; do settled "${s}"; done
+  for s in api frontend photograveur overpass; do settled "${s}"; done
   echo '{}' > "${STUB_DIR}/${PREFIX}-sciotte.json"
   quiesce --timeout-seconds 30
   expect_code 1 && expect_out "${PREFIX}-sciotte --region=${REGION} did not return a service object: {}"
@@ -474,7 +474,7 @@ case_service_times_out_on_split_traffic_naming_the_remedy() {
 case_service_rejects_an_unknown_suffix() {
   settled api
   service --service billing
-  expect_code 1 && expect_out "--service 'billing' is not a dev Cloud Run service (api frontend photograveur sciotte, or one labelled component=sciotte under ${PREFIX}-)" \
+  expect_code 1 && expect_out "--service 'billing' is not a dev Cloud Run service (api frontend photograveur sciotte overpass, or one labelled component=sciotte under ${PREFIX}-)" \
     && expect_calls "${PREFIX}-billing" -eq 0
 }
 
@@ -668,7 +668,7 @@ case_db_rechecks_after_the_jitter() {
 }
 
 case_db_is_read_only_once_cloud_run_is_quiet() {
-  for s in api frontend photograveur; do settled "${s}"; done
+  for s in api frontend photograveur overpass; do settled "${s}"; done
   rolling sciotte .1; settled sciotte .2
   backends 1 60 dravr=6
   gated --timeout-seconds 20

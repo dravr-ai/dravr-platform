@@ -8,11 +8,11 @@ import { useState, useEffect, useId } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { adminApi } from '../services/api';
 import type { Agent, User } from '../types/api';
-import { BADGE_TONE, Card, Button, Select, Textarea, Input } from './ui';
+import { Alert, BADGE_TONE, Card, Button, Select, Textarea, Input } from './ui';
 import { clsx } from 'clsx';
 import { coachCategoryTone } from './coachCategory';
 import { COACH_CATEGORY_LABEL_KEY, QUERY_KEYS } from '@pierre/shared-constants';
-import { ADMIN_LOCALE } from '../utils/adminLocale';
+import { ADMIN_LOCALE, describeAdminError } from '../utils/adminLocale';
 import { useDialog } from '../hooks/useDialog';
 
 // The select submits the slug the API stores, so an edited agent's own
@@ -48,14 +48,7 @@ export default function SystemCoachesTab() {
   const [formData, setFormData] = useState<AgentFormData>(defaultFormData);
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
-  const closeAssignModal = () => {
-    setShowAssignModal(false);
-    setSelectedUserIds([]);
-  };
   const assignTitleId = useId();
-  // Focus trap, focus restore, Escape and the scroll lock: one layer on the
-  // same stack as every other dialog.
-  const { containerRef: assignModalRef } = useDialog({ open: showAssignModal, onClose: closeAssignModal });
 
   // Fetch system agents
   const { data: coachesData, isLoading: coachesLoading } = useQuery({
@@ -107,7 +100,10 @@ export default function SystemCoachesTab() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.adminCoaches.system() });
       setIsEditing(false);
       if (selectedCoach) {
-        adminApi.getSystemCoach(selectedCoach.id).then(setSelectedCoach);
+        // The agent may have been closed by the time the saved one arrives.
+        adminApi.getSystemCoach(selectedCoach.id).then((saved) =>
+          setSelectedCoach((open) => (open?.id === saved.id ? saved : open)),
+        );
       }
     },
   });
@@ -140,6 +136,46 @@ export default function SystemCoachesTab() {
       refetchAssignments();
     },
   });
+
+  // Leaving while a request runs would lose the answer, and a late success
+  // would close whatever is open by then: every way out waits for it.
+  const detailBusy = deleteMutation.isPending || unassignMutation.isPending;
+  const formBusy = createMutation.isPending || updateMutation.isPending;
+  const formError = isCreating ? createMutation.error : updateMutation.error;
+
+  // A refusal belongs to the agent and the attempt it was about.
+  const clearDetailRefusals = () => {
+    deleteMutation.reset();
+    unassignMutation.reset();
+  };
+
+  const openCoach = (coach: Agent) => {
+    clearDetailRefusals();
+    setSelectedCoach(coach);
+  };
+
+  const startEditing = () => {
+    clearDetailRefusals();
+    setIsEditing(true);
+  };
+
+  const closeForm = () => {
+    createMutation.reset();
+    updateMutation.reset();
+    setIsCreating(false);
+    setIsEditing(false);
+    setFormData(defaultFormData);
+  };
+
+  const closeAssignModal = () => {
+    if (assignMutation.isPending) return;
+    assignMutation.reset();
+    setShowAssignModal(false);
+    setSelectedUserIds([]);
+  };
+  // Focus trap, focus restore, Escape and the scroll lock: one layer on the
+  // same stack as every other dialog.
+  const { containerRef: assignModalRef } = useDialog({ open: showAssignModal, onClose: closeAssignModal });
 
   // Load form data when editing
   useEffect(() => {
@@ -231,7 +267,7 @@ export default function SystemCoachesTab() {
               <div
                 key={coach.id}
                 className="cursor-pointer hover:border-primary/40 transition-colors card-dark"
-                onClick={() => setSelectedCoach(coach)}
+                onClick={() => openCoach(coach)}
               >
                 <div className="flex items-start justify-between mb-3">
                   <div className="flex-1 min-w-0">
@@ -305,12 +341,9 @@ export default function SystemCoachesTab() {
       <div className="space-y-6">
         {/* Back button */}
         <button
-          onClick={() => {
-            setIsCreating(false);
-            setIsEditing(false);
-            setFormData(defaultFormData);
-          }}
-          className="flex items-center gap-2 text-on-surface-variant hover:text-primary transition-colors"
+          onClick={closeForm}
+          disabled={formBusy}
+          className="flex items-center gap-2 text-on-surface-variant hover:text-primary transition-colors disabled:opacity-50"
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
@@ -384,13 +417,24 @@ export default function SystemCoachesTab() {
               placeholder="marathon, endurance, beginner (comma-separated)"
             />
 
+            {formError && (
+              <Alert tone="error" role="alert" className="border">
+                {describeAdminError(
+                  formError,
+                  isCreating
+                    ? 'Could not create the agent. Please try again.'
+                    : 'Could not save the agent. Please try again.',
+                )}
+              </Alert>
+            )}
+
             {/* Actions */}
             <div className="flex items-center gap-3 pt-4 border-t ghost-border">
               <Button
                 type="submit"
-                disabled={createMutation.isPending || updateMutation.isPending}
+                disabled={formBusy}
               >
-                {createMutation.isPending || updateMutation.isPending ? (
+                {formBusy ? (
                   <span className="flex items-center gap-2">
                     <div className="pierre-spinner w-4 h-4"></div>
                     Saving...
@@ -402,11 +446,8 @@ export default function SystemCoachesTab() {
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => {
-                  setIsCreating(false);
-                  setIsEditing(false);
-                  setFormData(defaultFormData);
-                }}
+                onClick={closeForm}
+                disabled={formBusy}
               >
                 Cancel
               </Button>
@@ -427,7 +468,8 @@ export default function SystemCoachesTab() {
       {/* Back button */}
       <button
         onClick={() => setSelectedCoach(null)}
-        className="flex items-center gap-2 text-on-surface-variant hover:text-primary transition-colors"
+        disabled={detailBusy}
+        className="flex items-center gap-2 text-on-surface-variant hover:text-primary transition-colors disabled:opacity-50"
       >
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
@@ -455,7 +497,8 @@ export default function SystemCoachesTab() {
           <div className="flex items-center gap-2">
             <Button
               variant="secondary"
-              onClick={() => setIsEditing(true)}
+              onClick={startEditing}
+              disabled={detailBusy}
             >
               <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -465,12 +508,19 @@ export default function SystemCoachesTab() {
             <Button
               variant="danger"
               onClick={handleDelete}
-              disabled={deleteMutation.isPending}
+              disabled={detailBusy}
             >
               {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
             </Button>
           </div>
         </div>
+
+        {/* The server refuses to delete an agent a coaching group runs (carnet#1923) */}
+        {deleteMutation.isError && (
+          <Alert tone="error" role="alert" className="mb-6 border">
+            {describeAdminError(deleteMutation.error, 'Could not delete the agent. Please try again.')}
+          </Alert>
+        )}
 
         {/* Stats */}
         <div className="grid grid-cols-4 gap-4 mb-6 p-4 bg-surface-container-low rounded-lg border ghost-border">
@@ -533,13 +583,19 @@ export default function SystemCoachesTab() {
       <Card variant="dark">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-semibold text-on-surface">User Assignments</h3>
-          <Button onClick={() => setShowAssignModal(true)}>
+          <Button onClick={() => setShowAssignModal(true)} disabled={detailBusy}>
             <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
             </svg>
             Assign Users
           </Button>
         </div>
+
+        {unassignMutation.isError && (
+          <Alert tone="error" role="alert" className="mb-4 border">
+            {describeAdminError(unassignMutation.error, 'Could not remove the assignment. Please try again.')}
+          </Alert>
+        )}
 
         {assignments.length === 0 ? (
           <p className="text-outline text-center py-8">
@@ -562,7 +618,7 @@ export default function SystemCoachesTab() {
                   onClick={() => handleUnassign(assignment.user_id)}
                   className="text-error hover:text-error transition-colors p-2"
                   title="Remove assignment"
-                  disabled={unassignMutation.isPending}
+                  disabled={detailBusy}
                 >
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -639,12 +695,18 @@ export default function SystemCoachesTab() {
               )}
             </div>
 
+            {assignMutation.isError && (
+              <Alert tone="error" role="alert" className="mx-6 mb-4 border">
+                {describeAdminError(assignMutation.error, 'Could not assign the agent. Please try again.')}
+              </Alert>
+            )}
+
             <div className="p-6 border-t ghost-border flex items-center justify-between">
               <span className="text-sm text-on-surface-variant">
                 {selectedUserIds.length} user{selectedUserIds.length !== 1 ? 's' : ''} selected
               </span>
               <div className="flex items-center gap-3">
-                <Button variant="secondary" onClick={closeAssignModal}>
+                <Button variant="secondary" onClick={closeAssignModal} disabled={assignMutation.isPending}>
                   Cancel
                 </Button>
                 <Button

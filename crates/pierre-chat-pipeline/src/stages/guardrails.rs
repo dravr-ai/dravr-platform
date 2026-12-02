@@ -158,6 +158,8 @@ pub(crate) async fn answer_off_scope(turn: OffScopeTurn<'_>) -> AppResult<Option
         assistant_message_id: &result.assistant.message.id,
         answered: guided_answer,
         plan_was_saved: false,
+        // The rail's answer is the platform's own reply, not agent advice.
+        capture_advice: false,
     })
     .await;
     Ok(Some(result))

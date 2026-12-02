@@ -125,7 +125,7 @@ pub async fn finalize_headless_turn(
         }
     }
 
-    record_observed_round(params, &headless_response.tool_calls);
+    record_observed_round(params, &headless_response.tool_calls).await;
     let mut activity_list = observed_activity_list(&headless_response.tool_calls);
     let mut tool_calls_count =
         u32::try_from(headless_response.tool_calls.len()).unwrap_or(u32::MAX);
@@ -150,7 +150,7 @@ pub async fn finalize_headless_turn(
         content = retry.content;
         usage = retry.usage;
         finish_reason = retry.finish_reason;
-        record_observed_round(params, &retry.tool_calls);
+        record_observed_round(params, &retry.tool_calls).await;
         // The retry's list is the newer read; a retry that read none keeps
         // the first pass's, as a later round without one does in every loop.
         activity_list = observed_activity_list(&retry.tool_calls).or(activity_list);
@@ -275,7 +275,7 @@ pub(crate) fn settle_turn_signals(params: &ToolLoopParams<'_>, result: &mut Tool
 /// but they marked the turn's own provenance; the turn's set holds this
 /// round's, so a member who withdraws still takes the round's rows with them,
 /// and a turn that read several keeps no round (carnet#1174).
-fn record_observed_round(params: &ToolLoopParams<'_>, calls: &[ObservedToolCall]) {
+async fn record_observed_round(params: &ToolLoopParams<'_>, calls: &[ObservedToolCall]) {
     let Some(recorder) = params.tool_message_recorder.as_ref() else {
         return;
     };
@@ -283,12 +283,14 @@ fn record_observed_round(params: &ToolLoopParams<'_>, calls: &[ObservedToolCall]
     if tool_result_text.is_empty() {
         return;
     }
-    recorder.record(ToolRoundRecord {
-        assistant_text: String::new(),
-        tool_result_text,
-        members_read: ai_scope::current_provenance()
-            .map_or_default(|provenance| provenance.carried_reads()),
-    });
+    recorder
+        .record(ToolRoundRecord {
+            assistant_text: String::new(),
+            tool_result_text,
+            members_read: ai_scope::current_provenance()
+                .map_or_default(|provenance| provenance.carried_reads()),
+        })
+        .await;
 }
 
 /// The `[Tool Result for <tool>]: <text>` blocks of every call in `calls`
@@ -385,7 +387,8 @@ async fn retry_headless_turn(
         },
         Some(prompt_text),
         Some(&retry.content),
-    );
+    )
+    .await;
     Ok(HeadlessRetry {
         content: tool_simulation::strip_simulation_artifacts(&retry.content),
         usage: retry.usage,

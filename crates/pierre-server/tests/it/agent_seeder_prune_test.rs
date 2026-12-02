@@ -15,15 +15,18 @@ use std::path::Path;
 use std::sync::Arc;
 
 use dravr_tronc::dates::Timestamp;
-use pierre_core::models::groups::{GroupDigestMode, GroupRespondMode};
+use pierre_core::errors::ErrorCode;
+use pierre_core::models::agents::Agent;
+use pierre_core::models::groups::{GroupDigestMode, GroupRespondMode, UpdateGroupRequest};
 use pierre_core::models::workout_template::{CalendarEventSource, PrescribedWorkout};
 use pierre_core::models::{
     AgentCategory, AgentVisibility, CoachingGroup, CreateAgentRequest, CreateSystemAgentRequest,
-    SportType, TenantId,
+    SportType, Tenant, TenantId, User,
 };
 use pierre_database::repositories::training_plans::{
     PlanAuthor, PlanOutlineInput, PlanWeekInput, SavePlanBundleParams,
 };
+use pierre_database::repositories::AgentHandOver;
 use pierre_database::RepositoryRegistry;
 use pierre_memory::training_plans::{GoalRace, PlannedDay, RacePriority};
 use pierre_seeders::agents::{self, SeedArgs};
@@ -34,6 +37,7 @@ use uuid::Uuid;
 const KEPT: &str = "kept-coach";
 const RETIRED: &str = "retired-coach";
 const BROKEN: &str = "broken-coach";
+const COACH_TOOL: &str = "coach-tool-agent";
 
 /// Bootstrap an admin so the agent seeder has one to own the rows.
 async fn seeded_repos() -> (Arc<RepositoryRegistry>, Uuid, TenantId) {
@@ -67,13 +71,18 @@ async fn seeded_repos() -> (Arc<RepositoryRegistry>, Uuid, TenantId) {
 /// Write one canonical `en.md` in the `<category>/<slug>/` layout the seeder
 /// scans; `replaces` declares the retired agents this one absorbs.
 fn write_agent(checkout: &Path, slug: &str, replaces: Option<&str>) {
+    write_tagged_agent(checkout, slug, replaces, "prune");
+}
+
+/// [`write_agent`] under the one tag `tag`.
+fn write_tagged_agent(checkout: &Path, slug: &str, replaces: Option<&str>, tag: &str) {
     let dir = checkout.join("mobility").join(slug);
     fs::create_dir_all(&dir).unwrap();
     let replaces = replaces.map_or_else(String::new, |r| format!("replaces: [{r}]\n"));
     fs::write(
         dir.join("en.md"),
         format!(
-            "---\nname: {slug}\ntitle: {slug} title\ncategory: mobility\ntags: [prune]\n\
+            "---\nname: {slug}\ntitle: {slug} title\ncategory: mobility\ntags: [{tag}]\n\
              prerequisites:\n  providers: []\n  min_activities: 0\n  activity_types: []\n\
              visibility: tenant\n{replaces}---\n\n## Purpose\nA coach that exercises the prune pass.\n\n\
              ## Instructions\nYou are {slug}. Say so.\n"
@@ -126,6 +135,53 @@ async fn conversation_bound_to(
         .await
         .unwrap()
         .id
+}
+
+/// A room `user` opened in `group`, bound to `agent`.
+async fn room_bound_to(
+    repos: &RepositoryRegistry,
+    user: Uuid,
+    tenant: TenantId,
+    agent: &str,
+    group: Uuid,
+) -> String {
+    repos
+        .chat
+        .create_conversation(
+            &user.to_string(),
+            tenant,
+            "Prune room",
+            "test-model",
+            Some(agent),
+            Some(&group.to_string()),
+        )
+        .await
+        .unwrap()
+        .id
+}
+
+/// A person who coaches others, in a tenant of their own.
+async fn a_coach(repos: &RepositoryRegistry) -> (Uuid, TenantId) {
+    let user = User::new("coach@dravr.ai".to_owned(), "hash".to_owned(), None);
+    repos.users.create(&user).await.unwrap();
+    repos.users.set_coaches_others(user.id, true).await.unwrap();
+    let tenant_id = TenantId::generate();
+    let now = Timestamp::now();
+    repos
+        .tenants
+        .create(&Tenant {
+            id: tenant_id,
+            name: "Coach".to_owned(),
+            slug: format!("coach-{tenant_id}"),
+            domain: None,
+            plan: "professional".to_owned(),
+            owner_user_id: user.id,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+    (user.id, tenant_id)
 }
 
 async fn conversation_agent(
@@ -481,6 +537,7 @@ async fn a_merged_agent_hands_its_conversation_and_group_to_its_successor() {
     let retired = agent_id(&repos, RETIRED, tenant).await.unwrap();
     let conversation = conversation_bound_to(&repos, admin, tenant, &retired).await;
     let group = group_bound_to(&repos, admin, tenant, &retired).await;
+    let room = room_bound_to(&repos, admin, tenant, &retired, group).await;
 
     write_agent(checkout.path(), KEPT, Some(RETIRED));
     remove_agent(checkout.path(), RETIRED);
@@ -501,6 +558,11 @@ async fn a_merged_agent_hands_its_conversation_and_group_to_its_successor() {
         group_agent(&repos, group, tenant).await,
         kept,
         "the group continues with the successor"
+    );
+    assert_eq!(
+        conversation_agent(&repos, &room, admin, tenant).await,
+        None,
+        "the group's room is left following its group, not pinned to the successor"
     );
 }
 
@@ -614,7 +676,8 @@ async fn a_deleted_agent_with_no_successor_detaches_its_conversation() {
 /// A group needs an agent, so one bound to a retired agent with no successor blocks the delete.
 ///
 /// The seed reports the failure and the row stays, so an admin picks a
-/// agent for the group instead of the seeder guessing.
+/// agent for the group instead of the seeder guessing. The conversation on it
+/// stays too: the refusal rolls the whole retirement back (carnet#1923).
 #[tokio::test]
 async fn a_group_bound_to_an_agent_with_no_successor_blocks_the_delete() {
     let (repos, admin, tenant) = seeded_repos().await;
@@ -624,11 +687,17 @@ async fn a_group_bound_to_an_agent_with_no_successor_blocks_the_delete() {
     assert!(seed(&repos, checkout.path(), false).await);
     let retired = agent_id(&repos, RETIRED, tenant).await.unwrap();
     let group = group_bound_to(&repos, admin, tenant, &retired).await;
+    let conversation = conversation_bound_to(&repos, admin, tenant, &retired).await;
 
     remove_agent(checkout.path(), RETIRED);
     assert!(
         !seed(&repos, checkout.path(), false).await,
         "the seed reports the blocked delete"
+    );
+    assert_eq!(
+        conversation_agent(&repos, &conversation, admin, tenant).await,
+        Some(retired.clone()),
+        "a blocked retirement detaches nothing"
     );
 
     assert_eq!(
@@ -637,6 +706,229 @@ async fn a_group_bound_to_an_agent_with_no_successor_blocks_the_delete() {
         "the retired coach stays while a group needs it"
     );
     assert_eq!(group_agent(&repos, group, tenant).await, retired);
+}
+
+/// A coach-facing successor cannot answer a group's athletes: while a group
+/// runs the retired agent the retirement is refused, the group and its
+/// conversations unmoved, by id or by slug, and once the group is elsewhere it
+/// goes through (carnet#1927).
+#[tokio::test]
+async fn a_group_is_never_handed_to_a_coach_facing_successor() {
+    let (repos, admin, tenant) = seeded_repos().await;
+    let checkout = TempDir::new().unwrap();
+    write_agent(checkout.path(), KEPT, None);
+    write_agent(checkout.path(), RETIRED, None);
+    write_tagged_agent(checkout.path(), COACH_TOOL, None, Agent::COACH_TOOL_TAG);
+    assert!(seed(&repos, checkout.path(), false).await);
+    let kept = agent_id(&repos, KEPT, tenant).await.unwrap();
+    let retired = agent_id(&repos, RETIRED, tenant).await.unwrap();
+    let coach_tool = agent_id(&repos, COACH_TOOL, tenant).await.unwrap();
+    repos.users.set_coaches_others(admin, true).await.unwrap();
+    let conversation = conversation_bound_to(&repos, admin, tenant, &retired).await;
+    let group = group_bound_to(&repos, admin, tenant, &retired).await;
+    let pushed = workout_pushed_by(&repos, admin, tenant, RETIRED).await;
+
+    write_tagged_agent(
+        checkout.path(),
+        COACH_TOOL,
+        Some(RETIRED),
+        Agent::COACH_TOOL_TAG,
+    );
+    remove_agent(checkout.path(), RETIRED);
+    assert!(
+        !seed(&repos, checkout.path(), false).await,
+        "the seed reports the refused retirement"
+    );
+    assert_eq!(
+        agent_id(&repos, RETIRED, tenant).await.as_deref(),
+        Some(retired.as_str()),
+        "the retired agent stays while a group runs it"
+    );
+    assert_eq!(group_agent(&repos, group, tenant).await, retired);
+    assert_eq!(
+        conversation_agent(&repos, &conversation, admin, tenant).await,
+        Some(retired.clone()),
+        "a refused retirement moves nothing"
+    );
+    assert_eq!(
+        workout_agent(&repos, tenant, admin, pushed)
+            .await
+            .as_deref(),
+        Some(RETIRED),
+        "a refused retirement moves nothing it names by slug either"
+    );
+
+    repos
+        .groups
+        .update_group(
+            &group.to_string(),
+            tenant,
+            &UpdateGroupRequest {
+                name: None,
+                description: None,
+                agent_id: Some(kept.clone()),
+                peer_data_sharing: None,
+                respond_mode: None,
+                digest_mode: None,
+                is_active: None,
+            },
+            Some(admin),
+        )
+        .await
+        .unwrap();
+    assert!(
+        seed(&repos, checkout.path(), false).await,
+        "with no group on it the agent retires"
+    );
+    assert_eq!(agent_id(&repos, RETIRED, tenant).await, None);
+    assert_eq!(group_agent(&repos, group, tenant).await, kept);
+    assert_eq!(
+        conversation_agent(&repos, &conversation, admin, tenant).await,
+        Some(coach_tool),
+        "a coach's own conversation continues with the successor"
+    );
+}
+
+/// A coach-facing successor answers coaches only: an athlete's thread, their
+/// selection and their place on it, and every room, let go of the retired
+/// agent, while a coach's own are handed over (carnet#910).
+#[tokio::test]
+async fn a_coach_facing_successor_takes_no_room_and_no_athletes_reference() {
+    let (repos, athlete, tenant) = seeded_repos().await;
+    let (coach, coach_tenant) = a_coach(&repos).await;
+    assert!(
+        !repos.users.coaches_others(athlete).await.unwrap(),
+        "fixture precondition: the admin reads as an athlete"
+    );
+    let checkout = TempDir::new().unwrap();
+    write_agent(checkout.path(), KEPT, None);
+    write_agent(checkout.path(), RETIRED, None);
+    write_tagged_agent(checkout.path(), COACH_TOOL, None, Agent::COACH_TOOL_TAG);
+    assert!(seed(&repos, checkout.path(), false).await);
+    let kept = agent_id(&repos, KEPT, tenant).await.unwrap();
+    let retired = agent_id(&repos, RETIRED, tenant).await.unwrap();
+    let coach_tool = agent_id(&repos, COACH_TOOL, tenant).await.unwrap();
+    let group = group_bound_to(&repos, athlete, tenant, &kept).await;
+    let mut held = Vec::new();
+    for (user, home) in [(athlete, tenant), (coach, coach_tenant)] {
+        let thread = conversation_bound_to(&repos, user, home, &retired).await;
+        let room = room_bound_to(&repos, user, home, &retired, group).await;
+        repos
+            .tenants
+            .set_selected_agent(home, user, Some(&retired))
+            .await
+            .unwrap();
+        repos
+            .agents
+            .assign_agent(&retired, user, athlete)
+            .await
+            .unwrap();
+        held.push((user, home, thread, room));
+    }
+
+    write_tagged_agent(
+        checkout.path(),
+        COACH_TOOL,
+        Some(RETIRED),
+        Agent::COACH_TOOL_TAG,
+    );
+    remove_agent(checkout.path(), RETIRED);
+    assert!(
+        seed(&repos, checkout.path(), false).await,
+        "no group runs the retired agent, so it retires"
+    );
+
+    assert_eq!(agent_id(&repos, RETIRED, tenant).await, None);
+    assert_eq!(group_agent(&repos, group, tenant).await, kept);
+    let outcomes = [(None, 0), (Some(coach_tool.clone()), 1)];
+    for ((user, home, thread, room), (expected, places)) in held.into_iter().zip(outcomes) {
+        assert_eq!(
+            conversation_agent(&repos, &thread, user, home).await,
+            expected,
+            "only a coach's thread continues with a coach-facing agent"
+        );
+        assert_eq!(
+            repos.tenants.get_selected_agent(home, user).await.unwrap(),
+            expected,
+            "only a coach's selection moves to a coach-facing agent"
+        );
+        assert_eq!(
+            installs_for(&repos, &coach_tool, user).await,
+            places,
+            "only a coach is given a place on a coach-facing agent"
+        );
+        assert_eq!(
+            conversation_agent(&repos, &room, user, home).await,
+            None,
+            "a room never runs a coach-facing agent, whoever opened it"
+        );
+    }
+}
+
+/// The tag is read exactly, as the rest of the product reads it: a successor
+/// tagged with other letter case is written for athletes, and takes the group
+/// and the athlete's thread on either engine.
+#[tokio::test]
+async fn only_the_exact_tag_makes_a_successor_coach_facing() {
+    let (repos, admin, tenant) = seeded_repos().await;
+    assert!(
+        !repos.users.coaches_others(admin).await.unwrap(),
+        "fixture precondition: the admin reads as an athlete"
+    );
+    let checkout = TempDir::new().unwrap();
+    write_agent(checkout.path(), RETIRED, None);
+    write_tagged_agent(checkout.path(), KEPT, None, "Coach-Tool");
+    assert!(seed(&repos, checkout.path(), false).await);
+    let kept = agent_id(&repos, KEPT, tenant).await.unwrap();
+    let retired = agent_id(&repos, RETIRED, tenant).await.unwrap();
+    let thread = conversation_bound_to(&repos, admin, tenant, &retired).await;
+    let group = group_bound_to(&repos, admin, tenant, &retired).await;
+
+    write_tagged_agent(checkout.path(), KEPT, Some(RETIRED), "Coach-Tool");
+    remove_agent(checkout.path(), RETIRED);
+    assert!(
+        seed(&repos, checkout.path(), false).await,
+        "an athlete-facing successor takes the group"
+    );
+
+    assert_eq!(agent_id(&repos, RETIRED, tenant).await, None);
+    assert_eq!(group_agent(&repos, group, tenant).await, kept);
+    assert_eq!(
+        conversation_agent(&repos, &thread, admin, tenant).await,
+        Some(kept),
+        "the athlete's thread continues with the successor"
+    );
+}
+
+/// A successor that is gone takes nothing, and nothing is let go of for it.
+#[tokio::test]
+async fn a_successor_that_is_gone_takes_nothing() {
+    let (repos, admin, tenant) = seeded_repos().await;
+    let checkout = TempDir::new().unwrap();
+    write_agent(checkout.path(), RETIRED, None);
+    assert!(seed(&repos, checkout.path(), false).await);
+    let retired = agent_id(&repos, RETIRED, tenant).await.unwrap();
+    let pushed = workout_pushed_by(&repos, admin, tenant, RETIRED).await;
+
+    let refused = repos
+        .seeder
+        .seed_hand_over_agent(&AgentHandOver {
+            retired_id: &retired,
+            retired_slug: RETIRED,
+            successor_id: &Uuid::new_v4().to_string(),
+            successor_slug: KEPT,
+        })
+        .await
+        .expect_err("there is no such successor");
+
+    assert_eq!(refused.code, ErrorCode::ResourceNotFound, "{refused}");
+    assert_eq!(
+        workout_agent(&repos, tenant, admin, pushed)
+            .await
+            .as_deref(),
+        Some(RETIRED),
+        "bug: the workout names an agent that does not exist"
+    );
 }
 
 /// A refused agent file is an agent the seeder cannot see, not one that left the catalogue.
@@ -927,4 +1219,116 @@ async fn a_reseed_updates_the_catalogue_row_never_an_athletes_copy() {
             "the athlete's copy is left as it was forked"
         );
     }
+}
+
+/// A re-seed that makes an agent coach-facing while a group runs it is refused
+/// and counted, with nothing written (carnet#1931). Once the group has moved it
+/// lands, and takes the agent out of the rooms it answers; a thread of one's
+/// own keeps it.
+#[tokio::test]
+async fn a_reseed_never_puts_a_coach_tool_in_front_of_a_group() {
+    let (repos, admin, tenant) = seeded_repos().await;
+    let checkout = TempDir::new().unwrap();
+    write_agent(checkout.path(), KEPT, None);
+    write_agent(checkout.path(), RETIRED, None);
+    assert!(seed(&repos, checkout.path(), false).await);
+    let kept = agent_id(&repos, KEPT, tenant).await.unwrap();
+    let retagged = agent_id(&repos, RETIRED, tenant).await.unwrap();
+    let home = group_bound_to(&repos, admin, tenant, &retagged).await;
+    let elsewhere = group_bound_to(&repos, admin, tenant, &kept).await;
+    let room = room_bound_to(&repos, admin, tenant, &retagged, elsewhere).await;
+    let alone = conversation_bound_to(&repos, admin, tenant, &retagged).await;
+
+    write_tagged_agent(checkout.path(), RETIRED, None, Agent::COACH_TOOL_TAG);
+    rewrite_instructions(checkout.path(), RETIRED, "You run the roster.");
+    assert!(
+        !seed(&repos, checkout.path(), false).await,
+        "the seed reports the refused update"
+    );
+    let stored = repos
+        .agents
+        .get_by_id(&retagged, admin, tenant)
+        .await
+        .unwrap()
+        .expect("the agent is still there");
+    assert_eq!(stored.tags, vec!["prune".to_owned()]);
+    assert!(
+        !stored.system_prompt.contains("You run the roster."),
+        "bug: part of a refused update landed"
+    );
+    assert_eq!(
+        conversation_agent(&repos, &room, admin, tenant).await,
+        Some(retagged.clone()),
+        "bug: a refused update unbound a room"
+    );
+
+    let request: UpdateGroupRequest =
+        serde_json::from_value(serde_json::json!({ "agent_id": kept })).unwrap();
+    repos
+        .groups
+        .update_group(&home.to_string(), tenant, &request, Some(admin))
+        .await
+        .unwrap()
+        .expect("the group exists");
+    assert!(
+        seed(&repos, checkout.path(), false).await,
+        "with no group on it the agent is updated"
+    );
+    let stored = repos
+        .agents
+        .get_by_id(&retagged, admin, tenant)
+        .await
+        .unwrap()
+        .expect("the agent is still there");
+    assert!(stored.is_coach_facing(), "{:?}", stored.tags);
+    assert_eq!(
+        conversation_agent(&repos, &room, admin, tenant).await,
+        None,
+        "bug: a room's athletes are still answered by a coach tool"
+    );
+    assert_eq!(
+        conversation_agent(&repos, &alone, admin, tenant).await,
+        Some(retagged),
+        "a thread of one's own keeps its agent"
+    );
+}
+
+/// A successor the run could not write hands nothing over, so the agent it
+/// absorbs is not retired either: its conversation would be detached for good
+/// where the next run hands it over.
+#[tokio::test]
+async fn an_agent_is_not_retired_while_its_successor_fails_to_seed() {
+    let (repos, admin, tenant) = seeded_repos().await;
+    let checkout = TempDir::new().unwrap();
+    write_agent(checkout.path(), KEPT, None);
+    write_agent(checkout.path(), RETIRED, None);
+    assert!(seed(&repos, checkout.path(), false).await);
+    let kept = agent_id(&repos, KEPT, tenant).await.unwrap();
+    let retired = agent_id(&repos, RETIRED, tenant).await.unwrap();
+    let conversation = conversation_bound_to(&repos, admin, tenant, &retired).await;
+    group_bound_to(&repos, admin, tenant, &kept).await;
+
+    // The survivor becomes coach-facing under a group, which is refused.
+    write_tagged_agent(checkout.path(), KEPT, Some(RETIRED), Agent::COACH_TOOL_TAG);
+    remove_agent(checkout.path(), RETIRED);
+    assert!(!seed(&repos, checkout.path(), false).await);
+    assert_eq!(
+        agent_id(&repos, RETIRED, tenant).await,
+        Some(retired.clone()),
+        "bug: the agent retired with its successor unwritten"
+    );
+    assert_eq!(
+        conversation_agent(&repos, &conversation, admin, tenant).await,
+        Some(retired),
+        "bug: the conversation was let go of instead of handed over"
+    );
+
+    write_agent(checkout.path(), KEPT, Some(RETIRED));
+    assert!(seed(&repos, checkout.path(), false).await);
+    assert_eq!(agent_id(&repos, RETIRED, tenant).await, None);
+    assert_eq!(
+        conversation_agent(&repos, &conversation, admin, tenant).await,
+        Some(kept),
+        "the next run hands the conversation over"
+    );
 }

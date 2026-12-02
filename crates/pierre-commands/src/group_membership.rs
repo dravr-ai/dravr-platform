@@ -25,6 +25,7 @@ use pierre_groups::creation_policy::{
 };
 use pierre_groups::strategies::tier::tier_strategy_for;
 use pierre_runtime_context::ConfigLookupScope;
+use pierre_services::answering_agent::answering_agent;
 use pierre_services::coach_access::name_requested_group;
 use pierre_services::default_agent::group_default;
 use pierre_services::delegated_connections::person_name;
@@ -58,7 +59,7 @@ async fn typed_in_thread(
 /// Handler for `/group create <name>`.
 ///
 /// Creates a coaching group around the agent of the chat it is typed in
-/// (else the caller's selected agent), behind the same gates as the web and
+/// (else the caller's selected agent, else the default one), behind the same gates as the web and
 /// mobile create flows: the tenant plan must include group coaching and the
 /// tenant's `group_creation_policy` decides whether a non-admin may create.
 /// A coach who creates it is attached as its human coach
@@ -68,37 +69,37 @@ async fn typed_in_thread(
 pub struct GroupCreateHandler;
 
 impl GroupCreateHandler {
-    /// The agent the new group answers with: the thread's own agent, else the
-    /// caller's selected agent, unless it is coach-facing — then the tenant's
-    /// first athlete-facing agent. Verified visible to the caller, so a stale
-    /// pointer at a deleted agent reads as "no coach" rather than creating a
-    /// group nobody can talk to.
+    /// The agent the new group answers with: the one that answers the thread
+    /// ([`answering_agent`]: in a room, its group's), else the caller's
+    /// selected agent, unless it is coach-facing — then the tenant's first
+    /// athlete-facing agent. One the caller cannot read is no preference: a
+    /// group's agent answers members who cannot give it to a group of their
+    /// own, and a selection outlives what allowed it. `None` when the caller
+    /// prefers none and the catalogue holds no athlete-facing agent.
     async fn resolve_group_agent(
         ctx: &PlatformCommandContext,
         thread: Option<&ConversationRecord>,
     ) -> Result<Option<Agent>, AppError> {
         let repos = ctx.ctx.repos();
-        let preferred = match thread.and_then(|t| t.agent_id.clone()) {
-            Some(id) => Some(id),
-            None => {
-                repos
-                    .tenants
-                    .get_selected_agent(ctx.tenant_id, ctx.user_id)
-                    .await?
-            }
-        };
-        let preferred = match preferred {
-            Some(id) => {
-                let Some(agent) = repos
-                    .agents
-                    .get_by_id(&id, ctx.user_id, ctx.tenant_id)
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                Some(agent)
+        let answering = match thread {
+            Some(thread) => {
+                let sender = ctx.user_id.to_string();
+                answering_agent(repos, thread, &sender, ctx.conversation_tenant_id).await?
             }
             None => None,
+        };
+        let answering = match answering {
+            Some(agent) => {
+                repos
+                    .agents
+                    .get_by_id(&agent.id.to_string(), ctx.user_id, ctx.tenant_id)
+                    .await?
+            }
+            None => None,
+        };
+        let preferred = match answering {
+            Some(agent) => Some(agent),
+            None => Self::readable_selection(ctx).await?,
         };
         // The group's athletes talk to it: never a coach-facing agent, such as
         // the roster agent a coach who does not train runs their practice with.
@@ -109,6 +110,22 @@ impl GroupCreateHandler {
         repos
             .agents
             .get_by_id(&agent_id, ctx.user_id, ctx.tenant_id)
+            .await
+    }
+
+    /// The caller's selected agent, while they can read it.
+    async fn readable_selection(ctx: &PlatformCommandContext) -> Result<Option<Agent>, AppError> {
+        let repos = ctx.ctx.repos();
+        let Some(selected) = repos
+            .tenants
+            .get_selected_agent(ctx.tenant_id, ctx.user_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        repos
+            .agents
+            .get_by_id(&selected, ctx.user_id, ctx.tenant_id)
             .await
     }
 
@@ -134,8 +151,10 @@ impl GroupCreateHandler {
     ///
     /// An in-app thread with no group and no coaching turn yet — the one the
     /// apps open for "New group chat" before sending this command — becomes
-    /// it: bound to the group, pointed at its agent and renamed after it. A
-    /// slash command's own rows (stamped
+    /// it: bound to the group and renamed after it. Adopted or filed, the
+    /// conversation is bound to no agent of its own, so the group's agent
+    /// answers there, whichever it is at each turn. A slash command's own
+    /// rows (stamped
     /// [`COMMAND_FINISH_REASON`](pierre_core::models::COMMAND_FINISH_REASON),
     /// this command's line included) do not count as history: a thread whose
     /// only rows are commands has never held a coaching turn. An archived
@@ -189,20 +208,16 @@ impl GroupCreateHandler {
                     && !message.is_agent_welcome()
             });
             if !has_coaching_turn {
+                // Unbound first: the thread's own agent may be coach-facing,
+                // and it never answers in the room (carnet#910).
+                chat.set_conversation_agent_id(&thread.id, None, ctx.conversation_tenant_id)
+                    .await?;
                 chat.set_conversation_group_id(
                     &thread.id,
                     Some(&group_id),
                     ctx.conversation_tenant_id,
                 )
                 .await?;
-                if thread.agent_id.is_none() {
-                    chat.set_conversation_agent_id(
-                        &thread.id,
-                        Some(&group.agent_id),
-                        ctx.conversation_tenant_id,
-                    )
-                    .await?;
-                }
                 chat.update_conversation_title(
                     &thread.id,
                     &user_id,
@@ -220,7 +235,7 @@ impl GroupCreateHandler {
                 ctx.tenant_id,
                 &group.name,
                 &thread.model,
-                Some(&group.agent_id),
+                None,
                 Some(&group_id),
             )
             .await?;
@@ -457,10 +472,11 @@ impl GroupJoinHandler {
     /// The member's own group-scoped conversation, named after the group, so
     /// the group appears in their conversation list the moment they join. It
     /// is filed under the member's own tenant, exactly as the apps file one
-    /// through `POST /api/chat/conversations` with a `group_id`, and takes
-    /// its model from the thread the command was typed in. A dispatch with
-    /// no conversation has no model to inherit; the membership stands and
-    /// the app creates the conversation on first open.
+    /// through `POST /api/chat/conversations` with a `group_id`: bound to no
+    /// agent, so it follows whichever the group runs. It takes its model from
+    /// the thread the command was typed in. A dispatch with no conversation
+    /// has no model to inherit; the membership stands and the app creates the
+    /// conversation on first open.
     async fn file_member_conversation(
         ctx: &PlatformCommandContext,
         group: &CoachingGroup,
@@ -476,7 +492,7 @@ impl GroupJoinHandler {
                 ctx.tenant_id,
                 &group.name,
                 &thread.model,
-                Some(&group.agent_id),
+                None,
                 Some(&group.id.to_string()),
             )
             .await?;

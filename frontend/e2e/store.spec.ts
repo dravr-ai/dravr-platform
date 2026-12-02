@@ -1023,9 +1023,9 @@ test.describe('Agent Store Failures', () => {
     await expect(page.getByRole('button', { name: 'Add Agent' })).toBeVisible({ timeout: 5000 });
     await page.getByRole('button', { name: 'Add Agent' }).click();
 
-    // The banner carries the rejected request's message (axios reports the
-    // status), so the failure is visible rather than a spinner that stops
-    await expect(page.getByText(/status code 400/)).toBeVisible({ timeout: 5000 });
+    // The banner carries the server's own reason, so the failure is visible
+    // rather than a spinner that stops
+    await expect(page.getByText('Coach Marathon Training Coach is already installed')).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId('post-install-hint')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add Agent' })).toBeVisible();
   });

@@ -32,7 +32,7 @@ use std::fmt;
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOffer};
 use pierre_chat_pipeline::stages::platform_grounding;
 use pierre_chat_pipeline::{
     AssistantTurn, CommandPersistence, InputSource, PipelineHooks, ResponsePostProcess,
@@ -128,6 +128,13 @@ pub struct PlatformPostRequest<'a> {
     /// what the platform read and put in the prompt (a routine about a
     /// roster), so no tool can put anything else in front of the model.
     pub tools: ToolOffer,
+    /// How its rows are kept: a turn of the conversation, or a notice no
+    /// later turn replays (a coach's morning brief, carnet#1937).
+    pub stored_as: StoredAs,
+    /// A card the platform ends the reply on, when one is due: the offer to
+    /// change the routine that is posting (carnet#1793). The turn draws it
+    /// only on a reply that says something.
+    pub closing: Option<&'a ClosingCard>,
 }
 
 /// Facts the platform computed for a post: a coach's morning brief (ADR-036).
@@ -172,6 +179,8 @@ impl fmt::Debug for PlatformPostRequest<'_> {
             .field("findings", &self.findings.is_some())
             .field("admission", &self.admission)
             .field("tools", &self.tools)
+            .field("stored_as", &self.stored_as)
+            .field("closing", &self.closing.is_some())
             .finish()
     }
 }
@@ -326,6 +335,8 @@ impl PlatformPost for PipelinePlatformPost {
                 supplied_findings: request.findings.map(|findings| findings.provenance.clone()),
                 admission: request.admission,
                 tools: request.tools,
+                stored_as: request.stored_as,
+                closing_card: request.closing,
                 ..PipelineHooks::none()
             },
         };
@@ -411,6 +422,8 @@ mod tests {
             findings: None,
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
+            stored_as: StoredAs::Turn,
+            closing: None,
         };
         let printed = format!("{request:?} {request:#?}");
         assert!(!printed.contains(SENTINEL), "the prompt leaked: {printed}");

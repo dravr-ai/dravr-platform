@@ -34,7 +34,6 @@ mod notification_event_locale_tests {
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::time::sleep;
-    use tokio_util::task::TaskTracker;
     use uuid::Uuid;
 
     /// The notification service the server boots: the upstream pipeline plus
@@ -42,11 +41,11 @@ mod notification_event_locale_tests {
     fn notification_service(resources: &ServerContext) -> NotificationService {
         let service = match resources.agent.database.backend() {
             DatabaseBackend::SQLite(sqlite) => {
-                NotificationService::from_sqlite(sqlite.pool().clone(), TaskTracker::new())
+                NotificationService::from_sqlite(sqlite.pool().clone())
             }
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(pg) => {
-                NotificationService::from_postgres(pg.pool().clone(), TaskTracker::new())
+                NotificationService::from_postgres(pg.pool().clone())
             }
         };
         service.with_localizer(Arc::new(UserLocaleNotificationLocalizer::new(
@@ -97,7 +96,8 @@ mod notification_event_locale_tests {
             tenant,
             "conv-77",
             "Coach Alice",
-        );
+        )
+        .await;
         sleep(Duration::from_millis(300)).await;
 
         let (rows, _, _) = service
@@ -152,7 +152,8 @@ mod notification_event_locale_tests {
             tenant,
             "conv-88",
             "Coach Alice",
-        );
+        )
+        .await;
         sleep(Duration::from_millis(300)).await;
 
         let rows = feed(&router, &token).await;
@@ -201,7 +202,8 @@ mod notification_event_locale_tests {
             "Casey Coach",
             None,
             TransportPolicy::AnyTransport,
-        );
+        )
+        .await;
         sleep(Duration::from_millis(300)).await;
 
         let rows = feed(&router, &token).await;
@@ -280,9 +282,11 @@ mod notification_event_locale_tests {
         let tenant = tenant_of(&resources, user.id).await;
         let service = Arc::new(notification_service(&resources));
 
-        notification_triggers::trigger_training_load_alert(&service, user.id, tenant, 85.0, None);
-        notification_triggers::trigger_low_recovery_score(&service, user.id, tenant, 32.0, None);
-        notification_triggers::trigger_overtraining_warning(&service, user.id, tenant, None);
+        notification_triggers::trigger_training_load_alert(&service, user.id, tenant, 85.0, None)
+            .await;
+        notification_triggers::trigger_low_recovery_score(&service, user.id, tenant, 32.0, None)
+            .await;
+        notification_triggers::trigger_overtraining_warning(&service, user.id, tenant, None).await;
         notification_triggers::trigger_personal_record(
             &service,
             user.id,
@@ -291,13 +295,17 @@ mod notification_event_locale_tests {
             "half_marathon",
             "1:32:14",
             TransportPolicy::AnyTransport,
-        );
+        )
+        .await;
         notification_triggers::trigger_fitness_improvement(
             &service, user.id, tenant, "FTP", "265 W", None,
-        );
-        notification_triggers::trigger_agent_updated(&service, user.id, tenant, "Marathon Agent");
-        notification_triggers::trigger_agent_assigned(&service, user.id, tenant, "Recovery Agent");
-        notification_triggers::trigger_sync_failure(&service, user.id, tenant, "Strava");
+        )
+        .await;
+        notification_triggers::trigger_agent_updated(&service, user.id, tenant, "Marathon Agent")
+            .await;
+        notification_triggers::trigger_agent_assigned(&service, user.id, tenant, "Recovery Agent")
+            .await;
+        notification_triggers::trigger_sync_failure(&service, user.id, tenant, "Strava").await;
         notification_triggers::trigger_coach_plan_published(
             &service,
             user.id,
@@ -305,7 +313,8 @@ mod notification_event_locale_tests {
             "Casey Coach",
             Some("Big Red"),
             TransportPolicy::AnyTransport,
-        );
+        )
+        .await;
         notification_triggers::trigger_coach_plan_pushed(
             &service,
             user.id,
@@ -315,7 +324,8 @@ mod notification_event_locale_tests {
                 provider: "intervals_icu",
                 name: "Intervals.icu",
             },
-        );
+        )
+        .await;
         sleep(Duration::from_millis(600)).await;
 
         let (rows, _, _) = service

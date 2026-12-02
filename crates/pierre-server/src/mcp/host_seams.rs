@@ -1025,6 +1025,13 @@ impl ToolDispatcher<dyn ToolRuntime> for PierreToolDispatcher {
                 match self.task_manager.create(&owner).await {
                     Ok(run) => {
                         let task = run.task().clone();
+                        // Detached past the response: with CPU only while a
+                        // request is in flight (carnet#1352) it can stall or
+                        // die with the instance, and the row would stay
+                        // `working`. The stale pass of the MCP task sweeper
+                        // (`mcp_task_sweeper::STALE_AFTER`) fails such a row,
+                        // so the polling client retries instead of waiting out
+                        // the TTL.
                         tokio::spawn(settle_task(
                             self.task_manager.clone(),
                             run,

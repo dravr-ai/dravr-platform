@@ -120,7 +120,7 @@ async fn close_turn_unless_answered(thread: &TurnThread<'_>, why: FailedTurn, lo
 /// An unreadable conversation counts as unanswered: writing a notice next
 /// to an answer is a duplicate line, leaving a question with nothing is the
 /// silence this exists to end.
-async fn turn_already_answered(thread: &TurnThread<'_>) -> bool {
+pub(crate) async fn turn_already_answered(thread: &TurnThread<'_>) -> bool {
     match thread
         .resources
         .common

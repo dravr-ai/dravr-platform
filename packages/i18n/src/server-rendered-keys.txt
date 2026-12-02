@@ -286,6 +286,8 @@ commands.status.providers_none
 commands.timezone.description
 commands.timezone.invalid
 commands.timezone.set
+commands.walk_parked.accept
+commands.walk_parked.offer
 commands.walk_plan_thread
 dataAccess.letter.access
 dataAccess.letter.closing
@@ -680,6 +682,7 @@ messaging.guardian.action_title.deactivate_agent
 messaging.guardian.action_title.delete_agent
 messaging.guardian.action_title.delete_fitness_config
 messaging.guardian.action_title.delete_recipe
+messaging.guardian.action_title.delete_routine
 messaging.guardian.action_title.disconnect_provider
 messaging.guardian.action_title.forget_playbook
 messaging.guardian.action_title.hide_agent
@@ -700,6 +703,7 @@ messaging.guardian.action_title.set_fitness_config
 messaging.guardian.action_title.set_goal
 messaging.guardian.action_title.set_physiology
 messaging.guardian.action_title.set_preferred_calendar
+messaging.guardian.action_title.set_routine_state
 messaging.guardian.action_title.show_agent
 messaging.guardian.action_title.toggle_agent_favorite
 messaging.guardian.action_title.update_agent
@@ -1086,6 +1090,9 @@ providers.garminConsent.privacyLink
 providers.garminConsent.title
 providers.garminConsent.transferHint
 providers.garminConsent.transferLabel
+providers.garminRelayConsent.aiLabel
+providers.garminRelayConsent.intro
+providers.garminRelayConsent.title
 providers.import.garmin.failure.not_an_export
 providers.import.garmin.inProgress
 providers.import.garmin.intro
@@ -1200,6 +1207,17 @@ routines.card.where_athlete
 routines.card.who_athlete
 routines.card.who_me
 routines.card.who_roster
+routines.change.card.already_paused
+routines.change.card.delete
+routines.change.card.deleted
+routines.change.card.expired
+routines.change.card.how
+routines.change.card.how_event
+routines.change.card.keep
+routines.change.card.kept
+routines.change.card.lead
+routines.change.card.pause
+routines.change.card.paused
 routines.days.every_day
 routines.days.fri
 routines.days.mon

@@ -446,6 +446,34 @@ impl TurnStop {
         }
     }
 
+    /// Whether the turn has decided to store its reply: past this, a stop
+    /// closes nothing, and a client that hangs up leaves a turn that is
+    /// about to finish on its own.
+    #[must_use]
+    pub fn committed(&self) -> bool {
+        self.committed.load(Ordering::SeqCst)
+    }
+
+    /// Whether turn `turn_id`, whose tools ran in `tool_tenant_id`, has sent
+    /// a call that may change the athlete's data to the dispatch gate — a plan
+    /// save, a routine draft, a log — whether or not it went through.
+    ///
+    /// A run cut short after one is never run again from its question: the
+    /// re-run would make the same call a second time (carnet#1352).
+    #[must_use]
+    pub fn dispatched_a_write(
+        ctx: &ChatPipelineContext,
+        tool_tenant_id: TenantId,
+        turn_id: ConversationTurnId,
+    ) -> bool {
+        ctx.tool_runtime
+            .guardian_turns()
+            .write_attempted(&TurnKey::new(
+                Some(tool_tenant_id.as_uuid()),
+                turn_id.0.to_string(),
+            ))
+    }
+
     /// The question this turn stored, once it has stored one.
     ///
     /// `None` after a turn refused before its question was written — a quota,

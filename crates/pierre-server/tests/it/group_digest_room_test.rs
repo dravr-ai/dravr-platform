@@ -1,5 +1,5 @@
 // ABOUTME: The group weekly digest goes where the group's mode says — its chat, its managers or nowhere — once a week
-// ABOUTME: Drives the scheduler tick with a recording chat poster and channel sink; covers the modes, ledger, locale and poster
+// ABOUTME: Sends each due group its digest with a recording chat poster and channel sink; covers the modes, ledger, locale and poster
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -35,16 +35,16 @@ mod group_digest_room_tests {
     };
     use pierre_database::backends::factory::DatabaseBackend;
     use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
+    use pierre_database::repositories::DigestClaim;
     use pierre_database::RepositoryRegistry;
+    use pierre_groups::strategies::tier::tier_enables_digest;
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::services::group_chat_poster::ServerGroupChatPoster;
     use pierre_notifications::NotificationEvent;
     use pierre_notifications::{
         DispatchRequest, NotificationChannelSink, NotificationService, TenantId as CommTenantId,
     };
-    use pierre_routes_groups::group_digest_scheduler::{
-        room_digest_params, tick, DigestTickOutcome,
-    };
+    use pierre_routes_groups::group_digest::{room_digest_params, send_group_digest, DigestRun};
     use pierre_routes_groups::group_digest_slot::week_key;
     use pierre_services::group_chat_poster::GroupChatPoster;
     use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
@@ -53,7 +53,6 @@ mod group_digest_room_tests {
     use pierre_test_support::numbers::mentions_number;
     use pierre_tool_runtime::runtime::ToolRuntime;
     use serde_json::{Map, Value};
-    use tokio_util::task::TaskTracker;
     use uuid::Uuid;
 
     use crate::common::create_test_server_resources;
@@ -99,16 +98,9 @@ mod group_digest_room_tests {
             .unwrap()
     }
 
-    /// `hour:minute` UTC on [`next_monday`], for the no-zone rule.
-    fn next_monday_utc(hour: u32, minute: u32) -> Timestamp {
-        (next_monday().and_hms(hour, minute, 0).unwrap())
-            .and_utc()
-            .unwrap()
-    }
-
     // ── Test doubles ────────────────────────────────────────────────────
     //
-    // Mocks are test-only: the assertion point is what the scheduler decides to
+    // Mocks are test-only: the assertion point is what the digest decides to
     // post and to whom. The real poster's escape/split/send path is covered
     // below against a capturing adapter, and the real sink by the messaging
     // sink's own suite.
@@ -177,6 +169,21 @@ mod group_digest_room_tests {
 
     // ── Fixtures ────────────────────────────────────────────────────────
 
+    /// What one pass over every due group did.
+    #[derive(Debug, Clone, Copy, Default)]
+    struct DigestTickOutcome {
+        /// Tenants whose plan sends a digest.
+        tenants_eligible: usize,
+        /// Groups whose week was claimed and whose digest was built.
+        groups_reported: usize,
+        /// Groups whose digest reached their own chat.
+        room_posts: usize,
+        /// Manager notification attempts.
+        dispatched: usize,
+        /// Record, post, dispatch or ledger errors.
+        errors: usize,
+    }
+
     struct Harness {
         resources: Arc<ServerContext>,
         runtime: Arc<dyn ToolRuntime>,
@@ -191,11 +198,11 @@ mod group_digest_room_tests {
             let sink = Arc::new(RecordingSink::default());
             let service = match resources.agent.database.backend() {
                 DatabaseBackend::SQLite(sqlite) => {
-                    NotificationService::from_sqlite(sqlite.pool().clone(), TaskTracker::new())
+                    NotificationService::from_sqlite(sqlite.pool().clone())
                 }
                 #[cfg(feature = "postgresql")]
                 DatabaseBackend::PostgreSQL(pg) => {
-                    NotificationService::from_postgres(pg.pool().clone(), TaskTracker::new())
+                    NotificationService::from_postgres(pg.pool().clone())
                 }
             }
             .with_localizer(Arc::new(UserLocaleNotificationLocalizer::new(
@@ -213,16 +220,44 @@ mod group_digest_room_tests {
             }
         }
 
+        /// Send every group of a tenant whose plan sends a digest the
+        /// digest of the week whose Monday slot is `now`, as the routine
+        /// engine does for each group when its slot opens. When the slot is
+        /// open is the engine's (`routine_group_digest_test`).
         async fn tick(&self, now: Timestamp) -> DigestTickOutcome {
-            tick(
-                &self.resources,
-                &self.runtime,
-                Some(&self.service),
-                Some(self.poster.as_ref()),
-                now,
-            )
-            .await
-            .unwrap()
+            let repos = &self.resources.common.repos;
+            let mut outcome = DigestTickOutcome::default();
+            for tenant in repos.tenants.get_all().await.unwrap() {
+                if !tier_enables_digest(&tenant.plan) {
+                    continue;
+                }
+                outcome.tenants_eligible += 1;
+                let groups = repos
+                    .groups
+                    .list_active_groups_for_tenant(tenant.id)
+                    .await
+                    .unwrap();
+                for group in groups {
+                    let run = send_group_digest(
+                        &self.resources,
+                        &self.runtime,
+                        Some(&self.service),
+                        Some(self.poster.as_ref()),
+                        &group,
+                        now,
+                        now,
+                    )
+                    .await
+                    .unwrap();
+                    if let DigestRun::Sent(sent) = run {
+                        outcome.groups_reported += 1;
+                        outcome.room_posts += usize::from(sent.room_post.is_some());
+                        outcome.dispatched += sent.dispatched;
+                        outcome.errors += sent.errors;
+                    }
+                }
+            }
+            outcome
         }
 
         /// An active user with a display name, a locale and maybe a zone.
@@ -628,14 +663,16 @@ mod group_digest_room_tests {
             groups
                 .claim_group_digest(tenant, quiet, &week, now_ms, 60_000)
                 .await
-                .unwrap(),
+                .unwrap()
+                .eq(&DigestClaim::Taken),
             "the off group's week was never claimed, so it is still free"
         );
         assert!(
             !groups
                 .claim_group_digest(tenant, chatty, &week, now_ms, 60_000)
                 .await
-                .unwrap(),
+                .unwrap()
+                .eq(&DigestClaim::Taken),
             "the chat group's week was sent and closed"
         );
     }
@@ -1195,32 +1232,93 @@ mod group_digest_room_tests {
         );
     }
 
-    /// Outside the slot nothing is sent, and a group with no zone on file
-    /// waits for 12:00 UTC.
-    #[tokio::test]
-    async fn nothing_goes_out_before_the_slot() {
-        let h = Harness::new().await;
-        let owner = h.person("Kim NoZone", "fr", None).await;
-        let tenant = h.tenant(owner).await;
-        h.group(
-            tenant,
-            "No Zone Club",
-            GroupDigestMode::Chat,
-            Some(("slack", "C0NOZONE")),
-            &[(owner, GroupRole::Owner, true)],
-        )
-        .await;
+    // ── The delivery ledger ─────────────────────────────────────────────
 
-        let before = next_monday_utc(11, 59);
-        assert_eq!(h.tick(before).await.groups_reported, 0);
-        assert_eq!(h.poster.posts(), []);
-
-        let noon = next_monday_utc(12, 0);
-        assert_eq!(h.tick(noon).await.room_posts, 1);
-        assert_eq!(h.poster.posts()[0].1, ChannelType::Slack);
+    /// Asks the ledger, each time the chat is posted into, whether the week
+    /// is already closed.
+    struct LedgerReadingPoster {
+        repos: Arc<RepositoryRegistry>,
+        tenant: TenantId,
+        group: Uuid,
+        week: String,
+        now_ms: i64,
+        seen: Mutex<Vec<DigestClaim>>,
     }
 
-    // ── The delivery ledger ─────────────────────────────────────────────
+    #[async_trait]
+    impl GroupChatPoster for LedgerReadingPoster {
+        async fn post(&self, _: TenantId, _: ChannelType, _: &str, _: &str) -> usize {
+            // A claim on a week that is closed, or still leased, changes
+            // nothing: it only answers which.
+            let claim = self
+                .repos
+                .groups
+                .claim_group_digest(self.tenant, self.group, &self.week, self.now_ms, 1)
+                .await
+                .unwrap();
+            self.seen.lock().unwrap().push(claim);
+            1
+        }
+    }
+
+    /// The week is closed before anything is posted into the chat, so a week
+    /// the ledger holds unfinished is one nothing was posted for: retrying
+    /// it after a crash can never post a second digest.
+    #[tokio::test]
+    async fn the_week_is_closed_before_the_chat_is_posted_into() {
+        let h = Harness::new().await;
+        let owner = h
+            .person("Alice Martin", "fr", Some("America/Toronto"))
+            .await;
+        let tenant = h.tenant(owner).await;
+        let id = h
+            .group(
+                tenant,
+                "Les Rouleurs",
+                GroupDigestMode::Chat,
+                Some(("telegram", "-1005284201188")),
+                &[(owner, GroupRole::Owner, true)],
+            )
+            .await;
+        let repos = Arc::clone(&h.resources.common.repos);
+        let group = repos
+            .groups
+            .get_group(&id.to_string(), tenant)
+            .await
+            .unwrap()
+            .expect("the group");
+        let slot = monday_morning_montreal();
+        let poster = LedgerReadingPoster {
+            repos,
+            tenant,
+            group: id,
+            week: week_key(next_monday()),
+            now_ms: slot.epoch_millis(),
+            seen: Mutex::new(Vec::new()),
+        };
+
+        let run = send_group_digest(
+            &h.resources,
+            &h.runtime,
+            Some(&h.service),
+            Some(&poster),
+            &group,
+            slot,
+            slot,
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            matches!(run, DigestRun::Sent(sent) if sent.room_post == Some(ChannelType::Telegram)),
+            "the digest was posted: {run:?}"
+        );
+        assert_eq!(
+            *poster.seen.lock().unwrap(),
+            [DigestClaim::Finished],
+            "bug: the chat was posted into while the week was still open in the ledger"
+        );
+    }
 
     /// A week is claimed once; a crashed claim is retried only after its
     /// lease; a finished week is never claimed again; the next week is new.
@@ -1243,40 +1341,40 @@ mod group_digest_room_tests {
         let lease = 60_000;
         let t0 = 1_000_000;
 
-        assert!(groups
-            .claim_group_digest(tenant, group, "2026-W40", t0, lease)
-            .await
-            .unwrap());
-        assert!(
-            !groups
-                .claim_group_digest(tenant, group, "2026-W40", t0 + 1, lease)
-                .await
-                .unwrap(),
-            "a second claim while the first is held is refused"
+        let claim = |now_ms| groups.claim_group_digest(tenant, group, "2026-W40", now_ms, lease);
+        let close = |now_ms| groups.finish_group_digest(tenant, group, "2026-W40", now_ms);
+        assert_eq!(claim(t0).await.unwrap(), DigestClaim::Taken);
+        assert_eq!(
+            claim(t0 + 1).await.unwrap(),
+            DigestClaim::Leased {
+                until_ms: t0 + lease
+            },
+            "a second claim while the first is held is refused, and told when the lease ends"
         );
-        assert!(
-            groups
-                .claim_group_digest(tenant, group, "2026-W40", t0 + lease, lease)
-                .await
-                .unwrap(),
+        assert_eq!(
+            claim(t0 + lease).await.unwrap(),
+            DigestClaim::Taken,
             "a claim whose holder died is taken over once its lease lapses"
         );
-        groups
-            .finish_group_digest(tenant, group, "2026-W40", t0 + lease + 5)
-            .await
-            .unwrap();
         assert!(
-            !groups
-                .claim_group_digest(tenant, group, "2026-W40", t0 + 10 * lease, lease)
-                .await
-                .unwrap(),
+            close(t0 + lease + 5).await.unwrap(),
+            "the delivery holding the week closes it"
+        );
+        assert!(
+            !close(t0 + lease + 6).await.unwrap(),
+            "bug: a week already closed was closed again: the delivery whose lease lapsed would post too"
+        );
+        assert_eq!(
+            claim(t0 + 10 * lease).await.unwrap(),
+            DigestClaim::Finished,
             "a finished week is never claimed again"
         );
         assert!(
             groups
                 .claim_group_digest(tenant, group, "2026-W41", t0 + 10 * lease, lease)
                 .await
-                .unwrap(),
+                .unwrap()
+                .eq(&DigestClaim::Taken),
             "the next week is its own claim"
         );
         let other_tenant = TenantId::generate();
@@ -1284,8 +1382,177 @@ mod group_digest_room_tests {
             groups
                 .claim_group_digest(other_tenant, group, "2026-W40", t0, lease)
                 .await
-                .unwrap(),
+                .unwrap()
+                .eq(&DigestClaim::Taken),
             "the ledger is keyed by tenant too"
+        );
+    }
+
+    /// Run `statements` on the test database, one at a time.
+    async fn run_sql(h: &Harness, statements: &[&str]) {
+        for statement in statements {
+            match h.resources.agent.database.backend() {
+                DatabaseBackend::SQLite(inner) => {
+                    sqlx::query(statement).execute(inner.pool()).await.unwrap();
+                }
+                #[cfg(feature = "postgresql")]
+                DatabaseBackend::PostgreSQL(inner) => {
+                    sqlx::query(statement).execute(inner.pool()).await.unwrap();
+                }
+            }
+        }
+    }
+
+    /// One owner, their tenant and their group bound to a Telegram chat,
+    /// its digest posted into the chat.
+    async fn chat_group(h: &Harness) -> CoachingGroup {
+        let owner = h
+            .person("Alice Martin", "fr", Some("America/Toronto"))
+            .await;
+        let tenant = h.tenant(owner).await;
+        let id = h
+            .group(
+                tenant,
+                "Les Rouleurs",
+                GroupDigestMode::Chat,
+                Some(("telegram", "-1005284201188")),
+                &[(owner, GroupRole::Owner, true)],
+            )
+            .await;
+        h.resources
+            .common
+            .repos
+            .groups
+            .get_group(&id.to_string(), tenant)
+            .await
+            .unwrap()
+            .expect("the group")
+    }
+
+    /// A send that outlives its lease loses the week to the delivery that
+    /// took it over. A trigger stands in for that delivery here: it closes
+    /// the week the moment this send claims it, as the other delivery would
+    /// have by the time this one has read the members' week. The send then
+    /// finds the week closed, and posts nothing: of the two, one posts.
+    #[tokio::test]
+    async fn a_send_that_lost_its_week_to_another_delivery_posts_nothing() {
+        const SQLITE: [&str; 1] = ["CREATE TRIGGER another_delivery_closes_first \
+             AFTER INSERT ON group_digest_deliveries BEGIN \
+             UPDATE group_digest_deliveries SET finished_at_ms = 1 \
+             WHERE tenant_id = NEW.tenant_id AND group_id = NEW.group_id \
+             AND week_key = NEW.week_key; END"];
+        #[cfg(feature = "postgresql")]
+        const POSTGRES: [&str; 2] = [
+            "CREATE FUNCTION another_delivery_closes_first() RETURNS trigger AS $$ \
+             BEGIN NEW.finished_at_ms := 1; RETURN NEW; END $$ LANGUAGE plpgsql",
+            "CREATE TRIGGER another_delivery_closes_first \
+             BEFORE INSERT ON group_digest_deliveries \
+             FOR EACH ROW EXECUTE FUNCTION another_delivery_closes_first()",
+        ];
+        let h = Harness::new().await;
+        let group = chat_group(&h).await;
+        match h.resources.agent.database.backend() {
+            DatabaseBackend::SQLite(_) => run_sql(&h, &SQLITE).await,
+            #[cfg(feature = "postgresql")]
+            DatabaseBackend::PostgreSQL(_) => run_sql(&h, &POSTGRES).await,
+        }
+        let slot = monday_morning_montreal();
+
+        let run = send_group_digest(
+            &h.resources,
+            &h.runtime,
+            Some(&h.service),
+            Some(h.poster.as_ref()),
+            &group,
+            slot,
+            slot,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            run,
+            DigestRun::AlreadySent,
+            "bug: a send whose week another delivery closed did not stand down"
+        );
+        assert_eq!(
+            h.poster.posts(),
+            [],
+            "bug: both deliveries of one week posted into the chat"
+        );
+        assert!(
+            h.digest_rows(
+                group.owner_id,
+                TenantId::parse_str(&group.tenant_id).unwrap()
+            )
+            .await
+            .is_empty(),
+            "bug: the send that lost its week still told the managers"
+        );
+    }
+
+    /// A week that cannot be closed in the ledger is not posted: the send
+    /// fails, so its wake is retried, and the week stays unfinished for the
+    /// delivery that takes it once the lease lapses.
+    #[tokio::test]
+    async fn a_failed_close_posts_nothing_and_fails_the_send() {
+        const SQLITE: [&str; 1] = ["CREATE TRIGGER the_close_fails \
+             BEFORE UPDATE ON group_digest_deliveries BEGIN \
+             SELECT RAISE(ABORT, 'the ledger is down'); END"];
+        #[cfg(feature = "postgresql")]
+        const POSTGRES: [&str; 2] = [
+            "CREATE FUNCTION the_close_fails() RETURNS trigger AS $$ \
+             BEGIN RAISE EXCEPTION 'the ledger is down'; END $$ LANGUAGE plpgsql",
+            "CREATE TRIGGER the_close_fails BEFORE UPDATE ON group_digest_deliveries \
+             FOR EACH ROW EXECUTE FUNCTION the_close_fails()",
+        ];
+        let h = Harness::new().await;
+        let group = chat_group(&h).await;
+        match h.resources.agent.database.backend() {
+            DatabaseBackend::SQLite(_) => run_sql(&h, &SQLITE).await,
+            #[cfg(feature = "postgresql")]
+            DatabaseBackend::PostgreSQL(_) => run_sql(&h, &POSTGRES).await,
+        }
+        let slot = monday_morning_montreal();
+
+        let run = send_group_digest(
+            &h.resources,
+            &h.runtime,
+            Some(&h.service),
+            Some(h.poster.as_ref()),
+            &group,
+            slot,
+            slot,
+        )
+        .await;
+
+        assert!(
+            run.is_err(),
+            "bug: a send whose close failed did not fail: {run:?}"
+        );
+        assert_eq!(
+            h.poster.posts(),
+            [],
+            "bug: a week that could not be closed was posted"
+        );
+        let tenant = TenantId::parse_str(&group.tenant_id).unwrap();
+        let lease = h
+            .resources
+            .common
+            .repos
+            .groups
+            .claim_group_digest(
+                tenant,
+                group.id,
+                &week_key(next_monday()),
+                slot.epoch_millis(),
+                1,
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(lease, DigestClaim::Leased { .. }),
+            "bug: the week is not left leased and unfinished for a later delivery: {lease:?}"
         );
     }
 

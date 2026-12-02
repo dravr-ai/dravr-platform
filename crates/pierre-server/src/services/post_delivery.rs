@@ -28,6 +28,13 @@
 //! coach has an open DM the stored reply is also sent on it: the same words,
 //! one turn.
 //!
+//! A post the platform words itself, with no model turn — the unusual-break
+//! routine's count — takes the same one destination ([`say_to_one`]): the
+//! open DM, else the app's thread. It is stored as a platform-authored row
+//! carrying the provenance of what it was written from, and delivered by the
+//! two carriers every proactive notice uses
+//! ([`crate::services::backfill_delivery`]).
+//!
 //! Each destination is its own turn, laid out for its surface and stored in
 //! its own conversation, so a reply in either thread reads the post as
 //! history. A DM that writes into the personal thread (carnet#840) is one
@@ -36,7 +43,7 @@
 use std::fmt;
 
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOffer};
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{PostPurpose, TenantId};
 #[cfg(feature = "client-notifications")]
@@ -53,10 +60,10 @@ use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
-use crate::services::backfill_delivery::{ChannelDelivery, ResolvedRoute};
+use crate::services::backfill_delivery::{ChannelDelivery, InAppDelivery, ResolvedRoute};
 use crate::services::commitment_reporter::{channel_allows_proactive, session_last_inbound};
 use crate::services::conversation_title::fresh_title_fallback;
-use crate::services::messaging_ingress::block_render::render_reply;
+use crate::services::messaging_ingress::block_render::{render_reply, RenderedReply};
 use crate::services::messaging_ingress::surface::messaging_render_profile;
 use crate::services::platform_post::{
     PlatformPost, PlatformPostRequest, PostAccess, PostFindings, PostSurface, PostedReply, Unposted,
@@ -100,6 +107,11 @@ pub(crate) struct PostIntent<'a> {
     pub admission: ReplyAdmission,
     /// Whether the turn is offered tools.
     pub tools: ToolOffer,
+    /// How its rows are kept in the recipient's thread ([`StoredAs`]).
+    pub stored_as: StoredAs,
+    /// A card the platform ends the reply on, when one is due
+    /// ([`crate::services::routine_change_offer`]).
+    pub closing: Option<&'a ClosingCard>,
 }
 
 /// How a post whose turn was attempted ended.
@@ -148,6 +160,7 @@ impl fmt::Debug for PostIntent<'_> {
             .field("push", &self.push)
             .field("admission", &self.admission)
             .field("tools", &self.tools)
+            .field("closing", &self.closing.is_some())
             .finish()
     }
 }
@@ -253,10 +266,12 @@ pub(crate) async fn post_in_app(
                 }),
             admission: intent.admission,
             tools: intent.tools,
+            stored_as: intent.stored_as,
+            closing: intent.closing,
         })
         .await;
     if let (true, Ok(reply)) = (intent.push, &reply) {
-        push_landed_post(resources, athlete, &thread.id, reply);
+        push_landed_post(resources, athlete, &thread.id, reply).await;
     }
     let end = PostEnd::of(&reply);
     if !end.stored() && thread.forged {
@@ -309,6 +324,8 @@ pub(crate) async fn post_in_thread(
                 }),
             admission: intent.admission,
             tools: intent.tools,
+            stored_as: intent.stored_as,
+            closing: intent.closing,
         })
         .await;
     let end = PostEnd::of(&reply);
@@ -317,7 +334,7 @@ pub(crate) async fn post_in_thread(
     };
     let Some(dm) = also_on else {
         if intent.push {
-            push_landed_post(resources, recipient, conversation_id, &reply);
+            push_landed_post(resources, recipient, conversation_id, &reply).await;
         }
         return Some((PostSurface::InApp, end));
     };
@@ -362,7 +379,7 @@ pub(crate) async fn post_in_thread(
 /// Push the recipient that `reply` landed in their app thread `thread_id`,
 /// opening that thread: the push a live reply raises when it goes unseen.
 #[cfg(feature = "client-notifications")]
-fn push_landed_post(
+async fn push_landed_post(
     resources: &ServerContext,
     athlete: PostAthlete,
     thread_id: &str,
@@ -380,12 +397,13 @@ fn push_landed_post(
         pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),
         thread_id,
         agent_name,
-    );
+    )
+    .await;
 }
 
 /// Without notifications compiled in, a landed post pushes nothing.
 #[cfg(not(feature = "client-notifications"))]
-const fn push_landed_post(
+async fn push_landed_post(
     _resources: &ServerContext,
     _athlete: PostAthlete,
     _thread_id: &str,
@@ -465,6 +483,8 @@ pub(crate) async fn post_to_dm(
                 }),
             admission: intent.admission,
             tools: intent.tools,
+            stored_as: intent.stored_as,
+            closing: intent.closing,
         })
         .await;
     let Ok(reply) = posted else {
@@ -563,14 +583,10 @@ pub(crate) async fn linked_dms(
     for target in resolve_linked_targets(messaging, athlete.user_id).await {
         let channel_str = target.channel_type.to_string();
         // A DM's session is stored under the athlete's own tenant, never the
-        // bot's; `None` is the DM's empty chat id.
+        // bot's, and keyed on whatever chat id its channel reports: an empty
+        // one is WhatsApp's alone (carnet#1946).
         let session = match messaging
-            .get_session_by_channel_identity(
-                athlete.tenant_id,
-                &channel_str,
-                &target.recipient_id,
-                None,
-            )
+            .get_direct_message_session(athlete.tenant_id, &channel_str, &target.recipient_id)
             .await
         {
             Ok(Some(session)) => session,
@@ -646,6 +662,166 @@ pub(crate) async fn post_to_one(
     post_in_app(resources, post, athlete, prompt, intent)
         .await
         .map(|posted| (PostSurface::InApp, posted))
+}
+
+/// Who a push names as the sender of a message the platform wrote itself.
+const WRITTEN_BY_PLATFORM: &str = "Dravr";
+
+/// A message the platform words itself: why it is said, and what it was
+/// written from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Said<'a> {
+    /// The purpose its delivery and analytics report.
+    pub purpose: PostPurpose,
+    /// What the message was derived from: the stored row carries its
+    /// transport policy and its AI-consent sources, as a model's reply about
+    /// the same data would.
+    pub provenance: &'a Provenance,
+    /// Push the recipient's phone when it lands in the app.
+    pub push: bool,
+}
+
+/// Say `text` in the one destination a post owed once gets, with no model
+/// turn.
+///
+/// The destination is chosen as [`post_to_one`] chooses it: the DM the
+/// athlete last wrote from while its window is open, otherwise their in-app
+/// thread.
+///
+/// `text` gives the message for a locale, or `None` when the catalogue has
+/// no words for it there. Answers where the message was stored, or `None`
+/// when nothing could be said anywhere.
+pub(crate) async fn say_to_one(
+    resources: &ServerContext,
+    resolver: &dyn AdapterResolver,
+    athlete: PostAthlete,
+    dms: LinkedDms,
+    text: &(dyn Fn(&str) -> Option<String> + Sync),
+    said: Said<'_>,
+) -> Option<PostSurface> {
+    let store = InAppDelivery {
+        repos: &resources.common.repos,
+        strings: &resources.mcp.messaging_strings_registry,
+        #[cfg(feature = "client-notifications")]
+        notifications: resources.common.notification_service.as_ref(),
+        transport_policy: said.provenance.policy(),
+    };
+    let sources = said.provenance.consent_sources();
+    if let Some(dm) = dms.open {
+        let channel_str = dm.channel_type.to_string();
+        let locale = resolve_channel_locale(
+            resources.common.repos.messaging.as_ref(),
+            resources.common.repos.users.as_ref(),
+            athlete.tenant_id,
+            &channel_str,
+            &dm.recipient,
+            Some(athlete.user_id),
+        )
+        .await;
+        // No words in the DM's language: the app's thread, in the athlete's
+        // own, is still a destination.
+        if let Some(body) = text(&locale) {
+            let stored = store
+                .persist_derived(
+                    athlete.user_id,
+                    athlete.tenant_id,
+                    &dm.conversation_id,
+                    body.clone(),
+                    0,
+                    &sources,
+                )
+                .await?;
+            let surface = PostSurface::Channel(dm.channel_type);
+            let delivery = ChannelDelivery {
+                repos: &resources.common.repos,
+                resolver,
+                purpose: said.purpose.as_str(),
+            };
+            let reply = RenderedReply {
+                prose: vec![body],
+                attachments: Vec::new(),
+            };
+            let sent = delivery
+                .send(
+                    ResolvedRoute {
+                        session_id: dm.session_id,
+                        channel_str: channel_str.clone(),
+                        channel_type: dm.channel_type,
+                        recipient: dm.recipient.clone(),
+                        channel_user_id: dm.recipient,
+                        channel_tenant_id: dm.channel_tenant_id,
+                        last_inbound: dm.last_inbound,
+                    },
+                    athlete.user_id,
+                    athlete.tenant_id,
+                    reply,
+                    Some(&stored),
+                )
+                .await;
+            if sent {
+                info!(channel = %channel_str, "Platform message sent on the athlete's DM");
+            }
+            return Some(surface);
+        }
+    } else {
+        for channel in &dms.held {
+            report_held(
+                athlete.tenant_id,
+                *channel,
+                said.purpose.as_str(),
+                HELD_WINDOW_CLOSED,
+            );
+        }
+    }
+    let locale = resolve_user_locale(resources.common.repos.users.as_ref(), athlete.user_id).await;
+    let body = text(&locale)?;
+    let thread = personal_thread(resources, athlete).await?;
+    let stored = store
+        .persist_derived(
+            athlete.user_id,
+            athlete.tenant_id,
+            &thread.id,
+            body,
+            0,
+            &sources,
+        )
+        .await;
+    if stored.is_none() {
+        if thread.forged {
+            remove_unused_forge(resources, athlete, &thread.id).await;
+        }
+        return None;
+    }
+    if said.push {
+        push_platform_message(resources, athlete, &thread.id).await;
+    }
+    Some(PostSurface::InApp)
+}
+
+/// Push the recipient that a message the platform wrote landed in their app
+/// thread `thread_id`, opening that thread.
+#[cfg(feature = "client-notifications")]
+async fn push_platform_message(resources: &ServerContext, athlete: PostAthlete, thread_id: &str) {
+    let Some(service) = resources.common.notification_service.as_ref() else {
+        return;
+    };
+    notification_triggers::trigger_agent_message(
+        service,
+        athlete.user_id,
+        pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),
+        thread_id,
+        WRITTEN_BY_PLATFORM,
+    )
+    .await;
+}
+
+/// Without notifications compiled in, a landed message pushes nothing.
+#[cfg(not(feature = "client-notifications"))]
+async fn push_platform_message(
+    _resources: &ServerContext,
+    _athlete: PostAthlete,
+    _thread_id: &str,
+) {
 }
 
 /// Report a proactive message for `purpose` that `channel` would not carry

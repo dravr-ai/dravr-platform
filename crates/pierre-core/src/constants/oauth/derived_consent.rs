@@ -14,9 +14,11 @@
 //! key's consent, no model reads a row that names it (carnet#1157).
 //!
 //! Some keys are kept out of the agent's memory altogether
-//! ([`KEPT_OUT_OF_AI_MEMORY`]): no fact is extracted from a turn that served
-//! their data, no compaction summary carries it, and no model reads a fact or
-//! summary that names them, consent or not (carnet#1158).
+//! ([`KEPT_OUT_OF_AI_MEMORY`]): a turn that served their data is extracted
+//! from the athlete's own message alone, never its reply, no compaction
+//! summary carries it, and no model reads a fact or summary that names them,
+//! consent or not (carnet#1158). The athlete's own words are not derived from
+//! that data, so a fact drawn from them names no such key (carnet#1921).
 //!
 //! A row stores its keys as one comma-separated column; NULL and empty both
 //! name none. Rows written before the column existed name none: what they

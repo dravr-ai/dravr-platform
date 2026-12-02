@@ -639,3 +639,47 @@ variable "cloud_trace_sample_ratio" {
   type        = number
   default     = 0.1
 }
+
+# -----------------------------------------------------------------------------
+# Self-hosted Overpass (overpass.tf, carnet#1940)
+# -----------------------------------------------------------------------------
+variable "enable_overpass_service" {
+  description = "Deploy the self-hosted Overpass Cloud Run service route discovery asks first. Deploying it does NOT route traffic: backend_overpass points the API at it."
+  type        = bool
+  default     = false
+}
+
+variable "overpass_image" {
+  description = "Container image for the self-hosted Overpass service (docker/images/overpass, rebuilt weekly by publish-overpass-image.yml)"
+  type        = string
+  default     = "northamerica-northeast1-docker.pkg.dev/dravr-artifacts/dravr-images/overpass:latest"
+}
+
+variable "overpass_cpu" {
+  description = "vCPUs of the Overpass instance"
+  type        = string
+  default     = "1"
+}
+
+variable "overpass_memory" {
+  description = "Memory of the Overpass instance; it must hold the dispatcher's query space (overpass_space_bytes) plus nginx, fcgiwrap and the page cache"
+  type        = string
+  default     = "2Gi"
+}
+
+variable "overpass_space_bytes" {
+  description = "Memory the Overpass dispatcher lets its running queries reserve together (its --space), in bytes"
+  type        = string
+  default     = "1073741824"
+}
+
+variable "backend_overpass" {
+  description = "Point the API's route discovery at the self-hosted Overpass service first (sets OVERPASS_SELF_HOSTED_URL and _AUDIENCE). Off = the public instances alone. Requires enable_overpass_service."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.backend_overpass || var.enable_overpass_service
+    error_message = "backend_overpass requires enable_overpass_service = true (the URL references the overpass module)."
+  }
+}

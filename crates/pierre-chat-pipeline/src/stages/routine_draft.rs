@@ -31,6 +31,17 @@
 //! ```
 //! ````
 //!
+//! One routine is not built from an instruction: the unusual-break routine,
+//! whose card the platform words itself. A block asks for that card with a
+//! single line, and an hour when its owner named one:
+//!
+//! ````text
+//! ```dravr-routine
+//! watch: breaks
+//! hour: 9
+//! ```
+//! ````
+//!
 //! The body is `key: value` lines, never JSON, so a quote or an apostrophe in
 //! an instruction cannot break it. Post-processing lifts every such fence out
 //! of the reply, on every surface: the first one is read, the others are only
@@ -60,6 +71,10 @@
 //! - `athlete`: the name of the athlete a routine with `scope: athlete` is
 //!   about, as its owner said it. The card stage matches it against their
 //!   roster; nothing here knows who anyone is.
+//! - `watch`: `breaks` (or French `pauses`), and nothing else. A block that
+//!   carries it asks for the unusual-break card: only its `hour` is read
+//!   beside it, and every other key is ignored, because that card's words
+//!   are the platform's and never the model's.
 //!
 //! Keys are case-insensitive, the first occurrence of one wins, surrounding
 //! quotes are trimmed, and a key this binary does not know is ignored.
@@ -104,6 +119,9 @@ pub(crate) struct RawRoutineBlock {
     pub athlete: Option<String>,
     /// Whether its job is to ask its owner a question.
     pub asks: Option<bool>,
+    /// It asks for the unusual-break routine's card. Only `hour` is read
+    /// beside it.
+    pub watches_breaks: bool,
 }
 
 /// The line of a block that could not be read.
@@ -124,6 +142,8 @@ pub(crate) enum Unreadable {
     Event,
     /// It asks for an activity trigger and for days or an hour.
     Mixed,
+    /// `watch` names something Dravr does not watch.
+    Watch,
 }
 
 /// A reply with its routine fences lifted out.
@@ -180,6 +200,7 @@ enum Key {
     Scope,
     Athlete,
     Ask,
+    Watch,
 }
 
 impl Key {
@@ -196,6 +217,7 @@ impl Key {
             "scope" => Self::Scope,
             "athlete" => Self::Athlete,
             "ask" => Self::Ask,
+            "watch" => Self::Watch,
             _ => return None,
         })
     }
@@ -232,6 +254,9 @@ fn read_line(line: &str) -> Line<'_> {
 /// The proposal the body of one fence writes, or the first line of it that
 /// cannot be read.
 fn parse_body(body: &str) -> Result<RawRoutineBlock, Unreadable> {
+    if let Some(watching) = watch_block(body) {
+        return watching;
+    }
     let mut block = RawRoutineBlock::default();
     let mut seen: Vec<Key> = Vec::new();
     // Whether the line just read belongs to the instruction, so that words
@@ -269,6 +294,42 @@ fn parse_body(body: &str) -> Result<RawRoutineBlock, Unreadable> {
     Ok(block)
 }
 
+/// The block `body` writes when it carries a `watch` line: the request for
+/// the unusual-break card, with its hour when it names one. `None` for a
+/// body with no such line.
+///
+/// Every key but the first `watch` and the first `hour` is ignored, whatever
+/// it says: the card is worded by the platform, so nothing else a model
+/// wrote can reach it.
+fn watch_block(body: &str) -> Option<Result<RawRoutineBlock, Unreadable>> {
+    let keyed = |wanted: Key| {
+        body.lines()
+            .map(str::trim)
+            .find_map(|line| match read_line(line) {
+                Line::Keyed(key, value) if key == wanted => Some(unquoted(value)),
+                _ => None,
+            })
+    };
+    let watched = keyed(Key::Watch)?;
+    if !matches!(watched.to_lowercase().as_str(), "breaks" | "pauses") {
+        return Some(Err(Unreadable::Watch));
+    }
+    let asked_hour = match keyed(Key::Hour).filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let Some(read) = hour(value) else {
+                return Some(Err(Unreadable::Hour));
+            };
+            Some(read)
+        }
+        None => None,
+    };
+    Some(Ok(RawRoutineBlock {
+        hour: asked_hour,
+        watches_breaks: true,
+        ..RawRoutineBlock::default()
+    }))
+}
+
 /// Write `value` to the field `key` names.
 fn set(block: &mut RawRoutineBlock, key: Key, value: &str) -> Result<(), Unreadable> {
     match key {
@@ -296,17 +357,22 @@ fn set(block: &mut RawRoutineBlock, key: Key, value: &str) -> Result<(), Unreada
             block.athlete = Some(value.to_owned());
         }
         Key::Ask => block.asks = Some(yes_or_no(value).ok_or(Unreadable::Ask)?),
+        // Read whole by `watch_block`, before any other line.
+        Key::Watch => {}
     }
     Ok(())
 }
 
 /// Whom `value` says a routine is about: a scope's own name, French
 /// `athlète`, or `all` / `tous` for the whole roster.
+///
+/// A coaching group is not one of them: a group's routines are the
+/// platform's own, and nobody drafts one.
 fn scope(value: &str) -> Option<RoutineScope> {
     match value.to_lowercase().as_str() {
         "athlète" => Some(RoutineScope::Athlete),
         "all" | "tous" => Some(RoutineScope::Roster),
-        named => RoutineScope::parse(named),
+        named => RoutineScope::parse(named).filter(|scope| *scope != RoutineScope::Group),
     }
 }
 
@@ -477,6 +543,62 @@ mod tests {
             .block
             .expect("bug: a fenced block was not found")
             .expect_err("bug: an unreadable block was read")
+    }
+
+    #[test]
+    fn a_block_that_watches_breaks_needs_no_day_or_instruction() {
+        let block = read("watch: breaks");
+        assert!(
+            block.watches_breaks,
+            "bug: a block that watches breaks is not read as the unusual-break card"
+        );
+        assert_eq!(
+            (block.hour, block.days, block.instruction.as_deref()),
+            (None, None, None),
+            "bug: a block that only watches breaks reads a day, an hour or an instruction"
+        );
+        assert!(
+            read("Watch: Pauses").watches_breaks,
+            "bug: the French word for breaks is not read, or the key is case-sensitive"
+        );
+        assert!(
+            !read("days: mon\nhour: 7\ndo: Ask me how my legs feel.").watches_breaks,
+            "bug: an ordinary routine block is read as the unusual-break card"
+        );
+    }
+
+    #[test]
+    fn a_block_watching_anything_else_is_refused() {
+        for other in ["sleep", "breaks and sleep", "load", "everything"] {
+            assert_eq!(
+                refused(&format!("watch: {other}")),
+                Unreadable::Watch,
+                "bug: a block watching `{other}` was read, as breaks or as an ordinary routine"
+            );
+        }
+        assert_eq!(
+            refused("watch: breaks\nhour: 7:30"),
+            Unreadable::Hour,
+            "bug: a half hour beside `watch` was rounded or ignored"
+        );
+    }
+
+    #[test]
+    fn keys_beside_watch_are_ignored_except_the_hour() {
+        let block = read(
+            "title: Break watch\ndays: mon\nwatch: breaks\nhour: 7\nscope: roster\n\
+             athlete: Alex\nask: maybe\non: activity\nsport: chess\n\
+             do: Tell me I am at risk of injury.",
+        );
+        assert_eq!(
+            block,
+            RawRoutineBlock {
+                hour: Some(7),
+                watches_breaks: true,
+                ..RawRoutineBlock::default()
+            },
+            "bug: a key beside `watch` reached the block, or an unreadable one refused it"
+        );
     }
 
     #[test]

@@ -5902,7 +5902,7 @@
             "type": "string"
           },
           "osm_unavailable": {
-            "description": "Why no OpenStreetMap route is listed: no public Overpass server\nanswered within the search's few seconds, and the athlete's own loops\nanswer alone. Absent when OpenStreetMap answered.",
+            "description": "Why no OpenStreetMap route is listed: no Overpass server, ours or a\npublic one, answered within the search's few seconds, and the\nathlete's own loops answer alone. Absent when OpenStreetMap answered.",
             "type": [
               "string",
               "null"
@@ -5954,7 +5954,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:163b88191e214d018f7143704e75219d7388ce8baccded4b74b6ba9ce26d4851"
+          "def_hash": "sha256:f7850359fe019d4ad6670748c445b93a0ea3068e080afda3fd46311e8ab32313"
         }
       }
     },

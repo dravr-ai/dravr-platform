@@ -113,7 +113,7 @@ pub(crate) struct OfferFor<'a> {
     pub user_id: Uuid,
     /// The athlete's own tenant, where their team and exposures live.
     pub tenant_id: TenantId,
-    /// The agent the thread is bound to, which leads it.
+    /// The agent that answers the thread, which leads it.
     pub thread_agent: Option<&'a str>,
     /// Locale the agent's name is read in.
     pub locale: &'a str,

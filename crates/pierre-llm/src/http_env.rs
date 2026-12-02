@@ -36,7 +36,7 @@ use pierre_core::http_client::llm_inner_client;
 use std::env;
 use tracing::{debug, info};
 
-use crate::config::{ChainEntry, HttpProvider, LlmModelConfig};
+use crate::config::{ChainEntry, HttpProvider, LlmModelConfig, LlmProviderType};
 use crate::embacle_provider::EmbacleProvider;
 use crate::errors::AppError;
 use crate::LlmCapabilities;
@@ -113,7 +113,10 @@ pub(crate) fn anthropic_pooled_accounts(entry: &ChainEntry) -> Vec<EmbacleProvid
                 account = tier.name(),
                 "Pooled a further Anthropic account as a chain tier"
             );
+            // Tagged with its kind so the boot probe asks it like the first
+            // key: an HTTP account starts no process (carnet#1352).
             EmbacleProvider::from_runner(Box::new(tier), ANTHROPIC_DISPLAY_NAME)
+                .of_kind(LlmProviderType::Anthropic)
         })
         .collect()
 }

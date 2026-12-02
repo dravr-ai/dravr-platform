@@ -128,9 +128,6 @@ pub use crate::services::places_worker::start_places_worker;
 pub use crate::services::precedence_recompute::start_precedence_recompute;
 pub use crate::services::retention_sweep_worker::start_retention_sweep_worker;
 pub use crate::services::seat_reclaim_worker::start_seat_reclaim_worker;
-pub use crate::services::settings_poll::{
-    settings_poll_interval, start_settings_poll, SettingsPollTargets,
-};
 pub use crate::services::upload_streams_backfill::start_upload_streams_backfill;
 pub use pierre_services::connect_stall_sweeper::start_connect_stall_sweeper;
 pub use pierre_services::firebase_identity_outbox::start_firebase_identity_sweeper;

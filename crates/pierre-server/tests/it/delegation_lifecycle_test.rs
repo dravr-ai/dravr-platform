@@ -680,7 +680,7 @@ async fn a_link_its_group_no_longer_backs_ends_for_what_broke() {
         .await;
     repos
         .groups
-        .update_group(&archived.to_string(), w.owner_tenant, &active(false))
+        .update_group(&archived.to_string(), w.owner_tenant, &active(false), None)
         .await
         .unwrap()
         .unwrap();

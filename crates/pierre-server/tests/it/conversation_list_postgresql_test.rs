@@ -357,6 +357,15 @@ async fn test_pg_list_rows_carry_kind_facts_preview_paging_and_unread() {
         Some(group_id.to_string().as_str())
     );
     assert_eq!(group_row.group_name.as_deref(), Some("Marathon Squad"));
+    assert_eq!(group_row.agent_id, None, "the room is bound to no agent");
+    assert_eq!(
+        (
+            group_row.agent_handle.as_deref(),
+            group_row.agent_title.as_deref()
+        ),
+        (Some("recovery-coach"), Some("Recovery Coach")),
+        "bug: an unbound room is not named by the agent its group runs"
+    );
     assert!(group_row.last_message.is_none());
     assert_eq!(group_row.unread_count, 0);
 

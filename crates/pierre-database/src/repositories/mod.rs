@@ -69,6 +69,8 @@ pub mod chat;
 /// A conversation archived by `/reset` and reactivated: its statements and the bodies behind them.
 pub(crate) mod chat_archive;
 pub(crate) mod chat_backend;
+/// A user's conversation slots: the decision under the owner slot lock, and the insert.
+pub(crate) mod chat_conversation_slot;
 /// A conversation its owner deletes, outright or only while empty: its statements and the bodies behind them.
 pub(crate) mod chat_delete;
 /// A participant's thumbs on one reply: its statements and the bodies behind them.
@@ -145,6 +147,7 @@ pub mod grant_member_reads;
 pub mod group_chat_connect;
 /// Shared statements for a group's weekly digest lease, run by the coaching-group repository body.
 pub(crate) mod group_digest_sql;
+pub use group_digest_sql::DigestClaim;
 /// Shared statements for group invites, run by the coaching-group repository body.
 pub(crate) mod group_invite_sql;
 /// Shared statements for group memberships, run by the coaching-group repository body.
@@ -233,6 +236,8 @@ pub mod recipes;
 pub mod resumable_turns;
 /// `RouteSummaryRepository`: cached GPX terrain + climbs JSON per activity
 pub mod route_summaries;
+/// Repository trait for the unusual-break routine's switch and its consent receipts.
+pub mod routine_consent;
 /// Repository trait for what each firing of a routine did (ADR-036).
 pub mod routine_runs;
 /// Repository trait for routines and when each fires next (ADR-036).
@@ -243,6 +248,8 @@ pub mod security;
 pub mod seeder;
 /// Per-backend seed codecs and the shared seeder body.
 pub mod seeder_body;
+/// `SessionLandingJobRepository`: landed workouts still to react to, recorded before the write returns.
+pub mod session_landing_jobs;
 /// Shared statements and body for first-party session refresh tokens.
 pub mod session_refresh_tokens;
 /// Repository trait + helper for the channel-agnostic URL shortener.
@@ -467,13 +474,22 @@ pub use pushed_data::*;
 pub use recipes::*;
 pub use resumable_turns::*;
 pub use route_summaries::*;
+pub use routine_consent::{
+    BaselineWithdrawal, ConsentEvent, ConsentEventKind, Granted, NewBaselineGrant,
+    RoutineConsentRepository, Withdrawal, Withdrawn, CONSENT_SOURCE_ACCOUNT_RESET,
+    CONSENT_SOURCE_CARD, CONSENT_SOURCE_CHAT_CARD, CONSENT_SOURCE_RECONCILE,
+    CONSENT_SOURCE_SETTINGS,
+};
 pub use routine_runs::{ListedItem, NewRoutineRun, RoutineRunRepository};
 pub use routines::{
-    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NextFiring, RoutineChange,
-    RoutineRepository,
+    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NewGroupRoutine, NextFiring,
+    RoutineChange, RoutineRepository,
 };
 pub use security::*;
 pub use seeder::*;
+pub use session_landing_jobs::{
+    LandingClaim, OverdueLandingRow, SessionLandingJobRepository, SessionLandingJobRow,
+};
 pub use short_links::*;
 pub use signup_codes::SignupCodeRepository;
 pub use signup_cohort::{NewUserMilestones, NewUserTurn, SignupCohortRepository};

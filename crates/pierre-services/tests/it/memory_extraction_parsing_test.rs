@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use futures_util::stream;
+use pierre_contremaitre::registry::PromptRegistry;
 use pierre_core::admin::scope::AdminScope;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::llm::{
@@ -32,14 +33,14 @@ use pierre_memory::{
     AgentSession, CompactionBlock, FactKind, FactProposal, FactSource, FactStatus, MemoryScope,
     PredicateCode, UserFact, UserFactMetrics,
 };
+use pierre_services::advice_capture::HeuristicGatedLlmExtraction;
 use pierre_services::llm_usage_recorder::LlmUsageSink;
 use pierre_services::memory_dedup::DedupConfig;
 use pierre_services::memory_extraction::{
-    extract_and_persist, run_extraction_job, ExtractionJobPayload, ExtractionRequest,
-    SpawnedExtractionRequest,
+    extract_and_persist, run_extraction_job, AdviceSink, ExtractionJobPayload, ExtractionJobRunner,
+    ExtractionRequest, SpawnedExtractionRequest,
 };
 use pierre_test_support::db::create_test_db;
-use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 const DEDUP: DedupConfig = DedupConfig {
@@ -797,11 +798,24 @@ async fn a_run_that_landed_three_facts_and_lost_one_records_the_three() {
     ])
     .to_string();
     let provider = ChatProvider::Custom(Arc::new(ScriptedExtractor::new(reply)));
-    let facts = RecordingFacts::default();
+    let facts = Arc::new(RecordingFacts::default());
     *facts.failing_writes.lock().unwrap() = 1;
     let db = create_test_db().await.unwrap();
     let repos = db.repositories();
     let tenant_id = TenantId::generate();
+    let runner = ExtractionJobRunner {
+        memory_repo: Arc::<RecordingFacts>::clone(&facts),
+        jobs: Arc::clone(&repos.memory_extraction_jobs),
+        usage: LlmUsageSink::new(Arc::clone(&repos.llm_usage)),
+        dedup: DEDUP,
+        system_prompt: BASE_PROMPT.to_owned(),
+        advice: AdviceSink {
+            playbooks: Arc::clone(&repos.playbooks),
+            strategy: Arc::new(HeuristicGatedLlmExtraction::new(Arc::new(
+                PromptRegistry::new(),
+            ))),
+        },
+    };
     let job = SpawnedExtractionRequest {
         tenant_id,
         usage_tenant_id: tenant_id,
@@ -820,19 +834,12 @@ async fn a_run_that_landed_three_facts_and_lost_one_records_the_three() {
             turn_id: None,
             ai_consent_sources: Vec::new(),
             consent_withheld: None,
+            capture_advice: false,
         },
+        recorded_at: Timestamp::now(),
     };
 
-    let run = run_extraction_job(
-        &facts,
-        repos.memory_extraction_jobs.as_ref(),
-        &LlmUsageSink::new(Arc::clone(&repos.llm_usage), TaskTracker::new()),
-        &provider,
-        DEDUP,
-        BASE_PROMPT,
-        &job,
-    )
-    .await;
+    let run = run_extraction_job(&runner, &provider, &job, None).await;
 
     assert!(run.is_err(), "bug: the lost fact must stay owed: {run:?}");
     assert_eq!(facts.upserts.lock().unwrap().len(), 3, "three facts landed");

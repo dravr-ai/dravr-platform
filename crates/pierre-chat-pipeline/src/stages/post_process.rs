@@ -15,7 +15,7 @@ use crate::envelope::VerdictChip;
 use crate::hooks::PipelineHooks;
 use crate::next_steps::ModelOffers;
 use crate::recorders::{turn_call_recorder, PERSONA_REWRITE_CALL_TYPE};
-use crate::routine_card::{card_for_reply, CardStage};
+use crate::routine_card::{card_for_reply, closing, CardStage};
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::TurnInput;
 use crate::ChatPipelineContext;
@@ -38,6 +38,7 @@ use super::provider_stop;
 use super::acronym_expansion::expand_acronyms_first_use;
 use super::envelope_notice::{envelope_notice_block, notice_only_blocks, notice_reader};
 use super::guardrails::apply_text_guardrails;
+use super::parked_requests::{lift_parked_requests, ParkedRequests};
 use super::plan_block::{append_block, plan_block_for_turn};
 use super::prompt_assembly::resolve_user_persona;
 use super::quick_replies::{lift_quick_replies, QuickReplies};
@@ -94,6 +95,11 @@ pub(crate) struct PostProcessedReply {
     /// 18.5, carnet#1793). Empty on a reply the platform withheld or wrote
     /// itself.
     pub offers: ModelOffers,
+    /// What the reply's `dravr-parked` fences name: the requests the athlete
+    /// made that a guided walk defers to its end (Stage 15.54a,
+    /// carnet#1938). Only a walk's probe turn keeps them. Empty on a reply
+    /// the platform withheld or wrote itself.
+    pub parked_requests: Vec<String>,
     /// How the provider stopped generating `content`, when `content` is still
     /// the model's reply. [`ProviderStop::Complete`] whenever it is platform
     /// text instead — a withheld reply, an emptied scrub, a deterministic
@@ -471,6 +477,7 @@ pub(crate) async fn post_process_assistant_reply(
             identity_leak: None,
             verdict_chips: Vec::new(),
             offers: ModelOffers::default(),
+            parked_requests: Vec::new(),
             provider_stop: ProviderStop::Complete,
         };
     }
@@ -499,6 +506,7 @@ pub(crate) async fn post_process_assistant_reply(
             identity_leak: leak_report.identity_leak,
             verdict_chips: Vec::new(),
             offers: ModelOffers::default(),
+            parked_requests: Vec::new(),
             provider_stop: ProviderStop::Complete,
         };
     }
@@ -512,6 +520,15 @@ pub(crate) async fn post_process_assistant_reply(
         text: raw_content,
         candidates: quick_replies,
     } = lift_quick_replies(&raw_content);
+
+    // Stage 15.54a: the requests a guided walk defers to its end
+    // (carnet#1938). Stripped like the quick replies, on every turn, so the
+    // block is never shown, stored or verified as the agent's words; only a
+    // walk's probe turn keeps what it names (follow-through).
+    let ParkedRequests {
+        text: raw_content,
+        requests: parked_requests,
+    } = lift_parked_requests(&raw_content);
 
     // Stage 15.54b: the routine block. Its fence is stripped like the quick
     // replies', for every agent, on every surface and every kind of turn, so
@@ -555,6 +572,7 @@ pub(crate) async fn post_process_assistant_reply(
             identity_leak: None,
             verdict_chips: Vec::new(),
             offers: ModelOffers::default(),
+            parked_requests: Vec::new(),
             provider_stop: ProviderStop::Complete,
         };
     }
@@ -625,7 +643,7 @@ pub(crate) async fn post_process_assistant_reply(
     // its summary ends the reply in the platform's own sentences, after every
     // stage that reads or rewrites the agent's words. Nothing here makes a
     // routine: only its owner's Confirm does (`routine_card::answer`).
-    let routine_card = match routine_block {
+    let (routine_card, closing_text) = match routine_block {
         Some(block) => {
             let stage = CardStage {
                 ctx,
@@ -634,9 +652,13 @@ pub(crate) async fn post_process_assistant_reply(
                 seat,
                 profile,
             };
-            card_for_reply(&stage, block, &mut content).await
+            (card_for_reply(&stage, block, &mut content).await, None)
         }
-        None => None,
+        // A post the platform composed may end on a card of the platform's
+        // own: the offer to change the routine that is posting. Never on a
+        // reply that says there is nothing to report, which must stay that
+        // sentence alone to be withheld.
+        None => closing(ctx, input, profile, hooks, &mut content).unzip(),
     };
 
     // Blocks survive only if their markers did. Guardrails, the too-long
@@ -689,7 +711,9 @@ pub(crate) async fn post_process_assistant_reply(
         offers: ModelOffers {
             quick_replies,
             routine_card,
+            closing_text,
         },
+        parked_requests,
         provider_stop,
     }
 }

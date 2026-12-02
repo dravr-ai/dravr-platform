@@ -142,7 +142,10 @@ impl CommandHandler for ResetHandler {
                 model: &previous.model,
                 // The thread being replaced already names the agent the
                 // athlete was talking to; a reset changes the thread, not who
-                // they train with.
+                // they train with. A participant resetting a thread someone
+                // else opened keeps its agent only when they may bind it: the
+                // fresh thread is their own. A room's fresh row otherwise
+                // follows its group.
                 agent: ForgeAgent::Explicit(previous.agent_id.as_deref()),
                 group_id: previous.group_id.as_deref(),
                 plan_thread: false,

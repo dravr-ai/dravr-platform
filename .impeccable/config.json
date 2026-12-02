@@ -1,0 +1,23 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "plus jakarta sans",
+        "createdAt": "2026-11-26T14:57:25.087Z",
+        "reason": "Design system choice: frontend/DESIGN.md Typography names Plus Jakarta Sans as Boreal's web body and label face"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "menlo",
+        "files": [
+          "frontend/src/i18n/__tests__/untranslatedScanShapes.test.ts"
+        ],
+        "createdAt": "2026-11-29T04:12:44.786Z",
+        "reason": "Test fixture asserting the i18n scanner skips a fontFamily literal; not rendered UI"
+      }
+    ]
+  }
+}

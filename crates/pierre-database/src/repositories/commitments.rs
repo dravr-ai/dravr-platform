@@ -10,6 +10,7 @@ use pierre_core::constants::oauth_providers::consent_sources_from_column;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::transport::TransportPolicy;
 use pierre_memory::commitments::{Commitment, CommitmentOutcome, CommitmentStatus};
+use uuid::Uuid;
 
 /// The verdict a sweep reached for one commitment.
 ///
@@ -38,10 +39,11 @@ pub struct SweptVerdict<'a> {
 /// Persistence for athlete commitments.
 ///
 /// Commitments are **tenant-scoped**: every query carries `tenant_id` in its
-/// `WHERE` clause. The two deliberate exceptions are [`CommitmentRepository::due_commitments`]
-/// and [`CommitmentRepository::unreported_commitments`], the background sweeper's
-/// scans — one task runs per server, so those span every tenant and carry the
-/// per-row `tenant_id` forward into all subsequent writes.
+/// `WHERE` clause. The one deliberate exception is
+/// [`CommitmentRepository::athletes_with_unfinished_commitments`], the
+/// routine engine's reconcile scan — it runs once per server over every
+/// tenant, and answers only which athlete of which tenant to visit; every
+/// read and write that follows carries that tenant.
 ///
 /// `agent_id` / `conversation_id` / `sport` are stored as `''` for absent
 /// rather than `NULL`, because the duplicate guard on insert compares them and
@@ -56,6 +58,13 @@ pub trait CommitmentRepository: Send + Sync {
     /// athlete re-affirming the same promise mid-window cannot end up with two
     /// rows that both sweep and both report. Returns `true` when a row was
     /// actually inserted.
+    ///
+    /// A commitment that was inserted gives its athlete their verdict
+    /// routine in the same transaction (ADR-036): created when they have
+    /// none, resumed when it rests, and unscheduled when it sleeps past this
+    /// commitment's window, so the engine schedules it for the first morning
+    /// that has something to count. A commitment whose ids are not UUIDs
+    /// names no routine owner and gets none.
     async fn insert_commitment(&self, commitment: &Commitment) -> AppResult<bool>;
 
     /// A user's still-open commitments, soonest window first. Tenant-scoped;
@@ -72,15 +81,33 @@ pub trait CommitmentRepository: Send + Sync {
         readable: TransportPolicy,
     ) -> AppResult<Vec<Commitment>>;
 
-    /// Open commitments whose window has closed (`status = 'open' AND
-    /// window_end <= now_epoch`), oldest first. **Cross-tenant** system scan run
-    /// by the background sweeper.
-    async fn due_commitments(&self, now_epoch: i64, limit: i64) -> AppResult<Vec<Commitment>>;
+    /// One athlete's open commitments whose window has closed (`status =
+    /// 'open' AND window_end <= now_epoch`), oldest first. Tenant-scoped.
+    async fn due_commitments_of(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+        now_epoch: i64,
+        limit: i64,
+    ) -> AppResult<Vec<Commitment>>;
 
-    /// Labeled commitments whose verdict has not yet reached the athlete
-    /// (`status = 'labeled'`), oldest sweep first. **Cross-tenant** system scan
-    /// run by the background reporter.
-    async fn unreported_commitments(&self, limit: i64) -> AppResult<Vec<Commitment>>;
+    /// One athlete's labeled commitments whose verdict has not yet reached
+    /// them (`status = 'labeled'`), oldest sweep first. Tenant-scoped.
+    async fn unreported_commitments_of(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+        limit: i64,
+    ) -> AppResult<Vec<Commitment>>;
+
+    /// What one athlete still has to be counted or told. Tenant-scoped.
+    async fn unfinished_commitments(&self, tenant_id: &str, user_id: &str)
+        -> AppResult<Unfinished>;
+
+    /// Every `(tenant, athlete)` holding a commitment still open or labeled.
+    /// **Cross-tenant** system scan run by the routine engine's reconcile,
+    /// which gives each one their verdict routine.
+    async fn athletes_with_unfinished_commitments(&self) -> AppResult<Vec<(String, String)>>;
 
     /// Record a sweep verdict, moving the row `open -> labeled`.
     ///
@@ -108,17 +135,34 @@ pub trait CommitmentRepository: Send + Sync {
     /// Retract an open or labeled commitment at the athlete's request.
     /// Tenant-scoped. Returns `false` when it was already closed.
     async fn cancel_commitment(&self, tenant_id: &str, commitment_id: &str) -> AppResult<bool>;
+}
 
-    /// When this user last had a commitment verdict delivered to them, if ever.
-    ///
-    /// Backs the cadence cap: accountability lands when it is noticed, not when
-    /// it arrives every hour, so the reporter holds a verdict rather than
-    /// stacking a second message onto the same day.
-    async fn last_commitment_report(
-        &self,
-        tenant_id: &str,
-        user_id: &str,
-    ) -> AppResult<Option<Timestamp>>;
+/// What one athlete still has to be counted or told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Unfinished {
+    /// The earliest window end among their open commitments; `None` when
+    /// none is open.
+    pub next_window_end: Option<Timestamp>,
+    /// Whether a labeled verdict has not reached them yet.
+    pub labeled: bool,
+}
+
+impl Unfinished {
+    /// What the one row of [`UNFINISHED_COMMITMENTS_SQL`] says.
+    pub(crate) fn from_columns(next_window_end: Option<i64>, labeled: i64) -> Self {
+        Self {
+            next_window_end: next_window_end.and_then(epoch_to_dt),
+            labeled: labeled > 0,
+        }
+    }
+}
+
+/// The tenant and the athlete a commitment's verdict routine belongs to;
+/// `None` when either id is not a UUID, which names no routine owner.
+pub(crate) fn verdict_owner(commitment: &Commitment) -> Option<(Uuid, Uuid)> {
+    let tenant = Uuid::parse_str(&commitment.tenant_id).ok()?;
+    let owner = Uuid::parse_str(&commitment.user_id).ok()?;
+    Some((tenant, owner))
 }
 
 /// Build a complete `SELECT` over `athlete_commitments` at compile time.
@@ -163,14 +207,33 @@ pub(crate) const INSERT_COMMITMENT_SQL: &str = r"
     )
 ";
 
-/// The sweeper's cross-tenant scan for commitments whose window has closed.
-pub(crate) const DUE_COMMITMENTS_SQL: &str = select_commitments!(
-    "WHERE status = 'open' AND window_end <= $1 ORDER BY window_end ASC LIMIT $2"
+/// One athlete's commitments whose window has closed.
+pub(crate) const DUE_COMMITMENTS_OF_SQL: &str = select_commitments!(
+    "WHERE tenant_id = $1 AND user_id = $2 AND status = 'open' AND window_end <= $3 \
+     ORDER BY window_end ASC LIMIT $4"
 );
 
-/// The reporter's cross-tenant scan for verdicts still waiting on a route.
-pub(crate) const UNREPORTED_COMMITMENTS_SQL: &str =
-    select_commitments!("WHERE status = 'labeled' ORDER BY swept_at ASC LIMIT $1");
+/// One athlete's verdicts still waiting on a route.
+pub(crate) const UNREPORTED_COMMITMENTS_OF_SQL: &str = select_commitments!(
+    "WHERE tenant_id = $1 AND user_id = $2 AND status = 'labeled' \
+     ORDER BY swept_at ASC LIMIT $3"
+);
+
+/// One athlete's earliest open window end, and how many verdicts wait.
+pub(crate) const UNFINISHED_COMMITMENTS_SQL: &str = r"
+    SELECT MIN(CASE WHEN status = 'open' THEN window_end END) AS next_window_end,
+           COUNT(CASE WHEN status = 'labeled' THEN 1 END) AS labeled
+    FROM athlete_commitments
+    WHERE tenant_id = $1 AND user_id = $2 AND status IN ('open', 'labeled')
+";
+
+/// The reconcile's cross-tenant scan for athletes with something unfinished.
+pub(crate) const UNFINISHED_ATHLETES_SQL: &str = r"
+    SELECT DISTINCT tenant_id, user_id
+    FROM athlete_commitments
+    WHERE status IN ('open', 'labeled')
+    ORDER BY tenant_id, user_id
+";
 
 /// A user's open commitments, soonest window first.
 pub(crate) const LIST_OPEN_COMMITMENTS_SQL: &str = select_commitments!(
@@ -218,13 +281,6 @@ pub(crate) const CANCEL_COMMITMENT_SQL: &str = r"
     UPDATE athlete_commitments
     SET status = 'cancelled', updated_at = $1
     WHERE id = $2 AND tenant_id = $3 AND status IN ('open', 'labeled')
-";
-
-/// Most recent verdict delivery for a user — the cadence-cap input.
-pub(crate) const LAST_REPORT_SQL: &str = r"
-    SELECT MAX(reported_at) AS last_reported
-    FROM athlete_commitments
-    WHERE tenant_id = $1 AND user_id = $2 AND reported_at IS NOT NULL
 ";
 
 /// Convert epoch seconds to a UTC timestamp.

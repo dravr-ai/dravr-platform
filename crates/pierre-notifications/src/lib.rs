@@ -47,7 +47,6 @@ use pierre_core::errors::AppError;
 use pierre_core::models::{DoorReach, DoorTopic, NotificationRoom};
 use pierre_core::transport::TransportPolicy;
 use serde_json::json;
-use tokio_util::task::TaskTracker;
 use tracing::{debug, info};
 use uuid::Uuid;
 
@@ -289,14 +288,6 @@ pub struct NotificationService {
     /// string catalogue is wired (bare test services); the row then carries
     /// the catalogue keys, which the notification centre resolves anyway.
     localizer: Option<Arc<dyn NotificationLocalizer>>,
-    /// The tracker every fire-and-forget trigger dispatch is spawned into.
-    ///
-    /// The server passes the one its shutdown drain awaits, so a notification
-    /// fired a moment before SIGTERM — a push and a linked-chat message the
-    /// athlete is about to read — leaves before the process exits instead of
-    /// being cut by the runtime's teardown. There is no untracked spawn: a
-    /// service is built with a tracker or not at all.
-    dispatches: TaskTracker,
     /// Reads the stamp of the derivation a dispatch runs in (carnet#769): what
     /// the turn or tool raising the notification has served so far. `None`
     /// on a bare service, whose rows then carry only the stamp their caller
@@ -307,7 +298,8 @@ pub struct NotificationService {
 impl fmt::Debug for NotificationService {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("NotificationService")
-            .field("dispatches", &self.dispatches)
+            .field("channel_sink", &self.channel_sink.is_some())
+            .field("localizer", &self.localizer.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -329,38 +321,30 @@ impl Deref for NotificationService {
 impl NotificationService {
     /// Create a service backed by a `SQLite` database pool, with no channel
     /// sink attached. Add one with [`Self::with_channel_sink`].
-    ///
-    /// `dispatches` is the tracker the [`triggers`] spawn each dispatch into;
-    /// the server passes the one its shutdown drain awaits.
     #[cfg(feature = "sqlite")]
     #[must_use]
-    pub fn from_sqlite(pool: sqlx::SqlitePool, dispatches: TaskTracker) -> Self {
+    pub fn from_sqlite(pool: sqlx::SqlitePool) -> Self {
         Self {
             inner: dravr_commere::NotificationService::from_sqlite(pool),
             channel_sink: None,
             policy_gate: None,
             door_gate: None,
             localizer: None,
-            dispatches,
             provenance: None,
         }
     }
 
     /// Create a service backed by a `PostgreSQL` database pool, with no channel
     /// sink attached. Add one with [`Self::with_channel_sink`].
-    ///
-    /// `dispatches` is the tracker the [`triggers`] spawn each dispatch into;
-    /// the server passes the one its shutdown drain awaits.
     #[cfg(feature = "postgresql")]
     #[must_use]
-    pub fn from_postgres(pool: sqlx::PgPool, dispatches: TaskTracker) -> Self {
+    pub fn from_postgres(pool: sqlx::PgPool) -> Self {
         Self {
             inner: dravr_commere::NotificationService::from_postgres(pool),
             channel_sink: None,
             policy_gate: None,
             door_gate: None,
             localizer: None,
-            dispatches,
             provenance: None,
         }
     }

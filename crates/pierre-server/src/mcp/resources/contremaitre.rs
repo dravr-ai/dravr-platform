@@ -5,7 +5,7 @@
 // Copyright (c) 2026 dravr.ai
 
 use pierre_contremaitre::cageux_config::CageuxConfigRegistry;
-use pierre_contremaitre::narration_vocab::install_pinned_narration_vocab;
+use pierre_contremaitre::narration_vocab::seed_pinned_narration_vocab;
 use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
 use pierre_contremaitre::sync::{full_sync, ContremaitreRegistries};
 use pierre_contremaitre::{
@@ -187,13 +187,17 @@ pub(super) fn init_contremaitre_registries(
     // The narration vocabulary starts from the overlay the pinned
     // contremaitre rev carries, like every other registry starts from its
     // compiled-in defaults, so the scrubs do not run on the bare built-in
-    // tables until the first sync lands.
-    match install_pinned_narration_vocab() {
-        Ok(counts) => info!(
+    // tables until the first sync lands. The vocabulary is process-wide: an
+    // overlay already installed — a sync's, or an earlier context's — stays.
+    match seed_pinned_narration_vocab() {
+        Ok(Some(counts)) => info!(
             capability_failure = counts.capability_failure,
             internal_narration = counts.internal_narration,
             identity = counts.identity,
             "installed the pinned narration vocabulary overlay"
+        ),
+        Ok(None) => info!(
+            "a narration vocabulary overlay is already installed; the pinned one does not replace it"
         ),
         Err(e) => warn!(
             error = %e,

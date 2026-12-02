@@ -68,7 +68,6 @@ mod strava_seat_reclaim_tests {
     use tokio::net::TcpListener;
     use tokio::sync::mpsc;
     use tokio::time::sleep;
-    use tokio_util::task::TaskTracker;
     use uuid::Uuid;
 
     use crate::common::{
@@ -200,12 +199,10 @@ mod strava_seat_reclaim_tests {
     ) -> (Arc<NotificationService>, Arc<LinkedChannel>) {
         let channel = Arc::new(LinkedChannel::default());
         let service = match resources.agent.database.backend() {
-            DatabaseBackend::SQLite(db) => {
-                NotificationService::from_sqlite(db.pool().clone(), TaskTracker::new())
-            }
+            DatabaseBackend::SQLite(db) => NotificationService::from_sqlite(db.pool().clone()),
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(db) => {
-                NotificationService::from_postgres(db.pool().clone(), TaskTracker::new())
+                NotificationService::from_postgres(db.pool().clone())
             }
         }
         .with_channel_sink(Arc::<LinkedChannel>::clone(&channel))

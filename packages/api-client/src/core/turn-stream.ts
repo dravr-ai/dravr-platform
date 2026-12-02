@@ -136,6 +136,26 @@ export class TurnIdleAbortedError extends Error {
   }
 }
 
+/**
+ * A turn the server saved but will answer in the thread rather than on this
+ * stream: an older turn of the same thread still holds it (carnet#1352).
+ *
+ * Not a failure — sending the question again would ask it twice. The message
+ * is the server-rendered sentence that tells the athlete so, already in their
+ * language; `key` names the catalogue entry it was rendered from, or is
+ * `null` when the frame named none. The client never renders the key itself.
+ */
+export class TurnQueuedError extends Error {
+  /** The catalogue key the server rendered the message from, when it said. */
+  readonly key: string | null;
+
+  constructor(message: string, key: string | null) {
+    super(message);
+    this.name = 'TurnQueuedError';
+    this.key = key;
+  }
+}
+
 /** Prefixes that mark a body as a `text/event-stream` document. */
 const SSE_LINE_PREFIXES = ['event:', 'data:', 'id:', 'retry:', ':'] as const;
 
@@ -271,6 +291,21 @@ function failedFrameError(data: string): TurnFailedError {
   );
 }
 
+/** What a `queued` frame carries: the athlete's sentence and its key. */
+interface QueuedFrame {
+  key?: string;
+  message?: string;
+}
+
+/** The outcome a `queued` frame ends a turn with. */
+function queuedFrameError(data: string): TurnQueuedError {
+  const parsed = parseJson<QueuedFrame>(data);
+  return new TurnQueuedError(parsed?.message ?? '', parsed?.key ?? null);
+}
+
+/** The frames that end a turn: nothing the turn says follows one. */
+const TERMINAL_FRAMES: ReadonlySet<string> = new Set(['done', 'failed', 'queued']);
+
 /** The live half of {@link TurnCallbacks}: what a caller learns mid-turn. */
 export type TurnProgressSink = Pick<TurnCallbacks, 'onDelta' | 'onRetract' | 'onProgress' | 'onBlock'>;
 
@@ -284,7 +319,8 @@ export type TurnProgressSink = Pick<TurnCallbacks, 'onDelta' | 'onRetract' | 'on
  *   the turn is working on, `delta` frames append assistant text, a
  *   `retract` frame takes back the text streamed so far, `block`
  *   frames carry each renderable piece of the reply as the server decides it,
- *   a `failed` frame ends the turn, and the `done` frame carries the finished
+ *   a `failed` frame ends the turn, a `queued` frame says it will be answered
+ *   in the thread instead, and the `done` frame carries the finished
  *   {@link TurnEnvelope};
  * - a single JSON document: a slash command answers before the streaming
  *   branch is ever chosen, so the whole body *is* the envelope, and its block
@@ -294,12 +330,19 @@ export type TurnProgressSink = Pick<TurnCallbacks, 'onDelta' | 'onRetract' | 'on
  * renders text while the turn is still running; a body that arrives in one
  * piece drives the same callbacks, just all at once.
  *
+ * The turn is over at its terminal frame, and this resolves there. The server
+ * keeps the body open a moment longer while it does what the reply still
+ * owes — queueing the check that notifies an athlete who left before the reply
+ * landed — and that work runs only while the request is live, so the rest of
+ * the body is read to its end in the background, never cancelled.
+ *
  * @param chunks the body as it arrives — one chunk where the runtime has no
  *   streaming reader, many where it does.
  * @param sink live callbacks for progress, deltas and reply blocks.
  * @returns the finished turn.
  * @throws {TurnFailedError} when the body carried a `failed` frame, or ended
  *   without a reply.
+ * @throws {TurnQueuedError} when the body carried a `queued` frame.
  */
 export async function parseTurnBody(
   chunks: AsyncIterable<string>,
@@ -314,9 +357,14 @@ export async function parseTurnBody(
     streamedBlocks: boolean;
   } = { envelope: null, failure: null, streamedBlocks: false };
 
-  await readEventStream(
+  let terminal: () => void = () => undefined;
+  const reachedTerminal = new Promise<void>(resolve => {
+    terminal = resolve;
+  });
+  const reading = readEventStream(
     chunks,
     frame => {
+      if (TERMINAL_FRAMES.has(frame.event)) terminal();
       if (frame.event === 'progress') {
         const parsed = parseJson<TurnProgress>(frame.data);
         if (parsed?.kind) sink.onProgress?.(parsed);
@@ -338,6 +386,8 @@ export async function parseTurnBody(
         }
       } else if (frame.event === 'failed') {
         outcome.failure = failedFrameError(frame.data);
+      } else if (frame.event === 'queued') {
+        outcome.failure = queuedFrameError(frame.data);
       }
     },
     // A slash command answers before the streaming branch is ever chosen, so
@@ -346,6 +396,10 @@ export async function parseTurnBody(
       outcome.envelope = parseJson<TurnEnvelope>(body);
     },
   );
+  // Settled at the terminal frame, or at the body's end when none came. A
+  // read that fails after the terminal frame changes nothing about the turn.
+  await Promise.race([reachedTerminal, reading]);
+  void reading.catch(() => undefined);
 
   if (outcome.failure) throw outcome.failure;
   if (!outcome.envelope?.assistant) {

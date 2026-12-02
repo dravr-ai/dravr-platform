@@ -348,10 +348,7 @@ async fn reader_for(
         return reader;
     }
     let recorder: Arc<dyn LlmCallRecorder> = Arc::new(UsageRepoCallRecorder::new(
-        LlmUsageSink::new(
-            Arc::clone(&resources.common.repos.llm_usage),
-            resources.common.turns.tracker(),
-        ),
+        LlmUsageSink::new(Arc::clone(&resources.common.repos.llm_usage)),
         tenant_id.to_string(),
         user_id.to_string(),
         None,

@@ -572,7 +572,7 @@ pub(crate) const INSERT_PENDING_ADVICE_SQL: &str = r"
             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
             WHERE NOT EXISTS (
                 SELECT 1 FROM pending_advice
-                WHERE tenant_id = $2 AND user_id = $3 AND agent_slug = $4
+                WHERE tenant_id = $2 AND user_id = $3 AND agent_slug IS NOT DISTINCT FROM $4
                   AND trigger_json = $6 AND intervention_json = $7
                   AND status = 'pending'
             )

@@ -28,7 +28,8 @@ use pierre_core::models::messaging::{
     ChannelConfig, ChannelType, DeliveryReceipt, DeliveryStatus, IncomingMessage, OutgoingMessage,
 };
 use pierre_core::models::{Activity, ActivityBuilder, SportType, TenantId};
-use pierre_database::backends::{factory::Database, CreateChannelLinkParams, CreateSessionParams};
+use pierre_database::backends::factory::{Database, DatabaseBackend};
+use pierre_database::backends::{CreateChannelLinkParams, CreateSessionParams};
 use pierre_mcp_server::services::adapter_resolver::AdapterResolver;
 use serde_json::Value;
 use tokio::time::sleep;
@@ -87,6 +88,31 @@ pub(crate) async fn seed_session(
         .await
         .unwrap();
     session_id
+}
+
+/// Set when a session's athlete last wrote; `touch_session` only ever stamps
+/// "now", and a DM's window has to be tested shut as well as open.
+pub(crate) async fn backdate_session(db: &Database, session_id: &str, last_message_at: Timestamp) {
+    const SQL: &str = "UPDATE messaging_sessions SET last_message_at = $1 WHERE id = $2";
+    match db.backend() {
+        DatabaseBackend::SQLite(inner) => {
+            sqlx::query(SQL)
+                .bind(last_message_at.to_rfc3339())
+                .bind(session_id)
+                .execute(inner.pool())
+                .await
+                .unwrap();
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(inner) => {
+            sqlx::query(SQL)
+                .bind(last_message_at)
+                .bind(session_id)
+                .execute(inner.pool())
+                .await
+                .unwrap();
+        }
+    }
 }
 
 /// Seed a channel link binding a channel identity to its owner (bot) tenant.

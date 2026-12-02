@@ -628,6 +628,7 @@ async fn the_read_path_finds_a_confirmed_link_only_while_the_group_relation_hold
                 digest_mode: None,
                 is_active: Some(false),
             },
+            None,
         )
         .await
         .unwrap()
@@ -712,6 +713,7 @@ async fn a_member_is_shown_only_the_links_the_group_relation_backs() {
                 digest_mode: None,
                 is_active: Some(false),
             },
+            None,
         )
         .await
         .unwrap()

@@ -1,5 +1,5 @@
 // ABOUTME: Integration tests for the notification dispatch service and trigger pipeline
-// ABOUTME: Tests preference checking, quiet hours, frequency caps, and fire-and-forget triggers
+// ABOUTME: Tests preference checking, quiet hours, frequency caps, and awaited triggers
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -37,7 +37,6 @@ mod dispatch_tests {
     use serde_json::{json, Value};
     use std::sync::Arc;
     use tokio::time::{sleep, Duration};
-    use tokio_util::task::TaskTracker;
     use uuid::Uuid;
 
     // ════════════════════════════════════════════════════════════════
@@ -51,11 +50,11 @@ mod dispatch_tests {
     fn notification_service(resources: &ServerContext) -> NotificationService {
         let service = match resources.agent.database.backend() {
             DatabaseBackend::SQLite(sqlite) => {
-                NotificationService::from_sqlite(sqlite.pool().clone(), TaskTracker::new())
+                NotificationService::from_sqlite(sqlite.pool().clone())
             }
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(pg) => {
-                NotificationService::from_postgres(pg.pool().clone(), TaskTracker::new())
+                NotificationService::from_postgres(pg.pool().clone())
             }
         };
         service.with_localizer(Arc::new(UserLocaleNotificationLocalizer::new(
@@ -552,7 +551,8 @@ mod dispatch_tests {
             tenant_id,
             85.0,
             Some("conv-load-1"),
-        );
+        )
+        .await;
 
         sleep(Duration::from_millis(200)).await;
 
@@ -586,7 +586,8 @@ mod dispatch_tests {
 
         let service = Arc::new(notification_service(&resources));
 
-        notification_triggers::trigger_low_recovery_score(&service, user.id, tenant_id, 32.0, None);
+        notification_triggers::trigger_low_recovery_score(&service, user.id, tenant_id, 32.0, None)
+            .await;
 
         sleep(Duration::from_millis(200)).await;
 
@@ -630,7 +631,8 @@ mod dispatch_tests {
             user.id,
             tenant_id,
             Some("conv-fatigue-1"),
-        );
+        )
+        .await;
 
         sleep(Duration::from_millis(200)).await;
 
@@ -670,7 +672,8 @@ mod dispatch_tests {
             "10k",
             "44:14",
             TransportPolicy::AnyTransport,
-        );
+        )
+        .await;
 
         sleep(Duration::from_millis(200)).await;
 
@@ -713,7 +716,8 @@ mod dispatch_tests {
             "FTP",
             "265W",
             Some("conv-fitness-1"),
-        );
+        )
+        .await;
 
         sleep(Duration::from_millis(200)).await;
 
@@ -764,7 +768,8 @@ mod dispatch_tests {
                     "Fitness Score",
                     "48",
                     scoped_conversation_id().as_deref(),
-                );
+                )
+                .await;
             })
             .await;
 
@@ -819,7 +824,8 @@ mod dispatch_tests {
             tenant_id_a,
             90.0,
             None,
-        );
+        )
+        .await;
 
         sleep(Duration::from_millis(200)).await;
 
@@ -925,7 +931,8 @@ mod dispatch_tests {
             tenant_id,
             "conv-001",
             "Running Coach",
-        );
+        )
+        .await;
 
         sleep(Duration::from_millis(200)).await;
 
@@ -975,7 +982,8 @@ mod dispatch_tests {
             user_id,
             tenant_id,
             "Endurance Agent",
-        );
+        )
+        .await;
 
         sleep(Duration::from_millis(200)).await;
 
@@ -1006,7 +1014,8 @@ mod dispatch_tests {
             user_id,
             tenant_id,
             "Recovery Agent",
-        );
+        )
+        .await;
 
         sleep(Duration::from_millis(200)).await;
 
@@ -1070,7 +1079,8 @@ mod dispatch_tests {
             "Casey Coach",
             Some("Big Red"),
             TransportPolicy::AnyTransport,
-        );
+        )
+        .await;
         notification_triggers::trigger_coach_plan_pushed(
             &service,
             user_id,
@@ -1080,7 +1090,8 @@ mod dispatch_tests {
                 provider: "intervals_icu",
                 name: "Intervals.icu",
             },
-        );
+        )
+        .await;
         sleep(Duration::from_millis(300)).await;
 
         let (notifications, _total, _unread) = service
@@ -1387,7 +1398,8 @@ mod dispatch_tests {
             tenant_id,
             "conv-bypass",
             "Test Coach",
-        );
+        )
+        .await;
 
         // The trigger delivers on a detached task whose latency depends on the
         // database backend, so the test polls for its row for up to 5 s.
@@ -1469,7 +1481,7 @@ mod dispatch_tests {
                 .unwrap();
         }
 
-        let service = NotificationService::from_sqlite(pool.clone(), TaskTracker::new());
+        let service = NotificationService::from_sqlite(pool.clone());
         let prefs = service
             .get_notification_preferences(user_id, TenantId(tenant_id))
             .await
@@ -1523,7 +1535,7 @@ mod dispatch_tests {
                 .unwrap();
         }
 
-        let service = NotificationService::from_postgres(pool.clone(), TaskTracker::new());
+        let service = NotificationService::from_postgres(pool.clone());
         let prefs = service
             .get_notification_preferences(user_id, TenantId(tenant_id))
             .await

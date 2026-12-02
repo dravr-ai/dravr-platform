@@ -34,7 +34,7 @@ pub struct GroupResponse {
     /// Agent persona ID (the AI agent that answers chats)
     pub agent_id: String,
     /// The AI agent's title as the reader reads it, in their locale; `None`
-    /// when the agent cannot be read in the group's tenant
+    /// when the agent cannot be resolved
     pub agent_title: Option<String>,
     /// The AI agent's `@handle` without the `@`; `None` when it has none
     pub agent_handle: Option<String>,

@@ -1,5 +1,5 @@
-// ABOUTME: Wahoo workout webhook — check the body's token, resolve the owner, fetch their recent workouts into the cache
-// ABOUTME: workout_summary is Wahoo's only event; retries and duplicates land idempotently on the activity cache
+// ABOUTME: Wahoo workout webhook — check the body's token, then fetch the owner's recent workouts in a delivery of its own
+// ABOUTME: workout_summary is Wahoo's only event; a resent summary queues no second sync, and fetches land idempotently
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -17,6 +17,11 @@
 //! 4, 24 and 72 hours, and can deliver an event twice: the fetch writes
 //! through the activity cache keyed by workout id, so a duplicate lands the
 //! same rows again, and the per-owner gate folds a burst into one fetch.
+//!
+//! The fetch outlives the answer, so where turns run on Cloud Tasks it is
+//! queued as its own task, named from the owner and the workout, and runs
+//! inside the request Cloud Tasks delivers (`webhooks::owner_sync`): a
+//! resent summary of the same workout queues nothing new.
 //!
 //! Wahoo sends no deauthorization event; a revocation surfaces as a refused
 //! refresh, which the platform's refresh turns into a disconnect
@@ -39,6 +44,7 @@ use pierre_tool_runtime::activity_fetch::fetch_provider_head;
 use pierre_tool_runtime::runtime::ToolRuntime;
 
 use super::strava_webhook_gate::{OwnerFetchGate, OWNER_FETCH_WINDOW};
+use super::webhooks::owner_sync::{self, OwnerSync};
 use super::webhooks::{report_sync, resolve_owner, stamp_last_sync};
 use crate::mcp::resources::ServerContext;
 
@@ -92,6 +98,10 @@ struct WahooWebhookUser {
 struct WahooWebhookSummary {
     #[serde(default)]
     workout: Option<WahooWebhookWorkout>,
+    /// When Wahoo last changed the summary: a summary re-sent after an
+    /// edit carries a new one.
+    #[serde(default)]
+    updated_at: Option<String>,
 }
 
 /// The workout a summary belongs to.
@@ -125,9 +135,14 @@ impl WahooWebhookEvent {
         Timestamp::parse_from_rfc3339(starts).ok()
     }
 
-    /// The workout id, for the log line.
+    /// The workout id, for the log line and the name of the sync it queues.
     fn workout_id(&self) -> Option<i64> {
         self.workout_summary.as_ref()?.workout.as_ref()?.id
+    }
+
+    /// The summary's `updated_at`, which tells an edit apart from a retry.
+    fn summary_revision(&self) -> Option<String> {
+        self.workout_summary.as_ref()?.updated_at.clone()
     }
 
     /// Unix timestamp where the fetch window opens.
@@ -186,10 +201,11 @@ fn accepted_event(
 
 /// `POST /webhooks/wahoo/workouts`.
 ///
-/// Answers Wahoo at once ([`accepted_event`] decides refusals) and fetches the
-/// owner's recent workouts on the drain-tracked spawner, so a SIGTERM waits
-/// for it.
-pub(crate) fn wahoo_event(resources: &Arc<ServerContext>, body: &[u8]) -> StatusCode {
+/// Answers Wahoo at once ([`accepted_event`] decides refusals) and starts the
+/// fetch of the owner's recent workouts through [`owner_sync::start`]: a
+/// Cloud Tasks delivery of its own, or, with no queue, the drain-tracked
+/// spawner.
+pub(crate) async fn wahoo_event(resources: &Arc<ServerContext>, body: &[u8]) -> StatusCode {
     let expected_token = resources
         .common
         .config
@@ -207,10 +223,13 @@ pub(crate) fn wahoo_event(resources: &Arc<ServerContext>, body: &[u8]) -> Status
         "Received Wahoo workout summary"
     );
     let after = event.fetch_window_start(Timestamp::now());
-    let resources = Arc::clone(resources);
-    resources.common.turns.clone().spawn(Box::pin(async move {
-        sync_wahoo_owner(&resources, &owner_id, after).await;
-    }));
+    let sync = OwnerSync::wahoo(
+        owner_id,
+        after,
+        event.workout_id(),
+        event.summary_revision(),
+    );
+    owner_sync::start(resources, sync).await;
     StatusCode::OK
 }
 
@@ -220,7 +239,7 @@ pub(crate) fn wahoo_event(resources: &Arc<ServerContext>, body: &[u8]) -> Status
 /// through to the cache with the freshness mark. A landed fetch stamps
 /// `last_sync` and re-arms the sync-failure notice; the athlete's live stream
 /// hears about it when the window held a workout.
-async fn sync_wahoo_owner(resources: &Arc<ServerContext>, owner_id: &str, after: i64) {
+pub(crate) async fn sync_wahoo_owner(resources: &Arc<ServerContext>, owner_id: &str, after: i64) {
     let Some(WebhookOwner {
         user_id, tenant_id, ..
     }) = resolve_owner(resources, WAHOO, owner_id).await

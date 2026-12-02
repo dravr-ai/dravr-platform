@@ -105,6 +105,8 @@ async fn create_test_executor() -> Result<UniversalToolExecutor> {
             sciotte: SciotteServiceConfig::default(),
             meta_graph_api_base: None,
             overpass_api_base: None,
+            overpass_self_hosted_url: None,
+            overpass_self_hosted_audience: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -493,6 +495,8 @@ async fn test_set_goal_tool() -> Result<()> {
             sciotte: SciotteServiceConfig::default(),
             meta_graph_api_base: None,
             overpass_api_base: None,
+            overpass_self_hosted_url: None,
+            overpass_self_hosted_audience: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,
@@ -1386,6 +1390,8 @@ async fn test_disconnect_provider_tool() -> Result<()> {
             sciotte: SciotteServiceConfig::default(),
             meta_graph_api_base: None,
             overpass_api_base: None,
+            overpass_self_hosted_url: None,
+            overpass_self_hosted_audience: None,
         },
         app_behavior: AppBehaviorConfig {
             max_activities_fetch: 100,

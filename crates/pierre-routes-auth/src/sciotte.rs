@@ -34,9 +34,7 @@ use pierre_providers::sciotte_error::{
 
 use crate::connect_failure::{report_credential_failed, SignInFailure};
 #[cfg(feature = "health-sync")]
-use crate::first_sync::spawn_connection_report;
-#[cfg(feature = "health-sync")]
-use crate::health_backfill::spawn_health_backfill;
+use crate::connect_follow_up::queue_sign_in_follow_up;
 use crate::sciotte_caller::{authenticate, emit_provider_linked_webhook, LinkContext};
 use crate::sciotte_cancel::{
     login_cancelled_refusal, refuse_cancelled_attempt, refuse_cancelled_outcome, StepAttempt,
@@ -461,8 +459,19 @@ pub(crate) async fn store_sciotte_session(
 /// A session signed in beside a grant is the provider's primary source
 /// (carnet#1494) and is warmed like any other: its own reads bring its
 /// history in, and nothing retires it. Once those reads let go of the
-/// session, the connection is reported, and its history walked
-/// ([`spawn_connection_report`], carnet#1482).
+/// session, the connection is reported, and its history walked (carnet#1482).
+///
+/// The pre-fetch is registered before anything else reads the session: it is
+/// the one read every other reader of the session waits on (carnet#736),
+/// the landing screen's list read included. The sign-in answers without
+/// waiting on it. With the health sync, its completion queues everything
+/// after it — the backfill or the landing, the first post, the connection's
+/// report — as one [`crate::connect_follow_up::ConnectFollowUp`], run inside
+/// a request of its own (carnet#1352). That delivery may reach another
+/// instance, which cannot see this one's pre-fetch; queued after it, it never
+/// reads the session beside it, and it carries whether the pre-fetch landed
+/// activities instead of reading again. Without the health sync none of that
+/// follows.
 pub(crate) fn warm_from_session(
     resources: &AuthRoutesContext,
     user_id: Uuid,
@@ -471,8 +480,8 @@ pub(crate) fn warm_from_session(
     stored: &StoredSession,
     provider_name: &str,
 ) {
-    // Pre-fetch activities in background so the cache is warm when the user
-    // chats. A TrainingPeaks coach account has no calendar of its own, so its
+    // Pre-fetch activities so the cache is warm when the user chats. A
+    // TrainingPeaks coach account has no calendar of its own, so its
     // role is read first and decides whether there is anything to prefetch.
     // Registered before anything else reads the session: a list read that
     // arrives meanwhile (the onboarding proposal) waits for this one instead
@@ -484,26 +493,18 @@ pub(crate) fn warm_from_session(
     };
 
     // The session also feeds the health sync (Garmin's and COROS's nights,
-    // resting heart rate, HRV, body metrics): read its window now rather than
-    // at the next scheduled cycle — once the pre-fetch has finished with the
-    // session, so the two never hold two of the service's browsers at once.
+    // resting heart rate, HRV, body metrics): its window is read by the
+    // follow-up, queued once the pre-fetch has finished with the session, so
+    // the two never hold two of the service's browsers at once.
     #[cfg(feature = "health-sync")]
-    let settled = spawn_health_backfill(
-        resources,
-        &user_id.to_string(),
-        backend_resolver::user_facing_name(provider_name),
+    queue_sign_in_follow_up(
+        &resources.connect_follow_ups,
+        user_id,
+        provider_name,
         prefetch,
     );
-    #[cfg(feature = "health-sync")]
-    let backend = provider_name.to_owned();
-    #[cfg(feature = "health-sync")]
-    spawn_connection_report(resources, user_id, provider_name, async move {
-        if let Some(backfill) = settled {
-            if let Err(e) = backfill.await {
-                warn!(user_id = %user_id, provider = %backend, error = %e, "the connect's health backfill task failed; the connection is still reported");
-            }
-        }
-    });
+    // Without the health sync a session is never backfilled and no connection
+    // is reported: nothing waits on the pre-fetch, and nothing is queued.
     #[cfg(not(feature = "health-sync"))]
     drop(prefetch);
 }
@@ -690,10 +691,14 @@ async fn store_signed_in(
     {
         drop_signed_in_copy(remote, session_id, user_id).await;
     }
+    let connected =
+        store_sciotte_session(resources, user_id, tenant_id, &session, provider_name).await?;
+    // Announced once the session is stored, so the bot never confirms a
+    // connection whose store failed.
     if let Some(link) = link_context {
-        emit_provider_linked_webhook(user_id, tenant_id, provider_name, link);
+        emit_provider_linked_webhook(user_id, tenant_id, provider_name, link).await;
     }
-    store_sciotte_session(resources, user_id, tenant_id, &session, provider_name).await
+    Ok(connected)
 }
 
 /// Drop the session the sign-in's service still holds once the platform has

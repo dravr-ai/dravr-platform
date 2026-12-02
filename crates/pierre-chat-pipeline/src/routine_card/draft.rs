@@ -100,7 +100,8 @@ impl ParkedDraft {
             (RoutineScope::Me, _) => Some(About::Me),
             (RoutineScope::Roster, _) => Some(About::Roster),
             (RoutineScope::Athlete, Some(athlete)) => Some(About::Athlete(athlete)),
-            (RoutineScope::Athlete, None) => None,
+            // Nobody drafts a routine for a group.
+            (RoutineScope::Athlete, None) | (RoutineScope::Group, _) => None,
         }
     }
 
@@ -110,7 +111,9 @@ impl ParkedDraft {
     pub(super) const fn action(&self) -> &'static str {
         match self.scope {
             RoutineScope::Me => ROUTINE_DRAFT_ACTION,
-            RoutineScope::Athlete | RoutineScope::Roster => ROUTINE_COACH_DRAFT_ACTION,
+            RoutineScope::Athlete | RoutineScope::Roster | RoutineScope::Group => {
+                ROUTINE_COACH_DRAFT_ACTION
+            }
         }
     }
 

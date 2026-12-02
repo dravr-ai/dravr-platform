@@ -17,21 +17,18 @@
 //! Wherever turns run in-process (locally), the process holds the follow-up
 //! as a timer ([`InProcessFollowUps`]).
 
-use std::fmt;
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use pierre_cache::Cache;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::gcp_token::TokenProvider;
 use pierre_database::RepositoryRegistry;
 use pierre_routes_auth::sign_in_follow_up::{
     FollowUp, InProcessFollowUps, SignInFollowUps, FOLLOW_UP_PATH,
 };
 use tracing::{info, warn};
 
-use crate::services::cloud_tasks::{create_http_task, HttpTask, TaskCreated};
+use crate::services::cloud_tasks::TaskCreated;
 use crate::services::turn_runner::{CloudTasksRunner, TurnRunner};
 
 /// The follow-ups the auth routes queue on this server.
@@ -47,7 +44,7 @@ pub fn sign_in_follow_ups(
 ) -> Arc<dyn SignInFollowUps> {
     match turn_runner.cloud_tasks() {
         Some(runner) if cfg!(feature = "client-messaging") => {
-            Arc::new(CloudTasksFollowUps::over(runner))
+            Arc::new(CloudTasksFollowUps::over(Arc::clone(runner)))
         }
         _ => Arc::new(InProcessFollowUps::new(
             Arc::clone(cache),
@@ -60,38 +57,18 @@ pub fn sign_in_follow_ups(
 ///
 /// On the queue turns use, delivered to [`FOLLOW_UP_PATH`] with the same
 /// OIDC identity.
+#[derive(Debug)]
 pub struct CloudTasksFollowUps {
-    queue: String,
-    target_url: String,
-    service_account: String,
-    api_base: String,
-    /// The turn runner's own token source, shared with it.
-    tokens: Arc<dyn TokenProvider>,
-    dispatch_deadline: Duration,
-}
-
-impl fmt::Debug for CloudTasksFollowUps {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CloudTasksFollowUps")
-            .field("queue", &self.queue)
-            .field("target_url", &self.target_url)
-            .finish_non_exhaustive()
-    }
+    /// The turn runner itself: follow-ups are queued through its
+    /// [`CloudTasksRunner::enqueue_internal`], under its identity.
+    runner: Arc<CloudTasksRunner>,
 }
 
 impl CloudTasksFollowUps {
     /// Follow-ups on the turn runner's queue, target and identity.
     #[must_use]
-    pub fn over(runner: &CloudTasksRunner) -> Self {
-        let config = runner.config();
-        Self {
-            queue: config.queue.clone(),
-            target_url: config.target_url.clone(),
-            service_account: config.service_account.clone(),
-            api_base: config.api_base.clone(),
-            tokens: runner.token_provider(),
-            dispatch_deadline: runner.dispatch_deadline(),
-        }
+    pub const fn over(runner: Arc<CloudTasksRunner>) -> Self {
+        Self { runner }
     }
 }
 
@@ -101,17 +78,16 @@ impl SignInFollowUps for CloudTasksFollowUps {
         let body = serde_json::to_value(&follow_up).map_err(|e| {
             AppError::internal(format!("a sign-in follow-up did not serialize: {e}"))
         })?;
-        let task = HttpTask {
-            queue: &self.queue,
-            name: format!("{}/tasks/{}", self.queue, follow_up.task_id()),
-            url: format!("{}{FOLLOW_UP_PATH}", self.target_url),
-            body,
-            service_account: &self.service_account,
-            audience: &self.target_url,
-            dispatch_deadline: self.dispatch_deadline,
-            schedule_time: follow_up.due_at(),
-        };
-        match create_http_task(self.tokens.as_ref(), &self.api_base, &task).await {
+        let created = self
+            .runner
+            .enqueue_internal(
+                &follow_up.task_id(),
+                FOLLOW_UP_PATH,
+                body,
+                follow_up.due_at(),
+            )
+            .await;
+        match created {
             Ok(TaskCreated::Created) => {
                 info!(task = %follow_up.task_id(), "sign-in follow-up queued");
                 Ok(())

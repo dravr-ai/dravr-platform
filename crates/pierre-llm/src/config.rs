@@ -205,6 +205,28 @@ impl LlmProviderType {
         )
     }
 
+    /// Whether serving this provider starts a process of its own: a CLI
+    /// runner's subprocess, a Copilot runtime child, or the router's CLI
+    /// backends. The HTTP APIs and the `OpenAI` API runner answer over a
+    /// socket and start nothing.
+    ///
+    /// The boot probe asks only the tiers that start nothing
+    /// ([`crate::EmbacleProvider::probes_at_boot`]): it runs before the
+    /// listener binds, where a child started for it would outlive the probe
+    /// and run with no request to give it CPU (carnet#1352). A tier that
+    /// spawns starts lazily, inside the first turn that reaches it. The match
+    /// is exhaustive so a new construction has to decide.
+    #[must_use]
+    pub(crate) const fn spawns_a_process(self) -> bool {
+        match self.construction() {
+            ProviderConstruction::Cli(_)
+            | ProviderConstruction::CopilotHeadless
+            | ProviderConstruction::CopilotSdk
+            | ProviderConstruction::Router => true,
+            ProviderConstruction::HttpApi(_) | ProviderConstruction::OpenAiApi => false,
+        }
+    }
+
     /// How [`EmbacleProvider`](crate::EmbacleProvider) builds this provider.
     ///
     /// The CLI subprocess runners share one construction path keyed on their
@@ -777,6 +799,50 @@ mod tests {
             assert!(
                 !provider.reads_without_tools(),
                 "bug: {name} drives an agent that carries tools"
+            );
+        }
+    }
+
+    /// The boot probe asks only what starts no process: every runner, Copilot
+    /// runtime and the router spawn one, every HTTP API does not, and the two
+    /// predicates agree on every name.
+    #[test]
+    fn only_the_http_apis_start_no_process() {
+        for name in [
+            "claude_code",
+            "copilot",
+            "copilot_headless",
+            "copilot_sdk",
+            "router",
+            "gemini_cli",
+        ] {
+            let provider = LlmProviderType::parse(name).unwrap();
+            assert!(
+                provider.spawns_a_process(),
+                "bug: {name} starts a process to serve"
+            );
+            assert!(
+                !provider.reads_without_tools(),
+                "{name}: what starts a process drives an agent that carries tools"
+            );
+        }
+        for name in [
+            "anthropic",
+            "gemini",
+            "groq",
+            "cohere",
+            "openrouter",
+            "ollama",
+            "openai_api",
+        ] {
+            let provider = LlmProviderType::parse(name).unwrap();
+            assert!(
+                !provider.spawns_a_process(),
+                "bug: {name} answers over HTTP and starts nothing"
+            );
+            assert!(
+                provider.reads_without_tools(),
+                "{name}: an HTTP API reads without tools and starts nothing"
             );
         }
     }

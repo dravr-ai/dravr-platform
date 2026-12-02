@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AxiosInstance } from 'axios';
 import { createRoutinesApi } from '../src/domains/routines';
 
-const LIST = { routines: [], active_custom: 0, max_active_custom: 3 };
+const LIST = { routines: [], active_custom: 0, max_active_custom: 3, baseline_available: false };
 
 function stubAxios() {
   const get = vi.fn().mockResolvedValue({ data: LIST });

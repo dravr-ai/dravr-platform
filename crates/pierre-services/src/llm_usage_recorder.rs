@@ -17,50 +17,45 @@
 //! crate, and the resume sweep and the evaluator build their recorders without
 //! a turn in hand.
 //!
-//! Each write is spawned on the [`TaskTracker`] its [`LlmUsageSink`] carries —
-//! in the server, the handle of its in-flight turn tracker — so the SIGTERM
-//! drain awaits a row a turn's last side call wrote instead of the runtime's
-//! teardown cutting it, and a write that panics is logged rather than lost
-//! with its dropped handle.
+//! Each write is awaited by the call that made the LLM call, so the row lands
+//! inside the turn, delivery or sweep that paid for it: nothing is left to run
+//! after a request answers, where a Cloud Run instance with `cpu_idle` has no
+//! CPU for it and may be reaped (carnet#1352). A write that panics is logged
+//! and the call it records goes on.
 
 use std::fmt;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use embacle::pricing::TokenCounts;
 use futures_util::FutureExt;
 use pierre_core::models::usage::InsertLlmUsage;
 use pierre_core::models::ConversationTurnId;
 use pierre_database::repositories::LlmUsageRepository;
 use pierre_llm::call_record::{LlmCallRecord, LlmCallRecorder};
-use tokio_util::task::TaskTracker;
 use tracing::{error, info, warn};
 
 use crate::pricing::GLOBAL_PRICING_REGISTRY;
 
-/// Where `llm_usage` rows go: the repository they are written to, and the
-/// tracker each write is spawned on so the shutdown drain awaits it.
+/// Where `llm_usage` rows go: the repository they are written to.
 #[derive(Clone)]
 pub struct LlmUsageSink {
     /// The `llm_usage` table.
     repo: Arc<dyn LlmUsageRepository>,
-    /// The drain-tracked spawner; clones share one count.
-    writes: TaskTracker,
 }
 
 impl fmt::Debug for LlmUsageSink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LlmUsageSink")
-            .field("writes", &self.writes)
-            .finish_non_exhaustive()
+        f.debug_struct("LlmUsageSink").finish_non_exhaustive()
     }
 }
 
 impl LlmUsageSink {
-    /// Rows written to `repo`, each write spawned on `writes`.
+    /// Rows written to `repo`, each write awaited by the call it records.
     #[must_use]
-    pub const fn new(repo: Arc<dyn LlmUsageRepository>, writes: TaskTracker) -> Self {
-        Self { repo, writes }
+    pub const fn new(repo: Arc<dyn LlmUsageRepository>) -> Self {
+        Self { repo }
     }
 }
 
@@ -97,8 +92,9 @@ impl UsageRepoCallRecorder {
     }
 }
 
+#[async_trait]
 impl LlmCallRecorder for UsageRepoCallRecorder {
-    fn record(&self, record: LlmCallRecord) {
+    async fn record(&self, record: LlmCallRecord) {
         let llm_usage = Arc::clone(&self.sink.repo);
         let tenant_id = self.tenant_id.clone();
         let user_id = self.user_id.clone();
@@ -209,14 +205,12 @@ impl LlmCallRecorder for UsageRepoCallRecorder {
                 warn!("Failed to record per-LLM-call usage: {e}");
             }
         };
-        self.sink.writes.spawn(async move {
-            if AssertUnwindSafe(write).catch_unwind().await.is_err() {
-                error!(
-                    call_type = base_call_type,
-                    "per-LLM-call usage write panicked; its llm_usage row is lost"
-                );
-            }
-        });
+        if AssertUnwindSafe(write).catch_unwind().await.is_err() {
+            error!(
+                call_type = base_call_type,
+                "per-LLM-call usage write panicked; its llm_usage row is lost"
+            );
+        }
     }
 }
 
@@ -242,8 +236,7 @@ mod tests {
     #[tokio::test]
     async fn the_cost_line_carries_the_turn_and_the_cache_split() {
         let db = create_test_db().await.expect("test db"); // Safe: test assertion
-        let writes = TaskTracker::new();
-        let sink = LlmUsageSink::new(Arc::clone(&db.repositories().llm_usage), writes.clone());
+        let sink = LlmUsageSink::new(Arc::clone(&db.repositories().llm_usage));
         let turn_id = ConversationTurnId::new();
         let recorder = UsageRepoCallRecorder::new(
             sink,
@@ -255,23 +248,23 @@ mod tests {
         );
         let (log, _guard) = capture_events();
 
-        recorder.record(LlmCallRecord {
-            provider: "anthropic".to_owned(),
-            model: "claude-opus-5-5".to_owned(),
-            prompt_tokens: 70_000,
-            completion_tokens: 1_000,
-            cached_tokens: 62_000,
-            cached_write_tokens: 7_000,
-            cached_write_1h_tokens: 5_000,
-            reasoning_tokens: 0,
-            latency_ms: 900,
-            success: true,
-            call_sequence: Some(3),
-            token_counts_estimated: false,
-            tools_called: Vec::new(),
-        });
-        writes.close();
-        writes.wait().await;
+        recorder
+            .record(LlmCallRecord {
+                provider: "anthropic".to_owned(),
+                model: "claude-opus-5-5".to_owned(),
+                prompt_tokens: 70_000,
+                completion_tokens: 1_000,
+                cached_tokens: 62_000,
+                cached_write_tokens: 7_000,
+                cached_write_1h_tokens: 5_000,
+                reasoning_tokens: 0,
+                latency_ms: 900,
+                success: true,
+                call_sequence: Some(3),
+                token_counts_estimated: false,
+                tools_called: Vec::new(),
+            })
+            .await;
 
         let lines = cost_lines(&log);
         let [line] = lines.as_slice() else {
@@ -309,7 +302,10 @@ mod tests {
             "bug: the logged cost must price the 1-hour and 5-minute writes apart: {line:?}"
         );
 
-        // The row keeps the split, and pricing it again gives the logged cost.
+        // The row has landed by the time `record` returns: the recorder awaits
+        // the insert instead of spawning it, so nothing is left to run after
+        // the request that made the call answers (carnet#1352). The row keeps
+        // the split, and pricing it again gives the logged cost.
         let rows = db
             .repositories()
             .llm_usage
@@ -317,7 +313,8 @@ mod tests {
             .await
             .expect("the turn's rows"); // Safe: test assertion
         let [row] = rows.as_slice() else {
-            panic!("expected one row, got {rows:?}"); // Safe: test assertion
+            panic!("bug: the row must have landed when record returned, got {rows:?}");
+            // Safe: test assertion
         };
         assert_eq!(
             row.cached_write_1h_tokens, 5_000,
@@ -338,8 +335,7 @@ mod tests {
     #[tokio::test]
     async fn a_call_outside_a_conversation_logs_no_conversation_id() {
         let db = create_test_db().await.expect("test db"); // Safe: test assertion
-        let writes = TaskTracker::new();
-        let sink = LlmUsageSink::new(Arc::clone(&db.repositories().llm_usage), writes.clone());
+        let sink = LlmUsageSink::new(Arc::clone(&db.repositories().llm_usage));
         let recorder = UsageRepoCallRecorder::new(
             sink,
             "tenant-1".to_owned(),
@@ -349,23 +345,23 @@ mod tests {
             "chat",
         );
         let (log, _guard) = capture_events();
-        recorder.record(LlmCallRecord {
-            provider: "anthropic".to_owned(),
-            model: "claude-opus-5-5".to_owned(),
-            prompt_tokens: 100,
-            completion_tokens: 10,
-            cached_tokens: 0,
-            cached_write_tokens: 0,
-            cached_write_1h_tokens: 0,
-            reasoning_tokens: 0,
-            latency_ms: 10,
-            success: true,
-            call_sequence: None,
-            token_counts_estimated: false,
-            tools_called: Vec::new(),
-        });
-        writes.close();
-        writes.wait().await;
+        recorder
+            .record(LlmCallRecord {
+                provider: "anthropic".to_owned(),
+                model: "claude-opus-5-5".to_owned(),
+                prompt_tokens: 100,
+                completion_tokens: 10,
+                cached_tokens: 0,
+                cached_write_tokens: 0,
+                cached_write_1h_tokens: 0,
+                reasoning_tokens: 0,
+                latency_ms: 10,
+                success: true,
+                call_sequence: None,
+                token_counts_estimated: false,
+                tools_called: Vec::new(),
+            })
+            .await;
         let lines = cost_lines(&log);
         let [line] = lines.as_slice() else {
             panic!("expected one cost line, got {lines:?}"); // Safe: test assertion

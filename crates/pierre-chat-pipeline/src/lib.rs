@@ -80,7 +80,7 @@ pub use envelope::{
 };
 pub use hooks::{
     AgUiRun, PipelineHooks, ProgressKind, ResponsePostProcess, ScenePublishRequest, ScenePublisher,
-    TurnEvent, TurnEventSink, TurnFailure, TurnProgress, STAGE_STATUS_FINISHED,
+    TurnEvent, TurnEventSink, TurnFailure, TurnProgress, TurnQueued, STAGE_STATUS_FINISHED,
     STAGE_STATUS_STARTED,
 };
 pub use quota_policy::{check_pre_chat_quotas_scoped, settle_turn_notice, PreChatScope};
@@ -105,6 +105,7 @@ pub use turn::{TurnInput, UserMessageResult};
 #[cfg(feature = "tools-verification")]
 use follow_through::persist_verdicts_for_turn;
 use follow_through::{finish_turn_follow_through, FinishTurnInputs};
+use hooks::StoredAs;
 use pierre_core::uuid_utils::parse_uuid;
 use recovery::RecoveryAndPostProcessInputs;
 use turn_frames::{
@@ -119,7 +120,7 @@ use pierre_core::constants::oauth_providers::GARMIN_ATTRIBUTION;
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
     AddMessageParams, AgentRuntimeContext, CoachingPersona, MemberFitnessSnapshot,
-    UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON, WITHHELD_REPLY_FINISH_REASON,
+    NOTICE_FINISH_REASON, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON, WITHHELD_REPLY_FINISH_REASON,
 };
 use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_llm::config::LlmProviderType;
@@ -134,7 +135,7 @@ use pierre_tool_runtime::context::TURN_ASK;
 use pierre_tool_runtime::tool_execution as chat_tool_loop;
 use tracing::{debug, info, warn};
 
-use stages::agent_session::{ensure_agent_session_attached, finalize_session_state};
+use stages::agent_session::finalize_session_state;
 use stages::deterministic_reply::PLATFORM_REPLY_TRANSCRIPT_MARKER;
 use stages::persistence::append_platform_prompt;
 use stages::provider_stop;
@@ -391,8 +392,9 @@ pub async fn run(
 
     if outcome.is_ok() {
         // A real served turn is the strongest proof the LLM provider is
-        // live — stamp it so the periodic health probe can skip its billed
-        // synthetic `copilot --acp` round-trip while real traffic flows.
+        // live — stamp it so the periodic health probe, where one is
+        // configured, can skip its billed synthetic round-trip while real
+        // traffic flows.
         ctx.llm_health.note_success();
     }
     // A withheld platform reply reached nobody, so no answer was delivered.
@@ -483,15 +485,22 @@ fn emit_answer_delivered(
 /// `push_history_row` drop it from later prompts by marker instead of by
 /// pattern-matching prose that is authored remotely in five locales.
 ///
+/// A notice ([`StoredAs::Notice`]) is stamped [`NOTICE_FINISH_REASON`] ahead
+/// of every other stamp: the others keep a row out of later prompts, but only
+/// the notice keeps its reads from carrying forward too (carnet#1937).
+///
 /// Private and extracted purely to keep `run_turn` inside the cognitive-
 /// complexity budget; it adds no public API surface.
 const fn persisted_finish_reason<'a>(
+    stored_as: StoredAs,
     leak_replaced: bool,
     capability_claim_unverified: bool,
     stop_stamp: Option<&'static str>,
     model_finish_reason: Option<&'a str>,
 ) -> Option<&'a str> {
-    if leak_replaced {
+    if matches!(stored_as, StoredAs::Notice) {
+        Some(NOTICE_FINISH_REASON)
+    } else if leak_replaced {
         Some(WITHHELD_REPLY_FINISH_REASON)
     } else if capability_claim_unverified {
         // Ranked below the withhold: a withheld row holds platform text the
@@ -577,7 +586,10 @@ async fn answer_stored_turn(
 ) -> AppResult<TurnEnvelope> {
     let database = ctx.repos.chat.as_ref();
     let user_message = msg_result.message;
-    let conv = msg_result.conversation;
+    // Bound, for the turn, to the agent that answers it, with that agent's
+    // long-lived session.
+    let conv =
+        stages::prompt_assembly::keep_answering_agent(ctx, &input, msg_result.conversation).await?;
 
     // Stage 3: Resolve the model this turn runs on.
     let active_model = resolve_active_model(
@@ -586,10 +598,7 @@ async fn answer_stored_turn(
         &conv.model,
     );
 
-    // Stage 4: Ensure a long-lived agent session exists and is attached.
-    let conv = ensure_agent_session_attached(&ctx.data, conv, input.conversation_tenant_id).await;
-
-    // Fill the turn span's deferred context now that the conversation record is
+    // Stage 4: Fill the turn span's deferred context now that the conversation record is
     // resolved, so every downstream log line carries the agent and group-chat
     // identifiers alongside user/tenant/conversation/turn.
     record_turn_span_context(input.turn_agent_id(&conv), conv.group_id.as_deref());
@@ -857,7 +866,9 @@ async fn answer_stored_turn(
         &conv,
         plan_was_saved,
         leak_replaced,
-        post_processed.offers,
+        post_processed
+            .offers
+            .worded_in(&persisted_assistant_content, hooks.closing_card),
     )
     .await;
     let content_blocks = next_steps
@@ -874,6 +885,7 @@ async fn answer_stored_turn(
         content: &persisted_assistant_content,
         token_count,
         finish_reason: persisted_finish_reason(
+            hooks.stored_as,
             leak_replaced,
             result.capability_claim_unverified,
             stop_stamp,
@@ -897,13 +909,13 @@ async fn answer_stored_turn(
     }
     // A platform turn's tool rounds land now that its reply is admitted,
     // ahead of the reply drawn from them.
-    tool_rounds.persist_held().await;
+    tool_rounds.persist_held(hooks.stored_as).await;
     let (assistant_message, updated_conversation) = science_notes
         .told_once(stages::persistence::persist_assistant_response_about(
             database,
             ctx.repos.groups.as_ref(),
             &assistant_params,
-            &stages::persistence::turn_reads(),
+            &stages::persistence::ReplyWrite::of_turn(hooks),
             input.conversation_tenant_id,
             input.origin,
         ))
@@ -947,6 +959,7 @@ async fn answer_stored_turn(
         assistant_reply: &result.content,
         assistant_message_id: &assistant_message.id,
         onboarding: onboarding_turn.as_ref(),
+        parked_requests: &post_processed.parked_requests,
         introduction: intro.as_ref(),
         leak_replaced,
         plan_was_saved,
@@ -1141,6 +1154,9 @@ async fn resolve_guided_or_answer(inputs: GuidedStageInputs<'_>) -> AppResult<Gu
                     // A walk's closing turn skips the LLM entirely, so no tool
                     // ran and no plan was stored.
                     plan_was_saved: false,
+                    // The platform answered, not the agent: there is no
+                    // advice to capture.
+                    capture_advice: false,
                 },
             )
             .await;

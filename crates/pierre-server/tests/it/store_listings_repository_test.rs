@@ -198,6 +198,17 @@ async fn install_count_never_drops_below_zero() {
     let store = &repos.store_listings;
 
     let agent_id = create_agent(&db, author_id, tenant_id, "Long Run Coach").await;
+    // Three members who joined before it was a listing, so were never counted.
+    let mut members = Vec::new();
+    for _ in 0..3 {
+        let (member, _) = seed_user(&db).await;
+        assert!(repos
+            .agents
+            .assign_agent(&agent_id, member, author_id)
+            .await
+            .unwrap());
+        members.push(member);
+    }
     store
         .submit_for_review(&agent_id, author_id, tenant_id)
         .await
@@ -220,12 +231,16 @@ async fn install_count_never_drops_below_zero() {
         2
     );
 
-    // Three decrements against two installs stop at the floor.
-    store.decrement_install_count(&agent_id).await.unwrap();
-    store.decrement_install_count(&agent_id).await.unwrap();
-    assert_eq!(installs(store.as_ref(), &agent_id).await, 0);
-    store.decrement_install_count(&agent_id).await.unwrap();
-    assert_eq!(installs(store.as_ref(), &agent_id).await, 0);
+    // Three ended memberships against two installs stop at the floor.
+    let leaving = members.into_iter().zip([1, 0, 0]);
+    for (member, left) in leaving {
+        assert!(repos
+            .agents
+            .unassign_agent(&agent_id, member)
+            .await
+            .unwrap());
+        assert_eq!(installs(store.as_ref(), &agent_id).await, left);
+    }
 
     // The author's email resolves through the listing's author id; a
     // stranger's does not.

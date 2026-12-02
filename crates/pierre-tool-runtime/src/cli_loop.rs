@@ -132,7 +132,8 @@ pub(crate) async fn completion_call(
                 },
                 Some(&prompt_text),
                 None,
-            );
+            )
+            .await;
             Err(e)
         }
     }

@@ -37,7 +37,7 @@ function renderModal(
       onSubmit={vi.fn()}
       onClose={vi.fn()}
       isSubmitting={false}
-      submitError={false}
+      submitError={null}
       onDelete={options.onDelete}
     />,
   );
@@ -156,7 +156,7 @@ describe('CoachFormModal prompt size', () => {
           onSubmit={vi.fn()}
           onClose={vi.fn()}
           isSubmitting={false}
-          submitError={false}
+          submitError={null}
         />,
       );
 

@@ -6,16 +6,31 @@
 
 //! The Garmin push inbox worker.
 //!
-//! A stored batch is run once by the instance that received it, under the
-//! lease the route wrote with it. A run that fails, or that has records
-//! which must wait (an activity file whose summary has not arrived, a spent
-//! download budget), hands the row back with an exponential backoff; the
-//! sweep ([`process_garmin_inbox`], every [`SWEEP_INTERVAL`]) claims rows
-//! whose lease lapsed, whether handed back or left by an instance that died.
+//! Where turns run on Cloud Tasks (carnet#1352), a stored batch is parked due
+//! now and enqueued; Cloud Tasks delivers `/internal/garmin/pushes/{id}/run`
+//! and the batch runs inside that request ([`run_delivered_push`]), so the
+//! instance holds CPU for the whole ingest. A run that fails, or that has
+//! records which must wait (an activity file whose summary has not arrived, a
+//! spent download budget), hands the row back with an exponential backoff and
+//! enqueues the next delivery for that moment. The sweep
+//! ([`process_garmin_inbox`], every [`SWEEP_INTERVAL`], and the 3-hourly
+//! admin reconcile) only re-enqueues rows whose delivery is overdue, counting
+//! each enqueue; a row enqueued past [`MAX_PUSH_ENQUEUES`] is marked `failed`.
+//!
+//! In-process (locally and in tests) a stored batch is run once by the
+//! instance that received it, under the lease the route wrote with it, and
+//! the sweep claims and runs the rows whose lease lapsed, whether handed
+//! back or left by an instance that died.
+//!
 //! After [`MAX_ATTEMPTS`] runs a row is marked `failed`; the backoff spreads
 //! those runs over about four hours, inside the 24 hours an activity file's
 //! URL lives. Processed rows lose their payload at once and are deleted
 //! after [`PROCESSED_RETENTION`].
+//!
+//! A workout a batch lands is recorded in the landing ledger before the
+//! batch settles, and runs as its own delivery
+//! ([`crate::services::session_landing_jobs`]): the batch's lease is shorter
+//! than a landing's turn.
 //!
 //! Nothing here asks Garmin for data: the Starter tier allows no pull. The
 //! only calls are the one-shot activity-file download a push offers and,
@@ -43,6 +58,7 @@ use pierre_core::http_client::{api_client, SharedHttpError};
 use pierre_core::models::PERMISSION_WITHDRAWN;
 use pierre_database::repositories::{
     GarminPushInboxRepository, GarminPushInboxRow, InboxClaim, JobLease, PushedDataRepository,
+    INBOX_PENDING,
 };
 use pierre_providers::http_client::read_capped;
 use pierre_providers::request_budget::GARMIN_ACTIVITY_FILES;
@@ -59,15 +75,18 @@ use pierre_services::provider_revocation::DisconnectReason;
 use pierre_services::user_removal::ProviderDisconnector;
 use pierre_tool_runtime::protocol::reauth_notice::flag_needs_reauth;
 use pierre_tool_runtime::protocol::AuthService;
-use pierre_tool_runtime::runtime::ToolRuntime;
+use pierre_tool_runtime::runtime::{SessionLandedSink, ToolRuntime};
 use reqwest::{StatusCode, Url};
 use secrecy::ExposeSecret;
+use serde_json::json;
 use tracing::{error, info, warn};
 
 use crate::mcp::resources::ServerContext;
 use crate::routes::webhooks::{report_sync, stamp_last_sync};
 use crate::services::activity_upload::MAX_UPLOAD_BYTES;
+use crate::services::cloud_tasks::TaskCreated;
 use crate::services::grant_withdrawal::GrantWithdrawal;
+use crate::services::turn_runner::{sequenced_task_id, CloudTasksRunner};
 use dravr_tronc::dates::Elapsed;
 
 /// How long one run holds a row before the sweep may take it.
@@ -87,6 +106,19 @@ const SWEEP_BATCH: i64 = 20;
 
 /// How long a processed row's bookkeeping is kept.
 const PROCESSED_RETENTION: Duration = Duration::from_hours(24);
+
+/// How long a pending row's delivery may be late before the Cloud Tasks
+/// sweep enqueues it again: past the queue's own first retries, so a
+/// delivery still on its way is rarely doubled.
+const ENQUEUE_GRACE: Duration = Duration::from_mins(5);
+
+/// Enqueues a row may take before it is marked `failed`: up to
+/// [`MAX_ATTEMPTS`] − 1 from its backoff retries, the rest from the sweep.
+/// A row enqueued this often and never run is waiting on a fix, not on luck.
+const MAX_PUSH_ENQUEUES: i64 = 20;
+
+// The backoff retries alone never spend a row's enqueues.
+const _: () = assert!(MAX_PUSH_ENQUEUES > MAX_ATTEMPTS);
 
 /// How long a downloaded activity file is kept waiting for its samples to
 /// land: past every retry of its batch (about four hours) with a margin.
@@ -113,6 +145,156 @@ fn backoff_ms(attempts: i64) -> i64 {
     ))
 }
 
+/// The delivery route's path for the row `id`.
+fn push_path(id: &str) -> String {
+    format!("/internal/garmin/pushes/{id}/run")
+}
+
+/// The task id of the `seq`th enqueue of the row `id`.
+fn push_task_id(id: &str, seq: i64) -> String {
+    sequenced_task_id(&format!("garmin-push-{id}"), seq)
+}
+
+/// Enqueue the `seq`th delivery of the row `id`, delivered now or at `at`.
+/// A refusal is logged and left for the sweep; `true` when the queue holds
+/// the task.
+pub(super) async fn enqueue_push(
+    runner: &CloudTasksRunner,
+    id: &str,
+    seq: i64,
+    at: Option<Timestamp>,
+) -> bool {
+    match runner
+        .enqueue_internal(&push_task_id(id, seq), &push_path(id), json!({}), at)
+        .await
+    {
+        Ok(TaskCreated::Created | TaskCreated::AlreadyQueued) => {
+            info!(inbox_id = %id, seq, "Garmin push enqueued on Cloud Tasks");
+            true
+        }
+        Err(e) => {
+            warn!(
+                inbox_id = %id,
+                seq,
+                error = %e,
+                "Cloud Tasks refused the Garmin push; the sweep enqueues it again"
+            );
+            false
+        }
+    }
+}
+
+/// Count one more enqueue of the pending row `id` and enqueue it under that
+/// sequence, delivered at `at_ms` (now when `None`); mark it `failed` once
+/// it was enqueued past [`MAX_PUSH_ENQUEUES`]. `true` when it was enqueued.
+async fn requeue_push(
+    inbox: &dyn GarminPushInboxRepository,
+    runner: &CloudTasksRunner,
+    id: &str,
+    at_ms: Option<i64>,
+) -> bool {
+    let Some(seq) = next_push_seq(inbox, id).await else {
+        return false;
+    };
+    if seq > MAX_PUSH_ENQUEUES {
+        give_up_unclaimable(inbox, id, seq).await;
+        return false;
+    }
+    let at = at_ms.and_then(|ms| Timestamp::from_epoch_millis(ms).ok());
+    enqueue_push(runner, id, seq, at).await
+}
+
+/// Count one more enqueue of the pending row `id`; `None` when it is gone,
+/// settled, or the count could not be written.
+async fn next_push_seq(inbox: &dyn GarminPushInboxRepository, id: &str) -> Option<i64> {
+    match inbox.bump_push_enqueue(id).await {
+        Ok(seq) => seq,
+        Err(e) => {
+            warn!(inbox_id = %id, error = %e, "Garmin push's enqueue could not be counted");
+            None
+        }
+    }
+}
+
+/// Mark `failed` the row `id`, enqueued `seq` times without a run that
+/// settled it.
+async fn give_up_unclaimable(inbox: &dyn GarminPushInboxRepository, id: &str, seq: i64) {
+    error!(
+        inbox_id = %id,
+        seq,
+        max_enqueues = MAX_PUSH_ENQUEUES,
+        "Garmin push enqueued past its ceiling without a run that settled it; its records are not stored"
+    );
+    let why = "enqueued past its ceiling without a run that settled it";
+    if let Err(e) = inbox
+        .give_up_unclaimable_push(id, why, Timestamp::now().epoch_millis())
+        .await
+    {
+        warn!(inbox_id = %id, error = %e, "unclaimable Garmin push could not be marked failed");
+    }
+}
+
+/// How one delivery of a pushed batch ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PushDelivery {
+    /// The batch ran and its row is settled or handed back.
+    Ran,
+    /// A live run holds the row, or its backoff is not over: ask again.
+    Held,
+    /// Nothing to run: the row is settled, gone, or spent.
+    Settled,
+}
+
+impl PushDelivery {
+    /// Stable label for the delivery's answer.
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ran => "ran",
+            Self::Held => "held",
+            Self::Settled => "settled",
+        }
+    }
+}
+
+/// Claim the row `id` and run it inside the request Cloud Tasks delivered.
+///
+/// # Errors
+///
+/// Returns the inbox's error when the claim cannot be made; the delivery
+/// answers 500 and Cloud Tasks retries it.
+pub(super) async fn run_delivered_push(
+    resources: &Arc<ServerContext>,
+    id: &str,
+) -> AppResult<PushDelivery> {
+    let inbox = resources.common.repos.garmin_push_inbox.as_ref();
+    let now_ms = Timestamp::now().epoch_millis();
+    let Some(row) = inbox
+        .claim_push(id, now_ms, lease_ms(), MAX_ATTEMPTS)
+        .await?
+    else {
+        let held = inbox.get_push(id).await?.is_some_and(|row| {
+            row.status == INBOX_PENDING
+                && row.attempts < MAX_ATTEMPTS
+                && row.leased_until_ms > now_ms
+        });
+        return Ok(if held {
+            PushDelivery::Held
+        } else {
+            PushDelivery::Settled
+        });
+    };
+    let token = row
+        .lease_token
+        .clone()
+        .ok_or_else(|| AppError::internal("a claimed Garmin push carries no lease token"))?;
+    let lease = JobLease {
+        id: row.id.clone(),
+        token,
+    };
+    process_push(resources, row, lease).await;
+    Ok(PushDelivery::Ran)
+}
+
 /// Run one leased row through the ingest and settle it: `done`, handed back
 /// with a backoff, or `failed` after its last attempt. Never fails: every
 /// outcome is written to the row or logged.
@@ -124,6 +306,11 @@ pub(super) async fn process_push(
     let result = run(resources, &row).await;
     let settled = settle(
         resources.common.repos.garmin_push_inbox.as_ref(),
+        resources
+            .common
+            .turn_runner
+            .cloud_tasks()
+            .map(AsRef::as_ref),
         &row,
         &lease,
         result,
@@ -143,9 +330,11 @@ pub(super) async fn process_push(
     }
 }
 
-/// Write a run's outcome to its row.
+/// Write a run's outcome to its row. A row handed back is enqueued again for
+/// its backoff's end when `runner` delivers through Cloud Tasks.
 async fn settle(
     inbox: &dyn GarminPushInboxRepository,
+    runner: Option<&CloudTasksRunner>,
     row: &GarminPushInboxRow,
     lease: &JobLease,
     result: AppResult<BatchOutcome>,
@@ -182,15 +371,18 @@ async fn settle(
                 .as_ref()
                 .map_or_default(Retry::reason)
                 .to_owned();
-            hand_back(inbox, lease, row, &why, now_ms).await
+            hand_back(inbox, runner, lease, row, &why, now_ms).await
         }
-        Err(e) => hand_back(inbox, lease, row, &e.to_string(), now_ms).await,
+        Err(e) => hand_back(inbox, runner, lease, row, &e.to_string(), now_ms).await,
     }
 }
 
-/// Hand a row back for a later run, or mark it `failed` after its last.
+/// Hand a row back for a later run, or mark it `failed` after its last. On
+/// Cloud Tasks the next run is enqueued for the backoff's end, so no idle
+/// timer has to notice it.
 async fn hand_back(
     inbox: &dyn GarminPushInboxRepository,
+    runner: Option<&CloudTasksRunner>,
     lease: &JobLease,
     row: &GarminPushInboxRow,
     why: &str,
@@ -215,7 +407,11 @@ async fn hand_back(
         reason = %why,
         "Garmin push handed back for another run"
     );
-    inbox.retry_push(lease, why, retry_at).await
+    let handed = inbox.retry_push(lease, why, retry_at).await?;
+    if let (true, Some(runner)) = (handed, runner) {
+        requeue_push(inbox, runner, &row.id, Some(retry_at)).await;
+    }
+    Ok(handed)
 }
 
 /// Parse a stored row and ingest it.
@@ -240,17 +436,60 @@ async fn run(resources: &Arc<ServerContext>, row: &GarminPushInboxRow) -> AppRes
     .await
 }
 
-/// One sweep: give up on exhausted rows, run the rows whose lease lapsed,
-/// delete processed rows past their retention. Returns how many rows ran.
+/// One inbox sweep. Returns how many rows were enqueued or ran.
+///
+/// It gives up on exhausted rows; enqueues again the rows whose Cloud Tasks
+/// delivery is overdue, or, in-process, runs the rows whose lease lapsed;
+/// and deletes processed rows past their retention.
 ///
 /// # Errors
 ///
-/// Returns the inbox's error when the claim fails; the other steps log
-/// their failure and the sweep goes on.
+/// Returns the inbox's error when the overdue rows cannot be listed or
+/// claimed; the other steps log their failure and the sweep goes on.
 pub async fn process_garmin_inbox(resources: &Arc<ServerContext>) -> AppResult<usize> {
     let inbox = Arc::clone(&resources.common.repos.garmin_push_inbox);
     let now_ms = Timestamp::now().epoch_millis();
     give_up_exhausted(inbox.as_ref(), now_ms).await;
+    let handled = match resources.common.turn_runner.cloud_tasks() {
+        Some(runner) => requeue_overdue(inbox.as_ref(), runner, now_ms).await?,
+        None => run_lapsed(resources, inbox.as_ref(), now_ms).await?,
+    };
+    delete_processed(inbox.as_ref(), now_ms).await;
+    drop_stale_files(
+        resources.common.repos.pushed_data.as_ref(),
+        Timestamp::now(),
+    )
+    .await;
+    Ok(handled)
+}
+
+/// Enqueue again every pending row whose delivery is more than
+/// [`ENQUEUE_GRACE`] late. Returns how many were enqueued.
+async fn requeue_overdue(
+    inbox: &dyn GarminPushInboxRepository,
+    runner: &CloudTasksRunner,
+    now_ms: i64,
+) -> AppResult<usize> {
+    let due_by_ms = now_ms.saturating_sub(duration_ms(ENQUEUE_GRACE));
+    let ids = inbox
+        .list_overdue_pushes(due_by_ms, MAX_ATTEMPTS, SWEEP_BATCH)
+        .await?;
+    let mut enqueued = 0;
+    for id in ids {
+        if requeue_push(inbox, runner, &id, None).await {
+            enqueued += 1;
+        }
+    }
+    Ok(enqueued)
+}
+
+/// Claim and run, in this process, the rows whose lease lapsed. Returns how
+/// many ran.
+async fn run_lapsed(
+    resources: &Arc<ServerContext>,
+    inbox: &dyn GarminPushInboxRepository,
+    now_ms: i64,
+) -> AppResult<usize> {
     let rows = inbox
         .claim_due_pushes(InboxClaim {
             now_ms,
@@ -271,12 +510,6 @@ pub async fn process_garmin_inbox(resources: &Arc<ServerContext>) -> AppResult<u
         };
         process_push(resources, row, lease).await;
     }
-    delete_processed(inbox.as_ref(), now_ms).await;
-    drop_stale_files(
-        resources.common.repos.pushed_data.as_ref(),
-        Timestamp::now(),
-    )
-    .await;
     Ok(ran)
 }
 
@@ -323,9 +556,9 @@ pub fn start_garmin_push_worker(resources: &Arc<ServerContext>) {
     spawn_periodic("garmin push inbox", SWEEP_INTERVAL, ledger, move || {
         let resources = Arc::clone(&resources);
         async move {
-            let ran = process_garmin_inbox(&resources).await?;
-            if ran > 0 {
-                info!(ran, "Garmin inbox sweep ran stored pushes");
+            let handled = process_garmin_inbox(&resources).await?;
+            if handled > 0 {
+                info!(handled, "Garmin inbox sweep enqueued or ran stored pushes");
             }
             Ok(())
         }
@@ -594,15 +827,14 @@ impl GarminPushHost for ServerHost {
         stamp_last_sync(&self.resources, owner.user_id, &tenant, GARMIN).await;
         report_sync(&self.resources, owner.user_id, &tenant, GARMIN, true).await;
         // The push lands a workout through the same sink every live write
-        // hands its landing to, off the worker's path.
+        // hands its landing to: recorded before the batch settles, and run
+        // as its own delivery (carnet#1352).
         if let Some(session) = landed {
-            use pierre_tool_runtime::runtime::SessionLandedSink;
-
-            let sink: Arc<dyn SessionLandedSink> = self.resources.mcp.session_landed.clone();
-            tokio::spawn(async move {
-                sink.session_landed(owner.user_id, owner.tenant_id, session)
-                    .await;
-            });
+            self.resources
+                .mcp
+                .session_landed
+                .record_landing(owner.user_id, owner.tenant_id, session)
+                .await;
         }
     }
 }
@@ -632,6 +864,25 @@ mod tests {
         assert!(
             !error.to_string().contains("activityFile"),
             "the callback URL never reaches the error"
+        );
+    }
+
+    #[test]
+    fn a_push_task_is_named_for_its_row_and_sequence() {
+        let first = push_task_id("row-1", 0);
+        assert!(
+            first.ends_with("-garmin-push-row-1-e0"),
+            "bug: the task is not named for its row and sequence: {first}"
+        );
+        assert_ne!(
+            first,
+            push_task_id("row-1", 1),
+            "bug: a re-enqueue reuses a name the queue may have spent"
+        );
+        assert_eq!(
+            push_path("row-1"),
+            "/internal/garmin/pushes/row-1/run",
+            "bug: the task is not delivered to the push route"
         );
     }
 

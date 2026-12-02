@@ -167,6 +167,8 @@ pub mod recipes;
 pub mod resumable_turns;
 /// Endurance cached GPX `route_summaries` repository (Postgres)
 pub mod route_summaries;
+/// The unusual-break routine's switch and its consent receipts (`PostgreSQL`)
+pub mod routine_consent;
 /// What each firing of a routine did (`PostgreSQL`)
 pub mod routine_runs;
 /// Routines and when each fires next (`PostgreSQL`)
@@ -175,6 +177,8 @@ pub mod routines;
 pub mod security;
 /// Seeder repository for seed-only database operations
 pub mod seeder;
+/// Landed workouts still to react to, recorded before the write returns (`PostgreSQL`)
+pub mod session_landing_jobs;
 /// First-party refresh tokens — the credential a device holds between JWTs (Postgres)
 pub mod session_refresh_tokens;
 /// URL shortener: `code` → `target_url` with an integer-epoch TTL (`PostgreSQL`)

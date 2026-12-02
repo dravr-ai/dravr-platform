@@ -17,12 +17,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use dravr_tronc::dates::Timestamp;
-use pierre_core::errors::{AppError, AppResult};
+use pierre_core::errors::AppResult;
 use pierre_routes_auth::sign_in_follow_up::{check, FollowUp};
 use serde_json::json;
-use tracing::warn;
 
 use crate::mcp::resources::ServerContext;
+use crate::routes::internal_delivery::verified_runner;
 
 /// `POST /internal/sign-in/follow-up`: run the follow-up the body names.
 ///
@@ -45,18 +45,7 @@ pub async fn deliver(
     headers: HeaderMap,
     Json(follow_up): Json<FollowUp>,
 ) -> AppResult<impl IntoResponse> {
-    let Some(runner) = resources.common.turn_runner.cloud_tasks() else {
-        return Err(AppError::not_found("sign-in follow-up"));
-    };
-    let token = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or_else(|| {
-            warn!(task = %follow_up.task_id(), "sign-in follow-up carried no bearer token");
-            AppError::auth_required()
-        })?;
-    runner.verify_delivery(token).await?;
+    verified_runner(&resources, &headers, "sign-in follow-up").await?;
     let verdict = check(
         &resources.common.cache,
         &resources.common.repos,

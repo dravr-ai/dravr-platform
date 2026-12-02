@@ -1905,6 +1905,10 @@
       "invalid": "Invalid timezone. Provide an IANA name, e.g. `/timezone America/Toronto`.",
       "set": "Timezone set to **{0}**. Your activity start times will now display in this timezone."
     },
+    "walk_parked": {
+      "accept": "Yes, let's start",
+      "offer": "While we talked you asked me for this: {0}. Shall we start on it now?"
+    },
     "walk_plan_thread": "This thread is for working on {0}'s plan, so it doesn't run `{1}` — run it in your own conversation with me."
   },
   "common": {
@@ -3690,6 +3694,7 @@
         "delete_agent": "Delete agent",
         "delete_fitness_config": "Delete fitness configuration",
         "delete_recipe": "Delete recipe",
+        "delete_routine": "Delete routine",
         "disconnect_provider": "Disconnect fitness provider",
         "forget_playbook": "Forget playbook",
         "hide_agent": "Hide agent",
@@ -3710,6 +3715,7 @@
         "set_goal": "Set goal",
         "set_physiology": "Set physiology",
         "set_preferred_calendar": "Set preferred calendar",
+        "set_routine_state": "Pause or resume routine",
         "show_agent": "Show agent",
         "toggle_agent_favorite": "Toggle agent favorite",
         "update_agent": "Update agent",
@@ -3801,9 +3807,9 @@
     },
     "provider": {
       "reauth_required": "Your {0} connection has expired — I can't fetch your data right now. Reconnect here:\n\n{1}\n\nOnce reconnected, ask me again.",
-      "reauth_required_no_link": "Your {0} connection has expired — I can't fetch your data right now. Reconnect {0} from your settings, then ask me again.",
-      "reauth_served": "One note: your {0} connection has expired, so what I just showed you comes from your other connected accounts. Reconnect {0} here so I can see everything:\n\n{1}",
-      "reauth_served_no_link": "One note: your {0} connection has expired, so what I just showed you comes from your other connected accounts. Reconnect {0} from your settings so I can see everything.",
+      "reauth_required_no_link": "Your {0} connection has expired — I can't fetch your data right now. Reconnect {0}, then ask me again.",
+      "reauth_served": "Your {0} connection has expired, so nothing new from {0} reaches me. Reconnect {0} here:\n\n{1}",
+      "reauth_served_no_link": "Your {0} connection has expired, so nothing new from {0} reaches me. Reconnect {0} to bring it back.",
       "reauth_fallback_served": "One note: {0} is still syncing for now, but your {0} sign-in has expired. Sign in to {0} again here to keep it that way:\n\n{1}",
       "reauth_fallback_served_no_link": "One note: {0} is still syncing for now, but your {0} sign-in has expired. Sign in to {0} again from your settings to keep it that way.",
       "reauth_oauth_served": "One note: your {0} connection has expired, so what I just showed you comes from your other connected accounts. {0} now connects through its official sign-in: connect it here (link valid for 1 hour):\n\n{1}\n\nOnce connected, ask me again.",
@@ -5058,6 +5064,11 @@
       "privacyLink": "Garmin's privacy policy",
       "continue": "Continue"
     },
+    "garminRelayConsent": {
+      "title": "Your Garmin workouts",
+      "intro": "Workouts a Garmin device records that reach Dravr through this service need your consent before an AI agent reads them. You can connect without ticking the box and change it at any time in Privacy & Data.",
+      "aiLabel": "Let my AI agent read the workouts my Garmin device records"
+    },
     "transferConsent": {
       "title": "Workouts sent to your services",
       "blurb": "Some services can receive the workouts your agent plans. Withdrawing stops sending at once; nothing else changes.",
@@ -5346,7 +5357,7 @@
     },
     "settings": {
       "title": "Routines",
-      "description": "What Dravr does on its own, on a schedule. To add one, ask in chat.",
+      "description": "What Dravr does on its own, on a schedule or after an activity. To add one, ask in chat.",
       "activeCount": "{{active}} of {{max}} active",
       "loading": "Loading your routines",
       "loadFailed": "Couldn’t load your routines.",
@@ -5474,6 +5485,21 @@
         "turned_off": "Done. Unusual breaks is off, and Dravr no longer reads your pattern for it.",
         "kept_on": "It stays on.",
         "coached": "This one is for athletes who train without a human coach on Dravr. You share your training with one. Whether they are told about unusual breaks is your choice, in that group’s settings."
+      }
+    },
+    "change": {
+      "card": {
+        "lead": "I’ve written to you for “{0}” {1} times since you last wrote to me.",
+        "how": "If another time or fewer days would suit you better, tell me and I’ll redraft it. Otherwise it’s one tap.",
+        "how_event": "If it should run after different activities, tell me and I’ll redraft it. Otherwise it’s one tap.",
+        "pause": "Pause it",
+        "keep": "Keep it",
+        "delete": "Delete it",
+        "paused": "Done. “{0}” is paused. You can turn it back on in Settings, under Routines.",
+        "deleted": "Done. “{0}” is deleted. Ask me if you want it back.",
+        "kept": "It stays as it is. I won’t ask about this one again.",
+        "already_paused": "“{0}” is already paused.",
+        "expired": "That card has expired. You can still pause, change or delete it in Settings, under Routines."
       }
     }
   },
@@ -6302,6 +6328,14 @@
         "subtitleRoom": "you, {{name}} and {{agent}}",
         "subtitlePrivate": "you and {{agent}} · about {{name}}",
         "openFailed": "{{name}}'s room couldn't be opened."
+      },
+      "draft": {
+        "title": "Proposed changes for {{name}}",
+        "publish": "Propose to {{name}}",
+        "later": "Later",
+        "setAside": "Set aside · {{name}}'s plan stays as it is.",
+        "publishFailed": "Nothing was sent to {{name}}.",
+        "laterFailed": "The proposal couldn't be set aside."
       }
     }
   },

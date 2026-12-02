@@ -73,8 +73,8 @@ mcp_resource_url = "https://mcp.dravr.ai/mcp"
 # its own below), and the image ships none (db083300b). Neither reason holds
 # now; what remains on this CPU is the chat turns and any LLM runtime the chain
 # runs in-pod. Whether that fits 1 vCPU is unmeasured, so the
-# value stands until a turn-latency check on 1 vCPU says otherwise. cpu_idle stays
-# false (ADR-019, whose reopen trigger fired on 2026-10-19 — see main.tf).
+# value stands until a turn-latency check on 1 vCPU says otherwise. Billing is
+# request-based (cpu_idle = true, ADR-037 — see main.tf).
 backend_cpu    = "2"
 backend_memory = "2Gi"
 # Scale to zero when idle. A warm floor (min=1) combined with cpu_idle=false
@@ -104,7 +104,7 @@ backend_min_instances = 0
 # bigger tier (carnet#1129, see the pool block in main.tf). With
 # concurrency=80 a single pod absorbs a whole user's ~13-request dashboard load
 # (one user = one pod), so 3 pods is ample at dev scale — it caps concurrent
-# coaching turns (ACP-mutex-serialized, 1 per pod) at 3 (was 15, which combined
+# coaching turns (serialized per pod) at 3 (was 15, which combined
 # with concurrency=1 fed the connection-slot herd).
 backend_max_instances = 3
 
@@ -206,6 +206,13 @@ backend_photograveur = true
 # ignores image changes), so a fixed tag here would only describe the first revision
 # ever created while claiming to govern the service.
 photograveur_image = "northamerica-northeast1-docker.pkg.dev/dravr-artifacts/dravr-images/photograveur:latest"
+
+# Self-hosted Overpass for route discovery (carnet#1940): min=0, cpu_idle=true,
+# no probe or scheduler traffic, so ~$0 idle. backend_overpass makes the API ask
+# it before the public instances; rollback = set backend_overpass false + apply.
+enable_overpass_service = true
+backend_overpass        = true
+overpass_image          = "northamerica-northeast1-docker.pkg.dev/dravr-artifacts/dravr-images/overpass:latest"
 
 # Cloud Trace: off (no spend yet, few users). Flip to true + apply to add the
 # OpenTelemetry Collector sidecar, the Telemetry/Cloud Trace APIs and the

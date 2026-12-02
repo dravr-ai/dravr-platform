@@ -26,7 +26,14 @@
 //! before it runs and deleted when it lands; a row whose lease lapsed is one
 //! the [`crate::memory_extraction_resume`] sweep re-runs on whichever
 //! instance is alive.
+//!
+//! The row is the turn's whole post-turn learning: its facts, and, when
+//! [`ExtractionJobPayload::capture_advice`] is set, the advice the reply gave
+//! (see [`crate::advice_capture`]). Under a CPU-throttled idle instance the
+//! turn's own run can stall the moment the turn's request ends; the row then
+//! lands through the sweep, minutes later rather than never (carnet#1352).
 
+use dravr_tronc::dates::Timestamp;
 use pierre_core::transport::{Transport, TransportPolicy};
 use std::fmt;
 use std::fmt::Write as _;
@@ -36,8 +43,7 @@ use std::time::Duration;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{ConversationTurnId, Pillar, TenantId};
 use pierre_database::repositories::{
-    HarnessMemoryRepository, MemoryExtractionJobRepository, MergeUserFactParams,
-    UpsertUserFactParams,
+    HarnessMemoryRepository, MergeUserFactParams, UpsertUserFactParams,
 };
 use pierre_llm::call_record::{complete_recorded, LlmCallRecorder};
 use pierre_llm::stage::LlmStage;
@@ -48,7 +54,6 @@ use pierre_memory::{
 use pierre_providers::ai_scope;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
-use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
 
 use crate::llm_usage_recorder::{LlmUsageSink, UsageRepoCallRecorder};
@@ -972,15 +977,22 @@ pub struct ExtractionJobPayload {
     /// before it was carried.
     #[serde(default)]
     pub consent_withheld: Option<Vec<String>>,
+    /// The reply is advice the agent gave this athlete: the job also captures
+    /// it as pending playbook advice, after the facts (carnet#1352). Absent
+    /// from a row queued before advice rode the job, whose advice was
+    /// captured apart from it.
+    #[serde(default)]
+    pub capture_advice: bool,
 }
 
 impl ExtractionJobPayload {
-    /// The `llm_usage` recorder for this job's extraction call, billed under
+    /// The `llm_usage` recorder for this job's `stage` call, billed under
     /// `usage_tenant_id`.
     fn recorder(
         &self,
         usage: &LlmUsageSink,
         usage_tenant_id: TenantId,
+        stage: LlmStage,
     ) -> Arc<dyn LlmCallRecorder> {
         Arc::new(UsageRepoCallRecorder::new(
             usage.clone(),
@@ -988,7 +1000,7 @@ impl ExtractionJobPayload {
             self.user_id.clone(),
             self.conversation_id.clone(),
             self.turn_id.unwrap_or_else(ConversationTurnId::nil),
-            LlmStage::MemoryExtraction.call_type(),
+            stage.call_type(),
         ))
     }
 
@@ -1035,129 +1047,16 @@ pub struct SpawnedExtractionRequest {
     pub usage_tenant_id: TenantId,
     /// The extraction itself, as the job row records it.
     pub payload: ExtractionJobPayload,
-}
-
-/// Run one owed extraction to the end, inside the process-wide bound.
-///
-/// Waits for a permit when `MAX_CONCURRENT_EXTRACTIONS` runs are already
-/// in flight, then extracts and persists. This is the one body both the
-/// turn-spawned run and the resume sweep execute, so a job runs the same
-/// way whichever instance picks it up.
-///
-/// # Errors
-///
-/// A provider that could not be called, a persistence failure, or a closed
-/// semaphore (shutdown). Every one leaves the job runnable, so the caller
-/// must keep the row for the sweep rather than finish it.
-///
-/// The extraction call writes its own `llm_usage` row through `usage`,
-/// typed [`LlmStage::MemoryExtraction`], keyed on the payload's turn and
-/// billed under the job's usage tenant.
-pub async fn run_extraction_job(
-    memory_repo: &dyn HarnessMemoryRepository,
-    jobs: &dyn MemoryExtractionJobRepository,
-    usage: &LlmUsageSink,
-    chat_provider: &ChatProvider,
-    dedup: DedupConfig,
-    system_prompt: &str,
-    job: &SpawnedExtractionRequest,
-) -> AppResult<()> {
-    let permit = EXTRACTION_PERMITS.acquire().await.map_err(|_| {
-        AppError::resource_unavailable(
-            "memory extraction permits are closed; the process is shutting down",
-        )
-    })?;
-    let recorder = job.payload.recorder(usage, job.usage_tenant_id);
-    let result = extract_and_count(
-        memory_repo,
-        chat_provider,
-        system_prompt,
-        &job.payload.as_request(job.tenant_id, &recorder),
-        dedup,
-    )
-    .await;
-    record_extraction_run(jobs, job.tenant_id, &result).await;
-    let outcome = result?.owed()?;
-    debug!(
-        raw = outcome.raw_count,
-        persisted = outcome.persisted.len(),
-        "memory extraction job complete"
-    );
-    drop(permit);
-    Ok(())
+    /// When the turn came to owe the job: the row's creation stamp, and the
+    /// instant any advice the job captures was given. `Timestamp::now()` on
+    /// the turn; the row's `created_at_ms` on the resume sweep.
+    pub recorded_at: Timestamp,
 }
 
 /// The job and run ledger an extraction writes as it starts, runs and lands.
 mod ledger;
 pub(crate) use ledger::keep_extraction_lease;
-use ledger::{finish_extraction_job, record_extraction_job, record_extraction_run};
 
-/// Fire-and-forget memory extraction.
-///
-/// Records the extraction in the job ledger, then spawns a tokio task that
-/// runs the extraction prompt against the supplied [`ChatProvider`] (the
-/// platform's shared singleton, so this task reuses the warm `copilot --acp`
-/// subprocess instead of spawning a fresh one per extraction), persists the
-/// resulting facts and deletes the row. Logs and swallows every error —
-/// extraction never blocks a turn — but a failed run leaves its row on
-/// file, so the resume sweep retries it once the lease lapses. This is the
-/// canonical entry point used by the messaging dispatch path after a turn
-/// has been persisted.
-///
-/// The row is written before the task exists, so a turn that has returned
-/// has its extraction on file whatever happens to this instance next. A row
-/// that could not be written is logged and the run happens unrecorded,
-/// exactly as it did before the ledger existed.
-///
-/// With `chat_provider: None` nothing can run the extraction, here or in
-/// the sweep, so the row is recorded and finished at once rather than left
-/// for a sweep that could never take it.
-///
-/// The returned [`JoinHandle`] completes when the spawned run has settled.
-/// The turn path discards it — the run is fire-and-forget by design and a
-/// panic in it is printed by the default hook — while a test awaits it to
-/// observe the ledger after the run.
-pub async fn spawn_extract_for_turn(
-    memory_repo: Arc<dyn HarnessMemoryRepository>,
-    jobs: Arc<dyn MemoryExtractionJobRepository>,
-    usage: LlmUsageSink,
-    chat_provider: Option<Arc<ChatProvider>>,
-    dedup: DedupConfig,
-    system_prompt: String,
-    req: SpawnedExtractionRequest,
-) -> JoinHandle<()> {
-    let job_id = record_extraction_job(jobs.as_ref(), &req).await;
-    tokio::spawn(async move {
-        // Singleton-only — no per-call ChatProvider::from_chain() fallback.
-        // Background memory extraction is best-effort: if the singleton
-        // wasn't wired (test fixture without it, or production startup
-        // failed to build it), skip cleanly instead of spawning a fresh
-        // `copilot --acp` subprocess per extraction.
-        let Some(provider) = &chat_provider else {
-            debug!("memory extraction skipped: no chat_provider singleton wired");
-            finish_extraction_job(jobs.as_ref(), job_id.as_ref()).await;
-            return;
-        };
-        // The row stays leased exactly as long as the run is alive.
-        let renewal = keep_extraction_lease(Arc::clone(&jobs), job_id.clone());
-        let run = run_extraction_job(
-            memory_repo.as_ref(),
-            jobs.as_ref(),
-            &usage,
-            provider,
-            dedup,
-            &system_prompt,
-            &req,
-        )
-        .await;
-        drop(renewal);
-        match run {
-            Ok(()) => finish_extraction_job(jobs.as_ref(), job_id.as_ref()).await,
-            Err(e) => error!(
-                error = %e,
-                job_id = job_id.as_ref().map_or("unrecorded", |lease| lease.id.as_str()),
-                "background memory extraction failed; its job row waits for the resume sweep"
-            ),
-        }
-    })
-}
+/// The one body a learning job runs, from the turn or from the resume sweep.
+mod job_runner;
+pub use job_runner::{run_extraction_job, spawn_extract_for_turn, AdviceSink, ExtractionJobRunner};

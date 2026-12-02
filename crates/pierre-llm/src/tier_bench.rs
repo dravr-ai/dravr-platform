@@ -19,10 +19,15 @@
 //! the chain and by the tool loops until it answers the probe again.
 //!
 //! A benched tier sits in the chain's quota cooldown book for
-//! [`BENCH_WINDOW`], which is the mechanism every route already honours. The
-//! recovery tick re-asks the benched tiers every [`BENCH_REPROBE_INTERVAL`],
-//! well inside that window, and renews it while they stay dead. Nothing here
-//! asks a tier that is not benched, so a healthy chain costs no probe.
+//! [`BENCH_WINDOW`], which is the mechanism every route already honours.
+//! While the chain reads `Unhealthy`, the turn gate's recovery pass re-asks
+//! the benched tiers, at most once per [`BENCH_REPROBE_INTERVAL`] and inside
+//! the turn that claimed it (no timer: under Cloud Run's `cpu_idle` a timer
+//! gets no CPU between requests, carnet#1352), and renews the window of each
+//! that stays dead. Under a `Healthy` chain a benched tier comes back when its
+//! window runs out and a real turn asks it; one still dead is benched again by
+//! that turn's own second opinion. Nothing here asks a tier that is not
+//! benched, so a healthy chain costs no probe.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -30,16 +35,16 @@ use std::time::Duration;
 
 use crate::{ChatMessage, ChatRequest};
 
-/// How long one bench keeps a tier passed over. Three recovery ticks: a tick
+/// How long one bench keeps a tier passed over. Three recovery passes: a pass
 /// that runs late still finds the tier inside its window.
 pub(crate) const BENCH_WINDOW: Duration = Duration::from_mins(15);
 
-/// How often the benched tiers are asked again.
+/// The minimum spacing between two recovery passes the turn gate runs.
 pub const BENCH_REPROBE_INTERVAL: Duration = Duration::from_mins(5);
 
 const _: () = assert!(
     BENCH_WINDOW.as_secs() >= BENCH_REPROBE_INTERVAL.as_secs() * 2,
-    "code bug: a bench window shorter than two recovery ticks lets a dead tier back into the chain when one tick runs late"
+    "code bug: a bench window shorter than two recovery passes lets a dead tier back into the chain when one pass runs late"
 );
 
 /// The probe's request: one user message, "ping", temperature 0, no output

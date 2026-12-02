@@ -33,7 +33,7 @@
 use std::collections::BTreeSet;
 
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_CHECK_IN_ANSWER_DETAILED, KEY_CHECK_IN_ANSWER_FATIGUE,
     KEY_CHECK_IN_ANSWER_PAIN_OR_ILL, KEY_CHECK_IN_ANSWER_PLAN_OK, KEY_CHECK_IN_ENERGY_HIGH,
@@ -230,6 +230,8 @@ pub(crate) async fn propose_for_answer(
             findings: None,
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
+            stored_as: StoredAs::Turn,
+            closing: None,
         })
         .await;
     let proposed = posted.is_ok();
@@ -460,7 +462,7 @@ async fn tell_coaches(
             );
         }
         if told.insert(coach.id) {
-            push_coach(resources, coach.id, group, athlete.user_id, &athlete_name);
+            push_coach(resources, coach.id, group, athlete.user_id, &athlete_name).await;
         }
     }
     told.len()
@@ -557,7 +559,7 @@ async fn post_coach_notice(
 
 /// Push `coach_id` the alert about `athlete_id`, under `group`'s tenant.
 #[cfg(feature = "client-notifications")]
-fn push_coach(
+async fn push_coach(
     resources: &ServerContext,
     coach_id: Uuid,
     group: &CoachingGroup,
@@ -577,12 +579,13 @@ fn push_coach(
         PushTenantId(tenant),
         athlete_id,
         athlete_name,
-    );
+    )
+    .await;
 }
 
 /// Without notifications compiled in, the coach reads the notice in the app.
 #[cfg(not(feature = "client-notifications"))]
-const fn push_coach(
+async fn push_coach(
     _resources: &ServerContext,
     _coach_id: Uuid,
     _group: &CoachingGroup,

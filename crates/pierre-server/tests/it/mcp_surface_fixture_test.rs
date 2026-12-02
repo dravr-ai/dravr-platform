@@ -39,8 +39,9 @@
 //! `Tool::def_hash` of its own definition.
 //!
 //! The contremaitre description overlay starts empty and is only filled when
-//! `CONTREMAITRE_REPO` is set, so these are the compiled-in descriptions — the
-//! same parity rule as the SDK type regeneration.
+//! the context is handed a contremaitre config, which a test context never is
+//! (carnet#1788), so these are the compiled-in descriptions — the same parity
+//! rule as the SDK type regeneration.
 //!
 //! After an intended change, regenerate and review the diff:
 //!

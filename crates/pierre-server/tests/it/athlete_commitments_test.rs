@@ -13,7 +13,8 @@ use pierre_core::transport::TransportPolicy;
 use std::sync::Arc;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
-use pierre_database::repositories::SweptVerdict;
+use pierre_database::backends::factory::{Database, DatabaseBackend};
+use pierre_database::repositories::{SweptVerdict, Unfinished};
 use pierre_database::RepositoryRegistry;
 use pierre_memory::commitments::{Commitment, CommitmentOutcome, CommitmentStatus};
 
@@ -49,6 +50,29 @@ fn commitment(
         updated_at: now,
         transport_policy: TransportPolicy::AnyTransport,
         ai_consent_sources: Vec::new(),
+    }
+}
+
+/// When the row says its verdict reached the athlete, in epoch seconds. Read
+/// by SQL: no repository read returns a commitment once it is reported or
+/// expired.
+async fn reported_at(db: &Database, tenant: &str, id: &str) -> Option<i64> {
+    const SQL: &str =
+        "SELECT reported_at FROM athlete_commitments WHERE tenant_id = $1 AND id = $2";
+    match db.backend() {
+        DatabaseBackend::SQLite(inner) => sqlx::query_scalar(SQL)
+            .bind(tenant)
+            .bind(id)
+            .fetch_one(inner.pool())
+            .await
+            .unwrap(),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(inner) => sqlx::query_scalar(SQL)
+            .bind(tenant)
+            .bind(id)
+            .fetch_one(inner.pool())
+            .await
+            .unwrap(),
     }
 }
 
@@ -174,7 +198,7 @@ async fn due_scan_returns_only_closed_windows_oldest_first() {
 
     let due = repos
         .commitments
-        .due_commitments(Timestamp::now().epoch_seconds(), 50)
+        .due_commitments_of("t1", "u1", Timestamp::now().epoch_seconds(), 50)
         .await
         .unwrap();
     assert_eq!(due.len(), 2, "a future window is not due");
@@ -209,13 +233,17 @@ async fn recording_a_verdict_moves_it_out_of_the_due_scan() {
     assert_eq!(
         repos
             .commitments
-            .due_commitments(Timestamp::now().epoch_seconds(), 50)
+            .due_commitments_of("t1", "u1", Timestamp::now().epoch_seconds(), 50)
             .await
             .unwrap(),
         []
     );
 
-    let pending = repos.commitments.unreported_commitments(50).await.unwrap();
+    let pending = repos
+        .commitments
+        .unreported_commitments_of("t1", "u1", 50)
+        .await
+        .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].outcome, Some(CommitmentOutcome::Partial));
     assert_eq!(pending[0].completed_sessions, Some(2));
@@ -262,7 +290,11 @@ async fn a_racing_second_sweep_writes_nothing() {
         "the status predicate makes the second write a no-op, not an overwrite"
     );
 
-    let pending = repos.commitments.unreported_commitments(50).await.unwrap();
+    let pending = repos
+        .commitments
+        .unreported_commitments_of("t1", "u1", 50)
+        .await
+        .unwrap();
     assert_eq!(pending[0].outcome, Some(CommitmentOutcome::Met));
     assert_eq!(pending[0].completed_sessions, Some(3));
 }
@@ -288,12 +320,20 @@ async fn reporting_is_single_shot_and_recorded() {
         .await
         .unwrap();
 
-    assert!(repos
-        .commitments
-        .last_commitment_report("t1", "u1")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        repos
+            .commitments
+            .unfinished_commitments("t1", "u1")
+            .await
+            .unwrap()
+            .labeled,
+        "a labeled verdict waits for the athlete's routine"
+    );
+    assert_eq!(
+        reported_at(&db, "t1", &c.id).await,
+        None,
+        "a verdict that is only labeled has reached nobody yet"
+    );
 
     let at = Timestamp::now();
     assert!(repos
@@ -311,18 +351,26 @@ async fn reporting_is_single_shot_and_recorded() {
     );
 
     assert_eq!(
-        repos.commitments.unreported_commitments(50).await.unwrap(),
+        repos
+            .commitments
+            .unreported_commitments_of("t1", "u1", 50)
+            .await
+            .unwrap(),
         []
     );
     assert_eq!(
         repos
             .commitments
-            .last_commitment_report("t1", "u1")
+            .unfinished_commitments("t1", "u1")
             .await
-            .unwrap()
-            .map(Timestamp::epoch_seconds),
+            .unwrap(),
+        Unfinished::default(),
+        "a reported verdict leaves nothing for the athlete's routine to count or say"
+    );
+    assert_eq!(
+        reported_at(&db, "t1", &c.id).await,
         Some(at.epoch_seconds()),
-        "the cadence cap can see when this athlete last heard from us"
+        "the row records when this athlete heard their verdict"
     );
 }
 
@@ -351,7 +399,7 @@ async fn cancelling_removes_it_from_every_scan() {
     assert_eq!(
         repos
             .commitments
-            .due_commitments(Timestamp::now().epoch_seconds(), 50)
+            .due_commitments_of("t1", "u1", Timestamp::now().epoch_seconds(), 50)
             .await
             .unwrap(),
         []
@@ -393,17 +441,26 @@ async fn expiring_closes_a_verdict_that_never_landed() {
         .await
         .unwrap());
     assert_eq!(
-        repos.commitments.unreported_commitments(50).await.unwrap(),
-        []
-    );
-    assert!(
         repos
             .commitments
-            .last_commitment_report("t1", "u1")
+            .unreported_commitments_of("t1", "u1", 50)
             .await
-            .unwrap()
-            .is_none(),
-        "an expired verdict never reached the athlete, so it must not spend their cadence"
+            .unwrap(),
+        []
+    );
+    assert_eq!(
+        repos
+            .commitments
+            .unfinished_commitments("t1", "u1")
+            .await
+            .unwrap(),
+        Unfinished::default(),
+        "an expired verdict is neither waiting nor due: the athlete's routine can rest"
+    );
+    assert_eq!(
+        reported_at(&db, "t1", &c.id).await,
+        None,
+        "an expired verdict never reached the athlete, so the row records no delivery"
     );
 }
 
@@ -497,7 +554,7 @@ async fn consent_sources_round_trip_and_a_verdict_adds_its_own() {
     repos.commitments.insert_commitment(&c).await.unwrap();
     let due = repos
         .commitments
-        .due_commitments(Timestamp::now().epoch_seconds(), 50)
+        .due_commitments_of("t1", "u1", Timestamp::now().epoch_seconds(), 50)
         .await
         .unwrap();
     assert_eq!(due[0].ai_consent_sources, vec!["whoop".to_owned()]);
@@ -516,9 +573,99 @@ async fn consent_sources_round_trip_and_a_verdict_adds_its_own() {
         })
         .await
         .unwrap());
-    let labeled = repos.commitments.unreported_commitments(50).await.unwrap();
+    let labeled = repos
+        .commitments
+        .unreported_commitments_of("t1", "u1", 50)
+        .await
+        .unwrap();
     assert_eq!(
         labeled[0].ai_consent_sources,
         vec!["garmin".to_owned(), "whoop".to_owned()]
+    );
+}
+
+/// The routine engine reads one athlete at a time: their due commitments,
+/// their waiting verdicts and what they have left never include another
+/// athlete's, nor the same athlete's in another tenant.
+#[tokio::test]
+async fn one_athletes_due_commitments_never_include_anothers_or_another_tenants() {
+    let db = create_test_db().await;
+    let repos: Arc<RepositoryRegistry> = Arc::clone(db.repositories());
+    let now = Timestamp::now();
+    let mine = commitment("t1", "u1", Some("run"), 3, -1);
+    let theirs = commitment("t1", "u2", Some("ride"), 2, -1);
+    let elsewhere = commitment("t2", "u1", Some("swim"), 1, -1);
+    let later = commitment("t1", "u1", Some("ride"), 2, 7);
+    for c in [&mine, &theirs, &elsewhere, &later] {
+        repos.commitments.insert_commitment(c).await.unwrap();
+    }
+
+    let due = repos
+        .commitments
+        .due_commitments_of("t1", "u1", now.epoch_seconds(), 50)
+        .await
+        .unwrap();
+    assert_eq!(
+        due.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        [mine.id.as_str()],
+        "bug: one athlete's due commitments include another's, another tenant's, or one not due"
+    );
+    let left = repos
+        .commitments
+        .unfinished_commitments("t1", "u1")
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            left.next_window_end.map(Timestamp::epoch_seconds),
+            left.labeled
+        ),
+        (Some(mine.window_end.epoch_seconds()), false),
+        "bug: the earliest open window is not this athlete's own"
+    );
+
+    // Another athlete's verdict is labeled: it is not this one's to hear.
+    repos
+        .commitments
+        .record_commitment_verdict(&SweptVerdict {
+            tenant_id: "t1",
+            commitment_id: &theirs.id,
+            outcome: CommitmentOutcome::Met,
+            completed_sessions: 2,
+            at: now,
+            transport_policy: TransportPolicy::AnyTransport,
+            ai_consent_sources: &[],
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        repos
+            .commitments
+            .unreported_commitments_of("t1", "u1", 50)
+            .await
+            .unwrap(),
+        [],
+        "bug: one athlete's waiting verdicts include another's"
+    );
+    assert!(
+        !repos
+            .commitments
+            .unfinished_commitments("t1", "u1")
+            .await
+            .unwrap()
+            .labeled,
+        "bug: another athlete's verdict reads as waiting for this one"
+    );
+    let mut athletes = repos
+        .commitments
+        .athletes_with_unfinished_commitments()
+        .await
+        .unwrap();
+    athletes.sort();
+    let named = |tenant: &str, user: &str| (tenant.to_owned(), user.to_owned());
+    assert_eq!(
+        athletes,
+        [named("t1", "u1"), named("t1", "u2"), named("t2", "u1")],
+        "bug: the reconcile's scan misses an athlete, or names one twice"
     );
 }

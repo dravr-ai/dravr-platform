@@ -111,7 +111,7 @@ set -euo pipefail
 # The fixed dev Cloud Run services; the labelled session-read services are discovered
 # beside them (see the header). Every deploy workflow reaches both through this
 # script, and the test harness pins which jobs must call it.
-DEV_SERVICE_SUFFIXES=(api frontend photograveur sciotte)
+DEV_SERVICE_SUFFIXES=(api frontend photograveur sciotte overpass)
 # The label every session-read service carries (infra/environments/dev), read and
 # sign-in alike. deploy-satellite-cloud-run.yml's `also_label` deploys the same
 # set, so the two must name the same label: a service it deploys that this
@@ -119,8 +119,10 @@ DEV_SERVICE_SUFFIXES=(api frontend photograveur sciotte)
 DISCOVERY_LABEL_KEY="component"
 DISCOVERY_LABEL_VALUE="sciotte"
 
-# The dev Cloud SQL instance every service above shares, named from the same
-# prefix as the services (infra/modules/database). It is a db-f1-micro:
+# The dev Cloud SQL instance, named from the same prefix as the services
+# (infra/modules/database). The API connects to it (with its seed and SQL
+# client jobs); the other services do not, but their rollouts are serialised
+# beside the API's all the same. It is a db-f1-micro:
 # max_connections 25, of which 3 are reserved for superusers, so 22 slots serve
 # the app.
 DEV_CLOUD_SQL_SUFFIX="postgres"

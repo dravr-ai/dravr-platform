@@ -25,8 +25,9 @@ use crate::services::platform_post::PlatformPost;
 #[cfg(feature = "client-notifications")]
 use crate::services::session_landed::SessionDigest;
 use crate::services::session_landed::SessionLandedRouter;
+use crate::services::session_landing_jobs::LandingJobs;
 use crate::services::turn_lifecycle::InFlightTurns;
-use crate::services::turn_runner::TurnRunner;
+use crate::services::turn_runner::{turn_watchdog, TurnRunner};
 use pierre_auth::admin::jwks::{load_or_store_first_keypair, JwksManager};
 use pierre_auth::auth::AuthManager;
 use pierre_auth::dpop::DpopProofs;
@@ -73,6 +74,7 @@ use pierre_commands::{
     timezone::TimezoneHandler,
     CommandHandler, CommandHandlerRegistry,
 };
+use pierre_config::api_providers::ExternalServicesConfig;
 use pierre_config::environment::ServerConfig;
 use pierre_contremaitre::cageux_config::CageuxConfigRegistry;
 use pierre_contremaitre::harness_config_registry::HarnessConfigRegistry;
@@ -87,15 +89,18 @@ use pierre_services::originals_bundle::OriginalsBundleService;
 use pierre_services::provider_purge::ProviderPurgeService;
 
 use crate::mcp::tool_selection::start_tool_def_hash_task;
+use dravr_arpenteur::OwnOverpass;
 #[cfg(feature = "slash-commands")]
 use dravr_canot::commands::CommandRegistry;
 #[cfg(feature = "client-messaging")]
 use dravr_canot::ChannelRegistry;
+use dravr_tronc::iam::IdTokenSource;
 use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
 use pierre_core::billing::dummy::DummyProvider;
 use pierre_core::constants::oauth_providers;
 use pierre_core::errors::AppResult;
 use pierre_core::http_client::api_inner_client;
+use pierre_core::redaction;
 use pierre_database::backends::factory::Database;
 #[cfg(feature = "client-notifications")]
 use pierre_database::backends::factory::DatabaseBackend;
@@ -314,8 +319,8 @@ impl ServerContext {
         // Falls back to compile-time defaults if the row is absent or invalid;
         // the chat pipeline reads compaction + Tier 6 guardrails through this
         // registry, `PUT /admin/settings/harness` calls `install` on it after
-        // persisting a new document, and `start_settings_poll` keeps every other
-        // instance converged on the row.
+        // persisting a new document, and `SettingsFreshness` keeps every other
+        // instance converged on the row, re-read by the first request past its bound.
         let harness_config_registry =
             Arc::new(HarnessConfigRegistry::from_database(&database_arc).await);
 
@@ -324,7 +329,7 @@ impl ServerContext {
         // Every dispatch point reads the effective Arc<Guardian> through the
         // ServerContext ToolRuntime override, `PUT /admin/settings/guardian` calls
         // `install` on it after persisting a new document, and
-        // `start_settings_poll` keeps every other instance converged on the row.
+        // `SettingsFreshness` keeps every other instance converged on the row.
         let guardian_config_registry =
             Arc::new(GuardianConfigRegistry::from_database(&database_arc).await);
 
@@ -536,7 +541,6 @@ impl ServerContext {
             &repos,
             &contremaitre_messaging_strings_registry,
             &persona_contract_registry,
-            &turns,
             #[cfg(feature = "client-messaging")]
             &channel_adapters,
         ));
@@ -666,6 +670,7 @@ impl ServerContext {
             weather: Arc::new(WeatherClients::new(
                 common.config.fitness.weather_api.as_ref(),
             )),
+            own_overpass: Self::build_own_overpass(&common.config.external_services),
             #[cfg(feature = "health-sync")]
             sync_orchestrator: Some(sync_orchestrator),
             #[cfg(feature = "health-sync")]
@@ -713,7 +718,7 @@ impl ServerContext {
             base_url,
             Arc::clone(&channel_adapters),
             // The in-app arm's ping. Cloned from the already-assembled common
-            // slice, the same handle the commitment sweep is given.
+            // slice, the same handle a commitment verdict's reporter is given.
             #[cfg(feature = "client-notifications")]
             common.notification_service.clone(),
         ));
@@ -721,15 +726,26 @@ impl ServerContext {
         // Where a live write's landing goes. Built here, in every build and
         // every test resource, so a landing always reaches the per-session
         // digest; the routine engine, which runs the landing post, is
-        // layered on post-`Arc` by `install_routine_engine`.
+        // layered on post-`Arc` by `install_routine_engine`. Each landing is
+        // recorded in the ledger before the write returns and run through
+        // the turn runner (carnet#1352).
+        let landing_jobs = LandingJobs::new(
+            Arc::clone(&common.repos.session_landing_jobs),
+            Arc::clone(&common.turn_runner),
+            Arc::clone(&common.turns),
+            turn_watchdog(&common.config.timeouts),
+        );
         #[cfg(feature = "client-notifications")]
-        let session_landed = Arc::new(SessionLandedRouter::with_digest(SessionDigest {
-            repos: common.repos.clone(),
-            notifications: common.notification_service.clone(),
-            strings: contremaitre_messaging_strings_registry.clone(),
-        }));
+        let session_landed = SessionLandedRouter::new(
+            landing_jobs,
+            Some(SessionDigest {
+                repos: common.repos.clone(),
+                notifications: common.notification_service.clone(),
+                strings: contremaitre_messaging_strings_registry.clone(),
+            }),
+        );
         #[cfg(not(feature = "client-notifications"))]
-        let session_landed = Arc::new(SessionLandedRouter::default());
+        let session_landed = SessionLandedRouter::new(landing_jobs);
 
         let mcp = super::slices::McpSlice {
             tool_registry,
@@ -801,6 +817,27 @@ impl ServerContext {
             })
             .ok()
             .map(Arc::new)
+    }
+
+    /// Dravr's own Overpass instance, from `OVERPASS_SELF_HOSTED_URL` and
+    /// `OVERPASS_SELF_HOSTED_AUDIENCE` (carnet#1940), or `None` when the
+    /// deployment runs none and route discovery walks the public instances.
+    ///
+    /// One identity-token source for the process: a token is minted once an
+    /// hour, not once per route search. No audience sends no token, the shape
+    /// of a loopback instance.
+    fn build_own_overpass(services: &ExternalServicesConfig) -> Option<OwnOverpass> {
+        let origin = services.overpass_self_hosted_url.clone()?;
+        let id_tokens = services
+            .overpass_self_hosted_audience
+            .as_ref()
+            .map(|audience| Arc::new(IdTokenSource::new(audience, api_inner_client().clone())));
+        info!(
+            origin = %redaction::redact_url(&origin),
+            authenticated = id_tokens.is_some(),
+            "Route discovery asks Dravr's own Overpass instance first"
+        );
+        Some(OwnOverpass { origin, id_tokens })
     }
 
     /// Load messaging slash-command definitions and register their handlers.
@@ -908,25 +945,22 @@ impl ServerContext {
     /// verdicts until `FeatureKey::PersonaNotificationPolicy` arms it), so no
     /// call site can route around the contract's notification promise.
     ///
-    /// Every trigger dispatch is spawned onto `turns`' tracker, so the
-    /// shutdown drain awaits a notification fired just before SIGTERM the way
-    /// it awaits a turn, instead of the runtime's teardown cutting it.
+    /// Every trigger awaits its dispatch inside the request, delivery or turn
+    /// that raised it, so the shutdown drain covers a notification the way it
+    /// covers the work that fired it (carnet#1352).
     #[cfg(feature = "client-notifications")]
     fn create_notification_service(
         database: &Arc<Database>,
         repos: &Arc<RepositoryRegistry>,
         messaging_strings: &Arc<MessagingStringsRegistry>,
         persona_contracts: &Arc<PersonaContractRegistry>,
-        turns: &InFlightTurns,
         #[cfg(feature = "client-messaging")] channel_adapters: &Arc<dyn ChannelAdapterFactory>,
     ) -> Arc<NotificationService> {
         let service = match database.backend() {
-            DatabaseBackend::SQLite(db) => {
-                NotificationService::from_sqlite(db.pool().clone(), turns.tracker())
-            }
+            DatabaseBackend::SQLite(db) => NotificationService::from_sqlite(db.pool().clone()),
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(db) => {
-                NotificationService::from_postgres(db.pool().clone(), turns.tracker())
+                NotificationService::from_postgres(db.pool().clone())
             }
         };
         #[cfg(feature = "client-messaging")]

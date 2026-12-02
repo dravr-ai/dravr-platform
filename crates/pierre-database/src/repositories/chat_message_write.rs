@@ -1,26 +1,31 @@
 // ABOUTME: A chat row written with the member reads it carries and the conversation's touch, in one transaction
-// ABOUTME: The body behind ChatRepository::add_message and add_message_about, emitted per backend inside impl_chat_repository!
+// ABOUTME: The body behind ChatRepository::add_message, add_message_about and add_fenced_message_about, per backend
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 /// Emit the message write for one backend type: the body behind
-/// [`ChatRepository::add_message`] and [`ChatRepository::add_message_about`].
+/// [`ChatRepository::add_message`], [`ChatRepository::add_message_about`] and
+/// [`ChatRepository::add_fenced_message_about`].
 /// Invoked inside `impl_chat_repository!`, whose shell must `use` the
 /// statements it names unqualified.
 ///
 /// [`ChatRepository::add_message`]: super::chat::ChatRepository::add_message
 /// [`ChatRepository::add_message_about`]: super::chat::ChatRepository::add_message_about
+/// [`ChatRepository::add_fenced_message_about`]: super::chat::ChatRepository::add_fenced_message_about
 macro_rules! impl_chat_message_write {
     ($ty:ty, $ids:ident, $begin:literal) => {
         impl $ty {
             /// Write the row, the members it is about and the conversation's
-            /// touch in one transaction.
+            /// touch in one transaction; behind `fence`, only while its run
+            /// still holds the recorded turn's row. `None`, writing nothing,
+            /// when it no longer does.
             async fn insert_message(
                 &self,
                 params: &AddMessageParams<'_>,
                 carried: &[CarriedRead],
-            ) -> AppResult<MessageRecord> {
+                fence: Option<&$crate::repositories::resumable_turns::ReplyFence<'_>>,
+            ) -> AppResult<Option<MessageRecord>> {
                 let id = Uuid::new_v4().to_string();
                 let now = Timestamp::now();
                 let tenant = params.tenant_id.to_string();
@@ -30,6 +35,29 @@ macro_rules! impl_chat_message_write {
                 let mut tx = self.pool().begin_with($begin).await.map_err(|e| {
                     AppError::database(format!("Failed to open the message write: {e}"))
                 })?;
+
+                // The fence renews the hold in this transaction, so no claim
+                // can take the row between the look and the write: a run that
+                // lost it stores nothing (carnet#1352).
+                if let Some(fence) = fence {
+                    let held =
+                        sqlx::query($crate::repositories::resumable_turns::RENEW_TURN_LEASE_SQL)
+                            .bind(fence.lease_until_ms)
+                            .bind(fence.tenant_id.to_string())
+                            .bind(fence.row_id)
+                            .bind(fence.leased_by)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|e| {
+                                AppError::database(format!(
+                                    "Failed to renew the reply's turn lease: {e}"
+                                ))
+                            })?;
+                    if held.rows_affected() == 0 {
+                        // Dropping the transaction rolls it back.
+                        return Ok(None);
+                    }
+                }
 
                 let result = sqlx::query(ADD_MESSAGE_SQL)
                     .bind(&id)
@@ -114,7 +142,7 @@ macro_rules! impl_chat_message_write {
                     .await
                     .map_err(|e| AppError::database(format!("Failed to add message: {e}")))?;
 
-                Ok(MessageRecord {
+                Ok(Some(MessageRecord {
                     id,
                     conversation_id: params.conversation_id.to_owned(),
                     role: params.role.to_owned(),
@@ -130,7 +158,7 @@ macro_rules! impl_chat_message_write {
                     about_user_id: params.about_user_id,
                     turn_attempted_write: params.turn_attempted_write,
                     ai_consent_sources: params.ai_consent_sources.to_vec(),
-                })
+                }))
             }
         }
     };

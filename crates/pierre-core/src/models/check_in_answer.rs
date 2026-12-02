@@ -261,6 +261,14 @@ impl CheckInAnswer {
         self.detail.as_ref().and_then(|detail| detail.pause)
     }
 
+    /// Whether the athlete said they are ill, in pain or away: « Douleur ou
+    /// malade », or a pause for illness, injury or travel. The unusual-break
+    /// routine says nothing about a break they explained this way.
+    #[must_use]
+    pub fn declares_pause(&self) -> bool {
+        self.answer == CheckInAnswerKind::PainOrIll || self.pause().is_some()
+    }
+
     /// Whether the answer tells the athlete's human coach at once:
     /// « Douleur ou malade », a strong pain, or any pause.
     #[must_use]
@@ -311,6 +319,41 @@ mod tests {
             note: None,
             pause,
         }
+    }
+
+    #[test]
+    fn illness_pain_and_every_pause_declare_a_pause_and_tiredness_does_not() {
+        let one_tap = |kind| CheckInAnswer::try_new(kind, None).expect("a one-tap answer");
+        assert!(
+            one_tap(CheckInAnswerKind::PainOrIll).declares_pause(),
+            "bug: « Douleur ou malade » is not read as a declared pause"
+        );
+        for pause in CheckInPause::ALL {
+            let answer = CheckInAnswer::try_new(
+                CheckInAnswerKind::Detailed,
+                Some(detail(PainLevel::None, Some(*pause))),
+            )
+            .expect("a detailed answer");
+            assert!(
+                answer.declares_pause(),
+                "bug: a pause for {pause} is not read as a declared pause"
+            );
+        }
+        for quiet in [CheckInAnswerKind::PlanOk, CheckInAnswerKind::Fatigue] {
+            assert!(
+                !one_tap(quiet).declares_pause(),
+                "bug: the answer {quiet} silences the unusual-break routine"
+            );
+        }
+        let strong_pain = CheckInAnswer::try_new(
+            CheckInAnswerKind::Detailed,
+            Some(detail(PainLevel::Strong, None)),
+        )
+        .expect("a detailed answer");
+        assert!(
+            !strong_pain.declares_pause(),
+            "bug: a pain level with no pause is read as a declared pause"
+        );
     }
 
     #[test]

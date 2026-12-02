@@ -296,7 +296,8 @@ async fn post_message(
             &message.id,
             &screenshot.kept.media_type,
             screenshot.bytes,
-        );
+        )
+        .await;
     }
 
     Ok((

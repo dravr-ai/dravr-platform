@@ -63,7 +63,6 @@ use secrecy::SecretString;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::time::sleep;
-use tokio_util::task::TaskTracker;
 use url::Url;
 use uuid::Uuid;
 
@@ -322,13 +321,9 @@ pub(crate) async fn server(config: ServerConfig) -> Arc<ServerContext> {
         .unwrap();
     let mut with_notices: ServerContext = (*base).clone();
     let service = Arc::new(match with_notices.agent.database.backend() {
-        DatabaseBackend::SQLite(sqlite) => {
-            NotificationService::from_sqlite(sqlite.pool().clone(), TaskTracker::new())
-        }
+        DatabaseBackend::SQLite(sqlite) => NotificationService::from_sqlite(sqlite.pool().clone()),
         #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(pg) => {
-            NotificationService::from_postgres(pg.pool().clone(), TaskTracker::new())
-        }
+        DatabaseBackend::PostgreSQL(pg) => NotificationService::from_postgres(pg.pool().clone()),
     });
     with_notices.common.notification_service = Some(service);
     Arc::new(with_notices)

@@ -27,7 +27,17 @@ use crate::services::messaging_ingress::reactions;
 /// the same pipeline as webhook-delivered messages (persist → LLM dispatch → reply).
 /// Emoji reactions ride their own channel to the shared reaction consumer: they
 /// rate a reply already sent, so they never open a turn.
+///
+/// `DISCORD_GATEWAY=off` keeps the Gateway down while the bot token stays bound:
+/// replies and the channel seed still need the token, and slash commands and
+/// buttons still arrive through the interactions webhook. The Gateway is a
+/// socket held open between requests, so a service billed per request
+/// (Cloud Run `cpu_idle = true`) cannot keep it alive (carnet#1352).
 pub fn start_discord_gateway(resources: &Arc<ServerContext>) {
+    if gateway_switched_off(env::var("DISCORD_GATEWAY").ok().as_deref()) {
+        info!("Discord Gateway: DISCORD_GATEWAY=off, skipping");
+        return;
+    }
     let bot_token = match env::var("DISCORD_BOT_TOKEN") {
         Ok(t) if !t.is_empty() => t,
         _ => {
@@ -63,6 +73,12 @@ pub fn start_discord_gateway(resources: &Arc<ServerContext>) {
     });
 
     info!("Discord Gateway: started");
+}
+
+/// Whether `DISCORD_GATEWAY` turns the Gateway off: only `off` does, so an
+/// unset or any other value keeps the Gateway wherever a bot token is bound.
+fn gateway_switched_off(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("off"))
 }
 
 /// The Gateway client's configuration for `bot_token`: Discord's own
@@ -151,5 +167,38 @@ async fn dispatch_message(
     // (registre#126).
     for dispatch in pending_dispatches {
         messaging_ingress::start_turn(resources, dispatch).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gateway_switched_off;
+
+    #[test]
+    fn only_off_switches_the_gateway_off() {
+        assert!(
+            gateway_switched_off(Some("off")),
+            "bug: \"off\" does not switch the gateway off"
+        );
+        assert!(
+            gateway_switched_off(Some(" OFF ")),
+            "bug: a padded, uppercase OFF is not read as off"
+        );
+        assert!(
+            !gateway_switched_off(None),
+            "bug: an unset switch turns the gateway off"
+        );
+        assert!(
+            !gateway_switched_off(Some("")),
+            "bug: an empty switch turns the gateway off"
+        );
+        assert!(
+            !gateway_switched_off(Some("on")),
+            "bug: \"on\" turns the gateway off"
+        );
+        assert!(
+            !gateway_switched_off(Some("false")),
+            "bug: only \"off\" may turn the gateway off, not \"false\""
+        );
     }
 }

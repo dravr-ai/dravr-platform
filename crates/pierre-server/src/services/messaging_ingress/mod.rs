@@ -283,6 +283,8 @@ pub(crate) struct TurnRecord {
     pub(super) row_id: String,
     /// Channel-native id of the placeholder an earlier run left standing.
     pub(super) placeholder_message_id: Option<String>,
+    /// The athlete's question an earlier run stored, which this run answers.
+    pub(super) question_message_id: Option<String>,
     /// Runs started so far, this one included.
     pub(super) attempts: i64,
 }

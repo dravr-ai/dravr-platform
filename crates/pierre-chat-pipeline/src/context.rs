@@ -25,7 +25,6 @@ use pierre_services::tenant_chat_provider::TenantChatProviderCache;
 use pierre_services::user_routines::RoutineScheduler;
 use pierre_tool_runtime::registry::ToolRegistry;
 use pierre_tool_runtime::runtime::ToolRuntime;
-use tokio_util::task::TaskTracker;
 
 use crate::{stages, McpBridgeProvider};
 
@@ -110,10 +109,6 @@ pub struct ChatPipelineContext {
     /// Shared LLM startup-probe state — read by [`crate::run`] to fail fast with
     /// 503 when the primary provider is sustained-broken.
     pub llm_health: Arc<LlmHealthState>,
-    /// The tracker every `llm_usage` write a turn makes is spawned on: the
-    /// server's in-flight turn tracker, so the SIGTERM drain awaits a row a
-    /// turn's last side call wrote.
-    pub usage_writes: TaskTracker,
     /// Main Pierre fitness assistant system prompt (resolved through the
     /// prompt registry with compiled-in fallback).
     pub pierre_system_prompt: String,
@@ -179,7 +174,6 @@ impl fmt::Debug for ChatPipelineContext {
         #[cfg(feature = "tools-groups")]
         debug.field("group_service", &self.group_service);
         debug.field("llm_health", &self.llm_health);
-        debug.field("usage_writes", &self.usage_writes);
         debug.field("pierre_system_prompt", &self.pierre_system_prompt);
         debug.field("tool_discipline_prompt", &self.tool_discipline_prompt);
         debug.field(

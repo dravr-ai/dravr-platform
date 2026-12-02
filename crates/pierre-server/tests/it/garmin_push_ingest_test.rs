@@ -62,7 +62,6 @@ use pierre_tool_runtime::implementations::activity_summary::ActivitySummary;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::time::sleep;
-use tokio_util::task::TaskTracker;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -131,13 +130,9 @@ async fn context_with_notices(
 ) -> (Arc<ServerContext>, Arc<NotificationService>) {
     let mut with_notices: ServerContext = (*context(api_base).await).clone();
     let service = Arc::new(match with_notices.agent.database.backend() {
-        DatabaseBackend::SQLite(sqlite) => {
-            NotificationService::from_sqlite(sqlite.pool().clone(), TaskTracker::new())
-        }
+        DatabaseBackend::SQLite(sqlite) => NotificationService::from_sqlite(sqlite.pool().clone()),
         #[cfg(feature = "postgresql")]
-        DatabaseBackend::PostgreSQL(pg) => {
-            NotificationService::from_postgres(pg.pool().clone(), TaskTracker::new())
-        }
+        DatabaseBackend::PostgreSQL(pg) => NotificationService::from_postgres(pg.pool().clone()),
     });
     with_notices.common.notification_service = Some(Arc::clone(&service));
     (Arc::new(with_notices), service)
@@ -480,6 +475,7 @@ async fn a_pushed_new_activity_lands_once() {
     use crate::recording_post::RecordingPost;
     use crate::routine_harness::QueuedWakes;
     use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT;
+    use pierre_core::admin::scope::AdminScope;
     use pierre_core::models::messaging::ChannelType;
     use pierre_core::models::SUPPORTED_LOCALES;
     use pierre_mcp_server::services::routine_engine::RoutineEngine;
@@ -555,6 +551,19 @@ async fn a_pushed_new_activity_lands_once() {
         asked[0].prompt.contains("920002 on garmin"),
         "bug: the landing must name the pushed ride: {}",
         asked[0].prompt
+    );
+    // In-process, the landing ran on the drain tracker the push awaited, and
+    // its ledger row went with it (carnet#1352).
+    assert!(
+        resources
+            .common
+            .repos
+            .session_landing_jobs
+            .list_overdue_landings(AdminScope::AllTenants, i64::MAX, 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "bug: a landing that ran is still on file"
     );
 
     push(&resources, "activities", ride).await;
@@ -1863,6 +1872,7 @@ async fn a_batch_stored_before_its_instance_died_is_run_by_the_sweep() {
         // The instance that answered 200 died: its lease has lapsed.
         leased_until_ms: now_ms - 1,
         lease_token: Some(Uuid::new_v4().to_string()),
+        enqueue_seq: 0,
     };
     let inbox = &resources.common.repos.garmin_push_inbox;
     inbox.record_push(&row).await.unwrap();
@@ -2377,6 +2387,7 @@ async fn store_lapsed_push(
         processed_at_ms: None,
         leased_until_ms: Timestamp::now().epoch_millis() - 1,
         lease_token: Some(Uuid::new_v4().to_string()),
+        enqueue_seq: 0,
     };
     resources
         .common

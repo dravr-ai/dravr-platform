@@ -40,9 +40,11 @@
 //! identity anchor, as it always has, and carries no introduction.
 
 use pierre_core::chunking::split_sentences;
-use pierre_core::models::{AgentRuntimeContext, ConversationRecord, TenantId};
+use pierre_core::errors::AppResult;
+use pierre_core::models::{Agent, AgentRuntimeContext, ConversationRecord, TenantId};
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::repositories::ChatRepository;
+use pierre_services::answering_agent::answering_agent;
 use pierre_services::locale::resolve_user_locale;
 use tracing::{info, warn};
 
@@ -255,7 +257,7 @@ pub(crate) async fn resolve(
             return None;
         }
     }
-    let localized = localized_title(ctx, input, conv, agent_id, locale).await;
+    let localized = localized_title(ctx, input, conv, locale).await;
     let Some(title) = display_title(localized.as_deref(), &agent.title) else {
         warn!(agent_id, "the agent has no title to introduce itself by");
         return None;
@@ -301,44 +303,66 @@ pub(crate) async fn record_if_named(
 /// agent cannot be read, in which case the runtime context's canonical title
 /// stands in.
 ///
-/// Read under the tenant the agent resolved in for this turn: the athlete's
-/// own for an `@handle`, the conversation's for the bound agent, or, in a
-/// group's room, the group's own agent in whichever tenant holds it — the
-/// same split and the same visibility as `resolve_turn_agent_ctx`
-/// (carnet#1909). A group's agent belongs to whoever set the group up, so the
-/// member it answers need not own it or be assigned it.
+/// Read where the agent resolved for this turn: the athlete's own tenant for
+/// an `@handle`, else the agent [`answering_agent`] names, as
+/// `resolve_turn_agent_ctx` runs it. A group's agent belongs to
+/// whoever set the group up, so the member it answers need not own it or be
+/// assigned it (carnet#1909).
 async fn localized_title(
     ctx: &ChatPipelineContext,
     input: &TurnInput,
     conv: &ConversationRecord,
-    agent_id: &str,
     locale: &str,
 ) -> Option<String> {
-    let agents = &ctx.repos.agents;
-    let read = if input.mentioned_agent.is_some() {
-        agents.get_in_tenant(agent_id, input.tool_tenant_id).await
-    } else {
-        match agents
-            .get_in_tenant(agent_id, input.conversation_tenant_id)
+    let read = if let Some(mention) = &input.mentioned_agent {
+        ctx.repos
+            .agents
+            .get_in_tenant(&mention.agent_id, input.tool_tenant_id)
             .await
-        {
-            Ok(None) => match conv.group_id.as_deref() {
-                Some(group_id) => agents.get_group_agent(agent_id, group_id).await,
-                None => Ok(None),
-            },
-            found => found,
-        }
+    } else {
+        let tenant = input.conversation_tenant_id;
+        answering_agent(&ctx.repos, conv, &input.user_id, tenant).await
     };
+    translated_title(ctx, read, &conv.id, locale).await
+}
+
+/// The title, as the store shows it in `locale`, of the agent that answers
+/// `sender` in `conv`, read under `tenant`; `None` when no agent does, or it
+/// or its translation cannot be read.
+///
+/// What a reply that was stored names its agent by after the turn that
+/// wrote it is gone: a resumed in-app turn that finds its answer already on
+/// file reads the thread's answering agent here, for the notification that
+/// tells the athlete the reply landed (carnet#1352).
+pub async fn agent_title(
+    ctx: &ChatPipelineContext,
+    conv: &ConversationRecord,
+    sender: &str,
+    tenant: TenantId,
+    locale: &str,
+) -> Option<String> {
+    let read = answering_agent(&ctx.repos, conv, sender, tenant).await;
+    translated_title(ctx, read, &conv.id, locale).await
+}
+
+/// The title of the agent `read` returned, translated into `locale`; `None`
+/// when the read failed, found nothing, or the translation is unreadable.
+async fn translated_title(
+    ctx: &ChatPipelineContext,
+    read: AppResult<Option<Agent>>,
+    conversation_id: &str,
+    locale: &str,
+) -> Option<String> {
     let agent = match read {
         Ok(agent) => agent?,
         Err(e) => {
-            warn!(error = %e, agent_id, "agent unreadable for its localized title");
+            warn!(error = %e, conversation_id, "agent unreadable for its localized title");
             return None;
         }
     };
     let mut agents = [agent];
     if let Err(e) = ctx.repos.agents.translate_agents(&mut agents, locale).await {
-        warn!(error = %e, agent_id, locale, "agent title translation unreadable");
+        warn!(error = %e, conversation_id, locale, "agent title translation unreadable");
         return None;
     }
     let [agent] = agents;
@@ -359,12 +383,12 @@ pub(crate) async fn answering_title(
     agent: Option<&AgentRuntimeContext>,
 ) -> Option<String> {
     let agent = agent?;
-    let (Some(agent_id), Ok(user)) = (input.turn_agent_id(conv), parse_uuid(&input.user_id)) else {
+    let Ok(user) = parse_uuid(&input.user_id) else {
         return Some(agent.title.clone());
     };
     let locale = resolve_user_locale(ctx.repos.users.as_ref(), user).await;
     Some(
-        localized_title(ctx, input, conv, agent_id, &locale)
+        localized_title(ctx, input, conv, &locale)
             .await
             .unwrap_or_else(|| agent.title.clone()),
     )

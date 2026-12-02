@@ -1,5 +1,5 @@
-// ABOUTME: Commitment sweep — counts due athlete commitments against real activity data and reports the verdict
-// ABOUTME: Hourly background tick; labels met/partial/missed, defers on stale data, holds on a closed delivery route
+// ABOUTME: Commitment sweep — counts one athlete's due commitments against real activity data and reports the verdict
+// ABOUTME: Run by the routine engine each morning; labels met/partial/missed, waits on stale data, holds on a closed route
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,16 +7,21 @@
 //! # Commitment sweep
 //!
 //! The athlete says "three easy runs this week", the agent confirms it through
-//! a tool call, and this is the half that checks. Every tick does two passes
-//! over [`CommitmentRepository`]:
+//! a tool call, and this is the half that checks. The routine engine decides
+//! when (ADR-036, carnet#1795): an athlete with a commitment still open or
+//! labeled has a verdict routine that fires once a day, in the morning of
+//! their own zone, and runs one [`athlete_pass`] over
+//! [`CommitmentRepository`](pierre_database::repositories::CommitmentRepository).
+//! A pass does two things:
 //!
-//! 1. **Sweep** — open commitments whose window has closed. Count the matching
-//!    activities the athlete actually recorded, then label the row met, partial
-//!    or missed. Partial is a first-class verdict: two of three is the most
-//!    common real result and the only one worth a conversation.
-//! 2. **Report** — labeled verdicts that have not reached the athlete yet, one
-//!    per athlete per day, handed to a [`CommitmentReporter`] that owns the
-//!    channel policy.
+//! 1. **Sweep** — the athlete's open commitments whose window has closed.
+//!    Count the matching activities they actually recorded, then label the
+//!    row met, partial or missed. Partial is a first-class verdict: two of
+//!    three is the most common real result and the only one worth a
+//!    conversation.
+//! 2. **Report** — at most one labeled verdict that has not reached the
+//!    athlete yet, handed to a [`CommitmentReporter`] that owns the channel
+//!    policy.
 //!
 //! Two guards decide when *not* to speak, because the failure that destroys
 //! trust here is telling someone they missed a run they actually did:
@@ -25,31 +30,40 @@
 //!   fetches. An athlete who promised something and then never opened the app
 //!   has an empty window that means "we do not know", not "they did nothing".
 //!   A shortfall is only labeled once a successful fetch has covered the
-//!   window's end — otherwise the row defers, an [`ActivityRefresher`] is
-//!   asked to fetch the window from the athlete's connected providers, and
-//!   the next tick reads the warmed cache. A row whose data never catches up
-//!   (a dead provider connection, say) expires unlabeled after
+//!   window's end — otherwise the row defers, an [`ActivityRefresher`]
+//!   fetches the window from the athlete's connected providers inside the
+//!   pass, and the pass answers [`Next::AwaitData`]: the engine tries again
+//!   half an hour later, and the next morning after that. The refresh is
+//!   awaited, never spawned, so it ends with the request that asked for it:
+//!   a detached task outliving it is what an instance billed for CPU only
+//!   while it serves a request (ADR-037) leaves stalled and loses with the
+//!   instance. Each refresh is bounded by
+//!   [`ActivityRefresher::refresh_timeout`] and the pass by
+//!   [`PASS_REFRESH_BUDGET`]. A row whose data never catches up (a dead
+//!   provider connection, say) expires unlabeled after
 //!   [`SWEEP_STALENESS_SECS`] rather than guessing.
-//! - **Cadence.** One verdict per athlete per [`REPORT_CADENCE_SECS`]. A message
-//!   for every missed commitment is a reason to mute the agent; the value is in
-//!   being noticed, not in being scolded.
+//! - **One a day.** One verdict per athlete per local day, kept by the day's
+//!   claim ([`VerdictDay`]): the claim a routine's post takes, so a wake
+//!   delivered twice sends one message and the verdict counts as one of the
+//!   athlete's unprompted posts that day. A message for every missed
+//!   commitment is a reason to mute the agent; the value is in being
+//!   noticed, not in being scolded.
 //!
 //! The sweep never composes athlete-facing prose. It hands the reporter a
 //! [`Commitment`] whose numbers came from the evaluator, and the reporter builds
 //! the message from counts and the sanitized sport slug. An activity titled with
 //! an injection payload can move a number; it can never author a sentence the
-//! athlete receives.
+//! athlete receives. No model turn runs.
 
-use std::env;
-use std::sync::Arc;
 use std::time::Duration;
 
-use crate::periodic::spawn_periodic;
+use tokio::time::{self, Instant};
+
 use crate::provider_notice::under_ai_consent;
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppResult;
-use pierre_core::models::{Activity, SportType, TenantId};
+use pierre_core::models::{Activity, PostPurpose, SportType, TenantId};
 use pierre_database::repositories::SweptVerdict;
 use pierre_database::RepositoryRegistry;
 use pierre_memory::commitments::{Commitment, CommitmentOutcome};
@@ -59,15 +73,10 @@ use pierre_providers::registry::global_registry;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
-/// Env var controlling how often the sweep scans for due commitments.
-pub const COMMITMENT_SWEEP_INTERVAL_ENV_VAR: &str = "PIERRE_COMMITMENT_SWEEP_INTERVAL_SECS";
-
-/// Default scan cadence — hourly. A commitment window is days long, so an
-/// hourly tick is timely without being chatty.
-const DEFAULT_COMMITMENT_SWEEP_INTERVAL_SECS: u64 = 3600;
-
-/// How many rows each pass processes per tick.
-pub const DEFAULT_BATCH_SIZE: i64 = 50;
+/// How many of one athlete's rows each half of a pass reads. An athlete holds
+/// a handful of commitments at most; the bound keeps one corrupt account from
+/// sizing a pass.
+const ATHLETE_SCAN_LIMIT: i64 = 50;
 
 /// Upper bound on activities pulled for one window. A window is at most 30 days,
 /// so this never truncates a real working set.
@@ -75,21 +84,40 @@ const ACTIVITY_SCAN_LIMIT: i64 = 200;
 
 /// How long a commitment may keep deferring before it is closed unlabeled.
 ///
-/// The due scan is oldest-first and batch-capped, so without a backstop a row
-/// whose data never arrives would head-of-line block every newer commitment.
-/// A deferring row asks an [`ActivityRefresher`] to fetch its window on every
-/// tick, so reaching this horizon means days of refreshes that produced no
-/// fresh data — typically a dead provider connection — and closing out
-/// unlabeled is then honest, not impatient.
+/// Without a backstop a row whose data never arrives would keep its athlete's
+/// verdict routine firing for ever. A deferring row asks an
+/// [`ActivityRefresher`] to fetch its window on every pass, so reaching this
+/// horizon means days of refreshes that produced no fresh data — typically a
+/// dead provider connection — and closing out unlabeled is then honest, not
+/// impatient.
 pub const SWEEP_STALENESS_SECS: i64 = 7 * 24 * 3600;
+
+/// How long one athlete's refresh may run inside a pass unless its
+/// [`ActivityRefresher`] says otherwise.
+///
+/// A refresh walks every provider the athlete has connected, and a session
+/// read signs in as the athlete, so a healthy one takes seconds and a stuck
+/// one can hang for as long as the provider lets it. Past this the refresh is
+/// dropped (its in-flight slot is released with it) and the row stays
+/// deferred. It sits above the session-read client's own 330 s bound on one
+/// list read, so a slow but healthy browser-session read finishes instead of
+/// being cut on every pass until its commitment expires unlabeled;
+/// [`PASS_REFRESH_BUDGET`] still bounds the pass as a whole.
+pub const DEFAULT_REFRESH_TIMEOUT: Duration = Duration::from_secs(360);
+
+/// How much time one pass may spend on refreshes in all.
+///
+/// A pass runs inside the request that delivered its routine's wake. One
+/// refresh warms every window of the athlete at once, so a second deferring
+/// commitment of theirs normally finds a refresh already done; once this is
+/// spent, whatever still defers does so without a refresh and is refreshed
+/// by the next pass.
+pub const PASS_REFRESH_BUDGET: Duration = Duration::from_mins(10);
 
 /// How long a labeled verdict may wait for a delivery route before it is
 /// dropped. "You missed two runs" is worth saying on Monday and embarrassing a
 /// fortnight later.
 pub const REPORT_STALENESS_SECS: i64 = 7 * 24 * 3600;
-
-/// Minimum gap between two commitment verdicts reaching the same athlete.
-pub const REPORT_CADENCE_SECS: i64 = 24 * 3600;
 
 /// What a sweep concluded from the counted sessions.
 ///
@@ -139,10 +167,10 @@ pub fn data_covers_window(last_sync: Option<Timestamp>, window_end: Timestamp) -
     last_sync.is_some_and(|synced| synced >= window_end)
 }
 
-/// Counted outcome of a single sweep tick — exposed for tests and metrics.
+/// Counted outcome of one athlete's pass — exposed for tests and metrics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SweepOutcome {
-    /// Due commitments examined this tick.
+    /// Due commitments examined this pass.
     pub scanned: usize,
     /// Commitments that got a verdict.
     pub labeled: usize,
@@ -152,12 +180,16 @@ pub struct SweepOutcome {
     pub expired: usize,
     /// Verdicts delivered to an athlete.
     pub reported: usize,
-    /// Verdicts held back by the cadence cap or a closed delivery route.
+    /// Verdicts held back: the day already had its verdict, or no delivery
+    /// route was open.
     pub held: usize,
-    /// Background activity refreshes started for athletes whose data had not
+    /// Activity refreshes this pass ran because the athlete's data had not
     /// caught up with a closed window.
     pub refreshes: usize,
-    /// Per-row failures — each is logged and skipped, never fatal to the tick.
+    /// Refreshes cut short by their timeout, or not run because the pass's
+    /// [`PASS_REFRESH_BUDGET`] was spent. Each row stays deferred.
+    pub refreshes_cut: usize,
+    /// Per-row failures — each is logged and skipped, never fatal to the pass.
     pub errors: usize,
 }
 
@@ -172,73 +204,155 @@ pub struct SweepOutcome {
 pub trait CommitmentReporter: Send + Sync {
     /// Deliver the verdict. Returns the route label it went out by
     /// (`"telegram"`, `"push"`, ...) or `None` when no route was open, in which
-    /// case the sweep holds the verdict and retries on the next tick.
+    /// case the sweep holds the verdict and a later pass retries.
     async fn report(&self, commitment: &Commitment) -> Option<String>;
 }
 
-/// Requests a background refresh of an athlete's activity data when the sweep
-/// finds their cache has not caught up with a closed commitment window.
+/// Refreshes an athlete's activity data when the sweep finds their cache has
+/// not caught up with a closed commitment window.
 ///
 /// Implemented in `pierre-server`, where the provider fetch machinery lives;
 /// this crate can read the activity cache but cannot reach a provider. The
 /// implementation fetches the window from **every** provider the athlete has
-/// connected through the same authenticated path a chat turn uses, starts no
+/// connected through the same authenticated path a chat turn uses, runs no
 /// second refresh while one runs, and writes through to the cache — the warmed cache
-/// (and its fetch-freshness mark) is what lets a later tick label the row
+/// (and its fetch-freshness mark) is what lets a later pass label the row
 /// instead of deferring it into expiry.
 #[async_trait]
 pub trait ActivityRefresher: Send + Sync {
-    /// Request a refresh of the athlete's activity data covering the window
-    /// that starts at `window_start`. Returns `true` when a new background
-    /// refresh was started, `false` when one was already in flight.
-    async fn request_refresh(
+    /// Refresh the athlete's activity data covering the window that starts at
+    /// `window_start`, returning once the fetch is done. Returns `true` when
+    /// this call ran the refresh, `false` when one was already in flight for
+    /// the athlete.
+    ///
+    /// The sweep drops the future at [`Self::refresh_timeout`], so whatever
+    /// the refresh holds (its in-flight slot above all) must be released on
+    /// drop.
+    async fn refresh_window(
         &self,
         user_id: Uuid,
         tenant_id: &TenantId,
         window_start: Timestamp,
     ) -> bool;
+
+    /// The longest one refresh may run inside a pass — the implementation
+    /// knows how slow its providers can be.
+    fn refresh_timeout(&self) -> Duration {
+        DEFAULT_REFRESH_TIMEOUT
+    }
 }
 
-/// Run one sweep + report pass.
+/// The refresher a pass runs, and when its refresh time is spent.
+struct RefreshPass<'pass> {
+    refresher: &'pass dyn ActivityRefresher,
+    deadline: Instant,
+}
+
+impl RefreshPass<'_> {
+    /// Refresh the athlete's window inside the pass, bounded by the
+    /// refresher's timeout and what is left of the pass's budget.
+    async fn run(
+        &self,
+        commitment: &Commitment,
+        user_id: Uuid,
+        tenant_id: &TenantId,
+        outcome: &mut SweepOutcome,
+    ) {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            debug!(commitment_id = %commitment.id, "pass refresh budget spent; refreshing on a later pass");
+            outcome.refreshes_cut += 1;
+            return;
+        }
+        let refresh = self
+            .refresher
+            .refresh_window(user_id, tenant_id, commitment.window_start);
+        match time::timeout(self.refresher.refresh_timeout().min(left), refresh).await {
+            Ok(true) => outcome.refreshes += 1,
+            Ok(false) => {}
+            Err(_) => {
+                warn!(commitment_id = %commitment.id, "commitment refresh timed out; the row stays deferred");
+                outcome.refreshes_cut += 1;
+            }
+        }
+    }
+}
+
+/// The local day one verdict may be delivered in.
+#[derive(Debug, Clone, Copy)]
+pub struct VerdictDay<'day> {
+    /// The athlete's local midnight: a claim taken before it was an earlier
+    /// day's.
+    pub since: Timestamp,
+    /// What the day's claim is filed under: the verdict routine's id.
+    pub subject: &'day str,
+}
+
+/// What a pass leaves for the engine to do next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    /// A verdict went out by this route (`"telegram"`, `"push"`, ...).
+    Reported {
+        /// The route label the reporter answered.
+        route: String,
+    },
+    /// A due commitment's data has not caught up with its window, and
+    /// nothing was said: worth another pass once the refresh has landed.
+    AwaitData,
+    /// A verdict is ready and no route was open for it.
+    AwaitRoute,
+    /// Nothing more can be said now. `next_due` is the earliest window end
+    /// among the athlete's open commitments; `None` when only verdicts
+    /// waiting for another day remain.
+    NothingDue {
+        /// When the next open commitment's window closes.
+        next_due: Option<Timestamp>,
+    },
+    /// Nothing is left open or labeled for this athlete.
+    Done,
+}
+
+/// What one athlete's pass did, and what is left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AthletePass {
+    /// What was counted, labeled, delivered and held.
+    pub outcome: SweepOutcome,
+    /// What the engine does with the athlete's routine next.
+    pub next: Next,
+}
+
+/// Label `user_id`'s due commitments, then deliver at most one verdict under
+/// the day's claim.
 ///
-/// `now` is a parameter rather than a `Timestamp::now()` call so a test can place a
-/// window in the past without sleeping.
+/// `now` is a parameter rather than a `Timestamp::now()` call so a test can
+/// place a window in the past without sleeping.
 ///
 /// # Errors
-/// Returns an error only when a scan itself fails. Per-row failures increment
-/// [`SweepOutcome::errors`] and the pass continues.
-pub async fn tick(
+///
+/// Returns an error only when a read of the athlete's commitments or the
+/// day's claim fails. Per-row failures increment [`SweepOutcome::errors`]
+/// and the pass continues.
+pub async fn athlete_pass(
     repos: &RepositoryRegistry,
     reporter: Option<&dyn CommitmentReporter>,
     refresher: Option<&dyn ActivityRefresher>,
+    tenant_id: TenantId,
+    user_id: Uuid,
+    day: VerdictDay<'_>,
     now: Timestamp,
-    batch_size: i64,
-) -> AppResult<SweepOutcome> {
+) -> AppResult<AthletePass> {
     let mut outcome = SweepOutcome::default();
-    sweep_due(repos, refresher, now, batch_size, &mut outcome).await?;
-    report_labeled(repos, reporter, now, batch_size, &mut outcome).await?;
-    Ok(outcome)
-}
-
-/// Pass 1 — count due commitments and record their verdicts.
-async fn sweep_due(
-    repos: &RepositoryRegistry,
-    refresher: Option<&dyn ActivityRefresher>,
-    now: Timestamp,
-    batch_size: i64,
-    outcome: &mut SweepOutcome,
-) -> AppResult<()> {
+    let refresh = refresher.map(|refresher| RefreshPass {
+        refresher,
+        deadline: Instant::now() + PASS_REFRESH_BUDGET,
+    });
+    let (tenant, user) = (tenant_id.to_string(), user_id.to_string());
     let due = repos
         .commitments
-        .due_commitments(now.epoch_seconds(), batch_size)
+        .due_commitments_of(&tenant, &user, now.epoch_seconds(), ATHLETE_SCAN_LIMIT)
         .await?;
     outcome.scanned = due.len();
-
     for commitment in &due {
-        let Some((user_id, tenant_id)) = parse_ids(commitment) else {
-            close_out(repos, commitment, outcome).await;
-            continue;
-        };
         // The verdict is derived from the sessions its window holds: it is
         // stamped with what that count read (carnet#769).
         // Under the athlete's AI consents (carnet#726).
@@ -249,18 +363,42 @@ async fn sweep_due(
                 tenant_id.as_uuid(),
                 user_id,
                 sweep_one(
-                    repos, refresher, commitment, user_id, &tenant_id, now, outcome,
+                    repos,
+                    refresh.as_ref(),
+                    commitment,
+                    user_id,
+                    &tenant_id,
+                    now,
+                    &mut outcome,
                 ),
             ),
         )
         .await;
     }
-    Ok(())
+    let athlete = Athlete { tenant_id, user_id };
+    let told = deliver_labeled(repos, reporter, athlete, day, now, &mut outcome).await?;
+    let next = match told {
+        Told::Reported(route) => Next::Reported { route },
+        Told::NoRoute => Next::AwaitRoute,
+        Told::Nothing | Told::DayTaken if outcome.deferred > 0 => Next::AwaitData,
+        Told::DayTaken => Next::NothingDue { next_due: None },
+        Told::Nothing => {
+            let left = repos
+                .commitments
+                .unfinished_commitments(&tenant, &user)
+                .await?;
+            match left.next_window_end {
+                None if !left.labeled => Next::Done,
+                next_due => Next::NothingDue { next_due },
+            }
+        }
+    };
+    Ok(AthletePass { outcome, next })
 }
 
 /// Count the matching sessions inside a commitment's window.
 ///
-/// `None` on a read failure, which the caller treats as "try again next tick"
+/// `None` on a read failure, which the caller treats as "try again on a later pass"
 /// rather than as zero — an unreadable cache is not evidence of anything.
 async fn count_matching_sessions(
     repos: &RepositoryRegistry,
@@ -298,7 +436,7 @@ async fn count_matching_sessions(
 enum Shortfall {
     /// The cache has caught up past the window, so the shortfall is real.
     Believable,
-    /// The data has not caught up yet — try again next tick.
+    /// The data has not caught up yet — try again on a later pass.
     Defer,
     /// It never caught up and the row is past the staleness horizon.
     GiveUp,
@@ -370,7 +508,7 @@ async fn write_verdict(
                 "counted a due athlete commitment"
             );
         }
-        // Another tick already claimed the row — the conditional UPDATE is what
+        // Another pass already claimed the row — the conditional UPDATE is what
         // makes that a no-op instead of a double count.
         Ok(false) => debug!(commitment_id = %commitment.id, "commitment already swept"),
         Err(e) => {
@@ -383,7 +521,7 @@ async fn write_verdict(
 /// Count one commitment and write its verdict, or leave it open to retry.
 async fn sweep_one(
     repos: &RepositoryRegistry,
-    refresher: Option<&dyn ActivityRefresher>,
+    refresh: Option<&RefreshPass<'_>>,
     commitment: &Commitment,
     user_id: Uuid,
     tenant_id: &TenantId,
@@ -404,15 +542,10 @@ async fn sweep_one(
             Shortfall::Defer => {
                 outcome.deferred += 1;
                 // Nothing else warms the cache for an athlete who never opens
-                // a chat — ask for the window to be fetched so the next tick
-                // can label instead of deferring into expiry.
-                if let Some(refresher) = refresher {
-                    if refresher
-                        .request_refresh(user_id, tenant_id, commitment.window_start)
-                        .await
-                    {
-                        outcome.refreshes += 1;
-                    }
+                // a chat — fetch the window so the next pass can label
+                // instead of deferring into expiry.
+                if let Some(refresh) = refresh {
+                    refresh.run(commitment, user_id, tenant_id, outcome).await;
                 }
                 return;
             }
@@ -431,98 +564,118 @@ async fn sweep_one(
     write_verdict(repos, commitment, completed, now, outcome).await;
 }
 
-/// Pass 2 — deliver verdicts that have not reached their athlete yet.
-async fn report_labeled(
+/// The athlete one pass is for.
+#[derive(Debug, Clone, Copy)]
+struct Athlete {
+    tenant_id: TenantId,
+    user_id: Uuid,
+}
+
+/// What the report half of a pass did.
+enum Told {
+    /// A verdict went out by this route.
+    Reported(String),
+    /// A verdict is ready and no route was open, or no reporter exists.
+    NoRoute,
+    /// A verdict is ready and the day already had its one.
+    DayTaken,
+    /// No verdict is waiting.
+    Nothing,
+}
+
+/// Deliver the oldest verdict that has not reached the athlete yet, under
+/// the day's claim, dropping first those too old to be worth saying.
+///
+/// One verdict a day: every other one waits for another morning. The claim
+/// is taken before the send, marked posted after it, and released when no
+/// route was open, so a later pass of the same day may try again.
+async fn deliver_labeled(
     repos: &RepositoryRegistry,
     reporter: Option<&dyn CommitmentReporter>,
+    athlete: Athlete,
+    day: VerdictDay<'_>,
     now: Timestamp,
-    batch_size: i64,
     outcome: &mut SweepOutcome,
-) -> AppResult<()> {
-    let pending = repos.commitments.unreported_commitments(batch_size).await?;
-    if pending.is_empty() {
-        return Ok(());
-    }
-
-    // Without a reporter installed (a build with no messaging rail) the sweep
-    // still labels and still ages verdicts out, so the queue cannot grow without
-    // bound while nothing can deliver.
-    let Some(reporter) = reporter else {
-        for commitment in &pending {
-            age_out_or_hold(repos, commitment, now, outcome).await;
-        }
-        return Ok(());
-    };
-
-    // One verdict per athlete per tick as well as per day — two commitments
-    // closing the same hour must not arrive as two messages.
-    let mut spoken_to: Vec<String> = Vec::new();
-
+) -> AppResult<Told> {
+    let pending = repos
+        .commitments
+        .unreported_commitments_of(
+            &athlete.tenant_id.to_string(),
+            &athlete.user_id.to_string(),
+            ATHLETE_SCAN_LIMIT,
+        )
+        .await?;
+    let mut waiting = Vec::with_capacity(pending.len());
     for commitment in &pending {
         if is_verdict_stale(commitment, now) {
             close_out(repos, commitment, outcome).await;
-            continue;
-        }
-        if spoken_to.contains(&commitment.user_id) {
-            outcome.held += 1;
-            continue;
-        }
-        if deliver_one(repos, reporter, commitment, now, outcome).await {
-            // Recorded the moment the message goes out, not after the mark
-            // lands: the athlete has now heard from us whatever the write does
-            // next, and a failed mark must not let the next row message them
-            // again inside the same tick.
-            spoken_to.push(commitment.user_id.clone());
+        } else {
+            waiting.push(commitment);
         }
     }
-    Ok(())
-}
-
-/// Close out a verdict too old to be worth saying, or leave it queued.
-async fn age_out_or_hold(
-    repos: &RepositoryRegistry,
-    commitment: &Commitment,
-    now: Timestamp,
-    outcome: &mut SweepOutcome,
-) {
-    if is_verdict_stale(commitment, now) {
-        close_out(repos, commitment, outcome).await;
-    } else {
-        outcome.held += 1;
-    }
-}
-
-/// Try to deliver one verdict. Returns whether a message actually went out.
-async fn deliver_one(
-    repos: &RepositoryRegistry,
-    reporter: &dyn CommitmentReporter,
-    commitment: &Commitment,
-    now: Timestamp,
-    outcome: &mut SweepOutcome,
-) -> bool {
-    match cadence_allows(repos, commitment, now).await {
-        Ok(true) => {}
-        Ok(false) => {
-            outcome.held += 1;
-            return false;
-        }
-        Err(e) => {
-            warn!(commitment_id = %commitment.id, error = %e, "cadence read failed; holding verdict");
-            outcome.errors += 1;
-            return false;
-        }
-    }
-
-    let Some(route) = reporter.report(commitment).await else {
-        // No open route today — hold the verdict rather than burning it. The
-        // Meta channels both close outside their re-engagement window, and both
-        // reopen the moment the athlete speaks again.
-        outcome.held += 1;
-        return false;
+    let Some(first) = waiting.first() else {
+        return Ok(Told::Nothing);
     };
-
-    mark_and_announce(repos, commitment, &route, now, outcome).await;
-    true
+    outcome.held += waiting.len() - 1;
+    // Without a reporter (a build with no messaging rail) the pass still
+    // labels and still ages verdicts out, so the queue cannot grow without
+    // bound while nothing can deliver.
+    let Some(reporter) = reporter else {
+        outcome.held += 1;
+        return Ok(Told::NoRoute);
+    };
+    let claims = &repos.platform_post_claims;
+    let purpose = PostPurpose::Routine.as_str();
+    let claimed = claims
+        .claim_platform_post_since(
+            athlete.tenant_id,
+            athlete.user_id,
+            purpose,
+            day.subject,
+            day.since,
+            now,
+        )
+        .await?;
+    let Some(lease) = claimed else {
+        outcome.held += 1;
+        return Ok(Told::DayTaken);
+    };
+    let Some(route) = reporter.report(first).await else {
+        // No open route now — hold the verdict rather than burning it. The
+        // Meta channels both close outside their re-engagement window, and
+        // both reopen the moment the athlete speaks again.
+        outcome.held += 1;
+        let released = claims
+            .release_platform_post(
+                athlete.tenant_id,
+                athlete.user_id,
+                purpose,
+                day.subject,
+                &lease,
+            )
+            .await;
+        if let Err(e) = released {
+            warn!(commitment_id = %first.id, error = %e, "the day's claim of a verdict nothing delivered was not released");
+        }
+        return Ok(Told::NoRoute);
+    };
+    mark_and_announce(repos, first, &route, now, outcome).await;
+    // Marked posted: the verdict is one of the athlete's unprompted posts of
+    // the day.
+    let marked = claims
+        .mark_platform_post_posted(
+            athlete.tenant_id,
+            athlete.user_id,
+            purpose,
+            day.subject,
+            &lease,
+            now,
+        )
+        .await;
+    if let Err(e) = marked {
+        warn!(commitment_id = %first.id, error = %e, "the day's claim of a delivered verdict was not marked posted");
+    }
+    Ok(Told::Reported(route))
 }
 
 /// Record that the verdict was delivered, and say so on the notify channel.
@@ -562,19 +715,6 @@ async fn mark_and_announce(
     }
 }
 
-/// Whether this athlete has heard from the sweep too recently to hear again.
-async fn cadence_allows(
-    repos: &RepositoryRegistry,
-    commitment: &Commitment,
-    now: Timestamp,
-) -> AppResult<bool> {
-    let last = repos
-        .commitments
-        .last_commitment_report(&commitment.tenant_id, &commitment.user_id)
-        .await?;
-    Ok(last.is_none_or(|at| now.epoch_seconds() - at.epoch_seconds() >= REPORT_CADENCE_SECS))
-}
-
 /// Whether a labeled verdict has aged past the point of being worth saying.
 fn is_verdict_stale(commitment: &Commitment, now: Timestamp) -> bool {
     commitment
@@ -601,73 +741,30 @@ async fn close_out(
     }
 }
 
-/// Recover the typed ids a data read needs. A row whose ids are not UUIDs can
-/// never be swept, so it is closed out rather than retried forever.
-fn parse_ids(commitment: &Commitment) -> Option<(Uuid, TenantId)> {
-    if let (Ok(user_id), Ok(tenant_id)) = (
-        Uuid::parse_str(&commitment.user_id),
-        TenantId::parse_str(&commitment.tenant_id),
-    ) {
-        Some((user_id, tenant_id))
-    } else {
-        warn!(commitment_id = %commitment.id, "commitment has non-UUID tenant/user; expiring");
-        None
-    }
-}
-
-/// Spawn the background sweep loop.
+/// Close out the due commitments filed under ids that are not UUIDs.
 ///
-/// Fire-and-forget, like every sibling scheduler: the task owns its own error
-/// handling, a panicking tick is caught so the daemon survives it, and the
-/// worker ledger decides when the next tick is due, so a restart resumes the
-/// cadence instead of restarting it.
-pub fn spawn_commitment_sweep(
-    repos: Arc<RepositoryRegistry>,
-    reporter: Option<Arc<dyn CommitmentReporter>>,
-    refresher: Option<Arc<dyn ActivityRefresher>>,
-) {
-    let interval_secs = env::var(COMMITMENT_SWEEP_INTERVAL_ENV_VAR)
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(DEFAULT_COMMITMENT_SWEEP_INTERVAL_SECS);
-
-    debug!(interval_secs, "starting commitment sweep");
-
-    let ledger = Arc::clone(&repos.worker_runs);
-    spawn_periodic(
-        "commitment sweep",
-        Duration::from_secs(interval_secs),
-        ledger,
-        move || {
-            let repos = Arc::clone(&repos);
-            let reporter = reporter.clone();
-            let refresher = refresher.clone();
-            async move {
-                let outcome = tick(
-                    &repos,
-                    reporter.as_deref(),
-                    refresher.as_deref(),
-                    Timestamp::now(),
-                    DEFAULT_BATCH_SIZE,
-                )
-                .await?;
-                if outcome.labeled > 0 || outcome.reported > 0 {
-                    debug!(
-                        scanned = outcome.scanned,
-                        labeled = outcome.labeled,
-                        deferred = outcome.deferred,
-                        expired = outcome.expired,
-                        reported = outcome.reported,
-                        held = outcome.held,
-                        refreshes = outcome.refreshes,
-                        errors = outcome.errors,
-                        "commitment sweep tick complete"
-                    );
-                }
-                Ok(())
-            }
-        },
-    );
+/// Such ids name no athlete a pass can read, so the row can never be counted
+/// and is closed rather than left open for ever. How many were closed.
+///
+/// # Errors
+///
+/// Returns an error when the due commitments cannot be read.
+pub async fn close_unsweepable(
+    repos: &RepositoryRegistry,
+    tenant: &str,
+    user: &str,
+    now: Timestamp,
+) -> AppResult<usize> {
+    let due = repos
+        .commitments
+        .due_commitments_of(tenant, user, now.epoch_seconds(), ATHLETE_SCAN_LIMIT)
+        .await?;
+    let mut outcome = SweepOutcome::default();
+    for commitment in &due {
+        warn!(commitment_id = %commitment.id, "commitment has non-UUID tenant/user; expiring");
+        close_out(repos, commitment, &mut outcome).await;
+    }
+    Ok(outcome.expired)
 }
 
 #[cfg(test)]

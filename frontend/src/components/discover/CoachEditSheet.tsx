@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { coachesApi } from '../../services/api';
 import { QUERY_KEYS } from '@pierre/shared-constants';
-import { Button, ConfirmDialog, ALERT_TONE } from '../ui';
+import { Alert, Button, ConfirmDialog } from '../ui';
 import CoachFormModal from './CoachFormModal';
 import CoachVersionHistory from './CoachVersionHistory';
 import CoachStoreSubmit from './CoachStoreSubmit';
@@ -135,9 +135,15 @@ export default function CoachEditSheet({ agentId, onClose }: AgentEditSheetProps
         onSubmit={() => save.mutate(formData)}
         onClose={onClose}
         isSubmitting={save.isPending}
-        submitError={save.isError}
+        submitError={save.isError ? describeApiError(save.error, { t, fallbackKey: 'discover.updateAgentFailed' }) : null}
         onDelete={() => setConfirmingDelete(true)}
       >
+        {/* Inside the dialog: a screen reader hides what lies beside an aria-modal one. */}
+        {remove.isError && (
+          <Alert tone="error" role="alert" className="border">
+            {describeApiError(remove.error, { t, fallbackKey: 'discover.deleteAgentFailed' })}
+          </Alert>
+        )}
         <CoachVersionHistory agentId={agentId} onReverted={handleReverted} />
         <CoachStoreSubmit agentId={agentId} />
       </CoachFormModal>
@@ -152,11 +158,6 @@ export default function CoachEditSheet({ agentId, onClose }: AgentEditSheetProps
         variant="danger"
         isLoading={remove.isPending}
       />
-      {remove.isError && (
-        <p role="alert" className={`${ALERT_TONE.error.tone} fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg border text-sm`}>
-          {describeApiError(remove.error, { t, fallbackKey: 'discover.deleteAgentFailed' })}
-        </p>
-      )}
     </>
   );
 }

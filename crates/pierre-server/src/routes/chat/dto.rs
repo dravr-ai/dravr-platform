@@ -629,10 +629,11 @@ pub struct ConversationSummaryResponse {
     pub total_tokens: i64,
     /// Agent attached to the conversation, if any.
     pub agent_id: Option<String>,
-    /// The attached agent's catalogue `@handle`, when it has one.
+    /// The catalogue `@handle` of the agent that answers the reader there,
+    /// when one does and it has a handle: in a room bound to none, its group's.
     #[serde(default)]
     pub agent_handle: Option<String>,
-    /// The attached agent's title, when the agent still exists.
+    /// That agent's title.
     #[serde(default)]
     pub agent_title: Option<String>,
     /// Coaching group the conversation is scoped to, if any.
@@ -770,7 +771,7 @@ pub struct SendMessageRequest {
 /// Deliberately narrower than [`InputSource`]: a resolved suggestion or next
 /// step is the server's finding, never a client's claim, so `use_case` and
 /// `next_step` are refused here rather than trusted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClientInputSource {
     /// Written in the composer.

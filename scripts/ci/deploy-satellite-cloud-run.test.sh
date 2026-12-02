@@ -53,8 +53,17 @@ for path in sorted(glob.glob(".github/workflows/*.yml")):
             problems.append(f"{path} job {job_id} omits required input '{k}'")
         if job.get("secrets") != "inherit":
             problems.append(f"{path} job {job_id} must pass `secrets: inherit` (the deploy and tag jobs read GCP secrets)")
-        if "needs.bump.outputs.merged == 'true'" not in str((job.get("with") or {}).get("ship_platform")):
-            problems.append(f"{path} job {job_id} must ship the platform only when the spine landed a bump on main")
+        # The platform binary is rebuilt only for a bump the spine landed on
+        # main. A lane with no bump spine (the self-hosted Overpass image, which
+        # the API reaches over HTTP) has no pin to ship and passes false.
+        needs = job.get("needs") or []
+        needs = [needs] if isinstance(needs, str) else needs
+        ship = (job.get("with") or {}).get("ship_platform")
+        if "bump" in needs:
+            if "needs.bump.outputs.merged == 'true'" not in str(ship):
+                problems.append(f"{path} job {job_id} must ship the platform only when the spine landed a bump on main")
+        elif ship is not False:
+            problems.append(f"{path} job {job_id} has no bump spine, so it must pass ship_platform: false")
         label = (job.get("with") or {}).get("also_label")
         if label and label != discovered:
             problems.append(f"{path} job {job_id} deploys also_label '{label}', but the quiesce script discovers '{discovered}'")

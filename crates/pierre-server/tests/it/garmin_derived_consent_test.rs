@@ -13,10 +13,11 @@
 //!   an earlier reply in the thread included (carnet#1157 gap 1); the athlete
 //!   still reads every row in the app;
 //! - Garmin-derived content stays out of the agent's memory: a turn that
-//!   served Garmin data files no fact, a fact the agent writes in one is
-//!   never read back by a model, and a compaction summary carries none of a
-//!   Garmin row's figures (carnet#1158, until Garmin authorizes it in
-//!   writing).
+//!   served Garmin data learns from the athlete's own message alone, never
+//!   from the reply, a fact the agent writes in one is never read back by a
+//!   model, and a compaction summary carries none of a Garmin row's figures
+//!   (carnet#1158, until Garmin authorizes it in writing). The athlete's own
+//!   words are not Garmin-derived (Phil 2026-12-01, carnet#1921).
 //!
 //! Turns run through `pierre_chat_pipeline::execute`, the entry every surface
 //! calls, against a model that records what every call carried.
@@ -112,13 +113,15 @@ const REMEMBER_ASK: &str = "Lis ma semaine et garde-la en mémoire.";
 const PLAIN_ASK: &str = "Que fais-je demain ?";
 /// What the agent remembers in a Garmin turn.
 const REMEMBERED: &str = "sortie longue de 187 km";
+/// Something the athlete says about themselves, in their own words.
+const ATHLETE_SAYS: &str = "Je préfère rouler tôt le matin.";
+/// The fact the extractor files from [`ATHLETE_SAYS`].
+const SAID: &str = "rouler tôt le matin";
 /// An earlier reply drawn from no consent-gated data: always replayed.
 const OPEN_FIGURE: &str = "42 km";
 
 /// How long a detached learning pass is given to reach the model.
 const PATIENCE: StdDuration = StdDuration::from_secs(10);
-/// How long to keep watching for a pass that must NOT run.
-const SETTLE: StdDuration = StdDuration::from_millis(700);
 
 /// How the tool loop hands a tool's answer back to the model.
 const TOOL_RESULT_OPENING: &str = "[Tool Result for ";
@@ -260,20 +263,30 @@ impl ScriptedModel {
     }
 
     /// The facts the extractor files: the quoted figure, when the turn
-    /// quoted one.
+    /// quoted one, and what the athlete said, when they said [`ATHLETE_SAYS`].
     fn extracted(call: &Call) -> String {
+        let mut facts = Vec::new();
         if call.conversation.contains(GARMIN_FIGURE) {
-            json!([{
+            facts.push(json!({
                 "kind": "physiology",
                 "predicate_code": "have_baseline",
                 "object": REMEMBERED,
                 "confidence": 0.9,
                 "stated_by": "user",
-            }])
-            .to_string()
-        } else {
-            "[]".to_owned()
+            }));
         }
+        if call.conversation.contains(ATHLETE_SAYS) {
+            facts.push(json!({
+                "kind": "preference",
+                "predicate_code": "prefer",
+                "object": SAID,
+                "confidence": 0.9,
+                "stated_by": "user",
+                // The athlete's own words, quoted: what approves the fact.
+                "evidence": ATHLETE_SAYS,
+            }));
+        }
+        Value::Array(facts).to_string()
     }
 
     fn coaching(call: &Call) -> (String, Option<Vec<ToolCallRequest>>) {
@@ -594,6 +607,37 @@ impl Fixture {
                 .unwrap(),
         );
         facts
+    }
+
+    /// How many of the athlete's learning jobs have finished. A job records
+    /// its run only once its facts, and any advice it owed, are filed.
+    async fn finished_learning_runs(&self) -> i64 {
+        let now = Timestamp::now().epoch_millis();
+        let runs = self
+            .resources
+            .common
+            .repos
+            .memory_extraction_jobs
+            .extraction_run_stats(self.tenant.into(), now, now)
+            .await
+            .unwrap()
+            .last_24h;
+        runs.persisted + runs.empty + runs.failed
+    }
+
+    /// Wait until one more learning job has finished than the `before`
+    /// already counted ([`Self::finished_learning_runs`]). A pass the job must
+    /// NOT run is judged after this, never on the absence of a call that may
+    /// only not have happened yet.
+    async fn learning_finished_since(&self, before: i64) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.finished_learning_runs().await <= before {
+            assert!(
+                Instant::now() < deadline,
+                "the turn's learning job never finished"
+            );
+            sleep(StdDuration::from_millis(20)).await;
+        }
     }
 
     async fn withdraw(&self, key: &str) {
@@ -921,36 +965,85 @@ async fn the_athletes_message_route_still_returns_withdrawn_rows() {
 // carnet#1158: Garmin-derived content stays out of the agent's memory
 // ════════════════════════════════════════════════════════════════════════
 
-/// A turn quoting the athlete's Garmin ride files no memory note: no
-/// extraction runs, and no fact carries its figures.
+/// A turn quoting the athlete's Garmin ride learns from the athlete's own
+/// message alone (carnet#1921): the extractor is handed what they said and
+/// never the reply, so no fact carries the ride's figures, and what they said
+/// lands naming no Garmin consent, so a later model reads it back. Dropping
+/// the whole turn would keep a Garmin athlete's guided walk from ever
+/// advancing.
 #[tokio::test]
-async fn a_turn_quoting_a_garmin_activity_files_no_memory_note() {
-    let fx = Fixture::new("derived-consent-no-note@test.com", true).await;
+async fn a_turn_quoting_a_garmin_activity_learns_only_from_the_athletes_message() {
+    let fx = Fixture::new("derived-consent-own-words@test.com", true).await;
+    let runs = fx.finished_learning_runs().await;
     let from = fx.model.calls_so_far();
-    let reply = fx.turn(READ_ASK).await;
+    let reply = fx.turn(&format!("{READ_ASK} {ATHLETE_SAYS}")).await;
     assert!(
         reply.content.contains(GARMIN_FIGURE),
         "premise: {}",
         reply.content
     );
     assert!(
-        fx.model.extraction_since(from, SETTLE).await.is_none(),
-        "a turn drawn from Garmin data is not extracted"
+        reply.ai_consent_sources.contains(&GARMIN.to_owned()),
+        "premise: the reply is drawn from Garmin data"
+    );
+    let extraction = fx
+        .model
+        .extraction_since(from, PATIENCE)
+        .await
+        .expect("the athlete's own message is extracted");
+    assert!(
+        extraction.conversation.contains(ATHLETE_SAYS),
+        "the extractor reads what the athlete said: {}",
+        extraction.conversation
     );
     assert!(
-        fx.facts()
-            .await
+        !extraction.carries(GARMIN_FIGURE),
+        "the extractor never reads the Garmin reply: {}",
+        extraction.conversation
+    );
+    fx.learning_finished_since(runs).await;
+    let facts = fx.facts().await;
+    let said = facts
+        .iter()
+        .find(|fact| fact.object == SAID)
+        .expect("the athlete's fact landed");
+    assert!(
+        !said.ai_consent_sources.contains(&GARMIN.to_owned()),
+        "the athlete's own words name no Garmin consent: {:?}",
+        said.ai_consent_sources
+    );
+    assert!(
+        facts
             .iter()
             .all(|fact| !fact.object.contains(GARMIN_FIGURE)),
         "no memory note carries the Garmin figure"
+    );
+    assert!(
+        fx.model
+            .calls_since(from)
+            .iter()
+            .all(|call| !fx.model.is_advice_capture(call)),
+        "no advice is captured from the Garmin reply"
+    );
+
+    let next = fx.model.calls_so_far();
+    fx.turn(PLAIN_ASK).await;
+    assert!(
+        fx.model
+            .coaching_since(next)
+            .iter()
+            .any(|call| call.system.contains(SAID)),
+        "bug: what the athlete said in a Garmin turn never reaches a later prompt, \
+         so a guided walk never sees its answer land"
     );
 }
 
 /// Replays count too (JF 2026-11-23, carnet#1158): a turn that serves no
 /// Garmin data of its own but replays an earlier Garmin-derived reply from
-/// the thread files no memory, neither a fact nor a captured advice.
+/// the thread learns nothing from its reply, neither a fact nor a captured
+/// advice; only the athlete's own message is extracted (carnet#1921).
 #[tokio::test]
-async fn a_turn_replaying_a_garmin_reply_files_no_memory() {
+async fn a_turn_replaying_a_garmin_reply_learns_only_from_the_athletes_message() {
     let fx = Fixture::new("derived-consent-replay@test.com", false).await;
     fx.earlier_exchange(
         "Et ma sortie longue ?",
@@ -958,6 +1051,7 @@ async fn a_turn_replaying_a_garmin_reply_files_no_memory() {
         &keys(&[GARMIN]),
     )
     .await;
+    let runs = fx.finished_learning_runs().await;
     let from = fx.model.calls_so_far();
     let reply = fx.turn(READ_ASK).await;
     assert!(
@@ -972,10 +1066,22 @@ async fn a_turn_replaying_a_garmin_reply_files_no_memory() {
         keys(&[GARMIN]),
         "a reply drawn from a replayed Garmin row names Garmin"
     );
+    let extraction = fx
+        .model
+        .extraction_since(from, PATIENCE)
+        .await
+        .expect("the athlete's own message is extracted");
     assert!(
-        fx.model.extraction_since(from, SETTLE).await.is_none(),
-        "a turn replaying Garmin content is not extracted"
+        extraction.conversation.contains(READ_ASK),
+        "the extractor reads what the athlete said: {}",
+        extraction.conversation
     );
+    assert!(
+        !extraction.carries(GARMIN_FIGURE),
+        "the extractor reads neither the replayed Garmin reply nor this one: {}",
+        extraction.conversation
+    );
+    fx.learning_finished_since(runs).await;
     assert!(
         fx.model
             .calls_since(from)
@@ -1022,9 +1128,10 @@ async fn a_non_garmin_turn_still_extracts_normally() {
 async fn a_note_the_agent_asks_to_write_in_a_garmin_turn_is_never_filed() {
     let fx = Fixture::new("derived-consent-remember@test.com", true).await;
     fx.turn(REMEMBER_ASK).await;
-    // A turn carrying Garmin data files no memory at all, a note the agent
-    // asks for included (JF 2026-11-23, carnet#1158): the remember tool
-    // refuses it.
+    // Nothing the agent writes in a turn carrying Garmin data is filed, a
+    // note it asks for included (JF 2026-11-23, carnet#1158): the remember
+    // tool refuses it. Only the athlete's own message is extracted
+    // (carnet#1921).
     assert!(
         fx.facts()
             .await

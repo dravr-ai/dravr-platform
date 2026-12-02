@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use futures_util::stream;
-use pierre_chat_pipeline::hooks::{ReplyAdmission, ToolOffer};
+use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_core::errors::AppError;
 use pierre_core::llm::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, StreamChunk,
@@ -197,6 +197,8 @@ async fn a_platform_posts_turn_runs_its_tool_round_in_background() {
             findings: None,
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
+            stored_as: StoredAs::Turn,
+            closing: None,
         })
         .await
         .ok();

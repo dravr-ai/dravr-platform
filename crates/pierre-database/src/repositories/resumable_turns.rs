@@ -62,6 +62,24 @@ pub struct ResumableTurnRow {
     pub enqueue_seq: i64,
     /// Unix milliseconds at which the turn was recorded.
     pub created_at_ms: i64,
+    /// The in-app surface (`"web"`, `"mobile"`) an in-app chat turn was sent
+    /// from; `None` for a messaging turn. An in-app row fills the messaging
+    /// columns as its migration documents: the conversation stands in for the
+    /// session, the athlete for the sender, the turn id for the inbound
+    /// message id.
+    pub surface: Option<String>,
+    /// How the athlete produced an in-app message (its analytics origin).
+    pub input_source: Option<String>,
+    /// The athlete's stored question, once a run stored it: a later run
+    /// answers that row instead of storing the question a second time.
+    pub question_message_id: Option<String>,
+    /// The room entry an in-app message quotes, verified again by the run
+    /// that resumes it.
+    pub quote_entry_id: Option<String>,
+    /// When a run of the in-app turn first sent a call that may change the
+    /// athlete's data to the dispatch gate, unix milliseconds; set before
+    /// the tool ran. A later run closes the turn instead of repeating it.
+    pub write_dispatched_at_ms: Option<i64>,
 }
 
 /// The lease one claim takes.
@@ -82,6 +100,25 @@ pub struct TurnLease<'a> {
     pub max_attempts: i64,
 }
 
+/// The hold a recorded turn's reply is written under (carnet#1352).
+///
+/// A run stalled past its lease — a throttled instance under Cloud Run's
+/// `cpu_idle` — may wake after another run took its row over, even after it
+/// decided to store its reply. So the reply's own write renews this lease
+/// first, in the same transaction, and writes nothing when the row is no
+/// longer leased by `leased_by`: two runs of one turn never both reply.
+#[derive(Debug, Clone, Copy)]
+pub struct ReplyFence<'a> {
+    /// The row's session tenant, which every statement on it filters on.
+    pub tenant_id: TenantId,
+    /// The recorded turn's row.
+    pub row_id: &'a str,
+    /// The holder the run claimed the row as.
+    pub leased_by: &'a str,
+    /// The lease the write extends the hold to, unix milliseconds.
+    pub lease_until_ms: i64,
+}
+
 /// What one sweep pass asks for.
 #[derive(Debug, Clone, Copy)]
 pub struct ResumableTurnClaim<'a> {
@@ -100,7 +137,7 @@ pub struct ResumableTurnClaim<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnClaim {
     /// The lease is taken; the row carries the incremented attempt count.
-    /// Boxed: the row is twenty fields wide and the other arms carry nothing.
+    /// Boxed: the row is twenty-five fields wide and the other arms carry nothing.
     Claimed(Box<ResumableTurnRow>),
     /// The row exists but cannot be run right now: its lease is live on
     /// another runner, or an older turn of the same conversation is still on
@@ -112,7 +149,9 @@ pub enum TurnClaim {
     Missing,
 }
 
-/// Persistence for the turns a messaging runner owes an answer for.
+/// Persistence for the turns a runner owes an answer for: every messaging
+/// turn, and every in-app chat turn served on the Cloud Tasks runner
+/// (carnet#1352), ordered together per conversation.
 ///
 /// The claim is the concurrency primitive: one `UPDATE … RETURNING` takes the
 /// lease and bumps the attempt count in the same statement, so two runners
@@ -178,6 +217,28 @@ pub trait ResumableTurnRepository: Send + Sync {
         placeholder_message_id: &str,
     ) -> AppResult<()>;
 
+    /// Record the stored question a run of the turn answers, so a later run
+    /// answers that row instead of storing the question again.
+    async fn set_resumable_turn_question(
+        &self,
+        tenant_id: TenantId,
+        id: &str,
+        question_message_id: &str,
+    ) -> AppResult<()>;
+
+    /// Record that the in-app turn `turn_id` sent a call that may change the
+    /// athlete's data to the dispatch gate, before the tool runs: a later run
+    /// of the turn reads it on its row ([`ResumableTurnRow::write_dispatched_at_ms`])
+    /// and closes the turn rather than making the same call twice. Keeps the
+    /// first instant. Returns `false` when no in-app row of that turn is on
+    /// file — every turn that is not recorded, every messaging turn.
+    async fn mark_resumable_turn_wrote(
+        &self,
+        tenant_id: TenantId,
+        turn_id: &str,
+        now_ms: i64,
+    ) -> AppResult<bool>;
+
     /// Count one more enqueue of the turn and return the new sequence, or
     /// `None` when the row is gone.
     async fn bump_resumable_turn_enqueue(
@@ -205,7 +266,7 @@ pub trait ResumableTurnRepository: Send + Sync {
     async fn reap_exhausted_turns(&self, now_ms: i64, max_attempts: i64) -> AppResult<u64>;
 }
 
-/// The twenty columns every read of `messaging_resumable_turns` returns, in
+/// The twenty-five columns every read of `messaging_resumable_turns` returns, in
 /// the order [`turn_from_row`] reads them. One list, used after `SELECT`,
 /// after `RETURNING` and inside `INSERT (...)`, so a column added to
 /// [`ResumableTurnRow`] reaches every statement at once and the two backends
@@ -215,7 +276,8 @@ macro_rules! turn_columns {
         "id, tenant_id, channel_tenant_id, user_tenant_id, session_id, conversation, \
          user_id, channel_type, sender_id, conversation_id, channel_message_id, thread_id, \
          text_content, is_group_chat, locale, turn_id, placeholder_message_id, attempts, \
-         enqueue_seq, created_at_ms"
+         enqueue_seq, created_at_ms, surface, input_source, question_message_id, \
+         quote_entry_id, write_dispatched_at_ms"
     };
 }
 pub(crate) use turn_columns;
@@ -229,7 +291,8 @@ pub(crate) use turn_columns;
 pub(crate) const RECORD_TURN_SQL: &str = concat!(
     "INSERT INTO messaging_resumable_turns (",
     turn_columns!(),
-    ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) \
+    ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, \
+     $21, $22, $23, $24, $25) \
      ON CONFLICT(tenant_id, channel_type, channel_message_id) DO NOTHING"
 );
 
@@ -308,7 +371,8 @@ pub(crate) const CLAIM_TURN_SQL: &str = concat!(
 pub(crate) const TURN_ATTEMPTS_SQL: &str =
     "SELECT attempts FROM messaging_resumable_turns WHERE tenant_id = $1 AND id = $2";
 
-/// Extend a lease the caller still holds.
+/// Extend a lease the caller still holds. Also the fence a recorded turn's
+/// reply is written behind ([`ReplyFence`]), inside the reply's transaction.
 pub(crate) const RENEW_TURN_LEASE_SQL: &str =
     "UPDATE messaging_resumable_turns SET leased_until_ms = $1 \
      WHERE tenant_id = $2 AND id = $3 AND leased_by = $4";
@@ -317,6 +381,18 @@ pub(crate) const RENEW_TURN_LEASE_SQL: &str =
 pub(crate) const SET_TURN_PLACEHOLDER_SQL: &str =
     "UPDATE messaging_resumable_turns SET placeholder_message_id = $1 \
      WHERE tenant_id = $2 AND id = $3";
+
+/// Record the stored question a run answers.
+pub(crate) const SET_TURN_QUESTION_SQL: &str =
+    "UPDATE messaging_resumable_turns SET question_message_id = $1 \
+     WHERE tenant_id = $2 AND id = $3";
+
+/// Mark the in-app row of a turn as having sent a write. An in-app row's
+/// inbound message id is its turn id, so the unique index finds it.
+pub(crate) const MARK_TURN_WROTE_SQL: &str =
+    "UPDATE messaging_resumable_turns SET write_dispatched_at_ms = $1 \
+     WHERE tenant_id = $2 AND channel_message_id = $3 AND surface IS NOT NULL \
+       AND write_dispatched_at_ms IS NULL";
 
 /// Count one more enqueue and hand back the new sequence.
 pub(crate) const BUMP_TURN_ENQUEUE_SQL: &str =
@@ -370,6 +446,7 @@ where
     Option<String>: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
     bool: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
     i64: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
+    Option<i64>: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
 {
     let col = |name: &str| -> AppResult<String> {
         row.try_get(name).map_err(|e| turn_column_error(name, &e))
@@ -400,6 +477,13 @@ where
         attempts: i64_column(row, "attempts")?,
         enqueue_seq: i64_column(row, "enqueue_seq")?,
         created_at_ms: i64_column(row, "created_at_ms")?,
+        surface: opt("surface")?,
+        input_source: opt("input_source")?,
+        question_message_id: opt("question_message_id")?,
+        quote_entry_id: opt("quote_entry_id")?,
+        write_dispatched_at_ms: row
+            .try_get("write_dispatched_at_ms")
+            .map_err(|e| turn_column_error("write_dispatched_at_ms", &e))?,
     })
 }
 
@@ -436,6 +520,11 @@ macro_rules! impl_resumable_turn_repository {
                     .bind(row.attempts)
                     .bind(row.enqueue_seq)
                     .bind(row.created_at_ms)
+                    .bind(&row.surface)
+                    .bind(&row.input_source)
+                    .bind(&row.question_message_id)
+                    .bind(&row.quote_entry_id)
+                    .bind(row.write_dispatched_at_ms)
                     .execute(self.pool())
                     .await
                     .map_err(|e| {
@@ -557,6 +646,42 @@ macro_rules! impl_resumable_turn_repository {
                         ))
                     })?;
                 Ok(())
+            }
+
+            async fn set_resumable_turn_question(
+                &self,
+                tenant_id: TenantId,
+                id: &str,
+                question_message_id: &str,
+            ) -> AppResult<()> {
+                sqlx::query(SET_TURN_QUESTION_SQL)
+                    .bind(question_message_id)
+                    .bind(tenant_id.to_string())
+                    .bind(id)
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to record resumable turn question: {e}"))
+                    })?;
+                Ok(())
+            }
+
+            async fn mark_resumable_turn_wrote(
+                &self,
+                tenant_id: TenantId,
+                turn_id: &str,
+                now_ms: i64,
+            ) -> AppResult<bool> {
+                let outcome = sqlx::query(MARK_TURN_WROTE_SQL)
+                    .bind(now_ms)
+                    .bind(tenant_id.to_string())
+                    .bind(turn_id)
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to mark a resumable turn's write: {e}"))
+                    })?;
+                Ok(outcome.rows_affected() > 0)
             }
 
             async fn bump_resumable_turn_enqueue(

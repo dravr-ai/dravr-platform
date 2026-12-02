@@ -101,10 +101,15 @@ pub mod feedback;
 /// Home's Getting started list: connect, then the first-run flows (carnet#1099)
 #[cfg(feature = "client-chat")]
 pub mod getting_started;
+/// The token check every `/internal/*` delivery of carnet#1352 passes
+pub(crate) mod internal_delivery;
 pub mod onboarding;
 /// A person's routines, built in or built with the agent (carnet#1793)
 #[cfg(feature = "client-messaging")]
 pub mod user_routines;
+/// The website sign-in link request Cloud Tasks delivers (carnet#1352)
+#[cfg(feature = "client-admin-api")]
+pub mod website_sign_in_link;
 
 /// API key management routes
 #[cfg(feature = "client-api-keys")]
@@ -118,6 +123,12 @@ pub mod api_keys;
 #[cfg(feature = "client-mcp-tokens")]
 pub mod user_mcp_tokens;
 
+/// An Intervals.icu key link's roster probe, as Cloud Tasks delivers it (carnet#1920)
+#[cfg(all(feature = "client-messaging", feature = "protocol-rest"))]
+pub(crate) mod coach_access_probe;
+/// A provider connect's follow-up, as Cloud Tasks delivers it (carnet#1352)
+#[cfg(all(feature = "client-messaging", feature = "protocol-rest"))]
+pub mod connect_follow_up;
 /// Multi-channel messaging gateway routes (webhook ingress and channel config)
 #[cfg(feature = "client-messaging")]
 pub mod messaging;
@@ -132,6 +143,11 @@ pub mod routines;
     feature = "provider-sciotte"
 ))]
 pub mod sign_in_follow_up;
+
+/// The unseen-reply check Cloud Tasks delivers a few seconds after an in-app
+/// reply lands (carnet#1352)
+#[cfg(all(feature = "client-messaging", feature = "client-notifications"))]
+pub mod unseen_reply;
 
 /// GitHub webhook handler for the contremaitre source repository (push events).
 pub mod contremaitre_webhook;
@@ -157,6 +173,10 @@ pub mod imports;
 /// The athlete's phone syncing its own health store, `HealthKit` or Health
 /// Connect (`/api/device-health`).
 pub mod device_health;
+
+/// The request Cloud Tasks delivers to run one recorded workout landing
+/// (`/internal/landings/{id}/run`, carnet#1352).
+pub mod session_landings;
 
 /// User profile self-service routes (`/api/users/me/*`).
 ///

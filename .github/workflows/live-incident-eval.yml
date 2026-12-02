@@ -367,7 +367,6 @@ jobs:
           PROJECT="${GOOGLE_CLOUD_PROJECT:-$CLOUDSDK_CORE_PROJECT}"
           for PAIR in anthropic:dravr-mcp-server-anthropic-api-key \
                       anthropic2:dravr-mcp-server-anthropic-api-key-2 \
-                      anthropic3:dravr-mcp-server-anthropic-api-key-phil \
                       copilot:dravr-mcp-server-copilot-github-token \
                       claude:dravr-mcp-server-claude-code-oauth-token \
                       claude2:dravr-mcp-server-claude-code-oauth-token-2 \
@@ -450,7 +449,6 @@ jobs:
           CARGO_NET_RETRY: "10"
           ANTHROPIC_API_KEY: ${{ steps.tokens.outputs.anthropic }}
           ANTHROPIC_API_KEY_2: ${{ steps.tokens.outputs.anthropic2 }}
-          ANTHROPIC_API_KEY_3: ${{ steps.tokens.outputs.anthropic3 }}
           COPILOT_GITHUB_TOKEN: ${{ steps.tokens.outputs.copilot }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ steps.tokens.outputs.claude }}
           CLAUDE_CODE_OAUTH_TOKEN_2: ${{ steps.tokens.outputs.claude2 }}

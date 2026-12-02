@@ -45,7 +45,9 @@ use pierre_core::models::CarriedRead;
 use pierre_core::models::TenantId;
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_database::database::{ConversationRecord, MessageRecord};
-use pierre_database::repositories::{MemberReplay, AUTHOR_READ_PREFIX, UNATTRIBUTED_READ_KEY};
+use pierre_database::repositories::{
+    MemberReplay, RowRead, AUTHOR_READ_PREFIX, UNATTRIBUTED_READ_KEY,
+};
 use pierre_database::RepositoryRegistry;
 use pierre_providers::ai_scope;
 use pierre_services::call_room::CallRoom;
@@ -152,10 +154,16 @@ pub(crate) async fn member_replay(
         let recorded_only = !matches!(room, CallRoom::Private)
             || room_reads_reply(input)
             || others_read(repos, conv, reader, tenant).await?;
-        let reads = repos
+        // A notice is shown, never replayed: nothing it carries is drawn on by
+        // a later turn, which would otherwise be about the members it names
+        // and refuse the sender's own writes (carnet#1937).
+        let reads: Vec<RowRead> = repos
             .chat
             .list_member_reads(&conv.id, sender, tenant)
-            .await?;
+            .await?
+            .into_iter()
+            .filter(|read| !read.notice)
+            .collect();
         // A legacy summary names one member in `about_user_id`: it replays
         // only while its rows would, by its member's rule (call 17).
         let legacy_blocks: Vec<String> = repos

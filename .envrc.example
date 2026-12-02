@@ -563,6 +563,12 @@ export FITNESS_WEATHER_ENABLED="true"
 # Route discovery's Overpass instance, a scheme and authority. Unset, the
 # public instances are asked, overpass-api.de first; leave it unset.
 # export OVERPASS_API_BASE="http://127.0.0.1:9"
+# Dravr's own Overpass instance, asked before the public ones (carnet#1940).
+# Terraform sets both on the deployed API; locally leave them unset (the
+# public instances answer), or point the URL at a local instance and leave
+# the audience unset, which sends no identity token.
+# export OVERPASS_SELF_HOSTED_URL="http://127.0.0.1:12345"
+# export OVERPASS_SELF_HOSTED_AUDIENCE="dravr-overpass-dev"
 
 # Personal Records Configuration
 export FITNESS_PR_PACE_IMPROVEMENT_THRESHOLD="5.0"

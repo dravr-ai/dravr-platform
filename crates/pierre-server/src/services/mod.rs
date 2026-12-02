@@ -33,10 +33,16 @@ pub mod conversation_turn_lock;
 pub(crate) mod failed_turn_notice;
 /// Key rotation: the per-instance keyring reload and the rotation controller (carnet#1347)
 pub mod key_rotation;
+/// The lease a run holds on a recorded turn's row, and its hold as the chat pipeline reads it.
+#[cfg(feature = "client-chat")]
+pub mod turn_lease;
 /// Tracks the detached turns a webhook starts, so shutdown can drain them.
 pub mod turn_lifecycle;
 /// Where a messaging turn is started: in this process, or as a Cloud Tasks request.
 pub mod turn_runner;
+/// The check that notifies an athlete of an in-app reply they did not see (carnet#1352).
+#[cfg(feature = "client-notifications")]
+pub mod unseen_reply;
 
 /// Chat verdict service: maps ClaimVerdict rows into chat-facing wire shapes
 pub mod chat_verdicts;
@@ -152,6 +158,10 @@ pub(crate) mod check_in_answer;
 /// The coach's check-in on the cadence the athlete chose (carnet#831).
 #[cfg(feature = "client-messaging")]
 pub mod check_in_post;
+/// The agent's proposal after a check-in answer, queued as a Cloud Tasks
+/// delivery so it runs inside a request (carnet#1352).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod check_in_proposal;
 
 /// The coach's morning brief of the athletes To handle holds (carnet#1791).
 #[cfg(feature = "client-messaging")]
@@ -171,10 +181,30 @@ pub(crate) mod custom_routine;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod coach_routine;
 
+/// One morning of the unusual-break routine: the reading under the athlete's
+/// grant, and the message written from its counts (carnet#1793).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod baseline_nudge;
+
+/// A coaching group's weekly digest as a routine: its clock, its firing, and
+/// the row kept in step with the group's digest mode (carnet#1795).
+#[cfg(all(feature = "client-messaging", feature = "client-groups"))]
+pub(crate) mod group_digest_routine;
+
+/// The commitment verdict as a routine: one athlete's morning pass, and the
+/// routine kept in step with their commitments (carnet#1795).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod commitment_verdict;
+
 /// The claim on one firing of a routine: its day, or one landed activity
 /// (ADR-036).
 #[cfg(feature = "client-messaging")]
 pub(crate) mod routine_claim;
+
+/// Whether a routine's next post carries the offer to change it
+/// (carnet#1793).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod routine_change_offer;
 
 /// The gates every unprompted post passes, read per kind and trigger
 /// (ADR-036).
@@ -193,6 +223,19 @@ pub mod routine_waker;
 #[cfg(all(feature = "protocol-rest", feature = "provider-sciotte"))]
 pub mod sign_in_follow_up;
 
+/// Queues what a provider connect owes after it answers (carnet#1352).
+#[cfg(feature = "protocol-rest")]
+pub mod connect_follow_up;
+
+/// Queues the roster probe an Intervals.icu key link owes (carnet#1920).
+#[cfg(feature = "protocol-rest")]
+pub(crate) mod coach_access_probe;
+
+/// Queues the website's docs sign-in link as a Cloud Tasks delivery
+/// (carnet#1352).
+#[cfg(feature = "client-admin-api")]
+pub mod website_sign_in_link;
+
 /// The coach's reaction to a workout a live sync just landed (carnet#1486).
 #[cfg(feature = "client-messaging")]
 pub mod activity_landed_post;
@@ -200,6 +243,10 @@ pub mod activity_landed_post;
 /// Where a live write's landing goes: the coach's landing post, the
 /// per-session digest, or both (carnet#1486).
 pub mod session_landed;
+
+/// The landing ledger's runner: each landing recorded before the write
+/// returns, then run inside a request (carnet#1352).
+pub mod session_landing_jobs;
 
 /// The two ways a proactive notice reaches an athlete: out through a
 /// messaging channel's adapter, or into a first-party conversation as a
@@ -214,7 +261,7 @@ pub(crate) mod backfill_delivery;
 pub(crate) mod backfill_window;
 
 /// Spawns the coaching background workers (outcome evaluator, archetype
-/// aggregation, commitment sweep).
+/// aggregation, resumes).
 pub mod coaching_workers;
 
 /// Turns a commitment sweep's refresh request into background provider
@@ -230,8 +277,8 @@ pub mod seat_reclaim_worker;
 /// Assembles and starts the one retention sweep of provider data (carnet#1482).
 pub mod retention_sweep_worker;
 
-/// Per-instance poll that keeps the Guardian and harness policy converged on the database
-pub mod settings_poll;
+/// Request-driven re-read that keeps the Guardian and harness policy converged on the database
+pub mod settings_freshness;
 
 /// The periodic walk of each Strava athlete's history that seeds their
 /// all-time best efforts before any is announced (carnet#582).
@@ -244,7 +291,7 @@ pub mod personal_best_seed;
 pub mod commitment_reporter;
 
 /// Posts a group's weekly digest into the group's bound chat — the
-/// implementation of the digest scheduler's chat seam.
+/// implementation of the weekly digest's chat seam.
 #[cfg(all(feature = "client-messaging", feature = "client-groups"))]
 pub mod group_chat_poster;
 

@@ -97,7 +97,7 @@ impl CoachAccessNotices {
         let room_lines = self.post_room_lines(repos, &coach, attached).await;
         let notified = match (&self.notifications, feed_tenant(repos, coach.id).await) {
             (Some(service), Some(tenant)) => {
-                trigger_coach_access_granted(service, coach.id, tenant);
+                trigger_coach_access_granted(service, coach.id, tenant).await;
                 true
             }
             _ => false,
@@ -151,7 +151,7 @@ impl CoachAccessNotices {
         let reason = request.decline_reason.as_deref();
         let notified = match (&self.notifications, feed_tenant(repos, coach.id).await) {
             (Some(service), Some(tenant)) => {
-                trigger_coach_access_declined(service, coach.id, tenant, reason);
+                trigger_coach_access_declined(service, coach.id, tenant, reason).await;
                 true
             }
             _ => false,

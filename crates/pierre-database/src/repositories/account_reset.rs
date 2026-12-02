@@ -54,6 +54,7 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{TenantId, UserReference};
 use sqlx::error::DatabaseError;
@@ -262,6 +263,7 @@ account_reset_tables!(
     "first_run_progress",
     "use_case_exposures",
     "platform_post_claims",
+    "session_landing_jobs",
     "feedback_messages",
     "user_physiology_sport_anchors",
     "user_physiological_profiles",
@@ -362,6 +364,7 @@ pub const RESET_KEEP: &[(&str, &str)] = &[
     ("user_llm_credentials", "bring-your-own LLM credentials: account configuration"),
     ("user_llm_credentials_audit", "the audit trail of those credentials"),
     ("provider_consent_events", "the append-only history of the account's answers to provider notices, which a provider may audit (carnet#1157); the reset clears the standing answers in provider_terms_consents and appends a withdrawal here for each one it cleared"),
+    ("routine_consent_events", "the append-only receipts of each grant and withdrawal of the unusual-break routine, with the card text the athlete confirmed (carnet#1793, carnet#1797): proof that what was read between two dates was consented to; the reset wipes the routine and appends a withdrawal here first for one that was on"),
     ("user_oauth_app_credentials", "the account's own provider OAuth app configuration, not provider data"),
     ("user_oauth_tokens", "cleared only by the disconnect chokepoint, which ran first for every provider this build can revoke and proved its rows gone; what remains belongs to a provider this build cannot revoke, kept and reported so its grant is not orphaned at the provider"),
     ("provider_connections", "cleared only by the disconnect chokepoint, as user_oauth_tokens; a remaining row is a provider this build cannot revoke, kept and reported"),
@@ -517,6 +520,24 @@ pub(crate) const RESET_RECORDS_CONSENT_WITHDRAWALS_SQL: &str = r"
         FROM provider_terms_consents
         WHERE CAST(user_id AS TEXT) = $1 AND withdrawn_at IS NULL
         ";
+
+/// Append a withdrawal to the account's routine consent receipts for an
+/// unusual-break routine the reset is about to wipe while it is on.
+///
+/// `$2` is now, in epoch milliseconds. The receipts the reset keeps
+/// ([`RESET_KEEP`]) then end on what stands, never on a grant it took away.
+pub(crate) const RESET_RECORDS_ROUTINE_WITHDRAWALS_SQL: &str = r"
+        INSERT INTO routine_consent_events (tenant_id, user_id, purpose, event, source,
+                                            occurred_at_ms)
+        SELECT tenant_id, owner_user_id, 'break_baseline', 'withdrawn', 'account_reset', $2
+        FROM routines
+        WHERE CAST(owner_user_id AS TEXT) = $1 AND kind = 'baseline_nudge' AND state = 'active'
+        ";
+
+/// Now, in epoch milliseconds: the stamp of the withdrawals a reset records.
+pub(crate) fn reset_stamp() -> i64 {
+    Timestamp::now().epoch_millis()
+}
 
 /// What a committed reset changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -682,6 +703,12 @@ macro_rules! impl_account_reset_repository {
 
                 sqlx::query(RESET_RECORDS_CONSENT_WITHDRAWALS_SQL)
                     .bind(&owner)
+                    .execute(guard.executor()?)
+                    .await
+                    .map_err(|e| reset_error(user_id, &e))?;
+                sqlx::query(RESET_RECORDS_ROUTINE_WITHDRAWALS_SQL)
+                    .bind(&owner)
+                    .bind($crate::repositories::account_reset::reset_stamp())
                     .execute(guard.executor()?)
                     .await
                     .map_err(|e| reset_error(user_id, &e))?;

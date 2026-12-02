@@ -84,6 +84,7 @@ use pierre_auth::auth::AuthResult;
 use pierre_core::errors::{AppError, ErrorCode, ErrorResponse};
 use pierre_memory::training_plans::{parse_plan_date, MAX_SESSIONS_PER_DATE};
 use pierre_middleware::AuthenticatedUser;
+use pierre_services::answering_agent::answering_agent;
 use pierre_services::coach_plan_draft::CoachDraftTarget;
 use pierre_tool_runtime::implementations::coach_session_editor::{
     add_draft_session, preview_session, remove_draft_day, restore_draft_day, revert_draft_date,
@@ -121,20 +122,24 @@ pub(super) fn plan_date(raw: &str) -> Result<CivilDate, AppError> {
 }
 
 /// The coach's draft of the thread's athlete's plan, and the coach writing
-/// it with the thread's agent: the agent the thread binds, as the coach's
-/// save from the thread names it.
+/// it with the thread's agent: the one that answers the coach there
+/// ([`answering_agent`]), as the coach's save from the thread names it.
 async fn editor_thread(
     resources: &Arc<ServerContext>,
     auth: &AuthResult,
     thread: &CoachedThread,
 ) -> Result<EditorThread, AppError> {
     let access = &thread.access;
+    let tenant = get_tenant_id(auth, resources).await?;
+    let coach = auth.user_id.to_string();
+    let repos = &resources.common.repos;
+    let agent = answering_agent(repos, &thread.conversation, &coach, tenant).await?;
     Ok(EditorThread {
         target: CoachDraftTarget::new(access.tenant, access.athlete_user_id, auth.user_id),
         group: access.group.id,
         writer: PlanWriter {
-            agent_id: thread.conversation.agent_id.clone(),
-            tenant: get_tenant_id(auth, resources).await?,
+            agent_id: agent.map(|agent| agent.id.to_string()),
+            tenant,
             user_id: auth.user_id,
         },
     })

@@ -60,7 +60,7 @@ use pierre_services::admin_settings::get_auto_approval_settings;
 use pierre_services::agent_package_repair::repair_stored_flavours;
 #[cfg(feature = "client-messaging")]
 use pierre_services::channel_adapters::ConfigChannelAdapters;
-use pierre_services::chat_provider_factory::spawn_llm_health_probe;
+use pierre_services::chat_provider_factory::{run_boot_llm_probe, spawn_periodic_llm_probe};
 use pierre_services::server_lifecycle;
 use secrecy::ExposeSecret;
 
@@ -410,11 +410,11 @@ fn create_auth_manager(config: &ServerConfig) -> AuthManager {
 /// Build the production [`pierre_llm::ChatProvider`] singleton ONCE at startup.
 ///
 /// Every chat / agent / social / memory / health-probe caller shares this one
-/// instance. For the Copilot Headless backend this is what keeps a single
-/// `copilot --acp` subprocess + its in-memory GitHub→Copilot OAuth token
-/// cache warm across the process lifetime — without it, each call (and each
-/// 5-minute probe tick) would respawn the subprocess and re-run the token
-/// exchange.
+/// instance. For the Copilot backends this is what keeps a single runtime
+/// subprocess + its in-memory GitHub→Copilot OAuth token cache warm across
+/// the process lifetime once the first turn has started it — without it,
+/// each call (and each recovery pass) would respawn the subprocess and re-run
+/// the token exchange.
 ///
 /// Returns `None` on initialization failure so the binary keeps booting;
 /// the LLM health probe records the failure, and the per-call
@@ -474,6 +474,21 @@ fn build_billing_provider() -> Option<Arc<dyn BillingProvider>> {
     }
 }
 
+/// The process-wide chat provider, or none for an in-memory (test) database.
+///
+/// In-memory (test) databases run headless: skip building the `ChatProvider` so a
+/// test-spawned server never starts an interactive CLI provider (e.g. `copilot
+/// --acp`, which blocks on browser OAuth). Tests that exercise chat inject a mock.
+async fn startup_chat_provider(config: &ServerConfig) -> Option<Arc<pierre_llm::ChatProvider>> {
+    if config.database.url.is_memory() {
+        info!(
+            "In-memory (test) database detected — skipping ChatProvider startup build (headless)"
+        );
+        return None;
+    }
+    build_chat_provider_singleton(&config.llm_chain).await
+}
+
 /// Create server instance with all resources
 async fn create_server(
     database: Database,
@@ -495,17 +510,7 @@ async fn create_server(
         messaging_seed::key_bot_token_digests(repos).await;
     }
 
-    // In-memory (test) databases run headless: skip building the ChatProvider so a
-    // test-spawned server never starts an interactive CLI provider (e.g. `copilot
-    // --acp`, which blocks on browser OAuth). Tests that exercise chat inject a mock.
-    let chat_provider_singleton = if config.database.url.is_memory() {
-        info!(
-            "In-memory (test) database detected — skipping ChatProvider startup build (headless)"
-        );
-        None
-    } else {
-        build_chat_provider_singleton(&config.llm_chain).await
-    };
+    let chat_provider_singleton = startup_chat_provider(config).await;
     let billing_provider = build_billing_provider();
     #[cfg(feature = "client-messaging")]
     let turn_runner = Some(select_turn_runner(&config.timeouts));
@@ -566,21 +571,6 @@ async fn create_server(
     )
     .await?;
 
-    // Push the catalogue this context dispatches to the bot and the page the
-    // configuration names. A step of this binary's boot and of nothing else:
-    // a context built anywhere else publishes to no one. Detached; it no-ops
-    // for a channel the deployment does not run.
-    #[cfg(feature = "client-messaging")]
-    {
-        use pierre_mcp_server::services::channel_menus::{
-            spawn_channel_menu_publish, ChannelMenuTargets,
-        };
-        spawn_channel_menu_publish(
-            &resources_instance,
-            ChannelMenuTargets::from_config(&config.channels),
-        );
-    }
-
     // Every published tool definition is signed by the checkpoint key
     // (`def_sig`, carnet#1543), installed before the first request; without a
     // signer, none is.
@@ -593,6 +583,7 @@ async fn create_server(
 
     let resources =
         spawn_background_workers(resources_instance, &barrage, blobs.ok(), checkpoint_signer);
+    run_boot_steps_before_bind(&resources).await;
 
     server_lifecycle::notify_started();
 
@@ -693,6 +684,59 @@ async fn select_original_stores(
     (blobs, archive_imports)
 }
 
+/// The boot steps that reach outside the process, awaited before `run_server`
+/// binds the listener: the LLM probe and, with messaging, the publish of the
+/// slash-command menus.
+///
+/// Startup is the one time Cloud Run guarantees this instance CPU under
+/// `cpu_idle` (ADR-037); a task left running past it only progresses while
+/// some later request is served. The two run concurrently, so the boot waits
+/// for the slower one rather than for both in turn, and each carries its own
+/// bound: neither can keep the server from binding.
+async fn run_boot_steps_before_bind(resources: &ServerContext) {
+    #[cfg(feature = "client-messaging")]
+    {
+        use pierre_mcp_server::services::channel_menus::{
+            publish_channel_menus, ChannelMenuTargets,
+        };
+        // A step of this binary's boot and of nothing else: a context built
+        // anywhere else publishes to no one. It no-ops for a channel the
+        // deployment does not run.
+        let targets = ChannelMenuTargets::from_config(&resources.common.config.channels);
+        tokio::join!(
+            probe_llm_before_bind(resources),
+            publish_channel_menus(resources, targets),
+        );
+    }
+    #[cfg(not(feature = "client-messaging"))]
+    probe_llm_before_bind(resources).await;
+}
+
+/// The LLM boot probe, awaited before `run_server` binds the listener.
+///
+/// It populates `llm_health` so the chat pipeline's turn gate reflects it,
+/// and runs here while startup CPU is guaranteed: under Cloud Run's
+/// `cpu_idle` a task spawned to run after startup is throttled between
+/// requests (carnet#1352). It asks only the tiers that answer over HTTP,
+/// concurrently and within `BOOT_PROBE_BUDGET`, so no Copilot or CLI child is
+/// started off-request; those start inside the first turn that reaches them,
+/// and recovery from an `Unhealthy` boot runs in the turn gate. A failure
+/// refuses turns, never the Cloud Run startup probe, which hits `/health`.
+///
+/// Skipped for in-memory (test) servers, whose providers are test doubles.
+async fn probe_llm_before_bind(resources: &ServerContext) {
+    if resources.common.config.database.url.is_memory() {
+        info!("In-memory (test) database detected — skipping LLM health probe (headless)");
+        return;
+    }
+    run_boot_llm_probe(
+        &resources.common.config.llm_chain,
+        &resources.common.llm_health,
+        resources.common.chat_provider.as_ref(),
+    )
+    .await;
+}
+
 /// Spawn background workers (messaging outbound, Discord, Slack), returning shared resources
 fn spawn_background_workers(
     resources_instance: ServerContext,
@@ -743,17 +787,11 @@ fn spawn_background_workers(
         install_health_sync_refresher(&resources);
     }
 
-    // Spawn LLM startup health probe — populates resources.llm_health so
-    // the chat pipeline's turn gate reflects the boot-time round-trip.
-    // Fire-and-forget; a failure refuses turns, never the Cloud Run startup
-    // probe, which hits /health.
-    //
-    // Skipped for in-memory (test) servers: probing would exercise the CLI
-    // provider and spawn `copilot --acp`, which blocks on browser OAuth.
-    if resources.common.config.database.url.is_memory() {
-        info!("In-memory (test) database detected — skipping LLM health probe (headless)");
-    } else {
-        spawn_llm_health_probe(
+    // The periodic synthetic LLM probe, only where an interval is configured
+    // (dev sets 0, so nothing is spawned there). The boot probe itself is
+    // awaited in create_server, before the listener binds.
+    if !resources.common.config.database.url.is_memory() {
+        spawn_periodic_llm_probe(
             &resources.common.config.llm_chain,
             Arc::clone(&resources.common.llm_health),
             resources.common.chat_provider.as_ref().map(Arc::clone),
@@ -766,22 +804,6 @@ fn spawn_background_workers(
     {
         use pierre_mcp_server::services::messaging_ingress::workers::start_background_workers;
         start_background_workers(Arc::clone(&resources));
-    }
-
-    // Keep this instance's Guardian and harness policy converged on the rows an
-    // admin save writes. The save installs on one instance; the deployment runs
-    // several with no session affinity. Per-instance by design, so not a leased
-    // periodic worker.
-    {
-        use pierre_mcp_server::{settings_poll_interval, start_settings_poll, SettingsPollTargets};
-        start_settings_poll(
-            SettingsPollTargets {
-                database: Arc::clone(&resources.agent.database),
-                guardian: Arc::clone(&resources.fitness.guardian_config_registry),
-                harness: Arc::clone(&resources.fitness.harness_config_registry),
-            },
-            settings_poll_interval(resources.common.config.timeouts.settings_poll_interval_secs),
-        );
     }
 
     // Start the short-link sweeper (deletes expired reconnect/connect links
@@ -929,6 +951,14 @@ fn spawn_background_workers(
         start_seat_reclaim_worker(&resources);
     }
 
+    // Start the landing sweep (carnet#1352): every live write records the
+    // workout it landed before returning, and this hands out again — or,
+    // in-process, runs — a landing whose run never finished.
+    {
+        use pierre_mcp_server::services::session_landing_jobs::start_landing_sweeper;
+        start_landing_sweeper(&resources);
+    }
+
     // Start the Garmin push inbox sweep (carnet#1155): runs every pushed
     // batch an instance stored but did not finish (it died, or a run was
     // handed back with a backoff), and deletes processed rows after a day.
@@ -1031,33 +1061,10 @@ fn spawn_background_workers(
     }
 
     // Coaching background workers: the outcome evaluator, archetype aggregation
-    // and the commitment sweep. Skipped for in-memory test servers.
+    // and the resumes. Skipped for in-memory test servers.
     {
         use pierre_mcp_server::start_coaching_workers;
         start_coaching_workers(&resources);
-    }
-
-    // Start the group weekly-digest scheduler. Reads the per-tenant
-    // `weekly_digest` tier flag to decide eligibility and sends each group its
-    // digest at Monday 08:00 in the group's own zone, at most once a week:
-    // into the group's bound chat through the poster, and to its owner/admins
-    // as a notification. Fire-and-forget: the worker ledger and the per-group
-    // delivery ledger carry its schedule across restarts.
-    #[cfg(feature = "client-groups")]
-    {
-        use pierre_routes_groups::group_digest_scheduler::start_digest_scheduler;
-        // The context's own poster: every post into a group's chat goes out
-        // through the one the publish path uses.
-        #[cfg(feature = "client-messaging")]
-        let poster = Some(Arc::clone(&resources.mcp.group_chat_poster));
-        #[cfg(not(feature = "client-messaging"))]
-        let poster = None;
-        start_digest_scheduler(
-            Arc::clone(&resources),
-            #[cfg(feature = "client-notifications")]
-            resources.common.notification_service.clone(),
-            poster,
-        );
     }
 
     // Start Discord Gateway WebSocket client for real-time message and reaction delivery

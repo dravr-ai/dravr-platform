@@ -39,7 +39,6 @@ use serde_json::{json, Value};
 use tokio::time;
 use uuid::Uuid;
 
-use crate::check_in_post_test::backdate_session;
 use crate::common::create_test_server_resources;
 use crate::helpers::axum_test::AxumTestRequest;
 use crate::helpers::date_golden::restamp;
@@ -48,8 +47,8 @@ use crate::helpers::drained_turn::{
 };
 use crate::helpers::notify_capture::{capture_notify, named, only};
 use crate::messaging_fixtures::{
-    cached_activity, seed_activity_cache, seed_channel_link, seed_conversation, seed_session,
-    seed_user, strings, CapturingChannel, FakeResolver,
+    backdate_session, cached_activity, seed_activity_cache, seed_channel_link, seed_conversation,
+    seed_session, seed_user, strings, CapturingChannel, FakeResolver,
 };
 
 /// The secret Meta signs the tenant's `WhatsApp` webhooks with.

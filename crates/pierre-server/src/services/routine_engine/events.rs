@@ -66,6 +66,7 @@ use crate::services::activity_landed_post::{
 use crate::services::check_in_post::RoutinePoster;
 use crate::services::custom_routine::{run_custom_routine, CustomRun, LandedFiring};
 use crate::services::post_delivery::PostAthlete;
+use crate::services::routine_change_offer::{self, ChangeOffer};
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 use crate::services::routine_gates::{gate, Gate, Recipient};
 
@@ -370,7 +371,13 @@ impl RoutineEngine {
             resolver: self.resolver.as_ref(),
         };
         let fired = LandedFiring { session, claim };
-        let run = run_custom_routine(resources, poster, routine, zone, now, Some(fired)).await;
+        // Past its gates, its post may end on the offer to change it.
+        let offer = Box::pin(routine_change_offer::due(resources, routine, now)).await;
+        let closing = offer.as_ref().map(ChangeOffer::card);
+        let run =
+            run_custom_routine(resources, poster, routine, zone, now, Some(fired), closing).await;
+        let stored = matches!(run, CustomRun::Posted(_));
+        routine_change_offer::settle(resources, routine, offer, stored, now).await;
         let outcome = match run {
             CustomRun::Posted(surface) => WakeOutcome::Posted(surface),
             CustomRun::Withheld(surface) => WakeOutcome::Withheld(surface),

@@ -1905,6 +1905,10 @@
       "invalid": "Fuseau horaire invalide. Donne un nom IANA, par exemple : `/timezone America/Toronto`.",
       "set": "Fuseau horaire réglé sur **{0}**. Les heures de départ de tes activités s'afficheront désormais dans ce fuseau."
     },
+    "walk_parked": {
+      "accept": "Oui, on s'y met",
+      "offer": "Pendant qu'on parlait, tu m'as demandé ceci : {0}. On s'y met maintenant ?"
+    },
     "walk_plan_thread": "Ce fil sert à travailler sur le plan de {0}, alors `{1}` ne s'y lance pas — lance-le dans ta propre conversation avec moi."
   },
   "common": {
@@ -3690,6 +3694,7 @@
         "delete_agent": "Supprimer l'agent",
         "delete_fitness_config": "Supprimer la configuration de fitness",
         "delete_recipe": "Supprimer la recette",
+        "delete_routine": "Supprimer la routine",
         "disconnect_provider": "Déconnecter le service de fitness",
         "forget_playbook": "Oublier le playbook",
         "hide_agent": "Masquer l'agent",
@@ -3710,6 +3715,7 @@
         "set_goal": "Définir l'objectif",
         "set_physiology": "Définir la physiologie",
         "set_preferred_calendar": "Définir le calendrier préféré",
+        "set_routine_state": "Mettre la routine en pause ou la reprendre",
         "show_agent": "Afficher l'agent",
         "toggle_agent_favorite": "Changer le statut favori de l'agent",
         "update_agent": "Modifier l'agent",
@@ -3801,9 +3807,9 @@
     },
     "provider": {
       "reauth_required": "La connexion à {0} a expiré — je ne peux pas récupérer tes données pour le moment. Reconnecte ton compte ici :\n\n{1}\n\nUne fois reconnecté, repose-moi ta question.",
-      "reauth_required_no_link": "La connexion à {0} a expiré — je ne peux pas récupérer tes données pour le moment. Reconnecte ton compte {0} depuis les réglages, puis repose-moi ta question.",
-      "reauth_served": "Petite note : ta connexion à {0} a expiré, alors ce que je viens de te montrer vient de tes autres comptes connectés. Reconnecte {0} ici pour que je voie tout :\n\n{1}",
-      "reauth_served_no_link": "Petite note : ta connexion à {0} a expiré, alors ce que je viens de te montrer vient de tes autres comptes connectés. Reconnecte {0} depuis les réglages pour que je voie tout.",
+      "reauth_required_no_link": "La connexion à {0} a expiré — je ne peux pas récupérer tes données pour le moment. Reconnecte ton compte {0}, puis repose-moi ta question.",
+      "reauth_served": "Ta connexion à {0} a expiré : plus rien de nouveau ne m’arrive de {0}. Reconnecte {0} ici :\n\n{1}",
+      "reauth_served_no_link": "Ta connexion à {0} a expiré : plus rien de nouveau ne m’arrive de {0}. Reconnecte {0} pour que ça reprenne.",
       "reauth_fallback_served": "Petite note : {0} se synchronise encore pour l'instant, mais ta connexion à {0} a expiré. Reconnecte-toi à {0} ici pour que ça continue :\n\n{1}",
       "reauth_fallback_served_no_link": "Petite note : {0} se synchronise encore pour l'instant, mais ta connexion à {0} a expiré. Reconnecte-toi à {0} depuis les réglages pour que ça continue.",
       "reauth_oauth_served": "Petite note : ta connexion à {0} a expiré, alors ce que je viens de te montrer vient de tes autres comptes connectés. {0} se connecte désormais par sa connexion officielle : connecte-le ici (lien valable 1 heure) :\n\n{1}\n\nUne fois connecté, redemande-moi.",
@@ -5058,6 +5064,11 @@
       "privacyLink": "Politique de confidentialité de Garmin",
       "continue": "Continuer"
     },
+    "garminRelayConsent": {
+      "title": "Tes entraînements Garmin",
+      "intro": "Les entraînements enregistrés par un appareil Garmin qui arrivent dans Dravr par ce service demandent ton consentement avant qu’un agent IA les lise. Tu peux te connecter sans cocher la case et changer d’avis en tout temps dans Confidentialité et données.",
+      "aiLabel": "Autoriser mon agent IA à lire les entraînements enregistrés par mon appareil Garmin"
+    },
     "transferConsent": {
       "title": "Entraînements envoyés à tes services",
       "blurb": "Certains services peuvent recevoir les entraînements que ton agent planifie. Retirer ton autorisation arrête l’envoi immédiatement; rien d’autre ne change.",
@@ -5346,7 +5357,7 @@
     },
     "settings": {
       "title": "Routines",
-      "description": "Ce que Dravr fait de lui-même, selon un horaire. Pour en ajouter une, demande-le dans la discussion.",
+      "description": "Ce que Dravr fait de lui-même, selon un horaire ou après une activité. Pour en ajouter une, demande-le dans la discussion.",
       "activeCount": "{{active}} sur {{max}} actives",
       "loading": "Chargement de tes routines",
       "loadFailed": "Impossible de charger tes routines.",
@@ -5474,6 +5485,21 @@
         "turned_off": "C’est fait. Pauses inhabituelles est désactivée, et Dravr ne lit plus tes habitudes pour cela.",
         "kept_on": "Elle reste activée.",
         "coached": "Celle-ci est pour les athlètes qui s’entraînent sans coach humain sur Dravr. Tu partages ton entraînement avec un coach humain. Qu’il soit prévenu ou non des pauses inhabituelles, c’est ton choix, dans les réglages de ce groupe."
+      }
+    },
+    "change": {
+      "card": {
+        "lead": "Je t’ai écrit {1} fois pour « {0} » depuis la dernière fois que tu m’as écrit.",
+        "how": "Si une autre heure ou moins de jours te conviendrait mieux, dis-le-moi et je la préparerai de nouveau. Sinon, un seul appui suffit.",
+        "how_event": "Si elle doit se lancer après d’autres activités, dis-le-moi et je la préparerai de nouveau. Sinon, un seul appui suffit.",
+        "pause": "La mettre en pause",
+        "keep": "La garder",
+        "delete": "La supprimer",
+        "paused": "C’est fait. « {0} » est en pause. Tu peux la réactiver dans Réglages, sous Routines.",
+        "deleted": "C’est fait. « {0} » est supprimée. Demande-moi si tu veux la retrouver.",
+        "kept": "Elle reste comme elle est. Je ne te poserai plus la question pour celle-ci.",
+        "already_paused": "« {0} » est déjà en pause.",
+        "expired": "Cette carte a expiré. Tu peux toujours mettre la routine en pause, la modifier ou la supprimer dans Réglages, sous Routines."
       }
     }
   },
@@ -6302,6 +6328,14 @@
         "subtitleRoom": "toi, {{name}} et {{agent}}",
         "subtitlePrivate": "toi et {{agent}} · à propos de {{name}}",
         "openFailed": "La salle de {{name}} n'a pas pu s'ouvrir."
+      },
+      "draft": {
+        "title": "Changements proposés pour {{name}}",
+        "publish": "Proposer à {{name}}",
+        "later": "Plus tard",
+        "setAside": "Mis de côté · le plan de {{name}} reste tel quel.",
+        "publishFailed": "Rien n'a été envoyé à {{name}}.",
+        "laterFailed": "La proposition n'a pas pu être mise de côté."
       }
     }
   },

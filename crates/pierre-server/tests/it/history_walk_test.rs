@@ -107,6 +107,9 @@ pub(crate) struct SessionReaderSwitch {
     /// Every activity read whose `before` is at or below this instant (unix
     /// seconds) answers a server error: a source failing transiently there.
     pub(crate) fail_below: Arc<Mutex<Option<i64>>>,
+    /// How long every activity read takes before it answers: a session read
+    /// a test can tell apart from the work that must wait for it.
+    pub(crate) activities_take: Arc<Mutex<Option<Duration>>>,
 }
 
 /// A stand-in for the session-read service over a Garmin account holding a run
@@ -199,6 +202,10 @@ pub(crate) async fn spawn_switchable_session_reader(
                             .lock()
                             .unwrap()
                             .push(format!("activities {session} {query}"));
+                        let takes = *reader.switch.activities_take.lock().unwrap();
+                        if let Some(takes) = takes {
+                            sleep(takes).await;
+                        }
                         if reader.switch.fail_next.swap(false, Ordering::SeqCst) {
                             return (
                                 StatusCode::INTERNAL_SERVER_ERROR,

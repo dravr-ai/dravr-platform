@@ -357,9 +357,8 @@ pub async fn rank_for_athlete(
     })
 }
 
-/// The category of the agent `user` talks to: `agent_id` when a thread is
-/// bound to one, else the agent a new personal thread would be bound to —
-/// their selection, else their own thread's default.
+/// The category of the agent a new personal thread of `user` would be bound
+/// to: their selection, else their own thread's default.
 ///
 /// [`AgentCategory::Custom`] when no agent resolves, which ranks the
 /// cross-domain setup starter alone: with no agent, no domain is the
@@ -368,13 +367,8 @@ pub async fn starter_category(
     repos: &RepositoryRegistry,
     tenant: TenantId,
     user: Uuid,
-    agent_id: Option<&str>,
 ) -> AgentCategory {
-    let agent_id = match agent_id {
-        Some(bound) => Some(bound.to_owned()),
-        None => selected_or_system_agent(repos, tenant, user).await,
-    };
-    let Some(agent_id) = agent_id else {
+    let Some(agent_id) = selected_or_system_agent(repos, tenant, user).await else {
         return AgentCategory::Custom;
     };
     match repos.agents.get_by_id(&agent_id, user, tenant).await {

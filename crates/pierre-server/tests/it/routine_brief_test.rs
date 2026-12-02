@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_chat_pipeline::hooks::StoredAs;
 use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_MORNING_BRIEF_LINKS, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
     KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING, KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
@@ -308,6 +309,34 @@ async fn the_brief_lists_who_needs_the_coach_and_names_who_it_could_not_read() {
         d.last_left_out().await.not_sharing,
         2,
         "bug: the run did not count who the brief left out"
+    );
+}
+
+/// carnet#1937: the brief lists athletes, so its turn carries the coach's
+/// reads of them; it asks to be kept as a notice, shown in the coach's thread
+/// but never replayed into the coach's later turns there.
+#[tokio::test]
+async fn the_brief_is_posted_as_a_notice_no_later_turn_replays() {
+    let d = desk("notice").await;
+    d.quiet("Ben").await;
+    d.quiet("Cleo").await;
+
+    let outcomes = d.next_morning().await;
+    assert!(
+        outcomes.iter().any(|o| matches!(o, WakeOutcome::Posted(_))),
+        "premise: the brief posted: {outcomes:?}"
+    );
+    let asked = asked_for(&d.fx, d.coach.id);
+    assert_eq!(
+        asked.len(),
+        1,
+        "premise: one brief a morning, one turn: {}",
+        asked.len()
+    );
+    assert_eq!(
+        asked[0].stored_as,
+        StoredAs::Notice,
+        "bug: the brief is posted as a turn the coach's later turns replay"
     );
 }
 

@@ -35,8 +35,10 @@ use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_ARCHIVED_CONVERSATION_QUOTA, KEY_RESET_QUOTA,
 };
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
+use pierre_core::models::agents::Agent;
 use pierre_core::models::{ConversationRecord, CoverageMap, GuidedFlow, OnboardingState, TenantId};
 use pierre_core::usage_log::{self, LimitHit};
+use pierre_core::uuid_utils;
 use pierre_database::repositories::{
     ChatRepository, GroupRoomClaim, NewConversation, Reactivation, SlotClaim,
 };
@@ -49,6 +51,8 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::agent_selection::{record_agent_selection, AgentSelectionSource};
+use crate::agents::user_sees_coach_tools;
+use crate::answering_agent::room_agent;
 use crate::default_agent::own_thread_default;
 use crate::intake::{athlete_steps_waived, is_outstanding};
 
@@ -70,7 +74,12 @@ pub enum ForgeAgent<'a> {
     SelectedInRoom,
     /// The agent named here, carried from the thread being replaced. What
     /// `/reset` uses in the app, so an athlete resetting a conversation with
-    /// one agent does not silently land on another.
+    /// one agent does not silently land on another. Kept only when the
+    /// athlete may be bound to it: the thread it is carried from may be
+    /// another person's, or bound before the athlete lost the agent. Else
+    /// [`Self::Selected`] in a thread of their own. A room's row keeps it only
+    /// when it is not the agent the room's group runs, and else is bound to
+    /// none, so it follows the group.
     Explicit(Option<&'a str>),
 }
 
@@ -442,7 +451,8 @@ pub fn resolve_conversation_model(
 ///
 /// Returns the [`create_conversation_slot`] refusal when a
 /// [`SlotQuota::Capped`] forge finds the athlete at their cap, and the
-/// database error when the row cannot be created.
+/// database error when the row cannot be created or a carried-over agent
+/// cannot be read.
 pub async fn forge_conversation(
     repos: &RepositoryRegistry,
     params: ForgeParams<'_>,
@@ -465,7 +475,10 @@ pub async fn forge_conversation(
     let agent_id = match agent {
         ForgeAgent::Selected => selected_or_system_agent_for(repos, tenant_id, user_id).await,
         ForgeAgent::SelectedInRoom => selected_agent_id(repos, tenant_id, user_id).await,
-        ForgeAgent::Explicit(id) => id.map(str::to_owned),
+        ForgeAgent::Explicit(Some(carried)) => {
+            carried_agent(repos, tenant_id, user_id, group_id, carried).await?
+        }
+        ForgeAgent::Explicit(None) => None,
     };
     let title = counterpart_title(
         repos,
@@ -512,6 +525,67 @@ pub async fn forge_conversation(
     Ok(conversation_id)
 }
 
+/// The agent a thread forged for `user_id` keeps of `agent_id`, the binding
+/// carried over from the thread it replaces.
+///
+/// `agent_id` itself when the athlete may bind it, by the rule every chosen
+/// agent meets ([`require_bindable_agent`](crate::agents::require_bindable_agent),
+/// or [`require_room_agent`](crate::agents::require_room_agent) for a room's
+/// row). Otherwise what a thread of their own forged with no agent named
+/// binds, and nothing in a room: its group's current agent answers there, and
+/// a selection bound to the row would answer instead. Carrying the agent the
+/// group runs binds nothing either, so the row follows the group's next one.
+async fn carried_agent(
+    repos: &RepositoryRegistry,
+    tenant_id: TenantId,
+    user_id: &str,
+    group_id: Option<&str>,
+    agent_id: &str,
+) -> AppResult<Option<String>> {
+    let user = uuid_utils::parse_uuid(user_id)?;
+    if let Some(room) = group_id {
+        let groups_own = room_agent(repos, room, user_id, tenant_id).await?;
+        if groups_own.is_some_and(|agent| agent.id.to_string() == agent_id) {
+            return Ok(None);
+        }
+    }
+    let bindable = match repos.agents.get_by_id(agent_id, user, tenant_id).await? {
+        Some(agent) if agent.is_coach_facing() => {
+            group_id.is_none() && user_sees_coach_tools(repos.users.as_ref(), user).await
+        }
+        found => found.is_some(),
+    };
+    if bindable {
+        return Ok(Some(agent_id.to_owned()));
+    }
+    if group_id.is_some() {
+        return Ok(None);
+    }
+    Ok(selected_or_system_agent(repos, tenant_id, user).await)
+}
+
+/// The agent the athlete selected in the tenant, while they can read it.
+///
+/// The stored pointer outlives what allowed it (an assignment that ended, a
+/// listing unpublished), so it counts only when the agent still reads. A
+/// lookup failure reads as "no selection".
+async fn readable_selection(
+    repos: &RepositoryRegistry,
+    tenant_id: TenantId,
+    user_id: Uuid,
+) -> Option<Agent> {
+    let selected = repos
+        .tenants
+        .get_selected_agent(tenant_id, user_id)
+        .await
+        .ok()??;
+    repos
+        .agents
+        .get_by_id(&selected, user_id, tenant_id)
+        .await
+        .ok()?
+}
+
 /// The athlete's tenant-level selected agent, or `None`.
 ///
 /// What a room row binds: the selection alone, never a system agent, so the
@@ -519,44 +593,36 @@ pub async fn forge_conversation(
 /// lookup failure reads as "no selection".
 ///
 /// A room is where athletes talk, so a coach-facing selection — the roster
-/// agent a coach who does not train holds — reads as no selection here.
+/// agent a coach who does not train holds — reads as no selection here, and
+/// so does one the athlete can no longer read.
 pub async fn selected_agent_id(
     repos: &RepositoryRegistry,
     tenant_id: TenantId,
     user_id: &str,
 ) -> Option<String> {
     let parsed = Uuid::parse_str(user_id).ok()?;
-    let selected = repos
-        .tenants
-        .get_selected_agent(tenant_id, parsed)
+    readable_selection(repos, tenant_id, parsed)
         .await
-        .ok()??;
-    let coach_facing = repos
-        .agents
-        .get_by_id(&selected, parsed, tenant_id)
-        .await
-        .ok()
-        .flatten()
-        .is_some_and(|agent| agent.is_coach_facing());
-    (!coach_facing).then_some(selected)
+        .filter(|agent| !agent.is_coach_facing())
+        .map(|agent| agent.id.to_string())
 }
 
-/// The person's tenant-level selected agent, else the default for their own
-/// thread ([`own_thread_default`]), else `None`.
+/// The person's tenant-level selected agent while they can read it, else the
+/// default for their own thread ([`own_thread_default`]), else `None`.
 ///
 /// One answer for every place a person's own 1:1 thread is bound to an agent
 /// without them naming one: the DM forge and the per-turn rebind. A lookup
 /// failure reads as "no agent" — the thread is still usable on the house
 /// prompt, the attribution panels simply skip it. The onboarding steps are
-/// read only when nothing is selected; an unreadable record reads as an
+/// read only when nothing readable is selected; an unreadable record reads as an
 /// athlete, the default every account had before the coach-only answer.
 pub async fn selected_or_system_agent(
     repos: &RepositoryRegistry,
     tenant_id: TenantId,
     user_id: Uuid,
 ) -> Option<String> {
-    if let Ok(Some(selected)) = repos.tenants.get_selected_agent(tenant_id, user_id).await {
-        return Some(selected);
+    if let Some(selected) = readable_selection(repos, tenant_id, user_id).await {
+        return Some(selected.id.to_string());
     }
     let system = repos.agents.list_catalogue_system_agents().await.ok()?;
     let coach_only = repos
@@ -613,8 +679,8 @@ pub async fn counterpart_title(
 
 /// The bound agent's title, when the athlete can see the agent.
 ///
-/// `get_by_id` answers for the athlete's own agents and every system agent,
-/// which is the set a conversation can be bound to.
+/// `get_by_id` answers for the athlete's own agents, every system agent and
+/// the agents on their team.
 pub async fn agent_title(
     repos: &RepositoryRegistry,
     agent_id: &str,

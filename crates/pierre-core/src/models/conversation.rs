@@ -454,6 +454,20 @@ pub const AGENT_WELCOME_FINISH_REASON: &str = "agent_welcome";
 /// `assistant` rows only.
 pub const DIVIDER_FINISH_REASON: &str = "divider";
 
+/// `finish_reason` stamped on every row a coach's morning brief stores in
+/// their personal thread: its reply and its tool rounds (carnet#1937).
+///
+/// The brief is shown, never replayed. It lists the coach's athletes, so its
+/// rows carry coach reads of them. Replayed into the thread's later turns,
+/// those reads would make every turn after it about the athletes: each reply
+/// would carry them on, and the coach's own free-text writes
+/// (`save_training_plan`, `remember_fact`) would stay withheld until a
+/// divider. A notice therefore reaches no later prompt and none of its reads
+/// carries forward, while it stays in the transcript, protected by its own
+/// reads, the same way a command row stays shown but out of every prompt. The
+/// coach follows an athlete up through the brief's links to their thread.
+pub const NOTICE_FINISH_REASON: &str = "notice";
+
 /// The `type` discriminator a persisted command reply's controls carry inside
 /// `chat_messages.content_blocks`, beside the visual specs (`chart`, `table`).
 pub const ACTIONS_BLOCK_TYPE: &str = "actions";
@@ -693,6 +707,13 @@ impl MessageRecord {
         self.finish_reason.as_deref() == Some(DIVIDER_FINISH_REASON)
     }
 
+    /// `true` when this row is a platform notice shown in the thread but
+    /// never replayed into a later turn. See [`NOTICE_FINISH_REASON`].
+    #[must_use]
+    pub fn is_notice(&self) -> bool {
+        self.finish_reason.as_deref() == Some(NOTICE_FINISH_REASON)
+    }
+
     /// The athlete's room words this `user` row quotes, when it carries a
     /// [`PersistedReplyBlock::RoomQuote`] entry. A row of any other role, or
     /// whose blocks do not decode, quotes nothing.
@@ -852,9 +873,10 @@ pub struct ConversationSummary {
     /// Agent attached to the conversation, if any. Lets the listing label the
     /// row with the agent's name and handle.
     pub agent_id: Option<String>,
-    /// The attached agent's catalogue `@handle`, when it has one.
+    /// The catalogue `@handle` of the agent that answers the reader there,
+    /// when one does and it has a handle: in a room bound to none, its group's.
     pub agent_handle: Option<String>,
-    /// The attached agent's title, when the agent still exists.
+    /// That agent's title.
     pub agent_title: Option<String>,
     /// Coaching group the conversation is scoped to, if any.
     pub group_id: Option<String>,

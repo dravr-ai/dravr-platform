@@ -1,5 +1,5 @@
 // ABOUTME: POST /api/agents/{id}/submit puts the author's own agent in the admin Store review queue
-// ABOUTME: Pins the owner-only refusal (403), the queue entry, and that an admin approval publishes it
+// ABOUTME: Pins the refusals (404 unreadable, 403 readable but not theirs), the queue entry, and that an approval publishes it
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -98,7 +98,7 @@ async fn tenant_owned_by(resources: &Arc<ServerContext>) -> Result<(TenantId, Us
 async fn the_author_submits_an_admin_approves_and_it_is_published() -> Result<()> {
     let resources = create_test_server_resources().await?;
     let (tenant, author, author_bearer) = tenant_owned_by(&resources).await?;
-    let (_other, other_bearer) = member(&resources, tenant, false).await?;
+    let (other, other_bearer) = member(&resources, tenant, false).await?;
     let (_admin, admin_bearer) = member(&resources, tenant, true).await?;
 
     let agent = resources
@@ -130,7 +130,37 @@ async fn the_author_submits_an_admin_approves_and_it_is_published() -> Result<()
     let id = agent.id.to_string();
     let submit = format!("/api/agents/{id}/submit");
 
-    // Someone else in the tenant may see the agent but not submit it.
+    // Someone else in the tenant cannot read the agent, so they learn no more
+    // than about an id that does not exist (carnet#1929).
+    let unreadable = AxumTestRequest::post(&submit)
+        .header("authorization", &other_bearer)
+        .send(router(&resources))
+        .await;
+    assert_eq!(unreadable.status(), 404);
+    let unreadable = unreadable.text();
+    let unknown_id = Uuid::new_v4().to_string();
+    let unknown = AxumTestRequest::post(&format!("/api/agents/{unknown_id}/submit"))
+        .header("authorization", &other_bearer)
+        .send(router(&resources))
+        .await;
+    assert_eq!(unknown.status(), 404);
+    let unknown: Value = serde_json::from_str(&unknown.text().replace(&unknown_id, &id))?;
+    let unreadable: Value = serde_json::from_str(&unreadable)?;
+    for field in ["code", "message"] {
+        assert_eq!(
+            unreadable.get(field),
+            unknown.get(field),
+            "bug: the answer tells a hidden agent from an unknown one"
+        );
+    }
+
+    // Once it is on their team they can read it, and still not submit it.
+    resources
+        .common
+        .repos
+        .agents
+        .assign_agent(&id, other.id, author.id)
+        .await?;
     let refused = AxumTestRequest::post(&submit)
         .header("authorization", &other_bearer)
         .send(router(&resources))

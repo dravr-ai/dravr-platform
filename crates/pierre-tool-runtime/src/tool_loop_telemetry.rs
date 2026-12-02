@@ -16,6 +16,7 @@ use pierre_core::errors::AppError;
 use pierre_llm::call_record::{emit_call_record_with_text, CallRecordInputs};
 use pierre_llm::served_tier::ServedTier;
 use pierre_llm::{ChatMessage, ChatProvider, ChatResponseWithTools, MessageRole};
+use serde_json::Value;
 use tracing::{info, warn};
 
 use crate::tool_loop_io::ToolLoopParams;
@@ -52,8 +53,8 @@ pub(crate) const fn accumulate_optional(total: Option<u32>, next: Option<u32>) -
 ///
 /// Centralises token extraction so the three tool-loop variants share the
 /// same recording contract.
-pub(crate) fn emit_call_record(inputs: CallRecordInputs<'_>) {
-    emit_call_record_with_text(inputs, None, None);
+pub(crate) async fn emit_call_record(inputs: CallRecordInputs<'_>) {
+    emit_call_record_with_text(inputs, None, None).await;
 }
 
 /// Convert an [`Instant`] elapsed time into milliseconds, saturating
@@ -170,6 +171,100 @@ pub(crate) fn log_iteration_response(
         cached_write_tokens = usage.and_then(|u| u.cached_write_tokens).unwrap_or(0),
         "tool loop iteration: provider response received"
     );
+    log_tool_searches(iteration, call_sequence, response);
+}
+
+/// One tool search a provider ran inside a call, read off its replay blocks.
+#[derive(Debug, PartialEq, Eq)]
+struct ToolSearch<'blocks> {
+    /// What the model searched for: the regex variant's `pattern`, or the
+    /// BM25 variant's `query`.
+    pattern: Option<&'blocks str>,
+    /// The result cap the model asked for; absent, the provider returns five.
+    limit: Option<u64>,
+    /// The tools the search loaded, in the order the provider returned them.
+    found: Vec<&'blocks str>,
+    /// The provider's error code when the search failed (a malformed regex).
+    error_code: Option<&'blocks str>,
+}
+
+/// Log each tool search `response` ran: what the model looked for and which
+/// tools it got back.
+///
+/// Anthropic runs its tool search inside the call, and the exchange comes
+/// back only on the response's replay blocks: a `server_tool_use` holding the
+/// model's pattern, then the `tool_search_tool_result` naming the tools it
+/// loaded, five unless the model asked for more. A model whose broad pattern
+/// missed the tool it needed answers that it has no such tool, and without
+/// this line nothing records what it searched for: on 2026-12-01 an agent
+/// built a plan over six turns, never loaded `save_training_plan`, and its
+/// searches could not be recovered from the logs (carnet#1922).
+fn log_tool_searches(
+    iteration: usize,
+    call_sequence: Option<i64>,
+    response: &ChatResponseWithTools,
+) {
+    let Some(blocks) = response.replay_blocks.as_deref() else {
+        return;
+    };
+    for search in tool_searches(blocks) {
+        info!(
+            iteration,
+            call_sequence,
+            pattern = search.pattern,
+            limit = search.limit,
+            found = %search.found.join(","),
+            found_count = search.found.len(),
+            error_code = search.error_code,
+            "tool loop iteration: tool search ran"
+        );
+    }
+}
+
+/// The tool searches among `blocks`, each paired with its result by the
+/// call's id.
+fn tool_searches(blocks: &[Value]) -> Vec<ToolSearch<'_>> {
+    blocks
+        .iter()
+        .filter(|block| {
+            text(block, "type") == Some("server_tool_use")
+                && text(block, "name").is_some_and(|name| name.starts_with("tool_search_tool"))
+        })
+        .map(|call| {
+            let input = call.get("input");
+            let id = text(call, "id");
+            let content = blocks
+                .iter()
+                .find(|block| {
+                    text(block, "type") == Some("tool_search_tool_result")
+                        && id.is_some()
+                        && text(block, "tool_use_id") == id
+                })
+                .and_then(|result| result.get("content"));
+            ToolSearch {
+                pattern: input
+                    .and_then(|input| text(input, "pattern").or_else(|| text(input, "query"))),
+                limit: input
+                    .and_then(|input| input.get("limit"))
+                    .and_then(Value::as_u64),
+                found: content
+                    .and_then(|content| content.get("tool_references"))
+                    .and_then(Value::as_array)
+                    .map_or_default(|references| {
+                        references
+                            .iter()
+                            .filter_map(|reference| text(reference, "tool_name"))
+                            .collect()
+                    }),
+                error_code: content.and_then(|content| text(content, "error_code")),
+            }
+        })
+        .collect()
+}
+
+/// The string at `key` in a replay block, when there is one.
+fn text<'block>(block: &'block Value, key: &str) -> Option<&'block str> {
+    block.get(key).and_then(Value::as_str)
 }
 
 /// Record a tool loop leaving the chain's head for its tail.
@@ -245,6 +340,7 @@ pub(crate) fn note_tool_loop_cooldown_skip(
 mod tests {
     use pierre_llm::TokenUsage;
     use pierre_test_support::log_capture::capture_events_while;
+    use serde_json::json;
 
     use super::*;
 
@@ -285,5 +381,95 @@ mod tests {
         assert_eq!(field("completion_tokens"), Some("6398"));
         assert_eq!(field("cached_read_tokens"), Some("73065"));
         assert_eq!(field("cached_write_tokens"), Some("9170"));
+    }
+
+    /// The blocks Anthropic returns for one call that searched twice: a hit
+    /// on a broad pattern with an explicit limit, then a malformed regex.
+    fn two_searches() -> Vec<Value> {
+        vec![
+            json!({"type": "server_tool_use", "id": "srvtoolu_1",
+                "name": "tool_search_tool_regex", "input": {"pattern": "plan", "limit": 3}}),
+            json!({"type": "tool_search_tool_result", "tool_use_id": "srvtoolu_1",
+                "content": {"type": "tool_search_tool_search_result", "tool_references": [
+                    {"type": "tool_reference", "tool_name": "push_training_plan"},
+                    {"type": "tool_reference", "tool_name": "recommend_plan_flavour"}]}}),
+            json!({"type": "server_tool_use", "id": "srvtoolu_2",
+                "name": "tool_search_tool_regex", "input": {"pattern": "(save"}}),
+            json!({"type": "tool_search_tool_result", "tool_use_id": "srvtoolu_2",
+                "content": {"type": "tool_search_tool_result_error",
+                    "error_code": "invalid_tool_input"}}),
+        ]
+    }
+
+    /// Each search is read with its own result, paired by id: the pattern,
+    /// the cap the model asked for, the tools it got and a failure's code.
+    #[test]
+    fn each_search_is_paired_with_its_own_result() {
+        let blocks = two_searches();
+        assert_eq!(
+            tool_searches(&blocks),
+            vec![
+                ToolSearch {
+                    pattern: Some("plan"),
+                    limit: Some(3),
+                    found: vec!["push_training_plan", "recommend_plan_flavour"],
+                    error_code: None,
+                },
+                ToolSearch {
+                    pattern: Some("(save"),
+                    limit: None,
+                    found: Vec::new(),
+                    error_code: Some("invalid_tool_input"),
+                },
+            ]
+        );
+    }
+
+    /// A response that ran searches logs one line per search beside its
+    /// iteration line, naming what was looked for and what came back; one
+    /// that ran none logs no search line (carnet#1922).
+    #[test]
+    fn a_search_logs_what_it_looked_for_and_what_it_found() {
+        let response = |replay_blocks| ChatResponseWithTools {
+            replay_blocks,
+            content: Some("I can't do that with the tools I have.".to_owned()),
+            function_calls: None,
+            model: "claude-sonnet-5-5".to_owned(),
+            usage: None,
+            finish_reason: None,
+            warnings: None,
+        };
+        let searched = response(Some(two_searches()));
+        let ((), events) = capture_events_while(|| {
+            log_iteration_response(0, Some(1), "anthropic", 900, &searched);
+        });
+        let lines: Vec<_> = events
+            .into_iter()
+            .filter(|event| event.message() == Some("tool loop iteration: tool search ran"))
+            .collect();
+        assert_eq!(lines.len(), 2, "one line per search: {lines:?}");
+        let first = lines.first().expect("first search line"); // Safe: asserted above
+        assert_eq!(first.field("pattern"), Some("plan"));
+        assert_eq!(first.field("limit"), Some("3"));
+        assert_eq!(
+            first.field("found"),
+            Some("push_training_plan,recommend_plan_flavour")
+        );
+        assert_eq!(first.field("found_count"), Some("2"));
+        assert_eq!(first.field("call_sequence"), Some("1"));
+        let second = lines.get(1).expect("second search line"); // Safe: asserted above
+        assert_eq!(second.field("error_code"), Some("invalid_tool_input"));
+        assert_eq!(second.field("found_count"), Some("0"));
+
+        let plain = response(None);
+        let ((), events) = capture_events_while(|| {
+            log_iteration_response(0, Some(1), "anthropic", 900, &plain);
+        });
+        assert!(
+            events
+                .iter()
+                .all(|event| event.message() != Some("tool loop iteration: tool search ran")),
+            "a response that searched nothing logs no search line"
+        );
     }
 }

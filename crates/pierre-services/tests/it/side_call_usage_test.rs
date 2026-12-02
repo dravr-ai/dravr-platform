@@ -39,12 +39,12 @@ use pierre_services::advice_capture::{
 use pierre_services::llm_usage_recorder::{LlmUsageSink, UsageRepoCallRecorder};
 use pierre_services::memory_dedup::DedupConfig;
 use pierre_services::memory_extraction::{
-    run_extraction_job, spawn_extract_for_turn, ExtractionJobPayload, SpawnedExtractionRequest,
+    run_extraction_job, spawn_extract_for_turn, AdviceSink, ExtractionJobPayload,
+    ExtractionJobRunner, SpawnedExtractionRequest,
 };
 use pierre_services::memory_extraction_resume::resume_extraction_jobs;
 use pierre_test_support::db::create_test_db;
 use tokio::time::sleep;
-use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 /// The model each request a scripted runner received asked for, in order.
@@ -137,7 +137,7 @@ fn requested(log: &ModelLog) -> Vec<Option<String>> {
 
 /// The `llm_usage` sink over `repos`, its writes on a tracker of their own.
 fn usage(repos: &RepositoryRegistry) -> LlmUsageSink {
-    LlmUsageSink::new(Arc::clone(&repos.llm_usage), TaskTracker::new())
+    LlmUsageSink::new(Arc::clone(&repos.llm_usage))
 }
 
 /// The rows billed to `turn`, waiting for the recorder's spawned write.
@@ -161,6 +161,28 @@ const DEDUP: DedupConfig = DedupConfig {
     candidate_limit: 50,
 };
 
+/// The v1 advice strategy over an empty prompt registry.
+fn strategy() -> Arc<dyn AdviceCaptureStrategy> {
+    Arc::new(HeuristicGatedLlmExtraction::new(Arc::new(
+        PromptRegistry::new(),
+    )))
+}
+
+/// A learning-job runner over `repos`, its usage on `usage`.
+fn runner(repos: &RepositoryRegistry, usage: LlmUsageSink) -> ExtractionJobRunner {
+    ExtractionJobRunner {
+        memory_repo: Arc::clone(&repos.memory),
+        jobs: Arc::clone(&repos.memory_extraction_jobs),
+        usage,
+        dedup: DEDUP,
+        system_prompt: "SYSTEM".to_owned(),
+        advice: AdviceSink {
+            playbooks: Arc::clone(&repos.playbooks),
+            strategy: strategy(),
+        },
+    }
+}
+
 /// What one turn's extraction is owed, billed to `turn` in `conversation_id`.
 fn payload(user_id: &str, conversation_id: &str, turn: ConversationTurnId) -> ExtractionJobPayload {
     ExtractionJobPayload {
@@ -178,6 +200,7 @@ fn payload(user_id: &str, conversation_id: &str, turn: ConversationTurnId) -> Ex
         turn_id: Some(turn),
         ai_consent_sources: Vec::new(),
         consent_withheld: None,
+        capture_advice: false,
     }
 }
 
@@ -191,17 +214,15 @@ async fn memory_extraction_bills_its_own_row_to_the_turn_that_owed_it() {
     let turn = ConversationTurnId::new();
 
     run_extraction_job(
-        repos.memory.as_ref(),
-        repos.memory_extraction_jobs.as_ref(),
-        &usage(repos),
+        &runner(repos, usage(repos)),
         &provider,
-        DEDUP,
-        "SYSTEM",
         &SpawnedExtractionRequest {
             tenant_id,
             usage_tenant_id: tenant_id,
             payload: payload(&user_id, "conv-1", turn),
+            recorded_at: Timestamp::now(),
         },
+        None,
     )
     .await
     .unwrap();
@@ -238,16 +259,13 @@ async fn a_guided_answer_bills_its_extraction_to_the_conversation_tenant() {
     let turn = ConversationTurnId::new();
 
     let run = spawn_extract_for_turn(
-        Arc::clone(&repos.memory),
-        Arc::clone(&repos.memory_extraction_jobs),
-        usage(repos),
+        runner(repos, usage(repos)),
         Some(Arc::new(provider)),
-        DEDUP,
-        "SYSTEM".to_owned(),
         SpawnedExtractionRequest {
             tenant_id: athlete,
             usage_tenant_id: channel,
             payload: payload(&user_id, "room-conv", turn),
+            recorded_at: Timestamp::now(),
         },
     )
     .await;
@@ -307,7 +325,7 @@ async fn a_resumed_extraction_bills_the_usage_tenant_its_row_recorded() {
             .unwrap();
     }
 
-    let ran = resume_extraction_jobs(repos, &provider, DEDUP, "SYSTEM", &TaskTracker::new())
+    let ran = resume_extraction_jobs(repos, &provider, DEDUP, "SYSTEM", strategy())
         .await
         .unwrap();
 
@@ -351,11 +369,13 @@ async fn advice_capture_bills_its_own_row_to_the_turn_it_read() {
         source_msg_id: Some("m-2".to_owned()),
         transport_policy: TransportPolicy::AnyTransport,
         ai_consent_sources: Vec::new(),
+        observed_at: Timestamp::now(),
     };
 
     let advice = HeuristicGatedLlmExtraction::new(Arc::new(PromptRegistry::new()))
         .capture(&captured_turn, &provider, Some(&recorder))
-        .await;
+        .await
+        .unwrap();
 
     assert!(advice.is_empty(), "the scripted model extracted nothing");
     assert_eq!(
@@ -393,11 +413,13 @@ async fn a_reply_the_gate_turns_away_costs_no_call_and_no_row() {
         source_msg_id: None,
         transport_policy: TransportPolicy::AnyTransport,
         ai_consent_sources: Vec::new(),
+        observed_at: Timestamp::now(),
     };
 
     HeuristicGatedLlmExtraction::new(Arc::new(PromptRegistry::new()))
         .capture(&greeting, &provider, Some(&recorder))
-        .await;
+        .await
+        .unwrap();
 
     assert!(requested(&log).is_empty(), "the gate spent no call");
     assert!(
@@ -409,4 +431,78 @@ async fn a_reply_the_gate_turns_away_costs_no_call_and_no_row() {
             .is_empty(),
         "and wrote no row"
     );
+}
+
+/// A job owing advice makes both of its calls under the one turn: the
+/// extraction and the capture each write their own row, typed by stage and
+/// billed under the conversation's tenant, beside every other row the turn
+/// wrote.
+#[tokio::test]
+async fn a_job_owing_advice_bills_both_steps_to_the_turn_that_owed_it() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let (provider, log) = copilot_sdk_head("[]");
+    let athlete = TenantId::generate();
+    let channel = TenantId::generate();
+    let user_id = Uuid::new_v4().to_string();
+    let turn = ConversationTurnId::new();
+
+    run_extraction_job(
+        &runner(repos, usage(repos)),
+        &provider,
+        &SpawnedExtractionRequest {
+            tenant_id: athlete,
+            usage_tenant_id: channel,
+            payload: ExtractionJobPayload {
+                // Past the recommendation gate, so the capture call is made.
+                assistant_reply:
+                    "I'd suggest you add one tempo run this week to build your threshold."
+                        .to_owned(),
+                capture_advice: true,
+                ..payload(&user_id, "conv-3", turn)
+            },
+            recorded_at: Timestamp::now(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        requested(&log),
+        vec![Some(COPILOT_SDK_BACKGROUND_MODEL.to_owned()); 2],
+        "the extraction, then the capture"
+    );
+    let mut rows = Vec::new();
+    for _ in 0..100 {
+        rows = repos
+            .llm_usage
+            .find_llm_usage_by_turn_id(turn)
+            .await
+            .unwrap();
+        if rows.len() == 2 {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    let mut types: Vec<&str> = rows.iter().map(|row| row.call_type.as_str()).collect();
+    types.sort_unstable();
+    assert_eq!(
+        types,
+        vec!["advice_capture", "memory_extraction"],
+        "{rows:?}"
+    );
+    for row in &rows {
+        assert_eq!(
+            row.tenant_id,
+            channel.to_string(),
+            "each usage row is billed to the channel's tenant"
+        );
+        assert_eq!(
+            row.conversation_id.as_deref(),
+            Some("conv-3"),
+            "each usage row keeps the turn's conversation"
+        );
+        assert_eq!(row.user_id, user_id, "each usage row keeps the turn's user");
+    }
 }

@@ -68,6 +68,7 @@ async fn peer_fixture() -> (Fixture, Person) {
                 digest_mode: None,
                 is_active: None,
             },
+            None,
         )
         .await
         .unwrap()
@@ -581,6 +582,7 @@ async fn a_membership_under_the_groups_tenant_records_under_the_athletes() {
                 digest_mode: None,
                 is_active: None,
             },
+            None,
         )
         .await
         .unwrap();

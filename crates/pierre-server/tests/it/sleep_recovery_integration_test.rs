@@ -70,6 +70,8 @@ fn create_test_external_services_config() -> ExternalServicesConfig {
         sciotte: SciotteServiceConfig::default(),
         meta_graph_api_base: None,
         overpass_api_base: None,
+        overpass_self_hosted_url: None,
+        overpass_self_hosted_audience: None,
     }
 }
 

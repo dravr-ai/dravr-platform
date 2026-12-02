@@ -1,5 +1,5 @@
 // ABOUTME: Sinks that persist a turn's tool-dispatch rounds, and the per-turn llm_usage recorder for its LLM calls
-// ABOUTME: Each spawns its write so recording never blocks the turn, save a platform turn's held tool rounds
+// ABOUTME: Each write is awaited inside the turn, so nothing is left to run after its request answers
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -9,29 +9,32 @@
 //! [`ChatRepoToolMessageRecorder`] implements the tool loop's round sink and is
 //! handed to the loop by [`crate::stages::tool_dispatch`]; `turn_call_recorder`
 //! scopes the platform's one `llm_usage` recorder to a turn, for the loop and
-//! for every side call the turn makes. Both are deliberately fire-and-forget:
-//! a failed write is logged, never propagated, because losing an accounting
-//! row is strictly better than failing the athlete's turn over it. The one
-//! write a turn awaits is a platform-composed turn's held tool rounds, written
-//! once its reply is admitted and before it (see
-//! [`ChatRepoToolMessageRecorder`]).
+//! for every side call the turn makes. The turn awaits every write, so the rows
+//! land inside the request that ran it rather than after it answers, where a
+//! Cloud Run instance with `cpu_idle` has no CPU for them (carnet#1352). A
+//! failed write is logged, never propagated: losing an accounting row is
+//! strictly better than failing the athlete's turn over it. A platform-composed
+//! turn holds its tool rounds until its reply is admitted and writes them
+//! before it (see [`ChatRepoToolMessageRecorder`]).
 
 use pierre_providers::ai_scope;
 use std::fmt;
 use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use pierre_core::models::{AddMessageParams, CarriedRead, TenantId, TurnOrigin};
+use async_trait::async_trait;
+use pierre_core::models::{
+    AddMessageParams, CarriedRead, TenantId, TurnOrigin, NOTICE_FINISH_REASON,
+};
 use pierre_core::transport::TransportPolicy;
 use pierre_database::repositories::ChatRepository;
 use pierre_llm::call_record::LlmCallRecorder;
 use pierre_services::llm_usage_recorder::{LlmUsageSink, UsageRepoCallRecorder};
 use pierre_tool_runtime::tool_execution as chat_tool_loop;
 use pierre_tool_runtime::tool_loop_io::{ToolMessageRecorder, ToolRoundRecord};
-use tokio::runtime::Handle;
 use tracing::warn;
 
-use crate::supervised::{spawn_supervised, TaskOwner};
+use crate::hooks::StoredAs;
 use crate::{ChatPipelineContext, TurnInput};
 
 /// `call_type` of a completion that re-asks a reply which claimed its data
@@ -68,10 +71,9 @@ pub(crate) fn turn_call_recorder(
     ))
 }
 
-/// Where `ctx`'s `llm_usage` rows go: its repository, each write spawned on
-/// the drain-tracked [`ChatPipelineContext::usage_writes`].
+/// Where `ctx`'s `llm_usage` rows go: its repository.
 pub(crate) fn usage_sink(ctx: &ChatPipelineContext) -> LlmUsageSink {
-    LlmUsageSink::new(Arc::clone(&ctx.repos.llm_usage), ctx.usage_writes.clone())
+    LlmUsageSink::new(Arc::clone(&ctx.repos.llm_usage))
 }
 
 /// Persists each tool dispatch round as `chat_messages` rows.
@@ -115,29 +117,37 @@ impl ChatRepoToolMessageRecorder {
         }
     }
 
-    /// Write the rounds a platform-composed turn held, in the order they ran.
+    /// Write the rounds a platform-composed turn held, in the order they ran,
+    /// kept as the turn's reply is (`stored_as`): a notice's rounds are
+    /// stamped like its reply, so neither they nor their reads reach a later
+    /// turn (carnet#1937).
     ///
     /// Called once its reply is to be stored, before the reply, so the thread
     /// reads the evidence ahead of the answer drawn from it. A no-op on a turn
     /// the athlete sent, whose rounds were written as they completed.
-    pub async fn persist_held(&self) {
+    pub async fn persist_held(&self, stored_as: StoredAs) {
         let Some(held) = &self.held else {
             return;
         };
+        let finish_reason = match stored_as {
+            StoredAs::Turn => None,
+            StoredAs::Notice => Some(NOTICE_FINISH_REASON),
+        };
         let rounds = mem::take(&mut *held.lock().unwrap_or_else(PoisonError::into_inner));
         for (record, stamp) in rounds {
-            self.rows.write(&record, &stamp).await;
+            self.rows.write(&record, &stamp, finish_reason).await;
         }
     }
 }
 
+#[async_trait]
 impl ToolMessageRecorder for ChatRepoToolMessageRecorder {
-    fn record(&self, record: ToolRoundRecord) {
+    async fn record(&self, record: ToolRoundRecord) {
         // A round's rows carry every member read it made, with how it was
         // made, so a member who withdraws or deletes their account takes them
         // out of every later prompt (carnet#1174, carnet#1511 call 19).
-        // Stamped here, inside the turn's provenance: neither the spawned
-        // write nor a held one runs inside what the round was derived from.
+        // Stamped here, inside the turn's provenance: a held write runs
+        // outside what the round was derived from.
         let stamp = RoundStamp {
             transport_policy: ai_scope::derived_policy(),
             ai_consent_sources: ai_scope::derived_consent_sources(),
@@ -148,11 +158,7 @@ impl ToolMessageRecorder for ChatRepoToolMessageRecorder {
                 .push((record, stamp));
             return;
         }
-        let rows = self.rows.clone();
-        let owner = TaskOwner::Conversation(rows.conversation_id.clone());
-        spawn_supervised(&Handle::current(), "tool_round_write", owner, async move {
-            rows.write(&record, &stamp).await;
-        });
+        self.rows.write(&record, &stamp, None).await;
     }
 }
 
@@ -166,7 +172,6 @@ struct RoundStamp {
 }
 
 /// Where a turn's tool rounds are written: one conversation, as one athlete.
-#[derive(Clone)]
 struct ToolRoundRows {
     chat: Arc<dyn ChatRepository>,
     conversation_id: String,
@@ -185,8 +190,14 @@ impl fmt::Debug for ToolRoundRows {
 }
 
 impl ToolRoundRows {
-    /// Write `record` as its `tool_call` and `tool_result` rows.
-    async fn write(&self, record: &ToolRoundRecord, stamp: &RoundStamp) {
+    /// Write `record` as its `tool_call` and `tool_result` rows, both stamped
+    /// `finish_reason` (a notice's, or none).
+    async fn write(
+        &self,
+        record: &ToolRoundRecord,
+        stamp: &RoundStamp,
+        finish_reason: Option<&str>,
+    ) {
         // Strip tool-call/tool-result scaffolding before persisting. The raw
         // `<tool_call>`/`<tool_result>` blocks are per-turn LLM plumbing, not
         // durable conversation content; persisting them verbatim lets a thread
@@ -207,7 +218,7 @@ impl ToolRoundRows {
                 role: "tool_call",
                 content: &assistant_text,
                 token_count: None,
-                finish_reason: None,
+                finish_reason,
                 prompt_tokens: None,
                 model: None,
                 content_blocks: None,
@@ -230,7 +241,7 @@ impl ToolRoundRows {
                 role: "tool_result",
                 content: &tool_result_text,
                 token_count: None,
-                finish_reason: None,
+                finish_reason,
                 prompt_tokens: None,
                 model: None,
                 content_blocks: None,

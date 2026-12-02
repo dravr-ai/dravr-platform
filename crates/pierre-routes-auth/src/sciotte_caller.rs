@@ -16,15 +16,16 @@ use uuid::Uuid;
 
 use crate::AuthRoutesContext;
 
-/// Emit a fire-and-forget webhook announcing the successful provider connection.
-/// The channel link context tells the downstream bot where to post the confirmation.
-pub(crate) fn emit_provider_linked_webhook(
+/// Post the webhook announcing the successful provider connection, awaited
+/// within its short bound ([`crate::provider_link_webhook::emit`]). The channel
+/// link context tells the downstream bot where to post the confirmation.
+pub(crate) async fn emit_provider_linked_webhook(
     user_id: Uuid,
     tenant_id: Uuid,
     provider_name: &str,
     ctx: &LinkContext,
 ) {
-    use crate::provider_link_webhook::{spawn_emit, ProviderLinkedEvent};
+    use crate::provider_link_webhook::{emit, ProviderLinkedEvent};
     let event = ProviderLinkedEvent::new(
         user_id,
         tenant_id,
@@ -33,7 +34,7 @@ pub(crate) fn emit_provider_linked_webhook(
         ctx.channel.clone(),
         ctx.channel_thread.clone(),
     );
-    spawn_emit(event);
+    emit(event).await;
 }
 
 /// Channel context carried by a provider link-token — used to emit the

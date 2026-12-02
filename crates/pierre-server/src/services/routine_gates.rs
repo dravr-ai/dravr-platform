@@ -8,7 +8,8 @@
 //!
 //! [`gate`] runs them in one order for every firing, and says what caught it
 //! and what to do about it ([`GatePolicy`], decided per kind and trigger by
-//! [`pierre_core::models::RoutineKind::gates`]):
+//! [`pierre_core::models::RoutineKind::gates`]). A gate the policy does not
+//! apply to the firing is not read:
 //!
 //! 1. **Quiet hours.** The rule that holds a coach push holds a post.
 //! 2. **Not mid-conversation.** The recipient wrote within
@@ -80,28 +81,21 @@ pub(crate) async fn gate(
     policy: GatePolicy,
     now: Timestamp,
 ) -> AppResult<Gate> {
-    if coach_quiet_hours(resources, who.user_id, who.tenant_id, now, who.zone).await {
-        return Ok(Gate::Caught {
-            reason: HoldReason::QuietHours,
-            then: policy.quiet_hours,
-        });
-    }
-    let writing = match policy.reach {
-        ConversationReach::AnySurface => {
-            resources
-                .common
-                .repos
-                .chat
-                .user_wrote_since(who.tenant_id, who.user_id, now - CONVERSATION_QUIET)
-                .await?
+    if let Some(then) = policy.quiet_hours {
+        if coach_quiet_hours(resources, who.user_id, who.tenant_id, now, who.zone).await {
+            return Ok(Gate::Caught {
+                reason: HoldReason::QuietHours,
+                then,
+            });
         }
-        ConversationReach::Destinations => wrote_where_it_lands(resources, who, now).await,
-    };
-    if writing {
-        return Ok(Gate::Caught {
-            reason: HoldReason::MidConversation,
-            then: policy.conversation,
-        });
+    }
+    if let Some(then) = policy.conversation {
+        if writing(resources, who, policy.reach, now).await? {
+            return Ok(Gate::Caught {
+                reason: HoldReason::MidConversation,
+                then,
+            });
+        }
     }
     if policy.cap == DailyCap::Held {
         let midnight = who
@@ -122,6 +116,27 @@ pub(crate) async fn gate(
         }
     }
     Ok(Gate::Open)
+}
+
+/// Whether the recipient wrote within [`CONVERSATION_QUIET`], where `reach`
+/// says to look.
+async fn writing(
+    resources: &ServerContext,
+    who: Recipient<'_>,
+    reach: ConversationReach,
+    now: Timestamp,
+) -> AppResult<bool> {
+    match reach {
+        ConversationReach::AnySurface => {
+            resources
+                .common
+                .repos
+                .chat
+                .user_wrote_since(who.tenant_id, who.user_id, now - CONVERSATION_QUIET)
+                .await
+        }
+        ConversationReach::Destinations => Ok(wrote_where_it_lands(resources, who, now).await),
+    }
 }
 
 /// Whether the recipient wrote within [`CONVERSATION_QUIET`] in any of the

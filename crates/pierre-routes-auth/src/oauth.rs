@@ -20,7 +20,7 @@ use crate::card_history::card_history;
 use crate::card_seats::{require_garmin_seat, CardSeats};
 use crate::connect_failure::{report_connect_failed, SignInFailure, SignInPath};
 use crate::dead_grant::dead_grant_sign_in_url;
-use crate::oauth_connect::spawn_connect_follow_ups;
+use crate::oauth_connect::queue_connect_follow_ups;
 use crate::AuthRoutesContext;
 use pierre_core::constants::oauth_providers::{consent_key, NoticeKind};
 use pierre_core::errors::AppError;
@@ -159,8 +159,9 @@ pub(crate) async fn handle_oauth_callback(
         .await
     {
         Ok(response) => {
-            // The backfill or the first read, then the connection's report.
-            spawn_connect_follow_ups(&resources, &response.user_id, &response.provider);
+            // The backfill or the first read, then the connection's report,
+            // queued to run inside a request of their own (carnet#1352).
+            queue_connect_follow_ups(&resources, &response.user_id, &response.provider).await;
 
             // Completion reaches the client through the durable path:
             // `complete_callback` has already written the notification row, and

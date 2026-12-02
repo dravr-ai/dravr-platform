@@ -81,8 +81,14 @@ mod card_backend;
 /// Where a provider card's history stands.
 mod card_history;
 mod card_seats;
+/// The roster probe an Intervals.icu key link owes, queued to run in a request
+/// of its own (carnet#1920).
+pub mod coach_access_probe;
 /// The `provider.connect_failed` event every sign-in path reports through.
 mod connect_failure;
+/// What a provider connect owes after it answers, queued to run in a request
+/// of its own (carnet#1352).
+pub mod connect_follow_up;
 #[cfg(feature = "provider-sciotte")]
 mod connect_hosted;
 #[cfg(feature = "provider-sciotte")]
@@ -300,6 +306,15 @@ pub struct AuthRoutesContext {
     /// still logged and counted.
     #[cfg(feature = "provider-sciotte")]
     pub sign_in_follow_ups: Option<Arc<dyn sign_in_follow_up::SignInFollowUps>>,
+    /// Queues what a provider connect owes after it answers — the backfill or
+    /// first read, the coach's first post, the history walk (carnet#1352): a
+    /// Cloud Tasks delivery where turns run on Cloud Tasks, a task in the
+    /// process elsewhere.
+    pub connect_follow_ups: Arc<dyn connect_follow_up::ConnectFollowUps>,
+    /// Queues the roster probe an Intervals.icu key link owes (carnet#1920):
+    /// a Cloud Tasks delivery where turns run on Cloud Tasks, a task in the
+    /// process elsewhere and wherever the queue refuses it.
+    pub coach_access_probes: Arc<dyn coach_access_probe::CoachAccessProbes>,
 }
 
 impl fmt::Debug for AuthRoutesContext {
@@ -332,6 +347,8 @@ impl fmt::Debug for AuthRoutesContext {
         debug.field("nonce_store", &self.nonce_store);
         #[cfg(feature = "provider-sciotte")]
         debug.field("sign_in_follow_ups", &self.sign_in_follow_ups);
+        debug.field("connect_follow_ups", &self.connect_follow_ups);
+        debug.field("coach_access_probes", &self.coach_access_probes);
         debug.finish_non_exhaustive()
     }
 }

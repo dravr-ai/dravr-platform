@@ -28,6 +28,7 @@ mod refused {
     use pierre_contremaitre::messaging_strings::{DEFAULT_LOCALE, KEY_TURN_UNAVAILABLE};
     use pierre_database::backends::MessagingRepository;
     use pierre_database::database::MessageRecord;
+    use pierre_llm::tier_bench::BENCH_REPROBE_INTERVAL;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
     use pierre_mcp_server::services::turn_runner::turn_watchdog;
     use tokio::time;
@@ -62,6 +63,16 @@ mod refused {
             .llm_health
             .record_unhealthy("mock", "probe failed")
             .await;
+        // A recovery pass just ran and found nothing: this turn is inside
+        // the interval, so the gate refuses it without asking the provider
+        // again (carnet#1352).
+        assert!(
+            resources
+                .common
+                .llm_health
+                .claim_recovery(BENCH_REPROBE_INTERVAL),
+            "the test takes the recovery pass so the gate refuses without a probe"
+        );
         let db: &dyn MessagingRepository = &*resources.common.repos.messaging;
 
         let (user_id, tenant_id) = create_active_user(&resources, "refused-dm@example.com").await;

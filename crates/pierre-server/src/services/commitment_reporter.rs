@@ -30,8 +30,9 @@
 //! which the platform's channel adapters do not implement.
 //!
 //! So on those two channels the verdict is *held*, not forced and not dropped.
-//! The sweep retries every tick and the window reopens the moment the athlete
-//! next says anything; if nothing opens within the sweep's staleness horizon
+//! The athlete's verdict routine tries again the next morning and the window
+//! reopens the moment the athlete next says anything; if nothing opens within
+//! the sweep's staleness horizon
 //! the verdict ages out unsaid, which is the honest outcome. The outbound retry
 //! queue is deliberately not used for this: its backoff is seconds against a
 //! 24-hour window, so an enqueued out-of-window send is a guaranteed
@@ -60,14 +61,13 @@ use pierre_core::models::TenantId;
 use pierre_database::backends::MessagingRepository;
 use pierre_database::RepositoryRegistry;
 use pierre_memory::commitments::{Commitment, CommitmentOutcome};
-use pierre_services::channel_adapters::ChannelAdapterFactory;
 use pierre_services::commitment_sweep::CommitmentReporter;
 use pierre_services::locale::{resolve_channel_locale, resolve_user_locale};
 use serde_json::Value;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
+use crate::services::adapter_resolver::AdapterResolver;
 use crate::services::messaging_ingress::addressing::reply_recipient;
 use pierre_services::messaging_broadcast::proactive_text;
 use pierre_services::personal_thread::athlete_last_wrote_in_app;
@@ -94,7 +94,7 @@ const PUSH_ROUTE: &str = "push";
 /// open.
 ///
 /// A missing or unparseable `last_inbound` reads as closed on the windowed
-/// channels: silently failing a send is worse than waiting a tick.
+/// channels: silently failing a send is worse than waiting a morning.
 #[must_use]
 pub fn channel_allows_proactive(
     channel: ChannelType,
@@ -165,22 +165,22 @@ impl fmt::Debug for ServerCommitmentReporter {
 }
 
 impl ServerCommitmentReporter {
-    /// Build the production reporter.
+    /// Build the production reporter over the routine engine's adapter
+    /// resolver, with the app-push fallback when notifications exist.
     #[must_use]
-    pub fn from_handles(
+    pub fn new(
         repos: Arc<RepositoryRegistry>,
         strings: Arc<MessagingStringsRegistry>,
-        adapters: Arc<dyn ChannelAdapterFactory>,
+        resolver: Arc<dyn AdapterResolver>,
         #[cfg(feature = "client-notifications")] notifications: Option<Arc<NotificationService>>,
-    ) -> Arc<dyn CommitmentReporter> {
-        let resolver = config_adapter_resolver(repos.clone(), adapters);
-        Arc::new(Self {
+    ) -> Self {
+        Self {
             repos,
             strings,
             resolver,
             #[cfg(feature = "client-notifications")]
             notifications,
-        })
+        }
     }
 
     /// Build a reporter with an explicit adapter resolver.
@@ -361,10 +361,10 @@ impl ServerCommitmentReporter {
 
         // A failed send is held, not queued. The outbound retry worker backs off
         // in seconds and dead-letters after three attempts, which cannot outlast
-        // anything that would actually block a verdict; the hourly sweep is the
-        // retry, and queueing as well would risk delivering twice.
+        // anything that would actually block a verdict; the routine's next
+        // firing is the retry, and queueing as well would risk delivering twice.
         if let Err(e) = adapter.send(&outgoing, &config).await {
-            warn!(channel = %route.channel_str, error = %e, "commitment verdict send failed; holding for the next sweep");
+            warn!(channel = %route.channel_str, error = %e, "commitment verdict send failed; holding for the next firing");
             return None;
         }
         info!(channel = %route.channel_str, "commitment verdict delivered to the originating chat");
@@ -396,7 +396,7 @@ impl ServerCommitmentReporter {
             transport_policy: push_policy(commitment.transport_policy),
             image_url: None,
             actions: None,
-            // The sweep already caps itself at one verdict per athlete per day,
+            // The verdict routine already sends one verdict per athlete per day,
             // so the generic daily cap can only silently drop a message the
             // athlete asked to be held to. Category-disabled and quiet hours
             // still apply, and both are read below.
@@ -412,17 +412,17 @@ impl ServerCommitmentReporter {
                 Some(PUSH_ROUTE.to_owned())
             }
             // The athlete muted the category, or it is the middle of their
-            // night. Hold and let the next sweep try again rather than burning
+            // night. Hold and let the next firing try again rather than burning
             // the verdict on a message nobody saw.
             Ok(DispatchOutcome::Suppressed(reason)) => {
                 info!(
                     ?reason,
-                    "commitment verdict push suppressed; holding for the next sweep"
+                    "commitment verdict push suppressed; holding for the next firing"
                 );
                 None
             }
             Err(e) => {
-                warn!(error = %e, "commitment verdict push failed; holding for the next sweep");
+                warn!(error = %e, "commitment verdict push failed; holding for the next firing");
                 None
             }
         }
@@ -453,7 +453,7 @@ impl CommitmentReporter for ServerCommitmentReporter {
                 return self.send_to_channel(&route, body).await;
             }
             // The window is shut. Push is the athlete's own app, which has no
-            // such restriction, so try it before giving up on the tick.
+            // such restriction, so try it before giving up on the firing.
             info!(
                 channel = %route.channel_str,
                 "commitment verdict: re-engagement window closed; trying app push"

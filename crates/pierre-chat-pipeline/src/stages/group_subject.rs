@@ -70,6 +70,20 @@ pub(crate) struct TurnStanding {
 }
 
 impl TurnStanding {
+    /// A standing on `seat` alone — tools on the same seat, no group coach
+    /// seat, the caller as the only reader and no walk — for a unit test of
+    /// a gate that reads the standing.
+    #[cfg(test)]
+    pub(crate) const fn on_seat(seat: TurnSeat) -> Self {
+        Self {
+            seat,
+            tools: seat,
+            coach: None,
+            readers: TurnReaders::CallerAlone,
+            walk_bound_to_sender: false,
+        }
+    }
+
     /// Whether what the turn says may be filed on its sender's own account,
     /// as the facts extracted from it.
     ///

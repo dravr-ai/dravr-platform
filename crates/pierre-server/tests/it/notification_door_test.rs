@@ -38,7 +38,6 @@ mod notification_door_tests {
     use pierre_services::notification_door::DoorResolver;
     use serde_json::{json, Value};
     use serial_test::serial;
-    use tokio_util::task::TaskTracker;
     use uuid::Uuid;
 
     use crate::common::create_test_server_resources_with_chat_provider;
@@ -87,12 +86,10 @@ mod notification_door_tests {
     /// repositories, a recording chat sink and no real Expo.
     fn door_service(e2e: &CommandE2e, sink: &Arc<RecordingSink>) -> NotificationService {
         let service = match e2e.resources.agent.database.backend() {
-            DatabaseBackend::SQLite(db) => {
-                NotificationService::from_sqlite(db.pool().clone(), TaskTracker::new())
-            }
+            DatabaseBackend::SQLite(db) => NotificationService::from_sqlite(db.pool().clone()),
             #[cfg(feature = "postgresql")]
             DatabaseBackend::PostgreSQL(db) => {
-                NotificationService::from_postgres(db.pool().clone(), TaskTracker::new())
+                NotificationService::from_postgres(db.pool().clone())
             }
         };
         service

@@ -311,6 +311,24 @@ macro_rules! impl_messaging_repository {
                 row.as_ref().map(session_json).transpose()
             }
 
+            async fn get_direct_message_session(
+                &self,
+                tenant_id: TenantId,
+                channel_type: &str,
+                channel_user_id: &str,
+            ) -> AppResult<Option<Value>> {
+                let row = sqlx::query(DIRECT_MESSAGE_SESSION_SQL)
+                    .bind(tenant_id)
+                    .bind(channel_type)
+                    .bind(channel_user_id)
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to get direct message session: {e}"))
+                    })?;
+                row.as_ref().map(session_json).transpose()
+            }
+
             async fn get_session_by_pierre_conversation_id(
                 &self,
                 tenant_id: TenantId,

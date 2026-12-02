@@ -80,12 +80,7 @@ async fn verify_user_tenant_membership(
         .repos()
         .tenants
         .list_for_user(target_user_id)
-        .await
-        .map_err(|e| {
-            AppError::internal(format!(
-                "Failed to verify tenant membership for user {target_user_id}: {e}"
-            ))
-        })?;
+        .await?;
 
     user_tenants
         .iter()
@@ -164,10 +159,7 @@ impl McpTool<dyn ToolRuntime> for AdminListSystemAgentsTool {
             let (limit, offset) = parse_limit_offset(&args, 50, 100);
 
             let manager = ctx.resources.agents_manager();
-            let agents = manager
-                .list_system_agents(tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to list system agents: {e}")))?;
+            let agents = manager.list_system_agents(tenant_id).await?;
 
             let total = agents.len();
             let agent_summaries: Vec<SystemAgentEntry> = agents
@@ -334,8 +326,7 @@ impl McpTool<dyn ToolRuntime> for AdminCreateSystemAgentTool {
             let manager = ctx.resources.agents_manager();
             let agent = manager
                 .create_system_agent(user_id, tenant_id, &create_request)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to create system agent: {e}")))?;
+                .await?;
 
             ok_typed(
                 "admin_create_system_agent",
@@ -416,10 +407,7 @@ impl McpTool<dyn ToolRuntime> for AdminGetSystemAgentTool {
                 })?;
 
             let manager = ctx.resources.agents_manager();
-            let agent = manager
-                .get_system_agent(agent_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to get system agent: {e}")))?;
+            let agent = manager.get_system_agent(agent_id, tenant_id).await?;
 
             match agent {
                 Some(c) => {
@@ -587,8 +575,7 @@ impl McpTool<dyn ToolRuntime> for AdminUpdateSystemAgentTool {
             let manager = ctx.resources.agents_manager();
             let agent = manager
                 .update_system_agent(agent_id, tenant_id, &update_request)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to update system agent: {e}")))?;
+                .await?;
 
             match agent {
                 Some(c) => ok_typed(
@@ -674,10 +661,7 @@ impl McpTool<dyn ToolRuntime> for AdminDeleteSystemAgentTool {
                 })?;
 
             let manager = ctx.resources.agents_manager();
-            let deleted = manager
-                .delete_system_agent(agent_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to delete system agent: {e}")))?;
+            let deleted = manager.delete_system_agent(agent_id, tenant_id).await?;
 
             if deleted {
                 ok_typed(
@@ -781,8 +765,7 @@ impl McpTool<dyn ToolRuntime> for AdminAssignAgentTool {
             // Verify the agent exists and is a system agent in this tenant
             let agent = manager
                 .get_system_agent(agent_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to get coach: {e}")))?
+                .await?
                 .ok_or_else(|| {
                     AppError::invalid_input(format!("System agent not found: {agent_id}"))
                 })?;
@@ -792,8 +775,7 @@ impl McpTool<dyn ToolRuntime> for AdminAssignAgentTool {
 
             manager
                 .assign_agent(agent_id, target_user_id, admin_user_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to assign coach: {e}")))?;
+                .await?;
 
             ok_typed(
                 "admin_assign_agent",
@@ -888,14 +870,21 @@ impl McpTool<dyn ToolRuntime> for AdminUnassignAgentTool {
                 AppError::invalid_input(format!("Invalid user_id: {target_user_id_str}"))
             })?;
 
+            let manager = ctx.resources.agents_manager();
+
+            // Verify the agent exists and is a system agent in this tenant:
+            // an access to a user's own agent is not this admin's to end.
+            manager
+                .get_system_agent(agent_id, tenant_id)
+                .await?
+                .ok_or_else(|| {
+                    AppError::invalid_input(format!("System agent not found: {agent_id}"))
+                })?;
+
             // Verify target user belongs to the same tenant as the admin
             verify_user_tenant_membership(&ctx, target_user_id, tenant_id).await?;
 
-            let manager = ctx.resources.agents_manager();
-            let unassigned = manager
-                .unassign_agent(agent_id, target_user_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to unassign coach: {e}")))?;
+            let unassigned = manager.unassign_agent(agent_id, target_user_id).await?;
 
             if unassigned {
                 ok_typed(
@@ -985,8 +974,7 @@ impl McpTool<dyn ToolRuntime> for AdminListAgentAssignmentsTool {
             // Verify the agent belongs to the admin's tenant
             manager
                 .get_system_agent(agent_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to verify coach tenant: {e}")))?
+                .await?
                 .ok_or_else(|| {
                     AppError::invalid_input(format!("System agent {agent_id} not found"))
                 })?;
@@ -994,8 +982,7 @@ impl McpTool<dyn ToolRuntime> for AdminListAgentAssignmentsTool {
             // List assignments scoped to the admin's tenant
             let assignments = manager
                 .list_assignments_for_tenant(agent_id, tenant_id)
-                .await
-                .map_err(|e| AppError::internal(format!("Failed to list assignments: {e}")))?;
+                .await?;
 
             // Bounded output: a popular system agent in a large tenant can
             // carry an assignment per athlete, and this listing had no cap.
