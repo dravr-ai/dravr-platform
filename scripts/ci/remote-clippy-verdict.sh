@@ -82,6 +82,16 @@ cmd_record() {
     local base actual tree
     git fetch -q origin main 2>/dev/null || true
     base=$(git merge-base HEAD origin/main) || die "no merge-base with origin/main"
+    # The same base remote-work.sh prepare picks: a pushed branch sends only its unpushed
+    # delta, from where HEAD meets its upstream. Measuring from main instead gives a pushed
+    # branch a different patch sha than the run reported, and its CLEAN could never record.
+    local upstream up_base
+    if upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) \
+        && git fetch -q origin "${upstream#origin/}" 2>/dev/null \
+        && up_base=$(git merge-base HEAD "$upstream" 2>/dev/null) \
+        && git merge-base --is-ancestor "$base" "$up_base"; then
+        base=$up_base
+    fi
     actual=$(cmd_patch "$base" | sha256)
     [ "$reported" = "$actual" ] || die "the report's patch sha $reported is not this checkout's ($actual): the tree changed since the run, or the report is another run's. Nothing recorded."
     [ -f "$SENT" ] && grep -qxF -- "$(printf '%s\t%s' "$actual" "$scope")" "$SENT" \

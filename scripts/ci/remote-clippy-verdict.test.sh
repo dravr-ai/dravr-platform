@@ -113,6 +113,20 @@ printf 'verdict=FINDINGS\nscope=workspace\ntree=%s\n' "$(git -C "$dir" rev-parse
   >"$(git -C "$dir" rev-parse --absolute-git-dir)/remote-clippy-verdict"
 expect_check "FINDINGS is not CLEAN" "$dir" 1 "recorded verdict is 'FINDINGS', not CLEAN"
 
+echo "  case 7b: a pushed branch records against its upstream, as prepare sends it"
+dir="$(make_repo)"
+git -C "$dir" checkout -q -b feature/x
+git -C "$dir" push -q -u origin feature/x
+printf 'unpushed\n' >>"$dir/work.txt"
+git -C "$dir" commit -qam "unpushed delta"
+sha="$(v "$dir" patch "$(git -C "$dir" rev-parse origin/feature/x)" | sha256)"
+v "$dir" sent "$sha" workspace
+code=0
+msg="$(v "$dir" record "$sha" workspace 2>&1)" || code=$?
+if [ "$code" = 0 ]; then pass "the upstream-based patch sha records"
+else fail "the upstream-based patch sha records (exit $code: $msg)"; fi
+expect_check "and covers HEAD's tree" "$dir" 0 "cloud clippy CLEAN (workspace)"
+
 echo "  case 8: tree leaves the real index untouched"
 dir="$(make_repo)"
 printf 'staged\n' >"$dir/staged.txt"
