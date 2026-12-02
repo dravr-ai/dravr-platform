@@ -1787,16 +1787,24 @@ async fn a_walk_that_ended_over_a_week_ago_is_walked_afresh() {
     )
     .await;
 
+    // The fresh walk's own run reads its one ride as soon as the ask records
+    // it: held at that read, it cannot end the row before the row is read.
+    let read = walked.mock.hold_next_read();
     assert_eq!(
         walked.ask(walked.ask).await,
         DetailWalkAsked::Started { units_total: 1 },
         "bug: a walk that ended over a week ago still stands for its window"
     );
+    walked.mock.read_held().await;
+    let row = walk_row(&walked.resources, walked.user_id, walked.tenant)
+        .await
+        .expect("the walk row");
     assert_eq!(
-        walked.state().await,
-        Some(BackfillJobState::Owed),
+        (row.state, row.ended_at_ms),
+        (BackfillJobState::Owed, None),
         "bug: the fresh walk recorded over the stale one is not owed"
     );
+    read.notify_one();
 }
 
 /// Tells a detail walk's end only once the test lets it: the run that
@@ -1852,6 +1860,9 @@ async fn an_ask_while_the_ended_walk_still_tells_the_athlete_records_its_walk() 
     )
     .await;
 
+    // The fresh walk's own run reads its one ride as soon as the ask records
+    // it: held at that read, it cannot end the row before the row is read.
+    let read = walked.mock.hold_next_read();
     let (asked, ()) = tokio::join!(walked.ask(walked.ask), async {
         // The ask meets the held key before the run is let finish.
         sleep(Duration::from_millis(200)).await;
@@ -1862,11 +1873,16 @@ async fn an_ask_while_the_ended_walk_still_tells_the_athlete_records_its_walk() 
         DetailWalkAsked::Started { units_total: 1 },
         "bug: an ask while the ended walk's run still told the athlete was not recorded"
     );
+    walked.mock.read_held().await;
+    let row = walk_row(&walked.resources, walked.user_id, walked.tenant)
+        .await
+        .expect("the walk row");
     assert_eq!(
-        walked.state().await,
-        Some(BackfillJobState::Owed),
+        (row.state, row.ended_at_ms),
+        (BackfillJobState::Owed, None),
         "bug: the fresh walk recorded over the ended one is not owed"
     );
+    read.notify_one();
 }
 
 /// A window reaching below the walked one's floor, where no ride is stored,
