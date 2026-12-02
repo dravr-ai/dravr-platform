@@ -655,8 +655,7 @@ mod tests {
         }
         let english = card("Morning legs check", false)
             .words(&strings, "en")
-            .map(|(text, _)| text)
-            .unwrap_or_default();
+            .map_or_else(String::new, |(text, _)| text);
         assert!(
             english.contains("since you last wrote to me"),
             "bug: the English card does not say what was counted: {english}"
@@ -672,8 +671,7 @@ mod tests {
             let drawn = |after_activity| {
                 card("Fuel check", after_activity)
                     .words(&strings, locale)
-                    .map(|(text, _)| text)
-                    .unwrap_or_default()
+                    .map_or_else(String::new, |(text, _)| text)
             };
             assert!(
                 drawn(true).ends_with(&event) && !drawn(true).contains(&scheduled),
