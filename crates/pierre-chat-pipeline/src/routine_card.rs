@@ -37,6 +37,12 @@
 //! before coach routines does not read back: it would confirm the draft as a
 //! routine about its owner.
 //!
+//! ## The card the platform offers on its own
+//!
+//! One card is not asked for by anyone: the offer to change a routine whose
+//! posts went unanswered ([`change`]). It ends that routine's own post, with
+//! a third button, Delete, spelled `rt:rm:<token>`.
+//!
 //! ## One card per conversation
 //!
 //! A new block replaces the card waiting in its conversation: the old draft
@@ -78,6 +84,8 @@ mod answer;
 /// The unusual-break routine's card: the consent, and the card that turns
 /// it off.
 mod baseline;
+/// The card that offers to change a routine left unanswered.
+mod change;
 /// A draft as it waits for its owner's answer.
 mod draft;
 /// Whom a card is about: its sender, an athlete they coach, or their roster.
@@ -87,6 +95,11 @@ mod wording;
 
 pub(crate) use answer::{answer, CardTap};
 pub(crate) use baseline::breaks_note;
+pub(crate) use change::closing;
+pub use change::{
+    report_declined as report_change_declined, ClosingCard, CHANGE_OFFER_DAYS,
+    UNANSWERED_BEFORE_OFFER,
+};
 use draft::parked;
 pub(crate) use draft::ParkedDraft;
 use subject::{about_for, draft_room, drew_beyond_coach_view, Asked};
@@ -115,13 +128,16 @@ const PARK_REASON: &str = "awaiting_confirmation";
 /// no starter ranker reads it.
 pub(crate) const OFFER_EXPOSURE_ID: &str = "routine_offer";
 
-/// Which of the card's two buttons was pressed.
+/// Which of a card's buttons was pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CardChoice {
-    /// "Confirm".
+    /// The first button: "Confirm", or "Pause it" on a change card.
     Confirm,
-    /// "Not now".
+    /// The second: "Not now", or "Keep it" on a change card.
     NotNow,
+    /// The third, which only a change card has: "Delete it". On any other
+    /// card it answers that the card was already answered.
+    Delete,
 }
 
 impl CardChoice {
@@ -130,6 +146,7 @@ impl CardChoice {
         match self {
             Self::Confirm => "ok",
             Self::NotNow => "no",
+            Self::Delete => "rm",
         }
     }
 
@@ -137,16 +154,19 @@ impl CardChoice {
         match raw {
             "ok" => Some(Self::Confirm),
             "no" => Some(Self::NotNow),
+            "rm" => Some(Self::Delete),
             _ => None,
         }
     }
 
-    /// The button's place on the card: Confirm first, Not now second.
+    /// The button's place on the card: Confirm first, Not now second, and a
+    /// change card's Delete last.
     #[must_use]
     pub(crate) const fn position(self) -> usize {
         match self {
             Self::Confirm => 0,
             Self::NotNow => 1,
+            Self::Delete => 2,
         }
     }
 }
@@ -183,6 +203,8 @@ pub(crate) struct RoutineCard {
     pub confirm: String,
     /// The Not now button's label.
     pub not_now: String,
+    /// The label of a third button, which only a change card has: Delete.
+    pub third: Option<String>,
 }
 
 /// Why a card was offered, as the offer events name it.
@@ -193,6 +215,9 @@ pub(crate) enum Cue {
     Keyword,
     /// The owner asked for one.
     Asked,
+    /// A routine's posts went unanswered and the platform offered to change
+    /// it: the card it drew, and a redraft its owner then asked for.
+    IgnoredFires,
 }
 
 impl Cue {
@@ -200,6 +225,7 @@ impl Cue {
         match self {
             Self::Keyword => "keyword",
             Self::Asked => "asked",
+            Self::IgnoredFires => "ignored_fires",
         }
     }
 }
@@ -663,11 +689,12 @@ async fn propose(
     let cue = waiting
         .as_ref()
         .map_or_else(|| first_cue(&input.content), |waiting| waiting.draft.cue);
-    let parked = ParkedDraft::of(&draft, about.about, &input.conversation_id, routine_id, cue);
+    let mut parked = ParkedDraft::of(&draft, about.about, &input.conversation_id, routine_id, cue);
     let card = RoutineCard {
         draft_id: Uuid::new_v4().simple().to_string(),
         confirm: strings.get(KEY_ROUTINES_CARD_CONFIRM, locale),
         not_now: strings.get(KEY_ROUTINES_CARD_NOT_NOW, locale),
+        third: None,
     };
     if card.confirm.trim().is_empty() || card.not_now.trim().is_empty() {
         warn!(
@@ -680,8 +707,18 @@ async fn propose(
     // One card per conversation: this one replaces an unusual-break card
     // that waits there.
     baseline::retire_waiting(repos, &drafter).await?;
+    // A redraft of a routine the platform offered to change is its owner's
+    // answer to that offer: the change card is retired and the redraft
+    // carries its cue.
+    let answers_offer = match routine_id {
+        Some(id) => change::retire_for_redraft(repos, &drafter, owner, id).await?,
+        None => false,
+    };
+    if answers_offer {
+        parked.cue = Cue::IgnoredFires;
+    }
     park(repos, &drafter, &card.draft_id, &parked).await?;
-    report_offer(repos, &drafter, &parked, waiting.as_ref()).await?;
+    report_offer(repos, &drafter, &parked, waiting.as_ref(), answers_offer).await?;
     let summary = summary(strings, locale, &parked, about.name.as_deref(), &zone);
     Ok(Proposal::Card(summary, card))
 }
@@ -710,47 +747,31 @@ async fn park(
 }
 
 /// Report the card just parked: an offer, or the redraft of the card that
-/// `replaced` held, which is claimed so its buttons are dead.
+/// `replaced` held, which is claimed so its buttons are dead. A card that
+/// `answers_offer`, the platform's own offer to change the routine, is a
+/// redraft too: the offer was already reported when it was made.
 async fn report_offer(
     repos: &RepositoryRegistry,
     drafter: &Drafter<'_>,
     draft: &ParkedDraft,
     replaced: Option<&Waiting>,
+    answers_offer: bool,
 ) -> AppResult<()> {
-    let Some(replaced) = replaced else {
-        info!(
-            target: "notify",
-            event = "routine.offered",
-            user_id = %drafter.user_id,
-            tenant_id = %drafter.tenant_id,
-            cue = draft.cue.as_str(),
-            offer = draft.offer().as_str(),
-            scope = draft.scope.as_str(),
-            "routine card offered"
-        );
-        if let Err(e) = repos
-            .use_case_exposures
-            .record_use_cases_shown(
-                drafter.tenant_id,
-                drafter.user_id,
-                &[OFFER_EXPOSURE_ID],
-                Timestamp::now(),
-            )
-            .await
-        {
-            warn!(error = %e, "a routine offer could not be recorded as shown; the cue may offer again sooner");
-        }
+    if replaced.is_none() && !answers_offer {
+        report_first_offer(repos, drafter, draft).await;
         return Ok(());
-    };
-    repos
-        .agent_drafts
-        .claim_pending_action(
-            &replaced.draft_id,
-            &drafter.user_id.to_string(),
-            &drafter.tenant_id.to_string(),
-            "denied",
-        )
-        .await?;
+    }
+    if let Some(replaced) = replaced {
+        repos
+            .agent_drafts
+            .claim_pending_action(
+                &replaced.draft_id,
+                &drafter.user_id.to_string(),
+                &drafter.tenant_id.to_string(),
+                "denied",
+            )
+            .await?;
+    }
     info!(
         target: "notify",
         event = "routine.edited",
@@ -762,6 +783,37 @@ async fn report_offer(
         "routine card redrafted"
     );
     Ok(())
+}
+
+/// Report a card offered with none before it, and record it as shown to its
+/// owner, which starts the quiet days before the keyword cue offers again.
+async fn report_first_offer(
+    repos: &RepositoryRegistry,
+    drafter: &Drafter<'_>,
+    draft: &ParkedDraft,
+) {
+    info!(
+        target: "notify",
+        event = "routine.offered",
+        user_id = %drafter.user_id,
+        tenant_id = %drafter.tenant_id,
+        cue = draft.cue.as_str(),
+        offer = draft.offer().as_str(),
+        scope = draft.scope.as_str(),
+        "routine card offered"
+    );
+    if let Err(e) = repos
+        .use_case_exposures
+        .record_use_cases_shown(
+            drafter.tenant_id,
+            drafter.user_id,
+            &[OFFER_EXPOSURE_ID],
+            Timestamp::now(),
+        )
+        .await
+    {
+        warn!(error = %e, "a routine offer could not be recorded as shown; the cue may offer again sooner");
+    }
 }
 
 /// Report a draft that elapsed with no answer.
@@ -788,6 +840,7 @@ mod tests {
         KEY_ROUTINES_CARD_REFUSED_COACH_ASK, KEY_ROUTINES_CARD_REFUSED_COACH_EVENT,
         KEY_ROUTINES_CARD_REFUSED_EVENT, KEY_ROUTINES_CARD_REFUSED_MIXED,
     };
+    use pierre_contremaitre::use_case_catalogue::MAX_POSTBACK_BYTES;
     use pierre_core::models::{SportFamily, TriggerKind};
 
     use super::*;
@@ -830,6 +883,37 @@ mod tests {
     }
 
     const FUEL: &str = "on: activity\nsport: ride\nmin: 90\ndo: Tell me whether I fuelled enough.";
+
+    #[test]
+    fn the_delete_choice_reads_back_its_postback_and_fits_the_byte_limit() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let postback = encode(CardChoice::Delete, token);
+        assert_eq!(
+            postback,
+            format!("rt:rm:{token}"),
+            "bug: Delete's postback is not rt:rm:<token>"
+        );
+        assert!(
+            postback.len() <= MAX_POSTBACK_BYTES,
+            "bug: {postback} does not fit a Telegram callback"
+        );
+        assert_eq!(
+            postback.strip_prefix(ROUTINE_CARD_PREFIX).and_then(parse),
+            Some((CardChoice::Delete, token.to_owned())),
+            "bug: Delete's postback does not read back as it was written"
+        );
+        assert_eq!(
+            [CardChoice::Confirm, CardChoice::NotNow, CardChoice::Delete].map(CardChoice::position),
+            [0, 1, 2],
+            "bug: the destructive button is not the card's last"
+        );
+        // A choice no card has is no postback: it is typed text, never a press.
+        assert_eq!(
+            parse(&format!("del:{token}")),
+            None,
+            "bug: a choice no card has was read as a press"
+        );
+    }
 
     #[test]
     fn a_block_after_an_activity_completes_to_a_draft_with_its_filter() {

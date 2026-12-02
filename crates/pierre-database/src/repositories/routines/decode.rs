@@ -44,8 +44,9 @@ pub(crate) struct RoutineColumns {
 /// What a routine row decodes to.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DecodedRoutine {
-    /// A routine this binary reads.
-    Known(Routine),
+    /// A routine this binary reads. Boxed: a routine dwarfs the other
+    /// variant.
+    Known(Box<Routine>),
     /// A row this binary cannot read as a routine: its kind, scope or trigger
     /// is one a newer binary wrote, or it is a routine built with the agent
     /// whose instruction, title or subject is missing or unreadable.
@@ -73,7 +74,7 @@ impl DecodedRoutine {
     /// know.
     pub(crate) fn known(self) -> Option<Routine> {
         match self {
-            Self::Known(routine) => Some(routine),
+            Self::Known(routine) => Some(*routine),
             Self::Unknown(unknown) => {
                 warn!(
                     routine_id = %unknown.id,
@@ -186,6 +187,7 @@ impl RoutineColumns {
                 title: settings.title,
                 asks: settings.asks,
                 push: settings.push,
+                review: settings.review,
             };
             (Some(custom), BriefSettings::default(), settings.on)
         } else {
@@ -206,7 +208,7 @@ impl RoutineColumns {
                 Some(RoutineTrigger::ActivityLanded(filter.unwrap_or_default()))
             }
         };
-        Ok(DecodedRoutine::Known(Routine {
+        Ok(DecodedRoutine::Known(Box::new(Routine {
             id,
             tenant_id: TenantId::from_uuid(tenant_id),
             owner_user_id: self.owner_user_id,
@@ -222,13 +224,13 @@ impl RoutineColumns {
             brief,
             subject,
             custom,
-        }))
+        })))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use pierre_core::models::{ActivityFilter, SportFamily};
+    use pierre_core::models::{ActivityFilter, Review, SportFamily};
 
     use super::*;
 
@@ -364,6 +366,7 @@ mod tests {
                 title: "Legs check".to_owned(),
                 asks: true,
                 push: true,
+                review: Review::default(),
             }),
             "bug: a custom routine does not read back what its row stores"
         );

@@ -43,7 +43,7 @@
 use std::fmt;
 
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
-use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
+use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOffer};
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{PostPurpose, TenantId};
 #[cfg(feature = "client-notifications")]
@@ -109,6 +109,9 @@ pub(crate) struct PostIntent<'a> {
     pub tools: ToolOffer,
     /// How its rows are kept in the recipient's thread ([`StoredAs`]).
     pub stored_as: StoredAs,
+    /// A card the platform ends the reply on, when one is due
+    /// ([`crate::services::routine_change_offer`]).
+    pub closing: Option<&'a ClosingCard>,
 }
 
 /// How a post whose turn was attempted ended.
@@ -157,6 +160,7 @@ impl fmt::Debug for PostIntent<'_> {
             .field("push", &self.push)
             .field("admission", &self.admission)
             .field("tools", &self.tools)
+            .field("closing", &self.closing.is_some())
             .finish()
     }
 }
@@ -263,6 +267,7 @@ pub(crate) async fn post_in_app(
             admission: intent.admission,
             tools: intent.tools,
             stored_as: intent.stored_as,
+            closing: intent.closing,
         })
         .await;
     if let (true, Ok(reply)) = (intent.push, &reply) {
@@ -320,6 +325,7 @@ pub(crate) async fn post_in_thread(
             admission: intent.admission,
             tools: intent.tools,
             stored_as: intent.stored_as,
+            closing: intent.closing,
         })
         .await;
     let end = PostEnd::of(&reply);
@@ -478,6 +484,7 @@ pub(crate) async fn post_to_dm(
             admission: intent.admission,
             tools: intent.tools,
             stored_as: intent.stored_as,
+            closing: intent.closing,
         })
         .await;
     let Ok(reply) = posted else {

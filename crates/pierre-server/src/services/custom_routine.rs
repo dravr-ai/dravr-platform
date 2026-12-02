@@ -55,7 +55,7 @@
 
 use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
 use dravr_tronc::dates::{Timestamp, Zone};
-use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
+use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOffer};
 use pierre_chat_pipeline::stages::platform_markers::defang_athlete_text;
 use pierre_contremaitre::messaging_strings::{
     format_template, KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT,
@@ -113,7 +113,8 @@ pub(crate) struct LandedFiring<'a> {
 ///
 /// `landed` is the activity that fired it and the claim already taken on it,
 /// for a routine an activity fires; `None` for a scheduled one, which claims
-/// its day here.
+/// its day here. `closing` is the card its post ends on, when the engine
+/// found one due.
 pub(crate) async fn run_custom_routine<'a>(
     resources: &'a ServerContext,
     poster: RoutinePoster<'_>,
@@ -121,6 +122,7 @@ pub(crate) async fn run_custom_routine<'a>(
     zone: &Zone,
     now: Timestamp,
     landed: Option<LandedFiring<'a>>,
+    closing: Option<&ClosingCard>,
 ) -> CustomRun {
     let (Some(custom), RoutineScope::Me) = (routine.custom.as_ref(), routine.scope) else {
         // A routine about someone else is fired by its schedule, through
@@ -178,6 +180,7 @@ pub(crate) async fn run_custom_routine<'a>(
         },
         tools: ToolOffer::Offered,
         stored_as: StoredAs::Turn,
+        closing,
     };
     let outcome = post_to_one(
         resources,

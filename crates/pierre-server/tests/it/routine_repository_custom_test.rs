@@ -13,9 +13,9 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::{
-    ActivityFilter, CheckInCadence, CustomSettings, LeftOut, Routine, RoutineKind, RoutineScope,
-    RoutineState, RoutineTrigger, RunOutcome, Schedule, SportFamily, TenantId, Weekdays,
-    MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
+    ActivityFilter, CheckInCadence, CustomSettings, LeftOut, Review, Routine, RoutineKind,
+    RoutineScope, RoutineState, RoutineTrigger, RunOutcome, Schedule, SportFamily, TenantId,
+    Weekdays, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
 };
 use pierre_core::models::{PostPurpose, BREAK_BASELINE_PURPOSE};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
@@ -42,6 +42,7 @@ fn titled(title: &str) -> CustomSettings {
         asks: false,
         push: true,
         on: None,
+        review: Review::default(),
     }
 }
 
@@ -1201,5 +1202,171 @@ async fn the_export_carries_the_consent_history() {
         events,
         [("granted", Some(CARD_TEXT)), ("withdrawn", None)],
         "bug: the export does not carry the athlete's own grant, with the card text, and its withdrawal"
+    );
+}
+
+/// carnet#1793, change offers: the count of unanswered posts reads a
+/// routine's posted runs, newest first, after where its review starts.
+#[tokio::test]
+async fn recent_posts_reads_newest_first_after_the_floor_on_both_backends() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let (_, elsewhere) = seed_user(&db).await;
+    let routine = read(repos, tenant_id, built(repos, tenant_id, owner).await).await;
+    let start = Timestamp::from_epoch_millis(1_800_000_000_000).unwrap();
+    let at = |hours: i64| start + Elapsed::hours(hours);
+    let outcomes = [
+        (0, RunOutcome::Posted),
+        (1, RunOutcome::Withheld),
+        (2, RunOutcome::Posted),
+        (3, RunOutcome::Empty),
+        (4, RunOutcome::Held),
+        (5, RunOutcome::Posted),
+        (6, RunOutcome::Skipped),
+    ];
+    for (hours, outcome) in outcomes {
+        repos
+            .routine_runs
+            .record_run(&NewRoutineRun {
+                routine: &routine,
+                slot: at(hours),
+                ran_at: at(hours),
+                outcome,
+                items: &[],
+                left_out: LeftOut::default(),
+            })
+            .await
+            .unwrap();
+    }
+    let posts = |tenant, since, limit| {
+        let runs = &repos.routine_runs;
+        async move {
+            runs.recent_posts(tenant, routine.id, since, limit)
+                .await
+                .unwrap()
+        }
+    };
+
+    assert_eq!(
+        posts(tenant_id, None, 10).await,
+        [at(5), at(2), at(0)],
+        "bug: a routine's posts are not read newest first, or a run that posted nothing is among them"
+    );
+    assert_eq!(
+        posts(tenant_id, Some(at(0)), 10).await,
+        [at(5), at(2)],
+        "bug: a post at the floor itself was counted: posts are counted strictly after it"
+    );
+    assert_eq!(
+        posts(tenant_id, None, 2).await,
+        [at(5), at(2)],
+        "bug: the limit did not keep the latest posts"
+    );
+    assert!(
+        posts(tenant_id, Some(at(5)), 10).await.is_empty(),
+        "bug: a post was read from before the floor"
+    );
+    assert!(
+        posts(elsewhere, None, 10).await.is_empty(),
+        "bug: a routine's posts were read under another tenant"
+    );
+}
+
+/// What its owner answered about a routine is written into its settings
+/// alone: the rest of them, its schedule and every other row stay as they
+/// were, and a built-in's row is never touched.
+#[tokio::test]
+async fn note_review_touches_only_a_custom_routine_of_that_tenant() {
+    let db = create_test_db().await;
+    let repos = db.repositories();
+    let (owner, tenant_id) = seed_user(&db).await;
+    let (_, elsewhere) = seed_user(&db).await;
+    let id = built(repos, tenant_id, owner).await;
+    let before = read(repos, tenant_id, id).await;
+    let now = Timestamp::now();
+    let review = Review {
+        since_ms: Some(1_800_000_000_000),
+        open: true,
+        offers: 2,
+        keep: false,
+    };
+
+    assert!(
+        !repos
+            .routines
+            .note_review(elsewhere, id, review, now)
+            .await
+            .unwrap(),
+        "bug: a routine's review was written from another tenant"
+    );
+    assert_eq!(
+        read(repos, tenant_id, id).await,
+        before,
+        "bug: a refused write changed the routine"
+    );
+    assert!(repos
+        .routines
+        .note_review(tenant_id, id, review, now)
+        .await
+        .unwrap());
+    let after = read(repos, tenant_id, id).await;
+    let mut expected = before.clone();
+    expected.custom.as_mut().unwrap().review = review;
+    assert_eq!(
+        after, expected,
+        "bug: noting a review changed something other than the review: its title, its flags or its next firing"
+    );
+    // Kept: a later write replaces the review whole.
+    assert!(repos
+        .routines
+        .note_review(tenant_id, id, review.kept(), now)
+        .await
+        .unwrap());
+    assert_eq!(
+        read(repos, tenant_id, id).await.custom.unwrap().review,
+        Review {
+            open: false,
+            keep: true,
+            ..review
+        }
+    );
+
+    // A built-in routine keeps its own settings: the statement names the
+    // custom kind.
+    repos
+        .routines
+        .ensure_builtin_routine(&NewBuiltinRoutine {
+            tenant_id,
+            owner,
+            kind: RoutineKind::MorningBrief,
+            scope: RoutineScope::Roster,
+            trigger: RoutineTrigger::Schedule(daily_at(MORNING_BRIEF_HOUR)),
+            at: now,
+        })
+        .await
+        .unwrap();
+    let brief = repos
+        .routines
+        .builtin_routine(tenant_id, owner, RoutineKind::MorningBrief)
+        .await
+        .unwrap()
+        .expect("test setup bug: the brief was not created");
+    assert!(
+        !repos
+            .routines
+            .note_review(tenant_id, brief.id, review, now)
+            .await
+            .unwrap(),
+        "bug: a built-in routine took a review"
+    );
+    assert_eq!(
+        repos
+            .routines
+            .builtin_routine(tenant_id, owner, RoutineKind::MorningBrief)
+            .await
+            .unwrap(),
+        Some(brief),
+        "bug: a refused review changed a built-in routine"
     );
 }

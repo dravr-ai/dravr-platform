@@ -215,6 +215,7 @@ async fn post_claimed(
         admission: ReplyAdmission::Grounded,
         tools: ToolOffer::Offered,
         stored_as: StoredAs::Turn,
+        closing: None,
     };
     let Some((surface, end)) = post_to_one(
         resources,

@@ -847,6 +847,7 @@ mod routine_api_test;
 mod routine_baseline_card_test;
 mod routine_brief_test;
 mod routine_card_test;
+mod routine_change_offer_test;
 mod routine_coach_test;
 mod routine_custom_test;
 mod routine_detection_consent_test;

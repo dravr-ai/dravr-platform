@@ -584,7 +584,7 @@ async fn offer_is_due(ctx: &ChatPipelineContext, owner: Owner) -> AppResult<bool
 #[cfg(test)]
 mod tests {
     use pierre_core::models::{
-        BriefSettings, CustomRoutine, RoutineKind, RoutineScope, Schedule, TenantId,
+        BriefSettings, CustomRoutine, Review, RoutineKind, RoutineScope, Schedule, TenantId,
         INSTRUCTION_CHARS, TITLE_MAX_CHARS,
     };
     use uuid::Uuid;
@@ -612,6 +612,7 @@ mod tests {
                 title: title.to_owned(),
                 asks: false,
                 push: true,
+                review: Review::default(),
             }),
         }
     }
