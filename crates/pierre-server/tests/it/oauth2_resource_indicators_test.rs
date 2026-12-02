@@ -33,6 +33,7 @@ use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use jsonwebtoken::dangerous::insecure_decode;
 use jsonwebtoken::{encode, Algorithm, Header};
+use pierre_auth::auth::OAUTH_ACCESS_TOKEN_LIFETIME_SECS;
 use pierre_auth::auth::{Claims, DelegatedGrant};
 use pierre_auth::config::{resolve_issuer_url, resolve_mcp_resource_url, OAuth2ServerConfig};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
@@ -40,7 +41,6 @@ use pierre_auth::oauth2_server::models::ClientRegistrationRequest;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_config::environment::ServerConfig;
 use pierre_contremaitre::MessagingStringsRegistry;
-use pierre_core::constants::limits::OAUTH_DELEGATED_ACCESS_TOKEN_EXPIRY_MINUTES;
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::constants::service_names::MCP;
 use pierre_core::models::{Tenant, TenantId, User};
@@ -1204,9 +1204,8 @@ async fn validate_and_refresh_rotates_a_bound_grant_into_a_token_still_bound() {
     assert_eq!(refreshed["status"], "refreshed", "{refreshed}");
     assert_eq!(refreshed["token_type"], "Bearer");
     assert_eq!(
-        refreshed["expires_in"],
-        OAUTH_DELEGATED_ACCESS_TOKEN_EXPIRY_MINUTES * 60,
-        "a third-party client's token lives 15 minutes"
+        refreshed["expires_in"], OAUTH_ACCESS_TOKEN_LIFETIME_SECS,
+        "a third-party client's token lives an hour"
     );
     let rotated = refreshed["refresh_token"].as_str().unwrap().to_owned();
     assert_ne!(rotated, refresh_token, "the refresh token is rotated");

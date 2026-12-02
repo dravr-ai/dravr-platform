@@ -16,7 +16,7 @@
 //! here through the chokepoint's own predicate
 //! ([`write_child_standing`]), so a body run without the chokepoint is
 //! refused the same way. A child's `requests_per_hour` is metered on the
-//! child itself, in the clock's hour.
+//! child itself, over a sliding hour.
 
 use std::sync::Arc;
 
@@ -25,8 +25,10 @@ use dravr_tronc::dates::Timestamp;
 use dravr_tronc::mcp::schema::{Tool, ToolResponse};
 use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
 use pierre_auth::oauth2_server::authorization_details::athlete_zone;
+use pierre_auth::rate_limiting::{calculate_grant_budget, grant_window_start, RequestBudget};
 use pierre_core::constants::time_constants;
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::usage::JwtUsage;
 use pierre_mcp_schema::{JsonSchema, PropertySchema};
 use pierre_services::agent_writes::{propose, Proposal, ProposalGrant, ProposalRefusal};
 use pierre_tools_core::ToolResult;
@@ -98,39 +100,58 @@ fn refused(code: &str, detail: Value) -> ToolResult {
     ToolResult::error(body)
 }
 
-/// Spend one of `admitted`'s requests this hour: `Some(retry after)` when
-/// they are spent. A counter that cannot be written refuses.
+/// Spend one of `admitted`'s requests in the sliding hour: `Some(retry
+/// after)` when they are spent. The hour is metered as the agent-write
+/// endpoint meters its grant ([`calculate_grant_budget`] over the grant's
+/// `jwt_usage` rows), so an app meets the same budget on either binding. A
+/// window that cannot be read refuses.
 async fn hour_spent(
     context: &ToolExecutionContext,
     admitted: &AdmittedWrite,
     now: Timestamp,
 ) -> Option<i64> {
     let limit = admitted.detail.rate().requests_per_hour?;
-    let hour_secs = i64::from(time_constants::SECONDS_PER_HOUR);
-    let hour = now.epoch_seconds().div_euclid(hour_secs);
-    let counter = format!("agent_write_requests:{}:{hour}", admitted.client_grant_id);
-    // Filed under the hour's UTC day, as every counter's period is a date:
-    // the old-counter sweep (`period < cutoff`) then removes it in time.
-    let made = context
-        .resources
-        .repos()
-        .usage_counters
-        .increment_counter(
-            &admitted.tenant_id,
-            &context.user_id.to_string(),
-            &counter,
-            &now.utc_date().to_string(),
-            1,
+    let repos = context.resources.repos();
+    let usage = match repos
+        .usage
+        .get_grant_window_usage(
+            context.user_id,
+            &admitted.client_grant_id,
+            grant_window_start(now),
         )
-        .await;
-    let over = made.map_or_else(
-        |e| {
-            warn!("an agent-write child's hourly requests could not be counted; refusing: {e}");
-            true
-        },
-        |made| made.value > i64::from(limit),
-    );
-    over.then(|| hour_secs - now.epoch_seconds().rem_euclid(hour_secs))
+        .await
+    {
+        Ok(usage) => usage,
+        Err(e) => {
+            warn!("an agent-write child's hourly requests could not be read; refusing: {e}");
+            return Some(i64::from(time_constants::SECONDS_PER_HOUR));
+        }
+    };
+    let budget = calculate_grant_budget(limit, &usage, now);
+    if let RequestBudget::Metered { resets_at, .. } = budget {
+        if budget.is_exceeded() {
+            return Some((resets_at - now).num_seconds().max(1));
+        }
+    }
+    let request = JwtUsage {
+        id: None,
+        user_id: context.user_id,
+        timestamp: now,
+        endpoint: "mcp:propose_health_records".to_owned(),
+        method: "AGENT_WRITE".to_owned(),
+        status_code: 200,
+        response_time_ms: None,
+        request_size_bytes: None,
+        response_size_bytes: None,
+        ip_address: None,
+        user_agent: None,
+        client_grant_id: Some(admitted.client_grant_id.clone()),
+    };
+    if let Err(e) = repos.usage.record_jwt_usage(&request).await {
+        warn!("an agent-write child's request could not be counted; refusing: {e}");
+        return Some(i64::from(time_constants::SECONDS_PER_HOUR));
+    }
+    None
 }
 
 /// The call's body once its child admitted it.

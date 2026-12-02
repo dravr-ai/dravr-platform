@@ -1,4 +1,4 @@
-// ABOUTME: Token kinds (owl PDPP §5.1) derived from a token's claims, and the 15-minute lifetime of third-party tokens
+// ABOUTME: Token kinds (owl PDPP §5.1) derived from a token's claims, and the one-hour lifetime of every access token
 // ABOUTME: Introspection names a delegated token's kind and its cnf; discovery lists the kinds and the DPoP algorithms
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -8,9 +8,9 @@
 #![allow(missing_docs)]
 
 //! The kinds are derived, never stored: `owner` for a session of Dravr's own
-//! apps, `client` for a third party's delegated token. A third party's
-//! access token lives 15 minutes, and its `exp`, the token response's
-//! `expires_in` and introspection all say so; Dravr's own apps keep an hour.
+//! apps, `client` for a third party's delegated token. Every access token
+//! lives an hour, and its `exp`, the token response's `expires_in` and
+//! introspection all say so.
 
 use crate::common;
 use crate::helpers::axum_test::{AxumTestRequest, AxumTestResponse};
@@ -23,14 +23,12 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::Router;
 use base64::{engine::general_purpose, Engine as _};
 use jsonwebtoken::dangerous::insecure_decode;
-use pierre_auth::auth::{oauth_access_token_lifetime_secs, Claims, DelegatedGrant};
+use pierre_auth::auth::{Claims, DelegatedGrant, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_auth::oauth2_server::first_party::{MOBILE_CLIENT_ID, WEB_CLIENT_ID};
 use pierre_auth::oauth2_server::models::ClientRegistrationRequest;
 use pierre_auth::security::cookies::auth_cookie_name;
-use pierre_core::constants::limits::{
-    OAUTH_ACCESS_TOKEN_EXPIRY_HOURS, OAUTH_DELEGATED_ACCESS_TOKEN_EXPIRY_MINUTES,
-};
+use pierre_core::constants::limits::OAUTH_ACCESS_TOKEN_EXPIRY_HOURS;
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::models::User;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
@@ -44,8 +42,8 @@ use uuid::Uuid;
 const REDIRECT: &str = "https://kinds.example.test/callback";
 const VERIFIER: &str = "token-kind-pkce-verifier-0123456789-abcdefghijklmnopqrstuvwxyz";
 
-/// Fifteen minutes, in seconds: a third-party access token's lifetime.
-const DELEGATED_SECS: i64 = OAUTH_DELEGATED_ACCESS_TOKEN_EXPIRY_MINUTES * 60;
+/// An hour, in seconds: every access token's lifetime.
+const HOUR_SECS: i64 = OAUTH_ACCESS_TOKEN_EXPIRY_HOURS * 3600;
 
 fn app(resources: &Arc<ServerContext>) -> Router {
     ProviderToolRouter::build_http_app(resources)
@@ -189,20 +187,20 @@ async fn introspect(world: &World, token: &str) -> Value {
     serde_json::from_str(&response.body_text()).unwrap()
 }
 
-/// A third party's token is the `client` kind, lives 15 minutes, and
+/// A third party's token is the `client` kind, lives an hour, and
 /// introspection says both; it carries no `cnf`, so it is a Bearer token.
 #[tokio::test]
-async fn a_third_party_token_is_the_client_kind_and_lives_fifteen_minutes() {
+async fn a_third_party_token_is_the_client_kind_and_lives_an_hour() {
     let world = world().await;
     let client = register(&world).await;
     let issued = connect(&world, &client).await;
-    assert_eq!(issued["expires_in"], DELEGATED_SECS, "{issued}");
+    assert_eq!(issued["expires_in"], HOUR_SECS, "{issued}");
     let access = issued["access_token"].as_str().unwrap();
     let claims = insecure_decode::<Claims>(access).unwrap().claims;
     assert_eq!(
         claims.exp - claims.iat,
-        DELEGATED_SECS,
-        "bug: a third party's token outlives fifteen minutes"
+        HOUR_SECS,
+        "bug: a third party's token does not live an hour"
     );
     assert_eq!(
         claims.pdpp_token_kind(),
@@ -236,7 +234,7 @@ async fn a_third_party_token_is_the_client_kind_and_lives_fifteen_minutes() {
     assert_eq!(refreshed.status(), 200, "{}", refreshed.body_text());
     let refreshed: Value = serde_json::from_str(&refreshed.body_text()).unwrap();
     assert_eq!(
-        refreshed["expires_in"], DELEGATED_SECS,
+        refreshed["expires_in"], HOUR_SECS,
         "bug: a refresh changed the third party's lifetime: {refreshed}"
     );
 }
@@ -258,32 +256,21 @@ async fn a_session_is_the_owner_kind_and_introspection_does_not_describe_it() {
     assert!(answer.get("pdpp_token_kind").is_none(), "{answer}");
 }
 
-/// Dravr's own apps' tokens live an hour; a third party's fifteen minutes,
-/// whether the token is minted by the code grant or directly.
+/// Dravr's own apps' tokens and a third party's all live an hour, whether
+/// the token is minted by the code grant or directly.
 #[tokio::test]
-async fn first_party_tokens_live_an_hour_and_third_party_ones_fifteen_minutes() {
-    let hour = OAUTH_ACCESS_TOKEN_EXPIRY_HOURS * 3600;
+async fn every_client_token_lives_an_hour() {
     assert_eq!(
-        oauth_access_token_lifetime_secs(WEB_CLIENT_ID),
-        hour,
-        "bug: the web app lost its hour"
-    );
-    assert_eq!(
-        oauth_access_token_lifetime_secs(MOBILE_CLIENT_ID),
-        hour,
-        "bug: the mobile app lost its hour"
-    );
-    assert_eq!(
-        oauth_access_token_lifetime_secs("some-registered-client"),
-        DELEGATED_SECS,
-        "bug: a registered client outlives fifteen minutes"
+        OAUTH_ACCESS_TOKEN_LIFETIME_SECS, HOUR_SECS,
+        "bug: the access token lifetime is not an hour"
     );
 
     let world = world().await;
     let scopes = vec!["fitness:read".to_owned()];
     for (client_id, lifetime) in [
-        (WEB_CLIENT_ID, hour),
-        ("some-registered-client", DELEGATED_SECS),
+        (WEB_CLIENT_ID, HOUR_SECS),
+        (MOBILE_CLIENT_ID, HOUR_SECS),
+        ("some-registered-client", HOUR_SECS),
     ] {
         let token = world
             .resources

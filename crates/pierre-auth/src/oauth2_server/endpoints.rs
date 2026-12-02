@@ -25,7 +25,7 @@ use super::request_text::{refuse_control_characters, refuse_oversized_state};
 use super::resource::bound_audience;
 use super::step_up_scope;
 use crate::admin::jwks::JwksManager;
-use crate::auth::{oauth_access_token_lifetime_secs, AuthManager, TokenLineage};
+use crate::auth::{AuthManager, TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 use crate::config::oauth::ClientRetentionConfig;
 use crate::config::OAuth2ServerConfig;
 use crate::refresh_rotation::{
@@ -842,7 +842,7 @@ impl OAuth2AuthorizationServer {
         Ok(TokenResponse {
             access_token: SecretString::from(access_token),
             token_type: grant_checks::token_type(dpop_jkt).to_owned(),
-            expires_in: oauth_access_token_lifetime_secs(&request.client_id),
+            expires_in: OAUTH_ACCESS_TOKEN_LIFETIME_SECS,
             scope: Self::minted_scope(&granted, auth_code.scope.as_deref()),
             refresh_token: Some(SecretString::from(refresh_token_value)),
             authorization_details,
@@ -997,7 +997,7 @@ impl OAuth2AuthorizationServer {
         Ok(TokenResponse {
             access_token: SecretString::from(access_token),
             token_type: grant_checks::token_type(dpop_jkt).to_owned(),
-            expires_in: oauth_access_token_lifetime_secs(&request.client_id),
+            expires_in: OAUTH_ACCESS_TOKEN_LIFETIME_SECS,
             scope: Self::minted_scope(&granted, old_refresh_token.scope.as_deref()),
             refresh_token: Some(SecretString::from(new_refresh_token_value)),
             authorization_details,

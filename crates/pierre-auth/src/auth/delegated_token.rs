@@ -6,16 +6,13 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use jsonwebtoken::{encode, Algorithm, Header};
-use pierre_core::constants::limits::{
-    OAUTH_ACCESS_TOKEN_EXPIRY_HOURS, OAUTH_DELEGATED_ACCESS_TOKEN_EXPIRY_MINUTES,
-};
+use pierre_core::constants::limits::OAUTH_ACCESS_TOKEN_EXPIRY_HOURS;
 use pierre_core::constants::service_names::MCP;
 use pierre_core::errors::{AppError, AppResult};
 use uuid::Uuid;
 
 use super::{AuthManager, Claims, Confirmation, DelegatedGrant};
 use crate::admin::jwks::JwksManager;
-use crate::oauth2_server::first_party::names_third_party;
 
 /// Where a delegated access token comes from: the refresh family its
 /// authorization started, and the consent grant that authorization was given
@@ -35,24 +32,10 @@ pub struct TokenLineage<'grant> {
     pub agent_write: bool,
 }
 
-/// How long an access token minted for `client_id` lives, in seconds.
-///
-/// Fifteen minutes for a third-party client, an hour for Dravr's own apps.
-/// The token's `exp`, the token response's `expires_in` and introspection all
-/// follow it.
-#[must_use]
-pub fn oauth_access_token_lifetime_secs(client_id: &str) -> i64 {
-    oauth_access_token_lifetime(client_id).num_seconds()
-}
-
-/// [`oauth_access_token_lifetime_secs`] as a duration.
-fn oauth_access_token_lifetime(client_id: &str) -> Elapsed {
-    if names_third_party(Some(client_id)) {
-        Elapsed::minutes(OAUTH_DELEGATED_ACCESS_TOKEN_EXPIRY_MINUTES)
-    } else {
-        Elapsed::hours(OAUTH_ACCESS_TOKEN_EXPIRY_HOURS)
-    }
-}
+/// How long a delegated access token lives, in seconds: an hour, for Dravr's
+/// own apps and third-party clients alike. The token's `exp`, the token
+/// response's `expires_in` and introspection all follow it.
+pub const OAUTH_ACCESS_TOKEN_LIFETIME_SECS: i64 = OAUTH_ACCESS_TOKEN_EXPIRY_HOURS * 3600;
 
 impl AuthManager {
     /// Generate OAuth access token with RS256 asymmetric signing
@@ -115,7 +98,7 @@ impl AuthManager {
         active_tenant_id: Option<String>,
     ) -> AppResult<String> {
         let now = Timestamp::now();
-        let expiry = now + oauth_access_token_lifetime(grant.client_id);
+        let expiry = now + Elapsed::seconds(OAUTH_ACCESS_TOKEN_LIFETIME_SECS);
 
         let claims = Claims {
             sub: user_id.to_string(),

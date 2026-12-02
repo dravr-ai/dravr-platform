@@ -50,7 +50,7 @@ const EXPIRED_AT: Pattern<Timestamp> = date_pattern!(Timestamp, "%Y-%m-%d %H:%M:
 mod delegated_token;
 mod method;
 mod session_token;
-pub use delegated_token::{oauth_access_token_lifetime_secs, TokenLineage};
+pub use delegated_token::{TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 pub use method::{
     refuse_support_session, AuthMethod, ImpersonationGrant, IMPERSONATION_REFUSED_ACTION,
     IMPERSONATION_WRITE_REFUSED,

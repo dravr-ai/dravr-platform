@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::admin_grant::holds_admin;
 use super::OAuth2AuthorizationServer;
-use crate::auth::{oauth_access_token_lifetime_secs, Claims, JwtValidationError, TokenLineage};
+use crate::auth::{Claims, JwtValidationError, TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 use crate::oauth2_server::authorization_details::is_agent_write_scope;
 use crate::oauth2_server::first_party::is_first_party;
 use crate::oauth2_server::models::{
@@ -116,7 +116,7 @@ impl OAuth2AuthorizationServer {
     ) -> ValidateRefreshResponse {
         ValidateRefreshResponse {
             status: ValidationStatus::Refreshed,
-            expires_in: Some(oauth_access_token_lifetime_secs(client_id)),
+            expires_in: Some(OAUTH_ACCESS_TOKEN_LIFETIME_SECS),
             access_token: Some(SecretString::from(new_access_token)),
             refresh_token: Some(SecretString::from(refresh_token_value.to_owned())),
             token_type: Some("Bearer".to_owned()),

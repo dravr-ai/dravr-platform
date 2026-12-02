@@ -30,10 +30,10 @@ use dravr_tronc::dates::Timestamp;
 use jsonwebtoken::dangerous::insecure_decode;
 use jsonwebtoken::{encode, Algorithm, Header};
 use pierre_auth::auth::Claims;
+use pierre_auth::auth::OAUTH_ACCESS_TOKEN_LIFETIME_SECS;
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_auth::oauth2_server::models::ClientRegistrationRequest;
 use pierre_auth::security::cookies::auth_cookie_name;
-use pierre_core::constants::limits::OAUTH_DELEGATED_ACCESS_TOKEN_EXPIRY_MINUTES;
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::models::User;
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
@@ -367,9 +367,8 @@ async fn a_bound_code_mints_a_dpop_token_the_mcp_door_admits_with_its_proof() {
     let (access, _, body) = issued(&exchange(&world, &client, &code, &[proof]).await);
     assert_eq!(body["token_type"], "DPoP", "{body}");
     assert_eq!(
-        body["expires_in"],
-        OAUTH_DELEGATED_ACCESS_TOKEN_EXPIRY_MINUTES * 60,
-        "a third-party client's token lives 15 minutes"
+        body["expires_in"], OAUTH_ACCESS_TOKEN_LIFETIME_SECS,
+        "a third-party client's token lives an hour"
     );
     let claims = insecure_decode::<Claims>(&access).unwrap().claims;
     assert_eq!(

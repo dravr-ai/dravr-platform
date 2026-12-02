@@ -26,6 +26,7 @@ use dravr_barrage::agent_write::row_schema;
 use dravr_barrage::Stream;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_contremaitre::consent_strings::health_field_key;
+use pierre_core::models::usage::JwtUsage;
 use pierre_core::models::{
     GrantActor, GrantApproval, OAuthClientGrant, WriteChildGrant, AGENT_WRITE_SCOPE,
 };
@@ -797,8 +798,8 @@ async fn while_the_write_consent_is_dark_no_package_is_offered_or_challenged() {
     );
 }
 
-/// A write child's `requests_per_hour` is metered on the child: the call
-/// after its limit is refused and stores nothing.
+/// A write child's `requests_per_hour` is metered on the child over a
+/// sliding hour: the call after its limit is refused and stores nothing.
 #[tokio::test]
 async fn a_write_childs_hour_refuses_its_limit_plus_one() {
     let world = world().await;
@@ -834,6 +835,63 @@ async fn a_write_childs_hour_refuses_its_limit_plus_one() {
         pending(&world).await,
         2,
         "bug: the refused request stored a record"
+    );
+}
+
+/// The child's hour slides, as the agent-write endpoint's does: requests
+/// made 61 minutes ago no longer count, requests made 59 minutes ago still
+/// do, and the refusal names the minute until the oldest leaves.
+#[tokio::test]
+async fn a_write_childs_hour_slides_rather_than_resetting_on_the_clock() {
+    let world = world().await;
+    word_agent_write(&world);
+    let client = register(&world).await;
+    let (parent, token) = read_package(&world, &client).await;
+    let mut detail = write_detail("none");
+    detail["rate"] = json!({"records_per_day": 5, "requests_per_hour": 2});
+    let child = store_write_child_with(&world, (&client, &parent), detail, None).await;
+    let bearer = format!("Bearer {token}");
+    let spent = |minutes_ago: i64| JwtUsage {
+        id: None,
+        user_id: world.user.id,
+        timestamp: Timestamp::now() - Elapsed::minutes(minutes_ago),
+        endpoint: "mcp:propose_health_records".to_owned(),
+        method: "AGENT_WRITE".to_owned(),
+        status_code: 200,
+        response_time_ms: None,
+        request_size_bytes: None,
+        response_size_bytes: None,
+        ip_address: None,
+        user_agent: None,
+        client_grant_id: Some(child.clone()),
+    };
+    let usage = &world.resources.common.repos.usage;
+    for _ in 0..2 {
+        usage.record_jwt_usage(&spent(61)).await.unwrap();
+    }
+    let (content, is_error) =
+        answered(&mcp(&world, &bearer, None, &call(&proposal(&[recovery(10)]))).await);
+    assert!(
+        !is_error,
+        "bug: requests made over an hour ago still count: {content}"
+    );
+
+    usage.record_jwt_usage(&spent(59)).await.unwrap();
+    let (content, is_error) =
+        answered(&mcp(&world, &bearer, None, &call(&proposal(&[recovery(11)]))).await);
+    assert!(
+        is_error,
+        "bug: a request made 59 minutes ago left the hour: {content}"
+    );
+    assert_eq!(
+        content["error_code"], "requests_per_hour_exceeded",
+        "{content}"
+    );
+    assert!(
+        content["retry_after_secs"]
+            .as_i64()
+            .is_some_and(|secs| (1..=120).contains(&secs)),
+        "bug: the retry is not the minute until the oldest request leaves: {content}"
     );
 }
 
