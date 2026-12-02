@@ -130,14 +130,17 @@ async fn spawn_turn_background_learning(
 
 /// Record that this turn's guided-flow probe reached the athlete, so the next
 /// turn advances to the following topic instead of re-asking while fact
-/// extraction is still in flight.
+/// extraction is still in flight, together with any request the reply
+/// deferred to the walk's end (carnet#1938).
 ///
 /// A withheld reply is not recorded: the athlete saw the withhold marker, not
-/// the question. Nothing to do when no guided flow owns the turn.
+/// the question, nor the promise to come back to their request. Nothing to do
+/// when no guided flow owns the turn.
 async fn record_guided_flow_probe(
     ctx: &ChatPipelineContext,
     conv: &ConversationRecord,
     onboarding: Option<&stages::onboarding::OnboardingTurn>,
+    parked_requests: &[String],
     leak_replaced: bool,
     tenant_id: TenantId,
 ) {
@@ -148,7 +151,7 @@ async fn record_guided_flow_probe(
         info!("onboarding probe withheld; not recording it as delivered");
         return;
     }
-    stages::onboarding::record_delivered_probe(ctx, conv, turn, tenant_id).await;
+    stages::onboarding::record_delivered_probe(ctx, conv, turn, parked_requests, tenant_id).await;
 }
 
 /// Persist this turn's claim verdicts, now that the assistant message they
@@ -185,6 +188,10 @@ pub(crate) struct FinishTurnInputs<'a> {
     pub assistant_reply: &'a str,
     pub assistant_message_id: &'a str,
     pub onboarding: Option<&'a stages::onboarding::OnboardingTurn>,
+    /// What the reply's `dravr-parked` fences named: requests a guided walk
+    /// keeps for its end (carnet#1938). Read only when `onboarding` is a
+    /// walk's probe turn.
+    pub parked_requests: &'a [String],
     /// The introduction the reply was asked to open with, if any.
     pub introduction: Option<&'a stages::introduction::PendingIntroduction>,
     pub leak_replaced: bool,
@@ -213,6 +220,7 @@ pub(crate) async fn finish_turn_follow_through(inputs: FinishTurnInputs<'_>) {
         input,
         conv,
         onboarding,
+        parked_requests,
         introduction,
         leak_replaced,
         ..
@@ -232,6 +240,7 @@ pub(crate) async fn finish_turn_follow_through(inputs: FinishTurnInputs<'_>) {
         ctx,
         conv,
         onboarding,
+        parked_requests,
         leak_replaced,
         input.conversation_tenant_id,
     )

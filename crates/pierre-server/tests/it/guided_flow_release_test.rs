@@ -195,6 +195,157 @@ fn the_season_release_names_the_rule_and_forbids_the_models_own_periodization() 
     assert_eq!(release_directive(Some("{")), calibration);
 }
 
+/// What a walk deferred, in the agent's few words (carnet#1938).
+const PARKED_PLAN: &str = "a plan for next season";
+const PARKED_ANALYSIS: &str = "an analysis of Sunday's ride";
+
+/// Opens the release paragraph that names what the walk deferred.
+const PARKED_LEAD: &str =
+    "During the interview the athlete asked for something it would not let you do then";
+
+/// [`completed_column`] for a walk that kept `requests` for its end.
+fn completed_column_parking(flow: GuidedFlow, requests: &[&str]) -> String {
+    let now = Timestamp::now();
+    requests
+        .iter()
+        .fold(
+            OnboardingState::start(now.to_rfc3339(), flow),
+            |state, request| state.with_parked_request(request),
+        )
+        .completed((now - Elapsed::minutes(1)).to_rfc3339())
+        .to_column()
+        .expect("serialize completed state")
+}
+
+#[test]
+fn every_release_still_owes_a_request_the_wrap_up_answered_in_its_place() {
+    // The turn that ends a walk is answered by the platform's wrap-up, not by
+    // the agent, so a request in that last message never reached a fence.
+    // Every flow's release says it is still owed, parked requests or not.
+    for flow in [
+        GuidedFlow::Pillars,
+        GuidedFlow::Calibration,
+        GuidedFlow::Season,
+        GuidedFlow::Intake,
+    ] {
+        let text = release_directive(Some(&completed_column(flow, 1)));
+        assert!(
+            text.contains(
+                "The interview's wrap-up was written by the platform in place of your reply"
+            ),
+            "{flow:?}: {text}"
+        );
+        assert!(
+            text.contains(
+                "it is still owed: serve it now unless their newest message asks for something else"
+            ),
+            "{flow:?}: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_release_with_nothing_parked_names_no_deferred_request() {
+    for flow in [
+        GuidedFlow::Pillars,
+        GuidedFlow::Calibration,
+        GuidedFlow::Season,
+        GuidedFlow::Intake,
+    ] {
+        let text = release_directive(Some(&completed_column(flow, 1)));
+        assert!(
+            !text.contains(PARKED_LEAD),
+            "{flow:?}: a walk that deferred nothing owes nothing by name: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_release_after_a_walk_that_parked_requests_quotes_each_one() {
+    // carnet#1938: the athlete asked for a plan mid-walk, was told "after the
+    // interview", and the turn after the wrap-up was never told it was owed.
+    for flow in [
+        GuidedFlow::Pillars,
+        GuidedFlow::Calibration,
+        GuidedFlow::Intake,
+    ] {
+        let parked = release_directive(Some(&completed_column_parking(
+            flow,
+            &[PARKED_PLAN, PARKED_ANALYSIS],
+        )));
+        assert!(parked.contains(PARKED_LEAD), "{flow:?}: {parked}");
+        for request in [PARKED_PLAN, PARKED_ANALYSIS] {
+            assert!(
+                parked.contains(&format!("\"{request}\"")),
+                "{flow:?}: each deferred request is quoted: {parked}"
+            );
+        }
+        assert!(
+            parked.contains(&format!("\"{PARKED_PLAN}\"; \"{PARKED_ANALYSIS}\"")),
+            "{flow:?}: oldest first, in the order the walk kept them: {parked}"
+        );
+        assert!(
+            parked.starts_with(&release_directive(Some(&completed_column(flow, 1)))),
+            "{flow:?}: the common release, then the paragraph naming what is owed"
+        );
+    }
+}
+
+#[test]
+fn the_season_release_after_a_parked_request_keeps_the_rule_but_not_the_layout_offer() {
+    // The season wrap-up that deferred a request closed on it instead of
+    // offering to lay the season out, so the release must not claim that
+    // offer was made. A request that is a plan is still laid out by the rule.
+    let plain = release_directive(Some(&completed_column(GuidedFlow::Season, 1)));
+    assert!(
+        plain.contains("The wrap-up offered to lay out the athlete's season. If they accept, "),
+        "{plain}"
+    );
+    assert!(!plain.contains(PARKED_LEAD), "{plain}");
+
+    let parked = release_directive(Some(&completed_column_parking(
+        GuidedFlow::Season,
+        &[PARKED_PLAN],
+    )));
+    assert!(
+        !parked.contains("The wrap-up offered to lay out"),
+        "the wrap-up offered the deferred request instead: {parked}"
+    );
+    assert!(parked.contains(PARKED_LEAD), "{parked}");
+    assert!(parked.contains(&format!("\"{PARKED_PLAN}\"")), "{parked}");
+    assert!(
+        parked.contains("If what they asked for is a plan or their season laid out, "),
+        "{parked}"
+    );
+    assert!(parked.contains("recommend_plan_flavour"), "{parked}");
+    assert!(
+        parked.contains("Never choose a flavour yourself"),
+        "{parked}"
+    );
+    assert!(
+        parked.find(PARKED_LEAD) < parked.find("recommend_plan_flavour"),
+        "the request is named before the rule that serves it when it is a plan: {parked}"
+    );
+}
+
+#[test]
+fn a_running_walks_parked_requests_are_not_yet_owed() {
+    // Only a retired marker carries a release; a walk still running keeps
+    // its requests for its own wrap-up.
+    let running = OnboardingState::start(Timestamp::now().to_rfc3339(), GuidedFlow::Pillars)
+        .with_parked_request(PARKED_PLAN)
+        .to_column()
+        .expect("serialize active state");
+    assert!(
+        OnboardingState::retired_parked(Some(&running)).is_empty(),
+        "bug: a running walk's requests read as owed before its wrap-up"
+    );
+    assert!(
+        !release_directive(Some(&running)).contains(PARKED_LEAD),
+        "bug: a running walk's release names a request its wrap-up has not offered"
+    );
+}
+
 #[test]
 fn a_retired_fortnight_marker_never_claims_an_interview_ran() {
     // The rail clears its marker rather than retiring it, so this normally

@@ -529,6 +529,130 @@ async fn the_turn_after_an_interview_carries_the_release_in_the_same_slot_once()
     );
 }
 
+/// What the athlete asked for mid-walk in carnet#1938, in the agent's words.
+const PARKED_REQUEST: &str = "a plan for next season";
+
+/// The words of a probe reply that defers the athlete's request.
+const PARKING_WORDS: &str = "Noted, I'll come back to your plan as soon as we're done here. \
+                             What's the one goal that would make this season a success for you?";
+
+/// The directive's line listing what the walk already keeps for its end.
+const KEPT_MARKER: &str = "Already kept for the end";
+
+/// carnet#1938: mid-walk, the athlete asked "Help me build out a plan to get
+/// me ready for next season"; the agent answered with the next probe and the
+/// request was never seen again.
+///
+/// An interview reply that defers a request names it in a `dravr-parked`
+/// fence. The fence never reaches the athlete or the transcript, the walk's
+/// row keeps the request, and the next probe is told it is already kept, so
+/// a repeat of it is reassured rather than fenced again.
+#[tokio::test]
+async fn an_interview_turn_keeps_the_request_it_deferred_for_the_next_probe() {
+    let fx = setup("wire-parked@test.com").await;
+    let conv = fx.conversation(None).await;
+    fx.set_flow(
+        &conv,
+        &OnboardingState::start_now_column(GuidedFlow::Pillars),
+    )
+    .await;
+
+    fx.provider.answer_with(&format!(
+        "{PARKING_WORDS}\n\n```dravr-parked\n{PARKED_REQUEST}\n```"
+    ));
+    let first = fx
+        .turn(
+            &conv,
+            "Help me build out a plan to get me ready for next season",
+            "en",
+        )
+        .await;
+    assert!(
+        first.contains(INTERVIEW_MARKER),
+        "premise: the walk owns the turn"
+    );
+    assert!(
+        first.contains("```dravr-parked"),
+        "the interview directive teaches the fence"
+    );
+    assert!(
+        !first.contains(KEPT_MARKER),
+        "nothing is kept yet on the walk's first probe"
+    );
+
+    let user_id = fx.user_id.to_string();
+    let chat = &fx.resources.common.repos.chat;
+    let messages = chat
+        .get_messages(&conv, &user_id, fx.tenant_id)
+        .await
+        .unwrap();
+    let reply = messages
+        .iter()
+        .rev()
+        .find(|row| row.role == "assistant")
+        .expect("the probe reply is persisted");
+    assert!(
+        !reply.content.contains("dravr-parked") && !reply.content.contains(PARKED_REQUEST),
+        "the fence is lifted before the reply is stored or shown: {:?}",
+        reply.content
+    );
+    assert!(
+        reply.content.contains("I'll come back to your plan"),
+        "the reply's own words are delivered: {:?}",
+        reply.content
+    );
+
+    let walk = |stored: Option<String>| {
+        OnboardingState::from_column(stored.as_deref())
+            .expect("the walk still owns the conversation")
+    };
+    let after_first = walk(
+        chat.get_conversation(&conv, &user_id, fx.tenant_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .onboarding_state,
+    );
+    assert_eq!(
+        after_first.parked,
+        [PARKED_REQUEST],
+        "bug: the walk's row lost the request the probe reply deferred"
+    );
+    assert_eq!(after_first.probed.len(), 1, "the probe is still recorded");
+
+    fx.provider
+        .answer_with("Great goal. How do you usually fuel your long rides?");
+    let second = fx
+        .turn(&conv, "Finishing a gran fondo under five hours.", "en")
+        .await;
+    assert!(
+        second.contains(INTERVIEW_MARKER),
+        "premise: the walk still owns the turn"
+    );
+    assert!(
+        second.contains(&format!("{KEPT_MARKER}: \"{PARKED_REQUEST}\".")),
+        "the next probe is told the request is already kept"
+    );
+
+    let after_second = walk(
+        chat.get_conversation(&conv, &user_id, fx.tenant_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .onboarding_state,
+    );
+    assert_eq!(
+        after_second.parked,
+        [PARKED_REQUEST],
+        "a probe whose reply defers nothing keeps what earlier turns parked"
+    );
+    assert_eq!(
+        after_second.probed.len(),
+        2,
+        "bug: the second probe was not recorded"
+    );
+}
+
 /// An agent not yet introduced in the thread is introduced on whichever
 /// directive owns the slot — the release here; the ordinary task and the
 /// interview probe in the tests above — one line after it, once.

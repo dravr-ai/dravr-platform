@@ -47,10 +47,11 @@ use pierre_chat_pipeline::{
     SurfaceProfile, SurfaceRequest, TurnAction, TurnEnvelope, TurnInput, TurnOrigin,
 };
 use pierre_contremaitre::messaging_strings::{
-    KEY_CALIBRATE_COMPLETE_HEADER, KEY_CALIBRATE_COMPLETE_MISSING, KEY_CALIBRATE_TOPIC_INJURY,
-    KEY_CALIBRATE_TOPIC_RECOVERY, KEY_FORTNIGHT_RECHECK_LANDED, KEY_FORTNIGHT_RECHECK_MISSING,
-    KEY_PILLARS_COMPLETED, KEY_SEASON_COMPLETE_HEADER, KEY_SEASON_COMPLETE_MISSING_GOAL,
-    KEY_SEASON_FOLLOWUP_LAY_OUT,
+    KEY_CALIBRATE_COMPLETE_HEADER, KEY_CALIBRATE_COMPLETE_MISSING, KEY_CALIBRATE_FOLLOWUP_NO_PLAN,
+    KEY_CALIBRATE_FOLLOWUP_PLAN, KEY_CALIBRATE_TOPIC_INJURY, KEY_CALIBRATE_TOPIC_RECOVERY,
+    KEY_FORTNIGHT_RECHECK_LANDED, KEY_FORTNIGHT_RECHECK_MISSING, KEY_PILLARS_COMPLETED,
+    KEY_SEASON_COMPLETE_HEADER, KEY_SEASON_COMPLETE_MISSING_GOAL, KEY_SEASON_FOLLOWUP_LAY_OUT,
+    KEY_WALK_PARKED_ACCEPT, KEY_WALK_PARKED_OFFER,
 };
 use pierre_core::models::periodization::PhaseKind;
 use pierre_core::models::{
@@ -1054,6 +1055,337 @@ async fn a_platform_reply_offers_its_next_steps_live_and_on_the_stored_row() {
             }],
         }],
         "a reload shows the buttons the live turn did"
+    );
+}
+
+// carnet#1938: an athlete asked mid-walk for a plan for next season, was told
+// the agent would come back to it, and the wrap-up closed on the walk's own
+// next steps. A walk now keeps what it deferred, and its wrap-up offers it
+// back in place of its own closing question.
+
+/// What the athlete asked for mid-walk, in the agent's few words.
+const PARKED_PLAN: &str = "a plan for next season";
+const PARKED_ANALYSIS: &str = "an analysis of Sunday's ride";
+
+impl Athlete {
+    /// The wrap-up's offer to start on `requests`, as the registry renders it.
+    fn parked_offer(&self, requests: &[&str]) -> String {
+        let offer = self.render(KEY_WALK_PARKED_OFFER, &[&requests.join("; ")]);
+        assert!(
+            requests.iter().all(|request| offer.contains(request)),
+            "premise: the registry ships {KEY_WALK_PARKED_OFFER} naming the requests, got {offer:?}"
+        );
+        offer
+    }
+
+    /// The season wrap-up of a walk that kept `requests` for its end.
+    async fn season_reply_parking(&self, requests: &[&str]) -> PlatformReply {
+        let state = parking(
+            OnboardingState::start(an_hour_ago(), GuidedFlow::Season),
+            requests,
+        );
+        completion::render_season(
+            &self.ctx,
+            &state,
+            self.tenant_id,
+            &self.user_id.to_string(),
+            LOCALE,
+        )
+        .await
+    }
+
+    /// The quick reply accepting [`Self::parked_offer`], as its postback.
+    fn parked_accept_postback(&self) -> String {
+        let accept = self.render(KEY_WALK_PARKED_ACCEPT, &[]);
+        assert!(
+            !accept.trim().is_empty(),
+            "premise: the registry ships {KEY_WALK_PARKED_ACCEPT}"
+        );
+        format!("qr:0:{accept}")
+    }
+}
+
+/// `state` holding `requests` for the end of its walk.
+fn parking(state: OnboardingState, requests: &[&str]) -> OnboardingState {
+    requests
+        .iter()
+        .fold(state, |state, request| state.with_parked_request(request))
+}
+
+#[tokio::test]
+async fn a_pillars_wrap_up_that_parked_a_request_offers_it_and_leads_with_yes() {
+    let resources = resources().await;
+    let a = athlete(&resources).await;
+    // The same walk as the one that states its count: one pillar covered.
+    a.land_answers(&[
+        (FactKind::NorthStar, None),
+        (FactKind::Preference, Some(Pillar::Fuelling)),
+    ])
+    .await;
+    let conversation = a
+        .conversation_in(&parking(spent_pillars_walk(an_hour_ago()), &[PARKED_PLAN]))
+        .await;
+
+    let GuidedResolution::WalkComplete { reply, .. } = a.resolve_pillars_end(&conversation).await
+    else {
+        panic!("the walk had nothing left to ask");
+    };
+    assert_eq!(
+        reply.text,
+        format!(
+            "{}\n\n{}",
+            a.render(
+                KEY_PILLARS_COMPLETED,
+                &["1", &Pillar::ALL.len().to_string()]
+            ),
+            a.parked_offer(&[PARKED_PLAN])
+        ),
+        "the count, then the offer to start on what the athlete asked for"
+    );
+    let steps = reply.next_steps.into_actions();
+    assert_eq!(
+        values(&steps),
+        [a.parked_accept_postback(), "nx:1:about_me_more".to_owned()],
+        "the yes leads, and the walk's own step follows it, renumbered"
+    );
+    assert_eq!(
+        steps[0].kind,
+        ActionKind::Postback,
+        "bug: the yes is not sent back as the athlete's words"
+    );
+    assert_eq!(
+        steps[0].label,
+        a.render(KEY_WALK_PARKED_ACCEPT, &[]),
+        "bug: the yes is not labelled with the catalogue's words"
+    );
+}
+
+#[tokio::test]
+async fn a_walk_that_ends_hands_what_it_parked_to_the_release() {
+    // The wrap-up offers the request; the turn after it is told the request
+    // is owed. That turn reads the retired marker, so the end of the walk
+    // must keep what it parked when it retires.
+    let resources = resources().await;
+    let a = athlete(&resources).await;
+    let conversation = a
+        .conversation_in(&parking(
+            spent_pillars_walk(an_hour_ago()),
+            &[PARKED_PLAN, PARKED_ANALYSIS],
+        ))
+        .await;
+
+    let resolution = a.resolve_pillars_end(&conversation).await;
+    assert!(
+        matches!(resolution, GuidedResolution::WalkComplete { .. }),
+        "premise: the walk had nothing left to ask"
+    );
+
+    let stored = a
+        .ctx
+        .repos
+        .chat
+        .get_conversation(&conversation.id, &a.user_id.to_string(), a.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let column = stored.onboarding_state.as_deref();
+    assert_eq!(
+        OnboardingState::retired_flow(column),
+        Some(GuidedFlow::Pillars),
+        "bug: the end of the walk did not retire its marker"
+    );
+    assert_eq!(
+        OnboardingState::retired_parked(column),
+        [PARKED_PLAN, PARKED_ANALYSIS],
+        "the retired marker still holds every request, oldest first"
+    );
+    assert!(
+        onboarding::release_directive(column).contains(&format!("\"{PARKED_PLAN}\"")),
+        "the next turn's release names it"
+    );
+}
+
+#[tokio::test]
+async fn a_calibration_wrap_up_with_nothing_parked_closes_on_its_follow_up() {
+    let resources = resources().await;
+
+    let planless = athlete(&resources).await;
+    let wrap_up = planless
+        .calibration_wrap_up(an_hour_ago(), &core_dossier())
+        .await;
+    let build = planless.render(KEY_CALIBRATE_FOLLOWUP_NO_PLAN, &[]);
+    assert!(!build.trim().is_empty(), "premise: the follow-up has words");
+    assert!(
+        wrap_up.ends_with(&format!("\n\n{build}")),
+        "no plan yet: the wrap-up offers to build one: {wrap_up}"
+    );
+
+    let planned = athlete(&resources).await;
+    planned.season(2).await;
+    let wrap_up = planned
+        .calibration_wrap_up(an_hour_ago(), &core_dossier())
+        .await;
+    let rebuild = planned.render(KEY_CALIBRATE_FOLLOWUP_PLAN, &[]);
+    assert!(
+        wrap_up.ends_with(&format!("\n\n{rebuild}")),
+        "a plan on file: the wrap-up offers to rebuild it: {wrap_up}"
+    );
+}
+
+#[tokio::test]
+async fn a_calibration_wrap_up_that_parked_requests_closes_on_them_not_its_question() {
+    let resources = resources().await;
+    let a = athlete(&resources).await;
+    let state = parking(
+        OnboardingState::start(an_hour_ago(), GuidedFlow::Calibration),
+        &[PARKED_PLAN, PARKED_ANALYSIS],
+    );
+    let reply = completion::render(
+        &a.ctx,
+        &state,
+        a.tenant_id,
+        &a.user_id.to_string(),
+        &core_dossier(),
+        LOCALE,
+    )
+    .await;
+
+    assert!(
+        reply.text.starts_with(&a.calibration_header(0, CORE_ASKED)),
+        "bug: the wrap-up no longer opens on its count: {}",
+        reply.text
+    );
+    assert_eq!(
+        a.named_missing(&reply.text),
+        vec![CalibrationTopic::Injury, CalibrationTopic::RecoverySpeed],
+        "the safety gaps are news the athlete needs whatever comes next"
+    );
+    assert!(
+        reply.text.ends_with(&format!(
+            "\n\n{}",
+            a.parked_offer(&[PARKED_PLAN, PARKED_ANALYSIS])
+        )),
+        "the wrap-up closes on what the athlete asked for, both requests in one offer: {}",
+        reply.text
+    );
+    for followup in [KEY_CALIBRATE_FOLLOWUP_NO_PLAN, KEY_CALIBRATE_FOLLOWUP_PLAN] {
+        let question = a.render(followup, &[]);
+        assert!(
+            !reply.text.contains(&question),
+            "one question, so the athlete's yes answers one: {}",
+            reply.text
+        );
+    }
+    assert_eq!(
+        values(&reply.next_steps.into_actions()),
+        [a.parked_accept_postback()],
+        "the calibration offers no step of its own; the yes is the one"
+    );
+}
+
+#[tokio::test]
+async fn a_season_wrap_up_that_parked_a_request_offers_it_in_place_of_the_layout() {
+    let resources = resources().await;
+    let lay_out = |a: &Athlete| a.render(KEY_SEASON_FOLLOWUP_LAY_OUT, &[]);
+    let header = |a: &Athlete, captured: usize| {
+        a.render(
+            KEY_SEASON_COMPLETE_HEADER,
+            &[&captured.to_string(), &SeasonTopic::CORE.len().to_string()],
+        )
+    };
+
+    // The calendar landed: the header, then the offer, and no lay-out question.
+    let goal = athlete(&resources).await;
+    goal.land(&[FactKind::Goal, FactKind::Goal]).await;
+    let reply = goal.season_reply_parking(&[PARKED_PLAN]).await;
+    assert_eq!(
+        reply.text,
+        format!(
+            "{}\n\n{}",
+            header(&goal, 2),
+            goal.parked_offer(&[PARKED_PLAN])
+        ),
+        "bug: the header, then the offer, is the whole wrap-up"
+    );
+    assert!(
+        !reply.text.contains(&lay_out(&goal)),
+        "bug: the offer must replace the lay-out question, not join it"
+    );
+    assert_eq!(
+        values(&reply.next_steps.into_actions()),
+        [goal.parked_accept_postback()],
+        "a first season offers no step of its own; the yes is the one"
+    );
+
+    // No goal race: the athlete still hears the calendar is missing, then the
+    // offer, still with no lay-out question.
+    let no_goal = athlete(&resources).await;
+    no_goal.land(&[FactKind::Physiology]).await;
+    let reply = no_goal.season_reply_parking(&[PARKED_PLAN]).await;
+    assert_eq!(
+        reply.text,
+        format!(
+            "{}\n\n{}\n\n{}",
+            header(&no_goal, 1),
+            no_goal.render(KEY_SEASON_COMPLETE_MISSING_GOAL, &[]),
+            no_goal.parked_offer(&[PARKED_PLAN])
+        ),
+        "bug: the missing goal race is news the offer must not displace"
+    );
+    assert!(
+        !reply.text.contains(&lay_out(&no_goal)),
+        "bug: the offer must replace the lay-out question, not join it"
+    );
+
+    // A re-run over a season already set: the yes leads, the fortnight follows.
+    let rerun = athlete(&resources).await;
+    rerun.season(1).await;
+    assert_eq!(
+        values(
+            &rerun
+                .season_reply_parking(&[PARKED_PLAN])
+                .await
+                .next_steps
+                .into_actions()
+        ),
+        [rerun.parked_accept_postback(), "nx:1:fortnight".to_owned()],
+        "bug: on a re-run the yes leads and the fortnight follows, renumbered"
+    );
+}
+
+#[tokio::test]
+async fn a_room_wrap_up_that_parked_a_request_offers_it_in_words_and_no_step() {
+    let resources = resources().await;
+    let a = athlete(&resources).await;
+    every_pillar_told(&a).await;
+    let conversation = a
+        .conversation_in(&parking(
+            spent_walk_for(an_hour_ago(), WalkAudience::Room),
+            &[PARKED_PLAN],
+        ))
+        .await;
+
+    let GuidedResolution::WalkComplete { reply, .. } = a.resolve_pillars_end(&conversation).await
+    else {
+        panic!("the walk had nothing left to ask");
+    };
+    let room_pillars = Pillar::ALL
+        .into_iter()
+        .filter(|pillar| pillar.visibility() == TopicVisibility::RoomSafe)
+        .count()
+        .to_string();
+    assert_eq!(
+        reply.text,
+        format!(
+            "{}\n\n{}",
+            a.render(KEY_PILLARS_COMPLETED, &[&room_pillars, &room_pillars]),
+            a.parked_offer(&[PARKED_PLAN])
+        ),
+        "the subject asked in the room, so the room hears the offer"
+    );
+    assert!(
+        reply.next_steps.is_empty(),
+        "a room is offered no step, the yes included: the room would tap it"
     );
 }
 

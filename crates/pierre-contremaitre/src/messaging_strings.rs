@@ -1429,6 +1429,15 @@ pub const KEY_PILLARS_START_FAILED: &str = "commands.pillars.start_failed";
 /// Key: the pillars walk's wrap-up — how many of the pillars its audience may
 /// hear are covered. Format placeholders: `{0}` covered, `{1}` pillars.
 pub const KEY_PILLARS_COMPLETED: &str = "commands.pillars.completed";
+/// Key: a walk wrap-up's offer to start on the requests the walk deferred.
+///
+/// It takes the place of the walk's own closing question (carnet#1938).
+/// Format placeholder: `{0}` the requests, in the agent's few words, joined
+/// by "; ".
+pub const KEY_WALK_PARKED_OFFER: &str = "commands.walk_parked.offer";
+/// Key: the quick reply that accepts [`KEY_WALK_PARKED_OFFER`], sent as the
+/// athlete's own words when tapped.
+pub const KEY_WALK_PARKED_ACCEPT: &str = "commands.walk_parked.accept";
 /// Key: `/reset` note appended when the reset ended an in-progress profile walk.
 pub const KEY_RESET_WALK_INTERRUPTED: &str = "commands.reset.walk_interrupted";
 /// Key: the word a freshly opened conversation is named after.

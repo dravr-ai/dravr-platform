@@ -959,6 +959,7 @@ async fn answer_stored_turn(
         assistant_reply: &result.content,
         assistant_message_id: &assistant_message.id,
         onboarding: onboarding_turn.as_ref(),
+        parked_requests: &post_processed.parked_requests,
         introduction: intro.as_ref(),
         leak_replaced,
         plan_was_saved,

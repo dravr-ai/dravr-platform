@@ -30,6 +30,11 @@
 //! a calibration, or the walk again while pillars are open — each only once
 //! its catalogue requirements hold. The wrap-up's own words stay the reply;
 //! the steps are the same choices as taps.
+//!
+//! A walk that deferred a request the athlete made during it closes on that
+//! request instead (carnet#1938): the wrap-up names it and asks whether to
+//! start on it now, in place of the walk's own closing question, and a
+//! quick reply that says yes leads the steps.
 
 use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::messaging_strings::{
@@ -37,7 +42,8 @@ use pierre_contremaitre::messaging_strings::{
     KEY_CALIBRATE_COMPLETE_MISSING, KEY_CALIBRATE_FOLLOWUP_NO_PLAN, KEY_CALIBRATE_FOLLOWUP_PLAN,
     KEY_CALIBRATE_TOPIC_INJURY, KEY_CALIBRATE_TOPIC_RECOVERY, KEY_FORTNIGHT_RECHECK_LANDED,
     KEY_FORTNIGHT_RECHECK_MISSING, KEY_PILLARS_COMPLETED, KEY_SEASON_COMPLETE_HEADER,
-    KEY_SEASON_COMPLETE_MISSING_GOAL, KEY_SEASON_FOLLOWUP_LAY_OUT,
+    KEY_SEASON_COMPLETE_MISSING_GOAL, KEY_SEASON_FOLLOWUP_LAY_OUT, KEY_WALK_PARKED_ACCEPT,
+    KEY_WALK_PARKED_OFFER,
 };
 use pierre_core::models::{
     CalibrationTopic, CoverageMap, CoverageTarget, Dossier, OnboardingState, Pillar, SeasonTopic,
@@ -51,6 +57,7 @@ use uuid::Uuid;
 
 use super::deterministic_reply::PlatformReply;
 use super::onboarding::{calibration_conditions, season_conditions};
+use super::quick_replies::MAX_QUICK_REPLY_BYTES;
 use crate::next_steps::{NextSteps, StepsAfter, StepsFor};
 use crate::team_offer::{self, OfferFor};
 use crate::ChatPipelineContext;
@@ -132,6 +139,53 @@ async fn steps_after(
         },
     )
     .await
+}
+
+/// The wrap-up's closing question when the walk deferred a request: what the
+/// athlete asked for during it, and whether to start on it now. `None` when
+/// the walk parked nothing, or the offer has no words in `locale`.
+///
+/// It takes the place of the walk's own closing question rather than joining
+/// it, so the athlete's "yes" answers one question, and the request they made
+/// in their own words outranks the platform's suggestion.
+fn parked_offer(
+    ctx: &ChatPipelineContext,
+    state: &OnboardingState,
+    locale: &str,
+) -> Option<String> {
+    if state.parked.is_empty() {
+        return None;
+    }
+    let offer = ctx.messaging_strings_registry.render(
+        KEY_WALK_PARKED_OFFER,
+        locale,
+        &[&state.parked.join("; ")],
+    );
+    (!offer.trim().is_empty()).then_some(offer)
+}
+
+/// `steps` led by the quick reply that accepts [`parked_offer`], when the
+/// wrap-up makes that offer to the athlete alone.
+///
+/// No offer, no reply: a "yes" with no question before it answers nothing. A
+/// room is offered no step (see [`steps_after`]), and a label too long to
+/// post back is dropped rather than cut, as a model's quick reply would be.
+fn with_parked_accept(
+    ctx: &ChatPipelineContext,
+    state: &OnboardingState,
+    steps: NextSteps,
+    locale: &str,
+) -> NextSteps {
+    if state.audience == WalkAudience::Room || parked_offer(ctx, state, locale).is_none() {
+        return steps;
+    }
+    let accept = ctx
+        .messaging_strings_registry
+        .get(KEY_WALK_PARKED_ACCEPT, locale);
+    if accept.trim().is_empty() || accept.len() > MAX_QUICK_REPLY_BYTES {
+        return steps;
+    }
+    steps.with_model_first(vec![accept])
 }
 
 /// The locale string naming a safety-critical topic in the wrap-up.
@@ -231,7 +285,9 @@ fn assess_season(
 ///
 /// It offers no next step: it closes on a question — rebuild the plan, or
 /// build one — that the athlete answers in their own words, and the
-/// transition table gives it no row ([`StepsAfter::candidates`]).
+/// transition table gives it no row ([`StepsAfter::candidates`]). A walk
+/// that deferred a request closes on that instead ([`parked_offer`]), with
+/// the quick reply that accepts it.
 pub async fn render(
     ctx: &ChatPipelineContext,
     state: &OnboardingState,
@@ -272,6 +328,15 @@ pub async fn render(
         }
     }
 
+    if let Some(offer) = parked_offer(ctx, state, locale) {
+        out.push_str("\n\n");
+        out.push_str(&offer);
+        return PlatformReply {
+            text: out,
+            next_steps: with_parked_accept(ctx, state, NextSteps::default(), locale),
+        };
+    }
+
     // Follow-up: offer a rebuild when the athlete already has a plan, a build
     // when they do not. Both are questions, never actions — the athlete
     // approves the change.
@@ -308,6 +373,11 @@ pub async fn render(
 /// Its next step is the fortnight, offered only once a season is set — on a
 /// re-run of the walk over a season already laid out. A first season is not
 /// laid out until the athlete says yes, and that turn offers it then.
+///
+/// A walk that deferred a request closes on it instead of the layout offer
+/// ([`parked_offer`]), after the missing-goal line when there is one; the
+/// release directive still holds the layout to the rule when what they asked
+/// for is a plan.
 pub async fn render_season(
     ctx: &ChatPipelineContext,
     state: &OnboardingState,
@@ -337,24 +407,31 @@ pub async fn render_season(
         locale,
         &[&captured.to_string(), &asked.len().to_string()],
     );
+    // A missing goal race is news the athlete needs whatever comes next; the
+    // lay-out offer is a question, and a deferred request takes its place.
+    let mut closing = Vec::new();
+    if goal_missing {
+        closing.push(reg.render(KEY_SEASON_COMPLETE_MISSING_GOAL, locale, &[]));
+    }
+    match parked_offer(ctx, state, locale) {
+        Some(offer) => closing.push(offer),
+        None if !goal_missing => closing.push(reg.render(KEY_SEASON_FOLLOWUP_LAY_OUT, locale, &[])),
+        None => {}
+    }
     out.push_str("\n\n");
-    let followup = if goal_missing {
-        KEY_SEASON_COMPLETE_MISSING_GOAL
-    } else {
-        KEY_SEASON_FOLLOWUP_LAY_OUT
-    };
-    out.push_str(&reg.render(followup, locale, &[]));
+    out.push_str(&closing.join("\n\n"));
+    let next_steps = steps_after(
+        ctx,
+        StepsAfter::SeasonWalk,
+        state.audience,
+        facts_tenant,
+        subject_user_id,
+        locale,
+    )
+    .await;
     PlatformReply {
         text: out,
-        next_steps: steps_after(
-            ctx,
-            StepsAfter::SeasonWalk,
-            state.audience,
-            facts_tenant,
-            subject_user_id,
-            locale,
-        )
-        .await,
+        next_steps: with_parked_accept(ctx, state, next_steps, locale),
     }
 }
 
@@ -449,7 +526,9 @@ pub async fn render_fortnight(
 /// nothing asked, and a room never learns about a DM-only pillar. The answer
 /// to the last question is extracted after this reply, so the count can fall
 /// short and never runs over. The steps are the season, a calibration, or the
-/// walk again while pillars are open ([`StepsAfter::PillarsWalk`]).
+/// walk again while pillars are open ([`StepsAfter::PillarsWalk`]). A walk
+/// that deferred a request closes on it ([`parked_offer`]), and the quick
+/// reply accepting it leads the steps.
 ///
 /// The record is `onboarding.completed` with `flow = pillars`, counted like
 /// the fixed-list walks from the facts that landed inside the walk's window.
@@ -527,13 +606,18 @@ pub async fn render_pillars(
         }
         _ => next_steps,
     };
+    let mut text = ctx.messaging_strings_registry.render(
+        KEY_PILLARS_COMPLETED,
+        locale,
+        &[&covered.to_string(), &audible.to_string()],
+    );
+    if let Some(offer) = parked_offer(ctx, state, locale) {
+        text.push_str("\n\n");
+        text.push_str(&offer);
+    }
     PlatformReply {
-        text: ctx.messaging_strings_registry.render(
-            KEY_PILLARS_COMPLETED,
-            locale,
-            &[&covered.to_string(), &audible.to_string()],
-        ),
-        next_steps,
+        text,
+        next_steps: with_parked_accept(ctx, state, next_steps, locale),
     }
 }
 
