@@ -151,12 +151,16 @@ jobs:
         run: |
           REGISTRY="${{ vars.GCP_ARTIFACTS_REGISTRY_URL }}"
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          TAGS="${REGISTRY}/overpass:${SHORT_SHA}-${{ github.run_number }}"
+          RUN_TAG="${REGISTRY}/overpass:${SHORT_SHA}-${{ github.run_number }}"
+          TAGS="${RUN_TAG}"
           if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
             TAGS="${TAGS},${REGISTRY}/overpass:latest"
           fi
-          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
-          echo "registry=${REGISTRY}" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags=${TAGS}"
+            echo "registry=${REGISTRY}"
+            echo "run_tag=${RUN_TAG}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build and push overpass image
         id: build
@@ -171,10 +175,22 @@ jobs:
           cache-from: type=registry,ref=${{ steps.tags.outputs.registry }}/overpass-cache:buildcache
           cache-to: type=registry,ref=${{ steps.tags.outputs.registry }}/overpass-cache:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
 
+      # The same build again, into the runner's Docker, where the report and
+      # the Trivy gate read it: every layer comes from this builder's local
+      # cache, while pulling the image back from Artifact Registry is billed
+      # egress. A separate step, because loading in the push step would change
+      # its digest output (the deploy's) and drop its provenance to mode=min.
+      - name: Load overpass image into the runner
+        uses: docker/build-push-action@v7
+        with:
+          context: docker/images/overpass
+          file: docker/images/overpass/Dockerfile
+          load: true
+          tags: ${{ steps.tags.outputs.run_tag }}
+
       - name: Report the data sizes
         run: |
-          IMAGE="${{ steps.tags.outputs.registry }}/overpass@${{ steps.build.outputs.digest }}"
-          docker pull -q "${IMAGE}" >/dev/null
+          IMAGE="${{ steps.tags.outputs.run_tag }}"
           {
             echo "### Overpass image"
             echo '```'
@@ -194,6 +210,8 @@ jobs:
 
       # The gating scan only: this lane uploads no SARIF, which would need
       # codeql-action relocked past the commit actions.lock pins today.
+      # --image-src docker: the image the build loaded, never a registry
+      # download (billed egress); a missing local image fails the gate.
       - name: Scan overpass image for vulnerabilities (gate)
         run: |
           trivy image \
@@ -201,7 +219,8 @@ jobs:
             --severity CRITICAL,HIGH --ignore-unfixed \
             --ignorefile "${GITHUB_WORKSPACE}/.trivyignore" \
             --scanners vuln --exit-code 1 \
-            "${{ steps.tags.outputs.registry }}/overpass@${{ steps.build.outputs.digest }}"
+            --image-src docker \
+            "${{ steps.tags.outputs.run_tag }}"
 
       # After the scan, the only one that fills the cache, and whatever it
       # concluded: a gate that failed still analyzed every layer.
