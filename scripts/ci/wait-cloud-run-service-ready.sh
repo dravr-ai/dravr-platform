@@ -82,7 +82,7 @@
 #     move never ran, or a canary that sent its share back). Only the API's
 #     deploy moves traffic, through its canary right after its `no_traffic`
 #     deploy (carnet#1269); no other service's deploy clears a pin, and
-#     terraform apply-dev, which does, waits here too: blocking would wedge
+#     dravr-chantier's terraform apply-dev, which does, waits here too: blocking would wedge
 #     every deploy for good. Between the API's deploy and the canary's first
 #     move the API reads as ROLLING (its no_traffic revision is younger than
 #     CANARY_MAX_AGE_SECONDS), so a quiesce waits for the canary rather than
@@ -112,7 +112,7 @@ set -euo pipefail
 # beside them (see the header). Every deploy workflow reaches both through this
 # script, and the test harness pins which jobs must call it.
 DEV_SERVICE_SUFFIXES=(api frontend photograveur sciotte overpass)
-# The label every session-read service carries (infra/environments/dev), read and
+# The label every session-read service carries (dravr-chantier infra/environments/dev), read and
 # sign-in alike. deploy-satellite-cloud-run.yml's `also_label` deploys the same
 # set, so the two must name the same label: a service it deploys that this
 # script cannot find fails that deploy's settle wait instead of going unwatched.
@@ -120,7 +120,7 @@ DISCOVERY_LABEL_KEY="component"
 DISCOVERY_LABEL_VALUE="sciotte"
 
 # The dev Cloud SQL instance, named from the same prefix as the services
-# (infra/modules/database). The API connects to it (with its seed and SQL
+# (dravr-chantier infra/modules/database). The API connects to it (with its seed and SQL
 # client jobs); the other services do not, but their rollouts are serialised
 # beside the API's all the same. It is a db-f1-micro:
 # max_connections 25, of which 3 are reserved for superusers, so 22 slots serve
@@ -419,7 +419,7 @@ db_state() {
     die "the Cloud Monitoring num_backends query for ${PROJECT}:${DB_INSTANCE} failed: $(tr '\n' ' ' <"${err}")"
   fi
   if [ "${code}" = "403" ]; then
-    die "Cloud Monitoring refused the num_backends query for ${PROJECT} (HTTP 403): the deployer service account needs roles/monitoring.viewer (infra/modules/service_accounts) — $(head -c 300 "${body}" | tr '\n' ' ')"
+    die "Cloud Monitoring refused the num_backends query for ${PROJECT} (HTTP 403): the deployer service account needs roles/monitoring.viewer (dravr-chantier infra/modules/service_accounts) — $(head -c 300 "${body}" | tr '\n' ' ')"
   fi
   [[ "${code}" =~ ^2[0-9][0-9]$ ]] \
     || die "Cloud Monitoring answered HTTP ${code} to the num_backends query for ${PROJECT}:${DB_INSTANCE}: $(head -c 300 "${body}" | tr '\n' ' ')"

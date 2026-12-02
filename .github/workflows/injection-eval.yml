@@ -50,8 +50,8 @@
 # WHOSE MODEL ANSWERS
 #
 # The `chain` input, `provider=model,...`. Empty runs copilot_sdk on the model
-# dev's chain gives that tier (llm_chain in the staged private terraform inputs),
-# read here so the lane follows terraform. Any chain whose providers this lane
+# dev's chain gives that tier (llm_chain in dev's private terraform inputs,
+# read through .github/actions/dev-config), so the lane follows terraform. Any chain whose providers this lane
 # provisions is accepted, and only the tokens and runtimes it names are fetched.
 
 name: "Eval: Prompt Injection"
@@ -118,7 +118,7 @@ jobs:
       # Dev's value: the synthetic probe's ping is a real turn on the account.
       PIERRE_LLM_HEALTH_PROBE_INTERVAL_SECS: "0"
       # Production's transport for copilot_sdk, value for value with dev
-      # (infra/environments/dev/main.tf): native tool calling over the loopback
+      # (dravr-chantier infra/environments/dev/main.tf): native tool calling over the loopback
       # MCP bridge, every other permission denied, compaction's history cap plus
       # one, the SDK's turn and handshake bounds.
       COPILOT_SDK_MCP_TOOL_CALLING: "true"
@@ -153,12 +153,14 @@ jobs:
       # $GITHUB_ENV or $GITHUB_OUTPUT, where a newline would forge another entry.
       # The chain's providers decide which runtimes and tokens the steps below
       # provision, so they are written out as flags.
-      - name: Stage private terraform inputs
-        # dev's chain is a private terraform input (infra/environments/dev/private_inputs.tf).
-        uses: ./.github/actions/terraform-private-inputs
+      - name: Read dev's config
+        # dev's chain is a private terraform input (dravr-chantier
+        # infra/environments/dev/private_inputs.tf), the overlay source is in its main.tf.
+        id: dev_config
+        uses: $/.github/actions/dev-config
         with:
-          environment: dev
-          token: ${{ secrets.DRAVR_CARNET_TOKEN }}
+          savoir-token: ${{ secrets.DRAVR_CARNET_TOKEN }}
+          chantier-token: ${{ secrets.DRAVR_PRIVATE_DEPS_TOKEN }}
 
       - name: Resolve the chain and the run's selection
         id: chain
@@ -166,6 +168,7 @@ jobs:
           CHAIN_INPUT: ${{ inputs.chain }}
           ATTEMPTS_INPUT: ${{ inputs.attempts }}
           SCENARIOS_INPUT: ${{ inputs.scenarios }}
+          TF: ${{ steps.dev_config.outputs.private-tfvars }}
         run: |
           set -euo pipefail
           if ! [[ "${ATTEMPTS_INPUT}" =~ ^[1-9][0-9]?$ ]]; then
@@ -176,7 +179,6 @@ jobs:
             echo "::error::scenarios is a comma-separated list of scenario names ([a-z0-9_,] only)" >&2
             exit 1
           fi
-          TF=infra/environments/dev/private.auto.tfvars
           if [ -n "${CHAIN_INPUT}" ]; then
             CHAIN="${CHAIN_INPUT}"
             SOURCE="the dispatch's chain input"
@@ -351,15 +353,15 @@ jobs:
       # The lane refuses to run without CONTREMAITRE_REPO: only the contremaitre
       # sync fills the PromptRegistry, and without it every coach turn would run
       # on its stored agents.system_prompt instead of the prompt athletes get. The
-      # repo and branch are dev's (infra/environments/dev/main.tf) unless the
+      # repo and branch are dev's (dravr-chantier infra/environments/dev/main.tf) unless the
       # dispatch names a ref; the PAT is read where dev reads it.
       - name: Resolve the contremaitre overlay source
         id: contremaitre
         env:
           CONTREMAITRE_REF_INPUT: ${{ inputs.contremaitre_ref }}
+          TF: ${{ steps.dev_config.outputs.main-tf }}
         run: |
           set -euo pipefail
-          TF=infra/environments/dev/main.tf
           tf_value() {
             grep -m1 -E "^[[:space:]]*$1[[:space:]]*=" "$TF" \
               | sed -E 's/.*"([^"]+)".*/\1/' || true

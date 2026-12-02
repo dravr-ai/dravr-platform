@@ -16,15 +16,3 @@ updates:
     ignore:
       - dependency-name: "dtolnay/rust-toolchain"
 
-  # Move the committed Terraform provider locks (dev, prod, artifacts)
-  - package-ecosystem: "terraform"
-    directories:
-      - "/infra/environments/dev"
-      - "/infra/environments/prod"
-      - "/infra/artifacts"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "dependencies"
-    commit-message:
-      prefix: "fix(deps):"

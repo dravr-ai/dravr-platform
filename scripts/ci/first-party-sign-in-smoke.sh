@@ -24,7 +24,7 @@
 # reported it (carnet#1145). This probe runs right after each deploy
 # (publish-images.yml sign-in-smoke-dev, carnet#1152; deploy-gcp.yml
 # sign-in-smoke for a manual redeploy) and each dev terraform apply
-# (terraform.yml apply-dev), the changes that can refuse an origin.
+# (dravr-chantier terraform.yml apply-dev), the changes that can refuse an origin.
 # It replaced continuous uptime checks, which hit the site every few seconds
 # and kept the api and frontend from ever scaling to zero.
 #
@@ -340,7 +340,7 @@ app is served from must be one the server accepts: FRONTEND_URL, the issuer
 (OAUTH2_ISSUER_URL, else BASE_URL) or ALLOWED_MOBILE_REDIRECT_ORIGINS, which
 terraform sets from frontend_base_url, frontend_previous_origins, every
 public_domains hostname and the frontend's own run.app URLs
-(infra/environments/dev/main.tf). A 400 on an
+(dravr-chantier infra/environments/dev/main.tf). A 400 on an
 origin listed there means the server's FirstPartyRedirects regressed; a
 transport error or 5xx means the origin does not route to the api at all. See
 carnet#1145 / carnet#1152.

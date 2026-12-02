@@ -51,7 +51,6 @@ See `.envrc.example` for the complete variable reference.
 | `start-frontend.sh` | Start web frontend only (Vite's default port 5173) |
 | `start-tunnel.sh` | Start a Cloudflare tunnel for testing from a device; rewrites the `BASE_URL` line in `.envrc` |
 | `stop-tunnel.sh` | Stop the tunnel and point `BASE_URL` back at the local server |
-| `rotate-llm-head.sh` | Ops, not dev: show which key of the anthropic tier heads the deployed LLM chain, or move one to the head (`--head <key>`, edits `infra/environments/dev/main.tf`; `--live` also updates the running API service) |
 
 ## What `setup-db-with-seeds-and-oauth-and-start-servers.sh` Does
 

@@ -29,10 +29,6 @@ on:
       # never reaches check-migration-immutability.sh, on the very backend the
       # long-lived dev DB uses.
       - 'migrations_pg/**'
-      # The Merge-Risk gate's one-way infra surfaces (check-merge-risk.sh): an
-      # infra-only push touching them would otherwise never reach the fast gate.
-      - 'infra/modules/secrets/**'
-      - 'infra/modules/kms/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'deny.toml'
@@ -45,14 +41,6 @@ on:
       - 'sdk/**'
       - 'commands/**'
       - 'frontend/public/**'                  # a2a_public_door_test reads the card's icon
-      - 'infra/environments/dev/*.tf'
-      - 'infra/environments/dev/terraform.tfvars'
-      # check-keep-warm-traffic.sh and check-cpu-idle-adr.sh scan every infra
-      # .tf file (prod, modules): an infra-only push there must reach the fast
-      # gate too.
-      - 'infra/**/*.tf'
-      # private-inputs.test.sh runs the script that stages the private terraform inputs.
-      - 'infra/private-inputs.sh'
       - '.github/actions/ci-backend-changes/**'
       - 'scripts/ci/**'
       # check-gh-cli.sh runs at every session start and is in the shellcheck job below.
@@ -80,17 +68,6 @@ on:
       # this file and deploy-satellite-cloud-run.yml (carnet#137).
       - '.github/workflows/publish-images.yml'
       - '.github/workflows/deploy-gcp.yml'
-      - '.github/workflows/terraform.yml'
-      # terraform-drift.test.sh checks the drift monitor plans every root a
-      # workflow can apply (terraform.yml above, terraform-artifacts.yml), as
-      # that root's plan identity, and runs its plan/classify/Slack steps.
-      - '.github/workflows/terraform-drift.yml'
-      - '.github/workflows/terraform-artifacts.yml'
-      # tag-deployed-digest.test.sh fails when a tag the deploy tails write falls
-      # outside the release_tag_prefixes these declare. No CI job runs the
-      # infra/artifacts tftest, so this is the only CI check on that list.
-      - 'infra/artifacts/terraform.tfvars'
-      - 'infra/artifacts/variables.tf'
       # monitor-scheduled-lanes.test.sh runs the monitor's own python and script.
       - '.github/workflows/monitor-scheduled-lanes.yml'
       # standing-issue.test.sh checks every monitor that files a standing issue
@@ -122,9 +99,6 @@ on:
       # never reaches check-migration-immutability.sh, on the very backend the
       # long-lived dev DB uses.
       - 'migrations_pg/**'
-      # The Merge-Risk gate's one-way infra surfaces (check-merge-risk.sh).
-      - 'infra/modules/secrets/**'
-      - 'infra/modules/kms/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'deny.toml'
@@ -135,14 +109,6 @@ on:
       - 'sdk/**'
       - 'commands/**'
       - 'frontend/public/**'                  # a2a_public_door_test reads the card's icon
-      - 'infra/environments/dev/*.tf'
-      - 'infra/environments/dev/terraform.tfvars'
-      # check-keep-warm-traffic.sh and check-cpu-idle-adr.sh scan every infra
-      # .tf file (prod, modules): an infra-only push there must reach the fast
-      # gate too.
-      - 'infra/**/*.tf'
-      # private-inputs.test.sh runs the script that stages the private terraform inputs.
-      - 'infra/private-inputs.sh'
       - '.github/actions/ci-backend-changes/**'
       - 'scripts/ci/**'
       # check-gh-cli.sh runs at every session start and is in the shellcheck job below.
@@ -167,17 +133,6 @@ on:
       # this file and deploy-satellite-cloud-run.yml (carnet#137).
       - '.github/workflows/publish-images.yml'
       - '.github/workflows/deploy-gcp.yml'
-      - '.github/workflows/terraform.yml'
-      # terraform-drift.test.sh checks the drift monitor plans every root a
-      # workflow can apply (terraform.yml above, terraform-artifacts.yml), as
-      # that root's plan identity, and runs its plan/classify/Slack steps.
-      - '.github/workflows/terraform-drift.yml'
-      - '.github/workflows/terraform-artifacts.yml'
-      # tag-deployed-digest.test.sh fails when a tag the deploy tails write falls
-      # outside the release_tag_prefixes these declare. No CI job runs the
-      # infra/artifacts tftest, so this is the only CI check on that list.
-      - 'infra/artifacts/terraform.tfvars'
-      - 'infra/artifacts/variables.tf'
       # monitor-scheduled-lanes.test.sh runs the monitor's own python and script.
       - '.github/workflows/monitor-scheduled-lanes.yml'
       # standing-issue.test.sh checks every monitor that files a standing issue
@@ -528,7 +483,7 @@ jobs:
       # test's `rm -rf` deletes the repo. Run 38208374304 failed that way, with
       # every assertion green: "rm: cannot remove '.../.git/objects': Directory
       # not empty". Only a process writing into the repo mid-delete does that.
-      - name: Gate self-tests (file sizes, advisory reviews, migration versions, migration immutability, moved symbols, one wellness merge, activity writers, host CLI caller, history walk single source, inline paths, phantom surface routes, pipe into quiet grep, contremaitre tool list, contremaitre bump gate, backend pairs, dev process scope, tunnel env, tier selection, contremaitre fallback sync, deploy ancestry, deploy recovery, lockfile duplicates, satellite pins, satellite gate, satellite Cloud Run tail, dev Cloud Run rollout serialisation, deployed digest tags, frontend asset carry-forward, terraform drift coverage, cron lane monitor, standing issues, Copilot CLI protocol target, session-read local harness, first-party sign-in smoke, workflow test targets, generated stylesheets, backend name exposure, email log redaction, merge risk, shared test-module filter, production src scan, server feature parity, carnet footer sweep, server test scoping, prebuilt test binaries, bench A/B, commit verdict, push base resolution, server build key, proven-on-branch job proof, crate scope, scope base, PostgreSQL shard names, rust-input filter coverage, cache budget report, CI time report, reversible setup edits, branch CI proof)
+      - name: Gate self-tests (file sizes, advisory reviews, migration versions, migration immutability, moved symbols, one wellness merge, activity writers, host CLI caller, history walk single source, inline paths, phantom surface routes, pipe into quiet grep, contremaitre tool list, contremaitre bump gate, backend pairs, dev process scope, tunnel env, tier selection, contremaitre fallback sync, deploy ancestry, build floor, deploy recovery, lockfile duplicates, satellite pins, satellite gate, satellite Cloud Run tail, dev Cloud Run rollout serialisation, deployed digest tags, frontend asset carry-forward, cron lane monitor, standing issues, Copilot CLI protocol target, session-read local harness, first-party sign-in smoke, workflow test targets, generated stylesheets, backend name exposure, email log redaction, merge risk, shared test-module filter, production src scan, server feature parity, carnet footer sweep, server test scoping, prebuilt test binaries, bench A/B, commit verdict, push base resolution, server build key, proven-on-branch job proof, crate scope, scope base, PostgreSQL shard names, rust-input filter coverage, cache budget report, CI time report, reversible setup edits, branch CI proof)
         env:
           GIT_CONFIG_COUNT: "2"
           GIT_CONFIG_KEY_0: maintenance.auto
@@ -564,6 +519,7 @@ jobs:
           ./scripts/ci/sync-contremaitre-fallback.test.sh
           ./scripts/ci/web-shared-mirror.test.sh
           ./scripts/ci/check-deploy-ancestry.test.sh
+          ./scripts/ci/check-build-floor.test.sh
           ./scripts/ci/pick-newest-green.test.sh
           ./scripts/ci/check-lockfile-duplicates.test.sh
           ./scripts/ci/satellite-pin.test.sh
@@ -573,15 +529,11 @@ jobs:
           ./scripts/ci/cloud-run-canary.test.sh
           ./scripts/ci/tag-deployed-digest.test.sh
           ./scripts/ci/carry-forward-frontend-assets.test.sh
-          ./scripts/ci/terraform-drift.test.sh
-          ./scripts/ci/private-inputs.test.sh
           ./scripts/ci/monitor-scheduled-lanes.test.sh
           ./scripts/ci/standing-issue.test.sh
           ./scripts/ci/copilot-cli-protocol.test.sh
           ./scripts/ci/sciotte-local.test.sh
           ./scripts/ci/first-party-sign-in-smoke.test.sh
-          ./scripts/ci/check-keep-warm-traffic.test.sh
-          ./scripts/ci/check-cpu-idle-adr.test.sh
           ./scripts/ci/resolve-push-base.test.sh
           ./scripts/ci/server-build-key.test.sh
           ./scripts/ci/proven-on-branch.test.sh
@@ -646,7 +598,7 @@ jobs:
       # shellcheck ships on the ubuntu runner image, so this stays a local read
       # with no network step on the fastest gating job.
       - name: Shell lint (dev stack scripts)
-        run: shellcheck -S warning bin/*.sh scripts/ci/*.test.sh scripts/ci/wait-cloud-run-service-ready.sh scripts/ci/tag-deployed-digest.sh scripts/ci/carry-forward-frontend-assets.sh scripts/ci/sweep-landed-branches.sh scripts/ci/strip-carnet-footer.sh scripts/ci/web-shared-mirror.sh scripts/ci/resolve-push-base.sh scripts/ci/server-build-key.sh scripts/ci/proven-on-branch.sh scripts/ci/branch-ci-proof.sh scripts/ci/scope-base.sh scripts/ci/first-party-sign-in-smoke.sh scripts/ci/check-keep-warm-traffic.sh scripts/ci/copilot-cli-protocol.sh scripts/setup/setup-claude-code-mcp.sh scripts/setup/config-edit.sh scripts/setup/config-edit.test.sh scripts/setup/check-gh-cli.sh scripts/sciotte-local.sh
+        run: shellcheck -S warning bin/*.sh scripts/ci/*.test.sh scripts/ci/wait-cloud-run-service-ready.sh scripts/ci/tag-deployed-digest.sh scripts/ci/carry-forward-frontend-assets.sh scripts/ci/sweep-landed-branches.sh scripts/ci/strip-carnet-footer.sh scripts/ci/web-shared-mirror.sh scripts/ci/resolve-push-base.sh scripts/ci/server-build-key.sh scripts/ci/proven-on-branch.sh scripts/ci/branch-ci-proof.sh scripts/ci/scope-base.sh scripts/ci/first-party-sign-in-smoke.sh scripts/ci/copilot-cli-protocol.sh scripts/setup/setup-claude-code-mcp.sh scripts/setup/config-edit.sh scripts/setup/config-edit.test.sh scripts/setup/check-gh-cli.sh scripts/sciotte-local.sh
 
   preflight-clippy:
     name: Preflight Clippy (per-crate, fast feedback)

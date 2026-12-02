@@ -46,7 +46,7 @@
 #     work to do — the earlier "zero cancellations on a busy day" guard could
 #     not tell those apart and fired on red-main days.
 #
-# Cost itself is watched in GCP, not here: infra/environments/dev/
+# Cost itself is watched in GCP, not here: dravr-chantier infra/environments/dev/
 # cost_monitoring.tf reads the billing export each morning and posts registry
 # egress and total spend to #gcp-cost-alerts (carnet#731). This job stays a
 # count of builds so it never needs a GCP identity.

@@ -69,8 +69,6 @@ HAS_RUST_SRC_CHANGES=false
 HAS_CARGO_CHANGES=false
 HAS_FRONTEND_CHANGES=false
 HAS_SDK_CHANGES=false
-HAS_INFRA_CHANGES=false
-HAS_INFRA_MODULE_CHANGES=false
 HAS_MCP_TYPES_CHANGES=false
 HAS_I18N_CATALOGUE_CHANGES=false
 HAS_API_CLIENT_CHANGES=false
@@ -107,8 +105,6 @@ while IFS= read -r file; do
         packages/api-client/*) HAS_API_CLIENT_CHANGES=true; HAS_SHARED_PACKAGE_CHANGES=true ;;
         packages/*) HAS_SHARED_PACKAGE_CHANGES=true ;;
         sdk/*) HAS_SDK_CHANGES=true ;;
-        infra/modules/*) HAS_INFRA_CHANGES=true; HAS_INFRA_MODULE_CHANGES=true ;;
-        infra/*) HAS_INFRA_CHANGES=true ;;
     esac
     # Which client a shared package feeds. The clients compile against packages/
     # as directly as against their own src: frontend/src/i18n reads its whole
@@ -158,7 +154,6 @@ echo "   MCP types: $HAS_MCP_TYPES_CHANGES"
 echo "   API client: $HAS_API_CLIENT_CHANGES"
 echo "   Shared packages: $HAS_SHARED_PACKAGE_CHANGES"
 echo "   Root manifest: $HAS_ROOT_MANIFEST_CHANGES"
-echo "   Infra: $HAS_INFRA_CHANGES"
 if [[ ${#CHANGED_CRATES[@]} -gt 0 ]]; then
     echo "   Changed crates: ${!CHANGED_CRATES[*]}"
 fi
@@ -222,7 +217,7 @@ fi
 # closed when shellcheck is absent rather than reading as clean, because a
 # scan that ran nothing is not a pass. The pattern set below mirrors the
 # workflow step in .github/workflows/ci-backend.yml — extend both together.
-SHELL_LINT_PATTERNS='^bin/[^/]+\.sh$|^scripts/ci/[^/]+\.test\.sh$|^scripts/ci/wait-cloud-run-service-ready\.sh$|^scripts/ci/tag-deployed-digest\.sh$|^scripts/ci/carry-forward-frontend-assets\.sh$|^scripts/ci/sweep-landed-branches\.sh$|^scripts/ci/strip-carnet-footer\.sh$|^scripts/ci/check-keep-warm-traffic\.sh$|^scripts/ci/branch-ci-proof\.sh$|^scripts/setup/setup-claude-code-mcp\.sh$|^scripts/setup/check-gh-cli\.sh$|^scripts/sciotte-local\.sh$'
+SHELL_LINT_PATTERNS='^bin/[^/]+\.sh$|^scripts/ci/[^/]+\.test\.sh$|^scripts/ci/wait-cloud-run-service-ready\.sh$|^scripts/ci/tag-deployed-digest\.sh$|^scripts/ci/carry-forward-frontend-assets\.sh$|^scripts/ci/sweep-landed-branches\.sh$|^scripts/ci/strip-carnet-footer\.sh$|^scripts/ci/branch-ci-proof\.sh$|^scripts/setup/setup-claude-code-mcp\.sh$|^scripts/setup/check-gh-cli\.sh$|^scripts/sciotte-local\.sh$'
 SHELL_LINT_FILES=$(echo "$CHANGED_FILES" | grep -E "$SHELL_LINT_PATTERNS" || true)
 SHELL_LINT_FILES=$(for f in $SHELL_LINT_FILES; do if [[ -f "$PROJECT_ROOT/$f" ]]; then echo "$f"; fi; done)
 if [[ -n "$SHELL_LINT_FILES" ]]; then
@@ -960,7 +955,7 @@ fi
 # time told those apart. A push whose diff touches one of those surfaces fails
 # here until a commit in the range carries `Merge-Risk: ONE-WAY · <why>`, so the
 # reviewer reads it in full. Every push, not a changed-file class: the surfaces
-# span migrations, infra, crates and any file that could run a whole-set secret
+# span migrations, crates and any file that could run a whole-set secret
 # replace. Not existence-guarded, like Tier 1e-move: a missing gate fails.
 echo "Tier 1o: Merge-Risk one-way doors"
 echo "---------------------------------"
@@ -1210,111 +1205,6 @@ if [[ "$RUN_SDK_TIER" == "true" ]]; then
 fi
 
 # ============================================================================
-# TIER 8a: Infra cost guards (if infra changed, no terraform needed)
-# ============================================================================
-# Tier 1 runs these inside architectural-validation.sh, but only on a push with
-# Rust changes. An infra-only push is the shape of change they exist for: an
-# uptime check that keeps the dev frontend and api up 24/7 (Oct 2026), or
-# cpu_idle = false without an ADR.
-if [[ "$HAS_INFRA_CHANGES" == "true" ]]; then
-    echo "Tier 8a: Infra cost guards"
-    echo "------------------------------------"
-    for gate in check-cpu-idle-adr.sh check-keep-warm-traffic.sh; do
-        if [[ -x "$PROJECT_ROOT/scripts/ci/$gate" ]] && ! "$PROJECT_ROOT/scripts/ci/$gate"; then
-            echo ""
-            echo "FAIL: $gate failed!"
-            exit 1
-        fi
-    done
-    echo ""
-fi
-
-# ============================================================================
-# TIER 8: Infra / Terraform Validation (if changed)
-# ============================================================================
-# Offline only: fmt + validate + native plan-mode tests (mock providers). No
-# GCP credentials and no `terraform plan` against live state — the real diff is
-# reviewed at manual apply time (infra/artifacts has no CI apply path).
-if [[ "$HAS_INFRA_CHANGES" == "true" ]]; then
-    echo "Tier 8: Infra / Terraform Validation"
-    echo "------------------------------------"
-    if ! command -v terraform > /dev/null 2>&1; then
-        echo "WARN: terraform not installed, skipping infra validation"
-        echo ""
-    else
-        INFRA_FAILED=false
-
-        echo -n "Checking terraform fmt... "
-        if terraform fmt -check -recursive "$PROJECT_ROOT/infra" > /dev/null 2>&1; then
-            echo "OK"
-        else
-            echo "FAIL (run: terraform fmt -recursive infra)"
-            INFRA_FAILED=true
-        fi
-
-        # Each root is initialised into a throwaway TF_DATA_DIR rather than its
-        # own .terraform/. A developer who has ever run a real `terraform init`
-        # has a gcs backend recorded in .terraform/terraform.tfstate, and
-        # terraform loads a recorded backend even under `-backend=false` — so
-        # without this the offline tier demands live GCP credentials and fails
-        # on an expired login. Isolating the data dir also leaves the
-        # developer's real terraform state untouched by a push.
-        INFRA_TF_DATA_ROOT="$(mktemp -d)"
-
-        # Validate each Terraform root config (a dir with providers.tf) that was
-        # touched. A shared-module change also validates the environment roots
-        # that consume modules, since the module feeds their plan.
-        while IFS= read -r providers_file; do
-            [[ -z "$providers_file" ]] && continue
-            root="$(dirname "$providers_file")"
-            rel="${root#"$PROJECT_ROOT"/}"
-
-            root_changed=false
-            while IFS= read -r file; do
-                [[ -z "$file" ]] && continue
-                case "$file" in
-                    "$rel"/*) root_changed=true; break ;;
-                esac
-            done <<< "$CHANGED_FILES"
-            if [[ "$HAS_INFRA_MODULE_CHANGES" == "true" ]] && [[ "$rel" == infra/environments/* ]]; then
-                root_changed=true
-            fi
-            [[ "$root_changed" == "false" ]] && continue
-
-            echo -n "Validating $rel... "
-            export TF_DATA_DIR="$INFRA_TF_DATA_ROOT/${rel//\//_}"
-            if ! terraform -chdir="$root" init -backend=false -input=false > /dev/null 2>&1; then
-                echo "FAIL (terraform init)"
-                INFRA_FAILED=true
-                continue
-            fi
-            if ! terraform -chdir="$root" validate > /dev/null 2>&1; then
-                echo "FAIL (terraform validate)"
-                INFRA_FAILED=true
-                continue
-            fi
-            if [[ -d "$root/tests" ]]; then
-                if ! terraform -chdir="$root" test > /dev/null 2>&1; then
-                    echo "FAIL (terraform test — run: terraform -chdir=$rel test)"
-                    INFRA_FAILED=true
-                    continue
-                fi
-            fi
-            echo "OK"
-        done < <(find "$PROJECT_ROOT/infra" -name providers.tf -type f 2>/dev/null)
-        unset TF_DATA_DIR
-        rm -rf "$INFRA_TF_DATA_ROOT"
-
-        if [[ "$INFRA_FAILED" == "true" ]]; then
-            echo ""
-            echo "FAIL: Infra validation failed!"
-            exit 1
-        fi
-        echo ""
-    fi
-fi
-
-# ============================================================================
 # SUCCESS - Create marker file
 # ============================================================================
 END_TIME=$(date +%s)
@@ -1330,7 +1220,7 @@ echo ""
 echo "Duration: ${DURATION}s (~$((DURATION / 60))m $((DURATION % 60))s)"
 echo "Marker:   .git/validation-passed (valid for ${VALIDATION_TTL_MINUTES} minutes)"
 echo ""
-echo "Local validation covers fmt + architecture + secrets + vendor-readonly + infra,"
+echo "Local validation covers fmt + architecture + secrets + vendor-readonly,"
 echo "plus two scoped compile probes: changed server-test clippy (Tier 1e) and the"
 echo "--no-default-features check on changed probe crates (Tier 1f)."
 echo "The heavy gates (clippy, integration tests) run in CI on every push."

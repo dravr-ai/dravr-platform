@@ -126,7 +126,7 @@ expect_targets "a migration selects every target" "$FULL" migrations/20261020000
 expect_targets "a PostgreSQL migration selects every target" "$FULL" migrations_pg/20261020000000_x.sql
 expect_targets "a locale a closure crate embeds selects every target" "$FULL" packages/i18n/src/locales/en/translation.json
 expect_targets "a client package file no crate reads selects none" "" packages/i18n/src/index.ts \
-    packages/shared-constants/src/surfaces.ts infra/environments/dev/variables.tf
+    packages/shared-constants/src/surfaces.ts
 expect_targets "an unclassified root path selects every target" "$FULL" mystery/file.txt
 expect_targets "a path under crates/ in no member selects every target" "$FULL" crates/removed-crate/src/lib.rs
 expect_targets "docs, clients and CI select none" "" docs/guide.md frontend/src/App.tsx \

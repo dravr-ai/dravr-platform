@@ -210,21 +210,6 @@ commit "$d" "feat(notify): digest cadence"
 expect "an unmarked change to a fan-out scheduler fails" "$(run_gate "$d" HEAD~1)" 1
 rm -rf "$d"
 
-# --- 10. secret and key definitions ----------------------------------------------
-d="$(make_repo)"
-printf 'resource "x" "y" {}\n' >"$d/infra/modules/secrets/main.tf"
-commit "$d" "infra: add a secret"
-expect "an unmarked Secret Manager change fails" "$(run_gate "$d" HEAD~1)" 1
-rm -rf "$d"
-
-d="$(make_repo)"
-printf 'resource "x" "y" {}\n' >"$d/infra/modules/kms/main.tf"
-commit "$d" "infra: kms rotation
-
-Merge-Risk: ONE-WAY · KEK rotation period changes"
-expect "a KMS change with the trailer passes" "$(run_gate "$d" HEAD~1)" 0
-rm -rf "$d"
-
 # --- 11. a whole-set secret replace, wherever a file runs it --------------------
 d="$(make_repo)"
 printf '      - run: gcloud run deploy api %s=A=a:latest\n' "$SET_SECRETS_FLAG" >>"$d/.github/workflows/deploy.yml"

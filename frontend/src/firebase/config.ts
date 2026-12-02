@@ -23,7 +23,7 @@
  * result back through a firebaseapp.com iframe, and Chrome's third-party storage
  * partitioning drops that handoff in some profiles: sign-in then never settles.
  * The host must be an authorized redirect URI (`<host>/__/auth/handler`) on the
- * OAuth client — see infra/modules/firebase/MANUAL_STEPS.tf.
+ * OAuth client — see dravr-chantier infra/modules/firebase/MANUAL_STEPS.tf.
  */
 export const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,

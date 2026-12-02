@@ -449,11 +449,6 @@ files = []
 #
 # Only add entries after explicit approval with documented justification.
 allowed = [
-    # Terraform plan: continue-on-error captures the plan output for the job
-    # summary, then "Fail if plan failed" checks steps.plan.outcome and exits 1,
-    # so the failure is reported, not swallowed.
-    "terraform.yml:plan-dev:Terraform Plan",
-    "terraform.yml:plan-prod:Terraform Plan",
 ]
 
 [js_test_skip_allowlist]
