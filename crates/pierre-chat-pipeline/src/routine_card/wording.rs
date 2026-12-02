@@ -155,7 +155,8 @@ pub(super) fn summary(
 ) -> String {
     let athlete = display_line(athlete.unwrap_or_default(), ROSTER_NAME_MAX_CHARS);
     let (who, place) = match draft.scope {
-        RoutineScope::Me => (
+        // A draft is never a group's ([`ParkedDraft::about`] makes none).
+        RoutineScope::Me | RoutineScope::Group => (
             strings.get(KEY_ROUTINES_CARD_WHO_ME, locale),
             strings.get(KEY_ROUTINES_CARD_WHERE, locale),
         ),

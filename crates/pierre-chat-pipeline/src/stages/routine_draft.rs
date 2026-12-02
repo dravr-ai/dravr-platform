@@ -365,11 +365,14 @@ fn set(block: &mut RawRoutineBlock, key: Key, value: &str) -> Result<(), Unreada
 
 /// Whom `value` says a routine is about: a scope's own name, French
 /// `athlète`, or `all` / `tous` for the whole roster.
+///
+/// A coaching group is not one of them: a group's routines are the
+/// platform's own, and nobody drafts one.
 fn scope(value: &str) -> Option<RoutineScope> {
     match value.to_lowercase().as_str() {
         "athlète" => Some(RoutineScope::Athlete),
         "all" | "tous" => Some(RoutineScope::Roster),
-        named => RoutineScope::parse(named),
+        named => RoutineScope::parse(named).filter(|scope| *scope != RoutineScope::Group),
     }
 }
 

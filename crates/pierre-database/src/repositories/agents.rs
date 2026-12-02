@@ -22,6 +22,7 @@ use pierre_core::models::groups::{
 
 use super::coach_assistant::CoachAssistantRepository;
 use super::group_chat_connect::GroupChatConnectRepository;
+use super::group_digest_sql::DigestClaim;
 use super::group_transcript::TranscriptReadable;
 
 use pierre_core::models::AgentRuntimeContext;
@@ -465,9 +466,9 @@ pub trait CoachingGroupRepository:
 
     /// List every active group owned by a tenant.
     ///
-    /// Used by the weekly-digest scheduler to enumerate the groups eligible
-    /// for a periodic report. Tenant-scoped so the cross-tenant sweep stays a
-    /// loop of per-tenant queries rather than an unscoped table scan.
+    /// Used by the routine engine to enumerate the groups a weekly digest is
+    /// owed to. Tenant-scoped so the cross-tenant reconcile stays a loop of
+    /// per-tenant queries rather than an unscoped table scan.
     async fn list_active_groups_for_tenant(
         &self,
         tenant_id: TenantId,
@@ -809,9 +810,9 @@ pub trait CoachingGroupRepository:
     /// claim for a week inserts its row and wins; a later one wins only when
     /// that week was never finished and the earlier claim's lease has run out
     /// — an instance that died mid-send. On success the lease runs to
-    /// `now_ms + lease_ms` and `true` comes back. The check and the write are
-    /// one statement, so two instances asking at once get one `true` between
-    /// them.
+    /// `now_ms + lease_ms`. The check and the write are one statement, so two
+    /// instances asking at once get one [`DigestClaim::Taken`] between them;
+    /// the loser is told whether the week is finished or still leased.
     async fn claim_group_digest(
         &self,
         tenant_id: TenantId,
@@ -819,17 +820,17 @@ pub trait CoachingGroupRepository:
         week_key: &str,
         now_ms: i64,
         lease_ms: i64,
-    ) -> AppResult<bool>;
+    ) -> AppResult<DigestClaim>;
 
-    /// Record that the week's digest attempt is over, whatever it delivered:
-    /// no later claim for that group and week wins.
+    /// Close the week: no later claim for it wins. `true` when this call closed
+    /// it; `false` when a delivery that took the week over closed it first.
     async fn finish_group_digest(
         &self,
         tenant_id: TenantId,
         group_id: Uuid,
         week_key: &str,
         now_ms: i64,
-    ) -> AppResult<()>;
+    ) -> AppResult<bool>;
 }
 
 // ============================================================================

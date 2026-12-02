@@ -197,8 +197,9 @@ pub mod agents;
 /// Which agent may answer in a conversation: its bound agent while its owner can read it, else its room's.
 pub mod answering_agent;
 
-/// Commitment sweep: counts due athlete commitments against real activity data
-/// and hands the verdict to a reporter for delivery.
+/// Commitment sweep: counts one athlete's due commitments against real
+/// activity data and hands the verdict to a reporter for delivery, when the
+/// routine engine fires their verdict routine.
 pub mod commitment_sweep;
 
 /// The daily sweep sending each data access request's reminders once per

@@ -137,7 +137,11 @@ pub(crate) async fn run_coach_routine(
     match (routine.scope, routine.subject) {
         (RoutineScope::Athlete, Some(athlete)) => CoachRun::plain(firing.about(athlete).await),
         (RoutineScope::Roster, _) => firing.about_roster().await,
-        (RoutineScope::Me | RoutineScope::Athlete, _) => CoachRun::plain(NOTHING_TO_REPORT),
+        // A group's routine is not one a human coach built: nothing is read
+        // for it.
+        (RoutineScope::Me | RoutineScope::Athlete | RoutineScope::Group, _) => {
+            CoachRun::plain(NOTHING_TO_REPORT)
+        }
     }
 }
 

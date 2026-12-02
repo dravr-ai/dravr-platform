@@ -11,9 +11,14 @@
 //! the 3-hourly capture cron. Wakes are named by what they fire and when, so
 //! re-queuing a pending one queues nothing new. A routine an activity fires
 //! has no schedule and is never queued.
+//!
+//! Before it queues anything the reconcile gives every human coach their brief,
+//! keeps each coaching group's digest routine in step with the group's own
+//! digest mode, so a group switched on since the last run has a wake for its
+//! next Monday and one switched off costs none, and gives every athlete who
+//! holds an unfinished commitment their verdict routine.
 
-use dravr_tronc::dates::civil_clock::resolve_zone;
-use dravr_tronc::dates::{Timestamp, Zone};
+use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppResult;
 use pierre_core::models::{Routine, RoutineKind, TenantId};
 use pierre_database::repositories::{NextFiring, CONSENT_SOURCE_RECONCILE};
@@ -23,6 +28,9 @@ use uuid::Uuid;
 
 use super::{ReconcileOutcome, RoutineEngine};
 use crate::mcp::resources::ServerContext;
+use crate::services::commitment_verdict::ensure_commitment_routines;
+#[cfg(feature = "client-groups")]
+use crate::services::group_digest_routine::ensure_group_digests;
 use crate::services::morning_brief::ensure_morning_briefs;
 use crate::services::routine_waker::{SystemJob, Wake};
 
@@ -49,6 +57,15 @@ impl RoutineEngine {
             &mut outcome,
         ))
         .await;
+        #[cfg(feature = "client-groups")]
+        Box::pin(ensure_group_digests(
+            &resources,
+            &tenants,
+            now,
+            &mut outcome,
+        ))
+        .await;
+        ensure_commitment_routines(&resources, now, &mut outcome).await;
         for tenant in tenants {
             self.reconcile_tenant(&resources, tenant.id, now, &mut outcome)
                 .await;
@@ -156,11 +173,10 @@ impl RoutineEngine {
         routine: &Routine,
         now: Timestamp,
     ) -> AppResult<bool> {
-        let Some(schedule) = routine.schedule() else {
+        let Some(clock) = Self::clock_of(resources, routine).await? else {
             return Ok(false);
         };
-        let zone = recipient_zone(resources, routine.owner_user_id).await?;
-        let window = routine.kind.window();
+        let (zone, schedule, window) = (clock.zone, clock.schedule, clock.window);
         let pending = match (routine.next_slot, routine.next_fire) {
             (Some(slot), Some(fire)) if schedule.holds_slot(&zone, slot) && now < slot + window => {
                 Some(fire)
@@ -245,14 +261,6 @@ async fn close_orphan_grants(
             outcome.errors += 1;
         }
     }
-}
-
-/// The recipient's own zone, from their user row; UTC when they have none.
-async fn recipient_zone(resources: &ServerContext, user_id: Uuid) -> AppResult<Zone> {
-    let user = resources.common.repos.users.get_global(user_id).await?;
-    Ok(resolve_zone(
-        user.as_ref().and_then(|user| user.timezone.as_deref()),
-    ))
 }
 
 /// Schedule `owner`'s check-in afresh now that their cadence changed.

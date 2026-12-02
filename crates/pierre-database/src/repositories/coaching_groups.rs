@@ -1113,7 +1113,7 @@ macro_rules! impl_coaching_group_repository {
                 week_key: &str,
                 now_ms: i64,
                 lease_ms: i64,
-            ) -> AppResult<bool> {
+            ) -> AppResult<DigestClaim> {
                 let result = sqlx::query(CLAIM_GROUP_DIGEST_SQL)
                     .bind(tenant_id.to_string())
                     .bind($ids::bind(group_id))
@@ -1125,7 +1125,24 @@ macro_rules! impl_coaching_group_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to claim group digest: {e}"))
                     })?;
-                Ok(result.rows_affected() == 1)
+                if result.rows_affected() == 1 {
+                    return Ok(DigestClaim::Taken);
+                }
+                // The claim lost: the week is finished, or its lease is held.
+                let lease: Option<i64> = sqlx::query_scalar(GROUP_DIGEST_LEASE_SQL)
+                    .bind(tenant_id.to_string())
+                    .bind($ids::bind(group_id))
+                    .bind(week_key)
+                    .fetch_optional(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to read a group digest's lease: {e}"))
+                    })?;
+                Ok(
+                    lease.map_or(DigestClaim::Finished, |until_ms| DigestClaim::Leased {
+                        until_ms,
+                    }),
+                )
             }
 
             async fn finish_group_digest(
@@ -1134,8 +1151,8 @@ macro_rules! impl_coaching_group_repository {
                 group_id: Uuid,
                 week_key: &str,
                 now_ms: i64,
-            ) -> AppResult<()> {
-                sqlx::query(FINISH_GROUP_DIGEST_SQL)
+            ) -> AppResult<bool> {
+                let result = sqlx::query(FINISH_GROUP_DIGEST_SQL)
                     .bind(now_ms)
                     .bind(tenant_id.to_string())
                     .bind($ids::bind(group_id))
@@ -1145,7 +1162,7 @@ macro_rules! impl_coaching_group_repository {
                     .map_err(|e| {
                         AppError::database(format!("Failed to finish group digest: {e}"))
                     })?;
-                Ok(())
+                Ok(result.rows_affected() == 1)
             }
         }
     };

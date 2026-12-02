@@ -31,8 +31,15 @@
 //!    unprompted posts a local day, counted across every sender that posts
 //!    through `PlatformPost`. Over it, the firing is held.
 //!
-//! One kind reads before gates 2 to 4: the unusual-break routine, which has
-//! nothing to say most mornings (the `nudge` child module).
+//! Two kinds read before gates 2 to 4: the unusual-break routine, which has
+//! nothing to say most mornings (the `nudge` child module), and the
+//! commitment verdict, which has something to say only once a window has
+//! closed (the `verdict` child module). The daily cap never holds a verdict.
+//!
+//! A coaching group's weekly digest (the `group` child module) fires on the
+//! group's own clock, not its owner's (the `clock` child module), and passes
+//! none of gates 2 to 4: it speaks to a room and to its managers, and its
+//! Monday daytime window is what keeps it out of the night.
 //!
 //! The gates themselves live in [`crate::services::routine_gates`], and what
 //! each does to a firing is the kind's policy
@@ -66,11 +73,10 @@ use std::fmt;
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
-use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    LeftOut, Routine, RoutineKind, RoutineScope, RunOutcome, TenantId, TriggerKind, UserStatus,
+    LeftOut, Routine, RoutineKind, RoutineScope, RunOutcome, Schedule, TenantId, TriggerKind,
     WhenCaught,
 };
 use pierre_database::repositories::{NewRoutineRun, NextFiring};
@@ -99,8 +105,13 @@ use crate::services::routine_waker::{
     CloudTasksWaker, InProcessWaker, RoutineWaker, SystemJob, Wake,
 };
 
+/// The clock a routine's schedule is read on: its owner's, or its group's.
+mod clock;
 /// A landing: the routines an activity fires, and the reaction to it.
 mod events;
+/// A coaching group's weekly digest firing.
+#[cfg(feature = "client-groups")]
+mod group;
 /// The in-process waker's loop.
 mod in_process;
 /// The unusual-break routine's firing: the reading before the gates.
@@ -109,7 +120,10 @@ mod nudge;
 mod reconcile;
 /// The events and the run a firing reports.
 mod report;
+/// The commitment verdict's firing: the look before the gates.
+mod verdict;
 
+use clock::Clock;
 pub use events::LandingReport;
 pub use in_process::run_in_process_wakes;
 pub use reconcile::reschedule_check_in;
@@ -229,7 +243,12 @@ impl fmt::Debug for RoutineEngine {
 /// The routine a wake fired, and the moment it fired for.
 struct Firing<'routine> {
     routine: &'routine Routine,
+    /// The zone its schedule is read on: its owner's, or its group's.
     zone: Zone,
+    /// The schedule on that zone.
+    schedule: Schedule,
+    /// How long after its slot the firing may still go out.
+    window: Elapsed,
     /// The schedule slot.
     slot: Timestamp,
     /// The firing the wake named: the slot, or a deferral of it.
@@ -293,34 +312,42 @@ impl RoutineEngine {
         let Some(routine) = repos.routines.routine(tenant_id, routine_id).await? else {
             return Ok(WakeOutcome::Stale);
         };
-        let (Some(schedule), Some(slot)) = (routine.schedule(), routine.next_slot) else {
+        let Some(slot) = routine.next_slot else {
             return Ok(WakeOutcome::Stale);
         };
         if routine.next_fire != Some(fire_at) {
             return Ok(WakeOutcome::Stale);
         }
-        let Some(user) = repos.users.get_global(routine.owner_user_id).await? else {
+        let Some(clock) = Self::clock_of(&resources, &routine).await? else {
             return Ok(WakeOutcome::Stale);
         };
-        let zone = resolve_zone(user.timezone.as_deref());
-        if !schedule.holds_slot(&zone, slot) {
-            // The recipient moved zones since the slot was computed.
-            info!(routine_id = %routine.id, "Routine rescheduled: the recipient's zone changed");
+        if !clock.schedule.holds_slot(&clock.zone, slot) {
+            // The recipient, or the group, moved zones since the slot was
+            // computed.
+            info!(routine_id = %routine.id, "Routine rescheduled: its clock changed");
             self.reconcile_with_fresh_slot(&resources, &routine, now)
                 .await?;
             return Ok(WakeOutcome::Stale);
         }
+        let Clock {
+            zone,
+            schedule,
+            window,
+            live,
+        } = clock;
         let firing = Firing {
             routine: &routine,
             zone,
+            schedule,
+            window,
             slot,
             fire_at,
         };
-        if user.user_status != UserStatus::Active {
+        if !live {
             self.advance(&resources, &firing, now, false).await?;
             return Ok(WakeOutcome::Skipped);
         }
-        if now >= slot + routine.kind.window() {
+        if now >= slot + firing.window {
             return self
                 .hold(&resources, &firing, now, HoldReason::WindowPassed)
                 .await;
@@ -330,6 +357,11 @@ impl RoutineEngine {
             // say waits for a quiet moment.
             // Boxed: the read behind it is as large as a routine's turn.
             return Box::pin(self.fire_nudge(&resources, &firing, now)).await;
+        }
+        if routine.kind == RoutineKind::CommitmentVerdict {
+            // It looks before the gates too: a morning with nothing due
+            // sleeps, and only one with something to say waits its turn.
+            return Box::pin(self.fire_verdict(&resources, &firing, now)).await;
         }
         let who = Recipient {
             tenant_id: routine.tenant_id,
@@ -457,12 +489,21 @@ impl RoutineEngine {
                     CustomRun::AlreadyClaimed => WakeOutcome::Skipped,
                 }
             }
+            // Templated: it reports and records its own run.
+            #[cfg(feature = "client-groups")]
+            RoutineKind::GroupDigest => {
+                return self.fire_group_digest(resources, firing, now).await
+            }
+            // A build without groups runs no group routine.
+            #[cfg(not(feature = "client-groups"))]
+            RoutineKind::GroupDigest => return Ok(WakeOutcome::Stale),
             // The reaction to a landed workout fires at the landing; it has
             // no schedule, so no wake names it. The unusual-break routine
-            // reads before the gates, so its firing never reaches here.
-            RoutineKind::ActivityLanded | RoutineKind::BaselineNudge => {
-                return Ok(WakeOutcome::Stale)
-            }
+            // and the commitment verdict read before the gates, so their
+            // firing never reaches here.
+            RoutineKind::ActivityLanded
+            | RoutineKind::BaselineNudge
+            | RoutineKind::CommitmentVerdict => return Ok(WakeOutcome::Stale),
         };
         let fired = matches!(outcome, WakeOutcome::Posted(_) | WakeOutcome::Withheld(_));
         match outcome {
@@ -513,7 +554,7 @@ impl RoutineEngine {
         );
         let deferrals = routine.deferrals + u32::from(counted);
         let until = firing.fire_at.max(now) + DEFER_STEP;
-        if (counted && deferrals > MAX_DEFERRALS) || until >= firing.slot + routine.kind.window() {
+        if (counted && deferrals > MAX_DEFERRALS) || until >= firing.slot + firing.window {
             return self.hold(resources, firing, now, reason).await;
         }
         let next = NextFiring {
@@ -582,11 +623,22 @@ impl RoutineEngine {
         now: Timestamp,
         fired: bool,
     ) -> AppResult<()> {
+        self.advance_after(resources, firing, now.max(firing.slot), now, fired)
+            .await
+    }
+
+    /// Move the routine to its first slot after `after`, at `now`, recording
+    /// that it fired when `fired`, and queue that slot's wake.
+    async fn advance_after(
+        &self,
+        resources: &ServerContext,
+        firing: &Firing<'_>,
+        after: Timestamp,
+        now: Timestamp,
+        fired: bool,
+    ) -> AppResult<()> {
         let routine = firing.routine;
-        let Some(schedule) = routine.schedule() else {
-            return Ok(());
-        };
-        let slot = schedule.next_after(&firing.zone, now.max(firing.slot));
+        let slot = firing.schedule.next_after(&firing.zone, after);
         let next = NextFiring {
             slot,
             fire: slot,

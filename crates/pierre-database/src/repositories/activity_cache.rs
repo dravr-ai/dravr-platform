@@ -476,7 +476,7 @@ pub trait ActivityCacheRepository: Send + Sync {
     /// provider, newest-served first, capped at `limit` rows.
     ///
     /// Cross-tenant, and deliberately so — the same exception
-    /// [`CommitmentRepository::due_commitments`](crate::repositories::CommitmentRepository::due_commitments)
+    /// [`CommitmentRepository::athletes_with_unfinished_commitments`](crate::repositories::CommitmentRepository::athletes_with_unfinished_commitments)
     /// takes. An admin asking "has any athlete's capture stopped" cannot ask
     /// it one tenant at a time: the tenants worth asking about are exactly the
     /// ones nobody thought to check. Each row carries its own `tenant_id`

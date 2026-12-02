@@ -1,11 +1,12 @@
 // ABOUTME: Commitment sweep end to end — counts real cached activities, labels met/partial/missed, reports once
-// ABOUTME: Pins the two guards that decide when NOT to speak: data freshness and the per-athlete cadence cap
+// ABOUTME: Pins the two guards that decide when NOT to speak: data freshness and one verdict per athlete per day
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Drives `commitment_sweep::tick` against a real database and a real activity
-//! cache. Every assertion is on content — a sweep that silently returned
+//! Drives `commitment_sweep::athlete_pass`, what the routine engine runs for
+//! an athlete each morning, against a real database and a real activity
+//! cache. When the pass runs is the engine's (`routine_commitment_test`). Every assertion is on content — a sweep that silently returned
 //! nothing would fail each of these, which an `is_ok()` check would not.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -19,11 +20,14 @@ use tokio::time::timeout;
 
 use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_core::errors::AppResult;
 use pierre_core::models::{Activity, ActivityBuilder, SportType, TenantId};
 use pierre_database::backends::factory::Database;
 use pierre_database::RepositoryRegistry;
 use pierre_memory::commitments::{Commitment, CommitmentOutcome, CommitmentStatus};
-use pierre_services::commitment_sweep::{tick, ActivityRefresher, CommitmentReporter};
+use pierre_services::commitment_sweep::{
+    athlete_pass, ActivityRefresher, CommitmentReporter, Next, SweepOutcome, VerdictDay,
+};
 use uuid::Uuid;
 
 use crate::db_fixtures;
@@ -146,6 +150,41 @@ impl ActivityRefresher for StuckForOne {
     }
 }
 
+/// The day's claim every pass here runs under: the UTC day of `now`, filed
+/// under one routine.
+const ROUTINE: &str = "the-athletes-verdict-routine";
+
+/// One pass for `user` at `now`: what their verdict routine runs each
+/// morning. What it counted, labeled, delivered and held.
+async fn tick(
+    repos: &RepositoryRegistry,
+    reporter: Option<&dyn CommitmentReporter>,
+    refresher: Option<&dyn ActivityRefresher>,
+    tenant: TenantId,
+    user: Uuid,
+    now: Timestamp,
+) -> AppResult<SweepOutcome> {
+    Ok(pass(repos, reporter, refresher, tenant, user, now).await?.0)
+}
+
+/// One pass for `user` at `now`, and what it leaves the engine to do next.
+async fn pass(
+    repos: &RepositoryRegistry,
+    reporter: Option<&dyn CommitmentReporter>,
+    refresher: Option<&dyn ActivityRefresher>,
+    tenant: TenantId,
+    user: Uuid,
+    now: Timestamp,
+) -> AppResult<(SweepOutcome, Next)> {
+    let since = now.utc_date().and_hms(0, 0, 0).unwrap().and_utc().unwrap();
+    let day = VerdictDay {
+        since,
+        subject: ROUTINE,
+    };
+    let ran = athlete_pass(repos, reporter, refresher, tenant, user, day, now).await?;
+    Ok((ran.outcome, ran.next))
+}
+
 /// A commitment whose window ran from `days_ago` to one hour ago.
 fn closed_window_commitment(
     tenant: TenantId,
@@ -229,7 +268,9 @@ async fn three_of_three_is_met_and_reaches_the_athlete() {
     .await;
 
     let reporter = RecordingReporter::open();
-    let outcome = tick(&repos, Some(&reporter), None, now, 50).await.unwrap();
+    let outcome = tick(&repos, Some(&reporter), None, tenant, user, now)
+        .await
+        .unwrap();
 
     assert_eq!(outcome.scanned, 1);
     assert_eq!(outcome.labeled, 1, "the due commitment was counted");
@@ -264,7 +305,9 @@ async fn two_of_three_is_partial_and_carries_both_numbers() {
     .await;
 
     let reporter = RecordingReporter::open();
-    let outcome = tick(&repos, Some(&reporter), None, now, 50).await.unwrap();
+    let outcome = tick(&repos, Some(&reporter), None, tenant, user, now)
+        .await
+        .unwrap();
     assert_eq!(outcome.labeled, 1);
     assert_eq!(outcome.reported, 1);
 
@@ -298,7 +341,9 @@ async fn the_wrong_sport_does_not_count() {
     .await;
 
     let reporter = RecordingReporter::open();
-    let outcome = tick(&repos, Some(&reporter), None, now, 50).await.unwrap();
+    let outcome = tick(&repos, Some(&reporter), None, tenant, user, now)
+        .await
+        .unwrap();
     assert_eq!(outcome.labeled, 1);
     assert_eq!(
         reporter.delivered()[0].outcome,
@@ -328,7 +373,9 @@ async fn a_sport_agnostic_commitment_counts_anything() {
     .await;
 
     let reporter = RecordingReporter::open();
-    tick(&repos, Some(&reporter), None, now, 50).await.unwrap();
+    tick(&repos, Some(&reporter), None, tenant, user, now)
+        .await
+        .unwrap();
     assert_eq!(
         reporter.delivered()[0].outcome,
         Some(CommitmentOutcome::Met)
@@ -347,9 +394,16 @@ async fn a_cold_cache_defers_instead_of_accusing() {
     // No activities seeded at all: the athlete may well have run three times
     // and simply not opened the app since. Nothing has proven a miss.
     let reporter = RecordingReporter::open();
-    let outcome = tick(&repos, Some(&reporter), None, Timestamp::now(), 50)
-        .await
-        .unwrap();
+    let outcome = tick(
+        &repos,
+        Some(&reporter),
+        None,
+        tenant,
+        user,
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(outcome.scanned, 1);
     assert_eq!(outcome.deferred, 1, "held for the data to catch up");
@@ -363,7 +417,12 @@ async fn a_cold_cache_defers_instead_of_accusing() {
     // Still open, so a later sweep will try again.
     let due = repos
         .commitments
-        .due_commitments(Timestamp::now().epoch_seconds(), 50)
+        .due_commitments_of(
+            &tenant.to_string(),
+            &user.to_string(),
+            Timestamp::now().epoch_seconds(),
+            50,
+        )
         .await
         .unwrap();
     assert_eq!(due.len(), 1);
@@ -382,9 +441,16 @@ async fn a_deferral_that_never_resolves_expires_rather_than_blocking() {
     repos.commitments.insert_commitment(&c).await.unwrap();
 
     let reporter = RecordingReporter::open();
-    let outcome = tick(&repos, Some(&reporter), None, Timestamp::now(), 50)
-        .await
-        .unwrap();
+    let outcome = tick(
+        &repos,
+        Some(&reporter),
+        None,
+        tenant,
+        user,
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(outcome.expired, 1);
     assert_eq!(outcome.labeled, 0);
@@ -392,7 +458,12 @@ async fn a_deferral_that_never_resolves_expires_rather_than_blocking() {
     assert_eq!(
         repos
             .commitments
-            .due_commitments(Timestamp::now().epoch_seconds(), 50)
+            .due_commitments_of(
+                &tenant.to_string(),
+                &user.to_string(),
+                Timestamp::now().epoch_seconds(),
+                50,
+            )
             .await
             .unwrap(),
         []
@@ -400,7 +471,7 @@ async fn a_deferral_that_never_resolves_expires_rather_than_blocking() {
 }
 
 #[tokio::test]
-async fn a_closed_route_holds_the_verdict_for_the_next_tick() {
+async fn a_closed_route_holds_the_verdict_for_the_next_pass() {
     let (db, user, tenant) = fixture().await;
     let repos: Arc<RepositoryRegistry> = Arc::clone(db.repositories());
 
@@ -417,14 +488,16 @@ async fn a_closed_route_holds_the_verdict_for_the_next_tick() {
 
     // Every window shut — WhatsApp outside its 24h re-engagement window, say.
     let shut = RecordingReporter::closed();
-    let first = tick(&repos, Some(&shut), None, now, 50).await.unwrap();
+    let first = tick(&repos, Some(&shut), None, tenant, user, now)
+        .await
+        .unwrap();
     assert_eq!(first.labeled, 1, "the verdict was still computed");
     assert_eq!(first.reported, 0);
     assert_eq!(first.held, 1, "and held rather than burned");
 
     // The athlete says something; the window reopens; the next tick delivers.
     let open = RecordingReporter::open();
-    let second = tick(&repos, Some(&open), None, Timestamp::now(), 50)
+    let second = tick(&repos, Some(&open), None, tenant, user, Timestamp::now())
         .await
         .unwrap();
     assert_eq!(second.scanned, 0, "nothing new was due");
@@ -435,8 +508,11 @@ async fn a_closed_route_holds_the_verdict_for_the_next_tick() {
     );
 }
 
+/// One verdict per athlete per local day (Phil, 2026-11-28): two promises
+/// closing together reach the athlete on two mornings, and a second pass the
+/// same day says nothing more.
 #[tokio::test]
-async fn the_cadence_cap_stops_two_verdicts_landing_at_once() {
+async fn one_verdict_a_day_stops_two_verdicts_landing_at_once() {
     let (db, user, tenant) = fixture().await;
     let repos: Arc<RepositoryRegistry> = Arc::clone(db.repositories());
 
@@ -456,7 +532,9 @@ async fn the_cadence_cap_stops_two_verdicts_landing_at_once() {
     .await;
 
     let reporter = RecordingReporter::open();
-    let outcome = tick(&repos, Some(&reporter), None, now, 50).await.unwrap();
+    let (outcome, next) = pass(&repos, Some(&reporter), None, tenant, user, now)
+        .await
+        .unwrap();
 
     assert_eq!(outcome.labeled, 2, "both were counted");
     assert_eq!(
@@ -465,11 +543,54 @@ async fn the_cadence_cap_stops_two_verdicts_landing_at_once() {
     );
     assert_eq!(outcome.held, 1);
     assert_eq!(reporter.delivered().len(), 1);
+    assert!(
+        matches!(next, Next::Reported { ref route } if route == "telegram"),
+        "bug: a pass that delivered a verdict does not say so: {next:?}"
+    );
 
     // The held one is still labeled and waiting, not lost.
-    let pending = repos.commitments.unreported_commitments(50).await.unwrap();
+    let pending = repos
+        .commitments
+        .unreported_commitments_of(&tenant.to_string(), &user.to_string(), 50)
+        .await
+        .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].status, CommitmentStatus::Labeled);
+
+    // A second pass the same day: the day already had its verdict.
+    let (again, next) = pass(&repos, Some(&reporter), None, tenant, user, now)
+        .await
+        .unwrap();
+    assert_eq!(
+        (again.reported, again.held, reporter.delivered().len()),
+        (0, 1, 1),
+        "bug: a second verdict reached the athlete the same day: {again:?}"
+    );
+    assert_eq!(
+        next,
+        Next::NothingDue { next_due: None },
+        "bug: a verdict waiting for another day is not left for the next morning"
+    );
+
+    // The next day it goes out, and nothing is left.
+    let tomorrow = now + Elapsed::days(1);
+    let (second, next) = pass(&repos, Some(&reporter), None, tenant, user, tomorrow)
+        .await
+        .unwrap();
+    assert_eq!(
+        (second.reported, reporter.delivered().len()),
+        (1, 2),
+        "bug: the second verdict did not go out the next day: {second:?}"
+    );
+    assert!(matches!(next, Next::Reported { .. }), "{next:?}");
+    let (rest, next) = pass(&repos, Some(&reporter), None, tenant, user, tomorrow)
+        .await
+        .unwrap();
+    assert_eq!(
+        (rest.scanned, rest.reported, next),
+        (0, 0, Next::Done),
+        "bug: an athlete with nothing left open or labeled is not done"
+    );
 }
 
 #[tokio::test]
@@ -489,19 +610,23 @@ async fn a_sweep_with_no_reporter_still_counts_and_ages_out() {
     .await;
 
     // A build with no messaging rail compiled in.
-    let outcome = tick(&repos, None, None, now, 50).await.unwrap();
+    let outcome = tick(&repos, None, None, tenant, user, now).await.unwrap();
     assert_eq!(outcome.labeled, 1);
     assert_eq!(outcome.reported, 0);
     assert_eq!(outcome.held, 1);
 
     // Much later, with still nothing able to deliver, the verdict ages out
     // instead of queueing forever.
-    let stale = tick(&repos, None, None, now + Elapsed::days(8), 50)
+    let stale = tick(&repos, None, None, tenant, user, now + Elapsed::days(8))
         .await
         .unwrap();
     assert_eq!(stale.expired, 1);
     assert_eq!(
-        repos.commitments.unreported_commitments(50).await.unwrap(),
+        repos
+            .commitments
+            .unreported_commitments_of(&tenant.to_string(), &user.to_string(), 50)
+            .await
+            .unwrap(),
         []
     );
 }
@@ -528,7 +653,7 @@ async fn a_cold_cache_is_warmed_by_the_refresh_and_the_verdict_lands() {
     );
 
     let reporter = RecordingReporter::open();
-    let first = tick(&repos, Some(&reporter), Some(&refresher), now, 50)
+    let first = tick(&repos, Some(&reporter), Some(&refresher), tenant, user, now)
         .await
         .unwrap();
     assert_eq!(first.deferred, 1, "the cold window was not read as a miss");
@@ -552,8 +677,9 @@ async fn a_cold_cache_is_warmed_by_the_refresh_and_the_verdict_lands() {
         &repos,
         Some(&reporter),
         Some(&refresher),
+        tenant,
+        user,
         Timestamp::now(),
-        50,
     )
     .await
     .unwrap();
@@ -585,8 +711,9 @@ async fn a_refresh_that_finds_nothing_lets_missed_land_instead_of_expiring() {
         &repos,
         Some(&reporter),
         Some(&refresher),
+        tenant,
+        user,
         Timestamp::now(),
-        50,
     )
     .await
     .unwrap();
@@ -597,8 +724,9 @@ async fn a_refresh_that_finds_nothing_lets_missed_land_instead_of_expiring() {
         &repos,
         Some(&reporter),
         Some(&refresher),
+        tenant,
+        user,
         Timestamp::now(),
-        50,
     )
     .await
     .unwrap();
@@ -633,7 +761,7 @@ async fn a_fresh_met_count_requests_no_refresh() {
 
     let refresher = WarmingRefresher::returning(Arc::clone(&repos), Vec::new());
     let reporter = RecordingReporter::open();
-    let outcome = tick(&repos, Some(&reporter), Some(&refresher), now, 50)
+    let outcome = tick(&repos, Some(&reporter), Some(&refresher), tenant, user, now)
         .await
         .unwrap();
 
@@ -656,9 +784,16 @@ async fn a_future_window_is_left_alone() {
     repos.commitments.insert_commitment(&c).await.unwrap();
 
     let reporter = RecordingReporter::open();
-    let outcome = tick(&repos, Some(&reporter), None, Timestamp::now(), 50)
-        .await
-        .unwrap();
+    let outcome = tick(
+        &repos,
+        Some(&reporter),
+        None,
+        tenant,
+        user,
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(outcome.scanned, 0, "the week is not over yet");
     assert_eq!(outcome.labeled, 0);
@@ -708,9 +843,16 @@ async fn a_ride_held_live_and_in_the_export_counts_once() {
     }
 
     let reporter = RecordingReporter::open();
-    let outcome = tick(&repos, Some(&reporter), None, Timestamp::now(), 50)
-        .await
-        .unwrap();
+    let outcome = tick(
+        &repos,
+        Some(&reporter),
+        None,
+        tenant,
+        user,
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(outcome.labeled, 1, "{outcome:?}");
     let delivered = reporter.delivered();
@@ -727,9 +869,9 @@ async fn a_ride_held_live_and_in_the_export_counts_once() {
     );
 }
 
-/// One athlete whose refresh hangs must not stall the batch: the sweep cuts
-/// that refresh at its timeout, keeps the row deferred, and still refreshes
-/// the next athlete inside the same tick.
+/// One athlete whose refresh hangs must not stall the others: their pass
+/// cuts that refresh at its timeout and keeps the row deferred, and the next
+/// athlete's pass still refreshes.
 #[tokio::test]
 async fn a_stuck_refresh_is_cut_and_the_next_athlete_is_still_refreshed() {
     let db = create_test_db().await;
@@ -750,29 +892,38 @@ async fn a_stuck_refresh_is_cut_and_the_next_athlete_is_still_refreshed() {
         stuck: stuck_user,
     };
     let reporter = RecordingReporter::open();
-    let swept = tick(
-        &repos,
-        Some(&reporter),
-        Some(&refresher),
-        Timestamp::now(),
-        50,
-    );
-    let outcome = timeout(Duration::from_secs(30), swept)
-        .await
-        .expect("bug: a stuck refresh stalled the sweep tick")
-        .unwrap();
+    let mut outcomes = Vec::new();
+    for (t, u) in [(stuck_tenant, stuck_user), (tenant, user)] {
+        let swept = tick(
+            &repos,
+            Some(&reporter),
+            Some(&refresher),
+            t,
+            u,
+            Timestamp::now(),
+        );
+        let outcome = timeout(Duration::from_secs(30), swept)
+            .await
+            .expect("bug: a stuck refresh stalled the athlete's pass")
+            .unwrap();
+        outcomes.push(outcome);
+    }
+    let (stuck, healthy) = (outcomes[0], outcomes[1]);
 
     assert_eq!(
-        outcome.deferred, 2,
-        "both cold windows deferred: {outcome:?}"
+        (stuck.deferred, healthy.deferred),
+        (1, 1),
+        "both cold windows deferred: {outcomes:?}"
     );
     assert_eq!(
-        outcome.refreshes_cut, 1,
-        "bug: the stuck refresh was not cut: {outcome:?}"
+        (stuck.refreshes_cut, stuck.refreshes),
+        (1, 0),
+        "bug: the stuck refresh was not cut: {stuck:?}"
     );
     assert_eq!(
-        outcome.refreshes, 1,
-        "bug: the stuck athlete kept the next one from being refreshed: {outcome:?}"
+        (healthy.refreshes_cut, healthy.refreshes),
+        (0, 1),
+        "bug: the stuck athlete kept the next one from being refreshed: {healthy:?}"
     );
     let requests = refresher.warming.requests();
     assert_eq!(

@@ -78,6 +78,28 @@ pub const BASELINE_NUDGE_HOUR: u32 = 9;
 /// morning's count told in the afternoon is no longer that morning's.
 const BASELINE_NUDGE_WINDOW_HOURS: u32 = 3;
 
+/// The local hour an athlete's commitment verdict goes out at (carnet#1795).
+///
+/// A commitment's window closes at the end of the athlete's local day, so
+/// this is the first civil morning after it; and it is the first whole hour
+/// after the check-in's own [`CHECK_IN_HOUR`], so the two never race for the
+/// same minute and the check-in's turn has usually just read the athlete's
+/// data.
+pub const COMMITMENT_VERDICT_HOUR: u32 = 9;
+
+/// How long after its slot a commitment verdict may still go out: past the
+/// morning it waits for the next one.
+const COMMITMENT_VERDICT_WINDOW_HOURS: u32 = 3;
+
+/// The local hour a group's weekly digest lands at on Monday, in the group's
+/// own zone (carnet#1795).
+pub const GROUP_DIGEST_HOUR: u32 = 8;
+
+/// How long after its Monday slot a group's weekly digest may still go out:
+/// until 20:00, so nothing is posted in the evening or at night. A Monday
+/// missed past it is not made up later that week.
+const GROUP_DIGEST_WINDOW_HOURS: u32 = 12;
+
 /// How long after its slot a routine built with the agent may still go out.
 /// Shorter than a built-in's: one set for 23:00 and held back by quiet hours
 /// is dropped before 01:00 instead of posting in the middle of the night.
@@ -126,16 +148,30 @@ pub enum RoutineKind {
     /// than any before it. It exists only once its owner turned it on from
     /// its card, and its active row is their consent ([`BaselineGrant`]).
     BaselineNudge,
+    /// A coaching group's weekly digest (carnet#1795): one per group
+    /// ([`RoutineScope::Group`]), on Monday in the group's own zone. Its
+    /// text is written by the platform from the members' week, never by a
+    /// model turn; the engine decides only when.
+    GroupDigest,
+    /// The verdict on an athlete's commitments (carnet#1795): every morning
+    /// while they hold one still open or labeled, their due commitments are
+    /// counted against what they recorded and at most one verdict is sent.
+    /// Its text is written by the platform from the counts, never by a model
+    /// turn. It exists from the athlete's first commitment and rests,
+    /// paused, while they hold none.
+    CommitmentVerdict,
 }
 
 impl RoutineKind {
     /// Every kind.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::CheckIn,
         Self::MorningBrief,
         Self::Custom,
         Self::ActivityLanded,
         Self::BaselineNudge,
+        Self::GroupDigest,
+        Self::CommitmentVerdict,
     ];
 
     /// The stored spelling. Persisted: rows carry it, so it never changes.
@@ -147,6 +183,8 @@ impl RoutineKind {
             Self::Custom => "custom",
             Self::ActivityLanded => "activity_landed",
             Self::BaselineNudge => "baseline_nudge",
+            Self::GroupDigest => "group_digest",
+            Self::CommitmentVerdict => "commitment_verdict",
         }
     }
 
@@ -168,17 +206,23 @@ impl RoutineKind {
             Self::Custom => Elapsed::hours(i64::from(CUSTOM_WINDOW_HOURS)),
             Self::ActivityLanded => Elapsed::ZERO,
             Self::BaselineNudge => Elapsed::hours(i64::from(BASELINE_NUDGE_WINDOW_HOURS)),
+            Self::GroupDigest => Elapsed::hours(i64::from(GROUP_DIGEST_WINDOW_HOURS)),
+            Self::CommitmentVerdict => Elapsed::hours(i64::from(COMMITMENT_VERDICT_WINDOW_HOURS)),
         }
     }
 
-    /// Whether its owner sees it among their routines. The landing reaction
-    /// is not listed: it has no control of its own, the check-in cadence and
-    /// the admin setting decide it.
+    /// Whether its owner sees it among their routines.
+    ///
+    /// The landing reaction is not listed: it has no control of its own, the
+    /// check-in cadence and the admin setting decide it. Nor is a group's
+    /// weekly digest: the group's digest mode is its control. Nor is the
+    /// commitment verdict: making and retracting a commitment are its
+    /// controls, and a pause would be one the athlete does not have today.
     #[must_use]
     pub const fn listed_to_owner(self) -> bool {
         match self {
             Self::CheckIn | Self::MorningBrief | Self::Custom | Self::BaselineNudge => true,
-            Self::ActivityLanded => false,
+            Self::ActivityLanded | Self::GroupDigest | Self::CommitmentVerdict => false,
         }
     }
 }
@@ -200,11 +244,14 @@ pub enum RoutineScope {
     Athlete,
     /// Its owner (a coach), about every athlete they coach.
     Roster,
+    /// A coaching group: the routine's [`Routine::group`]. It speaks to the
+    /// group, on the group's own clock; its owner is the group's.
+    Group,
 }
 
 impl RoutineScope {
     /// Every scope.
-    pub const ALL: [Self; 3] = [Self::Me, Self::Athlete, Self::Roster];
+    pub const ALL: [Self; 4] = [Self::Me, Self::Athlete, Self::Roster, Self::Group];
 
     /// The stored spelling. Persisted: rows carry it, so it never changes.
     #[must_use]
@@ -213,6 +260,7 @@ impl RoutineScope {
             Self::Me => "me",
             Self::Athlete => "athlete",
             Self::Roster => "roster",
+            Self::Group => "group",
         }
     }
 
@@ -489,6 +537,9 @@ pub struct Routine {
     /// The athlete an [`RoutineScope::Athlete`] routine is about; `None`
     /// otherwise.
     pub subject: Option<Uuid>,
+    /// The coaching group a [`RoutineScope::Group`] routine belongs to;
+    /// `None` otherwise.
+    pub group: Option<Uuid>,
     /// What a routine built with the agent runs; `None` for a built-in kind.
     pub custom: Option<CustomRoutine>,
 }
@@ -726,6 +777,97 @@ mod tests {
             RoutineKind::BaselineNudge.listed_to_owner(),
             "bug: the unusual-break routine is hidden from the owner who must be able to stop it"
         );
+    }
+
+    #[test]
+    fn a_group_digest_reads_back_its_stored_spellings_and_stays_out_of_the_list() {
+        // Persisted: rows carry both spellings, and dravr-contremaitre's
+        // routine events name them.
+        assert_eq!(
+            (
+                RoutineKind::parse("group_digest"),
+                RoutineScope::parse("group")
+            ),
+            (Some(RoutineKind::GroupDigest), Some(RoutineScope::Group)),
+            "bug: a group's digest row no longer reads as one"
+        );
+        assert_eq!(
+            (
+                RoutineKind::GroupDigest.as_str(),
+                RoutineScope::Group.as_str()
+            ),
+            ("group_digest", "group"),
+            "bug: a stored spelling changed under rows that carry it"
+        );
+        assert!(
+            !RoutineKind::GroupDigest.listed_to_owner(),
+            "bug: a group's digest is listed among its owner's routines, with a pause the group's digest mode does not know"
+        );
+    }
+
+    #[test]
+    fn a_commitment_verdict_reads_back_its_stored_spelling_and_stays_out_of_the_list() {
+        // Persisted: rows carry this spelling, and dravr-contremaitre's
+        // routine events name it.
+        assert_eq!(
+            RoutineKind::parse("commitment_verdict"),
+            Some(RoutineKind::CommitmentVerdict),
+            "bug: a verdict row no longer reads as one"
+        );
+        assert_eq!(
+            RoutineKind::CommitmentVerdict.as_str(),
+            "commitment_verdict",
+            "bug: the stored spelling changed under rows that carry it"
+        );
+        assert!(
+            !RoutineKind::CommitmentVerdict.listed_to_owner(),
+            "bug: the verdict routine is listed, with a pause the athlete does not have"
+        );
+    }
+
+    #[test]
+    fn a_commitment_verdict_is_a_morning_matter() -> TestResult {
+        let zone = montreal()?;
+        let daily =
+            Schedule::try_new(Weekdays::EVERY_DAY, COMMITMENT_VERDICT_HOUR).ok_or("no schedule")?;
+        let window = RoutineKind::CommitmentVerdict.window();
+        assert_eq!(
+            daily.current_or_next(&zone, local(&zone, 2026, 11, 24, 11, 59)?, window),
+            Some(local(&zone, 2026, 11, 24, 9, 0)?),
+            "bug: a 09:00 verdict is no longer open at 11:59"
+        );
+        assert_eq!(
+            daily.current_or_next(&zone, local(&zone, 2026, 11, 24, 12, 0)?, window),
+            Some(local(&zone, 2026, 11, 25, 9, 0)?),
+            "bug: a 09:00 verdict is still open at noon"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_group_digest_due_at_eight_on_monday_is_open_until_twenty() -> TestResult {
+        let zone = montreal()?;
+        let monday = Schedule::try_new(Weekdays::of(&[Weekday::Mon]), GROUP_DIGEST_HOUR)
+            .ok_or("no schedule")?;
+        let window = RoutineKind::GroupDigest.window();
+        // Monday 2026-11-30.
+        let slot = local(&zone, 2026, 11, 30, 8, 0)?;
+        assert_eq!(
+            monday.current_or_next(&zone, local(&zone, 2026, 11, 30, 19, 59)?, window),
+            Some(slot),
+            "bug: a Monday digest is no longer open at 19:59"
+        );
+        assert_eq!(
+            monday.current_or_next(&zone, local(&zone, 2026, 11, 30, 20, 0)?, window),
+            Some(local(&zone, 2026, 12, 7, 8, 0)?),
+            "bug: a Monday digest is still open at 20:00, or is caught up later that week"
+        );
+        assert_eq!(
+            monday.current_or_next(&zone, local(&zone, 2026, 12, 1, 10, 0)?, window),
+            Some(local(&zone, 2026, 12, 7, 8, 0)?),
+            "bug: a Tuesday morning makes up a missed Monday"
+        );
+        Ok(())
     }
 
     #[test]

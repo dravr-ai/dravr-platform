@@ -709,6 +709,7 @@ mod tests {
             last_fired_at: None,
             brief: BriefSettings::default(),
             subject: None,
+            group: None,
             custom: Some(custom),
         }
     }

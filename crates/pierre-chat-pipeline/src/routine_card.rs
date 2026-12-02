@@ -493,6 +493,8 @@ impl Base {
                 (RoutineScope::Me, _) => Some(About::Me),
                 (RoutineScope::Roster, _) => Some(About::Roster),
                 (RoutineScope::Athlete, subject) => subject.map(About::Athlete),
+                // A group's routine is the platform's own: never redrafted.
+                (RoutineScope::Group, _) => None,
             },
         }
     }

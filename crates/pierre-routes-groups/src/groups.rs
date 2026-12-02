@@ -503,7 +503,7 @@ impl GroupRoutes {
 
         let can_create = is_tenant_admin || policy_permits_group_creation(&policy).is_ok();
 
-        // The tier flag the digest scheduler gates on, resolved from the
+        // The tier flag the weekly digest is gated on, resolved from the
         // tenant's own plan so the clients paint the server's decision.
         let plan = resources.repos().tenants.get_by_id(tenant_id).await?.plan;
         let weekly_digest = tier_enables_digest(&plan);

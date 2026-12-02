@@ -145,6 +145,7 @@ pub mod grant_member_reads;
 pub mod group_chat_connect;
 /// Shared statements for a group's weekly digest lease, run by the coaching-group repository body.
 pub(crate) mod group_digest_sql;
+pub use group_digest_sql::DigestClaim;
 /// Shared statements for group invites, run by the coaching-group repository body.
 pub(crate) mod group_invite_sql;
 /// Shared statements for group memberships, run by the coaching-group repository body.
@@ -472,8 +473,8 @@ pub use routine_consent::{
 };
 pub use routine_runs::{ListedItem, NewRoutineRun, RoutineRunRepository};
 pub use routines::{
-    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NextFiring, RoutineChange,
-    RoutineRepository,
+    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NewGroupRoutine, NextFiring,
+    RoutineChange, RoutineRepository,
 };
 pub use security::*;
 pub use seeder::*;

@@ -111,7 +111,7 @@ SURFACES=(
   "crates/pierre-server/src/services/ops_slack.rs|server Slack client"
   # Timers that fan out to many athletes or groups at once.
   "crates/pierre-services/src/notification_digest_scheduler.rs|notification digest scheduler"
-  "crates/pierre-routes-groups/src/group_digest_scheduler.rs|group digest scheduler"
+  "crates/pierre-routes-groups/src/group_digest.rs|group weekly digest"
   "crates/pierre-server/src/services/group_chat_poster.rs|group chat poster"
 )
 

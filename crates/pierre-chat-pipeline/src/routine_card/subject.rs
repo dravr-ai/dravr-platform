@@ -313,6 +313,8 @@ async fn named(
     match (scope, name) {
         (Some(RoutineScope::Roster), _) => roster(repos, coach).await,
         (Some(RoutineScope::Me), _) | (None, None) => Ok(Ok(Resolved::me())),
+        // No block names a group: the parser reads no such scope.
+        (Some(RoutineScope::Group), _) => Ok(Err(AboutRefusal::Missing)),
         (Some(RoutineScope::Athlete), None) => Ok(Err(match roster_access(repos, coach).await? {
             RosterAccess::Granted(_) => AboutRefusal::Missing,
             RosterAccess::NoCoachAccess(_) | RosterAccess::NotACoach => AboutRefusal::NoRoster,

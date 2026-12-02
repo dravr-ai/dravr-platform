@@ -244,7 +244,7 @@ pub struct GroupPermissionsResponse {
     pub policy: String,
     /// Whether the tenant's plan tier enables the weekly digest — the same
     /// [`GroupFeatureFlags::weekly_digest`](pierre_groups::strategies::tier::GroupFeatureFlags::weekly_digest)
-    /// read that decides which tenants the digest scheduler sweeps. The group
+    /// read that decides which tenants' groups get a weekly digest. The group
     /// detail surfaces render the weekly report and health flags off this
     /// flag instead of deriving a tier of their own.
     pub weekly_digest: bool,

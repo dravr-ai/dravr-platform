@@ -15,6 +15,18 @@
 //! | check-in, morning brief, custom, unusual breaks (schedule) | wait | wait | any surface | held |
 //! | the landing reaction (activity) | skip | skip | where it would land | exempt |
 //! | custom (activity) | skip | skip | where it would land | held |
+//! | a group's weekly digest (schedule) | pass | pass | not read | exempt |
+//! | a commitment verdict (schedule) | wait | wait | any surface | exempt |
+//!
+//! A group's digest speaks to a room and to its managers, not to one person:
+//! a room has no quiet hours and somebody is always writing in it, and each
+//! manager's copy goes through the notification service under their own
+//! preferences. Its Monday daytime window is what keeps it out of the night.
+//!
+//! A commitment verdict is one the athlete asked to be held to, and at most
+//! one arrives a day: the cap never holds it, or a verdict behind a check-in
+//! and a landing reaction would slip a day at a time toward its expiry. It
+//! still counts as one of the day's unprompted posts.
 //!
 //! A scheduled firing has a slot it can wait inside. A firing an activity
 //! caused has none: the moment is the landing, so a caught one is skipped and
@@ -52,10 +64,12 @@ pub enum DailyCap {
 /// What each gate does to one firing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GatePolicy {
-    /// What the recipient's quiet hours do.
-    pub quiet_hours: WhenCaught,
-    /// What a conversation the recipient is in does.
-    pub conversation: WhenCaught,
+    /// What the recipient's quiet hours do; `None` when they are not read:
+    /// the gate does not apply to the firing.
+    pub quiet_hours: Option<WhenCaught>,
+    /// What a conversation the recipient is in does; `None` when none is
+    /// looked for.
+    pub conversation: Option<WhenCaught>,
     /// Where that conversation is looked for.
     pub reach: ConversationReach,
     /// Whether the daily cap applies.
@@ -96,24 +110,47 @@ impl RoutineKind {
     #[must_use]
     pub const fn gates(self, trigger: TriggerKind) -> GatePolicy {
         match trigger {
-            TriggerKind::Schedule => GatePolicy {
-                quiet_hours: WhenCaught::Defer,
-                conversation: WhenCaught::Defer,
-                reach: ConversationReach::AnySurface,
-                cap: DailyCap::Held,
+            TriggerKind::Schedule => match self {
+                // It is not one person's post: no gate of its owner applies,
+                // and it counts toward nobody's day.
+                Self::GroupDigest => GatePolicy {
+                    quiet_hours: None,
+                    conversation: None,
+                    reach: ConversationReach::AnySurface,
+                    cap: DailyCap::Exempt,
+                },
+                Self::CommitmentVerdict => GatePolicy {
+                    quiet_hours: Some(WhenCaught::Defer),
+                    conversation: Some(WhenCaught::Defer),
+                    reach: ConversationReach::AnySurface,
+                    cap: DailyCap::Exempt,
+                },
+                Self::CheckIn
+                | Self::MorningBrief
+                | Self::Custom
+                | Self::ActivityLanded
+                | Self::BaselineNudge => GatePolicy {
+                    quiet_hours: Some(WhenCaught::Defer),
+                    conversation: Some(WhenCaught::Defer),
+                    reach: ConversationReach::AnySurface,
+                    cap: DailyCap::Held,
+                },
             },
             TriggerKind::ActivityLanded => GatePolicy {
-                quiet_hours: WhenCaught::Skip,
-                conversation: WhenCaught::Skip,
+                quiet_hours: Some(WhenCaught::Skip),
+                conversation: Some(WhenCaught::Skip),
                 reach: ConversationReach::Destinations,
                 // The reaction's own frequency is an admin setting, one post
                 // a day or one per ride; a person's routines share the day's
                 // cap, or three of them would each post for every ride.
                 cap: match self {
                     Self::ActivityLanded => DailyCap::Exempt,
-                    Self::CheckIn | Self::MorningBrief | Self::Custom | Self::BaselineNudge => {
-                        DailyCap::Held
-                    }
+                    Self::CheckIn
+                    | Self::MorningBrief
+                    | Self::Custom
+                    | Self::BaselineNudge
+                    | Self::GroupDigest
+                    | Self::CommitmentVerdict => DailyCap::Held,
                 },
             },
         }
@@ -134,7 +171,7 @@ mod tests {
             let scheduled = kind.gates(TriggerKind::Schedule);
             assert_eq!(
                 (scheduled.quiet_hours, scheduled.conversation),
-                (WhenCaught::Defer, WhenCaught::Defer),
+                (Some(WhenCaught::Defer), Some(WhenCaught::Defer)),
                 "bug: a scheduled {kind} no longer waits for quiet hours or a conversation to end"
             );
             assert_eq!(
@@ -152,8 +189,8 @@ mod tests {
             assert_eq!(
                 (policy.quiet_hours, policy.conversation, policy.reach),
                 (
-                    WhenCaught::Skip,
-                    WhenCaught::Skip,
+                    Some(WhenCaught::Skip),
+                    Some(WhenCaught::Skip),
                     ConversationReach::Destinations
                 ),
                 "bug: {name} waits where it must be skipped, or reads every surface"
@@ -172,8 +209,8 @@ mod tests {
         assert_eq!(
             (policy.quiet_hours, policy.conversation, policy.reach),
             (
-                WhenCaught::Defer,
-                WhenCaught::Defer,
+                Some(WhenCaught::Defer),
+                Some(WhenCaught::Defer),
                 ConversationReach::AnySurface
             ),
             "bug: an unusual-break finding no longer waits for quiet hours or a conversation to end"
@@ -182,6 +219,35 @@ mod tests {
             policy.cap,
             DailyCap::Held,
             "bug: an unusual-break finding passes the day's cap of unprompted posts"
+        );
+    }
+
+    #[test]
+    fn a_commitment_verdict_waits_for_a_quiet_moment_and_passes_the_cap() {
+        let policy = RoutineKind::CommitmentVerdict.gates(TriggerKind::Schedule);
+        assert_eq!(
+            (policy.quiet_hours, policy.conversation, policy.reach),
+            (
+                Some(WhenCaught::Defer),
+                Some(WhenCaught::Defer),
+                ConversationReach::AnySurface
+            ),
+            "bug: a verdict no longer waits for quiet hours or a conversation to end"
+        );
+        assert_eq!(
+            policy.cap,
+            DailyCap::Exempt,
+            "bug: the daily cap holds a verdict the athlete asked to be held to"
+        );
+    }
+
+    #[test]
+    fn no_gate_of_its_owner_holds_a_groups_digest() {
+        let policy = RoutineKind::GroupDigest.gates(TriggerKind::Schedule);
+        assert_eq!(
+            (policy.quiet_hours, policy.conversation, policy.cap),
+            (None, None, DailyCap::Exempt),
+            "bug: a group's digest is held by its owner's quiet hours, conversation or daily cap"
         );
     }
 
