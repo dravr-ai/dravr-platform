@@ -5064,6 +5064,11 @@
       "privacyLink": "Política de privacidad de Garmin",
       "continue": "Continuar"
     },
+    "garminRelayConsent": {
+      "title": "Tus entrenamientos de Garmin",
+      "intro": "Los entrenamientos que registra un dispositivo Garmin y llegan a Dravr a través de este servicio necesitan tu consentimiento antes de que un agente de IA los lea. Puedes conectarte sin marcar la casilla y cambiarlo en cualquier momento en Privacidad y datos.",
+      "aiLabel": "Permitir que mi agente de IA lea los entrenamientos que registra mi dispositivo Garmin"
+    },
     "transferConsent": {
       "title": "Entrenamientos enviados a tus servicios",
       "blurb": "Algunos servicios pueden recibir los entrenamientos que planifica tu agente. Retirar el permiso detiene el envío al instante; nada más cambia.",

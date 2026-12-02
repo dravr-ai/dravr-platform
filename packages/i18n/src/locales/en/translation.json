@@ -5064,6 +5064,11 @@
       "privacyLink": "Garmin's privacy policy",
       "continue": "Continue"
     },
+    "garminRelayConsent": {
+      "title": "Your Garmin workouts",
+      "intro": "Workouts a Garmin device records that reach Dravr through this service need your consent before an AI agent reads them. You can connect without ticking the box and change it at any time in Privacy & Data.",
+      "aiLabel": "Let my AI agent read the workouts my Garmin device records"
+    },
     "transferConsent": {
       "title": "Workouts sent to your services",
       "blurb": "Some services can receive the workouts your agent plans. Withdrawing stops sending at once; nothing else changes.",

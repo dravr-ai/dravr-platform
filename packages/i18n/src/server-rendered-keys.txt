@@ -1090,6 +1090,9 @@ providers.garminConsent.privacyLink
 providers.garminConsent.title
 providers.garminConsent.transferHint
 providers.garminConsent.transferLabel
+providers.garminRelayConsent.aiLabel
+providers.garminRelayConsent.intro
+providers.garminRelayConsent.title
 providers.import.garmin.failure.not_an_export
 providers.import.garmin.inProgress
 providers.import.garmin.intro

@@ -5064,6 +5064,11 @@
       "privacyLink": "Datenschutzerklärung von Garmin",
       "continue": "Weiter"
     },
+    "garminRelayConsent": {
+      "title": "Deine Garmin-Trainings",
+      "intro": "Trainings, die ein Garmin-Gerät aufzeichnet und die über diesen Dienst zu Dravr gelangen, brauchen deine Einwilligung, bevor ein KI-Agent sie liest. Du kannst dich verbinden, ohne das Kästchen anzukreuzen, und das jederzeit unter Datenschutz & Daten ändern.",
+      "aiLabel": "Meinem KI-Agenten erlauben, die Trainings zu lesen, die mein Garmin-Gerät aufzeichnet"
+    },
     "transferConsent": {
       "title": "An deine Dienste gesendete Workouts",
       "blurb": "Manche Dienste können die Workouts empfangen, die dein Agent plant. Ein Widerruf stoppt das Senden sofort; sonst ändert sich nichts.",

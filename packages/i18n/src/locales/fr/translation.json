@@ -5064,6 +5064,11 @@
       "privacyLink": "Politique de confidentialité de Garmin",
       "continue": "Continuer"
     },
+    "garminRelayConsent": {
+      "title": "Tes entraînements Garmin",
+      "intro": "Les entraînements enregistrés par un appareil Garmin qui arrivent dans Dravr par ce service demandent ton consentement avant qu’un agent IA les lise. Tu peux te connecter sans cocher la case et changer d’avis en tout temps dans Confidentialité et données.",
+      "aiLabel": "Autoriser mon agent IA à lire les entraînements enregistrés par mon appareil Garmin"
+    },
     "transferConsent": {
       "title": "Entraînements envoyés à tes services",
       "blurb": "Certains services peuvent recevoir les entraînements que ton agent planifie. Retirer ton autorisation arrête l’envoi immédiatement; rien d’autre ne change.",
