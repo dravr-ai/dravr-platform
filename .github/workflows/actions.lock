@@ -248,6 +248,9 @@ workflows:
         - 'dorny/paths-filter@v4'
         - 'dtolnay/rust-toolchain@1.100.0'
         - 'oven-sh/setup-bun@v2'
+    '.github/workflows/smoke-route-search.yml':
+        - 'actions/checkout@v6'
+        - 'oven-sh/setup-bun@v2'
     '.github/workflows/terraform-artifacts.yml':
         - 'actions/checkout@v6'
         - 'actions/download-artifact@v4'
