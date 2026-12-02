@@ -32,10 +32,18 @@ fi
 echo "==== Route search smoke: discover_routes, running, Montréal 10 km ===="
 echo "  target: $PIERRE_SERVER_URL"
 
+# Gated on the SDK's own exit status before its output is read: a crash or a
+# timeout fails here with the SDK's stderr, rather than as a bare `set -e` exit.
+status=0
 printf '%s\n%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci-route-smoke","version":"1.0.0"}}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"discover_routes","arguments":{"latitude":45.5017,"longitude":-73.5673,"sport_type":"run","radius_meters":10000}}}' \
-  | timeout 120 node "$SDK_CLI" > "$OUT" 2> "$ERR"
+  | timeout 120 node "$SDK_CLI" > "$OUT" 2> "$ERR" || status=$?
+if [ "$status" -ne 0 ]; then
+    echo "❌ the SDK exited $status (124 = the 120 s timeout). SDK stderr tail:"
+    tail -n 15 "$ERR"
+    exit 1
+fi
 
 python3 - "$OUT" "$ERR" <<'PY'
 import json
