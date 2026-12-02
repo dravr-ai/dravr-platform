@@ -1588,8 +1588,8 @@ source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=2292be728fc
 
 [[package]]
 name = "dravr-enforme"
-version = "0.24.3"
-source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.24.3#2f8d27a84cc0c80cb6d6936bce9b73741f9fff06"
+version = "0.24.4"
+source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.24.4#f15311a107ba3f971f5b74ad2b29b537a279a603"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1653,8 +1653,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-sciotte"
-version = "5.1.1"
-source = "git+https://github.com/dravr-ai/dravr-sciotte.git?tag=v5.1.1#a06a31f9d7e42e3599ff086795d9738f9558e617"
+version = "5.2.0"
+source = "git+https://github.com/dravr-ai/dravr-sciotte.git?tag=v5.2.0#7397432a594cc165f842f3a306a1576aa8ef9d77"
 dependencies = [
  "async-trait",
  "dirs 6.0.0",
@@ -5261,7 +5261,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash 2.1.3",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5299,7 +5299,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "tracing",
  "windows-sys 0.61.2",
 ]
