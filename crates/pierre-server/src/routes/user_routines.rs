@@ -388,9 +388,11 @@ impl RoutineItem {
         let default_hour = match routine.kind {
             RoutineKind::MorningBrief => MORNING_BRIEF_HOUR,
             RoutineKind::BaselineNudge => BASELINE_NUDGE_HOUR,
-            RoutineKind::CheckIn | RoutineKind::Custom | RoutineKind::ActivityLanded => {
-                CHECK_IN_HOUR
-            }
+            // A group's digest is never listed; its hour is its group's.
+            RoutineKind::CheckIn
+            | RoutineKind::Custom
+            | RoutineKind::ActivityLanded
+            | RoutineKind::GroupDigest => CHECK_IN_HOUR,
         };
         let days = schedule.map_or(Weekdays::NONE, Schedule::days);
         Self {
@@ -696,11 +698,12 @@ async fn change_builtin(
             Ok(routine.clone())
         }
         // None is handed here: a custom routine and the unusual-break routine
-        // are changed by the service, and the reaction to a synced workout is
-        // never found for its owner.
-        RoutineKind::Custom | RoutineKind::ActivityLanded | RoutineKind::BaselineNudge => {
-            Err(AppError::not_found("Routine"))
-        }
+        // are changed by the service, and the reaction to a synced workout
+        // and a group's digest are never found for their owner.
+        RoutineKind::Custom
+        | RoutineKind::ActivityLanded
+        | RoutineKind::BaselineNudge
+        | RoutineKind::GroupDigest => Err(AppError::not_found("Routine")),
     }
 }
 
@@ -745,9 +748,10 @@ async fn pause_builtin(resources: &ServerContext, routine: &Routine) -> AppResul
                 .await?
                 .ok_or_else(|| AppError::not_found("Routine"))
         }
-        RoutineKind::Custom | RoutineKind::ActivityLanded | RoutineKind::BaselineNudge => {
-            Err(AppError::not_found("Routine"))
-        }
+        RoutineKind::Custom
+        | RoutineKind::ActivityLanded
+        | RoutineKind::BaselineNudge
+        | RoutineKind::GroupDigest => Err(AppError::not_found("Routine")),
     }
 }
 

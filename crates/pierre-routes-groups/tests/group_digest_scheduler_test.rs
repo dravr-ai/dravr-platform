@@ -1,4 +1,4 @@
-// ABOUTME: Verifies the weekly-digest scheduler's pure decisions: the tier flag, the local slot and its week,
+// ABOUTME: Verifies the weekly digest's pure decisions: the tier flag, the Monday slot on the group's clock and its week,
 // ABOUTME: the group's zone, the chat it posts into, and the language that chat reads the digest in.
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,15 +7,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
 
-use dravr_tronc::dates::{Timestamp, Zone};
+use dravr_tronc::dates::civil_clock::clock_date;
+use dravr_tronc::dates::{Timestamp, Weekday, Zone};
 use pierre_core::models::groups::{
     CoachingGroup, GroupChatConnection, GroupDigestMode, GroupRespondMode,
 };
 use pierre_core::models::messaging::ChannelType;
-use pierre_core::models::TenantId;
+use pierre_core::models::{RoutineKind, Schedule, TenantId, Weekdays, GROUP_DIGEST_HOUR};
 use pierre_groups::strategies::tier::tier_enables_digest;
-use pierre_routes_groups::group_digest_scheduler::{digest_room, plurality_locale, DigestRoom};
-use pierre_routes_groups::group_digest_slot::{due_week, group_zone};
+use pierre_routes_groups::group_digest::{digest_room, plurality_locale, DigestRoom};
+use pierre_routes_groups::group_digest_slot::{digest_clock, group_zone, week_key, week_owed};
 use std::sync::LazyLock;
 
 use dravr_tronc::dates::{CivilDate, CivilDateTime};
@@ -37,7 +38,32 @@ fn long_ago() -> Timestamp {
     utc(2020, 1, 1, 0, 0)
 }
 
-/// A wall-clock time in `zone`, as the UTC instant a tick would see.
+/// The ISO week whose digest may go out at `now` to a group whose zone is
+/// `zone` and that has existed since `owed_since`, read as the routine engine
+/// reads it: the Monday slot on the group's clock that is still open at
+/// `now`, when that week is owed.
+fn due_week(now: Timestamp, zone: Option<&Zone>, owed_since: Timestamp) -> Option<String> {
+    let clock = digest_clock(zone.cloned());
+    let mondays = Schedule::try_new(Weekdays::of(&[Weekday::Mon]), clock.hour).unwrap();
+    let slot = mondays
+        .current_or_next(&clock.zone, now, clock.window)
+        .filter(|slot| *slot <= now)?;
+    week_owed(slot, owed_since).then(|| week_key(clock_date(slot, &clock.zone)))
+}
+
+/// The clock of a zoned group is the routine's own hour and window: one
+/// Monday slot at 08:00, open until 20:00.
+#[test]
+fn a_zoned_groups_clock_is_the_digest_routines_hour_and_window() {
+    let clock = digest_clock(Some(TORONTO.clone()));
+    assert_eq!(
+        (clock.hour, clock.window),
+        (GROUP_DIGEST_HOUR, RoutineKind::GroupDigest.window()),
+        "bug: the group's clock and the routine's stored hour or window disagree"
+    );
+}
+
+/// A wall-clock time in `zone`, as the UTC instant a wake would see.
 fn local(zone: &Zone, y: i32, mo: u32, d: u32, h: u32, mi: u32) -> Timestamp {
     zone.resolve(
         CivilDate::from_ymd(y, mo, d)
@@ -87,20 +113,20 @@ fn the_slot_opens_at_eight_on_monday_and_shuts_at_twenty() {
     );
 }
 
-/// A Monday no instance was up for is caught up later that week in daytime,
-/// and every day of the week answers that same week.
+/// A Monday missed until 20:00 is not made up later that week: the digest is
+/// Monday's only, and the next one is the next Monday's (Phil, 2026-11-28).
 #[test]
-fn a_missed_monday_is_caught_up_the_same_week() {
+fn a_missed_monday_is_not_made_up_later_that_week() {
     let zone = Some(&*TORONTO);
     assert_eq!(
-        due_week(local(&TORONTO, 2026, 9, 29, 10, 0), zone, long_ago()).as_deref(),
-        Some("2026-W40"),
-        "Tuesday 10:00 catches up the week"
+        due_week(local(&TORONTO, 2026, 9, 29, 10, 0), zone, long_ago()),
+        None,
+        "bug: Tuesday 10:00 makes up a missed Monday"
     );
     assert_eq!(
-        due_week(local(&TORONTO, 2026, 10, 4, 10, 0), zone, long_ago()).as_deref(),
-        Some("2026-W40"),
-        "Sunday belongs to the week of the Monday before it"
+        due_week(local(&TORONTO, 2026, 10, 4, 10, 0), zone, long_ago()),
+        None,
+        "bug: Sunday makes up the Monday before it"
     );
     assert_eq!(
         due_week(local(&TORONTO, 2026, 10, 5, 8, 0), zone, long_ago()).as_deref(),
@@ -159,18 +185,16 @@ fn each_zone_reads_its_own_clock_and_calendar() {
     );
     assert_eq!(due_week(paris_morning, Some(&*TORONTO), long_ago()), None);
 
-    // Monday 08:00 in Auckland is still Sunday afternoon in Montreal: both are
-    // in the slot, each in its own week.
+    // Monday 08:00 in Auckland is still Sunday afternoon in Montreal: the
+    // Auckland group's week has opened, and a Montreal group's Monday is
+    // neither still open nor come yet.
     let auckland_monday = local(&AUCKLAND, 2026, 10, 5, 8, 0);
     assert_eq!(auckland_monday, utc(2026, 10, 4, 19, 0));
     assert_eq!(
         due_week(auckland_monday, Some(&*AUCKLAND), long_ago()).as_deref(),
         Some("2026-W41")
     );
-    assert_eq!(
-        due_week(auckland_monday, Some(&*TORONTO), long_ago()).as_deref(),
-        Some("2026-W40")
-    );
+    assert_eq!(due_week(auckland_monday, Some(&*TORONTO), long_ago()), None);
 }
 
 /// With no zone on file the slot is read on UTC and opens at 12:00, which is
@@ -378,8 +402,8 @@ fn the_digest_mode_defaults_to_off_and_parses_its_three_values() {
 
 /// A group bound on Thursday owes nothing for the week it joined: its first
 /// digest is the next Monday's, not a "weekly" recap minutes after the bot
-/// arrived. A group created before Monday's slot owes that week, caught up
-/// later in the week if the Monday tick never ran.
+/// arrived. A group created before Monday's slot owes that week, on that
+/// Monday.
 #[test]
 fn a_week_is_owed_only_when_its_monday_slot_came_after_the_group() {
     let zone = Some(&*TORONTO);
@@ -397,9 +421,9 @@ fn a_week_is_owed_only_when_its_monday_slot_came_after_the_group() {
 
     let sunday_bind = local(&TORONTO, 2026, 9, 27, 18, 0);
     assert_eq!(
-        due_week(local(&TORONTO, 2026, 9, 30, 11, 0), zone, sunday_bind).as_deref(),
+        due_week(local(&TORONTO, 2026, 9, 28, 11, 0), zone, sunday_bind).as_deref(),
         Some("2026-W40"),
-        "created before Monday's slot: Wednesday catches it up"
+        "created before Monday's slot: that Monday is owed"
     );
 
     let monday_after_slot = local(&TORONTO, 2026, 9, 28, 9, 30);
@@ -409,7 +433,7 @@ fn a_week_is_owed_only_when_its_monday_slot_came_after_the_group() {
         "created on Monday after 08:00"
     );
     assert_eq!(
-        due_week(utc(2026, 10, 1, 13, 0), None, utc(2026, 9, 28, 12, 30)),
+        due_week(utc(2026, 9, 28, 13, 0), None, utc(2026, 9, 28, 12, 30)),
         None,
         "the no-zone slot is Monday 12:00 UTC"
     );

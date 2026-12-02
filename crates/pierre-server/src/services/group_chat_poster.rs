@@ -6,7 +6,7 @@
 
 //! Binary-side implementation of [`GroupChatPoster`].
 //!
-//! The weekly-digest scheduler in `pierre-routes-groups` renders the digest a
+//! The weekly digest in `pierre-routes-groups` renders the digest a
 //! group's chat reads and hands the text here, because the messaging adapters
 //! live in this crate. Posting it is three decisions:
 //!

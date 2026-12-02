@@ -1,5 +1,5 @@
 // ABOUTME: The group weekly digest goes where the group's mode says — its chat, its managers or nowhere — once a week
-// ABOUTME: Drives the scheduler tick with a recording chat poster and channel sink; covers the modes, ledger, locale and poster
+// ABOUTME: Sends each due group its digest with a recording chat poster and channel sink; covers the modes, ledger, locale and poster
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -36,15 +36,14 @@ mod group_digest_room_tests {
     use pierre_database::backends::factory::DatabaseBackend;
     use pierre_database::backends::{CreateChannelLinkParams, MessagingRepository};
     use pierre_database::RepositoryRegistry;
+    use pierre_groups::strategies::tier::tier_enables_digest;
     use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_mcp_server::services::group_chat_poster::ServerGroupChatPoster;
     use pierre_notifications::NotificationEvent;
     use pierre_notifications::{
         DispatchRequest, NotificationChannelSink, NotificationService, TenantId as CommTenantId,
     };
-    use pierre_routes_groups::group_digest_scheduler::{
-        room_digest_params, tick, DigestTickOutcome,
-    };
+    use pierre_routes_groups::group_digest::{room_digest_params, send_group_digest, DigestRun};
     use pierre_routes_groups::group_digest_slot::week_key;
     use pierre_services::group_chat_poster::GroupChatPoster;
     use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
@@ -98,16 +97,9 @@ mod group_digest_room_tests {
             .unwrap()
     }
 
-    /// `hour:minute` UTC on [`next_monday`], for the no-zone rule.
-    fn next_monday_utc(hour: u32, minute: u32) -> Timestamp {
-        (next_monday().and_hms(hour, minute, 0).unwrap())
-            .and_utc()
-            .unwrap()
-    }
-
     // ── Test doubles ────────────────────────────────────────────────────
     //
-    // Mocks are test-only: the assertion point is what the scheduler decides to
+    // Mocks are test-only: the assertion point is what the digest decides to
     // post and to whom. The real poster's escape/split/send path is covered
     // below against a capturing adapter, and the real sink by the messaging
     // sink's own suite.
@@ -176,6 +168,21 @@ mod group_digest_room_tests {
 
     // ── Fixtures ────────────────────────────────────────────────────────
 
+    /// What one pass over every due group did.
+    #[derive(Debug, Clone, Copy, Default)]
+    struct DigestTickOutcome {
+        /// Tenants whose plan sends a digest.
+        tenants_eligible: usize,
+        /// Groups whose week was claimed and whose digest was built.
+        groups_reported: usize,
+        /// Groups whose digest reached their own chat.
+        room_posts: usize,
+        /// Manager notification attempts.
+        dispatched: usize,
+        /// Record, post, dispatch or ledger errors.
+        errors: usize,
+    }
+
     struct Harness {
         resources: Arc<ServerContext>,
         runtime: Arc<dyn ToolRuntime>,
@@ -212,16 +219,44 @@ mod group_digest_room_tests {
             }
         }
 
+        /// Send every group of a tenant whose plan sends a digest the
+        /// digest of the week whose Monday slot is `now`, as the routine
+        /// engine does for each group when its slot opens. When the slot is
+        /// open is the engine's (`routine_group_digest_test`).
         async fn tick(&self, now: Timestamp) -> DigestTickOutcome {
-            tick(
-                &self.resources,
-                &self.runtime,
-                Some(&self.service),
-                Some(self.poster.as_ref()),
-                now,
-            )
-            .await
-            .unwrap()
+            let repos = &self.resources.common.repos;
+            let mut outcome = DigestTickOutcome::default();
+            for tenant in repos.tenants.get_all().await.unwrap() {
+                if !tier_enables_digest(&tenant.plan) {
+                    continue;
+                }
+                outcome.tenants_eligible += 1;
+                let groups = repos
+                    .groups
+                    .list_active_groups_for_tenant(tenant.id)
+                    .await
+                    .unwrap();
+                for group in groups {
+                    let run = send_group_digest(
+                        &self.resources,
+                        &self.runtime,
+                        Some(&self.service),
+                        Some(self.poster.as_ref()),
+                        &group,
+                        now,
+                        now,
+                    )
+                    .await
+                    .unwrap();
+                    if let DigestRun::Sent(sent) = run {
+                        outcome.groups_reported += 1;
+                        outcome.room_posts += usize::from(sent.room_post.is_some());
+                        outcome.dispatched += sent.dispatched;
+                        outcome.errors += sent.errors;
+                    }
+                }
+            }
+            outcome
         }
 
         /// An active user with a display name, a locale and maybe a zone.
@@ -1192,31 +1227,6 @@ mod group_digest_room_tests {
             text.starts_with("🔔 Weekly recap: Mixed Club\n\n3/3 members active this week"),
             "everyone shares, so there is no scope line: {text}"
         );
-    }
-
-    /// Outside the slot nothing is sent, and a group with no zone on file
-    /// waits for 12:00 UTC.
-    #[tokio::test]
-    async fn nothing_goes_out_before_the_slot() {
-        let h = Harness::new().await;
-        let owner = h.person("Kim NoZone", "fr", None).await;
-        let tenant = h.tenant(owner).await;
-        h.group(
-            tenant,
-            "No Zone Club",
-            GroupDigestMode::Chat,
-            Some(("slack", "C0NOZONE")),
-            &[(owner, GroupRole::Owner, true)],
-        )
-        .await;
-
-        let before = next_monday_utc(11, 59);
-        assert_eq!(h.tick(before).await.groups_reported, 0);
-        assert_eq!(h.poster.posts(), []);
-
-        let noon = next_monday_utc(12, 0);
-        assert_eq!(h.tick(noon).await.room_posts, 1);
-        assert_eq!(h.poster.posts()[0].1, ChannelType::Slack);
     }
 
     // ── The delivery ledger ─────────────────────────────────────────────

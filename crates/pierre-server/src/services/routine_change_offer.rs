@@ -325,6 +325,7 @@ mod tests {
             last_fired_at: None,
             brief: BriefSettings::default(),
             subject: None,
+            group: None,
             custom: Some(CustomRoutine {
                 instruction: "Tell me how my HRV moved this week.".to_owned(),
                 title: "HRV".to_owned(),

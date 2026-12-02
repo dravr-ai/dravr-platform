@@ -27,6 +27,12 @@
 //! firing: the engine reads an owner's ones when an activity lands for them
 //! ([`RoutineRepository::event_routines`]).
 //!
+//! A coaching group's weekly digest (carnet#1795) is a row per group, owned
+//! by the group's owner and created by the engine for every group whose
+//! digest is on ([`RoutineRepository::ensure_group_routine`]); the engine
+//! pauses and resumes it as the group's own digest mode changes
+//! ([`RoutineRepository::set_group_routine_state`]).
+//!
 //! A coach's morning brief is created by the engine itself, for every coach
 //! it finds ([`RoutineRepository::ensure_builtin_routine`]), and its owner
 //! changes it from To handle ([`RoutineRepository::update_routine`]). Each
@@ -112,6 +118,29 @@ pub trait RoutineRepository: Send + Sync {
     /// they already have one of that kind, whatever its state. `true` when it
     /// was created.
     async fn ensure_builtin_routine(&self, new: &NewBuiltinRoutine) -> AppResult<bool>;
+
+    /// Give `new.group` its routine of `new.kind`, active, unless the group
+    /// already has one, whatever its state. `true` when it was created.
+    async fn ensure_group_routine(&self, new: &NewGroupRoutine) -> AppResult<bool>;
+
+    /// Every routine of `kind` a coaching group has in `tenant_id` that this
+    /// binary knows, any state, oldest first.
+    async fn group_routines(
+        &self,
+        tenant_id: TenantId,
+        kind: RoutineKind,
+    ) -> AppResult<Vec<Routine>>;
+
+    /// Pause or resume the group routine `id`, which the platform manages
+    /// from the group's own settings. A change leaves it unscheduled, so a
+    /// wake queued before it finds nothing to fire. `true` when it changed.
+    async fn set_group_routine_state(
+        &self,
+        tenant_id: TenantId,
+        id: Uuid,
+        state: RoutineState,
+        at: Timestamp,
+    ) -> AppResult<bool>;
 
     /// Every active routine `owner` has in `tenant_id` that fires when an
     /// activity lands and that this binary knows, oldest first.
@@ -256,6 +285,23 @@ pub struct NewBuiltinRoutine {
     pub at: Timestamp,
 }
 
+/// A coaching group's routine, as the engine creates it.
+#[derive(Debug, Clone, Copy)]
+pub struct NewGroupRoutine {
+    /// The group's tenant.
+    pub tenant_id: TenantId,
+    /// The group's owner: the person the row belongs to.
+    pub owner: Uuid,
+    /// What it does.
+    pub kind: RoutineKind,
+    /// The group it speaks to.
+    pub group: Uuid,
+    /// When it fires, before the group's own clock is applied.
+    pub schedule: Schedule,
+    /// When it is created.
+    pub at: Timestamp,
+}
+
 /// The stored `trigger_kind`, days mask and local hour of `trigger`. A
 /// routine an activity fires stores no day and no hour.
 pub(crate) fn trigger_columns(trigger: RoutineTrigger) -> (&'static str, i64, i64) {
@@ -366,6 +412,35 @@ pub(crate) const ENSURE_BUILTIN_ROUTINE_SQL: &str = r"
                                   days_mask, local_hour, state, created_at_ms, updated_at_ms)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $9)
             ON CONFLICT DO NOTHING
+            ";
+
+/// Create a group's routine unless the group already has one of that kind:
+/// `$4` kind, `$5` the group's id, `$6` days mask, `$7` local hour. It names
+/// no conflict target, for the reason [`INSERT_CHECK_IN_ROUTINE_SQL`] gives.
+pub(crate) const ENSURE_GROUP_ROUTINE_SQL: &str = r"
+            INSERT INTO routines (id, tenant_id, owner_user_id, kind, scope, scope_ref,
+                                  trigger_kind, days_mask, local_hour, state, created_at_ms,
+                                  updated_at_ms)
+            VALUES ($1, $2, $3, $4, 'group', $5, 'schedule', $6, $7, 'active', $8, $8)
+            ON CONFLICT DO NOTHING
+            ";
+
+/// A tenant's group routines of one kind, whatever their state.
+pub(crate) const GROUP_ROUTINES_SQL: &str = concat!(
+    "SELECT ",
+    routine_columns!(),
+    " FROM routines WHERE tenant_id = $1 AND kind = $2 AND scope = 'group' \
+     ORDER BY created_at_ms, id"
+);
+
+/// `$3` the state it moves to. Only a group's row is changed this way, and
+/// only when its state differs, so a row already there keeps its pending
+/// firing.
+pub(crate) const SET_GROUP_ROUTINE_STATE_SQL: &str = r"
+            UPDATE routines
+            SET state = $3, next_slot_ms = NULL, next_fire_ms = NULL, deferrals = 0,
+                updated_at_ms = $4
+            WHERE tenant_id = $1 AND id = $2 AND scope = 'group' AND state <> $3
             ";
 
 /// The owner's active routines an activity fires.
@@ -665,6 +740,64 @@ macro_rules! impl_routine_repository {
                     .await
                     .map_err(|e| {
                         AppError::database(format!("Failed to create a built-in routine: {e}"))
+                    })?;
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn ensure_group_routine(&self, new: &NewGroupRoutine) -> AppResult<bool> {
+                let result = sqlx::query(ENSURE_GROUP_ROUTINE_SQL)
+                    .bind($ids::bind(Uuid::new_v4()))
+                    .bind($ids::bind(new.tenant_id.as_uuid()))
+                    .bind($ids::bind(new.owner))
+                    .bind(new.kind.as_str())
+                    .bind(new.group.to_string())
+                    .bind(i64::from(new.schedule.days().bits()))
+                    .bind(i64::from(new.schedule.hour()))
+                    .bind(new.at.epoch_millis())
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to create a group's routine: {e}"))
+                    })?;
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn group_routines(
+                &self,
+                tenant_id: TenantId,
+                kind: RoutineKind,
+            ) -> AppResult<Vec<Routine>> {
+                let rows = sqlx::query(GROUP_ROUTINES_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind(kind.as_str())
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to list a tenant's group routines: {e}"))
+                    })?;
+                let mut routines = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    routines.extend(routine_from_row(row)?.known());
+                }
+                Ok(routines)
+            }
+
+            async fn set_group_routine_state(
+                &self,
+                tenant_id: TenantId,
+                id: Uuid,
+                state: RoutineState,
+                at: Timestamp,
+            ) -> AppResult<bool> {
+                let result = sqlx::query(SET_GROUP_ROUTINE_STATE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(id))
+                    .bind(state.as_str())
+                    .bind(at.epoch_millis())
+                    .execute(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to set a group routine's state: {e}"))
                     })?;
                 Ok(result.rows_affected() > 0)
             }

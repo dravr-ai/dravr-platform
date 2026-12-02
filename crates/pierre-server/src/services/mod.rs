@@ -186,6 +186,11 @@ pub(crate) mod coach_routine;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod baseline_nudge;
 
+/// A coaching group's weekly digest as a routine: its clock, its firing, and
+/// the row kept in step with the group's digest mode (carnet#1795).
+#[cfg(all(feature = "client-messaging", feature = "client-groups"))]
+pub(crate) mod group_digest_routine;
+
 /// The claim on one firing of a routine: its day, or one landed activity
 /// (ADR-036).
 #[cfg(feature = "client-messaging")]
@@ -281,7 +286,7 @@ pub mod personal_best_seed;
 pub mod commitment_reporter;
 
 /// Posts a group's weekly digest into the group's bound chat — the
-/// implementation of the digest scheduler's chat seam.
+/// implementation of the weekly digest's chat seam.
 #[cfg(all(feature = "client-messaging", feature = "client-groups"))]
 pub mod group_chat_poster;
 

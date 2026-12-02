@@ -1,4 +1,4 @@
-// ABOUTME: When a group's weekly digest is due — Monday 08:00 in the group's own zone, caught up that week
+// ABOUTME: The clock a group's weekly digest is read on — Monday 08:00 to 20:00 in the group's own zone — and its week key
 // ABOUTME: Pure functions over an instant and a zone, so every boundary of the slot is testable without a clock
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -6,29 +6,27 @@
 
 //! The weekly digest's slot.
 //!
-//! The send time is a fact about the group's calendar, not about when a
-//! worker last ticked:
+//! The send time is a fact about the group's calendar. The routine engine
+//! schedules it (ADR-036, carnet#1795); this module says on which clock:
 //!
-//! - It lands at [`SLOT_START_HOUR`]:00 on Monday, in the group's own zone.
-//! - A Monday on which no instance ran (the service scales to zero) is caught
-//!   up by the first tick later that same ISO week whose local hour falls in
-//!   the daytime window `[SLOT_START_HOUR, SLOT_END_HOUR)`.
-//! - A week is owed only when its Monday slot came after the group existed:
-//!   a group bound on a Thursday gets its first digest the next Monday, not a
-//!   "weekly" recap within minutes of its first message.
-//! - It never goes out outside that window, and at most once per group per
-//!   ISO week — the second half is the delivery ledger's job, keyed on the
-//!   [`week_key`] this module computes.
+//! - It lands at [`SLOT_START_HOUR`]:00 on Monday, in the group's own zone,
+//!   and may still go out until [`SLOT_END_HOUR`]:00 that day
+//!   ([`digest_clock`]). A Monday missed past it is not made up later that
+//!   week: the next digest is the next Monday's.
+//! - A week is owed only when its Monday slot came after the group existed
+//!   ([`week_owed`]): a group bound on a Thursday gets its first digest the
+//!   next Monday, not a "weekly" recap within minutes of its first message.
+//! - At most one goes out per group per ISO week, which is the delivery
+//!   ledger's job, keyed on the [`week_key`] this module computes.
 //!
 //! The zone is the owner's, else the human coach's, else the one most members
 //! share ([`group_zone`]). With none on file the slot is read on the UTC clock
 //! and opens at [`NO_ZONE_SLOT_START_HOUR_UTC`] instead — the no-zone rule.
 
-use dravr_tronc::dates::civil_clock::{clock_date, monday_of, parse_zone};
-use dravr_tronc::dates::{CivilDate, Timestamp, Zone};
+use dravr_tronc::dates::civil_clock::parse_zone;
+use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp, Zone};
 
-/// Local hour the digest lands at on Monday, and the first hour of the day
-/// any catch-up may use.
+/// Local hour the digest lands at on Monday.
 pub const SLOT_START_HOUR: u32 = 8;
 
 /// First local hour the digest may no longer go out: nothing is posted in the
@@ -43,36 +41,39 @@ pub const SLOT_END_HOUR: u32 = 20;
 /// night. It still closes at [`SLOT_END_HOUR`] UTC.
 pub const NO_ZONE_SLOT_START_HOUR_UTC: u32 = 12;
 
-/// The ISO week whose digest is due at `now`, if any.
-///
-/// `None` when `now` is outside the daytime window in `zone`, or when the
-/// week's Monday slot came before `owed_since` (the group did not exist yet).
-///
-/// Every daytime tick of a week answers that week, which is what makes the
-/// Monday slot catch up on a later day: before 08:00 on Monday is outside the
-/// window, so the first tick to answer a week is at or after its Monday slot.
-/// A `None` zone applies the no-zone rule ([`NO_ZONE_SLOT_START_HOUR_UTC`]).
-#[must_use]
-pub fn due_week(now: Timestamp, zone: Option<&Zone>, owed_since: Timestamp) -> Option<String> {
-    let (zone, opens) = zone.map_or_else(
-        || (Zone::utc(), NO_ZONE_SLOT_START_HOUR_UTC),
-        |zone| (zone.clone(), SLOT_START_HOUR),
-    );
-    let hour = zone.civil_at(now).time().hour();
-    if !(opens..SLOT_END_HOUR).contains(&hour) {
-        return None;
-    }
-    let today = clock_date(now, &zone);
-    let slot_owed = monday_slot(today, &zone, opens).is_none_or(|slot| slot >= owed_since);
-    slot_owed.then(|| week_key(today))
+/// The clock one group's digest is read on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DigestClock {
+    /// The zone its Monday is read in.
+    pub zone: Zone,
+    /// The hour of that zone's Monday the slot opens at.
+    pub hour: u32,
+    /// How long after its slot the digest may still go out: until
+    /// [`SLOT_END_HOUR`].
+    pub window: Elapsed,
 }
 
-/// The instant the slot opens on the Monday of `date`'s ISO week, or `None`
-/// when that local hour does not exist in `zone` (a transition at the slot
-/// hour, which no zone in use has) — such a week is treated as owed.
-fn monday_slot(date: CivilDate, zone: &Zone, opens: u32) -> Option<Timestamp> {
-    let local = monday_of(date).and_hms(opens, 0, 0).ok()?;
-    zone.resolve(local).earliest()
+/// The clock of a group whose zone is `zone`: Monday [`SLOT_START_HOUR`] to
+/// [`SLOT_END_HOUR`] there; with none, the no-zone rule
+/// ([`NO_ZONE_SLOT_START_HOUR_UTC`] to [`SLOT_END_HOUR`] on the UTC clock).
+#[must_use]
+pub fn digest_clock(zone: Option<Zone>) -> DigestClock {
+    let (zone, hour) = zone.map_or_else(
+        || (Zone::utc(), NO_ZONE_SLOT_START_HOUR_UTC),
+        |zone| (zone, SLOT_START_HOUR),
+    );
+    DigestClock {
+        zone,
+        hour,
+        window: Elapsed::hours(i64::from(SLOT_END_HOUR - hour)),
+    }
+}
+
+/// Whether the week whose Monday slot is `slot` is owed to a group created
+/// at `created_at`: only a slot that came after the group existed is.
+#[must_use]
+pub fn week_owed(slot: Timestamp, created_at: Timestamp) -> bool {
+    slot >= created_at
 }
 
 /// The ISO week `date` falls in, as `2026-W39`: the key the delivery ledger
@@ -87,7 +88,7 @@ pub fn week_key(date: CivilDate) -> String {
 ///
 /// The owner's, else the human coach's, else the zone most members have on
 /// file (the earliest-joined one among equals). A zone that does not parse is
-/// passed over. `None` when no one has a usable zone, which [`due_week`]
+/// passed over. `None` when no one has a usable zone, which [`digest_clock`]
 /// reads as the no-zone rule.
 #[must_use]
 pub fn group_zone<'a>(

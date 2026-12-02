@@ -978,29 +978,6 @@ fn spawn_background_workers(
         start_coaching_workers(&resources);
     }
 
-    // Start the group weekly-digest scheduler. Reads the per-tenant
-    // `weekly_digest` tier flag to decide eligibility and sends each group its
-    // digest at Monday 08:00 in the group's own zone, at most once a week:
-    // into the group's bound chat through the poster, and to its owner/admins
-    // as a notification. Fire-and-forget: the worker ledger and the per-group
-    // delivery ledger carry its schedule across restarts.
-    #[cfg(feature = "client-groups")]
-    {
-        use pierre_routes_groups::group_digest_scheduler::start_digest_scheduler;
-        // The context's own poster: every post into a group's chat goes out
-        // through the one the publish path uses.
-        #[cfg(feature = "client-messaging")]
-        let poster = Some(Arc::clone(&resources.mcp.group_chat_poster));
-        #[cfg(not(feature = "client-messaging"))]
-        let poster = None;
-        start_digest_scheduler(
-            Arc::clone(&resources),
-            #[cfg(feature = "client-notifications")]
-            resources.common.notification_service.clone(),
-            poster,
-        );
-    }
-
     // Start Discord Gateway WebSocket client for real-time message and reaction delivery
     #[cfg(feature = "client-messaging")]
     {

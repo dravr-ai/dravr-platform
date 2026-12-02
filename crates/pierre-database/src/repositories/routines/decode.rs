@@ -101,7 +101,8 @@ impl RoutineColumns {
     /// athlete scope naming no athlete is `Unknown` too: one such row is left
     /// out, never fatal to its tenant's read. So is a row whose kind does not
     /// fire on its trigger: a check-in an activity fires, a landing reaction
-    /// on a schedule.
+    /// on a schedule. So is a group scope on any kind but a group's digest, a
+    /// group's digest on any other scope, and one naming no group.
     ///
     /// # Errors
     ///
@@ -127,6 +128,11 @@ impl RoutineColumns {
         let Some(scope) = RoutineScope::parse(&self.scope) else {
             return unknown("scope", self.scope);
         };
+        // A group's digest is the one routine this binary runs for a group,
+        // and it runs for nothing else.
+        if (kind == RoutineKind::GroupDigest) != (scope == RoutineScope::Group) {
+            return unknown("scope", self.scope);
+        }
         // A kind fires on one trigger, except a routine built with the agent,
         // which is created on either.
         let fires_on = TriggerKind::parse(&self.trigger_kind).filter(|trigger| {
@@ -136,7 +142,8 @@ impl RoutineColumns {
                     | (
                         RoutineKind::CheckIn
                             | RoutineKind::MorningBrief
-                            | RoutineKind::BaselineNudge,
+                            | RoutineKind::BaselineNudge
+                            | RoutineKind::GroupDigest,
                         TriggerKind::Schedule
                     )
                     | (RoutineKind::ActivityLanded, TriggerKind::ActivityLanded)
@@ -165,12 +172,13 @@ impl RoutineColumns {
             ms.map(|ms| Timestamp::from_epoch_millis(ms).map_err(|_| bad(column, &ms)))
                 .transpose()
         };
-        let subject = match (scope, self.scope_ref.as_deref().map(Uuid::parse_str)) {
-            (RoutineScope::Athlete, Some(Ok(athlete))) => Some(athlete),
-            (RoutineScope::Athlete, _) => {
+        let (subject, group) = match (scope, self.scope_ref.as_deref().map(Uuid::parse_str)) {
+            (RoutineScope::Athlete, Some(Ok(athlete))) => (Some(athlete), None),
+            (RoutineScope::Group, Some(Ok(group))) => (None, Some(group)),
+            (RoutineScope::Athlete | RoutineScope::Group, _) => {
                 return unknown("scope_ref", self.scope_ref.unwrap_or_default())
             }
-            (RoutineScope::Me | RoutineScope::Roster, _) => None,
+            (RoutineScope::Me | RoutineScope::Roster, _) => (None, None),
         };
         let (custom, brief, filter) = if kind == RoutineKind::Custom {
             let Some(instruction) = self.prompt.filter(|prompt| !prompt.trim().is_empty()) else {
@@ -223,6 +231,7 @@ impl RoutineColumns {
             last_fired_at: at("last_fired_at_ms", self.last_fired_at_ms)?,
             brief,
             subject,
+            group,
             custom,
         })))
     }
@@ -311,6 +320,85 @@ mod tests {
                 DecodedRoutine::Unknown(_)
             ),
             "bug: an unusual-break row an activity fires was read as a routine"
+        );
+    }
+
+    /// A group's Monday 08:00 digest, as its columns are stored.
+    fn group_digest_columns(group: Uuid) -> RoutineColumns {
+        RoutineColumns {
+            kind: "group_digest".to_owned(),
+            scope: "group".to_owned(),
+            scope_ref: Some(group.to_string()),
+            days_mask: 1,
+            local_hour: 8,
+            ..check_in_columns()
+        }
+    }
+
+    #[test]
+    fn a_groups_digest_row_reads_back_its_group_and_its_monday() {
+        let group = Uuid::new_v4();
+        let DecodedRoutine::Known(routine) = group_digest_columns(group).into_routine().unwrap()
+        else {
+            panic!("bug: a group's digest row was left out of the read");
+        };
+        assert_eq!(
+            (routine.kind, routine.scope, routine.group, routine.subject),
+            (
+                RoutineKind::GroupDigest,
+                RoutineScope::Group,
+                Some(group),
+                None
+            ),
+            "bug: a group's digest row lost its group, or reads as about an athlete"
+        );
+        assert_eq!(
+            routine
+                .schedule()
+                .map(|schedule| (schedule.days().bits(), schedule.hour())),
+            Some((1, 8)),
+            "bug: a group's digest row lost its Monday 08:00"
+        );
+    }
+
+    #[test]
+    fn a_group_row_this_binary_cannot_run_is_left_out_not_fatal() {
+        type Set = fn(&mut RoutineColumns);
+        let cases: [(&str, &str, Set); 4] = [
+            ("no group named", "scope_ref", |columns| {
+                columns.scope_ref = None;
+            }),
+            ("a group id that is not one", "scope_ref", |columns| {
+                columns.scope_ref = Some("the-club".to_owned());
+            }),
+            ("a digest about its owner", "scope", |columns| {
+                columns.scope = "me".to_owned();
+            }),
+            ("a digest an activity fires", "trigger_kind", |columns| {
+                columns.trigger_kind = "activity_landed".to_owned();
+            }),
+        ];
+        for (case, column, set) in cases {
+            let mut columns = group_digest_columns(Uuid::new_v4());
+            set(&mut columns);
+            let DecodedRoutine::Unknown(unknown) = columns.into_routine().unwrap() else {
+                panic!("bug: {case} was read as a routine this binary runs");
+            };
+            assert_eq!(
+                unknown.column, column,
+                "bug: {case} stopped at the wrong column"
+            );
+        }
+        // A routine built with the agent for a group is a later binary's.
+        let custom = RoutineColumns {
+            kind: "custom".to_owned(),
+            prompt: Some("Sum the week up for the group.".to_owned()),
+            settings: Some(r#"{"title":"Week"}"#.to_owned()),
+            ..group_digest_columns(Uuid::new_v4())
+        };
+        assert!(
+            matches!(custom.into_routine().unwrap(), DecodedRoutine::Unknown(_)),
+            "bug: a custom routine scoped to a group was read as one this binary runs"
         );
     }
 

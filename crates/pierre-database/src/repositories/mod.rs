@@ -472,8 +472,8 @@ pub use routine_consent::{
 };
 pub use routine_runs::{ListedItem, NewRoutineRun, RoutineRunRepository};
 pub use routines::{
-    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NextFiring, RoutineChange,
-    RoutineRepository,
+    Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NewGroupRoutine, NextFiring,
+    RoutineChange, RoutineRepository,
 };
 pub use security::*;
 pub use seeder::*;

@@ -465,9 +465,9 @@ pub trait CoachingGroupRepository:
 
     /// List every active group owned by a tenant.
     ///
-    /// Used by the weekly-digest scheduler to enumerate the groups eligible
-    /// for a periodic report. Tenant-scoped so the cross-tenant sweep stays a
-    /// loop of per-tenant queries rather than an unscoped table scan.
+    /// Used by the routine engine to enumerate the groups a weekly digest is
+    /// owed to. Tenant-scoped so the cross-tenant reconcile stays a loop of
+    /// per-tenant queries rather than an unscoped table scan.
     async fn list_active_groups_for_tenant(
         &self,
         tenant_id: TenantId,

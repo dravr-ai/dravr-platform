@@ -1,20 +1,18 @@
-// ABOUTME: Background scheduler that sends each coaching group its weekly digest, as its digest mode asks, at a fixed local slot
+// ABOUTME: Sends one coaching group its weekly digest, as its digest mode asks, once the routine engine says its Monday slot is open
 // ABOUTME: Chat mode posts it into the bound chat over the members who share; each manager gets one over who shares with them
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! # Group Weekly-Digest Scheduler
+//! # Group Weekly Digest
 //!
-//! Sends every coaching group of a tenant whose tier enables the
-//! `weekly_digest` flag
+//! A coaching group of a tenant whose tier enables the `weekly_digest` flag
 //! ([`pierre_groups::strategies::tier::GroupFeatureFlags::weekly_digest`],
-//! `true` for Professional/Enterprise) one digest per week, as the group's
-//! own [`GroupDigestMode`] asks:
+//! `true` for Professional/Enterprise) gets one digest per week, as the
+//! group's own [`GroupDigestMode`] asks:
 //!
 //! - [`GroupDigestMode::Off`] — the default, and what every group held before
-//!   the mode existed — sends nothing and claims no week in the ledger, so a
-//!   group switched on later in the week still gets that week's digest.
+//!   the mode existed — sends nothing and claims no week in the ledger.
 //! - [`GroupDigestMode::Chat`] posts into the group's chat and keeps the
 //!   managers' copy in the app, as described below.
 //! - [`GroupDigestMode::Managers`] posts nothing into the chat: the managers
@@ -25,23 +23,26 @@
 //!
 //! ## When
 //!
-//! The worker ticks every [`DEFAULT_TICK_INTERVAL`] under the worker ledger.
-//! A tick sends a group its digest only inside the group's slot — Monday 08:00
-//! in the group's own zone, caught up later the same ISO week in daytime (see
-//! [`crate::group_digest_slot`]) — and only once it has claimed that group's
-//! week in the delivery ledger
+//! The routine engine decides when (ADR-036, carnet#1795): each group whose
+//! digest is on has a routine that fires on Monday at 08:00 on the group's
+//! own clock ([`group_digest_clock`]), and is open until 20:00 that day. A
+//! Monday missed past it is not made up later that week. This module is what
+//! the firing runs ([`send_group_digest`]): it writes the digest from the
+//! members' week and sends it; no model turn is involved.
+//!
+//! A digest goes out only once it has claimed that group's week in the
+//! delivery ledger
 //! ([`pierre_database::repositories::CoachingGroupRepository::claim_group_digest`]),
-//! so across ticks, restarts and instances a group gets one digest a week.
+//! so a wake delivered twice, or on two instances at once, sends one digest.
 //! The week is closed as soon as the attempt is over, whatever it delivered: a
 //! digest split into several chat messages must never be re-sent part by
 //! part. Only an instance that dies mid-send leaves its claim to lapse after
-//! [`DIGEST_CLAIM_LEASE`], and a later tick in the slot retries.
+//! [`DIGEST_CLAIM_LEASE`], and a later delivery of the wake retries.
 //!
 //! ## What, and to whom
 //!
-//! Each tick enumerates the tenants, keeps those whose tier enables the
-//! digest, lists their active groups and, for a group whose week is due and
-//! claimed, builds member snapshots through the canonical
+//! For a group whose week is owed and claimed, the send builds member
+//! snapshots through the canonical
 //! [`fetch_member_snapshots_traced`] builder (the same all-providers + deduplicated
 //! path the chat agent and the REST analytics endpoints use) — only for the
 //! members some copy of the digest covers.
@@ -81,16 +82,17 @@
 //!   proactive message, or in [`GroupDigestMode::Managers`], keeps the
 //!   fan-out to each manager's linked channels.
 //!
-//! Everything is best-effort: a failed read, snapshot fetch, post or
-//! notification is logged and counted, and never aborts the rest of the sweep.
+//! Past the claim everything is best-effort: a failed snapshot fetch, post or
+//! notification is logged and counted, and never aborts the rest of the send.
 
 use pierre_providers::ai_scope;
 use pierre_providers::request_budget::in_background;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration as StdDuration, Instant};
+use std::time::Duration as StdDuration;
 
-use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use dravr_tronc::dates::civil_clock::clock_date;
+use dravr_tronc::dates::{Timestamp, Zone};
 use pierre_core::errors::AppResult;
 use pierre_core::models::groups::{
     CoachingGroup, FlagEvidence, GroupAggregateStats, GroupDigestMode, GroupHealthFlag,
@@ -100,7 +102,6 @@ use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{TenantId, User};
 use pierre_database::repositories::{CoachReadSurface, MessagingRepository};
 use pierre_database::RepositoryRegistry;
-use pierre_groups::strategies::tier::tier_enables_digest;
 use pierre_groups::GroupService;
 use pierre_notifications::events::NotificationEvent;
 use pierre_runtime_context::{GroupsCtx, MiddlewareCtx};
@@ -111,7 +112,6 @@ use pierre_services::notification_text::{
     CONCERN_OVERTRAINING_RISK, CONCERN_VOLUME_DROP, PARAM_GARMIN_CONTRIBUTION,
     PARAM_ROSTER_MEMBERS,
 };
-use pierre_services::periodic::spawn_periodic;
 #[cfg(feature = "client-notifications")]
 use pierre_tool_runtime::coach_group_view::record_peer_view;
 use pierre_tool_runtime::coach_group_view::{
@@ -136,21 +136,15 @@ use pierre_notifications::{
 use pierre_services::notification_text::PARAM_VISIBLE_MEMBERS;
 
 pub use crate::group_digest_locale::plurality_locale;
-use crate::group_digest_slot::{due_week, group_zone};
+use crate::group_digest_slot::{digest_clock, group_zone, week_key, week_owed, DigestClock};
 
 /// The copy of the digest posted into the group's chat.
 mod room;
 
 pub use room::{room_digest_params, room_shown};
 
-/// How often the digest worker ticks.
-///
-/// The slot is an hour of the group's own day, so the tick has to be finer
-/// than that; the per-group delivery ledger, not the tick, keeps each group to
-/// one digest a week.
-pub const DEFAULT_TICK_INTERVAL: StdDuration = StdDuration::from_mins(15);
-
-/// How long a claimed group-week is held before a later tick may take it over.
+/// How long a claimed group-week is held before a later delivery of the wake
+/// may take it over.
 ///
 /// Longer than the slowest snapshot fetch and send, short enough that a crash
 /// mid-send is retried the same day.
@@ -160,23 +154,29 @@ pub const DIGEST_CLAIM_LEASE: StdDuration = StdDuration::from_hours(1);
 /// trend, highlights and concerns, and loses only the tail of the roster.
 pub const MAX_DIGEST_MEMBER_LINES: usize = 12;
 
-/// The worker's name on every log line and its key in the worker ledger.
-const WORKER_NAME: &str = "group weekly-digest scheduler";
+/// What one group's digest for one week did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DigestRun {
+    /// The week was claimed and the digest built and sent, as far as it went.
+    Sent(DigestOutcome),
+    /// The group's digest is off: nothing was read and no week was claimed.
+    Off,
+    /// The week's Monday slot came before the group existed.
+    NotOwed,
+    /// The week was already sent, or another delivery holds it.
+    AlreadyClaimed,
+    /// The group has no member to write a digest about, or for.
+    NoMembers,
+}
 
-/// Outcome of a single scheduler tick — exposed for tests and metrics.
+/// Where one week's digest went.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DigestTickOutcome {
-    /// Tenants examined this tick.
-    pub tenants_scanned: usize,
-    /// Tenants whose tier enables `weekly_digest`.
-    pub tenants_eligible: usize,
-    /// Groups whose week was due and claimed, and whose digest was built.
-    pub groups_reported: usize,
-    /// Groups whose digest reached their own chat.
-    pub room_posts: usize,
-    /// Manager notification attempts (a no-op when no notification service).
+pub struct DigestOutcome {
+    /// The channel of the group's own chat, when the digest reached it.
+    pub room_post: Option<ChannelType>,
+    /// Manager notification attempts (none when no notification service).
     pub dispatched: usize,
-    /// Read, claim, dispatch or post errors. Logged; the sweep continues.
+    /// Record, post, dispatch or ledger errors. Logged; the send went on.
     pub errors: usize,
 }
 
@@ -195,8 +195,8 @@ pub struct DigestRoom<'a> {
     pub tenant_id: TenantId,
 }
 
-/// What one sweep hands every group it visits.
-struct Sweep<'a, C> {
+/// What one send hands every step of it.
+struct Sending<'a, C> {
     /// The server context: repositories, the group service and the strings.
     ctx: &'a Arc<C>,
     /// The same context as the runtime the snapshot builder takes.
@@ -206,20 +206,8 @@ struct Sweep<'a, C> {
     notifications: Option<&'a NotificationService>,
     /// The chat poster; `None` in a build without messaging.
     poster: Option<&'a dyn GroupChatPoster>,
-    /// The instant the sweep started; every group's slot is read at it.
+    /// The instant of the send: the claim's and the ledger's clock.
     now: Timestamp,
-    /// Monotonic start of the sweep, so a claim late in a long sweep leases
-    /// from when it was taken rather than from when the sweep began.
-    started: Instant,
-}
-
-impl<C> Sweep<'_, C> {
-    /// The current instant on the sweep's clock: its start plus the time the
-    /// sweep has run. A lease written from it lasts its full length however
-    /// late in the sweep the group is reached.
-    fn clock(&self) -> Timestamp {
-        self.now + Elapsed::from_std(self.started.elapsed()).unwrap_or_default()
-    }
 }
 
 /// The people a group's digest is about and for: its live members, and the
@@ -242,75 +230,6 @@ impl Audience {
             self.members.iter().map(|m| zone_of(m.user_id)),
         )
     }
-}
-
-/// Run a single digest sweep across all tenants, reading the slot at `now`.
-///
-/// Exposed (rather than only the loop) so integration tests can drive one
-/// sweep at a chosen instant without `tokio::sleep`. Production ticks it from
-/// [`start_digest_scheduler`] with the wall clock.
-///
-/// `notification_service` and `poster` are `Option`s because some build
-/// profiles compile out notifications or messaging entirely.
-///
-/// # Errors
-///
-/// Returns the database error only if the initial `get_all` tenant query
-/// fails. Per-tenant and per-group errors are counted in
-/// `DigestTickOutcome.errors` but do not abort the sweep.
-pub async fn tick<C>(
-    ctx: &Arc<C>,
-    runtime: &Arc<dyn ToolRuntime>,
-    #[cfg(feature = "client-notifications")] notification_service: Option<&NotificationService>,
-    poster: Option<&dyn GroupChatPoster>,
-    now: Timestamp,
-) -> AppResult<DigestTickOutcome>
-where
-    C: ToolRuntime + GroupsCtx + MiddlewareCtx,
-{
-    let tenants = MiddlewareCtx::repos(ctx.as_ref()).tenants.get_all().await?;
-    let sweep = Sweep {
-        ctx,
-        runtime,
-        #[cfg(feature = "client-notifications")]
-        notifications: notification_service,
-        poster,
-        now,
-        started: Instant::now(),
-    };
-
-    let mut outcome = DigestTickOutcome {
-        tenants_scanned: tenants.len(),
-        ..DigestTickOutcome::default()
-    };
-
-    for tenant in tenants {
-        if !tier_enables_digest(&tenant.plan) {
-            continue;
-        }
-        outcome.tenants_eligible += 1;
-        process_tenant(&sweep, tenant.id, &mut outcome).await;
-    }
-
-    if outcome.groups_reported > 0 || outcome.errors > 0 {
-        info!(
-            tenants_scanned = outcome.tenants_scanned,
-            tenants_eligible = outcome.tenants_eligible,
-            groups_reported = outcome.groups_reported,
-            room_posts = outcome.room_posts,
-            dispatched = outcome.dispatched,
-            errors = outcome.errors,
-            "group weekly-digest sweep complete"
-        );
-    } else {
-        debug!(
-            tenants_scanned = outcome.tenants_scanned,
-            tenants_eligible = outcome.tenants_eligible,
-            "group weekly-digest sweep: no group due this tick"
-        );
-    }
-
-    Ok(outcome)
 }
 
 /// The chat a group's digest is posted into, or `None` when its mode posts
@@ -336,66 +255,119 @@ pub fn digest_room(group: &CoachingGroup) -> Option<DigestRoom<'_>> {
     })
 }
 
-/// Process every active group for one eligible tenant.
-async fn process_tenant<C>(
-    sweep: &Sweep<'_, C>,
-    tenant_id: TenantId,
-    outcome: &mut DigestTickOutcome,
-) where
-    C: ToolRuntime + GroupsCtx + MiddlewareCtx,
-{
-    let groups = match MiddlewareCtx::repos(sweep.ctx.as_ref())
-        .groups
-        .list_active_groups_for_tenant(tenant_id)
-        .await
-    {
-        Ok(groups) => groups,
-        Err(e) => {
-            error!(tenant_id = %tenant_id, error = %e, "digest: failed to list active groups");
-            outcome.errors += 1;
-            return;
-        }
-    };
-
-    for group in groups {
-        process_group(sweep, tenant_id, &group, outcome).await;
-    }
+/// The clock `group`'s digest is read on: Monday 08:00 to 20:00 in the
+/// group's own zone ([`group_zone`]), or the no-zone rule when nobody in it
+/// has a usable zone on file.
+///
+/// # Errors
+///
+/// A database error when the group's members or their profiles cannot be
+/// read.
+pub async fn group_digest_clock(
+    repos: &RepositoryRegistry,
+    group: &CoachingGroup,
+) -> AppResult<DigestClock> {
+    let audience = load_audience(repos, group).await?;
+    Ok(digest_clock(audience.zone(group)))
 }
 
-/// Send one group its digest when its mode sends one, its week is due and
-/// this tick claims it.
+/// Send `group` its digest for the week of `slot`, its Monday slot, at `now`.
 ///
-/// A group whose digest is off is left before anything is read or claimed,
-/// so turning it on later in a week still finds that week unclaimed.
+/// Nothing is read for a group whose digest is off, and no week is claimed
+/// for it. A week is owed only when its Monday slot came after the group
+/// existed, and is sent only once this call claims it in the delivery
+/// ledger.
 ///
-/// `tenant_id` is the group's own tenant — the listing is scoped by it — which
-/// is also the tenant that owns the channel config of the group's chat.
-async fn process_group<C>(
-    sweep: &Sweep<'_, C>,
-    tenant_id: TenantId,
+/// `notification_service` and `poster` are `Option`s because some build
+/// profiles compile out notifications or messaging entirely.
+///
+/// # Errors
+///
+/// A database error when the group's members or their profiles cannot be
+/// read, or the week's claim fails: nothing was sent, and the caller may try
+/// again. Every failure past the claim is counted in
+/// [`DigestOutcome::errors`] instead.
+pub async fn send_group_digest<C>(
+    ctx: &Arc<C>,
+    runtime: &Arc<dyn ToolRuntime>,
+    #[cfg(feature = "client-notifications")] notification_service: Option<&NotificationService>,
+    poster: Option<&dyn GroupChatPoster>,
     group: &CoachingGroup,
-    outcome: &mut DigestTickOutcome,
-) where
+    slot: Timestamp,
+    now: Timestamp,
+) -> AppResult<DigestRun>
+where
     C: ToolRuntime + GroupsCtx + MiddlewareCtx,
 {
     if group.digest_mode == GroupDigestMode::Off {
-        return;
+        return Ok(DigestRun::Off);
     }
-    let repos = MiddlewareCtx::repos(sweep.ctx.as_ref());
-    let Some(audience) = load_audience(repos, group, outcome).await else {
-        return;
-    };
-    let Some(week_key) = due_week(sweep.now, audience.zone(group).as_ref(), group.created_at)
-    else {
-        return;
-    };
-    if !claim_week(repos, tenant_id, group, &week_key, sweep.clock(), outcome).await {
-        return;
+    if !week_owed(slot, group.created_at) {
+        return Ok(DigestRun::NotOwed);
     }
+    let repos = MiddlewareCtx::repos(ctx.as_ref());
+    // The group's own tenant, which also owns the channel config of its chat.
+    let tenant_id = TenantId::parse_str(&group.tenant_id)?;
+    let audience = load_audience(repos, group).await?;
+    if audience.members.is_empty() {
+        return Ok(DigestRun::NoMembers);
+    }
+    let clock = digest_clock(audience.zone(group));
+    let week_key = week_key(clock_date(slot, &clock.zone));
+    let lease_ms = i64::try_from(DIGEST_CLAIM_LEASE.as_millis()).unwrap_or(i64::MAX);
+    let claimed = repos
+        .groups
+        .claim_group_digest(tenant_id, group.id, &week_key, now.epoch_millis(), lease_ms)
+        .await?;
+    if !claimed {
+        debug!(group_id = %group.id, week = %week_key, "digest: week already sent or held by another delivery");
+        return Ok(DigestRun::AlreadyClaimed);
+    }
+    let sending = Sending {
+        ctx,
+        runtime,
+        #[cfg(feature = "client-notifications")]
+        notifications: notification_service,
+        poster,
+        now,
+    };
+    let mut outcome = DigestOutcome::default();
+    send_claimed_week(
+        &sending,
+        tenant_id,
+        group,
+        &audience,
+        &week_key,
+        &mut outcome,
+    )
+    .await;
+    if outcome.errors > 0 {
+        info!(
+            group_id = %group.id,
+            week = %week_key,
+            dispatched = outcome.dispatched,
+            errors = outcome.errors,
+            "group weekly digest sent with errors"
+        );
+    }
+    Ok(DigestRun::Sent(outcome))
+}
 
-    let posts_to_room = sweep.poster.is_some() && digest_room(group).is_some();
+/// Build and send the digest of a week this send claimed, then close it.
+async fn send_claimed_week<C>(
+    sending: &Sending<'_, C>,
+    tenant_id: TenantId,
+    group: &CoachingGroup,
+    audience: &Audience,
+    week_key: &str,
+    outcome: &mut DigestOutcome,
+) where
+    C: ToolRuntime + GroupsCtx + MiddlewareCtx,
+{
+    let repos = MiddlewareCtx::repos(sending.ctx.as_ref());
+    let posts_to_room = sending.poster.is_some() && digest_room(group).is_some();
     #[cfg(feature = "client-notifications")]
-    let notifies_managers = sweep.notifications.is_some();
+    let notifies_managers = sending.notifications.is_some();
     #[cfg(not(feature = "client-notifications"))]
     let notifies_managers = false;
     // The coach's copy is gated, and its reads recorded, before anything is
@@ -427,7 +399,7 @@ async fn process_group<C>(
     // what those reads served (carnet#769). Nobody waits on the weekly
     // digest, so its session reads count as background (carnet#1661).
     let (traced, derived_from) = in_background(ai_scope::derived(fetch_member_snapshots_traced(
-        sweep.runtime,
+        sending.runtime,
         &readers,
     )))
     .await;
@@ -438,20 +410,19 @@ async fn process_group<C>(
     let room_snapshots = room_shown(&traced);
     let snapshots: Vec<MemberFitnessSnapshot> =
         traced.into_iter().map(|traced| traced.snapshot).collect();
-    outcome.groups_reported += 1;
-    let posted = post_digest_to_room(sweep, group, &audience, &room_snapshots, outcome).await;
+    let posted = post_digest_to_room(sending, group, audience, &room_snapshots, outcome).await;
 
     // The week closes as soon as the chat has been tried, before the managers
     // are told: a crash in the managers' fan-out then costs their copies, never
     // a second post into the group's chat once the claim lapses.
-    close_week(repos, tenant_id, group, &week_key, sweep.clock(), outcome).await;
+    close_week(repos, tenant_id, group, week_key, sending.now, outcome).await;
 
     #[cfg(feature = "client-notifications")]
     dispatch_to_managers(
-        sweep,
+        sending,
         tenant_id,
         group,
-        &audience,
+        audience,
         &snapshots,
         DigestDelivery {
             posted_to_room: posted,
@@ -552,14 +523,14 @@ fn manager_covers(
 }
 
 /// Mark the group's `week_key` delivered in the ledger. A failure is counted:
-/// the claim then lapses and a later tick may send the week again.
+/// the claim then lapses and a later delivery may send the week again.
 async fn close_week(
     repos: &RepositoryRegistry,
     tenant_id: TenantId,
     group: &CoachingGroup,
     week_key: &str,
     now: Timestamp,
-    outcome: &mut DigestTickOutcome,
+    outcome: &mut DigestOutcome,
 ) {
     if let Err(e) = repos
         .groups
@@ -570,84 +541,34 @@ async fn close_week(
             group_id = %group.id,
             week = %week_key,
             error = %e,
-            "digest: failed to close the week; a later tick may send it again once the claim lapses"
+            "digest: failed to close the week; a later delivery may send it again once the claim lapses"
         );
         outcome.errors += 1;
     }
 }
 
 /// The group's live members and the user rows its zone and language are read
-/// from, or `None` when the group has no member or a read failed.
-async fn load_audience(
-    repos: &RepositoryRegistry,
-    group: &CoachingGroup,
-    outcome: &mut DigestTickOutcome,
-) -> Option<Audience> {
-    let members = match repos.groups.list_members(&group.id.to_string()).await {
-        Ok(members) => members,
-        Err(e) => {
-            error!(group_id = %group.id, error = %e, "digest: failed to list members");
-            outcome.errors += 1;
-            return None;
-        }
-    };
-    if members.is_empty() {
-        return None;
-    }
-
+/// from.
+async fn load_audience(repos: &RepositoryRegistry, group: &CoachingGroup) -> AppResult<Audience> {
+    let members = repos.groups.list_members(&group.id.to_string()).await?;
     let mut ids: Vec<Uuid> = members.iter().map(|m| m.user_id).collect();
     ids.push(group.owner_id);
     ids.extend(group.coach_user_id);
     ids.sort_unstable();
     ids.dedup();
-    match repos.users.get_global_many(&ids).await {
-        Ok(users) => Some(Audience { members, users }),
-        Err(e) => {
-            error!(group_id = %group.id, error = %e, "digest: failed to read the members' profiles");
-            outcome.errors += 1;
-            None
-        }
-    }
-}
-
-/// Claim the group's `week_key` in the delivery ledger. `false` when the week
-/// was already sent, another tick holds it, or the claim failed.
-async fn claim_week(
-    repos: &RepositoryRegistry,
-    tenant_id: TenantId,
-    group: &CoachingGroup,
-    week_key: &str,
-    now: Timestamp,
-    outcome: &mut DigestTickOutcome,
-) -> bool {
-    let lease_ms = i64::try_from(DIGEST_CLAIM_LEASE.as_millis()).unwrap_or(i64::MAX);
-    match repos
-        .groups
-        .claim_group_digest(tenant_id, group.id, week_key, now.epoch_millis(), lease_ms)
-        .await
-    {
-        Ok(true) => true,
-        Ok(false) => {
-            debug!(group_id = %group.id, week = %week_key, "digest: week already sent or held by another tick");
-            false
-        }
-        Err(e) => {
-            error!(group_id = %group.id, week = %week_key, error = %e, "digest: failed to claim the week");
-            outcome.errors += 1;
-            false
-        }
-    }
+    let users = repos.users.get_global_many(&ids).await?;
+    Ok(Audience { members, users })
 }
 
 /// Post the digest into the group's chat when its mode posts there and it has
 /// a chat that takes a proactive message ([`digest_room`]). Whether any of it
 /// arrived.
 async fn post_digest_to_room<C>(
-    sweep: &Sweep<'_, C>,
+    sending: &Sending<'_, C>,
     group: &CoachingGroup,
     audience: &Audience,
     snapshots: &[MemberFitnessSnapshot],
-    outcome: &mut DigestTickOutcome,
+    outcome: &mut DigestOutcome,
 ) -> bool
 where
     C: ToolRuntime + GroupsCtx + MiddlewareCtx,
@@ -655,11 +576,11 @@ where
     let Some(room) = digest_room(group) else {
         return false;
     };
-    if sweep.poster.is_none() {
+    if sending.poster.is_none() {
         return false;
     }
     // Each read of the post goes on the member's record first (carnet#1543).
-    let repos = MiddlewareCtx::repos(sweep.ctx.as_ref());
+    let repos = MiddlewareCtx::repos(sending.ctx.as_ref());
     let recorded = record_room_post(
         repos,
         group,
@@ -671,31 +592,31 @@ where
         outcome.errors += 1;
         return false;
     }
-    let posted = post_to_room(sweep, group, room, audience, snapshots, outcome).await;
+    let posted = post_to_room(sending, group, room, audience, snapshots, outcome).await;
     if posted {
-        outcome.room_posts += 1;
+        outcome.room_post = Some(room.channel);
     }
     posted
 }
 
 /// Post the chat copy of the digest into the group's chat, in the language
 /// most members read. Whether any of it arrived; a chat that took none of it
-/// counts as an error, so a room that refuses every week shows in the sweep.
+/// counts as an error, so a room that refuses every week shows in the outcome.
 async fn post_to_room<C>(
-    sweep: &Sweep<'_, C>,
+    sending: &Sending<'_, C>,
     group: &CoachingGroup,
     room: DigestRoom<'_>,
     audience: &Audience,
     snapshots: &[MemberFitnessSnapshot],
-    outcome: &mut DigestTickOutcome,
+    outcome: &mut DigestOutcome,
 ) -> bool
 where
     C: ToolRuntime + GroupsCtx + MiddlewareCtx,
 {
-    let Some(poster) = sweep.poster else {
+    let Some(poster) = sending.poster else {
         return false;
     };
-    let ctx = sweep.ctx.as_ref();
+    let ctx = sending.ctx.as_ref();
     let params = room_digest_params(ctx.group_service(), group, &audience.members, snapshots);
     let locale = room_locale(
         MiddlewareCtx::repos(ctx),
@@ -874,21 +795,21 @@ struct DigestDelivery<'a> {
 /// channels; otherwise it fans out to those channels as any notification does.
 #[cfg(feature = "client-notifications")]
 async fn dispatch_to_managers<C>(
-    sweep: &Sweep<'_, C>,
+    sending: &Sending<'_, C>,
     tenant_id: TenantId,
     group: &CoachingGroup,
     audience: &Audience,
     snapshots: &[MemberFitnessSnapshot],
     delivery: DigestDelivery<'_>,
-    outcome: &mut DigestTickOutcome,
+    outcome: &mut DigestOutcome,
 ) where
     C: ToolRuntime + GroupsCtx + MiddlewareCtx,
 {
-    let Some(service) = sweep.notifications else {
+    let Some(service) = sending.notifications else {
         return;
     };
 
-    let repos = MiddlewareCtx::repos(sweep.ctx.as_ref());
+    let repos = MiddlewareCtx::repos(sending.ctx.as_ref());
     for member in audience
         .members
         .iter()
@@ -910,7 +831,7 @@ async fn dispatch_to_managers<C>(
         }
         outcome.dispatched += 1;
         let params = manager_digest_params(
-            sweep.ctx.group_service(),
+            sending.ctx.group_service(),
             group,
             &audience.members,
             snapshots,
@@ -1018,49 +939,6 @@ pub fn digest_params(
         "highlights": highlights,
         "concerns": concerns,
     })
-}
-
-/// Spawn the weekly-digest scheduler as a background tokio task.
-///
-/// Called once at server bootstrap. The task runs for the server's lifetime,
-/// ticking every [`DEFAULT_TICK_INTERVAL`] on the wall clock; the
-/// [`AbortHandle`](tokio::task::AbortHandle) is discarded because the
-/// scheduler is best-effort and both the worker ledger and the per-group
-/// delivery ledger carry its state across restarts. `poster` is the seam into
-/// the groups' chats, `None` in a build without messaging.
-pub fn start_digest_scheduler<C>(
-    ctx: Arc<C>,
-    #[cfg(feature = "client-notifications")] notification_service: Option<Arc<NotificationService>>,
-    poster: Option<Arc<dyn GroupChatPoster>>,
-) where
-    C: ToolRuntime + GroupsCtx + MiddlewareCtx,
-{
-    // The same context, once as itself and once as the runtime trait object
-    // the tick signature takes; both are cloned per tick so the closure stays
-    // callable for the life of the worker.
-    let cloned: Arc<C> = Arc::clone(&ctx);
-    let runtime: Arc<dyn ToolRuntime> = cloned;
-    let ledger = Arc::clone(&MiddlewareCtx::repos(ctx.as_ref()).worker_runs);
-
-    spawn_periodic(WORKER_NAME, DEFAULT_TICK_INTERVAL, ledger, move || {
-        let ctx = Arc::clone(&ctx);
-        let runtime = Arc::clone(&runtime);
-        #[cfg(feature = "client-notifications")]
-        let notification_service = notification_service.clone();
-        let poster = poster.clone();
-        async move {
-            tick(
-                &ctx,
-                &runtime,
-                #[cfg(feature = "client-notifications")]
-                notification_service.as_deref(),
-                poster.as_deref(),
-                Timestamp::now(),
-            )
-            .await?;
-            Ok(())
-        }
-    });
 }
 
 #[cfg(test)]

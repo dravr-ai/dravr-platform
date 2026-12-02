@@ -352,7 +352,8 @@ fn quoted(text: &str, max_chars: Option<usize>) -> String {
 /// text: one line, defanged, bounded.
 fn about_words(scope: RoutineScope, athlete: Option<&str>) -> String {
     match (scope, athlete) {
-        (RoutineScope::Me, _) => String::new(),
+        // A group's routine is never on its owner's list.
+        (RoutineScope::Me | RoutineScope::Group, _) => String::new(),
         (RoutineScope::Roster, _) => "about your athletes · ".to_owned(),
         (RoutineScope::Athlete, Some(name)) => format!(
             "about {} · ",
@@ -607,6 +608,7 @@ mod tests {
             last_fired_at: None,
             brief: BriefSettings::default(),
             subject: None,
+            group: None,
             custom: Some(CustomRoutine {
                 instruction: instruction.to_owned(),
                 title: title.to_owned(),

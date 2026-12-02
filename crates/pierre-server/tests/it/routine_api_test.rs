@@ -15,15 +15,17 @@
 use std::sync::Arc;
 
 use axum::Router;
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{Timestamp, Weekday};
 use pierre_core::models::BREAK_BASELINE_PURPOSE;
 use pierre_core::models::{
     ActivityFilter, CheckInCadence, CustomDraft, LeftOut, Routine, RoutineKind, RoutineScope,
     RoutineState, RoutineTrigger, RunOutcome, Schedule, SportFamily, TenantId, Weekdays,
-    MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
+    GROUP_DIGEST_HOUR, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
 };
 use pierre_database::backends::factory::DatabaseBackend;
-use pierre_database::repositories::{ConsentEventKind, NewBuiltinRoutine, NewRoutineRun};
+use pierre_database::repositories::{
+    ConsentEventKind, NewBuiltinRoutine, NewGroupRoutine, NewRoutineRun,
+};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::user_routines::UserRoutinesRoutes;
 use pierre_services::break_nudge::{self, ConfirmedCard};
@@ -723,6 +725,59 @@ async fn a_routine_confirmed_in_another_tenant_lives_at_home_and_is_listed_from_
     assert!(
         kinds(&d.list(&host.auth).await).is_empty(),
         "bug: the second tenant's owner sees a member's routine"
+    );
+}
+
+/// A group's weekly digest is the group's, set by its digest mode: its
+/// routine is not among its owner's routines, and cannot be reached to pause,
+/// change or delete.
+#[tokio::test]
+async fn a_groups_digest_routine_is_not_in_its_owners_list() {
+    let d = desk("group-digest").await;
+    let built = d.built("Legs check").await;
+    let routines = &d.res.common.repos.routines;
+    let group = Uuid::new_v4();
+    routines
+        .ensure_group_routine(&NewGroupRoutine {
+            tenant_id: d.me.tenant,
+            owner: d.me.id,
+            kind: RoutineKind::GroupDigest,
+            group,
+            schedule: Schedule::try_new(Weekdays::of(&[Weekday::Mon]), GROUP_DIGEST_HOUR).unwrap(),
+            at: Timestamp::now(),
+        })
+        .await
+        .unwrap();
+    let digest = routines
+        .group_routines(d.me.tenant, RoutineKind::GroupDigest)
+        .await
+        .unwrap()
+        .pop()
+        .expect("the group's routine");
+
+    let list = d.list(&d.me.auth).await;
+
+    assert_eq!(
+        kinds(&list),
+        ["custom"],
+        "bug: a group's digest routine is listed to its owner"
+    );
+    assert_eq!(
+        row(&list, built.id)["id"],
+        json!(built.id.to_string()),
+        "bug: hiding the group's digest hid what the owner built"
+    );
+    let (paused, body) = d
+        .patch(digest.id, &d.me.auth, &json!({"paused": true}))
+        .await;
+    assert_eq!(
+        paused, 404,
+        "bug: a group's digest routine could be reached to pause it: {body}"
+    );
+    let (deleted, body) = d.delete(digest.id, &d.me.auth).await;
+    assert_eq!(
+        deleted, 404,
+        "bug: a group's digest routine could be reached to delete it: {body}"
     );
 }
 

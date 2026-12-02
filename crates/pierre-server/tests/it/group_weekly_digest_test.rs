@@ -28,7 +28,7 @@ mod group_weekly_digest_tests {
         EventDispatch, NotificationEvent, NotificationService, PushTier,
         TenantId as CommereTenantId,
     };
-    use pierre_routes_groups::group_digest_scheduler::digest_params;
+    use pierre_routes_groups::group_digest::digest_params;
     use pierre_routes_groups::NotificationRoutes;
     use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
     use pierre_services::notification_text::{

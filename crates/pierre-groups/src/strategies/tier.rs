@@ -281,8 +281,8 @@ pub fn tier_strategy_for(plan: &str) -> Arc<dyn GroupTierStrategy> {
 
 /// Whether a tenant plan's tier enables the `weekly_digest` feature.
 ///
-/// It is the ceiling over every group's digest mode: the digest scheduler
-/// sweeps only the tenants it answers `true` for, the permissions endpoint
+/// It is the ceiling over every group's digest mode: only the groups of a
+/// tenant it answers `true` for get a weekly digest, the permissions endpoint
 /// reports it to the clients, and `/group digest` says when a group's plan
 /// sends nothing.
 #[must_use]

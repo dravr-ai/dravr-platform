@@ -417,14 +417,15 @@ async fn changing_only_the_wording_keeps_the_pending_firing() {
 }
 
 /// Swap the unique index that keeps a built-in kind to one row per owner for
-/// the two a later migration replaces it with (one per person, one per
-/// group), as that migration does.
+/// the two that replaced it (one per person, one per group), as migration
+/// `20261202090000_routines_group_scope` does. On a database that migration
+/// already ran over, every statement here finds its work done.
 async fn swap_the_builtin_index(db: &Database) {
     const STATEMENTS: [&str; 3] = [
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_routines_builtin_per_person \
          ON routines (tenant_id, owner_user_id, kind) WHERE kind <> 'custom' AND scope <> 'group'",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_routines_builtin_per_group \
-         ON routines (tenant_id, scope_ref, kind) WHERE scope = 'group'",
+         ON routines (tenant_id, scope_ref, kind) WHERE kind <> 'custom' AND scope = 'group'",
         "DROP INDEX IF EXISTS idx_routines_builtin_per_owner",
     ];
     for statement in STATEMENTS {

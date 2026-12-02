@@ -9,7 +9,7 @@
 //! Hosts the `/api/groups/*` and `/api/notifications/*` REST endpoints:
 //! group CRUD / membership / invites / analytics, device-token
 //! registration, notification preferences and the notification feed, plus
-//! the background weekly-digest scheduler.
+//! the weekly digest the routine engine fires.
 //!
 //! The route group is generic over [`pierre_runtime_context::GroupsCtx`]
 //! (for the notification service, group service, and admin-config reads)
@@ -45,16 +45,15 @@ pub mod delegated_connections;
 /// `/api/groups/*` URL prefix.
 pub mod group_analytics;
 
-/// Background scheduler that sends each group its weekly digest at a fixed
-/// local slot — into its bound chat and to its managers — gated by the
-/// per-tenant `weekly_digest` tier flag.
-pub mod group_digest_scheduler;
+/// Sends one group its weekly digest — into its bound chat and to its
+/// managers — once the routine engine says its Monday slot is open.
+pub mod group_digest;
 
 /// The language a group's chat reads its weekly digest in.
 mod group_digest_locale;
 
-/// When a group's weekly digest is due: Monday 08:00 in the group's own zone,
-/// caught up later that week in daytime, never at night.
+/// The clock a group's weekly digest is read on: Monday 08:00 to 20:00 in
+/// the group's own zone, never at night.
 pub mod group_digest_slot;
 
 /// The group body the `/api/groups` routes return, its AI agent and human
