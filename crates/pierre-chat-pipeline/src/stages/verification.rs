@@ -637,7 +637,7 @@ async fn verify_and_apply(params: ClaimVerificationParams<'_>) -> ClaimVerificat
         .count();
     if unchecked_claims > 0 {
         // The line the `dravr-claim-verification-failed` metric counts
-        // (infra/environments/dev/claim_verification_monitoring.tf): a reply
+        // (dravr-chantier infra/environments/dev/claim_verification_monitoring.tf): a reply
         // went out with claims nobody checked.
         tracing::warn!(
             unchecked_claims,

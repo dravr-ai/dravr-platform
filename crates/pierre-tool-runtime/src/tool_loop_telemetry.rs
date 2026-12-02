@@ -102,7 +102,7 @@ pub(crate) fn log_wire_shape(dispatch_path: &'static str, llm_messages: &[ChatMe
     }
 
     // The target is spelled out because the `dravr-wire-shape-multi-system`
-    // log metric (infra/environments/dev/wire_shape_monitoring.tf) selects on
+    // log metric (dravr-chantier infra/environments/dev/wire_shape_monitoring.tf) selects on
     // it: the default target is this module's path, which moves whenever the
     // function does and leaves the alert matching nothing.
     info!(

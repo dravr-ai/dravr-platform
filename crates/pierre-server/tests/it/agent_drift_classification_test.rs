@@ -6,7 +6,7 @@
 //
 // Background: 2026-05-25 audit revealed seed-agents Cloud Run job had been
 // exit-1 for 3.5 weeks with no alert. The drift sub-command + its scheduled
-// Cloud Run Job (see infra/environments/dev/drift_check.tf) is the daily
+// Cloud Run Job (see dravr-chantier infra/environments/dev/drift_check.tf) is the daily
 // gate that surfaces the next contremaitre/DB mismatch. These tests pin
 // the pure classifier so the daily ERROR/WARN/clean ladder doesn't
 // regress silently.

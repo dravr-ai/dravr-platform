@@ -22,7 +22,7 @@
 //!
 //! A coaching turn holds the instance's serialized LLM runner for its whole
 //! length: production runs one turn per pod across three pods
-//! (`infra/environments/dev/terraform.tfvars`, the concurrency block). A public
+//! (dravr-chantier `infra/environments/dev/terraform.tfvars`, the concurrency block). A public
 //! caller must not be able to queue on that, so [`TURNS_PER_INSTANCE`] is a
 //! `try_acquire` with no wait: a busy instance refuses at once and says to come
 //! back. It bounds A2A's own turns on this instance. A first-party turn on the
@@ -456,7 +456,7 @@ mod pipeline {
         fn the_turn_budget_fits_the_door_and_the_reaper() {
             // 600 s is the HTTP door's request timeout, set outside this
             // codebase's constants: the frontend Cloud Run service's
-            // `request_timeout` in infra/environments/dev/main.tf.
+            // `request_timeout` in dravr-chantier infra/environments/dev/main.tf.
             assert!(
                 TURN_BUDGET < Duration::from_secs(600),
                 "bug: the turn budget must end before the HTTP door closes on a blocking send"

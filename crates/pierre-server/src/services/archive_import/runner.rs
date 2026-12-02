@@ -52,7 +52,7 @@ pub const ENV_IMPORT_TARGET_URL: &str = "PIERRE_IMPORT_TARGET_URL";
 pub const ENV_IMPORT_OIDC_SERVICE_ACCOUNT: &str = "PIERRE_IMPORT_OIDC_SERVICE_ACCOUNT";
 
 /// How long one step delivery may run: inside the backend's Cloud Run
-/// request timeout (`request_timeout = "1260s"` in `infra/environments/dev`),
+/// request timeout (`request_timeout = "1260s"` in dravr-chantier `infra/environments/dev`),
 /// so Cloud Run never cuts a step Cloud Tasks still waits on. A chunk takes
 /// seconds; the download is the long step, and an export of a few GB arrives
 /// well inside it.

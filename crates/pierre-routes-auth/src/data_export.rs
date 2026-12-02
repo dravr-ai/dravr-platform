@@ -149,7 +149,7 @@ const MAX_CONCURRENT_EXPORTS: usize = 4;
 /// The size past which the file stops growing.
 const MAX_EXPORT_BYTES: usize = 512 * 1024 * 1024;
 /// How long a file is written before it stops and says so. The frontend's
-/// Cloud Run service ends every request at 600 s (`infra/environments/dev/main.tf`);
+/// Cloud Run service ends every request at 600 s (dravr-chantier `infra/environments/dev/main.tf`);
 /// stopping first leaves the athlete a complete document that says it is partial,
 /// never a truncated one.
 const MAX_EXPORT_DURATION: Duration = Duration::from_secs(540);
