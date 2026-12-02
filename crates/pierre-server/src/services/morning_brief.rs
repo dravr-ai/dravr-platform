@@ -59,7 +59,7 @@ use crate::services::check_in_post::RoutinePoster;
 use crate::services::coach_digest::{read_digest, DigestFindings, DigestWords};
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    linked_dms, personal_thread_id, post_to_one, IntentFindings, PostAthlete, PostEnd, PostIntent,
+    personal_thread_id, post_to_one, Destination, IntentFindings, PostAthlete, PostEnd, PostIntent,
 };
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 use crate::services::routine_engine::ReconcileOutcome;
@@ -531,8 +531,9 @@ struct BriefRead<'r> {
 
 /// Post the brief of `read` to `routine`'s owner.
 ///
-/// It goes on the DM they last wrote from while its window is open, else
-/// in the app. In the app, a brief with
+/// It goes where [`Destination::resolve`] sends a routine's post: on the DM
+/// they last wrote from while its window is open and their door lets it
+/// onto a chat, else in the app. In the app, a brief with
 /// proposals waiting on the coach is pushed by [`push_digest`] once stored;
 /// any other is pushed as the agent's message.
 async fn post_brief(
@@ -574,7 +575,7 @@ async fn post_brief(
         }
         lines.join("\n")
     };
-    let dms = linked_dms(resources, recipient, now).await;
+    let destination = Destination::resolve(resources, recipient, now).await;
     let intent = PostIntent {
         purpose: PostPurpose::Routine,
         access: PostAccess::SuggestOnly,
@@ -582,6 +583,8 @@ async fn post_brief(
             appendix: &appended,
             provenance,
         }),
+        // With proposals waiting, the push that tells the coach is the
+        // digest's, which counts them (`push_digest`), not the agent's.
         push: digest.pending() == 0,
         admission: ReplyAdmission::Grounded,
         tools: ToolOffer::Offered,
@@ -596,7 +599,7 @@ async fn post_brief(
         poster.post,
         poster.resolver,
         recipient,
-        dms,
+        destination,
         &prompt,
         intent,
     )

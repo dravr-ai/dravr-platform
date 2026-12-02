@@ -30,7 +30,8 @@ use pierre_contremaitre::messaging_strings::{
 };
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
-    CheckInAnswer, CheckInAnswerKind, CheckInCadence, ConnectionType, TenantId, SUPPORTED_LOCALES,
+    CheckInAnswer, CheckInAnswerKind, CheckInCadence, ConnectionType, NotificationDoor,
+    NotificationRoom, TenantId, SUPPORTED_LOCALES,
 };
 use pierre_database::repositories::NewCheckInAnswer;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -425,7 +426,7 @@ pub(crate) async fn whatsapp_dm(
 /// their channel link holds, and the chat id the ingress keys the DM's
 /// session on.
 #[derive(Debug, Clone, Copy)]
-struct DmChat {
+pub(crate) struct DmChat {
     channel: ChannelType,
     sender: &'static str,
     chat_id: Option<&'static str>,
@@ -446,7 +447,7 @@ const MESSENGER_DM: DmChat = DmChat {
 };
 
 /// A `Telegram` private chat, whose id is its user's own.
-const TELEGRAM_DM: DmChat = DmChat {
+pub(crate) const TELEGRAM_DM: DmChat = DmChat {
     channel: ChannelType::Telegram,
     sender: "5550004",
     chat_id: Some("5550004"),
@@ -455,7 +456,7 @@ const TELEGRAM_DM: DmChat = DmChat {
 /// The DM `chat` the athlete wrote from at `last_inbound`, stored as the
 /// ingress stores it: the session keyed on the chat id its channel reports
 /// and recorded as a direct message. Returns the DM's conversation id.
-async fn channel_dm(
+pub(crate) async fn channel_dm(
     fx: &Fixture,
     user_id: Uuid,
     tenant_id: TenantId,
@@ -645,6 +646,201 @@ async fn a_closed_whatsapp_window_holds_the_dm_and_posts_in_the_app() {
         fx.channel.sent.lock().unwrap().is_empty(),
         "nothing goes out on a closed window"
     );
+}
+
+/// carnet#1947: the DM the athlete last wrote from has closed its window,
+/// and an older one is open: the check-in goes to the open one, not to the
+/// app.
+#[tokio::test]
+async fn a_closed_dm_gives_way_to_another_open_one() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Weekly), None).await;
+    whatsapp_dm(&fx, user_id, tenant_id, at(0, 8, 0) - Elapsed::hours(25)).await;
+    let telegram = channel_dm(
+        &fx,
+        user_id,
+        tenant_id,
+        TELEGRAM_DM,
+        at(0, 8, 0) - Elapsed::hours(40),
+    )
+    .await;
+
+    fx.run(at(0, 0, 0), at(0, 9, 0)).await;
+
+    let asked = asked_for(&fx, user_id);
+    assert_eq!(asked.len(), 1, "one destination per check-in: {asked:?}");
+    assert_eq!(
+        asked[0].surface,
+        PostSurface::Channel(ChannelType::Telegram),
+        "bug: an open DM was passed over because the newest one had closed"
+    );
+    assert_eq!(asked[0].conversation_id, telegram, "the open DM's thread");
+    let recipients: Vec<String> = fx
+        .channel
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|message| message.recipient_id.clone())
+        .collect();
+    assert!(
+        !recipients.is_empty() && recipients.iter().all(|to| to == TELEGRAM_DM.sender),
+        "the reply goes out on Telegram only, never on the closed WhatsApp DM: {recipients:?}"
+    );
+}
+
+/// carnet#1947: with every window closed the check-in lands in the app, and
+/// each closed DM is reported held.
+#[tokio::test]
+async fn every_closed_window_is_held_and_the_check_in_lands_in_the_app() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Weekly), None).await;
+    let closed = at(0, 8, 0) - Elapsed::hours(30);
+    whatsapp_dm(&fx, user_id, tenant_id, closed).await;
+    channel_dm(&fx, user_id, tenant_id, MESSENGER_DM, closed).await;
+    let (events, _guard) = capture_notify();
+
+    fx.run(at(0, 0, 0), at(0, 9, 0)).await;
+
+    let mut held: Vec<String> = named(&events, "messaging.proactive_held")
+        .iter()
+        .map(|event| event.field("channel").to_owned())
+        .collect();
+    held.sort();
+    assert_eq!(
+        held,
+        ["messenger", "whatsapp"],
+        "bug: a closed DM was not reported held"
+    );
+    let asked = asked_for(&fx, user_id);
+    assert_eq!(
+        asked.len(),
+        1,
+        "bug: one check-in, one destination: {asked:?}"
+    );
+    assert_eq!(
+        asked[0].surface,
+        PostSurface::InApp,
+        "bug: with every window closed the check-in must land in the app"
+    );
+    assert!(
+        fx.channel.sent.lock().unwrap().is_empty(),
+        "nothing goes out on a closed window"
+    );
+}
+
+/// carnet#1860, through carnet#1947's one rule: an athlete whose door for
+/// their own room is the app gets the check-in there, though a DM is open.
+#[tokio::test]
+async fn the_app_door_keeps_the_check_in_off_an_open_dm() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Weekly), None).await;
+    let dm = channel_dm(&fx, user_id, tenant_id, TELEGRAM_DM, at(0, 6, 0)).await;
+    choose_the_app_door(&fx, user_id, tenant_id).await;
+
+    fx.run(at(0, 0, 0), at(0, 9, 0)).await;
+
+    let asked = asked_for(&fx, user_id);
+    assert_eq!(
+        asked.len(),
+        1,
+        "bug: one check-in, one destination: {asked:?}"
+    );
+    assert_eq!(
+        asked[0].surface,
+        PostSurface::InApp,
+        "bug: the app door let the check-in onto the chat"
+    );
+    assert_ne!(asked[0].conversation_id, dm, "never the DM's thread");
+    assert!(
+        fx.channel.sent.lock().unwrap().is_empty(),
+        "nothing goes out on the chat"
+    );
+}
+
+/// Choose the app as `user_id`'s door for their own room.
+pub(crate) async fn choose_the_app_door(fx: &Fixture, user_id: Uuid, tenant_id: TenantId) {
+    fx.resources
+        .common
+        .repos
+        .notification_doors
+        .set_door(
+            tenant_id,
+            user_id,
+            NotificationRoom::Personal,
+            NotificationDoor::App,
+            at(0, 0, 0),
+        )
+        .await
+        .unwrap();
+}
+
+#[cfg(feature = "client-notifications")]
+mod pointer {
+    //! carnet#1947: a check-in that lands in the app tells the athlete, as
+    //! every routine's post there does.
+
+    use std::time::Duration;
+
+    use pierre_notifications::TenantId as NoticeTenantId;
+    use tokio::time;
+
+    use super::*;
+
+    /// The notification type an agent's message raises: a persisted value,
+    /// stored on every notification row.
+    const AGENT_MESSAGE: &str = "coach_message";
+
+    /// How many agent-message notifications `user_id` has, once the
+    /// dispatch spawned for one has had time to store it.
+    async fn agent_messages(fx: &Fixture, user_id: Uuid, tenant_id: TenantId) -> usize {
+        let service = fx
+            .resources
+            .common
+            .notification_service
+            .as_ref()
+            .expect("bug: the test server booted without its notification service");
+        let mut stored = 0;
+        for _ in 0..40 {
+            let (rows, _, _) = service
+                .list_notifications(
+                    user_id,
+                    NoticeTenantId(tenant_id.as_uuid()),
+                    10,
+                    0,
+                    None,
+                    false,
+                )
+                .await
+                .unwrap();
+            stored = rows
+                .iter()
+                .filter(|row| row.notification_type == AGENT_MESSAGE)
+                .count();
+            if stored > 0 {
+                break;
+            }
+            time::sleep(Duration::from_millis(50)).await;
+        }
+        stored
+    }
+
+    #[tokio::test]
+    async fn a_check_in_that_lands_in_the_app_pushes() {
+        let fx = fixture(RecordingPost::posting(true)).await;
+        let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Weekly), None).await;
+
+        fx.run(at(0, 0, 0), at(0, 9, 0)).await;
+
+        let asked = asked_for(&fx, user_id);
+        assert_eq!(asked.len(), 1, "premise: one check-in: {asked:?}");
+        assert_eq!(asked[0].surface, PostSurface::InApp, "premise: no DM");
+        assert_eq!(
+            agent_messages(&fx, user_id, tenant_id).await,
+            1,
+            "bug: a check-in landed in the app and nobody was told"
+        );
+    }
 }
 
 #[cfg(feature = "client-notifications")]

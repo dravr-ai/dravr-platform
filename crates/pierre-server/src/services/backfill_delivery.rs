@@ -33,11 +33,11 @@ use pierre_core::models::messaging::{
 };
 use pierre_core::models::{AddMessageParams, TenantId};
 use pierre_database::RepositoryRegistry;
+use pierre_services::messaging_window::channel_allows_proactive;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::services::adapter_resolver::AdapterResolver;
-use crate::services::commitment_reporter::channel_allows_proactive;
 use crate::services::messaging_ingress::block_render::{channel_ceiling, fan_out, RenderedReply};
 use crate::services::messaging_ingress::outbound_persist::{
     persist_outbound_row, OutboundRowParams,

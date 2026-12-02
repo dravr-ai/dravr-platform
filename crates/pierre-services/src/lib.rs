@@ -367,6 +367,10 @@ pub mod signup_policy;
 #[cfg(feature = "client-messaging")]
 pub mod messaging_broadcast;
 
+/// Whether a chat may be written to unprompted right now: Meta's 24-hour
+/// window, defined once for every sender bound by it (carnet#1947).
+pub mod messaging_window;
+
 /// Background outbound retry worker for messaging delivery queue
 #[cfg(feature = "client-messaging")]
 pub mod messaging_outbound;

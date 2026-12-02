@@ -101,7 +101,6 @@ use crate::services::backfill_delivery::{
     PURPOSE_BACKFILL_COMPLETE, PURPOSE_PROVIDER_REAUTH,
 };
 use crate::services::backfill_window::read_warmed_window;
-use crate::services::commitment_reporter::{channel_allows_proactive, session_last_inbound};
 use crate::services::messaging_ingress::addressing::reply_recipient;
 use crate::services::messaging_ingress::block_render::{render_reply, RenderedReply};
 use crate::services::messaging_ingress::outbound_retry::{
@@ -113,6 +112,7 @@ use crate::services::post_delivery::{report_held, HELD_WINDOW_CLOSED};
 use pierre_services::messaging_broadcast::{
     proactive_text, resolve_linked_targets, LinkedChannelTarget,
 };
+use pierre_services::messaging_window::{channel_allows_proactive, session_last_inbound};
 
 /// Max activities rendered inline in the completion notice; the rest collapse
 /// into a "… and N more" footer so a deep backfill can't flood the channel.

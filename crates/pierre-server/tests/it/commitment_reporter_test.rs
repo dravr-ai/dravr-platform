@@ -1,4 +1,4 @@
-// ABOUTME: Commitment reporter — per-channel proactive policy, route resolution, and what the athlete reads
+// ABOUTME: Commitment reporter — route resolution and what the athlete reads; the window rule itself is pinned in pierre-services
 // ABOUTME: Pins that a verdict is composed from counts only and that a shut re-engagement window holds, never forces
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -16,9 +16,7 @@ use pierre_core::models::messaging::{ChannelType, MessageContent};
 use pierre_core::models::TenantId;
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::RepositoryRegistry;
-use pierre_mcp_server::services::commitment_reporter::{
-    channel_allows_proactive, ServerCommitmentReporter,
-};
+use pierre_mcp_server::services::commitment_reporter::ServerCommitmentReporter;
 use pierre_memory::commitments::{Commitment, CommitmentOutcome, CommitmentStatus};
 use pierre_services::commitment_sweep::CommitmentReporter;
 use uuid::Uuid;
@@ -28,62 +26,6 @@ use messaging_fixtures::{
     create_test_db, seed_channel_link, seed_conversation, seed_session, seed_user, strings,
     CapturingChannel, FakeResolver,
 };
-
-// ── Policy ────────────────────────────────────────────────────────────────
-
-#[test]
-fn free_form_channels_take_an_unsolicited_message_any_time() {
-    let now = Timestamp::now();
-    let ancient = Some(now - Elapsed::days(90));
-    for channel in [
-        ChannelType::Telegram,
-        ChannelType::Slack,
-        ChannelType::Discord,
-    ] {
-        assert!(
-            channel_allows_proactive(channel, ancient, now),
-            "{channel:?} bots may message a user who started them, whenever"
-        );
-        assert!(
-            channel_allows_proactive(channel, None, now),
-            "{channel:?} does not need a prior inbound at all"
-        );
-    }
-}
-
-#[test]
-fn meta_channels_are_gated_on_the_reengagement_window() {
-    let now = Timestamp::now();
-    for channel in [ChannelType::WhatsApp, ChannelType::Messenger] {
-        assert!(
-            channel_allows_proactive(channel, Some(now - Elapsed::hours(3)), now),
-            "{channel:?} is open inside the 24h window"
-        );
-        assert!(
-            !channel_allows_proactive(channel, Some(now - Elapsed::hours(25)), now),
-            "{channel:?} rejects a plain send outside it, so we must not try"
-        );
-        assert!(
-            !channel_allows_proactive(channel, None, now),
-            "{channel:?} with no known inbound reads as closed — silence beats a failed send"
-        );
-    }
-}
-
-#[test]
-fn the_window_boundary_is_exactly_24_hours() {
-    let now = Timestamp::now();
-    assert!(channel_allows_proactive(
-        ChannelType::WhatsApp,
-        Some(now - Elapsed::hours(24) + Elapsed::seconds(1)),
-        now
-    ));
-    assert!(!channel_allows_proactive(
-        ChannelType::WhatsApp,
-        Some(now - Elapsed::hours(24)),
-        now
-    ));
-}
 
 // ── Delivery ──────────────────────────────────────────────────────────────
 
