@@ -129,6 +129,7 @@ macro_rules! impl_chat_row_parsers {
             };
             Ok(ConversationSummary {
                 id: col("id")?,
+                user_id: $ids::read_text(row, "user_id")?,
                 title: col("title")?,
                 model: col("model")?,
                 message_count: count("message_count")?,

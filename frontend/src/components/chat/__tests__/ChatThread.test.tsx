@@ -5,7 +5,7 @@
 // ABOUTME: Pins a typed send, a stop reaching the running turn, a send with no thread opening one the host's way, the composer's focus rule, and that only an admin reads which model wrote a reply
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -342,6 +342,39 @@ describe('ChatThread', () => {
     renderThread({ initial: CONVERSATION_ID, openThread, focusComposerOnOpen: true });
     await screen.findByText('Hi, ready when you are.');
     expect(composer()).toHaveFocus();
+  });
+
+  it.each(['api', 'a2a'])(
+    'reads a thread an outside app owns (%s) but offers no composer to post on it (carnet#1966)',
+    async channel_type => {
+      getConversations.mockResolvedValue({
+        conversations: [{ id: CONVERSATION_ID, title: 'Script', agent_id: null, channel_type }],
+        total: 1,
+      });
+      renderThread({ initial: CONVERSATION_ID, openThread });
+
+      await screen.findByText('Hi, ready when you are.');
+      await waitFor(() => expect(composer()).toBeDisabled());
+      // A line in the field: an empty composer disables Send on its own, so
+      // only with text does a disabled Send say the thread is read-only.
+      fireEvent.change(composer(), { target: { value: 'Post this here' } });
+      expect(composer()).toHaveValue('Post this here');
+      expect(screen.getByRole('button', { name: i18n.t('chat.sendMessageAria') })).toBeDisabled();
+      expect(sendTurn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the composer on the app's own thread", async () => {
+    getConversations.mockResolvedValue({
+      conversations: [{ id: CONVERSATION_ID, title: 'Half marathon', agent_id: null, channel_type: 'web' }],
+      total: 1,
+    });
+    renderThread({ initial: CONVERSATION_ID, openThread });
+
+    await screen.findByText('Hi, ready when you are.');
+    expect(composer()).not.toBeDisabled();
+    fireEvent.change(composer(), { target: { value: 'Post this here' } });
+    expect(screen.getByRole('button', { name: i18n.t('chat.sendMessageAria') })).toBeEnabled();
   });
 });
 

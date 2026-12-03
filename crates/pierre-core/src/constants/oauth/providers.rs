@@ -422,8 +422,9 @@ pub const APPLE_HEALTH_ARCHIVE: &str = "apple_health_archive";
 /// `LiveSource::AppleHealth`. Apple Health is a relay: it holds what the athlete's watch and apps wrote
 /// into it, so a workout names its recorder as its `source`. Like an archive,
 /// the copy is the athlete's own, under their own terms: never expired, kept
-/// across every disconnect, and readable by AI, MCP, A2A and API keys alike,
-/// the tier consent narrowing that for T2 and T3. No connection backs it:
+/// across every disconnect, and readable by AI, MCP, A2A and API keys alike
+/// up to T1: the tier consent narrows a model's read of T2 and T3, and an
+/// outside client never reads either (carnet#1966). No connection backs it:
 /// the phone pushes it, nothing fetches, refreshes or revokes it.
 pub const APPLE_HEALTH: &str = "apple_health";
 

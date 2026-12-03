@@ -566,6 +566,7 @@ async fn an_athletes_tool_round_is_written_as_it_lands_stamped_with_what_it_read
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
+        served_outside: false,
     };
     let profile = SurfaceProfile::resolve(&SurfaceRequest {
         surface: SurfaceId::Web,

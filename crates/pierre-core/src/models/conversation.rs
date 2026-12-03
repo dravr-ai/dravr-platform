@@ -106,6 +106,16 @@ pub const CHANNEL_TYPE_WEB: &str = "web";
 /// `channel_type` of a conversation opened from the React Native app.
 pub const CHANNEL_TYPE_MOBILE: &str = "mobile";
 
+/// `channel_type` of a conversation an outside credential (an API key) opened
+/// over the chat REST routes.
+///
+/// The one thread class it may read or post on, as an A2A agent its `a2a`
+/// threads (carnet#1966): any other holds replies an in-app turn built from
+/// the agent's memory (T3). The athlete's own app reads it but never posts on
+/// it. Not an in-app channel ([`is_in_app_channel`]): no notice is persisted
+/// into one, and Home never adopts one as personal.
+pub const CHANNEL_TYPE_API: &str = "api";
+
 /// Whether a conversation's `channel_type` names one of the two first-party
 /// clients rather than a messaging app.
 ///
@@ -886,6 +896,12 @@ impl fmt::Debug for ThreadTopic {
 pub struct ConversationSummary {
     /// Conversation ID
     pub id: String,
+    /// The user who owns the conversation (`chat_conversations.user_id`).
+    ///
+    /// Not always the reader: an outside credential is previewed only a
+    /// thread its own holder opened (carnet#1966). Never sent on the wire.
+    #[serde(skip)]
+    pub user_id: String,
     /// Conversation title
     pub title: String,
     /// LLM model used
@@ -954,6 +970,7 @@ impl fmt::Debug for ConversationSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ConversationSummary")
             .field("id", &self.id)
+            .field("user_id", &self.user_id)
             .field("title_len", &self.title.len())
             .field("model", &self.model)
             .field("message_count", &self.message_count)

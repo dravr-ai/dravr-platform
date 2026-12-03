@@ -474,6 +474,7 @@ mod roster_overview_tests {
             grant: OAuthScope::self_grant(),
             // The role the web route resolves for the coach's turn.
             role: CallerRole::resolve(&resources.common.repos, coach.user).await,
+            served_outside: false,
         };
         let ctx = resources.chat_pipeline_context();
         ai_scope::serve_over(

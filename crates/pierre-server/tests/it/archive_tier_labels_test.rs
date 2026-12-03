@@ -447,20 +447,12 @@ async fn every_history_the_athlete_brought_in_is_the_devices_record() {
     }
 }
 
-#[tokio::test]
-async fn the_agents_memory_is_t3_sensitive_and_agent_written() {
-    let resources = server().await;
-    let rider = athlete(&resources).await;
-    allow_outside_memory(
-        resources.agent.database.repositories(),
-        rider.tenant.as_uuid(),
-        rider.user_id,
-    )
-    .await;
-    // The agent remembers in Dravr's own app; an MCP caller recalls it.
+/// The agent remembers `morning workouts` in Dravr's own app, approved so a
+/// recall serves it.
+async fn remember_approved(resources: &Arc<ServerContext>, rider: &Rider) {
     let remembered = call(
-        &resources,
-        &rider,
+        resources,
+        rider,
         Transport::WebApp,
         false,
         "remember_fact",
@@ -475,11 +467,6 @@ async fn the_agents_memory_is_t3_sensitive_and_agent_written() {
     assert!(remembered.success, "{:?}", remembered.error);
     let fact = remembered.result.expect("the fact was filed");
     assert_eq!(fact["status"], "draft", "{fact}");
-    assert_eq!(
-        label(&resources, &rider, "recall_user_memory", json!({})).await,
-        None,
-        "a draft is not recalled, so nothing was served"
-    );
     resources
         .agent
         .database
@@ -492,25 +479,14 @@ async fn the_agents_memory_is_t3_sensitive_and_agent_written() {
         )
         .await
         .unwrap();
-
-    let label = label(&resources, &rider, "recall_user_memory", json!({}))
-        .await
-        .expect("the remembered fact was served");
-    assert_eq!(
-        label,
-        json!({
-            "v": 1,
-            "tier": "T3",
-            "source_class": ["agent_written"],
-            "sensitive": true,
-            "untrusted": true
-        }),
-        "the agent's memory is T3, sensitive and the agent's own unchecked writing"
-    );
 }
 
+/// T3 never goes to an outside client, `sensitive_t3` given or not
+/// (JF 2026-11-25, carnet#1966): the agent's memory and the dossier carrying
+/// it are T3, so an MCP or A2A caller is refused both, and no T3 label is
+/// ever sent. Dravr's own agent still reads them.
 #[tokio::test]
-async fn the_dossier_carrying_the_agents_memory_is_t3_and_agent_written() {
+async fn the_agents_memory_and_the_dossier_never_reach_an_outside_caller() {
     let resources = server().await;
     let rider = athlete(&resources).await;
     allow_outside_memory(
@@ -519,82 +495,69 @@ async fn the_dossier_carrying_the_agents_memory_is_t3_and_agent_written() {
         rider.user_id,
     )
     .await;
-    assert_eq!(
-        label(&resources, &rider, "export_dossier", json!({})).await,
-        None,
-        "an empty dossier served nothing"
-    );
-    let remembered = call(
+    remember_approved(&resources, &rider).await;
+
+    for transport in [Transport::McpHttp, Transport::A2a] {
+        for tool in ["recall_user_memory", "export_dossier"] {
+            let response = call(&resources, &rider, transport, true, tool, json!({})).await;
+            assert!(
+                !response.success,
+                "bug: {tool} over {transport:?} served T3 under sensitive_t3"
+            );
+            let result = response
+                .result
+                .as_ref()
+                .expect("the refusal carries a result");
+            assert_eq!(
+                result["error_code"], "sensitive_tier_withheld",
+                "{tool} over {transport:?}: {result}"
+            );
+            assert!(
+                !result.to_string().contains("morning workouts"),
+                "bug: the refusal leaked the memory: {result}"
+            );
+            assert_eq!(
+                labels_of(&response),
+                None,
+                "bug: a T3 label reached an outside caller ({tool}, {transport:?})"
+            );
+        }
+    }
+
+    let own = call(
         &resources,
         &rider,
         Transport::WebApp,
         false,
-        "remember_fact",
-        json!({
-            "kind": "preference",
-            "predicate_code": "prefer",
-            "object": "morning workouts",
-            "confidence": 0.95,
-        }),
+        "recall_user_memory",
+        json!({}),
     )
     .await;
-    assert!(remembered.success, "{:?}", remembered.error);
-    let fact = remembered.result.expect("the fact was filed");
-    resources
-        .agent
-        .database
-        .repositories()
-        .memory
-        .approve_user_fact(
-            fact["fact_id"].as_str().expect("the fact names its id"),
-            rider.tenant,
-            &rider.user_id.to_string(),
-        )
-        .await
-        .unwrap();
+    assert!(
+        own.success
+            && own
+                .result
+                .as_ref()
+                .is_some_and(|r| r.to_string().contains("morning workouts")),
+        "bug: Dravr's own agent keeps its memory: {:?}",
+        own.result
+    );
+}
 
+/// The dossier, carrying the agent's memory, never reaches an outside
+/// client; the per-sport anchors it carries reach one in the physiology
+/// echo, whose label names who stated each.
+#[tokio::test]
+async fn the_physiology_echo_labels_the_sport_anchors_it_carries() {
+    let resources = server().await;
+    let rider = athlete(&resources).await;
+    // The athlete states one per-sport anchor; the profile beside it holds
+    // no other value.
     let response = call(
         &resources,
         &rider,
         Transport::McpHttp,
         true,
-        "export_dossier",
-        json!({}),
-    )
-    .await;
-    assert!(response.success, "{:?}", response.error);
-    assert!(
-        response
-            .result
-            .as_ref()
-            .is_some_and(|r| r.to_string().contains("morning workouts")),
-        "the remembered fact is in the dossier: {:?}",
-        response.result
-    );
-    let label = labels_of(&response).expect("the dossier served the agent's memory");
-    assert_eq!(label["tier"], "T3", "{label}");
-    assert_eq!(label["sensitive"], true, "{label}");
-    assert_eq!(label["source_class"], json!(["agent_written"]), "{label}");
-    assert_eq!(label["untrusted"], true, "{label}");
-}
-
-#[tokio::test]
-async fn the_dossier_labels_the_sport_anchors_it_carries() {
-    let resources = server().await;
-    let rider = athlete(&resources).await;
-    allow_outside_memory(
-        resources.agent.database.repositories(),
-        rider.tenant.as_uuid(),
-        rider.user_id,
-    )
-    .await;
-    // The athlete states one per-sport anchor in Dravr's own app; the profile
-    // beside it holds no other value.
-    let stated = call(
-        &resources,
-        &rider,
-        Transport::WebApp,
-        false,
         "set_physiology",
         json!({ "sport_anchors": [{
             "sport": "ride", "anchor": "map", "value": 380, "kind": "measured",
@@ -602,27 +565,18 @@ async fn the_dossier_labels_the_sport_anchors_it_carries() {
         }]}),
     )
     .await;
-    assert!(stated.success, "{:?}", stated.error);
-
-    let response = call(
-        &resources,
-        &rider,
-        Transport::McpHttp,
-        true,
-        "export_dossier",
-        json!({}),
-    )
-    .await;
     assert!(response.success, "{:?}", response.error);
     assert!(
         response
             .result
             .as_ref()
-            .is_some_and(|r| r["sport_anchors"].as_array().is_some_and(|a| a.len() == 1)),
-        "the stated anchor is in the dossier: {:?}",
+            .is_some_and(|r| r["profile"]["sport_anchors"]
+                .as_array()
+                .is_some_and(|a| a.len() == 1)),
+        "the stated anchor is in the echo: {:?}",
         response.result
     );
-    let label = labels_of(&response).expect("the dossier served the athlete's anchor");
+    let label = labels_of(&response).expect("the echo served the athlete's anchor");
     assert_eq!(
         label["source_class"],
         json!(["patient_entered"]),

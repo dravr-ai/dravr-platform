@@ -8,6 +8,7 @@ import { useCallback, useMemo, useState, type ReactNode, type UIEvent } from 're
 import {
   coachComposerPlaceholder,
   GROUP_ROOM_KEYS,
+  isOutsideAppThread,
   PLAN_THREAD_KEYS,
   threadCarriesDraft,
   transcriptBlocks,
@@ -222,6 +223,11 @@ export default function ChatThread({
   // yet known says nothing.
   const { planSubjectName, coachRoomName, roomName, composerPending } = thread;
   const coachPlaceholder = coachComposerPlaceholder(t, { planSubjectName, coachRoomName, roomName, pending: composerPending });
+  // A thread an outside app owns (an API key's, an A2A agent's) is read-only
+  // here: a turn the app ran there would carry the agent's memory to that app,
+  // and the server refuses the post (carnet#1966). The composer is disabled
+  // there; the transcript stays readable.
+  const outsideAppThread = isOutsideAppThread(thread.activeConversation);
 
   // The coach's open draft on the plan thread's athlete, drawn whenever no
   // card in the thread shows it: "Review the draft" lands on a thread whose
@@ -363,7 +369,7 @@ export default function ChatThread({
         isStreaming={thread.turnInFlight}
         onStop={() => void thread.stopTurn()}
         isStopping={thread.isStopping}
-        disabled={thread.usageStatus.sendDisabled}
+        disabled={thread.usageStatus.sendDisabled || outsideAppThread}
         conversationId={thread.conversationId}
         focusOnMount={focusComposerOnOpen}
         privateLane={composerLane}

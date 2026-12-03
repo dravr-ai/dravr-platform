@@ -37,6 +37,7 @@ export {
   filterDisplayMessages,
   stripToolScaffolding,
   resolveChannelOrigin,
+  isOutsideAppThread,
 } from './conversation';
 export type { MessageChannelOrigin } from './conversation';
 

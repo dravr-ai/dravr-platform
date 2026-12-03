@@ -424,7 +424,7 @@ pub(crate) async fn read_about_you(
     tenant: TenantId,
     user: &str,
 ) -> AboutYou {
-    let facts = match repos
+    let mut facts = match repos
         .memory
         .list_user_facts_by_source(
             tenant,
@@ -441,6 +441,13 @@ pub(crate) async fn read_about_you(
             return AboutYou::default();
         }
     };
+    // The answers are the agent's memory, T3: a welcome sent to an outside
+    // client quotes none of them (carnet#1966).
+    ai_scope::retain_memory(
+        &mut facts,
+        |fact| fact.transport_policy,
+        |fact| &fact.ai_consent_sources,
+    );
     let answer = |code: PredicateCode| {
         facts
             .iter()

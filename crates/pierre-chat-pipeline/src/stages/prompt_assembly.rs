@@ -1072,6 +1072,20 @@ pub(crate) async fn assemble_prompt_and_messages(
             if recorded_only {
                 blocks.retain(|block| block.audience_recorded);
             }
+            // An A2A agent's turn reads no summary of rows another surface's
+            // turn wrote, as it replays none of them (carnet#1966).
+            if let Err(e) = super::persistence::retain_a2a_blocks(
+                ctx.repos.chat.as_ref(),
+                &input.conversation_id,
+                &input.user_id,
+                input.conversation_tenant_id,
+                &mut blocks,
+            )
+            .await
+            {
+                warn!(error = %e, "A2A turn: compaction coverage unreadable; no summary spliced");
+                blocks.clear();
+            }
             blocks
         }
         Err(e) => {

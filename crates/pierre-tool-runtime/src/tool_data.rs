@@ -200,10 +200,12 @@ impl ToolData {
         self.streams.iter().map(|stream| stream.tier()).max()
     }
 
-    /// Every tier its declared streams reach, ascending and each once: the
-    /// tier gate at dispatch refuses an outside call when any one of them is
-    /// unreadable there, since a T2 stream is never readable outside while a
-    /// T3 one may be (carnet#1544). Empty for a tool declaring none.
+    /// Every tier its declared streams reach, ascending and each once.
+    ///
+    /// The tier gate at dispatch refuses an outside call when any one of them
+    /// is unreadable there — neither a T2 nor a T3 stream is ever readable
+    /// outside, `sensitive_t3` given or not (carnet#1544, carnet#1966) — and
+    /// names the lowest one refused. Empty for a tool declaring none.
     #[must_use]
     pub(crate) fn tiers(&self) -> Vec<Tier> {
         let mut tiers: Vec<Tier> = self.streams.iter().map(|stream| stream.tier()).collect();

@@ -38,7 +38,9 @@ use pierre_services::locale::resolve_user_locale;
 use pierre_services::transcript_reading::{screen_reads, TranscriptRoom};
 use pierre_tool_runtime::derived_content;
 
-use super::common::{conversation_not_found, get_tenant_id, refuse_unshared_subject};
+use super::common::{
+    conversation_not_found, get_tenant_id, refuse_foreign_thread, refuse_unshared_subject,
+};
 use super::dto::{
     preview_text, resolve_stored_blocks, AwaitingReply, MessageFeedbackEntry, MessageResponse,
     MessagesListResponse, TopicResponse, TopicsListResponse,
@@ -108,6 +110,10 @@ pub(super) async fn get_messages(
         &conversation_id,
     )
     .await?;
+    // An API key reads only a thread it opened itself: any other may hold
+    // replies built from the agent's memory, which never reaches an outside
+    // app (carnet#1966).
+    refuse_foreign_thread(&auth, &conversation)?;
 
     let limit = query
         .limit
@@ -290,8 +296,13 @@ async fn awaiting_reply(
 }
 
 /// List a conversation's topics, newest first, as a participant: one per
-/// divider, plus the thread's opening. History draws them as the stretches of
-/// the personal thread, each titled with the athlete's first words in it.
+/// divider, plus the thread's opening.
+///
+/// History draws them as the stretches of the personal thread, each titled
+/// with the athlete's first words in it.
+///
+/// An outside client lists only a thread it opened (carnet#1966): a topic is
+/// titled with the athlete's words in a thread the agent's memory built.
 pub(super) async fn list_topics(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -307,6 +318,7 @@ pub(super) async fn list_topics(
         .await?
         .ok_or_else(conversation_not_found)?;
     refuse_unshared_subject(&resources, &auth, &conversation).await?;
+    refuse_foreign_thread(&auth, &conversation)?;
     derived_content::refuse_withheld_thread(
         resources.as_ref(),
         &tenant_id,

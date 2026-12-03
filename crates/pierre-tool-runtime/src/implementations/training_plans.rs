@@ -553,6 +553,10 @@ async fn read_plan(
 /// what the athlete asked for onto their live plan and what nobody asked for
 /// into their own overlay, as a proposal; neither sends anything to a
 /// calendar, which the athlete's « Envoyer » does (carnet#1841).
+///
+/// Served to an outside client (an API key, an MCP client, A2A), the plan
+/// saves but converges no Goal fact and retires none: the agent's memory is
+/// first-party only, its writes as its reads (carnet#1966).
 #[derive(Debug)]
 pub struct SaveTrainingPlanTool;
 
@@ -915,8 +919,13 @@ impl McpTool<dyn ToolRuntime> for SaveTrainingPlanTool {
             // so a re-save never mints a duplicate. The plan row stores the id,
             // so the fact is written here; the facts it replaces are erased only
             // once the plan is safely stored.
+            //
+            // Served to an outside client (an API key, an MCP client, A2A),
+            // the plan saves without its Goal fact and retires none (nothing
+            // is superseded): the agent's memory is first-party only, its
+            // writes as its reads (carnet#1966).
             let converged = match (&outline, &goal_fact_id) {
-                (Some(o), None) => {
+                (Some(o), None) if !ai_scope::memory_withheld_outside() => {
                     Some(converge_goal_fact(repos, tenant, &user_id, &o.goal_race).await?)
                 }
                 _ => None,

@@ -151,7 +151,17 @@ pub(crate) struct ExtractedTurn<'a> {
 /// A turn that read another member's data, wherever it ran, is about that
 /// member and is filed on nobody's account either
 /// ([`TurnStanding::files_on_sender_after_reads`]).
+///
+/// A turn served outside Dravr's own surfaces (an API key, a third-party
+/// OAuth app, A2A) spawns nothing: no fact and no pending advice, since the
+/// agent's memory is first-party only (carnet#1966). It is refused here,
+/// before the job row exists, from [`TurnInput::served_outside`]: the job
+/// runs detached, outside the turn's transport scope, and could not tell.
 pub(crate) async fn spawn_turn_extraction(turn: ExtractedTurn<'_>) {
+    if turn.input.served_outside {
+        debug!("the turn is served outside Dravr's own surfaces: nothing is extracted");
+        return;
+    }
     if !turn.input.may_learn() {
         debug!("the turn's grant does not write fitness data: no fact is extracted");
         return;

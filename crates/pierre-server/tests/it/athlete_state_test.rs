@@ -14,12 +14,13 @@ use pierre_core::models::{
     ActivityBuilder, CheckInCadence, ConnectionType, DataSource, DeviceType, SportType,
     StoredRecoveryMetrics, Tenant, TenantId, User, UserStatus,
 };
-use pierre_core::transport::TransportPolicy;
+use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::repositories::training_plans::PlanAuthor;
 use pierre_database::repositories::WellnessWriteMode;
 use pierre_database::repositories::{PlanOutlineInput, PlanWeekInput, SavePlanBundleParams};
 use pierre_database::RepositoryRegistry;
 use pierre_memory::training_plans::{GoalRace, PlanPhase, PlannedDay, RacePriority};
+use pierre_providers::ai_scope;
 use pierre_services::athlete_state::{ActivityHistory, AthleteState};
 use pierre_test_support::db::create_test_db;
 use std::collections::BTreeMap;
@@ -250,6 +251,33 @@ async fn a_new_athlete_with_nothing_connected_is_a_blank_first_session() {
     assert!(!state.recovery_source && !state.calendar_writable);
     assert!(state.holds(Predicate::NoProvider) && !state.holds(Predicate::HasActivities));
     assert_eq!(policy, TransportPolicy::AnyTransport, "nothing was read");
+}
+
+/// carnet#1966: served to an outside client the dossier is the agent's
+/// memory, never read there, so its coverage is unknown rather than empty:
+/// none of the dossier rules holds, and a client is never told the athlete
+/// has told the agent nothing. Dravr's own read of the same athlete is empty.
+#[tokio::test]
+async fn an_outside_read_ranks_on_an_unknown_dossier_not_an_empty_one() {
+    let db = create_test_db().await.unwrap();
+    let repos = db.repositories();
+    let who = athlete(repos, Elapsed::days(30)).await;
+
+    let (own, _) = read(repos, who).await;
+    assert!(
+        own.dossier.empty && own.holds(Predicate::DossierEmpty),
+        "bug: Dravr's own read of a new athlete is not told the dossier is empty"
+    );
+
+    let (outside, _) = ai_scope::serve_over(Transport::ApiKey, read(repos, who)).await;
+    assert!(
+        !outside.holds(Predicate::DossierEmpty),
+        "bug: an outside read is told the dossier is empty"
+    );
+    assert!(
+        !outside.holds(Predicate::PillarsOpen) && !outside.holds(Predicate::PillarsDone),
+        "bug: an outside read is told how far the pillars walk got"
+    );
 }
 
 #[tokio::test]

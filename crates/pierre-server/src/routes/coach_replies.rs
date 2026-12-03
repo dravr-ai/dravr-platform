@@ -43,6 +43,7 @@ use pierre_core::uuid_utils::parse_uuid;
 use pierre_middleware::AuthenticatedUser;
 use pierre_providers::ai_scope;
 use pierre_services::coach_replies::{self, ReplyPageQuery};
+use pierre_tool_runtime::derived_content;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -125,17 +126,28 @@ fn optional_id(raw: Option<&str>) -> Result<Option<Uuid>, AppError> {
 
 /// `GET /api/coach/replies` — one page of the caller's review.
 ///
+/// First-party only (carnet#1966): the page carries the agent's room replies
+/// and their verdict claims, built from the members' memory (T3), which never
+/// reaches an outside app. An outside client (an API key, an MCP or OAuth
+/// client) is refused the page outright, in the words the room transcript
+/// refuses it, so it is neither told of a member who stopped sharing (EFVP
+/// 2026-11-17, decision 9.4c) nor of any reply. The flag, correction and
+/// weekly routes return only the coach's own words and counts, never a reply.
+///
 /// # Errors
 ///
 /// Returns `AppError` when authentication fails, an id is malformed, or a read
-/// fails.
+/// fails, and `ErrorCode::UnavailableOverTransport` for an outside client.
 pub async fn handle_list(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
     Query(query): Query<RepliesQuery>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
-    let mut page = coach_replies::list_replies(
+    if ai_scope::served_outside(auth.acts_for_outside_client()) {
+        return Err(derived_content::withheld_thread_refusal());
+    }
+    let page = coach_replies::list_replies(
         &resources.common.repos,
         &resources.mcp.evidence_registry,
         auth.user_id,
@@ -147,13 +159,6 @@ pub async fn handle_list(
         },
     )
     .await?;
-    // An outside client acting for the coach is never told of an athlete who
-    // stopped sharing (EFVP 2026-11-17, decision 9.4c): the athlete filter
-    // does not list one, and a page filtered on one reads as one filtered on
-    // a non-member, whose replies are not listed either.
-    if ai_scope::served_outside(auth.acts_for_outside_client()) {
-        page.athletes.retain(|athlete| athlete.shares_with_coach);
-    }
     Ok((StatusCode::OK, Json(page)).into_response())
 }
 

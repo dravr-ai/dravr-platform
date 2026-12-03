@@ -106,12 +106,15 @@ pub async fn get_facts_handler(
 /// - Authentication failures from the middleware extractor.
 /// - Repository errors propagated from
 ///   [`pierre_services::memory_facts::forget_user_fact`].
+/// - `PermissionDenied` for an outside credential: the agent's memory is
+///   first-party only, its edits as its reads (carnet#1966).
 pub async fn forget_fact_handler(
     State(resources): State<Arc<ServerContext>>,
     headers: HeaderMap,
     Path(fact_id): Path<String>,
 ) -> Result<Response, AppError> {
     let auth = extract_auth_from_headers(&headers, &resources).await?;
+    refuse_outside_memory_write(&auth)?;
     let tenant_id = require_tenant(&resources, &auth).await?;
     let data = resources.data();
 
@@ -169,12 +172,11 @@ pub async fn approve_fact_handler(
     }
 }
 
-/// Refuse an outside credential's read of the agent's memory while the
-/// athlete withholds `sensitive_t3`.
+/// Refuse an outside credential's read of the agent's memory.
 ///
 /// The agent's memory is the athlete's `RestrictedNotes` stream (T3), as the
-/// memory tools declare it: an outside credential reads it only while they
-/// give `sensitive_t3` (JF 2026-11-20, carnet#1544).
+/// memory tools declare it: T3 never goes to an outside credential,
+/// `sensitive_t3` given or not (JF 2026-11-25, carnet#1966).
 async fn refuse_outside_memory_read(
     resources: &ServerContext,
     auth: &AuthResult,
@@ -191,8 +193,29 @@ async fn refuse_outside_memory_read(
     {
         return Err(AppError::new(
             ErrorCode::PermissionDenied,
-            "The athlete keeps their agent's memory from outside AI apps. Only they can allow \
-             it, in Dravr under Settings, Privacy & Data, Sensitive health records.",
+            "The athlete's agent's memory is never served to outside AI apps. The athlete \
+             still sees it in Dravr.",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse an outside credential's change to the agent's memory: a forget
+/// here, an about-you answer in onboarding.
+///
+/// The memory (T3) is first-party only (carnet#1966): an outside app neither
+/// reads it ([`refuse_outside_memory_read`]) nor edits it, and a forget is
+/// answered by whether the fact existed, which would tell the app of it.
+/// Refused before the tenant is resolved, whatever the athlete granted.
+///
+/// # Errors
+///
+/// `PermissionDenied` for an outside credential.
+pub(crate) fn refuse_outside_memory_write(auth: &AuthResult) -> Result<(), AppError> {
+    if ai_scope::served_outside(auth.acts_for_outside_client()) {
+        return Err(AppError::new(
+            ErrorCode::PermissionDenied,
+            "The athlete's agent's memory is changed only in Dravr, never by outside AI apps.",
         ));
     }
     Ok(())

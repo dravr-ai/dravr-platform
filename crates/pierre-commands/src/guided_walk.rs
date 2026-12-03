@@ -143,6 +143,10 @@ pub async fn read_profile(
 /// completion keeps the *other* fixed-list walk's answers, captured after
 /// it, untouched too. A walk that never completed has no far bound and is
 /// superseded up to now.
+///
+/// A no-op on a turn served to an outside client, as a `/pillars` re-screen
+/// is (carnet#1966): the agent's memory (T3) is first-party only, and an
+/// outside app never expires the facts it may not read.
 async fn supersede_previous_run(
     ctx: &PlatformCommandContext,
     profile: Option<&Value>,
@@ -151,6 +155,14 @@ async fn supersede_previous_run(
     let Some(previous) = GuidedWindow::last(profile, spec.flow) else {
         return Ok(());
     };
+    if ai_scope::memory_withheld_outside() {
+        info!(
+            user_id = %ctx.user_id,
+            "{} re-run over an outside transport: the previous walk is not superseded",
+            spec.command
+        );
+        return Ok(());
+    }
     let superseded = ctx
         .ctx
         .repos()

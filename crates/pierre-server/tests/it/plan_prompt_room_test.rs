@@ -308,6 +308,7 @@ fn turn(conversation_id: &str, user: Uuid, tenant: TenantId, is_direct_message: 
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
+        served_outside: false,
     }
 }
 

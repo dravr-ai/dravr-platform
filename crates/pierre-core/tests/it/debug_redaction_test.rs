@@ -339,6 +339,7 @@ fn a_conversation_summary_prints_neither_its_title_nor_its_preview() {
     let title = "sentinel-sumtitle-7f3a my eating disorder";
     let summary = ConversationSummary {
         id: "conv-1".to_owned(),
+        user_id: "user-1".to_owned(),
         title: title.to_owned(),
         model: "model-1".to_owned(),
         message_count: 2,

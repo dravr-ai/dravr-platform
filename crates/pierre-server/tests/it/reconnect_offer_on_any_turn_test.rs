@@ -248,6 +248,7 @@ impl Athlete {
             steps_after: None,
             grant: OAuthScope::self_grant(),
             role: CallerRole::default(),
+            served_outside: false,
         }
     }
 
@@ -259,10 +260,13 @@ impl Athlete {
     async fn run_over(
         &self,
         transport: Transport,
-        input: TurnInput,
+        mut input: TurnInput,
         profile: &SurfaceProfile,
         hooks: &PipelineHooks<'_>,
     ) -> TurnEnvelope {
+        // As `turn_service` marks a turn its transport serves outside Dravr's
+        // own surfaces (carnet#1966).
+        input.served_outside = !transport.is_first_party();
         let ctx = self.resources.chat_pipeline_context();
         ai_scope::serve_over(
             transport,

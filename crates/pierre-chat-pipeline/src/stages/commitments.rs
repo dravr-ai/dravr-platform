@@ -123,6 +123,18 @@ pub async fn inject_commitments(
         // from data whose AI consent the athlete withdrew, or never gave,
         // stays out of every prompt (carnet#1157).
         Ok(mut list) => {
+            // An open commitment is a promise the agent recorded from the
+            // conversation: its memory (T3), which never reaches an outside
+            // app, `sensitive_t3` given or not (carnet#1966). Over an outside
+            // transport the memory gate refuses every one and tallies it; on
+            // Dravr's own surfaces the reads below decide.
+            if ai_scope::memory_withheld_outside() {
+                ai_scope::retain_memory(
+                    &mut list,
+                    |commitment| commitment.transport_policy,
+                    |commitment| &commitment.ai_consent_sources,
+                );
+            }
             ai_scope::retain_admitted(&mut list, |commitment| commitment.transport_policy);
             ai_scope::retain_consented(
                 &mut list,

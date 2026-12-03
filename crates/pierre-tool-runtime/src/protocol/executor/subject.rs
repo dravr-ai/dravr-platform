@@ -376,11 +376,13 @@ pub(super) async fn build_tool_context(
 
 impl UniversalExecutor {
     /// The tiers `tool_name` reads, and the coach's read of the athlete
-    /// `subject` names through it: with the class and tiers the tool reads,
-    /// and whether it reads their activities alone, what their peer sharing
-    /// covers (carnet#1511 calls 19 and 23). An outside client reaches a
-    /// tool reading T2/T3 streams only under the athlete's tier consent
-    /// (`tier_gate`, carnet#1544).
+    /// `subject` names through it.
+    ///
+    /// The read carries the class and tiers the tool reads, and whether it
+    /// reads their activities alone, what their peer sharing covers
+    /// (carnet#1511 calls 19 and 23). An outside client never reaches a tool
+    /// reading T2/T3 streams, consent or not (`tier_gate`, carnet#1544,
+    /// carnet#1966).
     pub(super) fn coach_read(
         &self,
         tool_name: &str,

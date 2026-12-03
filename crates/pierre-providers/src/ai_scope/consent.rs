@@ -35,7 +35,7 @@ use pierre_core::constants::oauth_providers::{
 };
 use pierre_core::errors::{AppError, AppResult};
 
-use super::{exposure, grant_ceiling, record_withheld};
+use super::{exposure, grant_ceiling, record_withheld, serving_external};
 
 tokio::task_local! {
     /// The providers whose data the athlete has not consented to hand to AI,
@@ -184,12 +184,14 @@ pub fn consented_read(provider: &str) -> AppResult<()> {
 /// be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TierRefusal {
-    /// A T2 record served over an external transport: a delegated grant's
-    /// ceiling for T2 is none until grants carry details (owl phase 5,
-    /// slice 3).
+    /// A T2 or T3 record served over an external transport.
+    ///
+    /// A delegated grant's ceiling for T2 is none until grants carry details
+    /// (owl phase 5, slice 3), and T3 never goes to an outside client,
+    /// consent or not (JF 2026-11-25, carnet#1966).
     External,
-    /// A read the athlete has not allowed: a model's, a human coach's, or an
-    /// outside client's read of a T3 record.
+    /// A read the athlete has not allowed: a model's or a human coach's read
+    /// of a T2 or T3 record whose consent class they have not given.
     Withheld,
 }
 
@@ -200,8 +202,9 @@ enum TierRefusal {
 /// transport (MCP, A2A, an API key) — a T2 record is read only while the
 /// athlete gives [`SENSITIVE_T2`] and a T3 record only while they give
 /// [`SENSITIVE_T3`] ([`ai_consent_withheld`]), except that an external
-/// transport never reads T2, consent or not. Anywhere else — the athlete's
-/// own screens — every tier is read.
+/// transport never reads T2 or T3, consent or not: T3 never goes to an
+/// outside client, `sensitive_t3` given or not (JF 2026-11-25). Anywhere
+/// else — the athlete's own screens — every tier is read.
 fn tier_refusal(tier: Tier) -> Option<TierRefusal> {
     let gate = exposure()?;
     // A call under a detailed consent grant reads nothing above its
@@ -211,7 +214,7 @@ fn tier_refusal(tier: Tier) -> Option<TierRefusal> {
     }
     let class = match tier {
         Tier::T0 | Tier::T1 => return None,
-        Tier::T2 if gate.external => return Some(TierRefusal::External),
+        Tier::T2 | Tier::T3 if gate.external => return Some(TierRefusal::External),
         Tier::T2 => SENSITIVE_T2,
         Tier::T3 => SENSITIVE_T3,
     };
@@ -243,10 +246,28 @@ pub fn tier_readable(tier: Tier) -> bool {
     tier_refusal(tier).is_none()
 }
 
+/// Whether a `tier` record read now is kept from an outside client.
+///
+/// The read is served over an external transport (MCP, A2A, an API key) and
+/// the tier rule ([`tier_readable`]) withholds `tier` there. For T3 that is
+/// always: the athlete's notes and their agent's memory never go to an
+/// outside client, `sensitive_t3` given or not (JF 2026-11-25, carnet#1966).
+///
+/// `tier_readable` alone is also false on Dravr's own surfaces while the
+/// athlete has not given the tier's consent; this asks only about the
+/// outside client, so Dravr's own agent keeps its memory (E3). Every gate
+/// keeping a tier from outside clients asks it, so the conjunction is
+/// written once. Nothing is tallied: the caller tallies what it drops
+/// ([`withhold_tier`]).
+#[must_use]
+pub fn tier_withheld_outside(tier: Tier) -> bool {
+    serving_external() && !tier_readable(tier)
+}
+
 /// Tally one field of `tier` a filter nulled because [`tier_readable`] said no.
 ///
 /// Under the athlete's tier consent it counts as a sensitive reduction; a T2
-/// field over an external transport counts as data not served over this
+/// or T3 field over an external transport counts as data not served over this
 /// interface.
 pub fn withhold_tier(tier: Tier) {
     if let Some(refusal) = tier_refusal(tier) {
@@ -541,31 +562,29 @@ mod tests {
         assert!(tally.is_empty(), "{tally:?}");
     }
 
+    /// T3 never goes to an outside client, `sensitive_t3` given or not
+    /// (JF 2026-11-25): the refusal is the interface's, not the
+    /// athlete's choice, so no switch is named as the cure.
     #[tokio::test]
-    async fn an_external_transport_reads_t3_only_under_its_class() {
+    async fn an_external_transport_never_reads_t3_even_with_consent() {
         for transport in [Transport::McpHttp, Transport::A2a, Transport::ApiKey] {
-            let (refused, tally) = serve_over(
-                transport,
-                with_ai_consent(t3_withheld(), ai_read(async { consented_tier(Tier::T3) })),
-            )
-            .await;
-            assert!(refused.is_err(), "bug: T3 needs its class ({transport:?})");
-            assert_eq!(
-                (tally.sensitive_reduced, tally.off_interface),
-                (1, 0),
-                "the athlete's choice, not the interface's ceiling ({transport:?}): {tally:?}"
-            );
-
-            let (given, tally) = serve_over(
-                transport,
-                with_ai_consent(BTreeSet::new(), ai_read(async { consented_tier(Tier::T3) })),
-            )
-            .await;
-            assert!(
-                given.is_ok(),
-                "T3 given: an outside client reads it ({transport:?})"
-            );
-            assert!(tally.is_empty(), "{transport:?}: {tally:?}");
+            for withheld in [t3_withheld(), BTreeSet::new()] {
+                let given = withheld.is_empty();
+                let (refused, tally) = serve_over(
+                    transport,
+                    with_ai_consent(withheld, ai_read(async { consented_tier(Tier::T3) })),
+                )
+                .await;
+                assert!(
+                    refused.is_err(),
+                    "bug: an outside client read T3 ({transport:?}, sensitive_t3 given: {given})"
+                );
+                assert_eq!(
+                    (tally.sensitive_reduced, tally.off_interface),
+                    (0, 1),
+                    "bug: the interface's ceiling, not the athlete's choice ({transport:?}): {tally:?}"
+                );
+            }
         }
     }
 

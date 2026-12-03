@@ -49,7 +49,10 @@ use pierre_core::errors::AppError;
 use pierre_core::transport::{Transport, CLIENT_PLATFORM_HEADER};
 use pierre_tool_runtime::context::SUPPORT_SESSION;
 
-use super::common::{conversation_not_found, get_tenant_id, refuse_unshared_subject};
+use super::common::{
+    conversation_not_found, get_tenant_id, refuse_foreign_thread, refuse_outside_owned_thread,
+    refuse_unshared_subject,
+};
 use super::dto::SendMessageRequest;
 use super::recorded_turn::{claim, record_live, recording_runner, HeldRow, Recording};
 use super::room_quote::verify_room_quote;
@@ -222,6 +225,15 @@ pub(super) async fn send_message(
         .await?
         .ok_or_else(conversation_not_found)?;
     refuse_unshared_subject(&resources, &auth, &conversation).await?;
+    // An API key posts only on a thread it opened itself (carnet#1966). Any
+    // other may hold replies an in-app turn built from the agent's memory,
+    // which the key's turn would replay into its prompt (history) and splice
+    // into it as a compaction summary. Refused before anything is written.
+    refuse_foreign_thread(&auth, &conversation)?;
+    // And Dravr's own apps never post on a thread an outside app owns: the
+    // reply would be built from the agent's memory and served back to that
+    // app (carnet#1966).
+    refuse_outside_owned_thread(&auth, &conversation)?;
 
     // Whether the turn is a direct message is a fact of the thread, not of
     // the surface, and the one room classifier decides it (carnet#1422): a

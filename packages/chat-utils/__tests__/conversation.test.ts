@@ -9,6 +9,7 @@ import {
   stripToolScaffolding,
   replyLandedSince,
   resolveChannelOrigin,
+  isOutsideAppThread,
 } from '../src/conversation';
 
 function msg(role: Message['role'], content = ''): Message {
@@ -191,5 +192,21 @@ describe('replyLandedSince', () => {
       { id: 'm9', role: 'assistant' as const },
     ];
     expect(replyLandedSince(reread, held)).toBe(false);
+  });
+});
+
+describe('isOutsideAppThread', () => {
+  it('marks a thread an API key opened or an A2A agent owns (carnet#1966)', () => {
+    expect(isOutsideAppThread({ channel_type: 'api' })).toBe(true);
+    expect(isOutsideAppThread({ channel_type: 'a2a' })).toBe(true);
+    expect(isOutsideAppThread({ channel_type: ' API ' })).toBe(true);
+  });
+
+  it("leaves the app's own threads, messaging threads and no thread writable", () => {
+    for (const channel_type of ['web', 'mobile', 'telegram', '', null, undefined]) {
+      expect(isOutsideAppThread({ channel_type })).toBe(false);
+    }
+    expect(isOutsideAppThread(null)).toBe(false);
+    expect(isOutsideAppThread(undefined)).toBe(false);
   });
 });

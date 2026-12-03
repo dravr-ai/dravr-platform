@@ -67,6 +67,8 @@ impl ChatPipelineContext {
 /// Composes the dossier for the given (tenant, user) and renders its pillar
 /// context. Errors and empty context both pass through silently — the bundle
 /// is a best-effort enhancement, not a hard dependency of the dispatch path.
+/// Its facts are the agent's memory, T3, so an outside client's turn (A2A, an
+/// API key) gets none of them ([`ai_scope::admit_memory`], carnet#1966).
 pub async fn inject_okf_bundle(
     dossier_repo: &dyn DossierRepository,
     tenant_id: TenantId,
@@ -79,6 +81,7 @@ pub async fn inject_okf_bundle(
             tenant_id,
             user_id,
             ai_scope::readable_policy(),
+            &ai_scope::admit_derived,
             &ai_scope::admit_memory,
         )
         .await
@@ -274,13 +277,17 @@ pub async fn inject_playbooks(
         )
         .await
     {
-        // A playbook learned from first-party-only data stays out of an
-        // external turn (carnet#769). A playbook is the agent's memory of
-        // what worked: none naming a withdrawn consent, or data kept out of
-        // AI memory, reaches the prompt (carnet#1157, #1158).
+        // A playbook is the agent's memory of what worked, T3: none reaches
+        // an outside client's turn (carnet#1966), none learned from
+        // first-party-only data an external one (carnet#769), and none naming
+        // a withdrawn consent, or data kept out of AI memory, the prompt
+        // (carnet#1157, #1158).
         Ok(mut p) => {
-            ai_scope::retain_admitted(&mut p, |playbook| playbook.transport_policy);
-            ai_scope::retain_consented(&mut p, |playbook| &playbook.ai_consent_sources, true);
+            ai_scope::retain_memory(
+                &mut p,
+                |playbook| playbook.transport_policy,
+                |playbook| &playbook.ai_consent_sources,
+            );
             p
         }
         Err(e) => {

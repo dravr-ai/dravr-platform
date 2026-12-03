@@ -77,6 +77,7 @@ async fn dossier_with_no_underlying_data_returns_empty_shell() {
             tenant_id,
             user_id,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await
@@ -110,6 +111,7 @@ async fn dossier_pulls_physiology_and_zones_when_present() {
             tenant_id,
             user_id,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await
@@ -154,6 +156,7 @@ async fn dossier_is_tenant_scoped() {
             tenant_a,
             user_id,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await
@@ -164,6 +167,7 @@ async fn dossier_is_tenant_scoped() {
             tenant_b,
             user_id,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await
@@ -195,6 +199,7 @@ async fn dossier_compose_tolerates_missing_goals_and_nutrition() {
             tenant_id,
             user_id,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await
@@ -228,6 +233,7 @@ async fn dossier_serialises_to_endurance_conformant_json() {
             tenant_id,
             user_id,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await
@@ -275,6 +281,7 @@ async fn dossier_carries_critical_power_with_its_provenance() {
             tenant_id,
             user_id,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await

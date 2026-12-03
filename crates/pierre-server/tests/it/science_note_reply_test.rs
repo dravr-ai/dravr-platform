@@ -349,6 +349,7 @@ async fn served_reply_in(
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::resolve(&resources.common.repos, user_id).await,
+        served_outside: false,
     };
     let profile = SurfaceProfile::resolve(&SurfaceRequest {
         surface: SurfaceId::Web,

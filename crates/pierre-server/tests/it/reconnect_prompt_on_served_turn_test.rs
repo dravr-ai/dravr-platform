@@ -149,6 +149,7 @@ fn turn_input(user_id: Uuid, tenant: TenantId) -> TurnInput {
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
+        served_outside: false,
     }
 }
 

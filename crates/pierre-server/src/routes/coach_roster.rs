@@ -247,7 +247,8 @@ pub struct RosterRow {
     /// The caller's draft and publish history on that plan; only for `shared`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan_thread: Option<RosterPlanThread>,
-    /// The agent's group replies to them this week; only for `shared`.
+    /// The agent's group replies to them this week; only for `shared`, and
+    /// never to an outside client (carnet#1966).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_replies: Option<RosterAgentReplies>,
     /// Where their season stands, for the season view; only for `shared`
@@ -486,10 +487,14 @@ impl RosterReader {
             .collect();
         // Only an athlete who shares can carry replies (their counts on a
         // `shared` row, an unmatched figure on any sharer's): a page with none
-        // reads none.
-        let replies = if page
-            .iter()
-            .any(|m| m.member.status != RosterAthleteStatus::NoCoachConsent)
+        // reads none. An outside client reads none either: the replies and
+        // the figures quoted from them were built from the members' memory
+        // (T3), which never reaches an outside app (carnet#1966), as
+        // `GET /api/coach/replies` refuses it.
+        let replies = if !self.outside
+            && page
+                .iter()
+                .any(|m| m.member.status != RosterAthleteStatus::NoCoachConsent)
         {
             replies_this_week(resources, coach).await?
         } else {
@@ -648,7 +653,11 @@ async fn row(
     let replies = read.replies.signals_for(athlete);
     let plan = if member.member.status == RosterAthleteStatus::Shared {
         row.training = snapshot.map(read_snapshot);
-        row.agent_replies = Some(read.replies.for_athlete(athlete));
+        // Served outside, the replies were not read: the row says nothing of
+        // them rather than a count of none (carnet#1966).
+        if !read.reader.outside {
+            row.agent_replies = Some(read.replies.for_athlete(athlete));
+        }
         shared_plan(
             repos,
             read.coach,

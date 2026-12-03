@@ -26,13 +26,14 @@ use pierre_chat_pipeline::{
 };
 use pierre_core::errors::AppError;
 use pierre_core::models::{ConversationTurnId, Tenant, TenantId};
-use pierre_core::transport::TransportPolicy;
+use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::repositories::UpsertUserFactParams;
 use pierre_llm::{
     ChatRequest, ChatResponse, ChatStream, LlmCapabilities, LlmProvider, MessageRole, StreamChunk,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_memory::{FactKind, FactSource, MemoryScope, PredicateCode};
+use pierre_providers::ai_scope;
 use pierre_tool_runtime::tool_access::CallerRole;
 use uuid::Uuid;
 
@@ -197,28 +198,36 @@ async fn a_room_turn_carries_the_north_star_stamped_in_the_athletes_own_workspac
         prose_contract: None,
     });
 
-    pierre_chat_pipeline::run(
-        &ctx,
-        TurnInput {
-            origin: TurnOrigin::Athlete,
-            input_source: InputSource::Typed,
-            conversation_id: conversation.id.clone(),
-            user_id: user.to_string(),
-            conversation_tenant_id: channel,
-            tool_tenant_id: home,
-            is_direct_message: false,
-            content: "What should I focus on this week?".to_owned(),
-            turn_id: ConversationTurnId::new(),
-            ambient_context: None,
-            quote: None,
-            quota: QuotaState::Ok,
-            mentioned_agent: None,
-            steps_after: None,
-            grant: OAuthScope::self_grant(),
-            role: CallerRole::default(),
-        },
-        &profile,
-        &PipelineHooks::none(),
+    // Served over the web app, as `turn_service::execute`, the only caller
+    // of `run`, serves every turn (carnet#724): an undeclared transport
+    // reads as an outside client, which never reads the agent's memory
+    // (carnet#1966).
+    ai_scope::serve_over(
+        Transport::WebApp,
+        pierre_chat_pipeline::run(
+            &ctx,
+            TurnInput {
+                origin: TurnOrigin::Athlete,
+                input_source: InputSource::Typed,
+                conversation_id: conversation.id.clone(),
+                user_id: user.to_string(),
+                conversation_tenant_id: channel,
+                tool_tenant_id: home,
+                is_direct_message: false,
+                content: "What should I focus on this week?".to_owned(),
+                turn_id: ConversationTurnId::new(),
+                ambient_context: None,
+                quote: None,
+                quota: QuotaState::Ok,
+                mentioned_agent: None,
+                steps_after: None,
+                grant: OAuthScope::self_grant(),
+                role: CallerRole::default(),
+                served_outside: false,
+            },
+            &profile,
+            &PipelineHooks::none(),
+        ),
     )
     .await
     .expect("the room turn completes");

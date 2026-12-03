@@ -20,7 +20,8 @@ use pierre_core::models::UpsertMessageFeedbackParams;
 use pierre_middleware::AuthenticatedUser;
 
 use super::common::{
-    conversation_not_found, get_tenant_id, refuse_unshared_subject, refuse_unshared_subject_by_id,
+    conversation_not_found, get_tenant_id, refuse_foreign_thread, refuse_unserved_thread_by_id,
+    refuse_unshared_subject,
 };
 use super::dto::{MessageFeedbackEntry, UpsertFeedbackRequest};
 
@@ -33,6 +34,9 @@ use super::dto::{MessageFeedbackEntry, UpsertFeedbackRequest};
 ///
 /// Every write emits `feedback.recorded`, so a thumbs-down followed by its
 /// reason reaches the team twice: once as the rating, once with the text.
+///
+/// An outside client rates only on a thread it opened (carnet#1966): a
+/// rating on another would confirm which of its messages exist.
 pub(super) async fn upsert_feedback(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -41,7 +45,7 @@ pub(super) async fn upsert_feedback(
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
     let tenant_id = get_tenant_id(&auth, &resources).await?;
-    refuse_unshared_subject_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
+    refuse_unserved_thread_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
     let user_id = auth.user_id.to_string();
 
     // Treat a blank/whitespace comment as "no reason given".
@@ -94,7 +98,8 @@ pub(super) async fn upsert_feedback(
 /// Remove the caller's feedback on a message (thumbs toggle-off).
 ///
 /// Idempotent: returns 204 even when there was no feedback to remove, so a
-/// client optimistically clearing a rating never sees a spurious 404.
+/// client optimistically clearing a rating never sees a spurious 404. An
+/// outside client clears only on a thread it opened (carnet#1966).
 pub(super) async fn delete_feedback(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -113,6 +118,7 @@ pub(super) async fn delete_feedback(
         .await?
         .ok_or_else(conversation_not_found)?;
     refuse_unshared_subject(&resources, &auth, &conversation).await?;
+    refuse_foreign_thread(&auth, &conversation)?;
 
     resources
         .common

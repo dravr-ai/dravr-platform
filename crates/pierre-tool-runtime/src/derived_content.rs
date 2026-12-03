@@ -72,9 +72,15 @@ pub async fn refuse_withheld_thread(
     }
     let policy = thread_policy(runtime, tenant_id, user_id, conversation_id).await?;
     if policy.is_first_party_only() {
-        return Err(AppError::unavailable_over_transport(
-            "this conversation is not available over this interface",
-        ));
+        return Err(withheld_thread_refusal());
     }
     Ok(())
+}
+
+/// The refusal of a thread withheld from an external caller, in the one
+/// wording every route withholding a thread uses, so the caller learns
+/// nothing of why it was withheld.
+#[must_use]
+pub fn withheld_thread_refusal() -> AppError {
+    AppError::unavailable_over_transport("this conversation is not available over this interface")
 }

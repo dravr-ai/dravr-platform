@@ -843,8 +843,8 @@ impl UniversalExecutor {
         // body starts on the athlete's account (a backfill, a reconnect
         // notice) is the athlete's, and never posts into the coach's thread.
         let in_conversation = subject.is_none();
-        // An outside client reaches a tool reading T2/T3 streams only under
-        // the athlete's tier consent (`tier_gate`, carnet#1544).
+        // An outside client never reaches a tool reading T2/T3 streams,
+        // consent or not (`tier_gate`, carnet#1544, carnet#1966).
         // The coach's read of the athlete, as every row derived from it
         // carries it (carnet#1511 calls 19, 23 and 27).
         let (tiers, member_read) = self.coach_read(&tool_name, subject.as_ref());

@@ -67,6 +67,34 @@ fn unknown_pillar_error(arg: &str) -> AppError {
     ))
 }
 
+/// Supersede the caller's onboarding facts for a `/pillars` re-screen: every
+/// pillar's (`None`) or `pillar`'s alone.
+///
+/// A no-op on a turn served to an outside client (carnet#1966). The agent's
+/// memory (T3) is first-party only, its edits as its reads: an outside app
+/// never expires the facts it may not read, and the walk it would re-ask them
+/// in steps aside there anyway (`memory_withheld_outside` in the onboarding
+/// stage). The facts stay current until the athlete re-screens in Dravr.
+async fn supersede_onboarding_facts(
+    ctx: &PlatformCommandContext,
+    user: &str,
+    pillar: Option<Pillar>,
+) -> Result<(), AppError> {
+    let scope = pillar.map_or("full", Pillar::as_str);
+    if ai_scope::memory_withheld_outside() {
+        info!(user_id = %ctx.user_id, scope, "/pillars re-screen over an outside transport: no fact superseded");
+        return Ok(());
+    }
+    let n = ctx
+        .ctx
+        .repos()
+        .memory
+        .expire_onboarding_facts(ctx.tenant_id, user, pillar, None, None, None)
+        .await?;
+    info!(user_id = %ctx.user_id, scope, superseded = n, "/pillars re-screen");
+    Ok(())
+}
+
 /// Handler for `/pillars` — (re)build the user's pillar context conversationally.
 ///
 /// - `/pillars` — enter onboarding mode; the next turns walk the North Star +
@@ -149,20 +177,10 @@ impl CommandHandler for PillarsHandler {
             }
         }
         match arg.as_deref() {
-            Some("full") => {
-                let n = repos
-                    .memory
-                    .expire_onboarding_facts(ctx.tenant_id, &user, None, None, None, None)
-                    .await?;
-                info!(user_id = %ctx.user_id, superseded = n, "/pillars full re-screen");
-            }
+            Some("full") => supersede_onboarding_facts(ctx, &user, None).await?,
             Some(slug) => {
                 let pillar = parse_pillar_arg(slug).ok_or_else(|| unknown_pillar_error(slug))?;
-                let n = repos
-                    .memory
-                    .expire_onboarding_facts(ctx.tenant_id, &user, Some(pillar), None, None, None)
-                    .await?;
-                info!(user_id = %ctx.user_id, pillar = pillar.as_str(), superseded = n, "/pillars pillar re-screen");
+                supersede_onboarding_facts(ctx, &user, Some(pillar)).await?;
             }
             None => {}
         }
