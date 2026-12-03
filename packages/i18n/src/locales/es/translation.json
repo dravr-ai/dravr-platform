@@ -798,7 +798,11 @@
     "claimVerdictSummaryStatusOnlyN": "{{count}} veredictos sobre afirmaciones: en conjunto, {{status}}",
     "signInOnProviderPage": "Iniciar sesión en la página de {{provider}}",
     "signInOnProviderPageHint": "La página de inicio de sesión de {{provider}} se abre en una pestaña de este navegador.",
-    "confirmRevokeAlwaysAllowedApp": "¿Revocar el acceso de «{{app}}»? La permite siempre, así que Dravr renovará su acceso en su próxima conexión. Deje de permitirla siempre para terminar también eso."
+    "confirmRevokeAlwaysAllowedApp": "¿Revocar el acceso de «{{app}}»? La permite siempre, así que Dravr renovará su acceso en su próxima conexión. Deje de permitirla siempre para terminar también eso.",
+    "signInExtensionStepBody": "No ha funcionado. La extensión de Dravr inicia tu sesión en la propia página de {{provider}}, en este navegador, y pasa la sesión a Dravr.",
+    "installSigninExtension": "Añadir la extensión de Dravr",
+    "signinExtensionInstalled": "Ya la he añadido",
+    "signInProviderPageStepBody": "No ha funcionado. Inicia sesión en la propia página de {{provider}}, aquí mismo en la app."
   },
   "auth": {
     "activatesOnConfirm": "Tu cuenta se activa en cuanto se confirme la dirección",
@@ -3012,7 +3016,12 @@
       "signInChallenged": "{0} ha pedido una comprobación de seguridad adicional que ahora mismo no podemos completar automáticamente. Inténtalo de nuevo dentro de un rato.",
       "signInPaused": "El inicio de sesión en {0} está en pausa mientras pasamos a la conexión oficial de {0}.",
       "signInExpired": "Este inicio de sesión ya no está activo. Empieza de nuevo.",
-      "tryAgain": "Reintentar"
+      "tryAgain": "Reintentar",
+      "extensionStepBody": "No ha funcionado. La extensión de Dravr inicia tu sesión en la propia página de {0}, en este navegador, y pasa la sesión a Dravr.",
+      "signInOnProviderPage": "Iniciar sesión en la página de {0}",
+      "installExtension": "Añadir la extensión de Dravr",
+      "extensionInstalled": "Ya la he añadido",
+      "continueWithProvider": "Continuar con {0}"
     },
     "picker": {
       "pageTitle": "Conectar un servicio - Dravr",

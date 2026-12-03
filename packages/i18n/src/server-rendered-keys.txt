@@ -404,9 +404,13 @@ hosted.common.checkNotification
 hosted.common.checkPhone
 hosted.common.connected
 hosted.common.connectingTo
+hosted.common.continueWithProvider
 hosted.common.credentialsNote
 hosted.common.emailLabel
 hosted.common.emailOrUsernameLabel
+hosted.common.extensionInstalled
+hosted.common.extensionStepBody
+hosted.common.installExtension
 hosted.common.linkedFrom
 hosted.common.loading
 hosted.common.logIn
@@ -419,6 +423,7 @@ hosted.common.otpTitle
 hosted.common.passwordLabel
 hosted.common.signInChallenged
 hosted.common.signInExpired
+hosted.common.signInOnProviderPage
 hosted.common.signInPaused
 hosted.common.signInRejected
 hosted.common.signInUnavailable

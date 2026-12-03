@@ -798,7 +798,11 @@
     "claimVerdictSummaryStatusOnlyN": "{{count}} vereditos sobre afirmações — no geral: {{status}}",
     "signInOnProviderPage": "Entrar na página de {{provider}}",
     "signInOnProviderPageHint": "A página de login de {{provider}} abre numa aba deste navegador.",
-    "confirmRevokeAlwaysAllowedApp": "Revogar o acesso de “{{app}}”? Permite-a sempre, por isso a Dravr renova o acesso na próxima ligação. Deixe de a permitir sempre para terminar também isso."
+    "confirmRevokeAlwaysAllowedApp": "Revogar o acesso de “{{app}}”? Permite-a sempre, por isso a Dravr renova o acesso na próxima ligação. Deixe de a permitir sempre para terminar também isso.",
+    "signInExtensionStepBody": "Não funcionou. A extensão Dravr inicia sessão na própria página de {{provider}}, neste navegador, e passa a sessão para o Dravr.",
+    "installSigninExtension": "Adicionar a extensão Dravr",
+    "signinExtensionInstalled": "Já a adicionei",
+    "signInProviderPageStepBody": "Não funcionou. Inicia antes sessão na própria página de {{provider}}, aqui mesmo na app."
   },
   "auth": {
     "activatesOnConfirm": "A tua conta fica ativa assim que o endereço for confirmado",
@@ -3012,7 +3016,12 @@
       "signInChallenged": "{0} pediu uma verificação de segurança adicional que de momento não conseguimos concluir automaticamente. Tenta de novo daqui a pouco.",
       "signInPaused": "O início de sessão em {0} está em pausa enquanto mudamos para a ligação oficial do {0}.",
       "signInExpired": "Este início de sessão já não está ativo. Começa de novo.",
-      "tryAgain": "Tentar de novo"
+      "tryAgain": "Tentar de novo",
+      "extensionStepBody": "Não funcionou. A extensão Dravr inicia sessão na própria página de {0}, neste navegador, e passa a sessão para o Dravr.",
+      "signInOnProviderPage": "Entrar na página de {0}",
+      "installExtension": "Adicionar a extensão Dravr",
+      "extensionInstalled": "Já a adicionei",
+      "continueWithProvider": "Continuar com {0}"
     },
     "picker": {
       "pageTitle": "Ligar um serviço - Dravr",

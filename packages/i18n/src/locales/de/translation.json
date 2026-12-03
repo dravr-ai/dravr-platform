@@ -798,7 +798,11 @@
     "claimVerdictSummaryStatusOnlyN": "{{count}} Urteile zu Aussagen — insgesamt: {{status}}",
     "signInOnProviderPage": "Auf der Seite von {{provider}} anmelden",
     "signInOnProviderPageHint": "Die Anmeldeseite von {{provider}} öffnet sich in einem Tab dieses Browsers.",
-    "confirmRevokeAlwaysAllowedApp": "Zugriff für „{{app}}“ widerrufen? Sie erlauben sie immer, daher verlängert Dravr ihren Zugriff bei der nächsten Verbindung. Erlauben Sie sie nicht mehr immer, um auch das zu beenden."
+    "confirmRevokeAlwaysAllowedApp": "Zugriff für „{{app}}“ widerrufen? Sie erlauben sie immer, daher verlängert Dravr ihren Zugriff bei der nächsten Verbindung. Erlauben Sie sie nicht mehr immer, um auch das zu beenden.",
+    "signInExtensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {{provider}} in diesem Browser an und übergibt die Sitzung an Dravr.",
+    "installSigninExtension": "Dravr-Erweiterung hinzufügen",
+    "signinExtensionInstalled": "Ich habe sie hinzugefügt",
+    "signInProviderPageStepBody": "Das hat nicht geklappt. Melde dich stattdessen direkt hier in der App auf der Seite von {{provider}} an."
   },
   "auth": {
     "activatesOnConfirm": "Dein Konto wird aktiv, sobald die Adresse bestätigt ist",
@@ -3012,7 +3016,12 @@
       "signInChallenged": "{0} hat eine zusätzliche Sicherheitsprüfung verlangt, die wir gerade nicht automatisch abschließen können. Versuche es bitte etwas später erneut.",
       "signInPaused": "Die Anmeldung bei {0} ist pausiert, während wir auf die offizielle {0}-Verbindung umstellen.",
       "signInExpired": "Diese Anmeldung ist nicht mehr aktiv. Starte die Anmeldung bitte erneut.",
-      "tryAgain": "Erneut versuchen"
+      "tryAgain": "Erneut versuchen",
+      "extensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {0} in diesem Browser an und übergibt die Sitzung an Dravr.",
+      "signInOnProviderPage": "Auf der Seite von {0} anmelden",
+      "installExtension": "Dravr-Erweiterung hinzufügen",
+      "extensionInstalled": "Ich habe sie hinzugefügt",
+      "continueWithProvider": "Weiter mit {0}"
     },
     "picker": {
       "pageTitle": "Dienst verbinden - Dravr",
