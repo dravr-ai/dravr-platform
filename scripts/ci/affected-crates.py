@@ -81,14 +81,13 @@ SERVER = "pierre_mcp_server"
 WORKSPACE_WIDE = ("rust-toolchain", ".cargo/", "clippy.toml")
 # Trees the server builds from as a whole (embedded migrations, the command
 # catalogue, the SDK its build script builds): a path here that the read scan
-# did not attribute to a crate reaches every crate. The client packages and
-# infra/ are not here: Rust reads single files there, which the scan names one
-# by one, so an unread file beside them (a .ts source, variables.tf) reaches
-# nothing.
+# did not attribute to a crate reaches every crate. The client packages are
+# not here: Rust reads single files there, which the scan names one by one, so
+# an unread file beside them (a .ts source) reaches nothing.
 KNOWN_INPUTS = ("migrations/", "migrations_pg/", "templates/", "commands/", "sdk/", "test_data/", "build.rs")
 NONE_PREFIXES = (
     "docs/", "frontend/", "packages/", ".github/", "scripts/",
-    "bin/", "load-tests/", "docker/", "infra/", "examples/",
+    "bin/", "load-tests/", "docker/", "examples/",
     ".claude/", ".agents/", ".build", ".savoir/", ".pi/", ".vscode/",
 )
 NONE_FILES = {

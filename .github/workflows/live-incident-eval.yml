@@ -14,7 +14,7 @@
 #
 # WHOSE MODEL ANSWERS
 #
-# Dev's chain, llm_chain read from the staged private terraform inputs so the lane
+# Dev's chain, llm_chain read from dev's private terraform inputs so the lane
 # follows it: every provider it names, each on its own model and followed by its further
 # credentials. Every tier runs on the live dev
 # credential, from the Secret Manager entry the service reads; the two credential probes
@@ -54,7 +54,7 @@
 # tool-description change is graded as dev would serve it, against a baseline run
 # on contremaitre main with the same chain. The nightly sets neither: it runs dev's
 # chain, and its server syncs the overlays from the repo and branch dev syncs from
-# (infra/environments/dev/main.tf), so it grades the descriptions athletes get.
+# (dravr-chantier infra/environments/dev/main.tf), so it grades the descriptions athletes get.
 #
 # WHY THERE IS NO `push:` TRIGGER
 #
@@ -172,7 +172,7 @@ jobs:
       # tools at all. It injects a PROSE CATALOG of them into the messages and
       # parses tool calls back out of the reply, and it never opens an MCP
       # session, so the server's initialize instructions never reach the model.
-      # Production sets this to "true" (infra/environments/dev/main.tf), and it
+      # Production sets this to "true" (dravr-chantier infra/environments/dev/main.tf), and it
       # also arms the loopback tool bridge every later tier's tools run over.
       COPILOT_SDK_MCP_TOOL_CALLING: "true"
       # The rest of dev's copilot_sdk block, value for value: every permission
@@ -222,19 +222,21 @@ jobs:
       # alone. Its providers are then held to a subset of the lane's rather than
       # to equality, which is the same guarantee: every tier it names has its
       # runtime and token provisioned below.
-      - name: Stage private terraform inputs
-        # dev's chain is a private terraform input (infra/environments/dev/private_inputs.tf).
-        uses: ./.github/actions/terraform-private-inputs
+      - name: Read dev's config
+        # dev's chain is a private terraform input (dravr-chantier
+        # infra/environments/dev/private_inputs.tf), the overlay source is in its main.tf.
+        id: dev_config
+        uses: $/.github/actions/dev-config
         with:
-          environment: dev
-          token: ${{ secrets.DRAVR_CARNET_TOKEN }}
+          savoir-token: ${{ secrets.DRAVR_CARNET_TOKEN }}
+          chantier-token: ${{ secrets.DRAVR_PRIVATE_DEPS_TOKEN }}
 
       - name: Read dev's coaching chain
         env:
           CHAIN_INPUT: ${{ inputs.chain || '' }}
+          TF: ${{ steps.dev_config.outputs.private-tfvars }}
         run: |
           set -euo pipefail
-          TF=infra/environments/dev/private.auto.tfvars
           tf_value() {
             # -m1 rather than a `head` pipe, because pipefail reads a closed
             # pipe as a failed step; `|| true` because a no-match grep exits 1
@@ -385,7 +387,7 @@ jobs:
 
       # Dev syncs its prompt and tool-description overlays from
       # dravr-contremaitre at runtime (CONTREMAITRE_REPO, CONTREMAITRE_BRANCH in
-      # infra/environments/dev/main.tf). The tool descriptions reach a server
+      # dravr-chantier infra/environments/dev/main.tf). The tool descriptions reach a server
       # ONLY that way — the pinned crate compiles in the prompts, never
       # tools/*.yaml — so every run syncs too, or it grades descriptions no
       # athlete is served. The repo and branch are read from dev's config, as
@@ -397,9 +399,9 @@ jobs:
         id: contremaitre
         env:
           CONTREMAITRE_REF_INPUT: ${{ inputs.contremaitre_ref || '' }}
+          TF: ${{ steps.dev_config.outputs.main-tf }}
         run: |
           set -euo pipefail
-          TF=infra/environments/dev/main.tf
           tf_value() {
             grep -m1 -E "^[[:space:]]*$1[[:space:]]*=" "$TF" \
               | sed -E 's/.*"([^"]+)".*/\1/' || true

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ABOUTME: Fails a push whose diff touches a one-way-door surface (a migrations dir, secret or key
-# ABOUTME: definitions, a whole-set secret replace, an athlete-facing send path) unless a commit says Merge-Risk: ONE-WAY.
+# ABOUTME: Fails a push whose diff touches a one-way-door surface (a migrations dir, a whole-set
+# ABOUTME: secret replace, an athlete-facing send path) unless a commit says Merge-Risk: ONE-WAY.
 #
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
@@ -66,18 +66,6 @@ SURFACES=(
   # one swaps the whole set the next deploy applies.
   "crates/pierre-database/migrations|embedded migration set link (SQLite)"
   "crates/pierre-database/migrations_pg|embedded migration set link (PostgreSQL)"
-  # Secret Manager definitions. Terraform creates placeholders and the real
-  # values are added out of band with `gcloud secrets versions add`
-  # (infra/README.md), so a destroyed secret takes with it versions no apply
-  # can recreate. The database password and the master encryption key are
-  # generated here by random_password: replacing either rotates a credential
-  # the running database or the stored ciphertext depends on.
-  "infra/modules/secrets/|Secret Manager definition"
-  # The KMS key encryption key that wraps the database DEK (ADR-017). Its own
-  # lifecycle block says why: destroying it leaves every wrapped DEK, and with
-  # it all data at rest, permanently unrecoverable. The 2026-09-30 incident
-  # (carnet#696) was a replaced DEK: no stored secret decrypted for three hours.
-  "infra/modules/kms/|KMS key encryption key"
   # Athlete-facing sends. A notification or email that went out stays out: a
   # revert stops the next one, never the ones delivered. Listed is what
   # decides who receives what, when, and on which channel: the send

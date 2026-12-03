@@ -31,12 +31,29 @@ jobs:
       gcp_configured: ${{ steps.secrets.outputs.gcp_configured }}
 
     steps:
+      # Commits only (`tree:0`), every branch, no depth limit: the build floor
+      # below walks main's history.
+      - name: Checkout commit history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          filter: tree:0
+          sparse-checkout: scripts/ci
+
       - name: Resolve commit SHA
         id: sha
         run: |
           SHA="${{ github.sha }}"
           SHORT_SHA="${SHA:0:8}"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      # carnet#1347: a build older than the key rotation cannot read dev's data,
+      # so no commit before the floor, and none off main, may serve dev. Every
+      # roll below needs this job, so a refusal here stops them all.
+      - name: Build floor
+        env:
+          SHA: ${{ github.sha }}
+        run: ./scripts/ci/check-build-floor.sh "${SHA}"
 
       - name: Resolve registry URL
         id: registry

@@ -1,0 +1,39 @@
+# ABOUTME: Fetches dev's deployment config for a lane that runs as dev runs: the private var-file and the dev root's main.tf
+# ABOUTME: Used by injection-eval.yml and live-incident-eval.yml; fails closed when either file cannot be read
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 dravr.ai
+#
+# The work is scripts/ci/fetch-dev-config.sh, which its self-test pins; this
+# action only hands it the tokens and the runner's temp directory, so neither
+# file lands in the workspace. Neither file is printed: the callers mask the
+# chain they read from the private var-file.
+name: Dev config
+description: Reads dev's private var-file from dravr-savoir and infra/environments/dev/main.tf from dravr-chantier main
+
+inputs:
+  savoir-token:
+    description: A token that can read dravr-ai/dravr-savoir (GITHUB_TOKEN cannot)
+    required: true
+  chantier-token:
+    description: A token that can read dravr-ai/dravr-chantier (GITHUB_TOKEN cannot)
+    required: true
+
+outputs:
+  private-tfvars:
+    description: Path of dev's private var-file (dravr-savoir platform/infra/dev.private.tfvars)
+    value: ${{ steps.fetch.outputs.private-tfvars }}
+  main-tf:
+    description: Path of dev's root main.tf (dravr-chantier infra/environments/dev/main.tf at main)
+    value: ${{ steps.fetch.outputs.main-tf }}
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch dev's config
+      id: fetch
+      shell: bash
+      env:
+        SAVOIR_TOKEN: ${{ inputs.savoir-token }}
+        CHANTIER_TOKEN: ${{ inputs.chantier-token }}
+      run: '"${GITHUB_WORKSPACE}/scripts/ci/fetch-dev-config.sh" "${RUNNER_TEMP}/dev-config"'

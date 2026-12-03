@@ -890,7 +890,7 @@ if WF_OUT=$(python3 - <<'PY' 2>&1
 import copy, glob, os, re, sys, yaml
 
 WAIT = "scripts/ci/wait-cloud-run-service-ready.sh"
-ROLL_RUN = re.compile(r"gcloud\s+run\s+(deploy|services\s+(update|replace|update-traffic))\b|terraform\s+(-chdir=\S+\s+)?apply\b")
+ROLL_RUN = re.compile(r"gcloud\s+run\s+(deploy|services\s+(update|replace|update-traffic))\b")
 JOB_RUN = re.compile(r"gcloud\s+run\s+jobs\s+(execute|update)\b")
 # Every job that rolls a dev revision today. The scan must find each one, so a
 # broken scan fails instead of passing on nothing.
@@ -899,7 +899,6 @@ KNOWN = {
     "deploy-gcp.yml:deploy-api",
     "deploy-gcp.yml:deploy-frontend",
     "deploy-satellite-cloud-run.yml:deploy",
-    "terraform.yml:apply-dev",
 }
 
 def text(step):
