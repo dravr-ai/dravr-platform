@@ -4907,6 +4907,7 @@
       "nothing_to_report": "Nichts zu melden.",
       "event_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe, für den Moment, in dem eine Einheit synchronisiert wird. Gerade ist eine angekommen: Sie hat am {1} begonnen; ihre ID ist {2} auf {3}. Tu für diese Einheit, was die Routine sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
       "athlete_prompt": "Das ist eine Routine über {1} aus meiner Athletenliste, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Lies, was du brauchst, aus den Daten von {1} und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zum üblichen Niveau von {1}, nie als Risiko. Wenn du nicht lesen konntest, was sie braucht, oder wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, und es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
+      "athlete_event_prompt": "Das ist eine Routine über {1} aus meiner Athletenliste, die ich mit dir eingerichtet habe, für den Moment, in dem eine Einheit von {1} synchronisiert wird. Gerade ist eine angekommen: Sie hat am {2} begonnen; ihre Sportart ist {3}. Tu für mich und für diese Einheit, was die Routine sagt: „{0}“. Lies, was du brauchst, aus den Daten von {1} und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zum üblichen Niveau von {1}, nie als Risiko. Wenn du diese Einheit oder das, was die Routine braucht, nicht lesen konntest, oder wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, und es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
       "roster_prompt": "Das ist eine Routine über meine Athleten, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Das hat Dravr gerade für jeden Athleten gelesen, den es lesen konnte:\n{1}\nNutze nur diese Zeilen: Nenne keine Zahl, die nicht darin steht, und keinen Athleten, der nicht darin steht. Beschreibe die Belastung im Vergleich zum üblichen Niveau des jeweiligen Athleten, nie als Risiko. Wenn nichts darin zu dem passt, was die Routine verlangt, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
       "roster_not_included": "{0} deiner Athleten nicht enthalten.",
       "roster_cut": "Das umfasst {0} deiner {1} Athleten: Wer am längsten keine Einheit hatte, kommt zuerst."
@@ -5337,13 +5338,17 @@
       "no_buttons": "Routinen werden mit einem Button bestätigt. Öffne diese Unterhaltung in der Dravr-App, um eine einzurichten.",
       "when_event": "Wann: {0}",
       "event_note": "Sie läuft einmal pro Aktivität und bleibt still, wenn du mitten in einem Gespräch bist oder deine Ruhezeiten gelten.",
+      "event_note_athlete": "Sie läuft höchstens einmal am Tag, nach einer Aktivität, und bleibt still, wenn du mitten in einem Gespräch bist oder deine Ruhezeiten gelten.",
+      "event_note_roster": "Sie läuft für jeden Athleten höchstens einmal am Tag, nach einer seiner Aktivitäten, und bleibt still, wenn du mitten in einem Gespräch bist oder deine Ruhezeiten gelten.",
       "confirmed_event": "Erledigt. {0} läuft {1}. Du kannst sie in den Einstellungen unter Routinen pausieren oder ändern.",
       "changed_event": "Erledigt. {0} läuft jetzt {1}.",
       "refused_event": "Die kann ich nicht einrichten: Eine Routine nach einer Aktivität braucht eine Sportart (Laufen, Radfahren oder Schwimmen) und eine Mindestdauer von {0} bis {1} Minuten.",
       "refused_mixed": "Die kann ich nicht einrichten: Eine Routine läuft entweder nach einem Zeitplan oder nach einer Aktivität, nicht beides.",
       "who_athlete": "Wer: {0} aus deiner Athletenliste",
       "who_roster": "Wer: deine Athleten, bis zu {0} pro Lauf",
+      "who_roster_event": "Wer: jeder deiner Athleten, jeweils einzeln",
       "where_athlete": "Wo: in deiner Unterhaltung über {0} in der App und im Chat, aus dem du Dravr zuletzt geschrieben hast",
+      "where_roster_event": "Wo: in deiner Unterhaltung über diesen Athleten in der App und im Chat, aus dem du Dravr zuletzt geschrieben hast",
       "reads_note": "Sie liest nur, was jeder Athlet in dem Moment mit dir teilt, in dem sie läuft. Ein Athlet, den sie nicht lesen kann, wird ausgelassen.",
       "refused_athlete_unknown": "Ich finde „{0}“ nicht unter deinen Athleten, also kann ich die nicht einrichten.",
       "refused_athlete_ambiguous": "Mehr als einer deiner Athleten passt zu „{0}“: {1}. Sag mir, wen du meinst.",
@@ -5474,7 +5479,11 @@
       "cycling": "nach jeder Radfahrt, die du synchronisierst",
       "cycling_min": "nach jeder Radfahrt von {0} Minuten oder mehr",
       "swimming": "nach jeder Schwimmeinheit, die du synchronisierst",
-      "swimming_min": "nach jeder Schwimmeinheit von {0} Minuten oder mehr"
+      "swimming_min": "nach jeder Schwimmeinheit von {0} Minuten oder mehr",
+      "any_athlete": "nach jeder synchronisierten Aktivität",
+      "running_athlete": "nach jedem synchronisierten Lauf",
+      "cycling_athlete": "nach jeder synchronisierten Radfahrt",
+      "swimming_athlete": "nach jeder synchronisierten Schwimmeinheit"
     },
     "baseline": {
       "card": {

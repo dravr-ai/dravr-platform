@@ -4907,6 +4907,7 @@
       "nothing_to_report": "Sin novedades.",
       "event_prompt": "Esta es una rutina que configuré contigo, para cuando se sincroniza un entrenamiento. Acaba de llegar uno: empezó el {1}; su identificador es {2} en {3}. Haz lo que dice la rutina, para ese entrenamiento: «{0}». Lee lo que necesites de mis servicios conectados y cita solo cifras que hayas obtenido de verdad. Describe la carga frente a mi nivel habitual, nunca como un riesgo. Si te dice que me preguntes algo, pregúntalo sin rodeos y detente ahí. Si solo te pide que me avises si se da algo, compruébalo, y cuando no se dé, responde exactamente con esta frase y nada más: «Sin novedades.» Sé breve.",
       "athlete_prompt": "Esta es una rutina que configuré contigo, sobre {1}, uno de mis atletas. Haz ahora lo que dice, para mí: «{0}». Lee lo que necesites de los datos de {1} y cita solo cifras que hayas obtenido de verdad. Describe la carga frente a su nivel habitual, nunca como un riesgo. Si no pudiste leer lo que necesita, o si solo te pide que me avises si se da algo y no se da, responde exactamente con esta frase y nada más: «Sin novedades.» Sé breve.",
+      "athlete_event_prompt": "Esta es una rutina que configuré contigo, sobre {1}, uno de mis atletas, para cuando se sincroniza uno de sus entrenamientos. Acaba de llegar uno: empezó el {2}; su deporte es {3}. Haz lo que dice la rutina, para ese entrenamiento, para mí: «{0}». Lee lo que necesites de los datos de {1} y cita solo cifras que hayas obtenido de verdad. Describe la carga frente a su nivel habitual, nunca como un riesgo. Si no pudiste leer ese entrenamiento o lo que la rutina necesita, o si solo te pide que me avises si se da algo y no se da, responde exactamente con esta frase y nada más: «Sin novedades.» Sé breve.",
       "roster_prompt": "Esta es una rutina que configuré contigo, sobre mis atletas. Haz ahora lo que dice, para mí: «{0}». Esto es lo que Dravr acaba de leer de cada atleta que pudo leer:\n{1}\nUsa solo estas líneas: no cites ninguna cifra que no esté en ellas ni nombres a ningún atleta que no esté en ellas. Describe la carga frente al nivel habitual de cada atleta, nunca como un riesgo. Si nada en ellas corresponde a lo que pide la rutina, responde exactamente con esta frase y nada más: «Sin novedades.» Sé breve.",
       "roster_not_included": "{0} de tus atletas sin incluir.",
       "roster_cut": "Esto cubre {0} de tus {1} atletas: van primero quienes llevan más tiempo sin una sesión."
@@ -5337,13 +5338,17 @@
       "no_buttons": "Las rutinas se confirman con un botón. Abre esta conversación en la app de Dravr para configurar una.",
       "when_event": "Cuándo: {0}",
       "event_note": "Se ejecuta una vez por actividad, y no dice nada cuando estás en plena conversación o en tus horas de silencio.",
+      "event_note_athlete": "Se ejecuta como máximo una vez al día, tras una actividad, y no dice nada cuando estás en plena conversación o en tus horas de silencio.",
+      "event_note_roster": "Se ejecuta como máximo una vez al día por atleta, tras una de sus actividades, y no dice nada cuando estás en plena conversación o en tus horas de silencio.",
       "confirmed_event": "Hecho. {0} se ejecuta {1}. Puedes pausarla o cambiarla en Ajustes, en Rutinas.",
       "changed_event": "Hecho. {0} ahora se ejecuta {1}.",
       "refused_event": "No puedo configurar esa: una rutina tras una actividad admite un deporte (carrera, ciclismo o natación) y una duración mínima de {0} a {1} minutos.",
       "refused_mixed": "No puedo configurar esa: una rutina se ejecuta según un horario o tras una actividad, no ambas cosas.",
       "who_athlete": "Quién: {0}, uno de tus atletas",
       "who_roster": "Quién: tus atletas, hasta {0} cada vez",
+      "who_roster_event": "Quién: cualquiera de tus atletas, de uno en uno",
       "where_athlete": "Dónde: tu hilo sobre {0} en la app, y el chat desde el que escribiste a Dravr por última vez",
+      "where_roster_event": "Dónde: tu hilo sobre ese atleta en la app, y el chat desde el que escribiste a Dravr por última vez",
       "reads_note": "Solo lee lo que cada atleta comparte contigo en el momento en que se ejecuta. Un atleta que no puede leer se queda fuera.",
       "refused_athlete_unknown": "No encuentro a «{0}» entre tus atletas, así que no puedo configurar esa.",
       "refused_athlete_ambiguous": "Más de uno de tus atletas coincide con «{0}»: {1}. Dime cuál.",
@@ -5474,7 +5479,11 @@
       "cycling": "después de cada salida en bici que sincronices",
       "cycling_min": "después de cada salida en bici de {0} minutos o más",
       "swimming": "después de cada sesión de natación que sincronices",
-      "swimming_min": "después de cada sesión de natación de {0} minutos o más"
+      "swimming_min": "después de cada sesión de natación de {0} minutos o más",
+      "any_athlete": "después de cada actividad sincronizada",
+      "running_athlete": "después de cada salida a correr sincronizada",
+      "cycling_athlete": "después de cada salida en bici sincronizada",
+      "swimming_athlete": "después de cada sesión de natación sincronizada"
     },
     "baseline": {
       "card": {

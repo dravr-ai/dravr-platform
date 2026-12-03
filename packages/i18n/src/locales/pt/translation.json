@@ -4907,6 +4907,7 @@
       "nothing_to_report": "Nada a assinalar.",
       "event_prompt": "Esta é uma rotina que configurei contigo, para quando um treino sincroniza. Acabou de chegar um: começou em {1}; o identificador é {2} em {3}. Faz o que a rotina diz, para esse treino: «{0}». Lê o que precisares dos meus serviços ligados e cita só números que obtiveste de facto. Descreve a carga face ao meu nível habitual, nunca como um risco. Se ela te disser para me perguntares alguma coisa, pergunta-o de forma simples e fica por aí. Se ela só pedir que me avises caso algo se verifique, confirma, e quando não se verificar, responde exatamente com esta frase e nada mais: «Nada a assinalar.» Sê breve.",
       "athlete_prompt": "Esta é uma rotina que configurei contigo, sobre {1}, um dos meus atletas. Faz agora o que ela diz, para mim: «{0}». Lê o que precisares dos dados de {1} e cita só números que obtiveste de facto. Descreve a carga face ao nível habitual dessa pessoa, nunca como um risco. Se não conseguiste ler o que ela precisa, ou se ela só pedir que me avises caso algo se verifique e isso não se verificar, responde exatamente com esta frase e nada mais: «Nada a assinalar.» Sê breve.",
+      "athlete_event_prompt": "Esta é uma rotina que configurei contigo, sobre {1}, um dos meus atletas, para quando um treino dessa pessoa sincroniza. Acabou de chegar um: começou em {2}; a modalidade é {3}. Faz o que a rotina diz, para esse treino, para mim: «{0}». Lê o que precisares dos dados de {1} e cita só números que obtiveste de facto. Descreve a carga face ao nível habitual dessa pessoa, nunca como um risco. Se não conseguiste ler esse treino ou o que a rotina precisa, ou se ela só pedir que me avises caso algo se verifique e isso não se verificar, responde exatamente com esta frase e nada mais: «Nada a assinalar.» Sê breve.",
       "roster_prompt": "Esta é uma rotina que configurei contigo, sobre os meus atletas. Faz agora o que ela diz, para mim: «{0}». Isto é o que o Dravr acabou de ler de cada atleta que conseguiu ler:\n{1}\nUsa só estas linhas: não cites nenhum número que não esteja nelas nem nomeies nenhum atleta que não esteja nelas. Descreve a carga face ao nível habitual de cada atleta, nunca como um risco. Se nada nelas corresponder ao que a rotina pede, responde exatamente com esta frase e nada mais: «Nada a assinalar.» Sê breve.",
       "roster_not_included": "{0} dos teus atletas não incluídos.",
       "roster_cut": "Isto cobre {0} dos teus {1} atletas: primeiro vêm os que estão há mais tempo sem uma sessão."
@@ -5337,13 +5338,17 @@
       "no_buttons": "As rotinas confirmam-se com um botão. Abre esta conversa na app Dravr para configurar uma.",
       "when_event": "Quando: {0}",
       "event_note": "Corre uma vez por atividade, e fica em silêncio quando estás a meio de uma conversa ou nas tuas horas de silêncio.",
+      "event_note_athlete": "Corre no máximo uma vez por dia, depois de uma atividade, e fica em silêncio quando estás a meio de uma conversa ou nas tuas horas de silêncio.",
+      "event_note_roster": "Corre no máximo uma vez por dia para cada atleta, depois de uma atividade desse atleta, e fica em silêncio quando estás a meio de uma conversa ou nas tuas horas de silêncio.",
       "confirmed_event": "Feito. {0} corre {1}. Podes pausá-la ou alterá-la nas Definições, em Rotinas.",
       "changed_event": "Feito. {0} corre agora {1}.",
       "refused_event": "Não consigo configurar essa: uma rotina depois de uma atividade aceita um desporto (corrida, ciclismo ou natação) e uma duração mínima de {0} a {1} minutos.",
       "refused_mixed": "Não consigo configurar essa: uma rotina corre segundo um horário ou depois de uma atividade, não as duas coisas.",
       "who_athlete": "Quem: {0}, um dos teus atletas",
       "who_roster": "Quem: os teus atletas, até {0} de cada vez",
+      "who_roster_event": "Quem: qualquer um dos teus atletas, um de cada vez",
       "where_athlete": "Onde: a tua conversa sobre {0} na app, e a conversa de onde escreveste ao Dravr pela última vez",
+      "where_roster_event": "Onde: a tua conversa sobre esse atleta na app, e a conversa de onde escreveste ao Dravr pela última vez",
       "reads_note": "Só lê o que cada atleta partilha contigo no momento em que corre. Um atleta que ela não consegue ler fica de fora.",
       "refused_athlete_unknown": "Não encontro «{0}» entre os teus atletas, por isso não consigo configurar essa.",
       "refused_athlete_ambiguous": "Mais do que um dos teus atletas corresponde a «{0}»: {1}. Diz-me qual.",
@@ -5474,7 +5479,11 @@
       "cycling": "depois de cada saída de bicicleta que sincronizares",
       "cycling_min": "depois de cada saída de bicicleta de {0} minutos ou mais",
       "swimming": "depois de cada treino de natação que sincronizares",
-      "swimming_min": "depois de cada treino de natação de {0} minutos ou mais"
+      "swimming_min": "depois de cada treino de natação de {0} minutos ou mais",
+      "any_athlete": "depois de cada atividade sincronizada",
+      "running_athlete": "depois de cada corrida sincronizada",
+      "cycling_athlete": "depois de cada saída de bicicleta sincronizada",
+      "swimming_athlete": "depois de cada treino de natação sincronizado"
     },
     "baseline": {
       "card": {

@@ -4907,6 +4907,7 @@
       "nothing_to_report": "Rien à signaler.",
       "event_prompt": "C’est une routine que j’ai mise en place avec toi, pour quand une séance se synchronise. Une séance vient d’arriver : elle a commencé le {1} ; son identifiant est {2} sur {3}. Fais ce que dit la routine, pour cette séance : « {0} ». Lis ce qu’il te faut dans mes services connectés et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si elle te dit de me demander quelque chose, demande-le simplement et arrête-toi là. Si elle te demande seulement de me prévenir si quelque chose est le cas, vérifie, et quand ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
       "athlete_prompt": "C’est une routine que j’ai mise en place avec toi, au sujet de {1}, l’un de mes athlètes. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Lis ce qu’il te faut dans les données de {1} et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à son niveau habituel, jamais comme un risque. Si tu n’as pas pu lire ce qu’il lui faut, ou si elle te demande seulement de me prévenir si quelque chose est le cas et que ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
+      "athlete_event_prompt": "C’est une routine que j’ai mise en place avec toi, au sujet de {1}, l’un de mes athlètes, pour quand l’une de ses séances se synchronise. Une séance vient d’arriver : elle a commencé le {2} ; son sport est {3}. Fais ce que dit la routine, pour cette séance, pour moi : « {0} ». Lis ce qu’il te faut dans les données de {1} et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à son niveau habituel, jamais comme un risque. Si tu n’as pas pu lire cette séance ou ce qu’il faut à la routine, ou si elle te demande seulement de me prévenir si quelque chose est le cas et que ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
       "roster_prompt": "C’est une routine que j’ai mise en place avec toi, au sujet de mes athlètes. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Voici ce que Dravr vient de lire pour chaque athlète qu’il a pu lire :\n{1}\nSers-toi de ces lignes seulement : ne cite aucun chiffre qui n’y figure pas et ne nomme aucun athlète qui n’y figure pas. Décris la charge par rapport au niveau habituel de chaque athlète, jamais comme un risque. Si rien dans ces lignes ne correspond à ce que la routine demande, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
       "roster_not_included": "{0} de tes athlètes non inclus.",
       "roster_cut": "Ceci couvre {0} de tes {1} athlètes : ceux qui sont restés le plus longtemps sans séance passent en premier."
@@ -5337,13 +5338,17 @@
       "no_buttons": "Les routines se confirment avec un bouton. Ouvre cette conversation dans l’app Dravr pour en mettre une en place.",
       "when_event": "Quand : {0}",
       "event_note": "Elle se lance une fois par activité, et reste silencieuse quand tu es en pleine conversation ou pendant tes heures de silence.",
+      "event_note_athlete": "Elle se lance au plus une fois par jour, après une activité, et reste silencieuse quand tu es en pleine conversation ou pendant tes heures de silence.",
+      "event_note_roster": "Elle se lance au plus une fois par jour pour chaque athlète, après l’une de ses activités, et reste silencieuse quand tu es en pleine conversation ou pendant tes heures de silence.",
       "confirmed_event": "C’est fait. {0} se lance {1}. Tu peux la mettre en pause ou la modifier dans Réglages, sous Routines.",
       "changed_event": "C’est fait. {0} se lance maintenant {1}.",
       "refused_event": "Je ne peux pas mettre celle-là en place : une routine après une activité prend un sport (course à pied, vélo ou natation) et une durée minimale de {0} à {1} minutes.",
       "refused_mixed": "Je ne peux pas mettre celle-là en place : une routine se lance soit selon un horaire, soit après une activité, pas les deux.",
       "who_athlete": "Qui : {0}, l’un de tes athlètes",
       "who_roster": "Qui : tes athlètes, jusqu’à {0} à chaque fois",
+      "who_roster_event": "Qui : n’importe lequel de tes athlètes, un à la fois",
       "where_athlete": "Où : ton fil au sujet de {0} dans l’app, et la conversation d’où tu as écrit à Dravr en dernier",
+      "where_roster_event": "Où : ton fil au sujet de cet athlète dans l’app, et la conversation d’où tu as écrit à Dravr en dernier",
       "reads_note": "Elle lit seulement ce que chaque athlète partage avec toi au moment où elle se lance. Un athlète qu’elle ne peut pas lire est laissé de côté.",
       "refused_athlete_unknown": "Je ne trouve pas « {0} » parmi tes athlètes, je ne peux donc pas mettre celle-là en place.",
       "refused_athlete_ambiguous": "Plus d’un de tes athlètes correspond à « {0} » : {1}. Dis-moi lequel.",
@@ -5474,7 +5479,11 @@
       "cycling": "après chaque sortie à vélo que tu synchronises",
       "cycling_min": "après chaque sortie à vélo de {0} minutes ou plus",
       "swimming": "après chaque séance de natation que tu synchronises",
-      "swimming_min": "après chaque séance de natation de {0} minutes ou plus"
+      "swimming_min": "après chaque séance de natation de {0} minutes ou plus",
+      "any_athlete": "après chaque activité synchronisée",
+      "running_athlete": "après chaque sortie de course à pied synchronisée",
+      "cycling_athlete": "après chaque sortie à vélo synchronisée",
+      "swimming_athlete": "après chaque séance de natation synchronisée"
     },
     "baseline": {
       "card": {

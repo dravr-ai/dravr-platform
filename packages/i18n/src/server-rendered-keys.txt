@@ -1068,6 +1068,7 @@ platform_post.morning_brief.missed_unreadable
 platform_post.morning_brief.not_sharing
 platform_post.morning_brief.prompt
 platform_post.morning_brief.unreadable
+platform_post.routine.athlete_event_prompt
 platform_post.routine.athlete_prompt
 platform_post.routine.custom_prompt
 platform_post.routine.event_prompt
@@ -1175,6 +1176,8 @@ routines.card.confirmed_event
 routines.card.declined
 routines.card.elsewhere
 routines.card.event_note
+routines.card.event_note_athlete
+routines.card.event_note_roster
 routines.card.expired
 routines.card.gone
 routines.card.heading_change
@@ -1206,9 +1209,11 @@ routines.card.when
 routines.card.when_event
 routines.card.where
 routines.card.where_athlete
+routines.card.where_roster_event
 routines.card.who_athlete
 routines.card.who_me
 routines.card.who_roster
+routines.card.who_roster_event
 routines.change.card.already_paused
 routines.change.card.delete
 routines.change.card.deleted
@@ -1231,12 +1236,16 @@ routines.days.wed
 routines.days.weekdays
 routines.days.weekends
 routines.event.any
+routines.event.any_athlete
 routines.event.any_min
 routines.event.cycling
+routines.event.cycling_athlete
 routines.event.cycling_min
 routines.event.running
+routines.event.running_athlete
 routines.event.running_min
 routines.event.swimming
+routines.event.swimming_athlete
 routines.event.swimming_min
 shell.intervalsApiKeyLabel
 shell.intervalsAthleteId

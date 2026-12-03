@@ -4907,6 +4907,7 @@
       "nothing_to_report": "Nothing to report.",
       "event_prompt": "This is a routine I set up with you, for when a workout syncs. One just did: it started {1}; its id is {2} on {3}. Do what the routine says, for that workout: «{0}». Read what you need from my connected services and quote only figures you actually fetched. Describe load against my usual level, never as a risk. If it tells you to ask me something, ask it plainly and stop there. If it only asks you to tell me if something is the case, check, and when it is not the case, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
       "athlete_prompt": "This is a routine I set up with you, about {1}, one of my athletes. Do what it says now, for me: «{0}». Read what you need of {1}’s data and quote only figures you actually fetched. Describe load against their usual level, never as a risk. If you could not read what it needs, or it only asks you to tell me if something is the case and it is not, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
+      "athlete_event_prompt": "This is a routine I set up with you, about {1}, one of my athletes, for when a workout of theirs syncs. One just did: it started {2}; its sport is {3}. Do what the routine says, for that workout, for me: «{0}». Read what you need of {1}’s data and quote only figures you actually fetched. Describe load against their usual level, never as a risk. If you could not read that workout or what the routine needs, or it only asks you to tell me if something is the case and it is not, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
       "roster_prompt": "This is a routine I set up with you, about my athletes. Do what it says now, for me: «{0}». Here is what Dravr just read for each athlete it could read:\n{1}\nUse only these lines: quote no figure that is not in them and name no athlete who is not in them. Describe load against each athlete’s usual level, never as a risk. If nothing in them matches what the routine asks, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
       "roster_not_included": "{0} of your athletes not included.",
       "roster_cut": "This covers {0} of your {1} athletes: those longest without a session come first."
@@ -5337,13 +5338,17 @@
       "no_buttons": "Routines are confirmed with a button. Open this conversation in the Dravr app to set one up.",
       "when_event": "When: {0}",
       "event_note": "It runs once per activity, and stays quiet when you’re mid-conversation or in quiet hours.",
+      "event_note_athlete": "It runs at most once a day, after an activity, and stays quiet when you’re mid-conversation or in quiet hours.",
+      "event_note_roster": "It runs at most once a day for each athlete, after an activity of theirs, and stays quiet when you’re mid-conversation or in quiet hours.",
       "confirmed_event": "Done. {0} runs {1}. You can pause or change it in Settings, under Routines.",
       "changed_event": "Done. {0} now runs {1}.",
       "refused_event": "I can’t set that one up: an after-activity routine takes a sport (run, ride or swim) and a shortest activity of {0} to {1} minutes.",
       "refused_mixed": "I can’t set that one up: a routine runs either on a schedule or after an activity, not both.",
       "who_athlete": "Who: {0}, one of your athletes",
       "who_roster": "Who: your athletes, up to {0} each time",
+      "who_roster_event": "Who: any of your athletes, one at a time",
       "where_athlete": "Where: your thread about {0} in the app, and the chat you last wrote to Dravr from",
+      "where_roster_event": "Where: your thread about that athlete in the app, and the chat you last wrote to Dravr from",
       "reads_note": "It reads only what each athlete shares with you at the moment it runs. An athlete it can’t read is left out.",
       "refused_athlete_unknown": "I can’t find «{0}» among your athletes, so I can’t set that one up.",
       "refused_athlete_ambiguous": "More than one of your athletes matches «{0}»: {1}. Tell me which one.",
@@ -5474,7 +5479,11 @@
       "cycling": "after every ride you sync",
       "cycling_min": "after every ride of {0} minutes or more",
       "swimming": "after every swim you sync",
-      "swimming_min": "after every swim of {0} minutes or more"
+      "swimming_min": "after every swim of {0} minutes or more",
+      "any_athlete": "after every activity they sync",
+      "running_athlete": "after every run they sync",
+      "cycling_athlete": "after every ride they sync",
+      "swimming_athlete": "after every swim they sync"
     },
     "baseline": {
       "card": {
