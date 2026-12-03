@@ -14,7 +14,7 @@
 //! writes one summary per throttled callsite per window, so nothing vanishes
 //! silently: the summary names the callsite and how many lines it dropped.
 //!
-//! Log-based metrics in `infra/` count lines, so some events are never
+//! Log-based metrics in dravr-chantier `infra/` count lines, so some events are never
 //! throttled:
 //!
 //! - **ERROR**: `cloud_run_job_failures` counts every ERROR line a job writes.

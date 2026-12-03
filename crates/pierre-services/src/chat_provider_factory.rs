@@ -103,7 +103,7 @@ const DEFAULT_LLM_PROBE_INTERVAL_SECS: u64 = 1800;
 ///
 /// Its tiers are asked at once, so a tier that has not answered by then
 /// failed with a timeout. It holds up the listener, well inside Cloud Run's
-/// 240 s startup probe (`infra/environments/dev/main.tf`).
+/// 240 s startup probe (dravr-chantier `infra/environments/dev/main.tf`).
 pub const BOOT_PROBE_BUDGET: Duration = Duration::from_secs(20);
 
 /// The longest a turn waits on the recovery pass it claimed
@@ -730,7 +730,7 @@ fn log_transition(
 
 /// The startup line keeps the words "LLM startup probe failed": the
 /// `dravr-llm-startup-probe-failed` log-based alert
-/// (`infra/environments/dev/llm_chain_monitoring.tf`) filters on them.
+/// (dravr-chantier `infra/environments/dev/llm_chain_monitoring.tf`) filters on them.
 fn log_failure_transition(provider: &str, kind: ProbeKind, previous: LlmHealthStatus, error: &str) {
     match kind {
         ProbeKind::Startup => error!(

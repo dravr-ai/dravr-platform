@@ -11,7 +11,7 @@
 //! Google. Deleting the Dravr account deletes that record too, through
 //! Identity Toolkit's `projects/{project}/accounts:delete`, authenticated as
 //! the Cloud Run service account (granted `roles/firebaseauth.admin` on the
-//! Firebase project by `infra/modules/firebase`). The token comes from the
+//! Firebase project by dravr-chantier `infra/modules/firebase`). The token comes from the
 //! platform's one [`TokenProvider`].
 //!
 //! The call is idempotent: Firebase answering `USER_NOT_FOUND` means the

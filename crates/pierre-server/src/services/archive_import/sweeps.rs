@@ -64,7 +64,7 @@ const UPLOAD_SESSION_LIFETIME: Elapsed = Elapsed::days(8);
 
 /// How long an import that holds its link or session may stand unchanged
 /// before it counts as stopped: past the six hours Cloud Tasks retries a step
-/// (`archive_imports.tf`), with room for a queue that dispatches one step at a
+/// (dravr-chantier `archive_imports.tf`), with room for a queue that dispatches one step at a
 /// time.
 const STUCK_AFTER: Elapsed = Elapsed::hours(24);
 

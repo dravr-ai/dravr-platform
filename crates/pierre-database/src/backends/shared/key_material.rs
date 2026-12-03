@@ -13,7 +13,7 @@
 //!
 //! Every key-material failure now logs at `ERROR` with an `event` field from
 //! this module. The event names are an alert contract: the Cloud Monitoring
-//! log metric in `infra/environments/dev/key_material_monitoring.tf` matches
+//! log metric in dravr-chantier `infra/environments/dev/key_material_monitoring.tf` matches
 //! `jsonPayload.event` against `^key_material[.]`, whatever the severity, so
 //! it still pages if a level is ever lowered.
 //!
@@ -96,7 +96,7 @@ pub const DRAIN_COUNT_FAILED: &str = "key_material.drain_count_failed";
 /// No free connection slot, a closed pool, a lost connection: the key is not
 /// in question, so the event stays out of the `key_material.` namespace the
 /// key-loss page matches; the database-capacity alert in
-/// `infra/environments/dev/database_capacity_monitoring.tf` matches it
+/// dravr-chantier `infra/environments/dev/database_capacity_monitoring.tf` matches it
 /// instead. The instance still refuses to boot and mints nothing.
 ///
 /// On 2026-10-21 a deploy's overlapping revisions took every connection slot,

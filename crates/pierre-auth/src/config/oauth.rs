@@ -921,7 +921,7 @@ fn callback_uri_under(base_url: Option<&str>, provider: &str, http_port: u16) ->
     format!("{base_url}/api/oauth/callback/{provider}")
 }
 
-/// The value `infra/modules/secrets/main.tf` seeds every out-of-band secret
+/// The value dravr-chantier `infra/modules/secrets/main.tf` seeds every out-of-band secret
 /// with until a real one is added in Secret Manager.
 const UNSET_SECRET_PLACEHOLDER: &str = "PLACEHOLDER_FILL_MANUALLY";
 

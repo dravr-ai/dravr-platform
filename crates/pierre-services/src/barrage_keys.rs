@@ -413,7 +413,8 @@ pub async fn checkpoint_signer(keyed: &PlatformKeyed) -> AppResult<Option<Arc<dy
             SignerChoice::Off => {
                 warn!(
                     "record_log checkpoints are off: this deployment runs KMS and names no \
-                     PIERRE_CHECKPOINT_SIGNING_KEY (apply infra/modules/kms checkpoint_signer)"
+                     PIERRE_CHECKPOINT_SIGNING_KEY (apply dravr-chantier \
+                     infra/modules/kms checkpoint_signer)"
                 );
                 return Ok(None);
             }

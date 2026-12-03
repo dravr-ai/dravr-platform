@@ -52,7 +52,7 @@ pub const ENV_IMPORT_TARGET_URL: &str = "PIERRE_IMPORT_TARGET_URL";
 pub const ENV_IMPORT_OIDC_SERVICE_ACCOUNT: &str = "PIERRE_IMPORT_OIDC_SERVICE_ACCOUNT";
 
 /// How long one step delivery may run: inside the backend's Cloud Run
-/// request timeout (`request_timeout = "1260s"` in `infra/environments/dev`),
+/// request timeout (`request_timeout = "1260s"` in dravr-chantier `infra/environments/dev`),
 /// so Cloud Run never cuts a step Cloud Tasks still waits on. A chunk takes
 /// seconds; the download is the long step, and an export of a few GB arrives
 /// well inside it.
@@ -68,7 +68,7 @@ const IN_PROCESS_RETRY: Duration = Duration::from_secs(2);
 /// How many names an import's first step may try.
 ///
 /// Reaching the next takes a task that spent the queue's retries
-/// (`archive_imports.tf`: six hours), so this outlasts an upload's six-day wait.
+/// (dravr-chantier `archive_imports.tf`: six hours), so this outlasts an upload's six-day wait.
 const FIRST_STEP_NAMES: u32 = 32;
 
 /// One step of one import: the download when `expect_cursor` is `None`, else
