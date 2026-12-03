@@ -259,6 +259,17 @@ pub trait ChatRepository: Send + Sync {
         tenant_id: TenantId,
         up_to_message_id: Option<&str>,
     ) -> AppResult<bool>;
+    /// Whether `user_id`'s read marker on the conversation covers message
+    /// `message_id` — the same rule the list's unread badge counts by.
+    /// `false` when the caller is not a participant or the message is not in
+    /// this conversation.
+    async fn has_read_message(
+        &self,
+        conversation_id: &str,
+        user_id: &str,
+        tenant_id: TenantId,
+        message_id: &str,
+    ) -> AppResult<bool>;
     /// Clear `user_id`'s read marker — "mark unread": every `user`/`assistant`
     /// row counts as unread again. Returns `false` when the caller is not a
     /// participant.
@@ -915,7 +926,7 @@ pub(crate) use message_columns;
 
 /// Whether message `m` is unread for participant `p`: written after their read
 /// marker, or they have never read the thread. The one definition of unread,
-/// which the list's badge counts by.
+/// shared by the list's badge and the single-message check.
 macro_rules! message_unread {
     () => {
         "(p.last_read_at IS NULL OR m.created_at > p.last_read_at)"
@@ -997,6 +1008,21 @@ pub(crate) const READ_TARGET_SQL: &str = concat!(
      ) AS target \
      FROM conversation_participants p \
      JOIN chat_conversations c ON c.id = p.conversation_id \
+     WHERE p.conversation_id = $1 AND ",
+    participant_scope!()
+);
+
+/// Whether participant `$2` has read message `$4` of conversation `$1`.
+///
+/// No row when the caller is not a participant or the message is not in this
+/// conversation; the caller reads either as unread.
+pub(crate) const MESSAGE_READ_SQL: &str = concat!(
+    "SELECT NOT ",
+    message_unread!(),
+    " AS is_read \
+     FROM conversation_participants p \
+     JOIN chat_conversations c ON c.id = p.conversation_id \
+     JOIN chat_messages m ON m.conversation_id = p.conversation_id AND m.id = $4 \
      WHERE p.conversation_id = $1 AND ",
     participant_scope!()
 );

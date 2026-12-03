@@ -391,7 +391,7 @@ mod tests {
     use dravr_tronc::dates::Timestamp;
     use pierre_core::errors::{AppError, AppResult};
     use pierre_core::models::{ConversationSubject, ConversationTurnId, TenantId};
-    use pierre_database::repositories::PlatformPostClaimRepository;
+    use pierre_database::repositories::{PlatformPostClaimRepository, UnpostedClaim};
     use pierre_tool_runtime::coach_seat::TurnSeat;
     use tokio::task;
     use uuid::Uuid;
@@ -645,6 +645,15 @@ mod tests {
             _purpose: &str,
         ) -> AppResult<Option<Timestamp>> {
             panic!("test bug: no reader asks when a note was told")
+        }
+
+        async fn unposted_platform_posts(
+            &self,
+            _tenant_id: TenantId,
+            _user_id: Uuid,
+            _purpose: &str,
+        ) -> AppResult<Vec<UnpostedClaim>> {
+            panic!("test bug: a science note is never recorded as owed elsewhere")
         }
 
         async fn platform_posts_landed_since(

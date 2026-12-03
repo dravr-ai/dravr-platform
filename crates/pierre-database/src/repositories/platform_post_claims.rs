@@ -31,6 +31,8 @@
 //!
 //! Every statement is keyed by `tenant_id` and `user_id` together.
 
+use std::fmt;
+
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppResult;
@@ -114,6 +116,18 @@ pub trait PlatformPostClaimRepository: Send + Sync {
         purpose: &str,
     ) -> AppResult<Option<Timestamp>>;
 
+    /// Every claim for `purpose` to `user_id` in `tenant_id` that never
+    /// posted, oldest first: what a purpose that records a post still owed
+    /// somewhere reads back (a routine post held off a closed chat,
+    /// carnet#1949). A row holding no lease token cannot be released and is
+    /// not listed.
+    async fn unposted_platform_posts(
+        &self,
+        tenant_id: TenantId,
+        user_id: Uuid,
+        purpose: &str,
+    ) -> AppResult<Vec<UnpostedClaim>>;
+
     /// How many posts, of every purpose and subject, landed for the athlete
     /// at or after `since` — the count the routine engine's daily cap reads
     /// (ADR-036). A claim taken again on a later day counts once, for the day
@@ -124,6 +138,30 @@ pub trait PlatformPostClaimRepository: Send + Sync {
         user_id: Uuid,
         since: Timestamp,
     ) -> AppResult<u32>;
+}
+
+/// A claim that never posted, as [`PlatformPostClaimRepository::unposted_platform_posts`]
+/// lists it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct UnpostedClaim {
+    /// What the claim is about, within its purpose.
+    pub subject: String,
+    /// The token that releases it.
+    pub lease_token: String,
+    /// When it was taken.
+    pub claimed_at: Timestamp,
+}
+
+/// Prints every field but the lease token, which grants the right to release
+/// the claim and so stays out of logs and panics.
+impl fmt::Debug for UnpostedClaim {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UnpostedClaim")
+            .field("subject", &self.subject)
+            .field("lease_token", &"[redacted]")
+            .field("claimed_at", &self.claimed_at)
+            .finish()
+    }
 }
 
 /// The primary key is the claim: a row an earlier trigger inserted is left
@@ -169,6 +207,13 @@ pub(crate) const RELEASE_PLATFORM_POST_SQL: &str = r"
 pub(crate) const PLATFORM_POST_POSTED_AT_SQL: &str = r"
             SELECT MAX(posted_at_ms) AS posted_at_ms FROM platform_post_claims
             WHERE tenant_id = $1 AND user_id = $2 AND purpose = $3
+            ";
+
+pub(crate) const UNPOSTED_PLATFORM_POSTS_SQL: &str = r"
+            SELECT subject, lease_token, claimed_at_ms FROM platform_post_claims
+            WHERE tenant_id = $1 AND user_id = $2 AND purpose = $3
+              AND posted_at_ms IS NULL AND lease_token IS NOT NULL
+            ORDER BY claimed_at_ms
             ";
 
 pub(crate) const PLATFORM_POSTS_LANDED_SINCE_SQL: &str = r"
@@ -311,6 +356,42 @@ macro_rules! impl_platform_post_claim_repository {
                         })
                     })
                     .transpose()
+            }
+
+            async fn unposted_platform_posts(
+                &self,
+                tenant_id: TenantId,
+                user_id: Uuid,
+                purpose: &str,
+            ) -> AppResult<Vec<UnpostedClaim>> {
+                let rows: Vec<(String, String, i64)> =
+                    sqlx::query_as(UNPOSTED_PLATFORM_POSTS_SQL)
+                        .bind($ids::bind(tenant_id.as_uuid()))
+                        .bind($ids::bind(user_id))
+                        .bind(purpose)
+                        .fetch_all(self.pool())
+                        .await
+                        .map_err(|e| {
+                            AppError::database(format!(
+                                "Failed to list the posts still owed: {e}"
+                            ))
+                        })?;
+                rows.into_iter()
+                    .map(|(subject, lease_token, claimed_at_ms)| {
+                        let claimed_at = Timestamp::from_epoch_millis(claimed_at_ms)
+                            .ok()
+                            .ok_or_else(|| {
+                                AppError::database(format!(
+                                    "platform_post_claims.claimed_at_ms {claimed_at_ms} is not a representable instant"
+                                ))
+                            })?;
+                        Ok(UnpostedClaim {
+                            subject,
+                            lease_token,
+                            claimed_at,
+                        })
+                    })
+                    .collect()
             }
 
             async fn platform_posts_landed_since(

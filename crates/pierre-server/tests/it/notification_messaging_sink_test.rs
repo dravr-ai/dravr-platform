@@ -601,7 +601,7 @@ mod sink_tests {
     /// carnet#1948: the linked DMs split by Meta's window, the one the athlete
     /// last wrote from first. A link never written on is open only where no
     /// window applies, after every DM with a message; on Messenger it is
-    /// neither open nor held.
+    /// neither open nor held, only listed as never written on.
     #[tokio::test]
     async fn linked_dms_split_by_window_newest_inbound_first() {
         let resources = create_test_server_resources().await.unwrap();
@@ -665,6 +665,11 @@ mod sink_tests {
             windows.held,
             vec![ChannelType::WhatsApp],
             "the WhatsApp DM last written 30 hours ago is held; Messenger, never written on, is not a DM at all"
+        );
+        assert_eq!(
+            windows.unwritten,
+            vec![ChannelType::Messenger],
+            "Messenger, linked and never written on, is listed apart"
         );
     }
 

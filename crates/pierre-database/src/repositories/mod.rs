@@ -456,7 +456,7 @@ pub use plan_change_events::{
     NewPlanChangeEvent, PlanChangeEvent, PlanChangeEventRepository, PlanChangeKind,
     PlanChangeQuery, PlanChangeSource, PublishedChange, PublishedOnDate,
 };
-pub use platform_post_claims::PlatformPostClaimRepository;
+pub use platform_post_claims::{PlatformPostClaimRepository, UnpostedClaim};
 pub use playbooks::*;
 pub use prescribed_workouts::*;
 pub use provider_data::*;

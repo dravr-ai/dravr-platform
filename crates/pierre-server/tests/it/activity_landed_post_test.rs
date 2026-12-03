@@ -782,6 +782,27 @@ async fn a_closed_window_holds_the_dm_and_posts_in_the_app() {
         fx.channel.sent.lock().unwrap().is_empty(),
         "bug: nothing goes out on a closed window"
     );
+    // carnet#1949: held off the DM, the post is recorded to follow the
+    // athlete to the chat they write on later today.
+    let held = fx
+        .resources
+        .common
+        .repos
+        .platform_post_claims
+        .unposted_platform_posts(tenant_id, user_id, "held_post")
+        .await
+        .unwrap();
+    assert_eq!(
+        held.len(),
+        1,
+        "bug: the post a closed window held was not recorded to follow: {held:?}"
+    );
+    assert!(
+        held[0]
+            .subject
+            .starts_with(&format!("activity_landed:{}:", asked[0].conversation_id)),
+        "bug: the record must name the post and the thread it is stored in: {held:?}"
+    );
 }
 
 /// An athlete with no coach thread — no app thread, no DM — is left to the

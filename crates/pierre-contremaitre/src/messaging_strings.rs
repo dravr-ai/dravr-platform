@@ -521,6 +521,12 @@ pub const KEY_PLATFORM_POST_CHECK_IN_THREE_PER_WEEK_PROMPT: &str =
 /// ended. No placeholders.
 pub const KEY_PLATFORM_POST_CHECK_IN_WEEKLY_PROMPT: &str = "platform_post.check_in.weekly_prompt";
 
+/// Key: the lead-in of a held routine post that follows the athlete to a chat.
+///
+/// Sent when they write there later the same day (carnet#1949): the post was
+/// in the app earlier today. No placeholders.
+pub const KEY_PLATFORM_POST_HELD_LEAD_IN: &str = "platform_post.held.lead_in";
+
 /// Key: the instruction behind the agent's proposal once a self-coached
 /// athlete answered the day's check-in (carnet#1855). `{0}` = the answer in
 /// the athlete's words.

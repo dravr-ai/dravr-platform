@@ -35,6 +35,7 @@ use super::agui::{setup_messaging_agui, MessagingAgUiWiring};
 use super::ambient_context::build_group_ambient_context;
 use super::block_render::{render_reply, RenderedReply};
 use super::connect;
+use super::held_follow;
 use super::identity_leak_notify::{emit_identity_leak, LeakContext};
 use super::intake;
 use super::otp::apply_conversation_recipient;
@@ -602,6 +603,11 @@ async fn run_turn(dispatch: &PendingDispatch) -> TurnClose {
         return TurnClose::Finished;
     }
 
+    // Read before the athlete's message is served: the routine posts held
+    // off their chats earlier today that they have not read in the app
+    // (carnet#1949).
+    let held_posts = held_follow::owed(dispatch).await;
+
     // Boxed: the served turn's state machine is the bulk of this future, and
     // inline it pushes every caller of `dispatch_and_respond` past the
     // large-future threshold.
@@ -639,6 +645,9 @@ async fn run_turn(dispatch: &PendingDispatch) -> TurnClose {
     // coaching no longer trails a form behind nothing — the intake keeps its
     // claim on the next served turn instead, because `try_build_first_question`
     // only asks while nothing has been probed.
+    // The held posts follow the answer and come before the intake question,
+    // which stays the last thing the athlete is asked.
+    held_follow::send_owed(dispatch, &channel_config, held_posts).await;
     maybe_send_intake_question(dispatch, &channel_config).await;
 
     // Held until here to serialize dispatches for the same conversation
@@ -1076,7 +1085,7 @@ async fn send_plain_reply(dispatch: &PendingDispatch, channel_config: &ChannelCo
 }
 
 /// Load channel config, send outbound message, and persist the result
-async fn send_outbound_response(
+pub(super) async fn send_outbound_response(
     dispatch: &PendingDispatch,
     channel_config: &ChannelConfig,
     outgoing: &OutgoingMessage,

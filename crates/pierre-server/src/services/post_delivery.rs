@@ -36,6 +36,10 @@
 //! two carriers every proactive notice uses
 //! ([`crate::services::backfill_delivery`]).
 //!
+//! A post no linked chat could take, a closed window or a link never written
+//! on, follows the athlete to the DM they write on later the same day, if
+//! they have not read it in the app (carnet#1949, [`held`]).
+//!
 //! Each destination is its own turn, laid out for its surface and stored in
 //! its own conversation, so a reply in either thread reads the post as
 //! history. A DM that writes into the personal thread (carnet#840) is one
@@ -68,8 +72,11 @@ use crate::services::platform_post::{
 };
 
 mod destination;
+mod held;
 
 pub(crate) use destination::Destination;
+use held::record_held;
+pub(crate) use held::{held_and_unread, HeldPost};
 
 /// How long an unposted, unreleased once-claim is a post under way.
 ///
@@ -228,6 +235,11 @@ struct InAppThread {
 /// Post into the athlete's own in-app thread, with the instruction `prompt`
 /// gives for their locale.
 ///
+/// `held_off` says no linked chat could take the post, a closed window or a
+/// link never written on ([`Destination::held_off_a_dm`]): once stored, it
+/// is recorded to follow the athlete to the DM they write on later today
+/// ([`held`]).
+///
 /// `None` when nothing was attempted — no instruction in that locale, or no
 /// thread could be read or forged; otherwise how the post ended.
 pub(crate) async fn post_in_app(
@@ -236,6 +248,7 @@ pub(crate) async fn post_in_app(
     athlete: PostAthlete,
     prompt: &(dyn Fn(&str) -> Option<String> + Sync),
     intent: PostIntent<'_>,
+    held_off: bool,
 ) -> Option<PostEnd> {
     let locale = resolve_user_locale(resources.common.repos.users.as_ref(), athlete.user_id).await;
     let prompt = prompt(&locale)?;
@@ -265,6 +278,17 @@ pub(crate) async fn post_in_app(
         .await;
     if let (true, Ok(reply)) = (intent.push, &reply) {
         push_landed_post(resources, athlete, &thread.id, reply).await;
+    }
+    if let (true, Ok(reply)) = (held_off, &reply) {
+        record_held(
+            resources,
+            athlete,
+            intent.purpose,
+            &thread.id,
+            &reply.assistant.message.id,
+            Timestamp::now(),
+        )
+        .await;
     }
     let end = PostEnd::of(&reply);
     if !end.stored() && thread.forged {
@@ -579,6 +603,7 @@ pub(crate) async fn post_to_one(
     prompt: &(dyn Fn(&str) -> Option<String> + Sync),
     intent: PostIntent<'_>,
 ) -> Option<(PostSurface, PostEnd)> {
+    let held_off = destination.held_off_a_dm();
     if let Some(dm) = destination.into_dm(athlete.tenant_id, intent.purpose.as_str()) {
         let surface = PostSurface::Channel(dm.channel_type);
         if let Some(posted) =
@@ -589,7 +614,7 @@ pub(crate) async fn post_to_one(
         // No instruction in the DM's language: the app's thread, in the
         // athlete's own, is still a destination.
     }
-    post_in_app(resources, post, athlete, prompt, intent)
+    post_in_app(resources, post, athlete, prompt, intent, held_off)
         .await
         .map(|posted| (PostSurface::InApp, posted))
 }
@@ -635,6 +660,7 @@ pub(crate) async fn say_to_one(
         transport_policy: said.provenance.policy(),
     };
     let sources = said.provenance.consent_sources();
+    let held_off = destination.held_off_a_dm();
     if let Some(dm) = destination.into_dm(athlete.tenant_id, said.purpose.as_str()) {
         let channel_str = dm.channel_type.to_string();
         let locale = resolve_channel_locale(
@@ -705,11 +731,22 @@ pub(crate) async fn say_to_one(
             &sources,
         )
         .await;
-    if stored.is_none() {
+    let Some(stored) = stored else {
         if thread.forged {
             remove_unused_forge(resources, athlete, &thread.id).await;
         }
         return None;
+    };
+    if held_off {
+        record_held(
+            resources,
+            athlete,
+            said.purpose,
+            &thread.id,
+            &stored,
+            Timestamp::now(),
+        )
+        .await;
     }
     push_platform_message(resources, athlete, &thread.id).await;
     Some(PostSurface::InApp)
