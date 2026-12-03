@@ -587,8 +587,8 @@ impl Walk<'_> {
 /// fetched, so a connection Home or another replica retried within the
 /// interval is left alone and does not appear in the report. The fetch is the
 /// sweep's ordinary one: a session that serves it is re-armed by the live-read
-/// path, and a refused one stays flagged, reported `flagged`, and is not told
-/// again. Stops claiming once the time budget is spent, so an unreached
+/// path, and a refused one stays flagged, reported `flagged`, and is told again
+/// only by a reminder that is due. Stops claiming once the time budget is spent, so an unreached
 /// session keeps its claim for the next sweep. A listing that cannot be read
 /// is logged and retries nothing: the live half of the sweep already ran.
 async fn retry_flagged_sessions(walk: &mut Walk<'_>, limit: i64) -> usize {

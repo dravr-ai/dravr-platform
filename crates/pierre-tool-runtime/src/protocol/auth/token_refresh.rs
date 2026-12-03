@@ -488,6 +488,15 @@ impl AuthService {
         } else {
             self.disconnect_if_refusal_revokes(user_id, tenant, provider, stored)
                 .await;
+            // Still flagged: a reminder of it, or a notice nobody received,
+            // may be due. The claim holds it to those.
+            if self
+                .connection_flagged(user_id, tenant, provider)
+                .await
+                .unwrap_or(false)
+            {
+                notify_needs_reauth(&self.resources, user_id, tenant, provider).await;
+            }
         }
         // The flip is guarded on the row: one that changed between the last
         // re-read and the flip left the connection alone, and is the answer.

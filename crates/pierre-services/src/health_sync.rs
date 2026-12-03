@@ -39,7 +39,7 @@ use pierre_providers::backend_resolver::{pushed_backend_for, sync_backend};
 use pierre_providers::credential_kind;
 use pierre_providers::request_budget::{ProviderRateLimiter, RequestBudget};
 use pierre_providers::sciotte_provider::SciotteReads;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::coach_consents::link_consents;
@@ -50,6 +50,7 @@ use crate::delegated_wellness::{
 use crate::sciotte_health_reader::{self, RefusedSessionReader, SciotteServiceReader, SessionRows};
 use crate::wellness_store::{IntradaySeries, WellnessLanded, WellnessStore, WellnessWriteMode};
 
+mod flagged;
 mod push_fed;
 mod wellness_origin;
 
@@ -888,12 +889,14 @@ impl CredentialStore for PierreSyncStorage {
         let backend = sync_backend(provider);
         if sciotte_health_reader::session_flagged(
             &*self.registry.provider_connections,
-            &token,
+            token.user_id,
             tenant_id,
+            &token.provider,
+            &token.token_type,
         )
         .await?
         {
-            info!(
+            debug!(
                 user_id,
                 provider,
                 backend = %token.provider,
@@ -1001,6 +1004,7 @@ impl UserConnectionStore for PierreSyncStorage {
             .await
             .map_err(|e| EnformeError::store(format!("Failed to list connected users: {e}")))?;
         let pushed = self.pushed_holders(provider).await?;
+        let rows = self.without_flagged_sessions(provider, rows).await;
 
         // dravr-enforme's ConnectedUser.user_id is `String` (leaf-dep API).
         // ConnectedUserRow.user_id is the UserId newtype, so we render to the

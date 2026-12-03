@@ -1,13 +1,13 @@
 // ABOUTME: Auth-recovery stage — turns a provider re-auth signal into a minted, clickable reconnect offer
-// ABOUTME: Owns the reply when nothing could be served; joins the model's answer when a sibling served it
+// ABOUTME: Owns the reply when nothing was served, joins an answer a sibling served, and rides any turn of a dead connection
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 //! Provider re-auth recovery for the chat pipeline.
 //!
-//! Two signals reach this stage, and they differ in whether the athlete got an
-//! answer.
+//! Three signals reach this stage, and they differ in whether the athlete got
+//! an answer and in where the signal came from.
 //!
 //! The hard one is `ToolLoopResult::pending_provider_auth_required`: the
 //! multi-turn tool loop saw an `AppError::ProviderAuthRequired` during dispatch
@@ -19,7 +19,15 @@
 //! one's token was dead. The reply is the model's own words over real data, and
 //! the reconnect offer joins it rather than replacing it.
 //!
-//! Either way this stage:
+//! The standing one comes from no tool: a connection of the athlete's is dead
+//! and nothing serves its provider in its place ([`TurnConnections`]). It is
+//! what a turn with no tool call, a guided walk or a post the platform composed
+//! carries, and it yields to the other two ([`apply_dead_connection_offer`]).
+//! Its sentence is never written into an athlete's stored turn: connection
+//! state is re-derived every turn, and a sentence replayed from every one of
+//! them is one the model learns to write itself.
+//!
+//! On the first two this stage:
 //!
 //! 1. Mints a one-time hosted-login URL via
 //!    [`pierre_middleware::provider_link_token::mint_link_token`], reusing the
@@ -36,8 +44,9 @@
 //! The URL leaves here as a field, not only as a substring of a sentence. A
 //! surface with [`crate::BlockSupport::reconnect_cta`] renders a control from
 //! it — [`crate::build_envelope`] emits a [`crate::ReplyBlock::Reconnect`] and
-//! keeps the sentence out of the prose — while a surface without one gets the
-//! sentence folded in, with the link autolinked where the transport does that.
+//! says the sentence once, in the prose or beside the control — while a surface
+//! without one gets the link in the sentence, autolinked where the transport
+//! does that.
 //!
 //! Without this stage the user receives a generic "your connection expired"
 //! message with no actionable path forward — exactly what triggered this
@@ -49,7 +58,9 @@ use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::envelope::{ReconnectPrompt, ReplyBlockKind};
+use crate::envelope::{append_paragraph, ReplyBlockKind};
+use crate::reconnect::ReconnectPrompt;
+use crate::stages::dead_connection::TurnConnections;
 use crate::surface_profile::SurfaceProfile;
 use crate::turn::TurnInput;
 use pierre_contremaitre::messaging_strings::{
@@ -60,11 +71,14 @@ use pierre_contremaitre::reauth_strings::{
     KEY_PROVIDER_REAUTH_FALLBACK_SERVED, KEY_PROVIDER_REAUTH_FALLBACK_SERVED_NO_LINK,
 };
 use pierre_core::constants::oauth::INTERVALS_ICU;
-use pierre_core::models::ConnectionType;
+use pierre_core::models::{ConnectionType, TurnOrigin};
 use pierre_database::repositories::{shorten_url, ShortLinkRepository};
 use pierre_middleware::provider_link_token::{mint_connect_link_token, mint_hosted_signin_url};
 use pierre_providers::{ai_scope, backend_resolver};
-use pierre_tool_runtime::context::refuse_in_support_session;
+use pierre_services::provider_refresh::dead_connections;
+use pierre_services::reply_attribution::garmin_attribution_lines;
+use pierre_tool_runtime::coach_seat::TurnSeat;
+use pierre_tool_runtime::context::{refuse_in_support_session, SUPPORT_SESSION};
 use pierre_tool_runtime::implementations::connection::{
     is_notice_refusal, mint_oauth_authorize_url,
 };
@@ -142,12 +156,15 @@ impl AuthRecovery {
     }
 }
 
-/// Which of the two re-auth signals the turn is carrying.
+/// Which of the re-auth signals the turn is carrying.
 enum ReconnectStanding {
     /// Nothing served the ask — the reply IS the reconnect message.
     Blank,
     /// A sibling connection answered — the offer joins that answer.
     Served,
+    /// No read raised it: a connection of the athlete's is dead, whatever the
+    /// turn did. The offer rides the reply and claims nothing about it.
+    Dead,
 }
 
 impl ReconnectStanding {
@@ -165,18 +182,30 @@ impl ReconnectStanding {
             .map(|slug| (Self::Served, slug))
     }
 
-    /// The messaging key for this standing, with and without a minted URL.
-    /// `grant_stands_in` words a served turn whose provider's own live grant
-    /// answered for its dead session: the provider still syncs for now
-    /// (carnet#1494), so the copy never says the answer came from the
-    /// athlete's other accounts.
-    const fn keys(&self, grant_stands_in: bool) -> (&'static str, &'static str) {
-        match (self, grant_stands_in) {
+    /// The sentence of this standing for `display_name`, with `url` in it when
+    /// there is one to write. `grant_stands_in` words a served turn whose
+    /// provider's own live grant answered for its dead session: the provider
+    /// still syncs for now (carnet#1494), so the copy never says the answer
+    /// came from the athlete's other accounts.
+    ///
+    /// A served turn and a dead connection's read the same: the reply beside
+    /// either may draw on other accounts, on the dead connection's own stored
+    /// rows, on what the athlete said or on nothing, so the sentence says only
+    /// that nothing new arrives and asks for the reconnect.
+    fn sentence(
+        &self,
+        strings: &MessagingStringsRegistry,
+        locale: &str,
+        display_name: &str,
+        grant_stands_in: bool,
+        url: Option<&str>,
+    ) -> String {
+        let (linked_key, bare_key) = match (self, grant_stands_in) {
             (Self::Blank, _) => (
                 KEY_PROVIDER_REAUTH_REQUIRED,
                 KEY_PROVIDER_REAUTH_REQUIRED_NO_LINK,
             ),
-            (Self::Served, false) => (
+            (Self::Served, false) | (Self::Dead, _) => (
                 KEY_PROVIDER_REAUTH_SERVED,
                 KEY_PROVIDER_REAUTH_SERVED_NO_LINK,
             ),
@@ -184,7 +213,11 @@ impl ReconnectStanding {
                 KEY_PROVIDER_REAUTH_FALLBACK_SERVED,
                 KEY_PROVIDER_REAUTH_FALLBACK_SERVED_NO_LINK,
             ),
-        }
+        };
+        url.map_or_else(
+            || strings.render(bare_key, locale, &[display_name]),
+            |url| strings.render(linked_key, locale, &[display_name, url]),
+        )
     }
 
     /// Whether the reconnect copy REPLACES `result.content` rather than joining
@@ -241,8 +274,10 @@ pub async fn apply_auth_recovery(
     )
     .await
     .is_some();
-    let (linked_key, bare_key) = standing.keys(grant_stands_in);
+    let strings = deps.messaging_strings_registry.as_ref();
     let replaces_reply = standing.replaces_reply();
+    let sentence =
+        |url: Option<&str>| standing.sentence(strings, locale, &display_name, grant_stands_in, url);
 
     // A shared room never receives the link. The minted URL is a hosted login
     // scoped to ONE member's `(user, tenant, provider)`, and a room reply is
@@ -254,8 +289,7 @@ pub async fn apply_auth_recovery(
     //
     // Nor does a caller outside Dravr's own surfaces: an agent is not the
     // athlete, and the link signs in as them.
-    let served_externally =
-        ai_scope::declared_transport().is_some_and(|served| !served.is_first_party());
+    let served_externally = served_externally();
     if !input.is_direct_message || served_externally {
         info!(
             user_id = %user_id,
@@ -266,14 +300,7 @@ pub async fn apply_auth_recovery(
             "auth_recovery_room_link_suppressed: the reply's reader gets the linkless \
              reconnect sentence; the user-scoped link is for the athlete's own DM"
         );
-        return deliver_linkless_sentence(
-            &deps,
-            bare_key,
-            locale,
-            &display_name,
-            replaces_reply,
-            result,
-        );
+        return deliver_linkless_sentence(&sentence(None), replaces_reply, result);
     }
 
     // Minting can fail — a tenant with no OAuth credentials configured, or the
@@ -293,40 +320,21 @@ pub async fn apply_auth_recovery(
             replaces_reply,
             "auth_recovery: no reconnect URL to offer; telling the athlete which provider dropped"
         );
-        return deliver_linkless_sentence(
-            &deps,
-            bare_key,
-            locale,
-            &display_name,
-            replaces_reply,
-            result,
-        );
+        return deliver_linkless_sentence(&sentence(None), replaces_reply, result);
     };
-
-    let message = deps.messaging_strings_registry.render(
-        linked_key,
-        locale,
-        &[display_name.as_str(), url.as_str()],
-    );
 
     // A reconnect offer is either a control or a link in the sentence, never
-    // both: where the surface draws the control, the sentence joined to the
-    // answer names the provider and stops there, so the athlete is handed one
-    // thing to tap instead of a raw URL repeated beside it. A surface without
-    // the control keeps the link inline, because there it is the only way to
-    // reach the offer. The prompt carries the linked copy either way, so what
-    // the control renders does not change with the surface it lands on.
+    // both: where the surface draws the control, the sentence names the
+    // provider and stops there, so the athlete is handed one thing to tap
+    // instead of a raw URL repeated beside it. A surface without the control
+    // keeps the link inline, because there it is the only way to reach the
+    // offer.
     //
-    // Only the served standing chooses: a blanked turn's reply IS the reconnect
-    // message, and the link belongs in it whatever the surface draws around it.
-    let control_draws_the_link =
-        !replaces_reply && profile.render.renders(ReplyBlockKind::Reconnect);
-    let prose = if control_draws_the_link {
-        deps.messaging_strings_registry
-            .render(bare_key, locale, &[display_name.as_str()])
-    } else {
-        message.clone()
-    };
+    // A blanked turn's reply IS the reconnect message, so a chat channel,
+    // whose control is a second message after it, keeps the link in it too.
+    let control_draws_the_link = control_draws_the_link(profile)
+        && (!replaces_reply || profile.render.blocks.reconnect_sentence);
+    let text = sentence((!control_draws_the_link).then_some(url.as_str()));
 
     info!(
         user_id = %user_id,
@@ -337,16 +345,162 @@ pub async fn apply_auth_recovery(
         "auth_recovery: emitting reconnect offer in chat reply"
     );
 
-    deliver(result, &prose, replaces_reply);
+    deliver(result, &text, replaces_reply);
     AuthRecovery {
         prompt: Some(ReconnectPrompt {
             provider: provider_slug,
             display_name,
             url,
-            text: message,
+            text,
         }),
         owns_reply: replaces_reply,
     }
+}
+
+/// Whether the surface hands the athlete the offer's link as a control.
+const fn control_draws_the_link(profile: &SurfaceProfile) -> bool {
+    profile.render.renders(ReplyBlockKind::Reconnect) && profile.render.blocks.action_buttons
+}
+
+/// Whether the turn is served over a transport that is not Dravr's own: an
+/// agent is not the athlete, and the link signs in as them.
+fn served_externally() -> bool {
+    ai_scope::declared_transport().is_some_and(|served| !served.is_first_party())
+}
+
+/// Whether a turn may put a reconnect offer in front of its reader unasked:
+/// the athlete themselves, alone with the agent on one of Dravr's own
+/// surfaces, about their own data.
+///
+/// A shared room, another caller, a coach in an athlete's data, a post about a
+/// coach's roster and an admin's support session are shown none: nobody there
+/// asked for the provider, and the connection is not theirs to reconnect. A
+/// read that fails on it there keeps its linkless sentence
+/// ([`apply_auth_recovery`]).
+pub(crate) fn offers_unasked(input: &TurnInput, seat: TurnSeat) -> bool {
+    let in_support_session = SUPPORT_SESSION
+        .try_with(Option::is_some)
+        .unwrap_or_default();
+    input.is_direct_message
+        && seat == TurnSeat::Subject
+        && !served_externally()
+        && !in_support_session
+}
+
+/// The offer a turn carries for a dead connection of its athlete's
+/// ([`TurnConnections::offered`]), or `None` when it owes none.
+///
+/// `None` too when the connection came back during the turn, and when no link
+/// can be minted: the agent is still told which provider is disconnected.
+pub(crate) async fn dead_connection_offer(
+    deps: AuthRecoveryDeps<'_>,
+    input: &TurnInput,
+    profile: &SurfaceProfile,
+    connections: &TurnConnections,
+) -> Option<ReconnectPrompt> {
+    let dead = connections.offered()?;
+    let user_id = parse_turn_user_id(&input.user_id)?;
+    // Read again only for an athlete who had a dead connection at turn start:
+    // a tool may have read it since, and the athlete may have signed in.
+    let still_dead = dead_connections(
+        deps.tool_runtime.repos(),
+        deps.tool_runtime.provider_registry(),
+        user_id,
+        input.tool_tenant_id,
+    )
+    .await
+    .iter()
+    .any(|connection| connection.names(&dead.backend));
+    if !still_dead {
+        return None;
+    }
+    let display_name =
+        backend_resolver::brand_name(deps.tool_runtime.provider_registry(), &dead.backend)
+            .unwrap_or_else(|| dead.provider())
+            .to_owned();
+    let Some(url) = mint_offer_url(&deps, &dead.backend, user_id, input, profile).await else {
+        warn!(
+            user_id = %user_id,
+            provider = %dead.backend,
+            "auth_recovery: no reconnect URL for a dead connection; the turn carries no offer"
+        );
+        return None;
+    };
+    let text = ReconnectStanding::Dead.sentence(
+        deps.messaging_strings_registry,
+        &profile.locale,
+        &display_name,
+        false,
+        (!control_draws_the_link(profile)).then_some(url.as_str()),
+    );
+    info!(
+        user_id = %user_id,
+        provider = %dead.backend,
+        locale = %profile.locale,
+        "auth_recovery: the turn carries the reconnect offer of a dead connection"
+    );
+    Some(ReconnectPrompt {
+        provider: dead.backend.clone(),
+        display_name,
+        url,
+        text,
+    })
+}
+
+/// Give a turn no read raised a signal on the offer of its athlete's dead
+/// connection.
+///
+/// A signal of the turn's own wins, so a reply never carries two offers. The
+/// reply is left as it is — [`crate::build_envelope`] lays the offer out
+/// beside it — save an athlete's turn that came back empty, whose stored row
+/// would otherwise be a control and no words.
+pub(crate) async fn apply_dead_connection_offer(
+    deps: AuthRecoveryDeps<'_>,
+    input: &TurnInput,
+    profile: &SurfaceProfile,
+    connections: &TurnConnections,
+    result: &mut ToolLoopResult,
+) -> Option<ReconnectPrompt> {
+    if ReconnectStanding::of(result).is_some() {
+        return None;
+    }
+    let prompt = dead_connection_offer(deps, input, profile, connections).await?;
+    if input.origin.persists_user_row() && result.content.trim().is_empty() {
+        deliver(result, &prompt.text, false);
+    }
+    Some(prompt)
+}
+
+/// `content` as a post the platform composed stores it: with the sentence of
+/// the turn's offer.
+///
+/// The athlete opens a post from its stored row, which carries no reconnect
+/// block, so the sentence is written there. An athlete's own turn is left as
+/// it is. Called once the post is admitted, so the sentence neither makes a
+/// report that has nothing to say look like one that does, nor answers for the
+/// grounding the post needs. The closing attribution, when there is one, stays
+/// last: the reply's charts read it there.
+pub(crate) fn with_posted_offer(
+    strings: &MessagingStringsRegistry,
+    origin: TurnOrigin,
+    content: String,
+    offer: Option<&ReconnectPrompt>,
+) -> String {
+    let Some(offer) = offer.filter(|_| !origin.persists_user_row()) else {
+        return content;
+    };
+    if content.contains(&offer.text) {
+        return content;
+    }
+    let lines = garmin_attribution_lines(strings);
+    let (body, closing) = lines
+        .closing_line(&content)
+        .and_then(|line| Some((content.trim_end().strip_suffix(line)?, line)))
+        .unwrap_or((content.as_str(), ""));
+    let mut posted = body.trim_end().to_owned();
+    append_paragraph(&mut posted, &offer.text);
+    append_paragraph(&mut posted, closing);
+    posted
 }
 
 /// The turn's user id as a UUID, or `None` after logging why the mint is
@@ -380,17 +534,11 @@ fn parse_turn_user_id(raw: &str) -> Option<Uuid> {
 /// blocks and guardrails, is what shapes a reply the
 /// short-circuit hands out verbatim.
 fn deliver_linkless_sentence(
-    deps: &AuthRecoveryDeps<'_>,
-    bare_key: &str,
-    locale: &str,
-    display_name: &str,
+    sentence: &str,
     replaces_reply: bool,
     result: &mut ToolLoopResult,
 ) -> AuthRecovery {
-    let message = deps
-        .messaging_strings_registry
-        .render(bare_key, locale, &[display_name]);
-    deliver(result, &message, replaces_reply);
+    deliver(result, sentence, replaces_reply);
     AuthRecovery {
         prompt: None,
         owns_reply: false,
@@ -681,5 +829,53 @@ async fn mint_oauth_reconnect_url(
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_contremaitre::messaging_strings::{
+        MessagingStringsRegistry, KEY_REPLY_GARMIN_ATTRIBUTION,
+    };
+    use pierre_core::models::TurnOrigin;
+
+    use super::with_posted_offer;
+    use crate::reconnect::ReconnectPrompt;
+
+    fn offer() -> ReconnectPrompt {
+        ReconnectPrompt {
+            provider: "sciotte_garmin".to_owned(),
+            display_name: "Garmin".to_owned(),
+            url: "https://dravr.test/r/abc".to_owned(),
+            text: "Reconnect Garmin.".to_owned(),
+        }
+    }
+
+    /// The attribution is read off a stored reply's last line, so a post's
+    /// sentence goes ahead of it.
+    #[test]
+    fn a_posts_sentence_goes_ahead_of_its_closing_attribution() {
+        let strings = MessagingStringsRegistry::new();
+        let line = strings.get(KEY_REPLY_GARMIN_ATTRIBUTION, "en");
+        let posted = with_posted_offer(
+            &strings,
+            TurnOrigin::Platform,
+            format!("Good week.\n\n{line}"),
+            Some(&offer()),
+        );
+        assert_eq!(posted, format!("Good week.\n\nReconnect Garmin.\n\n{line}"));
+    }
+
+    /// An athlete's own turn is stored as the agent wrote it.
+    #[test]
+    fn an_athletes_turn_is_stored_without_the_sentence() {
+        let strings = MessagingStringsRegistry::new();
+        let stored = with_posted_offer(
+            &strings,
+            TurnOrigin::Athlete,
+            "Good week.".to_owned(),
+            Some(&offer()),
+        );
+        assert_eq!(stored, "Good week.");
     }
 }

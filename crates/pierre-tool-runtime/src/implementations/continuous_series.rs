@@ -47,6 +47,7 @@ use crate::conversions::{
     tool_result_to_response, Formatted,
 };
 use crate::implementations::data_helpers::parse_output_format;
+use crate::implementations::reconnect_offer::{self, Rows};
 use crate::implementations::stored_data::DateRange;
 use crate::read_subject;
 use crate::runtime::ToolRuntime;
@@ -410,7 +411,14 @@ impl McpTool<dyn ToolRuntime> for GetHeartRateSeriesTool {
                     end: range.1.to_rfc3339(),
                 },
             };
-            ok_typed("get_heart_rate_series", apply_format(payload, format))
+            let answer = ok_typed("get_heart_rate_series", apply_format(payload, format));
+            reconnect_offer::accompany(
+                &context,
+                answer,
+                &[Rows::Wellness("health"), Rows::Wellness("recovery")],
+                "heart-rate readings",
+            )
+            .await
         }
         .await;
         tool_result_to_response(result)

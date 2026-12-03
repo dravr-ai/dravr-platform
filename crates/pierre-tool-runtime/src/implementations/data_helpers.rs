@@ -23,32 +23,40 @@ use tracing::debug;
 use tracing::warn;
 
 #[cfg(feature = "tools-data")]
-use pierre_core::errors::AppError;
+use pierre_core::errors::{AppError, AppResult};
 #[cfg(feature = "tools-data")]
 use pierre_core::models::coverage::Pending;
 use pierre_core::models::coverage::{
     Completeness, Coverage, CoverageWindow, IncompleteReason, WindowScope, WindowTotals,
 };
+#[cfg(feature = "tools-data")]
+use pierre_core::models::Activity;
 use pierre_core::models::TenantId;
 use pierre_formatters::OutputFormat;
 use pierre_providers::backend_resolver::user_facing_name;
 #[cfg(feature = "tools-data")]
 use pierre_providers::core::ActivityQueryParams;
 #[cfg(feature = "tools-data")]
-use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
+use pierre_providers::deduplication::{merge_duplicates, DedupConfig, FragmentReport};
 use pierre_providers::request_budget;
 #[cfg(feature = "tools-data")]
 use pierre_providers::request_budget::session_read_cap;
+#[cfg(feature = "tools-data")]
+use pierre_services::provider_refresh::dead_connections;
 use pierre_services::provider_refresh::UNREAD_PROVIDER_DIRECTIVE;
 use uuid::Uuid;
 
 #[cfg(feature = "tools-data")]
-use crate::activity_fetch::{grant_window, serve_without_primary};
+use crate::activity_fetch::{grant_window, serve_stale_activities, serve_without_primary};
 use crate::activity_fetch::{FallbackServe, StaleReason};
 use crate::activity_query::{count_served_list, ServedList};
 #[cfg(feature = "tools-data")]
+use crate::capture_sweep::FLAG_REASON;
+#[cfg(feature = "tools-data")]
 use crate::context::ToolExecutionContext;
 use crate::implementations::stored_copy::caveat;
+#[cfg(feature = "tools-data")]
+use crate::protocol::reauth_notice::{flag_refused, refused_backend};
 use crate::runtime::ToolRuntime;
 
 /// How far forward the coverage probe looks from `after`.
@@ -374,6 +382,24 @@ pub fn provider_reconnect_note(display_name: &str, backend: &str) -> Value {
     })
 }
 
+/// Build the `reconnect_required` sidecar for a window served from the cache
+/// of a connection the athlete has to re-authorize.
+///
+/// The rows are that provider's own, up to where its data stops: the note says
+/// the connection is dead and that nothing newer is in them, and
+/// `last_synced_at` beside it says since when ([`attach_stand_in_caveat`]). The
+/// shape is [`provider_reconnect_note`]'s, read by the same two readers.
+#[must_use]
+pub fn provider_disconnected_note(display_name: &str, backend: &str) -> Value {
+    json!({
+        "provider": display_name,
+        "provider_slug": backend,
+        "note": format!(
+            "{display_name} is disconnected: its sign-in expired and the athlete must reconnect it. The {display_name} activities above are what was synced before that, and stop at `last_synced_at`: nothing newer from {display_name} is in them. Say plainly that {display_name} is disconnected and the date its data stops, before anything you state from it, and never present it as current."
+        ),
+    })
+}
+
 /// Build the `provider_unavailable` sidecar for a window served WITHOUT a
 /// connection that could not answer just now.
 ///
@@ -487,8 +513,12 @@ pub enum PrimaryStandIn {
     /// Its session could not answer and the provider's own OAuth grant
     /// served the window in its place (carnet#1494).
     ServedByGrant(String),
-    /// Its grant or session is dead: the athlete must reconnect it.
+    /// Its grant or session is dead and the window was served without it: the
+    /// athlete must reconnect it.
     Dead(String),
+    /// Its grant or session is dead, and its own cached window answered: the
+    /// athlete must reconnect it, and its data stops where it last synced.
+    DeadFromCache(String),
     /// It could not answer just now, and its connection stands.
     Unreachable(String),
     /// Its live read failed, timed out or is held back, or answered nothing
@@ -510,7 +540,10 @@ impl PrimaryStandIn {
     /// (`Dead`, `Unreachable`) is still not the primary's serve.
     #[must_use]
     pub const fn served_by_the_provider(&self) -> bool {
-        matches!(self, Self::Stale(..) | Self::ServedByGrant(_))
+        matches!(
+            self,
+            Self::Stale(..) | Self::ServedByGrant(_) | Self::DeadFromCache(_)
+        )
     }
 
     /// The sidecar the served window carries for it, and the key it rides
@@ -527,6 +560,11 @@ impl PrimaryStandIn {
             Self::Dead(backend) => (
                 "reconnect_required",
                 provider_reconnect_note(user_facing_name(backend), backend),
+                "auth",
+            ),
+            Self::DeadFromCache(backend) => (
+                "reconnect_required",
+                provider_disconnected_note(user_facing_name(backend), backend),
                 "auth",
             ),
             Self::Unreachable(backend) => (
@@ -562,9 +600,11 @@ impl PrimaryStandIn {
             Self::Stale(_, StaleReason::Timeout) => {
                 Some(Completeness::Incomplete(IncompleteReason::LiveReadRunning))
             }
-            Self::Dead(_) | Self::Unreachable(_) | Self::Stale(..) => Some(
-                Completeness::Incomplete(IncompleteReason::ProviderUnavailable),
-            ),
+            Self::Dead(_) | Self::DeadFromCache(_) | Self::Unreachable(_) | Self::Stale(..) => {
+                Some(Completeness::Incomplete(
+                    IncompleteReason::ProviderUnavailable,
+                ))
+            }
         }
     }
 
@@ -585,6 +625,7 @@ impl PrimaryStandIn {
         match self {
             Self::ServedByGrant(backend)
             | Self::Dead(backend)
+            | Self::DeadFromCache(backend)
             | Self::Unreachable(backend)
             | Self::Stale(backend, _) => backend,
         }
@@ -626,6 +667,124 @@ pub(super) async fn serve_in_place(
         served_by: vec![user_facing_name(&grant).to_owned()],
         served_by_grant: Some(grant),
     })
+}
+
+/// What answers a live read the provider refused ([`serve_refused_read`]).
+#[cfg(feature = "tools-data")]
+pub(super) struct RefusedServe {
+    /// The rows that answer it.
+    pub(super) activities: Vec<Activity>,
+    /// Why they are not the provider's own live read.
+    pub(super) stand_in: PrimaryStandIn,
+    /// The connections they came from when the provider is not one of them,
+    /// and the merge that already ran over them; nothing otherwise.
+    pub(super) beside: (Vec<String>, Option<FragmentReport>),
+}
+
+/// Answer a live read of `primary` refused with `error` with what the athlete
+/// still has, the reconnect riding along: the provider's own cached window,
+/// which the caller merges with their other connections as it does any read of
+/// it, else what those connections and the grant behind the session serve
+/// ([`serve_in_place`]). The connection that refused is flagged first, as a
+/// list read's refusal is everywhere else, so the next election passes over
+/// it and its reconnect notice goes out.
+///
+/// # Errors
+///
+/// The typed reconnect error, naming the connection that refused, when
+/// nothing answers in its place.
+#[cfg(feature = "tools-data")]
+pub(super) async fn serve_refused_read(
+    context: &ToolExecutionContext,
+    (primary, pinned, attempt_started_at): (&str, bool, Timestamp),
+    params: &ActivityQueryParams,
+    error: &AppError,
+) -> AppResult<RefusedServe> {
+    let dead = refused_backend(error, primary).unwrap_or_else(|| primary.to_owned());
+    if let Some(tenant) = context.tenant_id.map(TenantId::from_uuid) {
+        let (runtime, user) = (&context.resources, context.user_id);
+        flag_refused(
+            runtime,
+            user,
+            tenant,
+            &dead,
+            FLAG_REASON,
+            attempt_started_at,
+        )
+        .await;
+        if let Some(activities) =
+            serve_stale_activities(runtime, primary, user, tenant, params).await
+        {
+            return Ok(RefusedServe {
+                activities,
+                stand_in: PrimaryStandIn::DeadFromCache(dead),
+                beside: (Vec::new(), None),
+            });
+        }
+    }
+    let fallback = serve_in_place(context, primary, pinned, false, params)
+        .await
+        .ok_or_else(|| AppError::provider_auth_required(dead.clone()))?;
+    Ok(RefusedServe {
+        stand_in: PrimaryStandIn::of_fallback(&fallback, primary, PrimaryStandIn::Dead(dead)),
+        activities: fallback.activities,
+        beside: (fallback.served_by, Some(fallback.merge_report)),
+    })
+}
+
+/// `stand_in`, worded as the dead connection it is when `provider` is one of
+/// the athlete's ([`dead_connections`]): a window of its stored rows otherwise
+/// goes out uncaveated, or under a note that its connection is intact.
+///
+/// A provider that answered live cleared its flag as it did, so a window it
+/// served carries nothing.
+#[cfg(feature = "tools-data")]
+async fn flagged_stand_in(
+    context: &ToolExecutionContext,
+    tenant: TenantId,
+    provider: &str,
+    stand_in: Option<PrimaryStandIn>,
+) -> Option<PrimaryStandIn> {
+    let dead = match &stand_in {
+        None => PrimaryStandIn::DeadFromCache(provider.to_owned()),
+        Some(PrimaryStandIn::Stale(backend, _)) => PrimaryStandIn::DeadFromCache(backend.clone()),
+        Some(PrimaryStandIn::Unreachable(backend)) => PrimaryStandIn::Dead(backend.clone()),
+        Some(_) => return stand_in,
+    };
+    let disconnected = dead_connections(
+        context.resources.repos(),
+        context.resources.provider_registry(),
+        context.user_id,
+        tenant,
+    )
+    .await
+    .iter()
+    .any(|connection| connection.names(dead.backend()));
+    if disconnected {
+        Some(dead)
+    } else {
+        stand_in
+    }
+}
+
+/// Put on a window's payload why it is not `provider`'s own live answer: the
+/// caveat of what stood in for it, or of the dead connection whose stored
+/// rows it is ([`flagged_stand_in`]).
+#[cfg(feature = "tools-data")]
+pub(super) async fn attach_caveats(
+    context: &ToolExecutionContext,
+    payload: Option<&mut Value>,
+    provider: &str,
+    stand_in: Option<PrimaryStandIn>,
+) {
+    let Some(tenant) = context.tenant_id.map(TenantId::from_uuid) else {
+        return;
+    };
+    let Some(stand_in) = flagged_stand_in(context, tenant, provider, stand_in).await else {
+        return;
+    };
+    let (runtime, user) = (&context.resources, context.user_id);
+    attach_stand_in_caveat(payload, &stand_in, runtime, user, &tenant).await;
 }
 
 /// Put a stand-in's caveat on a served window's payload.
@@ -813,6 +972,25 @@ mod tests {
     }
 
     /// A dead connection is the athlete's to fix, so that one is still told.
+    #[test]
+    fn a_dead_connections_own_rows_say_its_data_stops_and_name_the_link_to_mint() {
+        let (key, caveat) = PrimaryStandIn::DeadFromCache("sciotte_garmin".to_owned()).caveat();
+        assert_eq!(
+            key, "reconnect_required",
+            "bug: rows of a dead connection went out without the reconnect"
+        );
+        assert_eq!(caveat["provider_slug"], "sciotte_garmin");
+        let note = caveat["note"].as_str().unwrap_or_default();
+        assert!(
+            note.contains("garmin is disconnected") && note.contains("last_synced_at"),
+            "bug: the note does not say the provider is disconnected, and since when: {note}"
+        );
+        assert!(
+            !note.contains("WITHOUT") && !note.contains("intact") && !note.contains("sciotte"),
+            "bug: the provider's own rows are worded as missing, intact or a backend's: {note}"
+        );
+    }
+
     #[test]
     fn a_dead_connection_is_still_told_to_the_athlete() {
         let note = provider_reconnect_note("Garmin", "sciotte_garmin");

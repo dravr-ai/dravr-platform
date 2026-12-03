@@ -131,6 +131,7 @@ export type ReplyBlock =
       provider: string;
       display_name: string;
       url: string;
+      /** Why, said beside the control; empty when the reply's prose says it. */
       text: string;
     }
   /**

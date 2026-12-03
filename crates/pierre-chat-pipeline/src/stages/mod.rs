@@ -49,6 +49,8 @@ pub mod compaction;
 /// Deterministic completion for the calibration interview — the facts-landed
 /// check and the platform-rendered wrap-up.
 pub mod completion;
+/// The athlete's dead provider connections, read once when the turn starts.
+pub(crate) mod dead_connection;
 /// Turns the platform answers itself, without the LLM.
 pub mod deterministic_reply;
 /// Which reply an athlete disputes and what they supplied, for the figure count.

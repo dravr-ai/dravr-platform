@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use super::super::surface_profile::{ProseFormat, SurfaceProfile};
 use super::super::turn::TurnInput;
+use super::dead_connection::TurnConnections;
 use super::group_subject::TurnStanding;
 use super::memory::{append_plan_block, inject_training_plan, PlanShown};
 use super::prompt_builder::{
@@ -466,6 +467,8 @@ pub(crate) struct PromptTurn<'a> {
     /// Whether only summaries written with their record replay: a room, or a
     /// thread others read, replays no legacy summary (carnet#1511 call 17).
     pub recorded_only: bool,
+    /// The sender's dead connections, as read when the turn started.
+    pub connections: &'a TurnConnections,
 }
 
 /// Assemble the hardened system prompt and flatten history into an
@@ -522,6 +525,7 @@ pub(crate) async fn assemble_prompt_and_messages(
         subject_turn,
         readable_about,
         recorded_only,
+        connections,
     } = turn;
     // Stage 7a: Build the base prompt in two layers — platform contract, then
     // persona.
@@ -745,6 +749,7 @@ pub(crate) async fn assemble_prompt_and_messages(
                 user_uuid,
                 turn_agent_id,
                 user_timezone: user_timezone.as_deref(),
+                connections,
             },
             base_prompt,
         )

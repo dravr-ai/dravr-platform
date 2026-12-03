@@ -30,8 +30,11 @@ use pierre_database::AuthRepos;
 #[cfg(feature = "health-sync")]
 use pierre_database::RepositoryRegistry;
 
+use dravr_tronc::dates::civil_clock::resolve_zone;
 use pierre_core::models::TenantId;
-use pierre_services::provider_refresh::RefreshService;
+use pierre_services::provider_refresh::{dead_connection_hint, RefreshService};
+
+use super::dead_connection::TurnConnections;
 
 /// Inputs to [`refresh_and_hint`].
 ///
@@ -75,13 +78,20 @@ impl fmt::Debug for RefreshDeps<'_> {
 /// acknowledge the limitation to the user rather than silently analyzing
 /// outdated data. The caller sends it with the turn clock.
 ///
+/// A provider whose connection is dead is told apart from one whose sync is
+/// late ([`dead_connection_hint`]): no read brings its data back, and its own
+/// hint says so in place of the late one, on the athlete's calendar
+/// (`user_timezone`).
+///
 /// When [`RefreshConfig::on_chat_enabled`] is false the stage is a no-op
 /// and returns `None`. When the agent hint is disabled the refresh still
 /// fires but no hint is returned.
-pub async fn refresh_and_hint(
+pub(crate) async fn refresh_and_hint(
     deps: RefreshDeps<'_>,
     user_id: &str,
     tenant_id: TenantId,
+    connections: &TurnConnections,
+    user_timezone: Option<&str>,
 ) -> Option<String> {
     let RefreshDeps {
         auth_repos,
@@ -117,5 +127,21 @@ pub async fn refresh_and_hint(
         return None;
     }
 
-    RefreshService::build_agent_hint(&status.details)
+    let dead = connections.dead();
+    let disconnected = dead_connection_hint(
+        dead,
+        &status.details,
+        &resolve_zone(user_timezone),
+        connections.offered().is_some(),
+    );
+    let late: Vec<_> = status
+        .details
+        .into_iter()
+        .filter(|pf| !dead.iter().any(|connection| connection.names(&pf.provider)))
+        .collect();
+    let late = RefreshService::build_agent_hint(&late);
+    match (disconnected, late) {
+        (Some(disconnected), Some(late)) => Some(format!("{disconnected}\n\n{late}")),
+        (disconnected, late) => disconnected.or(late),
+    }
 }

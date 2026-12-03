@@ -22,9 +22,11 @@
 //! and replica ([`claim_flagged_session_retry`]). The attempt is an ordinary
 //! live read through [`crate::activity_fetch::fetch_provider_head`]: a read
 //! the session serves re-arms the connection there, and a refused one leaves
-//! the flag standing without a second notice, since the notice is claimed once
-//! per transition. The interval is what keeps a retry from hammering the
-//! service, and the sweep never logs in, so no retry can prompt a 2FA tap.
+//! the flag standing and sends only a reminder that is due. A flag older than a
+//! day is retried once a day, and past two weeks by the athlete's own page
+//! alone (`pierre-database`'s retry claim). The interval is what keeps a retry
+//! from hammering the service, and the sweep never logs in, so no retry can
+//! prompt a 2FA tap.
 //!
 //! Every other on-demand read leaves a flagged session alone
 //! ([`flagged_session`]): a chat turn's list read, a Home page's burst of
@@ -111,7 +113,8 @@ pub async fn flagged_session(
 ///
 /// The flag itself counts as an attempt, so the first retry comes this long
 /// after the flag. Six hours lets a service-side blip clear within the day
-/// while costing each flagged connection at most four headless reads a day.
+/// while costing each flagged connection at most four headless reads on its
+/// first day; the claim itself slows to one a day after that.
 pub const FLAGGED_SESSION_RETRY_INTERVAL_HOURS: i64 = 6;
 
 /// Whether a flagged connection on `provider` is one the platform retries at

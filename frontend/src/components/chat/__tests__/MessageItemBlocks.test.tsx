@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { i18n } from '@pierre/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReplyBlock } from '@pierre/shared-types';
 import MessageItem from '../MessageItem';
@@ -88,6 +89,36 @@ describe('MessageItem reply-block switch', () => {
     expect(screen.getByText('I need you to reconnect before I can read that.')).toBeInTheDocument();
     // The raw token URL is never printed as text beside the control.
     expect(screen.queryByText(RECONNECT_URL)).not.toBeInTheDocument();
+  });
+
+  it('says why beside the control, unless the sentence is the one with the link written in it', () => {
+    const block = { type: 'reconnect' as const, provider: 'garmin', display_name: 'Garmin', url: RECONNECT_URL };
+    const why = 'Your Garmin connection has expired.';
+    const prose: ReplyBlock = { type: 'prose', text: 'Your week looks good.' };
+
+    const { unmount } = render(<MessageItem message={assistantMessage()} blocks={[prose, { ...block, text: why }]} />);
+    expect(screen.getByText(why)).toBeInTheDocument();
+    unmount();
+
+    render(<MessageItem message={assistantMessage()} blocks={[prose, { ...block, text: `${why} ${RECONNECT_URL}` }]} />);
+    expect(screen.queryByText(new RegExp(why))).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Reconnect Garmin' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['fr', 'Reconnecter Garmin'],
+    ['de', 'Garmin erneut verbinden'],
+  ])('labels the reconnect as one sentence in %s, the provider where the language puts it', async (locale, label) => {
+    await i18n.changeLanguage(locale);
+    try {
+      const blocks: ReplyBlock[] = [
+        { type: 'reconnect', provider: 'sciotte_garmin', display_name: 'Garmin', url: RECONNECT_URL, text: 'X' },
+      ];
+      render(<MessageItem message={assistantMessage()} blocks={blocks} />);
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('en');
+    }
   });
 
   it('opens the reconnect in a tab the app opened, so it can close itself on the return', async () => {

@@ -145,7 +145,18 @@ mod last_known;
 /// beside a tool's answer and labelled as the provider's (carnet#1622)
 #[cfg(any(feature = "tools-data", feature = "tools-analytics"))]
 pub(crate) mod provider_context_reads;
-/// What answers an activity read the athlete's session-read cap refused.
+/// The reconnect offer an answer carries when its rows come from a dead
+/// connection.
+#[cfg(any(
+    feature = "tools-data",
+    feature = "tools-goals",
+    feature = "tools-analytics",
+    feature = "tools-sleep",
+    feature = "tools-connection"
+))]
+mod reconnect_offer;
+/// What answers an activity read the athlete's session-read cap refused, or
+/// their dead session could not make.
 ///
 /// Their Strava grant, else the stored copy under a `read_limit` caveat
 /// (carnet#1661).

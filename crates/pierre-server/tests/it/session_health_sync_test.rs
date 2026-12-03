@@ -455,6 +455,14 @@ async fn a_flagged_coros_session_is_not_read_by_a_sync() {
 
     assert!(
         storage
+            .list_connected_users("coros")
+            .await
+            .unwrap()
+            .is_empty(),
+        "bug: the scheduled cycle visits a flagged session on every poll"
+    );
+    assert!(
+        storage
             .get_credentials(&user_id.to_string(), "coros")
             .await
             .unwrap()
@@ -468,6 +476,19 @@ async fn a_flagged_coros_session_is_not_read_by_a_sync() {
     assert!(
         fake.asked.lock().unwrap().is_empty(),
         "bug: a sync must not sign in to a flagged session"
+    );
+
+    // The throttled retry re-arms a session flagged by mistake; the next
+    // cycle syncs it again.
+    assert!(repos
+        .provider_connections
+        .mark_active_if_needs_reauth(user_id, tenant, "sciotte_coros")
+        .await
+        .unwrap());
+    assert_eq!(
+        storage.list_connected_users("coros").await.unwrap().len(),
+        1,
+        "bug: a re-armed session stays off the roster"
     );
 }
 

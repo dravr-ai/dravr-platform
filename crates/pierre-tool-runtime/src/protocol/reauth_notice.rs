@@ -1,5 +1,5 @@
-// ABOUTME: The one notice telling an athlete a provider connection needs reconnecting, whichever path flagged it
-// ABOUTME: Deduped per needs_reauth transition; reaches the app (push + notification row) and the chat last written from
+// ABOUTME: The notice telling an athlete a provider connection needs reconnecting, whichever path flagged it
+// ABOUTME: Once per needs_reauth transition plus two reminders, to the app and the chat last written from
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,7 +16,19 @@
 //! connection's `notified_at` marker first, so however many paths and replicas
 //! observe the same dead connection, it is sent once per transition; the
 //! marker is cleared when the connection returns to `active`, which re-arms
-//! it. The notice goes to two places:
+//! it. A connection still dead on the third day after its flag, and on the
+//! seventh, is told again by the first path that observes it then
+//! (`notice_due`), through the same claim: at most three notices a
+//! transition, at least two days apart. What observes a dead session then is
+//! the throttled retry of the capture sweep and Home
+//! ([`crate::reauth_retry`]); a refused retry changes no flag and sends
+//! nothing unless one of those is due. A claim whose notice reached nobody —
+//! no device was pushed, no chat accepted or queued it — is given back, so the
+//! notice stays owed and the next observation sends it. The stored row of the
+//! unreached attempt stands: it is not stored twice, and the athlete reading
+//! it in the app settles the notice.
+//!
+//! The notice goes to two places:
 //!
 //! - the app: a P1 push and the stored notification row both clients list,
 //!   routed to the connections screen;
@@ -33,7 +45,8 @@
 //! the chat half carries the link and a link token has no place in a stored
 //! notification row. A notice the notification pipeline suppresses (the
 //! athlete's own preferences, quiet hours, the daily cap) is suppressed in
-//! chat as well, as the relay would have been.
+//! chat as well, as the relay would have been. A preference that turns the
+//! category off settles it; quiet hours and the daily cap only delay it.
 //!
 //! The push is worded from the catalogue in the athlete's locale. Every
 //! reconnect goes through the provider's hosted sign-in, a dead OAuth grant's
@@ -57,7 +70,7 @@
 
 use std::sync::Arc;
 
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use futures_util::future::BoxFuture;
 use pierre_auth::connect_order::{order_and_seats, sign_in_falls_back_to_oauth};
 use pierre_auth::garmin_seats::garmin_seat_summary;
@@ -69,16 +82,22 @@ use pierre_contremaitre::reauth_strings::{
 use pierre_core::errors::{AppError, AppResult};
 #[cfg(feature = "client-notifications")]
 use pierre_core::models::NotificationScreen;
-use pierre_core::models::{ReauthMark, TenantId};
+use pierre_core::models::{connection_needs_reauth, ReauthMark, TenantId};
+use pierre_database::repositories::ReauthNoticeState;
 #[cfg(feature = "client-notifications")]
-use pierre_notifications::models::{NotificationCategory, TransportPolicy as PushTransportPolicy};
+use pierre_notifications::models::{
+    Notification, NotificationCategory, TransportPolicy as PushTransportPolicy,
+};
 #[cfg(feature = "client-notifications")]
-use pierre_notifications::{DispatchOutcome, DispatchRequest, PushTier, TenantId as CommTenantId};
+use pierre_notifications::{
+    DispatchOutcome, DispatchRequest, NotificationService, PushTier, SuppressionReason,
+    TenantId as CommTenantId, PERSONA_GATED_DATA_KEY,
+};
 #[cfg(feature = "client-notifications")]
 use pierre_providers::backend_resolver::brand_name;
 use pierre_providers::backend_resolver::{
-    backend_pair_for, grant_writes_beside_serving_session, is_mirror_backend, reconnect_target,
-    session_answers_for_grant, user_facing_name,
+    backend_pair_for, fallback_grant, grant_writes_beside_serving_session, is_mirror_backend,
+    reconnect_target, session_answers_for_grant, user_facing_name,
 };
 #[cfg(feature = "client-notifications")]
 use pierre_services::locale::resolve_user_locale;
@@ -92,9 +111,10 @@ use crate::runtime::{ReauthRetry, ToolRuntime};
 /// What one call to [`notify_needs_reauth`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ReauthNotice {
-    /// Whether this call won the connection's one notice for the current
-    /// `needs_reauth` transition. `false` when another caller already sent it,
-    /// or the connection is not `needs_reauth`.
+    /// Whether this call won a notice the connection was owed, and the claim
+    /// stands. `false` when none was due, another caller won it, the
+    /// connection is not `needs_reauth`, or the notice reached nobody and was
+    /// given back.
     pub claimed: bool,
     /// Messaging channels the notice reached on its first send, one at most.
     /// Zero when it was not claimed, the pipeline suppressed it, the athlete
@@ -103,15 +123,47 @@ pub struct ReauthNotice {
     pub chat_channels: usize,
 }
 
-/// Send the reconnect notice for `(user_id, tenant_id, provider)` once per
-/// `needs_reauth` transition.
+/// How many days after its flag a connection still `needs_reauth` is told
+/// again. Two, then silence: the app keeps showing the connection as needing
+/// its reconnect, and a third reminder would be nagging.
+const REMINDER_DAYS: [i64; 2] = [3, 7];
+
+/// Fewest days between two notices of one transition, so a first notice that
+/// could only be sent late is not followed by its reminder the next day.
+const NOTICE_MIN_GAP: Elapsed = Elapsed::days(2);
+
+/// Since when a notice is owed to the athlete of a connection in `state` at
+/// `now`, or `None` when none is.
+///
+/// The first notice is owed from the flag until one is claimed. A reminder is
+/// owed once a [`REMINDER_DAYS`] mark the last notice came before has passed,
+/// [`NOTICE_MIN_GAP`] after that notice; marks passed together owe one. An
+/// attempt that reached nobody leaves `state` as it was, so the notice stays
+/// owed since the same instant.
+fn notice_due(state: &ReauthNoticeState, now: Timestamp) -> Option<Timestamp> {
+    let Some(told) = state.notified_at else {
+        return Some(state.flagged_at.unwrap_or(now));
+    };
+    let flagged_at = state.flagged_at?;
+    REMINDER_DAYS
+        .iter()
+        .map(|days| flagged_at + Elapsed::days(*days))
+        .filter(|mark| told < *mark && *mark <= now)
+        .map(|mark| mark.max(told + NOTICE_MIN_GAP))
+        .filter(|owed_since| *owed_since <= now)
+        .max()
+}
+
+/// Send the reconnect notice for `(user_id, tenant_id, provider)` when one is
+/// owed: the first of its `needs_reauth` transition, or a reminder
+/// ([`REMINDER_DAYS`]).
 ///
 /// Claims the connection's notice marker first and sends nothing without it:
-/// a connection that is not `needs_reauth`, or whose notice another caller
-/// already sent, is left alone. With the claim, the notice goes to the app
-/// (push and stored row) and to the chat the athlete last wrote from, as the
-/// module doc describes. Best-effort: every failure is logged and the flag
-/// stands either way.
+/// a connection that is not `needs_reauth`, or that is owed none now, is left
+/// alone. With the claim, the notice goes to the app (push and stored row) and
+/// to the chat the athlete last wrote from, as the module doc describes; one that
+/// reached nobody is given back. Best-effort: every failure is logged and the
+/// flag stands either way.
 ///
 /// A dead OAuth grant the session beside it answers for
 /// ([`session_answers_for_grant`]) is not surfaced: a session that serves
@@ -149,14 +201,7 @@ pub async fn notify_needs_reauth(
     } else {
         NoticeCopy::Reconnect
     };
-    send_claimed_notice(
-        runtime,
-        user_id,
-        tenant_id,
-        provider,
-        (copy, ReauthRetry::WhileFlagged),
-    )
-    .await
+    send_due_notice(runtime, user_id, tenant_id, provider, copy).await
 }
 
 /// Which wording a notice carries.
@@ -188,49 +233,212 @@ async fn writes_owed(
     .await
 }
 
-/// Claim the connection's one notice and, on the won claim, send it in the
-/// app and on the chat the athlete last wrote from, worded as `copy`, a
-/// refused chat's copy retried as `retry` says.
+/// Claim the notice the flagged connection is owed and, on the won claim, send
+/// it in the app and on the chat the athlete last wrote from, worded as `copy`;
+/// give the claim back when it reached nobody.
+///
+/// The stamp is read, weighed ([`notice_due`]) and claimed by writing over the
+/// value read, so concurrent callers send one. A claim given back restores
+/// that value, and only while the connection still carries this claim: a
+/// reconnect, or a copy queued for retry (which stamps the row again), keeps
+/// it spent. The grant-writes copy is sent once and never as a reminder (JF's
+/// directive 8), a grant beside a session that is itself flagged leaves the
+/// reminders to that session, and a session whose live grant keeps the provider
+/// syncing is told once.
 ///
 /// Boxed rather than `async fn` so its body is compiled once, not again in
 /// every codegen unit that awaits it (binary size).
-fn send_claimed_notice<'a>(
+fn send_due_notice<'a>(
     runtime: &'a Arc<dyn ToolRuntime>,
     user_id: Uuid,
     tenant_id: TenantId,
     provider: &'a str,
-    (copy, retry): (NoticeCopy, ReauthRetry),
+    copy: NoticeCopy,
 ) -> BoxFuture<'a, ReauthNotice> {
     Box::pin(async move {
-        if !claim_notice(runtime, user_id, tenant_id, provider).await {
+        let now = Timestamp::now();
+        let Some((state, owed_since)) =
+            owed_notice(runtime, user_id, tenant_id, provider, now).await
+        else {
+            return ReauthNotice::default();
+        };
+        if state.notified_at.is_some()
+            && (copy == NoticeCopy::GrantWrites
+                || reminded_by_its_session(runtime, user_id, tenant_id, provider).await
+                || fallback_grant(runtime.repos(), user_id, tenant_id, provider)
+                    .await
+                    .is_some())
+        {
+            return ReauthNotice::default();
+        }
+        let connections = &runtime.repos().provider_connections;
+        let claimed = connections
+            .claim_reauth_notice(user_id, tenant_id, provider, state.notified_at, now)
+            .await
+            .unwrap_or_else(|e| {
+                warn!(user_id = %user_id, provider = %provider, error = %e, "Reconnect notice: the notice claim failed; nothing sent");
+                false
+            });
+        if !claimed {
             return ReauthNotice::default();
         }
 
-        // Without the notification backend there is no app half, and nothing to
-        // suppress the chat half.
-        #[cfg(feature = "client-notifications")]
-        let suppressed = suppressed_in_app(runtime, user_id, tenant_id, provider, copy).await;
-        #[cfg(not(feature = "client-notifications"))]
-        let suppressed = {
-            let _ = copy;
-            false
-        };
-
-        let chat_channels = if suppressed {
+        let sent = (copy, ReauthRetry::WhileFlagged, Some(owed_since));
+        let (reach, chat_channels) =
+            send_both_halves(runtime, user_id, tenant_id, provider, sent).await;
+        let released = reach == Reach::Nobody
+            && connections
+                .release_reauth_notice(user_id, tenant_id, provider, state.notified_at, now)
+                .await
+                .unwrap_or_else(|e| {
+                    warn!(user_id = %user_id, provider = %provider, error = %e, "Reconnect notice: the claim that reached nobody could not be given back");
+                    false
+                });
+        if released {
             info!(
                 user_id = %user_id,
                 provider = %provider,
-                "Reconnect notice suppressed by the notification pipeline; no chat copy sent"
+                "Reconnect notice reached nobody; it stays owed"
             );
-            0
-        } else {
-            send_chat_half(runtime, user_id, tenant_id, provider, retry).await
-        };
+        }
+        ReauthNotice {
+            claimed: !released,
+            chat_channels,
+        }
+    })
+}
+
+/// The notice state of the flagged connection and since when it is owed one
+/// at `now`; `None` when none is owed, or the state could not be read.
+async fn owed_notice(
+    runtime: &Arc<dyn ToolRuntime>,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    provider: &str,
+    now: Timestamp,
+) -> Option<(ReauthNoticeState, Timestamp)> {
+    let state = runtime
+        .repos()
+        .provider_connections
+        .reauth_notice_state(user_id, tenant_id, provider)
+        .await
+        .unwrap_or_else(|e| {
+            warn!(user_id = %user_id, provider = %provider, error = %e, "Reconnect notice: its state could not be read; nothing sent");
+            None
+        })?;
+    let owed_since = notice_due(&state, now)?;
+    Some((state, owed_since))
+}
+
+/// Whether `provider` is an OAuth grant whose own provider's signed-in session
+/// is flagged too: that session's reminders ask for the one reconnect both
+/// need. Connections that cannot be read answer `false`.
+async fn reminded_by_its_session(
+    runtime: &Arc<dyn ToolRuntime>,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    provider: &str,
+) -> bool {
+    if is_mirror_backend(provider) {
+        return false;
+    }
+    let connections = runtime
+        .repos()
+        .provider_connections
+        .get_for_user(user_id, Some(tenant_id))
+        .await
+        .unwrap_or_default();
+    backend_pair_for(provider)
+        .iter()
+        .any(|held| is_mirror_backend(held) && connection_needs_reauth(&connections, held))
+}
+
+/// Claim the first notice of a grant being withdrawn and, on the won claim,
+/// send it worded as `copy`. Its rows go right after, so the claim is never
+/// given back and no reminder follows.
+fn send_withdrawal_notice<'a>(
+    runtime: &'a Arc<dyn ToolRuntime>,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    grant: &'a str,
+    copy: NoticeCopy,
+) -> BoxFuture<'a, ReauthNotice> {
+    Box::pin(async move {
+        if !claim_notice(runtime, user_id, tenant_id, grant).await {
+            return ReauthNotice::default();
+        }
+        let sent = (copy, ReauthRetry::UntilLinkExpires, None);
+        let (_, chat_channels) = send_both_halves(runtime, user_id, tenant_id, grant, sent).await;
         ReauthNotice {
             claimed: true,
             chat_channels,
         }
     })
+}
+
+/// Whom a sent notice reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// A device was pushed, a chat accepted it, or the athlete turned the
+    /// category off: nothing is owed any more.
+    Settled,
+    /// No device and no chat, or the pipeline put it off: it stays owed.
+    Nobody,
+}
+
+/// Send the app half and, unless the pipeline suppressed it, the chat half, a
+/// refused chat's copy retried as `retry` says. `standing` is since when the
+/// notice is owed, for the app half to find the row an earlier attempt stored;
+/// `None` looks for none.
+async fn send_both_halves(
+    runtime: &Arc<dyn ToolRuntime>,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    provider: &str,
+    (copy, retry, standing): (NoticeCopy, ReauthRetry, Option<Timestamp>),
+) -> (Reach, usize) {
+    // Without the notification backend there is no app half, and nothing to
+    // suppress the chat half.
+    #[cfg(feature = "client-notifications")]
+    let reach = match send_app_half(runtime, user_id, tenant_id, provider, copy, standing).await {
+        AppHalf::Reached => Reach::Settled,
+        AppHalf::NotReached => Reach::Nobody,
+        AppHalf::Suppressed(reach) => {
+            info!(
+                user_id = %user_id,
+                provider = %provider,
+                "Reconnect notice suppressed by the notification pipeline; no chat copy sent"
+            );
+            return (reach, 0);
+        }
+        AppHalf::Read => return (Reach::Settled, 0),
+    };
+    #[cfg(not(feature = "client-notifications"))]
+    let reach = {
+        let _ = (copy, standing);
+        Reach::Nobody
+    };
+    let chat_channels = send_chat_half(runtime, user_id, tenant_id, provider, retry).await;
+    if chat_channels > 0 {
+        (Reach::Settled, chat_channels)
+    } else {
+        (reach, 0)
+    }
+}
+
+/// What the app half of one notice came to.
+#[cfg(feature = "client-notifications")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppHalf {
+    /// A device was pushed.
+    Reached,
+    /// The row is stored and no device was pushed, or nothing was dispatched.
+    NotReached,
+    /// The athlete read the row an earlier attempt stored.
+    Read,
+    /// The pipeline suppressed it: settled when the athlete turned the
+    /// category off, still owed when it only put it off.
+    Suppressed(Reach),
 }
 
 /// Whether a sign-in hand-off is a new connection that can fall back to its
@@ -368,14 +576,7 @@ pub async fn notify_grant_withdrawn(
             return ReauthNotice::default();
         }
     }
-    send_claimed_notice(
-        runtime,
-        user_id,
-        tenant_id,
-        grant,
-        (copy, ReauthRetry::UntilLinkExpires),
-    )
-    .await
+    send_withdrawal_notice(runtime, user_id, tenant_id, grant, copy).await
 }
 
 /// Whether a seat of the server's Garmin client is free for an athlete
@@ -403,7 +604,7 @@ async fn garmin_seat_free(runtime: &Arc<dyn ToolRuntime>) -> bool {
     }
 }
 
-/// Claim the connection's one notice for its current `needs_reauth`
+/// Claim the first notice of the connection's current `needs_reauth`
 /// transition. A claim that cannot be written reads as lost, so nothing is
 /// sent: a second notice is worse than a late one the next failure sends.
 async fn claim_notice(
@@ -447,7 +648,7 @@ async fn send_chat_half(
         user_id = %user_id,
         provider = %provider,
         chat_channels,
-        "Reconnect notice sent"
+        "Reconnect notice's chat half"
     );
     chat_channels
 }
@@ -457,10 +658,10 @@ async fn send_chat_half(
 /// Flips `(user_id, tenant_id, provider)` to `needs_reauth` for an attempt
 /// that began at `attempt_started_at`, recording `reason`. The notice follows [`ReauthMark::AlreadyFlagged`] as well as
 /// [`ReauthMark::Flagged`]: the claim inside [`notify_needs_reauth`] is what
-/// keeps it to one per transition, so a connection flagged by a path that did
-/// not notify is told on the next failure, and one already told is not told
-/// again. A connection reconnected since the attempt began, or removed, is
-/// sent nothing.
+/// keeps it to the notices a transition is owed, so a connection flagged by a
+/// path that did not notify, or whose notice reached nobody, is told on the
+/// next failure, and one already told is told again only as a due reminder. A
+/// connection reconnected since the attempt began, or removed, is sent nothing.
 ///
 /// # Errors
 ///
@@ -494,26 +695,106 @@ pub async fn flag_needs_reauth(
     Ok((mark, notice))
 }
 
+/// The `notification_type` of the notice's app half.
+#[cfg(feature = "client-notifications")]
+const NOTICE_TYPE: &str = "provider_needs_reauth";
+
+/// How many of the athlete's newest system notifications are read to find the
+/// row an earlier attempt stored.
+#[cfg(feature = "client-notifications")]
+const STANDING_ROW_LOOKBACK: u32 = 50;
+
+/// The row an attempt at this notice stored since `owed_since`, if one stands.
+/// A list that cannot be read answers `None`, and the notice is dispatched.
+#[cfg(feature = "client-notifications")]
+async fn standing_row(
+    service: &NotificationService,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    provider: &str,
+    owed_since: Timestamp,
+) -> Option<Notification> {
+    let (rows, _, _) = service
+        .list_notifications(
+            user_id,
+            CommTenantId(tenant_id.as_uuid()),
+            STANDING_ROW_LOOKBACK,
+            0,
+            Some(NotificationCategory::System.as_str()),
+            false,
+        )
+        .await
+        .inspect_err(|e| warn!(user_id = %user_id, error = %e, "Reconnect notice: the athlete's notifications could not be read"))
+        .ok()?;
+    rows.into_iter().find(|row| {
+        row.notification_type == NOTICE_TYPE
+            && row.created_at >= owed_since
+            && data_field(row, "provider").and_then(JsonValue::as_str) == Some(provider)
+    })
+}
+
+/// A field of a notification row's routing data.
+#[cfg(feature = "client-notifications")]
+fn data_field<'row>(row: &'row Notification, field: &str) -> Option<&'row JsonValue> {
+    row.data.as_ref().and_then(|data| data.get(field))
+}
+
+/// What the row an earlier attempt stored makes of this one, or `None` when
+/// the notice must be dispatched: a device registered since can be pushed.
+///
+/// A row the athlete read, opened or dismissed told them. A row their persona
+/// withheld from push would be withheld again.
+#[cfg(feature = "client-notifications")]
+async fn answered_by_standing(
+    service: &NotificationService,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    row: &Notification,
+) -> Option<AppHalf> {
+    if row.read_at.is_some() || row.opened_at.is_some() || row.dismissed_at.is_some() {
+        return Some(AppHalf::Read);
+    }
+    if data_field(row, PERSONA_GATED_DATA_KEY).is_some() {
+        return Some(AppHalf::NotReached);
+    }
+    let pushable = service
+        .get_device_tokens(user_id, CommTenantId(tenant_id.as_uuid()))
+        .await
+        .inspect_err(|e| warn!(user_id = %user_id, error = %e, "Reconnect notice: the athlete's devices could not be read"))
+        .is_ok_and(|devices| devices.iter().any(|device| device.updated_at > row.created_at));
+    (!pushable).then_some(AppHalf::NotReached)
+}
+
 /// Dispatch the app half of the notice — a P1 push and the stored row on the
-/// connections screen — and report whether the pipeline suppressed it.
+/// connections screen — and report what it came to.
 ///
 /// P1: an expired connection blocks every downstream feature, so it outranks
 /// advisories, but it is recoverable, not break-glass P0. A failed dispatch is
 /// logged and reads as not suppressed: the pipeline did not decide against
-/// the notice, so the chat half still goes out.
+/// the notice, so the chat half still goes out. With `owed_since`, a row an
+/// earlier attempt stored since then is not stored again unless a device can
+/// now be pushed ([`answered_by_standing`]).
 #[cfg(feature = "client-notifications")]
-async fn suppressed_in_app(
+async fn send_app_half(
     runtime: &Arc<dyn ToolRuntime>,
     user_id: Uuid,
     tenant_id: TenantId,
     provider: &str,
     copy: NoticeCopy,
-) -> bool {
+    owed_since: Option<Timestamp>,
+) -> AppHalf {
     let Some(service) = runtime.notification_service() else {
-        return false;
+        return AppHalf::NotReached;
     };
+    if let Some(owed_since) = owed_since {
+        if let Some(row) = standing_row(service, user_id, tenant_id, provider, owed_since).await {
+            if let Some(answered) = answered_by_standing(service, user_id, tenant_id, &row).await {
+                return answered;
+            }
+        }
+    }
     let data = [
-        ("type", "provider_needs_reauth"),
+        ("type", NOTICE_TYPE),
         ("provider", provider),
         // Named through the shared vocabulary, not as a loose string: the
         // clients resolve `data.screen` to a surface through the same enum,
@@ -543,7 +824,7 @@ async fn suppressed_in_app(
         user_id,
         tenant_id: CommTenantId(tenant_id.as_uuid()),
         category: NotificationCategory::System,
-        notification_type: "provider_needs_reauth".to_owned(),
+        notification_type: NOTICE_TYPE.to_owned(),
         title: strings.render(title_key, &locale, &[brand]),
         body: strings.render(body_key, &locale, &[brand]),
         data: Some(JsonValue::Object(data)),
@@ -556,10 +837,19 @@ async fn suppressed_in_app(
         .dispatch_in_app_with_tier(&request, PushTier::P1)
         .await
     {
-        Ok(outcome) => matches!(outcome, DispatchOutcome::Suppressed(_)),
+        Ok(DispatchOutcome::Delivered { devices, .. }) if devices > 0 => AppHalf::Reached,
+        Ok(DispatchOutcome::Delivered { .. } | DispatchOutcome::PersistedNoDevices { .. }) => {
+            AppHalf::NotReached
+        }
+        Ok(DispatchOutcome::Suppressed(SuppressionReason::CategoryDisabled)) => {
+            AppHalf::Suppressed(Reach::Settled)
+        }
+        Ok(DispatchOutcome::Suppressed(
+            SuppressionReason::QuietHours | SuppressionReason::FrequencyCapExceeded,
+        )) => AppHalf::Suppressed(Reach::Nobody),
         Err(e) => {
             warn!("Failed to dispatch reauth push for user {user_id} provider {provider}: {e}");
-            false
+            AppHalf::NotReached
         }
     }
 }
@@ -654,10 +944,44 @@ pub(crate) async fn flag_refused(
 
 #[cfg(test)]
 mod tests {
+    use dravr_tronc::dates::{Elapsed, Timestamp};
     use pierre_core::constants::oauth_providers;
     use pierre_core::errors::AppError;
+    use pierre_database::repositories::ReauthNoticeState;
 
-    use super::refused_backend;
+    use super::{notice_due, refused_backend};
+
+    /// The first notice, a reminder past day 3 and one past day 7, then
+    /// silence, never two within two days.
+    #[test]
+    fn a_dead_connection_is_owed_a_first_notice_and_two_reminders() {
+        let flagged = Timestamp::now();
+        let day = |n: i64| flagged + Elapsed::days(n);
+        let state = |told: Option<Timestamp>| ReauthNoticeState {
+            flagged_at: Some(flagged),
+            notified_at: told,
+        };
+        // Untold, it is owed from the flag however long ago that was.
+        assert_eq!(notice_due(&state(None), flagged), Some(flagged));
+        assert_eq!(notice_due(&state(None), day(30)), Some(flagged));
+        // Told at the flag: nothing before day 3, owed from it, and from day
+        // 7 when day 3 went unused.
+        let told = flagged + Elapsed::seconds(1);
+        assert_eq!(notice_due(&state(Some(told)), day(2)), None);
+        assert_eq!(notice_due(&state(Some(told)), day(3)), Some(day(3)));
+        assert_eq!(notice_due(&state(Some(told)), day(8)), Some(day(7)));
+        // Reminded on day 3: next on day 7, and nothing after that one.
+        assert_eq!(notice_due(&state(Some(day(3))), day(6)), None);
+        assert_eq!(notice_due(&state(Some(day(3))), day(7)), Some(day(7)));
+        assert_eq!(notice_due(&state(Some(day(7))), day(90)), None);
+        // A first notice that went out late keeps the two-day gap.
+        let late = flagged + Elapsed::hours(60);
+        assert_eq!(notice_due(&state(Some(late)), day(4)), None);
+        assert_eq!(
+            notice_due(&state(Some(late)), day(5)),
+            Some(late + Elapsed::days(2))
+        );
+    }
 
     /// The auth error names the backend that refused, which a `garmin`
     /// read's caller flags, prompts and mints its reconnect link for.

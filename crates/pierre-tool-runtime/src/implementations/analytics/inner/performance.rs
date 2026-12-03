@@ -8,6 +8,7 @@ use crate::implementations::analytics::output::{
     NoRacePrediction, PredictionVdotSource, RacePrediction, RacePredictionDetail,
     RacePredictionResult,
 };
+use crate::implementations::last_known;
 use crate::implementations::stored_copy::{activities_or_stored, with_caveat, Reader, Served};
 use crate::implementations::stored_physiology::stored_profile;
 use crate::protocol::format::{apply_format_typed, extract_output_format};
@@ -30,7 +31,6 @@ use pierre_services::athlete_vdot::{resolve_athlete_vdot, vdot_beyond_tables_war
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use tracing::warn;
 
 /// Race distances `predictions_for_vdot` names, in metres.
 fn race_distance_meters(name: &str) -> Option<f64> {
@@ -361,16 +361,11 @@ pub(crate) fn handle_predict_performance(
                         )
                     }
                     Err(e) => {
-                        warn!(error = %e, "activity read for predictions failed");
-                        Ok(UniversalResponse {
-                            success: false,
-                            result: None,
-                            error: Some(format!(
-                                "Failed to fetch activities: {}",
-                                e.tool_message()
-                            )),
-                            metadata: None,
-                        })
+                        // A refused credential stays typed.
+                        Ok(last_known::provider_failure(
+                            "Failed to fetch activities",
+                            &e,
+                        ))
                     }
                 }
             }

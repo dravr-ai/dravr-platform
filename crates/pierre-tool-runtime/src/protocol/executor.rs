@@ -10,8 +10,8 @@ use super::dispatch_span::{record_outcome, tool_call_span};
 use super::refusal_response;
 use super::repeated_read;
 use super::tool_response::{
-    is_unavailable_over_transport, protocol_error_from_raised, provider_auth_required_slug,
-    raised_error_code, tool_response_to_universal_response,
+    is_unavailable_over_transport, provider_auth_required_slug, raise_tagged, raised_error_code,
+    tool_response_to_universal_response,
 };
 use crate::ai_view;
 use crate::coach_seat::TurnSeat;
@@ -1004,27 +1004,12 @@ impl UniversalExecutor {
             // loop can mint a hosted-login URL instead of surfacing a generic
             // failure to the LLM.
             if let Some(provider) = provider_auth_required_slug(&response) {
-                if let Some(subject) = &subject {
-                    return Ok(self.athlete_reconnect_refusal(&tool_name, subject, &provider));
-                }
-                return Err(ProtocolError::ProviderAuthRequired { provider });
+                return self
+                    .provider_refused(&tool_name, subject.as_ref(), &turn_key, &parties, provider)
+                    .await;
             }
 
-            // A body that returned `Err(AppError)` ("the tool refused to run")
-            // tagged the response with its originating `ErrorCode`. Re-raise it
-            // as the matching `ProtocolError` so `.is_err()` callers see input /
-            // auth / tenant failures as protocol errors — the pre-E3 contract.
-            // A body that returned `Ok(ToolResult::error(..))` carries no tag and
-            // falls through to the in-band `success: false` response below.
-            //
-            // So does a read the provider's terms keep off this transport: the
-            // connection is healthy, and the caller adapts to "not available
-            // over this interface" the way it adapts to a tenant-disabled tool.
-            if let Some(code) = raised_error_code(&response) {
-                if !is_unavailable_over_transport(&code) {
-                    return Err(protocol_error_from_raised(&tool_name, &code, &response));
-                }
-            }
+            raise_tagged(&tool_name, &response)?;
         }
 
         let mut universal = tool_response_to_universal_response(&tool_name, &response);

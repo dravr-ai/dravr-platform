@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::super::surface_profile::SurfaceProfile;
 use super::super::turn::TurnInput;
 use super::commitments::inject_commitments;
+use super::dead_connection::TurnConnections;
 use super::memory::{inject_okf_bundle, inject_playbooks};
 use super::refresh::refresh_and_hint;
 use crate::ChatPipelineContext;
@@ -36,6 +37,8 @@ pub struct SubjectContextInputs<'a> {
     pub turn_agent_id: Option<&'a str>,
     /// The sender's IANA timezone, when reported.
     pub user_timezone: Option<&'a str>,
+    /// The sender's dead connections, as read when the turn started.
+    pub(crate) connections: &'a TurnConnections,
 }
 
 // The turn carries the athlete's message: only its id prints.
@@ -82,6 +85,7 @@ pub async fn inject_subject_context(
         user_uuid,
         turn_agent_id,
         user_timezone,
+        connections,
     } = inputs;
 
     // Stage 7d: Trigger the chat refresh and build the freshness hint.
@@ -99,6 +103,8 @@ pub async fn inject_subject_context(
         },
         &input.user_id,
         input.tool_tenant_id,
+        connections,
+        user_timezone,
     )
     .await;
 

@@ -13,6 +13,7 @@ use crate::implementations::analytics::output::{
     FitnessComponents, FitnessInterpretation, FitnessLoadMetrics, FitnessScoreDetail,
     FitnessScoreResult, NoFitnessScore, ProvidersUsed,
 };
+use crate::implementations::last_known;
 use crate::implementations::stored_copy::{activities_or_stored, with_caveat, Reader, Served};
 use crate::implementations::stored_physiology::stored_profile;
 use crate::protocol::format::{apply_format_typed, extract_output_format};
@@ -43,7 +44,6 @@ use std::future::Future;
 use std::pin::Pin;
 #[cfg(feature = "client-notifications")]
 use std::sync::Arc;
-use tracing::warn;
 #[cfg(feature = "client-notifications")]
 use uuid::Uuid;
 
@@ -340,16 +340,11 @@ pub(crate) fn handle_calculate_fitness_score(
                         with_caveat(apply_format_typed(result, analysis, output_format), caveat)
                     }
                     Err(e) => {
-                        warn!(error = %e, "activity read for fitness score failed");
-                        Ok(UniversalResponse {
-                            success: false,
-                            result: None,
-                            error: Some(format!(
-                                "Failed to fetch activities: {}",
-                                e.tool_message()
-                            )),
-                            metadata: None,
-                        })
+                        // A refused credential stays typed.
+                        Ok(last_known::provider_failure(
+                            "Failed to fetch activities",
+                            &e,
+                        ))
                     }
                 }
             }

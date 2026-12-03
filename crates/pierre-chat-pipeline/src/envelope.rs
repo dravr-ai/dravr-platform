@@ -41,6 +41,7 @@ use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_llm::TokenUsage;
 use pierre_services::plan_card::PlanCardDraft;
 
+use crate::reconnect::{self, ReconnectPrompt};
 use crate::suggestions::is_postback;
 use crate::surface_profile::{RenderCapabilities, SurfaceProfile};
 
@@ -182,8 +183,8 @@ pub enum ReplyBlock {
         display_name: String,
         /// One-time authorization URL to send the athlete to.
         url: String,
-        /// Localized sentence explaining why, with the URL already in it, for
-        /// surfaces that show the prompt as text beside the control.
+        /// Localized sentence asking for the reconnect, shown beside the
+        /// control; empty when the prose already says it.
         text: String,
     },
     /// What the warn-only envelope check found on this turn's sessions, in the
@@ -554,39 +555,6 @@ pub struct TurnTelemetry {
     pub provider_warnings: Vec<String>,
 }
 
-/// A provider re-auth offer the turn carries out.
-///
-/// Produced by [`crate::stages::auth_recovery`] on either standing: a turn
-/// blanked because no connection could answer the ask, and a turn a healthy
-/// sibling served while one connection's token was dead. Which one it was
-/// changes what the reply says around the offer, not the offer itself. The URL
-/// is carried as its own field so a surface with
-/// [`crate::BlockSupport::reconnect_cta`] renders a control instead of asking
-/// the athlete to pick a link out of a sentence.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ReconnectPrompt {
-    /// Provider slug the athlete has to re-authorize.
-    pub provider: String,
-    /// Brand name to show.
-    pub display_name: String,
-    /// One-time authorization URL.
-    pub url: String,
-    /// Localized sentence, with the URL already substituted in.
-    pub text: String,
-}
-
-// The URL, and the sentence it is substituted into, is a bearer link.
-impl fmt::Debug for ReconnectPrompt {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ReconnectPrompt")
-            .field("provider", &self.provider)
-            .field("display_name", &self.display_name)
-            .field("url", &"[REDACTED]")
-            .field("text", &"[REDACTED]")
-            .finish()
-    }
-}
-
 /// Everything one turn produced, before the surface's capabilities are read.
 ///
 /// The input half of [`build_envelope`]: the pipeline fills it in as the turn
@@ -617,8 +585,9 @@ pub struct TurnState {
     pub telemetry: TurnTelemetry,
     /// Pre-turn quota standing.
     pub quota: QuotaState,
-    /// Provider re-auth offer, on a turn that blanked for want of a connection
-    /// and on one a healthy sibling served without it.
+    /// Provider re-auth offer, on a turn that blanked for want of a
+    /// connection, on one a healthy sibling served without it, and on any
+    /// other turn of an athlete whose connection is dead.
     pub reconnect: Option<ReconnectPrompt>,
     /// The AI consents the turn's reads held data back for, offered as
     /// switches under the reply on a surface that draws them (carnet#1968).
@@ -720,12 +689,7 @@ pub fn build_envelope(profile: &SurfaceProfile, state: TurnState) -> TurnEnvelop
         (Some(list), false) => fold_activity_list(&content, list, introduction_end),
         _ => content,
     };
-    if let (Some(prompt), false) = (
-        reconnect.as_ref(),
-        render.renders(ReplyBlockKind::Reconnect),
-    ) {
-        append_paragraph(&mut prose, &prompt.text);
-    }
+    let reconnect = reconnect.and_then(|prompt| reconnect::lay_out(render, prompt, &mut prose));
     let notice_renders = render.renders(ReplyBlockKind::EnvelopeNotice);
     if let (Some(notice), false) = (stored_notice.as_ref(), notice_renders) {
         append_paragraph(&mut prose, &notice.as_text());
@@ -766,14 +730,7 @@ pub fn build_envelope(profile: &SurfaceProfile, state: TurnState) -> TurnEnvelop
         });
     }
 
-    if let (Some(prompt), true) = (reconnect, render.renders(ReplyBlockKind::Reconnect)) {
-        blocks.push(ReplyBlock::Reconnect {
-            provider: prompt.provider,
-            display_name: prompt.display_name,
-            url: prompt.url,
-            text: prompt.text,
-        });
-    }
+    blocks.extend(reconnect);
 
     if !actions.is_empty() {
         push_actions(&mut blocks, render, actions_title, actions);
@@ -907,7 +864,7 @@ fn push_actions(
 }
 
 /// Append `addition` as its own paragraph, leaving a single blank line.
-fn append_paragraph(target: &mut String, addition: &str) {
+pub(crate) fn append_paragraph(target: &mut String, addition: &str) {
     if addition.is_empty() {
         return;
     }

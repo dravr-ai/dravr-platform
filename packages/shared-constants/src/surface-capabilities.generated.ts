@@ -2,7 +2,7 @@
 // ABOUTME: Generated from GET /api/surfaces/capabilities - DO NOT EDIT MANUALLY
 //
 // Surfaces: 7 · Reply-block kinds: 11 · Notification screens: 6
-// capability-digest: cff4bf6ab851e10b
+// capability-digest: 9670a07b7bb5be16
 // content-digest: c9b786a41a674538
 // To regenerate: bun run generate (from packages/shared-constants)
 

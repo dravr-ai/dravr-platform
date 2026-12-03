@@ -45,11 +45,15 @@ pub mod envelope;
 mod first_run_hooks;
 /// What a turn still owes once its reply is persisted.
 mod follow_through;
+/// The guided walk in progress, or the wrap-up of one that just finished.
+mod guided;
 pub mod hooks;
 pub mod language;
 pub mod mcp_bridge;
 pub mod next_steps;
 pub mod quota_policy;
+/// The reconnect offer a turn carries out, and how a surface lays it out.
+mod reconnect;
 pub mod recorders;
 pub(crate) mod recovery;
 /// Relaying a web or mobile turn into its group's connected chat (carnet#1683, D2).
@@ -75,8 +79,8 @@ pub use mcp_bridge::{McpBridgeProvider, ToolSessionTurn};
 
 pub use envelope::{
     build_envelope, ActionKind, AssistantTurn, NoticeKind, QuotaLevel, QuotaState,
-    QuotaWarningState, ReconnectPrompt, ReplyBlock, ReplyBlockKind, SceneImage, TurnAction,
-    TurnEnvelope, TurnState, TurnTelemetry, VerdictChip,
+    QuotaWarningState, ReplyBlock, ReplyBlockKind, SceneImage, TurnAction, TurnEnvelope, TurnState,
+    TurnTelemetry, VerdictChip,
 };
 pub use hooks::{
     AgUiRun, PipelineHooks, ProgressKind, ResponsePostProcess, ScenePublishRequest, ScenePublisher,
@@ -84,6 +88,7 @@ pub use hooks::{
     STAGE_STATUS_STARTED,
 };
 pub use quota_policy::{check_pre_chat_quotas_scoped, settle_turn_notice, PreChatScope};
+pub use reconnect::ReconnectPrompt;
 pub use stages::command_persistence::{CommandPersistence, PersistedCommandReply};
 pub use surface_profile::{
     BlockSupport, MessagingTransportCaps, ProgressiveSupport, ProseFormat, RenderCapabilities,
@@ -105,6 +110,7 @@ pub use turn::{TurnInput, UserMessageResult};
 #[cfg(feature = "tools-verification")]
 use follow_through::persist_verdicts_for_turn;
 use follow_through::{finish_turn_follow_through, FinishTurnInputs};
+use guided::{resolve_guided_or_answer, GuidedOutcome, GuidedStageInputs};
 use hooks::StoredAs;
 use pierre_core::uuid_utils::parse_uuid;
 use recovery::RecoveryAndPostProcessInputs;
@@ -124,7 +130,7 @@ use pierre_core::models::{
     AddMessageParams, AgentRuntimeContext, CoachingPersona, MemberFitnessSnapshot,
     NOTICE_FINISH_REASON, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON, WITHHELD_REPLY_FINISH_REASON,
 };
-use pierre_database::database::{ConversationRecord, MessageRecord};
+use pierre_database::database::MessageRecord;
 use pierre_llm::config::LlmProviderType;
 use pierre_llm::ChatMessage;
 use pierre_providers::ai_scope;
@@ -138,7 +144,7 @@ use pierre_tool_runtime::tool_execution as chat_tool_loop;
 use tracing::{debug, info, warn};
 
 use stages::agent_session::finalize_session_state;
-use stages::deterministic_reply::PLATFORM_REPLY_TRANSCRIPT_MARKER;
+use stages::dead_connection::TurnConnections;
 use stages::persistence::append_platform_prompt;
 use stages::provider_stop;
 use stages::reply_locale::resolve_banner_locale;
@@ -616,6 +622,9 @@ async fn answer_stored_turn(
         turn_tool_offer(ctx, &input, &active_model),
     );
     let seat = standing.seat;
+    // Read here, whatever the model does next: a dead connection reaches both
+    // the prompt and the reply's reconnect offer from this one read.
+    let connections = TurnConnections::read(ctx, &input, seat).await;
 
     // Stage 4.5: Guided mode. If this conversation is mid pillars walk, mid
     // calibration interview or mid season walk, resolve the topic being probed
@@ -638,6 +647,7 @@ async fn answer_stored_turn(
             user_message: &user_message,
             conv: &conv,
             standing,
+            connections: &connections,
         })
         .await?
         {
@@ -717,6 +727,7 @@ async fn answer_stored_turn(
             subject_turn,
             readable_about,
             recorded_only,
+            connections: &connections,
         },
     )
     .await?;
@@ -770,6 +781,7 @@ async fn answer_stored_turn(
             peer_blocks: &peer_blocks,
             guided_walk: onboarding_turn.as_ref().map(|turn| &turn.state),
             seat,
+            connections: &connections,
             streamed_to: hooks.stream_sink.as_ref().filter(|_| streams_partial_text),
         },
         &mut result,
@@ -859,6 +871,12 @@ async fn answer_stored_turn(
     ) {
         return Ok(withheld);
     }
+    let persisted_assistant_content = stages::auth_recovery::with_posted_offer(
+        strings,
+        input.origin,
+        persisted_assistant_content,
+        reconnect.as_ref(),
+    );
     // The steps this reply hands over ride its stored row and its live
     // actions alike.
     let next_steps = next_steps::handed_over(
@@ -1072,106 +1090,6 @@ fn publish_scenes(
         message_id: &assistant_message.id,
         locale: &profile.locale,
     })
-}
-
-/// Everything the guided stage needs from the turn so far.
-struct GuidedStageInputs<'a> {
-    ctx: &'a ChatPipelineContext,
-    input: &'a TurnInput,
-    profile: &'a SurfaceProfile,
-    active_model: &'a str,
-    user_message: &'a MessageRecord,
-    conv: &'a ConversationRecord,
-    standing: stages::group_subject::TurnStanding,
-}
-
-/// What Stage 4.5 concluded: either the turn is already answered, or it carries
-/// on with an optional guided probe attached.
-enum GuidedOutcome {
-    /// The platform answered the turn itself; the caller returns this verbatim.
-    Answered(Box<TurnEnvelope>),
-    /// Run the turn normally.
-    Continue {
-        /// The topic to probe, when one is set.
-        probe: Option<stages::onboarding::OnboardingTurn>,
-    },
-}
-
-/// Stage 4.5: resolve the guided flow, answering the turn outright when a
-/// walk — calibration, season or pillars — has just finished.
-///
-/// The wrap-up reports how many answers actually landed and names a safety
-/// topic that produced none — claims only the platform can make truthfully,
-/// since an agent asked to summarize its own interview has no view of what the
-/// extractor wrote and every incentive to declare success.
-async fn resolve_guided_or_answer(inputs: GuidedStageInputs<'_>) -> AppResult<GuidedOutcome> {
-    let GuidedStageInputs {
-        ctx,
-        input,
-        profile,
-        active_model,
-        user_message,
-        conv,
-        standing,
-    } = inputs;
-
-    let guided = stages::onboarding::resolve(
-        ctx,
-        conv,
-        &input.user_id,
-        input.conversation_tenant_id,
-        input.tool_tenant_id,
-        &profile.locale,
-    )
-    .await;
-
-    match guided {
-        stages::onboarding::GuidedResolution::Probe(turn) => {
-            Ok(GuidedOutcome::Continue { probe: Some(*turn) })
-        }
-        stages::onboarding::GuidedResolution::Inactive => {
-            Ok(GuidedOutcome::Continue { probe: None })
-        }
-        stages::onboarding::GuidedResolution::WalkComplete { reply, answered } => {
-            let result = stages::deterministic_reply::deliver(
-                stages::deterministic_reply::DeterministicReplyInputs {
-                    ctx,
-                    input,
-                    profile,
-                    active_model: active_model.to_owned(),
-                    user_message: user_message.clone(),
-                    conv,
-                },
-                reply,
-            )
-            .await?;
-            // This turn carries the athlete's answer to the interview's LAST
-            // question, and the reply skipping the LLM does not make that
-            // answer any less theirs. Returning here without extracting dropped
-            // it on every walk — calibration's last core topic is recovery
-            // speed, which is safety-critical and the sole writer of its kind,
-            // so its absence is exactly what the wrap-up would have named.
-            stages::turn_extraction::spawn_turn_extraction(
-                stages::turn_extraction::ExtractedTurn {
-                    ctx,
-                    input,
-                    conv,
-                    standing,
-                    assistant_reply: PLATFORM_REPLY_TRANSCRIPT_MARKER,
-                    assistant_message_id: &result.assistant.message.id,
-                    answered,
-                    // A walk's closing turn skips the LLM entirely, so no tool
-                    // ran and no plan was stored.
-                    plan_was_saved: false,
-                    // The platform answered, not the agent: there is no
-                    // advice to capture.
-                    capture_advice: false,
-                },
-            )
-            .await;
-            Ok(GuidedOutcome::Answered(Box::new(result)))
-        }
-    }
 }
 
 /// The model a turn runs on: the model the `PIERRE_LLM_CHAIN` head runs, on

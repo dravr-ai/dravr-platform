@@ -704,8 +704,17 @@ pub async fn build_provider_context(data: &DataContext, user_id: Uuid, tenant: T
         if listed.contains(&label) {
             continue;
         }
+        // A provider none of whose rows is usable is not one to fetch from.
+        let usable = connections.iter().any(|other| {
+            !other.status.requires_reauth()
+                && backend_resolver::user_facing_name(&other.provider) == name
+        });
         // Write trait used to avoid format_push_string lint
-        let _ = writeln!(context, "- ✓ {label}");
+        let _ = if usable {
+            writeln!(context, "- ✓ {label}")
+        } else {
+            writeln!(context, "- ✗ {label}: disconnected, do not fetch from it")
+        };
         listed.push(label);
     }
     context.push_str("\nUse the connected providers to fetch activity data. ");

@@ -167,8 +167,8 @@ fn the_link_less_copy_is_not_the_linked_copy() {
 // ============================================================================
 
 /// A Garmin athlete reconnecting their own usr/pwd session reads the sign-in
-/// copy in their language, with the Garmin sign-in link, whatever the seats
-/// on Garmin's OAuth; COROS, with no OAuth at all, reads the same.
+/// copy in their language, its control on the Garmin sign-in, whatever the
+/// seats on Garmin's OAuth; COROS, with no OAuth at all, reads the same.
 #[tokio::test]
 async fn a_usr_pwd_garmin_and_coros_both_read_the_sign_in_copy_with_their_link() {
     let resources = create_test_server_resources().await.unwrap();
@@ -184,9 +184,9 @@ async fn a_usr_pwd_garmin_and_coros_both_read_the_sign_in_copy_with_their_link()
         assert_eq!(
             result.content,
             reg.render(
-                KEY_PROVIDER_REAUTH_REQUIRED,
+                KEY_PROVIDER_REAUTH_REQUIRED_NO_LINK,
                 "en",
-                &[prompt.display_name.as_str(), prompt.url.as_str()],
+                &[prompt.display_name.as_str()],
             ),
             "bug: {backend} reads the sign-in copy"
         );

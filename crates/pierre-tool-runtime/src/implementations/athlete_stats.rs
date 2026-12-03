@@ -56,15 +56,16 @@ use crate::implementations::last_known::{self, Fallback};
 use crate::implementations::provider_context_reads::{
     read_athlete_context, source_label, ContextLimits, LedgerShoes, CONTEXT_READ_BUDGET,
 };
+use crate::implementations::reconnect_offer::{self, Rows};
 use crate::protocol::format::formatted_response;
 use crate::protocol::provider_helpers::resolve_provider_for_tool;
 use crate::protocol::types::UniversalResponse;
-use crate::protocol::UniversalExecutor;
+use crate::protocol::{auth_required_provider, UniversalExecutor};
 use crate::read_subject;
 use crate::runtime::ToolRuntime;
 use dravr_tronc::mcp::schema::{Tool, ToolResponse};
 use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
-use pierre_core::errors::AppResult;
+use pierre_core::errors::{AppError, AppResult};
 use pierre_mcp_schema::PropertySchema;
 use pierre_providers::ai_scope;
 use pierre_providers::backend_resolver;
@@ -320,6 +321,11 @@ impl McpTool<dyn ToolRuntime> for GetAthleteTool {
             let provider = match authenticated {
                 Ok(provider) => provider,
                 Err(response) => {
+                    // A dead connection is the turn's reconnect, never an
+                    // error payload the model can only apologise about.
+                    if let Some(dead) = auth_required_provider(&response) {
+                        return Err(AppError::provider_auth_required(dead));
+                    }
                     let fallback_error = response
                         .error
                         .clone()
@@ -474,7 +480,13 @@ impl McpTool<dyn ToolRuntime> for GetStatsTool {
                 parse_output_format(&args),
                 HashMap::<_, Value>::new(),
             )?;
-            handler_bridge::map_universal_response("get_stats", Ok(response))
+            reconnect_offer::accompany(
+                &context,
+                handler_bridge::map_universal_response("get_stats", Ok(response)),
+                &[Rows::Activities],
+                "totals",
+            )
+            .await
         }
         .await;
         tool_result_to_response(result)

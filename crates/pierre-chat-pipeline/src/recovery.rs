@@ -31,13 +31,14 @@ use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::envelope_notices::NoticeDay;
 use pierre_tool_runtime::tool_progress;
 
-use crate::envelope::ReconnectPrompt;
 use crate::hooks::PipelineHooks;
 use crate::next_steps::ModelOffers;
+use crate::reconnect::ReconnectPrompt;
 use crate::recorders::{
     turn_call_recorder, CAPABILITY_REASK_CALL_TYPE, PEER_CLAIM_VERIFIER_CALL_TYPE,
 };
 use crate::stages;
+use crate::stages::dead_connection::{offer_deps, TurnConnections};
 use crate::stages::envelope_notice::notice_reader;
 use crate::stages::peer_grounding::PeerGroundingBlock;
 use crate::surface_profile::SurfaceProfile;
@@ -70,6 +71,9 @@ pub(crate) struct RecoveryAndPostProcessInputs<'a> {
     /// Whose data the turn's tools ran against: in a coach's thread about one
     /// athlete, capability recovery never fetches the sender's own activities.
     pub seat: TurnSeat,
+    /// The athlete's dead connections, as read when the turn started: the
+    /// reply offers the reconnect whatever the model did.
+    pub connections: &'a TurnConnections,
     /// The sink the tool loop streamed the draft reply to, when it streamed
     /// one: a stage that replaces the draft takes the streamed text back there.
     pub streamed_to: Option<&'a TurnEventSink>,
@@ -123,6 +127,7 @@ pub(crate) async fn run_recovery_and_post_process(
         peer_blocks,
         guided_walk,
         seat,
+        connections,
         streamed_to,
     } = inputs;
     let mut draft = StreamedDraft { sink: streamed_to };
@@ -226,19 +231,8 @@ pub(crate) async fn run_recovery_and_post_process(
         draft.take_back();
     }
 
-    let recovery = stages::auth_recovery::apply_auth_recovery(
-        stages::auth_recovery::AuthRecoveryDeps {
-            admin_jwt_secret: &ctx.admin_jwt_secret,
-            base_url: &ctx.config.base_url,
-            messaging_strings_registry: &ctx.messaging_strings_registry,
-            tool_runtime: &ctx.tool_runtime,
-            short_links: &ctx.repos.short_links,
-        },
-        input,
-        profile,
-        result,
-    )
-    .await;
+    let recovery =
+        stages::auth_recovery::apply_auth_recovery(offer_deps(ctx), input, profile, result).await;
 
     // Only a reply the stage OWNS bypasses what follows: a blanked turn whose
     // mint produced a link, deterministic platform text no model wrote. A turn
@@ -262,6 +256,22 @@ pub(crate) async fn run_recovery_and_post_process(
             recovery.prompt,
         );
     }
+
+    // A turn no read raised a signal on still carries the offer of the
+    // athlete's dead connection; one that raised its own carries that alone.
+    let reconnect = match recovery.prompt {
+        Some(prompt) => Some(prompt),
+        None => {
+            stages::auth_recovery::apply_dead_connection_offer(
+                offer_deps(ctx),
+                input,
+                profile,
+                connections,
+                result,
+            )
+            .await
+        }
+    };
 
     // The provider's stop describes the reply the tool loop returned. Once a
     // recovery stage replaced that reply — with a reconnect message, or with a
@@ -315,5 +325,5 @@ pub(crate) async fn run_recovery_and_post_process(
     if post_processed.leak_replaced {
         draft.take_back();
     }
-    (post_processed, recovery.prompt)
+    (post_processed, reconnect)
 }

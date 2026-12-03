@@ -44,6 +44,7 @@ use crate::conversions::{
 };
 use crate::implementations::data_helpers::parse_output_format;
 use crate::implementations::handler_bridge;
+use crate::implementations::reconnect_offer::{self, Rows};
 use crate::implementations::segments::segment_completeness;
 use crate::protocol::format::formatted_response;
 use crate::runtime::ToolRuntime;
@@ -231,7 +232,13 @@ impl McpTool<dyn ToolRuntime> for QueryActivitiesTool {
                 parse_output_format(&args),
                 HashMap::<_, Value>::new(),
             )?;
-            handler_bridge::map_universal_response(QUERY_ACTIVITIES, Ok(response))
+            reconnect_offer::accompany(
+                &context,
+                handler_bridge::map_universal_response(QUERY_ACTIVITIES, Ok(response)),
+                &[Rows::Activities],
+                "activities",
+            )
+            .await
         }
         .await;
         tool_result_to_response(result)

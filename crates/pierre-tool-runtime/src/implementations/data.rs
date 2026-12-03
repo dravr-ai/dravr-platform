@@ -68,10 +68,10 @@ use crate::implementations::activity_query::QueryActivitiesTool;
 use crate::implementations::athlete_stats::{GetAthleteTool, GetStatsTool};
 use crate::implementations::continuous_series::GetHeartRateSeriesTool;
 use crate::implementations::data_helpers::{
-    attach_stand_in_caveat, backfill_placeholder_message, historical_backfill_fetch_limit,
+    attach_caveats, backfill_placeholder_message, historical_backfill_fetch_limit,
     historical_window_read_limit, log_failed_live_read, pagination_has_more, read_paused_note,
-    response_cache_eligible, serve_in_place, window_fetch_limit, AskedWindow, PrimaryStandIn,
-    WindowCount, HISTORICAL_COVERAGE_BOUND_SECS,
+    response_cache_eligible, serve_in_place, serve_refused_read, window_fetch_limit, AskedWindow,
+    PrimaryStandIn, WindowCount, HISTORICAL_COVERAGE_BOUND_SECS,
 };
 use crate::implementations::fitness_support::{
     activity_matches_sport, build_activities_success_response, cache_activities_result,
@@ -437,36 +437,40 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                     sort_by != "date_desc",
                 )
             {
-                if let Some(cached_response) = try_get_cached_activities(CachedActivitiesParams {
-                    cache,
-                    runtime: &context.resources,
-                    policies: context.resources.provider_registry().as_ref(),
-                    cache_key: &cache_key,
-                    user_uuid: context.user_id,
-                    tenant_id: tenant_id_str.clone(),
-                    provider_name: &provider_name,
-                    mode,
-                    output_format,
-                    limit,
-                    fetch_limit,
-                    offset: offset.unwrap_or(0),
-                    analysis_type,
-                    weather_backfill: weather_backfill.clone(),
-                    user_timezone: user_timezone.clone(),
-                    locale: user_locale.clone(),
-                    asked: AskedWindow { after, before },
-                    pinned: provider_pinned.then_some(provider_name.as_str()),
-                    sport_type: sport_type_filter.as_deref(),
-                    detail: CachedDetail {
-                        repos: context.resources.repos(),
-                        tenant_id,
-                        window_start: detail_window_start,
-                        serving: &provider_name,
-                        provider_names: &[provider_name.as_str(), display_provider.as_str()],
-                    },
-                })
-                .await
+                if let Some(mut cached_response) =
+                    try_get_cached_activities(CachedActivitiesParams {
+                        cache,
+                        runtime: &context.resources,
+                        policies: context.resources.provider_registry().as_ref(),
+                        cache_key: &cache_key,
+                        user_uuid: context.user_id,
+                        tenant_id: tenant_id_str.clone(),
+                        provider_name: &provider_name,
+                        mode,
+                        output_format,
+                        limit,
+                        fetch_limit,
+                        offset: offset.unwrap_or(0),
+                        analysis_type,
+                        weather_backfill: weather_backfill.clone(),
+                        user_timezone: user_timezone.clone(),
+                        locale: user_locale.clone(),
+                        asked: AskedWindow { after, before },
+                        pinned: provider_pinned.then_some(provider_name.as_str()),
+                        sport_type: sport_type_filter.as_deref(),
+                        detail: CachedDetail {
+                            repos: context.resources.repos(),
+                            tenant_id,
+                            window_start: detail_window_start,
+                            serving: &provider_name,
+                            provider_names: &[provider_name.as_str(), display_provider.as_str()],
+                        },
+                    })
+                    .await
                 {
+                    // Rows cached before the connection died say so too.
+                    let payload = cached_response.result.as_mut();
+                    attach_caveats(&context, payload, &provider_name, None).await;
                     return handler_bridge::map_universal_response(
                         "get_activities",
                         Ok(cached_response),
@@ -510,12 +514,8 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
             // `after` (`serve_covered_history`, carnet#1482). Is the requested
             // window actually cached, or only recent rows that fall inside it?
             // The durable window is read ONCE and both the coverage decision and
-            // the served list derive from that single result — a second read with
-            // a different limit (coverage probe vs serve) let the two diverge
-            // between awaits (concurrent backfill/prune, or an open-`before`
-            // coverage bound that differs from the serve window), so the same
-            // 2022 query could serve a full 200 on one call and a partial 46 on
-            // the next. When the caller leaves `before` open the read is bounded
+            // the served list derive from that single result: two reads could
+            // diverge between awaits and serve one query differently. When the caller leaves `before` open the read is bounded
             // to a year above `after` so recent rows can't mask missing
             // historical depth. Cached rows alone aren't enough: a prior
             // limit-capped backfill leaves only the recent slice of a deep window
@@ -524,10 +524,8 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
             // exhausted the provider feed. The read limit is the durable
             // retention cap, NOT the user's display limit, so the served set is
             // the complete window; the display limit caps only the returned
-            // length afterwards, AFTER the sport filter (below), so a
-            // sport-filtered ask like "my 2022 runs" can't have its older runs
-            // displaced out of the limit window by other-sport activities (the
-            // "2022 runs stuck at 46" bug).
+            // length afterwards, AFTER the sport filter (below), so other sports
+            // never displace the older runs of "my 2022 runs".
             let coverage_params = ActivityQueryParams {
                 after,
                 before: before
@@ -552,7 +550,10 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
             // What the athlete brought in is read locally: no sync, no write-through.
             let (activities, provider) = if oauth_providers::is_user_provided(&provider_name) {
                 let pinned_key = provider_pinned.then_some(provider_name.as_str());
-                (user_provided_rows(&context, pinned_key, &query_params).await, None)
+                (
+                    user_provided_rows(&context, pinned_key, &query_params).await,
+                    None,
+                )
             } else if let Some(served) = covered_history {
                 walk_running = served.walk_running;
                 stood_in = served
@@ -637,13 +638,11 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                         kind: BackfillJobKind::Backfill,
                         turn_id: None,
                         asked_message_id: None,
-                    walk_sport: None,
+                        walk_sport: None,
                     };
                     match backfill_inline_and_serve(job, &coverage_params, before).await {
                         InlineHistoricalServe::AuthRequired => {
-                            return Err(AppError::provider_auth_required(
-                                provider_name.clone(),
-                            ));
+                            return Err(AppError::provider_auth_required(provider_name.clone()));
                         }
                         InlineHistoricalServe::Failed => {
                             return Ok(ToolResult::error(json!({
@@ -681,7 +680,7 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                         kind: BackfillJobKind::Backfill,
                         turn_id: None,
                         asked_message_id: None,
-                    walk_sport: None,
+                        walk_sport: None,
                     })
                     .await;
                     // `started == false` means a backfill for this window is
@@ -751,24 +750,38 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                             };
                             let budget = RefreshConfig::default().wait_for_refresh_timeout();
                             match read_live_window_within_budget(
-                                &context.resources, provider, owned, budget,
+                                &context.resources,
+                                provider,
+                                owned,
+                                budget,
                             )
                             .await
                             {
                                 BudgetedRead::Answered { read, provider } => (read, provider),
                                 BudgetedRead::Cached(rows) => {
-                                    stood_in = Some(PrimaryStandIn::Stale(provider_name.clone(), StaleReason::Timeout));
+                                    stood_in = Some(PrimaryStandIn::Stale(
+                                        provider_name.clone(),
+                                        StaleReason::Timeout,
+                                    ));
                                     break 'live (rows, None);
                                 }
                                 // Nothing reads it for this turn, and nothing follows it up.
                                 BudgetedRead::Unread(rows) => {
-                                    stood_in = Some(PrimaryStandIn::Stale(provider_name.clone(), StaleReason::Error));
+                                    stood_in = Some(PrimaryStandIn::Stale(
+                                        provider_name.clone(),
+                                        StaleReason::Error,
+                                    ));
                                     break 'live (rows, None);
                                 }
                                 // A read already running landed over this window.
-                                BudgetedRead::Landed { activities, served_by_grant } => {
+                                BudgetedRead::Landed {
+                                    activities,
+                                    served_by_grant,
+                                } => {
                                     if served_by_grant.is_some() {
-                                        stood_in = Some(PrimaryStandIn::ServedByGrant(provider_name.clone()));
+                                        stood_in = Some(PrimaryStandIn::ServedByGrant(
+                                            provider_name.clone(),
+                                        ));
                                     }
                                     break 'live (activities, None);
                                 }
@@ -790,16 +803,18 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                             Ok(HeadRead {
                                 verdict: HeadVerdict::EmptyOverCached { cached },
                                 ..
-                            }) => Err((format!(
-                                "{display_provider} answered with no activities for a window \
+                            }) => Err((
+                                format!(
+                                    "{display_provider} answered with no activities for a window \
                                  the platform holds {cached} of its activities in"
-                            ), StaleReason::Error)),
+                                ),
+                                StaleReason::Error,
+                            )),
                             // Its grant answered in the session's place (carnet#1494).
                             Ok(head) => {
                                 if head.served_by_grant.is_some() {
-                                    stood_in = Some(PrimaryStandIn::ServedByGrant(
-                                        provider_name.clone(),
-                                    ));
+                                    stood_in =
+                                        Some(PrimaryStandIn::ServedByGrant(provider_name.clone()));
                                 }
                                 Ok(head.activities)
                             }
@@ -807,10 +822,14 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                             Err(e) => {
                                 log_failed_live_read(&provider_name, &e);
                                 if e.provider_auth_required_provider().is_some() {
-                                    let error = format!(
-                                        "Failed to fetch activities: {display_provider} needs to be reconnected"
-                                    );
-                                    return Ok(ToolResult::error(json!({ "error": error })));
+                                    let pinned = provider_pinned;
+                                    let refused = (&*provider_name, pinned, attempt_started_at);
+                                    let serve =
+                                        serve_refused_read(&context, refused, &query_params, &e)
+                                            .await?;
+                                    stood_in = Some(serve.stand_in);
+                                    (served_by, stand_in_merge) = serve.beside;
+                                    break 'live (serve.activities, None);
                                 }
                                 Err((e.tool_message(), StaleReason::of_failure(&e)))
                             }
@@ -862,11 +881,9 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                         .await;
                         let Some(fallback) = fallback else {
                             // An auth-shaped creation failure surfaces as the typed
-                            // provider_auth_required error: the executor re-raises
-                            // it and the chat pipeline answers with the localized
-                            // reconnect link. A plain error payload there strands
-                            // the athlete with a generic failure the model can
-                            // only apologise about (live incident 2026-08-11).
+                            // provider_auth_required error, which the executor
+                            // re-raises: a plain error payload strands the athlete
+                            // with no reconnect link (live incident 2026-08-11).
                             if let Some(dead) = dead {
                                 return Err(AppError::provider_auth_required(dead));
                             }
@@ -883,8 +900,11 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                             || PrimaryStandIn::Unreachable(provider_name.clone()),
                             PrimaryStandIn::Dead,
                         );
-                        stood_in =
-                            Some(PrimaryStandIn::of_fallback(&fallback, &provider_name, missing));
+                        stood_in = Some(PrimaryStandIn::of_fallback(
+                            &fallback,
+                            &provider_name,
+                            missing,
+                        ));
                         served_by = fallback.served_by;
                         stand_in_merge = Some(fallback.merge_report);
                         (fallback.activities, None)
@@ -901,7 +921,9 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
             // Record the serve against the connection that produced it, so the
             // activity-source election picks the backend the athlete trains on. A
             // sibling's answer is not its serve; its own cache's is (carnet#1278).
-            if stood_in.as_ref().is_none_or(PrimaryStandIn::served_by_the_provider)
+            if stood_in
+                .as_ref()
+                .is_none_or(PrimaryStandIn::served_by_the_provider)
                 && context.tenant_id.is_some()
             {
                 touch_connection_used(
@@ -1109,13 +1131,14 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
                 completeness: if walk_running {
                     Completeness::Incomplete(IncompleteReason::HistoryWalkRunning)
                 } else {
-                    stood_in.as_ref().and_then(PrimaryStandIn::completeness).unwrap_or(
-                        if provider_filled_page {
+                    stood_in
+                        .as_ref()
+                        .and_then(PrimaryStandIn::completeness)
+                        .unwrap_or(if provider_filled_page {
                             Completeness::Incomplete(IncompleteReason::ReadCapped)
                         } else {
                             Completeness::Complete
-                        },
-                    )
+                        })
                 },
                 merge_report: Some(&merge_report),
             });
@@ -1125,10 +1148,7 @@ impl McpTool<dyn ToolRuntime> for GetActivitiesTool {
             // the metadata the tool loop scans for `auth_required_provider` — that
             // key aborts the turn into the deterministic reconnect reply, which is
             // exactly the blanking this path exists to avoid.
-            if let Some(stand_in) = stood_in.as_ref() {
-                let (result, user) = (response.result.as_mut(), context.user_id);
-                attach_stand_in_caveat(result, stand_in, &context.resources, user, &tenant_id).await;
-            }
+            attach_caveats(&context, response.result.as_mut(), &provider_name, stood_in).await;
             // Declared, so the shape above is the shape the schema names.
             debug_assert!(
                 response.result.as_ref().is_some_and(Value::is_object),

@@ -158,7 +158,7 @@ pub enum ReplyBlockResponse {
         display_name: String,
         /// One-time authorization URL.
         url: String,
-        /// Localized sentence explaining why.
+        /// Localized sentence explaining why; empty when the prose says it.
         text: String,
     },
     /// What the envelope check found on this turn's sessions, in the

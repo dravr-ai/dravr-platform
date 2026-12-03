@@ -24,6 +24,7 @@ use crate::context::ToolExecutionContext;
 use crate::conversions::{
     answers_with, object_schema, ok_typed, tool_definition, tool_result_to_response,
 };
+use crate::implementations::reconnect_offer;
 use crate::runtime::ToolRuntime;
 use crate::security::RuntimeTool;
 use dravr_tronc::mcp::schema::{Tool, ToolResponse};
@@ -218,7 +219,7 @@ impl McpTool<dyn ToolRuntime> for RefreshProviderDataTool {
                     .into_iter()
                     .filter(|name| !refreshing.contains(name))
                     .collect();
-                ok_typed(
+                let answer = ok_typed(
                     "refresh_provider_data",
                     RefreshProviderDataResult::All(AllProvidersRefresh {
                         status: "refresh_triggered".to_owned(),
@@ -226,11 +227,19 @@ impl McpTool<dyn ToolRuntime> for RefreshProviderDataTool {
                         already_fresh,
                         details: provider_refresh::user_facing_freshness(&status.details),
                     }),
-                )
+                );
+                reconnect_offer::accompany(&context, answer, &[], "sync results").await
             } else {
+                // A disconnected provider has nothing to sync with: "sync
+                // started" over it would be a false answer.
+                refuse_when_dead(&context, tenant_id, provider).await?;
                 let result = refresh_service
                     .refresh_provider(context.user_id, tenant_id, provider, wait)
                     .await;
+                // The sync that found the connection dead flagged it.
+                if !result.success {
+                    refuse_when_dead(&context, tenant_id, provider).await?;
+                }
 
                 ok_typed(
                     "refresh_provider_data",
@@ -303,13 +312,14 @@ impl McpTool<dyn ToolRuntime> for GetDataFreshnessTool {
 
             let metrics = SyncMetrics::snapshot();
 
-            ok_typed(
+            let answer = ok_typed(
                 "get_data_freshness",
                 DataFreshnessResult {
                     providers: provider_refresh::user_facing_freshness(&freshness),
                     sync_metrics: metrics,
                 },
-            )
+            );
+            reconnect_offer::accompany(&context, answer, &[], "sync times").await
         }
         .await;
         tool_result_to_response(result)
@@ -327,6 +337,26 @@ pub fn create_sync_tools() -> Vec<Box<dyn RuntimeTool>> {
         Box::new(RefreshProviderDataTool),
         Box::new(GetDataFreshnessTool),
     ]
+}
+
+/// Refuse a sync of `provider` while its connection is dead.
+///
+/// # Errors
+///
+/// Returns [`AppError::provider_auth_required`] naming the connection the
+/// athlete has to reconnect.
+async fn refuse_when_dead(
+    context: &ToolExecutionContext,
+    tenant_id: TenantId,
+    provider: &str,
+) -> AppResult<()> {
+    let dead = reconnect_offer::dead_providers(&context.resources, context.user_id, tenant_id)
+        .await
+        .into_iter()
+        .find(|dead| dead.names(provider));
+    dead.map_or(Ok(()), |dead| {
+        Err(AppError::provider_auth_required(dead.backend))
+    })
 }
 
 /// Build a `RefreshService` from the tool execution context.

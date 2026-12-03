@@ -5,6 +5,7 @@
 // Copyright (c) 2026 dravr.ai
 
 use crate::implementations::analytics::output::{PerformanceTrendsResult, TrendStatistics};
+use crate::implementations::last_known;
 use crate::implementations::stored_copy::{activities_or_stored, with_caveat, Reader, Served};
 use crate::protocol::format::{apply_format_typed, extract_output_format};
 use crate::protocol::provider_helpers::resolve_provider_for_request;
@@ -23,7 +24,6 @@ use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use tracing::warn;
 
 /// Fetch activities and analyze performance trends
 ///
@@ -81,13 +81,11 @@ async fn fetch_and_analyze_trends(
             )
         }
         Err(e) => {
-            warn!(error = %e, "activity read for trends failed");
-            Ok(UniversalResponse {
-                success: false,
-                result: None,
-                error: Some(format!("Failed to fetch activities: {}", e.tool_message())),
-                metadata: None,
-            })
+            // A refused credential stays typed.
+            Ok(last_known::provider_failure(
+                "Failed to fetch activities",
+                &e,
+            ))
         }
     }
 }

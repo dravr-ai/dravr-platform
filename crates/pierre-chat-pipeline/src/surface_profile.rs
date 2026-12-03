@@ -179,6 +179,9 @@ pub struct BlockSupport {
     /// A provider reconnect prompt renders as a dedicated call-to-action
     /// element rather than as a link in the reply prose.
     pub reconnect_cta: bool,
+    /// The reconnect control shows the platform's sentence beside itself.
+    /// When false the sentence is folded into the reply prose.
+    pub reconnect_sentence: bool,
     /// The envelope notice renders as its own panel beside the plan card.
     /// When false it is folded into the reply prose, so it reaches the
     /// athlete either way (carnet#1495).
@@ -460,6 +463,7 @@ const fn in_app_capabilities(surface: SurfaceId) -> RenderCapabilities {
             verdict_chips: true,
             action_buttons: true,
             reconnect_cta: true,
+            reconnect_sentence: true,
             envelope_notice_card: true,
             ai_consent_switch: matches!(surface, SurfaceId::Web),
         },
@@ -502,6 +506,8 @@ const fn messaging_capabilities(transport: MessagingTransportCaps) -> RenderCapa
             // native button where cards render, as an autolinked line where
             // they do not.
             reconnect_cta: true,
+            // The button's card carries the provider and a verb, no sentence.
+            reconnect_sentence: false,
             // No panel: the notice is folded into the reply text.
             envelope_notice_card: false,
             // No switch: a chat message cannot carry the athlete's consent,

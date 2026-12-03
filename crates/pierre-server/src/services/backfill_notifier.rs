@@ -306,6 +306,8 @@ impl ServerBackfillNotifier {
         .await
         {
             error!(error = %e, channel = %channel_str, "Reconnect notice: failed to queue the linked channel send for retry");
+        } else if let Some(guard) = guard {
+            self.keep_queued_claim(user_id, guard).await;
         }
     }
 

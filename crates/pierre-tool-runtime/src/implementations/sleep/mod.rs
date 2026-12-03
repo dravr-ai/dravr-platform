@@ -42,6 +42,7 @@ use crate::conversions::{
     tool_result_to_response, Formatted,
 };
 use crate::implementations::handler_bridge;
+use crate::implementations::reconnect_offer::{self, Rows};
 use crate::implementations::sleep::inner::{DEFAULT_TREND_DAYS, MAX_TREND_DAYS};
 use crate::implementations::sleep::output::{
     RecoveryScoreResult, RestDayResult, SleepQualityResult, SleepScheduleResult, SleepTrendsResult,
@@ -61,6 +62,14 @@ use pierre_tools_core::ToolResult;
 const SLEEP_DATA_FIELDS: &str = "Fields: date (YYYY-MM-DD or RFC 3339) and duration_hours \
      (required), deep_sleep_hours, rem_sleep_hours, light_sleep_hours, awake_hours, \
      efficiency_percent, hrv_rmssd_ms, resting_hr_bpm, provider_score";
+
+/// The stores the recovery tools read: the training load, the nights and the
+/// daily recovery readings.
+const RECOVERY_ROWS: &[Rows] = &[
+    Rows::Activities,
+    Rows::Wellness("sleep"),
+    Rows::Wellness("recovery"),
+];
 
 // ============================================================================
 // AnalyzeSleepQualityTool
@@ -122,10 +131,12 @@ impl McpTool<dyn ToolRuntime> for AnalyzeSleepQualityTool {
             let executor = UniversalExecutor::new(ctx.resources.clone());
             let request =
                 handler_bridge::build_universal_request(&ctx, args, "analyze_sleep_quality");
-            handler_bridge::map_universal_response(
+            let answer = handler_bridge::map_universal_response(
                 "analyze_sleep_quality",
                 inner::handle_analyze_sleep_quality(&executor, request).await,
-            )
+            );
+            reconnect_offer::accompany(&ctx, answer, &[Rows::Wellness("sleep")], "sleep analysis")
+                .await
         }
         .await;
         tool_result_to_response(result)
@@ -209,10 +220,11 @@ impl McpTool<dyn ToolRuntime> for CalculateRecoveryScoreTool {
             let executor = UniversalExecutor::new(ctx.resources.clone());
             let request =
                 handler_bridge::build_universal_request(&ctx, args, "calculate_recovery_score");
-            handler_bridge::map_universal_response(
+            let answer = handler_bridge::map_universal_response(
                 "calculate_recovery_score",
                 inner::handle_calculate_recovery_score(&executor, request).await,
-            )
+            );
+            reconnect_offer::accompany(&ctx, answer, RECOVERY_ROWS, "recovery score").await
         }
         .await;
         tool_result_to_response(result)
@@ -291,10 +303,11 @@ impl McpTool<dyn ToolRuntime> for SuggestRestDayTool {
         let result: AppResult<ToolResult> = async move {
             let executor = UniversalExecutor::new(ctx.resources.clone());
             let request = handler_bridge::build_universal_request(&ctx, args, "suggest_rest_day");
-            handler_bridge::map_universal_response(
+            let answer = handler_bridge::map_universal_response(
                 "suggest_rest_day",
                 inner::handle_suggest_rest_day(&executor, request).await,
-            )
+            );
+            reconnect_offer::accompany(&ctx, answer, RECOVERY_ROWS, "rest-day reading").await
         }
         .await;
         tool_result_to_response(result)
@@ -395,10 +408,12 @@ impl McpTool<dyn ToolRuntime> for TrackSleepTrendsTool {
         let result: AppResult<ToolResult> = async move {
             let executor = UniversalExecutor::new(ctx.resources.clone());
             let request = handler_bridge::build_universal_request(&ctx, args, "track_sleep_trends");
-            handler_bridge::map_universal_response(
+            let answer = handler_bridge::map_universal_response(
                 "track_sleep_trends",
                 inner::handle_track_sleep_trends(&executor, request).await,
-            )
+            );
+            reconnect_offer::accompany(&ctx, answer, &[Rows::Wellness("sleep")], "sleep trends")
+                .await
         }
         .await;
         tool_result_to_response(result)
@@ -479,10 +494,17 @@ impl McpTool<dyn ToolRuntime> for OptimizeSleepScheduleTool {
             let executor = UniversalExecutor::new(ctx.resources.clone());
             let request =
                 handler_bridge::build_universal_request(&ctx, args, "optimize_sleep_schedule");
-            handler_bridge::map_universal_response(
+            let answer = handler_bridge::map_universal_response(
                 "optimize_sleep_schedule",
                 inner::handle_optimize_sleep_schedule(&executor, request).await,
+            );
+            reconnect_offer::accompany(
+                &ctx,
+                answer,
+                &[Rows::Activities, Rows::Wellness("sleep")],
+                "sleep schedule",
             )
+            .await
         }
         .await;
         tool_result_to_response(result)

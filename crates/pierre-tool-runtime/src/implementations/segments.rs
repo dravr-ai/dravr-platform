@@ -78,6 +78,7 @@ use crate::conversions::{
 };
 use crate::implementations::data_helpers::segments_read_coverage;
 use crate::implementations::fitness_support::activity_matches_sport;
+use crate::implementations::reconnect_offer::{self, Rows};
 use crate::runtime::ToolRuntime;
 use dravr_tronc::mcp::schema::{Tool, ToolResponse};
 use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
@@ -593,7 +594,9 @@ impl McpTool<dyn ToolRuntime> for GetSegmentHistoryTool {
                     .as_deref(),
             );
             let ask = parse_ask(&args, clock_date(Timestamp::now(), &zone))?;
-            ok_typed(TOOL, stored_details(runtime, athlete, &ask, &zone).await?)
+            let answer = ok_typed(TOOL, stored_details(runtime, athlete, &ask, &zone).await?);
+            reconnect_offer::accompany(&context, answer, &[Rows::Activities], "segment efforts")
+                .await
         }
         .await;
         tool_result_to_response(result)

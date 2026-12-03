@@ -648,6 +648,14 @@ async fn a_queued_notice_is_cancelled_once_the_connection_is_active_again() {
         "bug: a dead grant's notice carries the hosted sign-in link, so it expires with it"
     );
     assert_eq!(queued[0]["reauth_provider"], "strava");
+    // No device and no chat took it, but the queue owes the athlete this copy:
+    // the next observation of the dead connection queues no second one.
+    let again = notify_needs_reauth(&f.runtime, f.user_id, f.tenant, "strava").await;
+    assert!(
+        !again.claimed,
+        "bug: a notice with a queued copy was given back and sent again"
+    );
+    assert_eq!(f.pending().await.len(), 1, "bug: a second copy is queued");
 
     f.runtime
         .repos()

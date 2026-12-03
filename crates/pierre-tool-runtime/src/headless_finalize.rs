@@ -174,9 +174,9 @@ pub async fn finalize_headless_turn(
         // The hard auth trip stays None on this path: a loopback dispatch that
         // raises ProviderAuthRequired leaves the chokepoint as a JSON-RPC error
         // addressed to the ACP subprocess, which hands it to the model, so no
-        // headless turn arrives here blanked. Which keeps the standing order
-        // intact where it matters — the soft offer below is only ever read when
-        // nothing harder is set.
+        // headless turn arrives here blanked. The chokepoint leaves a dead
+        // connection's refusal under the turn as the soft offer below, so the
+        // reply the model wrote still carries the reconnect.
         pending_provider_auth_required: None,
         // The soft offer is a SUCCESSFUL payload instead, so the chokepoint
         // reads it on the way past and stamps it under this turn's key; taken

@@ -513,6 +513,11 @@ const MessageItem = memo(function MessageItem({
       case 'reconnect':
         return (
           <div key={key} className="mt-3">
+            {/* Why, where the prose does not say it. A sentence with the link
+                written in it is for a surface with no control. */}
+            {block.text && !block.text.includes(block.url) && (
+              <p className="mb-2 text-sm text-on-surface">{block.text}</p>
+            )}
             <a
               href={block.url}
               target="_blank"
@@ -527,7 +532,7 @@ const MessageItem = memo(function MessageItem({
               className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-on-primary no-underline transition-colors hover:bg-primary/90"
             >
               <RefreshCw className="h-4 w-4" />
-              {t('frag.reconnect')} {block.display_name}
+              {t('companion.sources.reconnect', { provider: block.display_name })}
             </a>
           </div>
         );

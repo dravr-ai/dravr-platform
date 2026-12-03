@@ -60,6 +60,7 @@ use crate::conversions::{
     tool_result_to_response, Formatted,
 };
 use crate::implementations::data_helpers::parse_output_format;
+use crate::implementations::reconnect_offer::{self, Rows};
 use crate::read_subject;
 use crate::runtime::ToolRuntime;
 use dravr_tronc::mcp::schema::{Tool, ToolResponse};
@@ -362,7 +363,14 @@ impl McpTool<dyn ToolRuntime> for GetSleepSessionsTool {
                             end: end.to_rfc3339(),
                         },
                     };
-                    ok_typed("get_sleep_sessions", apply_format(payload, format))
+                    let answer = ok_typed("get_sleep_sessions", apply_format(payload, format));
+                    reconnect_offer::accompany(
+                        &context,
+                        answer,
+                        &[Rows::Wellness("sleep")],
+                        "sleep sessions",
+                    )
+                    .await
                 }
                 Err(e) => Ok(ToolResult::error(json!({
                     "error": format!("Failed to fetch sleep sessions: {e}"),
@@ -467,7 +475,14 @@ impl McpTool<dyn ToolRuntime> for GetRecoveryMetricsTool {
                             end: end.to_rfc3339(),
                         },
                     };
-                    ok_typed("get_recovery_metrics", apply_format(payload, format))
+                    let answer = ok_typed("get_recovery_metrics", apply_format(payload, format));
+                    reconnect_offer::accompany(
+                        &context,
+                        answer,
+                        &[Rows::Wellness("recovery")],
+                        "recovery metrics",
+                    )
+                    .await
                 }
                 Err(e) => Ok(ToolResult::error(json!({
                     "error": format!("Failed to fetch recovery metrics: {e}"),
@@ -562,7 +577,14 @@ impl McpTool<dyn ToolRuntime> for GetHealthSnapshotsTool {
                             end: end.to_rfc3339(),
                         },
                     };
-                    ok_typed("get_health_snapshots", apply_format(payload, format))
+                    let answer = ok_typed("get_health_snapshots", apply_format(payload, format));
+                    reconnect_offer::accompany(
+                        &context,
+                        answer,
+                        &[Rows::Wellness("health")],
+                        "wellness snapshots",
+                    )
+                    .await
                 }
                 Err(e) => Ok(ToolResult::error(json!({
                     "error": format!("Failed to fetch health snapshots: {e}"),

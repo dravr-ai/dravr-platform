@@ -565,20 +565,23 @@ async fn a_garmin_api_user_without_the_health_grant_keeps_the_usr_pwd_wellness_p
     .await;
 
     let storage = PierreSyncStorage::new(&resources.common.repos);
-    let roster = storage.list_connected_users("garmin").await.unwrap();
-    let ids: Vec<String> = roster.iter().map(|u| u.user_id.clone()).collect();
-
-    assert!(
-        ids.contains(&withheld.to_string()),
-        "no health grant: nothing pushes their wellness, so the usr/pwd pull stays: {ids:?}"
-    );
+    let roster = || async {
+        let roster = storage.list_connected_users("garmin").await.unwrap();
+        roster.iter().map(|u| u.user_id.clone()).collect::<Vec<_>>()
+    };
+    let ids = roster().await;
     assert!(
         !ids.contains(&granted.to_string()),
         "health granted: the pushes feed their wellness: {ids:?}"
     );
     // The usr/pwd session stays theirs to pull, but this one is flagged for a
-    // reconnect: a sync hands out no credential for it, so it signs in to
-    // nothing until the athlete reconnects (or the throttled retry re-arms it).
+    // reconnect: the cycle passes over it and a sync hands out no credential
+    // for it, so it signs in to nothing until the athlete reconnects (or the
+    // throttled retry re-arms it).
+    assert!(
+        !ids.contains(&withheld.to_string()),
+        "bug: the cycle visits a usr/pwd session flagged for a reconnect: {ids:?}"
+    );
     assert!(
         storage
             .get_credentials(&withheld.to_string(), "garmin")
@@ -592,6 +595,25 @@ async fn a_garmin_api_user_without_the_health_grant_keeps_the_usr_pwd_wellness_p
         .await
         .expect_err("an on-request pull finds no credential while the API pushes their wellness");
     assert!(matches!(err, EnformeError::PushFed { .. }), "bug: {err}");
+
+    let repos = &resources.common.repos;
+    for user in [withheld, granted] {
+        let tenant = repos.tenants.list_for_user(user).await.unwrap()[0].id;
+        repos
+            .provider_connections
+            .mark_active(user, tenant, oauth_providers::SCIOTTE_GARMIN)
+            .await
+            .unwrap();
+    }
+    let ids = roster().await;
+    assert!(
+        ids.contains(&withheld.to_string()),
+        "no health grant: nothing pushes their wellness, so the usr/pwd pull stays: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&granted.to_string()),
+        "health granted: the pushes feed their wellness: {ids:?}"
+    );
 }
 
 /// A listener standing in for Garmin's API that counts every connection it

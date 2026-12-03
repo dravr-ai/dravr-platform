@@ -21,13 +21,14 @@
 
 use std::fmt::Display;
 
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
     ConnectionStatus, ConnectionType, ProviderAccountRole, ProviderConnection, ReauthMark,
 };
 
 use crate::column_decode::uuid_column;
+use crate::repositories::oauth::ReauthNoticeState;
 use crate::repositories::user_oauth_tokens::{live_grant_filter_sql, seat_holder_filter_sql};
 
 /// Register or refresh a connection. A reconnect re-arms the row: `status`
@@ -274,30 +275,98 @@ pub(crate) const CLAIM_REAUTH_NOTIFICATION_SQL: &str = r"
                AND notified_at IS NULL
             ";
 
+/// The flag and the notice stamp of a connection while it is `needs_reauth`.
+pub(crate) const REAUTH_NOTICE_STATE_SQL: &str = r"
+            SELECT status_changed_at, notified_at
+              FROM provider_connections
+             WHERE user_id = $1 AND tenant_id = $2 AND provider = $3
+               AND status = 'needs_reauth'
+            ";
+
+/// Claim a reconnect notice by writing its stamp `$1` over the one the caller
+/// read (`$5`, NULL for none), so of the callers that read the same stamp
+/// exactly one affects a row, and a connection re-armed or told since affects
+/// none. `$5` is bound back as it was decoded, which compares equal on both
+/// backends ([`MARK_NEEDS_REAUTH_IF_TOKEN_CURRENT_SQL`]).
+pub(crate) const CLAIM_REAUTH_NOTICE_SQL: &str = r"
+            UPDATE provider_connections
+               SET notified_at = $1
+             WHERE user_id = $2 AND tenant_id = $3 AND provider = $4
+               AND status = 'needs_reauth'
+               AND (notified_at = $5 OR (notified_at IS NULL AND $5 IS NULL))
+            ";
+
+/// Give a claim back, restoring the stamp it replaced (`$1`), only while the
+/// connection still carries the claim's own (`$5`): a reconnect, a later flag
+/// and a stamp a queued copy wrote ([`RESTAMP_REAUTH_NOTICE_SQL`]) all stand.
+pub(crate) const RELEASE_REAUTH_NOTICE_SQL: &str = r"
+            UPDATE provider_connections
+               SET notified_at = $1
+             WHERE user_id = $2 AND tenant_id = $3 AND provider = $4
+               AND status = 'needs_reauth'
+               AND notified_at = $5
+            ";
+
+/// Stamp a claimed notice again, for a copy of it queued for a later send:
+/// the claim that queued it then matches no [`RELEASE_REAUTH_NOTICE_SQL`].
+pub(crate) const RESTAMP_REAUTH_NOTICE_SQL: &str = r"
+            UPDATE provider_connections
+               SET notified_at = $1
+             WHERE user_id = $2 AND tenant_id = $3 AND provider = $4
+               AND status = 'needs_reauth'
+               AND notified_at IS NOT NULL
+            ";
+
+/// How long after its flag a connection is retried at the caller's own
+/// interval. Past it, at most one retry per this long: a flag that a service
+/// blip set clears within its first day, and a session still refused after it
+/// is dead far more often than not.
+const REAUTH_RETRY_FIRST_DAY: Elapsed = Elapsed::hours(24);
+
+/// How long after its flag the sweep retries a connection unasked. Two weeks
+/// of refused reads is the provider's answer. The athlete's own Home page still
+/// claims its one retry a day past it: a session flagged by mistake clears when
+/// its athlete comes back.
+const REAUTH_RETRY_GIVE_UP: Elapsed = Elapsed::days(14);
+
+/// The two instants a retry due at `now` is bounded by: the end of the first
+/// day's cadence, which [`CLAIM_REAUTH_RETRY_SQL`] binds, and the oldest flag
+/// [`LIST_REAUTH_RETRY_DUE_SQL`] still lists.
+pub(crate) fn reauth_retry_bounds(now: Timestamp) -> (Timestamp, Timestamp) {
+    (now - REAUTH_RETRY_FIRST_DAY, now - REAUTH_RETRY_GIVE_UP)
+}
+
 /// Claim one retry of a connection flagged `needs_reauth`: only a caller whose
 /// retry is due affects a row. Due means the flag (`status_changed_at`, itself
 /// an attempt) and the last retry (`reauth_retry_at`) are both at or before
 /// `$5`, the caller's `now - interval`, so every replica and every caller
-/// share one throttle and exactly one of them wins each window.
+/// share one throttle and exactly one of them wins each window. A flag older
+/// than a day (`$6`, [`reauth_retry_bounds`]) is retried once a day, whatever
+/// the caller's interval.
 pub(crate) const CLAIM_REAUTH_RETRY_SQL: &str = r"
             UPDATE provider_connections
                SET reauth_retry_at = $1
              WHERE user_id = $2 AND tenant_id = $3 AND provider = $4
                AND status = 'needs_reauth'
                AND (status_changed_at IS NULL OR status_changed_at <= $5)
-               AND (reauth_retry_at IS NULL OR reauth_retry_at <= $5)
+               AND (reauth_retry_at IS NULL
+                    OR (reauth_retry_at <= $5
+                        AND (reauth_retry_at <= $6 OR status_changed_at > $6)))
             ";
 
 /// Every connection flagged `needs_reauth` whose retry is due at `$1` (the
-/// condition [`CLAIM_REAUTH_RETRY_SQL`] claims under), longest-flagged first,
-/// at most `$2` of them — across users and tenants, for the admin sweep.
+/// condition [`CLAIM_REAUTH_RETRY_SQL`] claims under, `$3` its `$6`) and which
+/// was flagged after `$4`, longest-flagged first, at most `$2` of them — across
+/// users and tenants, for the admin sweep.
 pub(crate) const LIST_REAUTH_RETRY_DUE_SQL: &str = r"
             SELECT id, user_id, tenant_id, provider, connection_type, connected_at, last_used_at, status, metadata,
                    account_role, status_changed_at
               FROM provider_connections
              WHERE status = 'needs_reauth'
-               AND (status_changed_at IS NULL OR status_changed_at <= $1)
-               AND (reauth_retry_at IS NULL OR reauth_retry_at <= $1)
+               AND (status_changed_at IS NULL OR (status_changed_at <= $1 AND status_changed_at > $4))
+               AND (reauth_retry_at IS NULL
+                    OR (reauth_retry_at <= $1
+                        AND (reauth_retry_at <= $3 OR status_changed_at > $3)))
              ORDER BY status_changed_at ASC
              LIMIT $2
             ";
@@ -426,6 +495,26 @@ where
         status_changed_at: row
             .try_get("status_changed_at")
             .map_err(|e| column_error("status_changed_at", e))?,
+    })
+}
+
+/// Decode one [`REAUTH_NOTICE_STATE_SQL`] row.
+///
+/// # Errors
+/// Returns a database error naming the column that cannot be decoded.
+pub(crate) fn notice_state_from_row<R>(row: &R) -> AppResult<ReauthNoticeState>
+where
+    R: sqlx::Row,
+    for<'a> &'a str: sqlx::ColumnIndex<R>,
+    Option<Timestamp>: sqlx::Type<R::Database> + for<'a> sqlx::Decode<'a, R::Database>,
+{
+    Ok(ReauthNoticeState {
+        flagged_at: row
+            .try_get("status_changed_at")
+            .map_err(|e| column_error("status_changed_at", e))?,
+        notified_at: row
+            .try_get("notified_at")
+            .map_err(|e| column_error("notified_at", e))?,
     })
 }
 
@@ -769,6 +858,78 @@ macro_rules! impl_provider_connection_repository {
                 Ok(result.rows_affected() > 0)
             }
 
+            async fn reauth_notice_state(
+                &self,
+                user_id: Uuid,
+                tenant_id: TenantId,
+                provider: &str,
+            ) -> AppResult<Option<ReauthNoticeState>> {
+                let row = sqlx::query(REAUTH_NOTICE_STATE_SQL)
+                    .bind(user_id.to_string())
+                    .bind(tenant_id.to_string())
+                    .bind(provider)
+                    .fetch_optional(self.pool())
+                    .await?;
+                row.as_ref().map(notice_state_from_row).transpose()
+            }
+
+            async fn claim_reauth_notice(
+                &self,
+                user_id: Uuid,
+                tenant_id: TenantId,
+                provider: &str,
+                replaces: Option<Timestamp>,
+                at: Timestamp,
+            ) -> AppResult<bool> {
+                let result = sqlx::query(CLAIM_REAUTH_NOTICE_SQL)
+                    .bind(at)
+                    .bind(user_id.to_string())
+                    .bind(tenant_id.to_string())
+                    .bind(provider)
+                    .bind(replaces)
+                    .execute(self.pool())
+                    .await?;
+
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn release_reauth_notice(
+                &self,
+                user_id: Uuid,
+                tenant_id: TenantId,
+                provider: &str,
+                restores: Option<Timestamp>,
+                at: Timestamp,
+            ) -> AppResult<bool> {
+                let result = sqlx::query(RELEASE_REAUTH_NOTICE_SQL)
+                    .bind(restores)
+                    .bind(user_id.to_string())
+                    .bind(tenant_id.to_string())
+                    .bind(provider)
+                    .bind(at)
+                    .execute(self.pool())
+                    .await?;
+
+                Ok(result.rows_affected() > 0)
+            }
+
+            async fn restamp_reauth_notice(
+                &self,
+                user_id: Uuid,
+                tenant_id: TenantId,
+                provider: &str,
+            ) -> AppResult<()> {
+                sqlx::query(RESTAMP_REAUTH_NOTICE_SQL)
+                    .bind(Timestamp::now())
+                    .bind(user_id.to_string())
+                    .bind(tenant_id.to_string())
+                    .bind(provider)
+                    .execute(self.pool())
+                    .await?;
+
+                Ok(())
+            }
+
             async fn claim_reauth_retry(
                 &self,
                 user_id: Uuid,
@@ -776,12 +937,15 @@ macro_rules! impl_provider_connection_repository {
                 provider: &str,
                 due_before: Timestamp,
             ) -> AppResult<bool> {
+                let now = Timestamp::now();
+                let (first_day, _) = reauth_retry_bounds(now);
                 let result = sqlx::query(CLAIM_REAUTH_RETRY_SQL)
-                    .bind(Timestamp::now())
+                    .bind(now)
                     .bind(user_id.to_string())
                     .bind(tenant_id.to_string())
                     .bind(provider)
                     .bind(due_before)
+                    .bind(first_day)
                     .execute(self.pool())
                     .await?;
 
@@ -793,9 +957,12 @@ macro_rules! impl_provider_connection_repository {
                 due_before: Timestamp,
                 limit: i64,
             ) -> AppResult<Vec<ProviderConnection>> {
+                let (first_day, give_up) = reauth_retry_bounds(Timestamp::now());
                 let rows = sqlx::query(LIST_REAUTH_RETRY_DUE_SQL)
                     .bind(due_before)
                     .bind(limit)
+                    .bind(first_day)
+                    .bind(give_up)
                     .fetch_all(self.pool())
                     .await?;
 

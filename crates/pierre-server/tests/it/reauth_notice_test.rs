@@ -44,7 +44,7 @@ use pierre_tool_runtime::capture_sweep::{
     refresh_captures, RefreshOutcome, SweepBudget, SweepSelection,
 };
 use pierre_tool_runtime::protocol::reauth_notice::{
-    flag_needs_reauth, notify_grant_withdrawn, notify_needs_reauth,
+    flag_needs_reauth, notify_grant_withdrawn, notify_needs_reauth, ReauthNotice,
 };
 use pierre_tool_runtime::runtime::ToolRuntime;
 use serde_json::Value;
@@ -254,6 +254,82 @@ impl Fixture {
             .record_session_chat(self.tenant, &session, true)
             .await
             .unwrap();
+    }
+
+    /// Move `provider`'s flag, the notice claimed for it and the app's stored
+    /// rows `days` earlier: no repository writes an old stamp.
+    async fn age_flag(&self, provider: &str, days: i64) {
+        const FLAG_SQL: &str = "UPDATE provider_connections \
+             SET status_changed_at = $1, notified_at = $2 \
+             WHERE user_id = $3 AND provider = $4";
+        const ROWS_SQL: &str = "UPDATE notifications SET created_at = $1 WHERE user_id = $2";
+        let state = self
+            .runtime
+            .repos()
+            .provider_connections
+            .reauth_notice_state(self.user_id, self.tenant, provider)
+            .await
+            .unwrap()
+            .expect("the connection is flagged");
+        let (flagged, told) = (
+            state.flagged_at.map(|at| at - Elapsed::days(days)),
+            state.notified_at.map(|at| at - Elapsed::days(days)),
+        );
+        let stored = Timestamp::now() - Elapsed::days(days);
+        let user = self.user_id.to_string();
+        let affected = match self.database.backend() {
+            DatabaseBackend::SQLite(db) => {
+                sqlx::query(ROWS_SQL)
+                    .bind(stored)
+                    .bind(&user)
+                    .execute(db.pool())
+                    .await
+                    .unwrap();
+                sqlx::query(FLAG_SQL)
+                    .bind(flagged)
+                    .bind(told)
+                    .bind(&user)
+                    .bind(provider)
+                    .execute(db.pool())
+                    .await
+                    .unwrap()
+                    .rows_affected()
+            }
+            #[cfg(feature = "postgresql")]
+            DatabaseBackend::PostgreSQL(db) => {
+                sqlx::query(ROWS_SQL)
+                    .bind(stored)
+                    .bind(&user)
+                    .execute(db.pool())
+                    .await
+                    .unwrap();
+                sqlx::query(FLAG_SQL)
+                    .bind(flagged)
+                    .bind(told)
+                    .bind(&user)
+                    .bind(provider)
+                    .execute(db.pool())
+                    .await
+                    .unwrap()
+                    .rows_affected()
+            }
+        };
+        assert_eq!(affected, 1, "the {provider} connection's flag is aged");
+    }
+
+    /// Flag `provider` as a session read that found it dead does.
+    async fn flag(&self, provider: &str) -> ReauthNotice {
+        let (_, notice) = flag_needs_reauth(
+            &self.runtime,
+            self.user_id,
+            self.tenant,
+            provider,
+            "session_expired",
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+        notice
     }
 
     async fn status(&self, provider: &str) -> ConnectionStatus {
@@ -777,6 +853,14 @@ async fn a_session_beside_a_live_grant_is_told_once_that_its_provider_still_sync
             .all(|(_, body)| !body.starts_with("fallback-served")),
         "bug: a session no grant stands behind is told the ordinary reconnect"
     );
+
+    let told = f.chat().len();
+    f.age_flag("sciotte_garmin", 4).await;
+    assert!(
+        !f.flag("sciotte_garmin").await.claimed,
+        "bug: reminded of a provider that still syncs"
+    );
+    assert_eq!(f.chat().len(), told);
 }
 
 /// A grant that dies beside a signed-in session is flagged and never told
@@ -1300,4 +1384,134 @@ async fn a_withdrawn_grant_beside_a_flagged_session_is_told_to_sign_in_again() {
     );
     let (target, _) = signed_in_target(&f, &chat[0].1).await;
     assert_eq!(target, "strava", "the hosted sign-in reconnects Strava");
+}
+
+/// carnet#1934: a connection that stays dead is told again past its third day
+/// and past its seventh, on the app and the chats alike, by whichever path
+/// observes it then, and no more after that. Between them every refused retry
+/// of the dead session is silent, and paths that observe it together send one.
+#[tokio::test]
+async fn a_session_that_stays_dead_is_reminded_on_day_three_and_day_seven_then_never() {
+    let f = fixture().await;
+    f.connect("sciotte_garmin").await;
+    f.link_chat("telegram", "tg-reminded").await;
+    assert!(f.flag("sciotte_garmin").await.claimed);
+    let told = || async { (f.chat().len(), f.app_notices().await.len()) };
+    assert_eq!(told().await, (1, 1), "the first notice");
+
+    f.age_flag("sciotte_garmin", 2).await;
+    assert!(!f.flag("sciotte_garmin").await.claimed);
+    assert_eq!(told().await, (1, 1), "bug: a refused retry told them again");
+
+    f.age_flag("sciotte_garmin", 1).await;
+    let (one, other) = tokio::join!(f.flag("sciotte_garmin"), f.flag("sciotte_garmin"));
+    assert!(
+        one.claimed ^ other.claimed,
+        "bug: not exactly one of two observers sent the reminder: {one:?} {other:?}"
+    );
+    assert_eq!(told().await, (2, 2), "the day-3 reminder, once");
+    let (_, body) = f.chat().pop().expect("the reminder is on the chat");
+    let (target, _) = signed_in_target(&f, &body).await;
+    assert_eq!(target, "garmin", "the reminder carries a fresh sign-in");
+
+    f.age_flag("sciotte_garmin", 4).await;
+    assert!(f.flag("sciotte_garmin").await.claimed, "day 7");
+    assert_eq!(told().await, (3, 3), "the day-7 reminder");
+
+    f.age_flag("sciotte_garmin", 30).await;
+    assert!(!f.flag("sciotte_garmin").await.claimed);
+    assert_eq!(
+        told().await,
+        (3, 3),
+        "bug: reminded past the second reminder"
+    );
+}
+
+/// carnet#1934: a notice nobody received is still owed. With no device and no
+/// open chat its claim is given back, its one app row stands unrepeated
+/// however often the dead session is observed, and the first observation with
+/// a chat open sends it there, once.
+#[tokio::test]
+async fn a_notice_nobody_received_is_sent_once_a_chat_opens() {
+    let f = fixture().await;
+    f.connect("sciotte_garmin").await;
+    for attempt in 0..3 {
+        assert!(
+            !f.flag("sciotte_garmin").await.claimed,
+            "bug: attempt {attempt} spent a notice that reached nobody"
+        );
+    }
+    assert_eq!(
+        f.app_notices().await.len(),
+        1,
+        "bug: each unreached attempt stored another row"
+    );
+
+    f.link_chat("whatsapp", "15145550190").await;
+    let sent = f.flag("sciotte_garmin").await;
+    assert!(
+        sent.claimed,
+        "bug: the notice was not sent once a chat opened"
+    );
+    assert_eq!((f.chat().len(), f.app_notices().await.len()), (1, 1));
+    assert!(!f.flag("sciotte_garmin").await.claimed);
+    assert_eq!(f.chat().len(), 1, "bug: the notice was sent twice");
+}
+
+/// An athlete who read the stored row was told: the notice is settled, and a
+/// chat linked afterwards is not sent it.
+#[tokio::test]
+async fn a_notice_read_in_the_app_is_settled() {
+    let f = fixture().await;
+    f.connect("sciotte_garmin").await;
+    assert!(!f.flag("sciotte_garmin").await.claimed);
+    f.service
+        .mark_all_notifications_read(f.user_id, CommereTenantId(f.tenant.as_uuid()))
+        .await
+        .unwrap();
+    f.link_chat("telegram", "tg-read-it").await;
+    assert!(
+        f.flag("sciotte_garmin").await.claimed,
+        "bug: the notice the athlete read stays owed"
+    );
+    assert!(f.chat().is_empty(), "bug: told again after reading it");
+    assert!(!f.flag("sciotte_garmin").await.claimed);
+}
+
+/// The notice that only a grant's writes stopped is told once (JF's directive
+/// 8): a grant still dead past both marks sends no reminder.
+#[tokio::test]
+async fn the_grant_writes_notice_is_never_a_reminder() {
+    let f = fixture_with(grant_writes_strings()).await;
+    garmin_pair(&f, "15145550191").await;
+    assert!(f.flag("garmin").await.claimed);
+    f.age_flag("garmin", 10).await;
+    assert!(!f.flag("garmin").await.claimed);
+    assert_eq!(
+        f.chat().len(),
+        1,
+        "bug: the grant-writes notice was repeated"
+    );
+}
+
+/// A grant beside a session that is itself flagged leaves the reminders to the
+/// session: one provider, one reconnect, one reminder.
+#[tokio::test]
+async fn a_grant_beside_a_flagged_session_leaves_the_reminders_to_the_session() {
+    let f = fixture().await;
+    f.hold_token("sciotte_garmin").await;
+    f.connect("sciotte_garmin").await;
+    f.hold_token("garmin").await;
+    f.connect("garmin").await;
+    f.link_chat("telegram", "tg-pair").await;
+    assert!(f.flag("sciotte_garmin").await.claimed);
+    assert!(f.flag("garmin").await.claimed, "its own first notice");
+    f.age_flag("garmin", 4).await;
+    f.age_flag("sciotte_garmin", 4).await;
+    assert!(
+        !f.flag("garmin").await.claimed,
+        "bug: the grant was reminded beside its flagged session"
+    );
+    assert!(f.flag("sciotte_garmin").await.claimed);
+    assert_eq!(f.chat().len(), 3, "two first notices and one reminder");
 }

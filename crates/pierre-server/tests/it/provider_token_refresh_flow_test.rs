@@ -29,8 +29,10 @@ use axum::routing::post;
 use axum::{Json, Router};
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::models::{ConnectionStatus, ConnectionType, TenantId, UserOAuthToken};
+use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::RepositoryRegistry;
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_notifications::{NotificationService, TenantId as CommereTenantId};
 use pierre_providers::core::ProviderConfig;
 #[cfg(feature = "provider-garmin")]
 use pierre_providers::spi::GarminDescriptor;
@@ -626,6 +628,74 @@ async fn a_refused_refresh_no_winner_explains_needs_a_reconnect() {
     );
     assert_eq!(vendor.calls.load(Ordering::SeqCst), 2);
     assert_eq!(athlete.connection().await, ConnectionStatus::NeedsReauth);
+}
+
+/// carnet#1934: nothing but a refresh observes a dead grant, so a refusal over
+/// one already flagged sends the reminder it is owed, once.
+#[tokio::test]
+async fn a_refusal_over_a_grant_flagged_days_ago_reminds_its_athlete() {
+    const FLAG_SQL: &str = "UPDATE provider_connections \
+         SET status_changed_at = $1, notified_at = $1 WHERE user_id = $2";
+    const ROWS_SQL: &str = "UPDATE notifications SET created_at = $1 WHERE user_id = $2";
+    let vendor = Arc::new(RotatingVendor::new(StdDuration::ZERO, true));
+    let (resources, athlete) = connected_to(&vendor).await;
+    let mut context = (*resources).clone();
+    let service = Arc::new(match context.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => NotificationService::from_sqlite(db.pool().clone()),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => NotificationService::from_postgres(db.pool().clone()),
+    });
+    context.common.notification_service = Some(Arc::clone(&service));
+    let resources = Arc::new(context);
+    let told = || async {
+        service
+            .list_notifications(
+                athlete.user_id,
+                CommereTenantId(athlete.tenant.as_uuid()),
+                50,
+                0,
+                None,
+                false,
+            )
+            .await
+            .unwrap()
+            .0
+            .len()
+    };
+    assert!(lookup(&resources, &athlete).await.is_none());
+    assert_eq!(told().await, 1, "the refusal that flagged it");
+    assert!(lookup(&resources, &athlete).await.is_none());
+    assert_eq!(
+        told().await,
+        1,
+        "bug: a refusal the same day told them again"
+    );
+
+    let days_ago = Timestamp::now() - Elapsed::days(4);
+    let user = athlete.user_id.to_string();
+    for sql in [FLAG_SQL, ROWS_SQL] {
+        match resources.agent.database.backend() {
+            DatabaseBackend::SQLite(db) => {
+                sqlx::query(sql)
+                    .bind(days_ago)
+                    .bind(&user)
+                    .execute(db.pool())
+                    .await
+                    .unwrap();
+            }
+            #[cfg(feature = "postgresql")]
+            DatabaseBackend::PostgreSQL(db) => {
+                sqlx::query(sql)
+                    .bind(days_ago)
+                    .bind(&user)
+                    .execute(db.pool())
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    assert!(lookup(&resources, &athlete).await.is_none());
+    assert_eq!(told().await, 2, "bug: no reminder four days on");
 }
 
 /// Wahoo sends no deauthorization event, so a refusal no winner explains is

@@ -29,7 +29,11 @@ use pierre_core::models::{ConnectionStatus, ConnectionType, TenantId, UserOAuthT
 use pierre_database::backends::factory::DatabaseBackend;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::athlete_home::athlete_home_routes;
+#[cfg(feature = "client-messaging")]
+use pierre_mcp_server::services::backfill_notifier::ServerBackfillNotifier;
 use pierre_tool_runtime::capture_sweep::{refresh_captures, SweepBudget, SweepSelection};
+#[cfg(feature = "client-messaging")]
+use pierre_tool_runtime::protocol::reauth_notice::notify_needs_reauth;
 use pierre_tool_runtime::reauth_retry::FLAGGED_SESSION_RETRY_INTERVAL_HOURS;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use serde_json::{json, Value};
@@ -39,6 +43,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::helpers::sciotte_mock::seed_sciotte_session;
+#[cfg(feature = "client-messaging")]
+use crate::messaging_fixtures::{seed_channel_link, strings, CapturingChannel, FakeResolver};
 
 /// The id of the one ride the session-reader stand-in serves.
 const RIDE_ID: &str = "15559990077";
@@ -515,4 +521,72 @@ async fn home_refreshes_a_live_session_and_never_the_grant_beside_it() {
         1,
         "bug: Home must refresh the session once and pass over the grant: {body}"
     );
+}
+
+/// carnet#1934: the sweep's retry of a dead session is what observes it, so it
+/// is what sends the reminder: a session told at its flag and still refused on
+/// its fourth day is reminded on the linked chat by that day's one retry, and
+/// two weeks on it is neither read nor told about again.
+#[cfg(feature = "client-messaging")]
+#[tokio::test]
+async fn the_sweeps_retry_reminds_a_session_still_dead_and_stops_after_two_weeks() {
+    let f = fixture("sweep-reminder").await;
+    f.reader.session_alive.store(false, Ordering::SeqCst);
+    let owner = f.user_id.to_string();
+    seed_channel_link(
+        &f.resources.agent.database,
+        &owner,
+        f.tenant,
+        "telegram",
+        "tg-sweep",
+    )
+    .await;
+    let channel = Arc::new(CapturingChannel::default());
+    let mut context: ServerContext = (*f.resources).clone();
+    context.mcp.backfill_notifier = Some(Arc::new(ServerBackfillNotifier::with_resolver(
+        Arc::clone(&context.common.repos),
+        strings(),
+        Arc::new(FakeResolver::new(channel.clone())),
+        Arc::from("test-jwt-secret"),
+        "https://app.test".to_owned(),
+    )));
+    let runtime: Arc<dyn ToolRuntime> = Arc::new(context);
+    let sent = || channel.sent.lock().unwrap().len();
+    let connections = &f.resources.common.repos.provider_connections;
+    let sweep = || refresh_captures(&runtime, SweepBudget::default(), SweepSelection::default());
+
+    // Told at the flag, four days ago, and retried since.
+    let first = notify_needs_reauth(&runtime, f.user_id, f.tenant, "sciotte").await;
+    assert_eq!((first.claimed, sent()), (true, 1), "the first notice");
+    let told = connections
+        .reauth_notice_state(f.user_id, f.tenant, "sciotte")
+        .await
+        .unwrap()
+        .and_then(|state| state.notified_at);
+    let four_days_ago = Timestamp::now() - Elapsed::days(4);
+    assert!(connections
+        .claim_reauth_notice(f.user_id, f.tenant, "sciotte", told, four_days_ago)
+        .await
+        .unwrap());
+    f.age_flag("sciotte", four_days_ago - Elapsed::minutes(1))
+        .await;
+
+    let report = sweep().await.unwrap();
+    assert_eq!((report.retried, report.flagged), (1, 1));
+    assert_eq!(
+        (f.reader.reads(), sent()),
+        (1, 2),
+        "bug: the refused retry of a session dead past day 3 sent no reminder"
+    );
+    let again = sweep().await.unwrap();
+    assert_eq!((again.retried, sent()), (0, 2), "one retry, one reminder");
+
+    f.age_flag("sciotte", Timestamp::now() - Elapsed::days(15))
+        .await;
+    let late = sweep().await.unwrap();
+    assert_eq!(
+        late.retried, 0,
+        "bug: a session dead two weeks is still read"
+    );
+    assert_eq!((f.reader.reads(), sent()), (1, 2));
 }
