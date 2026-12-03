@@ -691,10 +691,23 @@ impl ToolHandlers {
         }
     }
 
-    /// Build notification text from a list of OAuth notifications
+    /// Build notification text from a list of OAuth notifications.
+    ///
+    /// Each distinct update is said once: a provider connected five times since
+    /// the last tool call reads as one line, not five identical ones.
     fn build_notification_text(notifications: &[OAuthNotification]) -> String {
         let mut notification_text = String::from("\n\nOAuth Connection Updates:\n");
+        let mut said: Vec<(&str, bool, &str)> = Vec::with_capacity(notifications.len());
         for notification in notifications {
+            let key = (
+                notification.provider.as_str(),
+                notification.success,
+                notification.message.as_str(),
+            );
+            if said.contains(&key) {
+                continue;
+            }
+            said.push(key);
             let status_indicator = if notification.success {
                 "[SUCCESS]"
             } else {
@@ -901,6 +914,7 @@ fn client_failure_text(error: &ProtocolError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dravr_tronc::dates::Timestamp;
 
     #[test]
     fn a_reconnect_names_the_provider_never_the_backend() {
@@ -924,6 +938,45 @@ mod tests {
             let said = format!("{} {data}", error.message);
             assert!(!said.to_lowercase().contains("sciotte"), "{said}");
         }
+    }
+
+    fn notification(provider: &str, success: bool) -> OAuthNotification {
+        OAuthNotification {
+            id: Uuid::new_v4().to_string(),
+            user_id: Uuid::new_v4().to_string(),
+            provider: provider.to_owned(),
+            success,
+            message: "OAuth authorization completed successfully".to_owned(),
+            expires_at: None,
+            created_at: Timestamp::now(),
+            read_at: None,
+        }
+    }
+
+    #[test]
+    fn a_repeated_connection_update_is_said_once() {
+        let text = ToolHandlers::build_notification_text(&[
+            notification("garmin", true),
+            notification("garmin", true),
+            notification("garmin", true),
+            notification("strava", true),
+            notification("garmin", false),
+        ]);
+        assert_eq!(
+            text.matches("[SUCCESS] GARMIN").count(),
+            1,
+            "bug: five Garmin connections read as five identical lines\n{text}"
+        );
+        assert_eq!(
+            text.matches("[SUCCESS] STRAVA").count(),
+            1,
+            "bug: another provider's update is dropped or repeated\n{text}"
+        );
+        assert_eq!(
+            text.matches("[FAILED] GARMIN").count(),
+            1,
+            "bug: a failure is a different update and must still be said\n{text}"
+        );
     }
 
     #[test]
