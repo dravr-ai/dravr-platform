@@ -369,7 +369,8 @@ pub(crate) async fn post_in_thread(
 }
 
 /// Push the recipient that `reply` landed in their app thread `thread_id`,
-/// opening that thread: the push a live reply raises when it goes unseen.
+/// opening that thread. App only: a post that landed in the app found no
+/// chat that could take it (carnet#1948).
 #[cfg(feature = "client-notifications")]
 async fn push_landed_post(
     resources: &ServerContext,
@@ -383,7 +384,7 @@ async fn push_landed_post(
     ) else {
         return;
     };
-    notification_triggers::trigger_agent_message(
+    notification_triggers::trigger_routine_post(
         service,
         athlete.user_id,
         pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),
@@ -714,13 +715,14 @@ pub(crate) async fn say_to_one(
 }
 
 /// Push the recipient that a message the platform wrote landed in their app
-/// thread `thread_id`, opening that thread.
+/// thread `thread_id`, opening that thread. App only, as for
+/// [`push_landed_post`].
 #[cfg(feature = "client-notifications")]
 async fn push_platform_message(resources: &ServerContext, athlete: PostAthlete, thread_id: &str) {
     let Some(service) = resources.common.notification_service.as_ref() else {
         return;
     };
-    notification_triggers::trigger_agent_message(
+    notification_triggers::trigger_routine_post(
         service,
         athlete.user_id,
         pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),

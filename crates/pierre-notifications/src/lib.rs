@@ -479,12 +479,12 @@ impl NotificationService {
 
     /// Dispatch a product event at an explicit [`PushTier`] to the app alone.
     ///
-    /// The persona gate, the localizer, the stored row and the device push run
-    /// exactly as they do for [`Self::dispatch_event`]; the recipient's linked
-    /// chat channels do not. For an event whose chat copy reaches the
-    /// recipient another way — the group weekly digest a group's own chat
-    /// already receives — so that nobody is told the same thing twice in chat.
-    /// The returned [`Delivery`] always counts zero channels.
+    /// The persona gate, the localizer, the recipient's door, the stored row
+    /// and the device push run exactly as they do for [`Self::dispatch_event`];
+    /// the recipient's linked chat channels do not. For an event no linked
+    /// chat may carry, such as a routine's post that landed in the app because
+    /// no chat could take it (carnet#1948). The returned [`Delivery`] always
+    /// counts zero channels.
     ///
     /// # Errors
     ///

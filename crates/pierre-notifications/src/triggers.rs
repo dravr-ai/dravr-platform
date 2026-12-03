@@ -30,7 +30,6 @@
 
 use pierre_core::transport::TransportPolicy;
 use std::sync::Arc;
-use std::time::Duration;
 
 use pierre_core::models::{NotificationRoom, NotificationScreen};
 use serde_json::{json, Map, Value};
@@ -39,7 +38,7 @@ use uuid::Uuid;
 
 use crate::events::{
     NotificationActionSpec, SubjectAthlete, ACTION_DONE_WITHOUT_WATCH, ACTION_NOT_DONE,
-    ACTION_OPEN_COACH_HOME, ACTION_OPEN_PROVIDER_APP, ACTION_RECONNECT, ACTION_REPLY,
+    ACTION_OPEN_COACH_HOME, ACTION_OPEN_PROVIDER_APP, ACTION_RECONNECT,
     COACH_ACCESS_DECLINE_REASON_PARAM, PROPOSAL_SESSION_PARAM, PROPOSAL_WATCH_UPDATED_PARAM,
     SUBJECT_ATHLETE_DATA_KEY, WATCH_PUSH_CAUSE_PARAM, WATCH_PUSH_CAUSE_RECONNECT,
 };
@@ -246,66 +245,11 @@ pub async fn trigger_fitness_improvement(
 // Agent Triggers (bypass frequency cap)
 // ============================================================================
 
-/// How long an agent's in-app reply may sit unread before
-/// [`trigger_agent_message`] is raised for it.
-///
-/// Both apps advance the thread's read marker the moment a reply lands on a
-/// thread the athlete is looking at; a reply still unread once this has
-/// passed was not seen, and is the one worth a push.
-pub const UNSEEN_REPLY_GRACE: Duration = Duration::from_secs(5);
+mod agent;
 
-/// Trigger notification when an agent sends a message to an athlete.
-pub async fn trigger_agent_message(
-    service: &Arc<NotificationService>,
-    athlete_id: Uuid,
-    tenant_id: TenantId,
-    conversation_id: &str,
-    agent_name: &str,
-) {
-    trigger_agent_message_in_room(
-        service,
-        athlete_id,
-        tenant_id,
-        conversation_id,
-        agent_name,
-        NotificationRoom::Personal,
-    )
-    .await;
-}
-
-/// Trigger notification when an agent sends a message to an athlete in
-/// `room`: the athlete's door for that room decides whether their phone is
-/// pushed and whether their linked chats are told (carnet#1860).
-pub async fn trigger_agent_message_in_room(
-    service: &Arc<NotificationService>,
-    athlete_id: Uuid,
-    tenant_id: TenantId,
-    conversation_id: &str,
-    agent_name: &str,
-    room: NotificationRoom,
-) {
-    let dispatch = EventDispatch {
-        user_id: athlete_id,
-        tenant_id,
-        category: NotificationCategory::Coach,
-        event: NotificationEvent::AgentMessage,
-        params: json!({ "agent_name": agent_name }),
-        route: conversation_route(conversation_id),
-        actions: Some(vec![NotificationActionSpec {
-            id: ACTION_REPLY,
-            action_type: NotificationActionType::QuickReply,
-        }]),
-        bypass_frequency_cap: true,
-        transport_policy: TransportPolicy::AnyTransport,
-    };
-    deliver_in_room(
-        service,
-        dispatch,
-        PushTier::P1,
-        RoomDelivery::message_in(room),
-    )
-    .await;
-}
+pub use agent::{
+    trigger_agent_message_in_room, trigger_coach_digest, trigger_routine_post, UNSEEN_REPLY_GRACE,
+};
 
 // ============================================================================
 // Agent Administration Triggers
@@ -751,35 +695,6 @@ pub async fn trigger_check_in_alert(
     deliver(service, dispatch, PushTier::P1).await;
 }
 
-/// Trigger the push that the human coach's morning digest landed in their
-/// own thread `conversation_id` with `pending` proposals waiting on their
-/// call (carnet#1856).
-///
-/// Its words are what a lock screen may show: how many proposals wait,
-/// never an athlete's name or what anyone reported; the digest itself is
-/// read once the phone is unlocked. It is a message in the coach's personal
-/// room, so their notification door decides where it goes (carnet#1860).
-pub async fn trigger_coach_digest(
-    service: &Arc<NotificationService>,
-    coach_id: Uuid,
-    tenant_id: TenantId,
-    conversation_id: &str,
-    pending: u32,
-) {
-    let dispatch = EventDispatch {
-        user_id: coach_id,
-        tenant_id,
-        category: NotificationCategory::Coach,
-        event: NotificationEvent::CoachDigest,
-        params: json!({ "item_count": pending }),
-        route: conversation_route(conversation_id),
-        actions: None,
-        bypass_frequency_cap: true,
-        transport_policy: TransportPolicy::AnyTransport,
-    };
-    deliver_in_room(service, dispatch, PushTier::P1, RoomDelivery::personal()).await;
-}
-
 // ============================================================================
 // Athlete notices of the plan and the watch (carnet#1858)
 // ============================================================================
@@ -1082,9 +997,12 @@ mod tests {
         use pierre_test_support::db::create_sqlite_test_db;
         use uuid::Uuid;
 
+        use pierre_core::models::NotificationRoom;
         use pierre_core::transport::TransportPolicy;
 
-        use super::super::trigger_agent_message;
+        use super::super::{
+            trigger_agent_message_in_room, trigger_coach_digest, trigger_routine_post,
+        };
         use crate::events::notification_policy;
         use crate::models::TenantId;
         use crate::{DispatchRequest, NotificationChannelSink, NotificationService};
@@ -1122,7 +1040,15 @@ mod tests {
                 Arc::new(NotificationService::from_sqlite(pool).with_channel_sink(channel_sink));
             let (user_id, tenant_id) = (Uuid::new_v4(), TenantId(Uuid::new_v4()));
 
-            trigger_agent_message(&service, user_id, tenant_id, "conversation-1", "Coach").await;
+            trigger_agent_message_in_room(
+                &service,
+                user_id,
+                tenant_id,
+                "conversation-1",
+                "Coach",
+                NotificationRoom::Personal,
+            )
+            .await;
 
             let (_, total, _) = service
                 .list_notifications(user_id, tenant_id, 10, 0, None, false)
@@ -1136,6 +1062,39 @@ mod tests {
                     .as_slice(),
                 [user_id],
                 "the linked chat is told before the trigger returns"
+            );
+        }
+
+        /// carnet#1948: a routine's post landed in the app because no chat
+        /// could take it, so its notification is stored for the app and no
+        /// linked chat is told; the coach's morning digest alike.
+        #[tokio::test]
+        async fn a_routine_post_in_the_app_tells_no_chat() {
+            let db = create_sqlite_test_db().await.unwrap();
+            let pool = db.sqlite_pool().unwrap().clone();
+            let sink = Arc::new(RecordingSink::default());
+            let channel_sink: Arc<dyn NotificationChannelSink> = Arc::<RecordingSink>::clone(&sink);
+            let service =
+                Arc::new(NotificationService::from_sqlite(pool).with_channel_sink(channel_sink));
+            let (user_id, tenant_id) = (Uuid::new_v4(), TenantId(Uuid::new_v4()));
+
+            trigger_routine_post(&service, user_id, tenant_id, "conversation-1", "Coach").await;
+            trigger_coach_digest(&service, user_id, tenant_id, "conversation-1", 2).await;
+
+            let (_, total, _) = service
+                .list_notifications(user_id, tenant_id, 10, 0, None, false)
+                .await
+                .unwrap();
+            assert_eq!(
+                total, 2,
+                "bug: a routine's in-app notification was not stored"
+            );
+            assert!(
+                sink.delivered
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty(),
+                "bug: a routine post held off the chats was announced on a chat"
             );
         }
 
@@ -1158,8 +1117,15 @@ mod tests {
                         .with_provenance(Arc::new(move || probe)),
                 );
                 let (user_id, tenant_id) = (Uuid::new_v4(), TenantId(Uuid::new_v4()));
-                trigger_agent_message(&service, user_id, tenant_id, "conversation-1", "Coach")
-                    .await;
+                trigger_agent_message_in_room(
+                    &service,
+                    user_id,
+                    tenant_id,
+                    "conversation-1",
+                    "Coach",
+                    NotificationRoom::Personal,
+                )
+                .await;
 
                 let (rows, total, _) = service
                     .list_notifications(user_id, tenant_id, 10, 0, None, false)
