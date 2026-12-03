@@ -51,7 +51,7 @@ STUBS="check-inline-paths.sh architectural-validation.sh check-contremaitre-sync
 check-phantom-surfaces.sh check-turn-envelope.sh check-moved-symbols.sh check-backend-pairs.sh \
 pre-push-frontend-tests.sh design-system-validation.sh check-workflow-test-targets.sh \
 check-merge-risk.sh check-unused-deps.sh check-actions-lock.sh check-actions-lock.test.sh \
-check-pipe-grep.sh check-pipe-grep.test.sh"
+check-pipe-grep.sh check-pipe-grep.test.sh check-server-tls-backend.sh check-server-tls-backend.test.sh"
 
 make_repo() {
   local dir
@@ -302,6 +302,7 @@ echo "  case 14: Cargo.toml only"
 dir="$(make_repo)"
 run_change "$dir" Cargo.toml "$(printf '[package]\nname = "probe"\nversion = "0.0.1"\nedition = "2021"')"
 expect_contains "manifest diff runs the unused-dependency tier" "Tier 1p: Unused dependencies"
+expect_contains "manifest diff runs the server TLS backend tier" "Tier 1n-tls: Server TLS backend"
 expect_exit "manifest diff passes" 0
 dir="$(make_repo)"
 run_change "$dir" crates/probe/src/lib.rs "pub fn probe() {}"
@@ -309,6 +310,7 @@ expect_contains "crate source diff runs the unused-dependency tier" "Tier 1p: Un
 dir="$(make_repo)"
 run_change "$dir" frontend/src/App.tsx "export const App = () => null;"
 expect_absent "frontend diff pays no unused-dependency tier" "Tier 1p: Unused dependencies"
+expect_absent "frontend diff pays no server TLS backend tier" "Tier 1n-tls: Server TLS backend"
 
 # 15. The tier's verdict reaches the push.
 echo "  case 15: Cargo.toml diff, the gate reports an unused dependency"

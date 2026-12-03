@@ -879,6 +879,32 @@ if git diff --name-only "$BASE_REF"...HEAD 2>/dev/null \
 fi
 
 # ----------------------------------------------------------------------------
+# Tier 1n-tls: the server's reqwest TLS backend (compile-free, cargo tree, ~1s)
+# ----------------------------------------------------------------------------
+#
+# carnet#1960. Every reqwest client in the shipped server runs on native-tls,
+# so on the image's OpenSSL 3.5 and its X25519MLKEM768 post-quantum key
+# exchange; rustls in this build runs on ring, which has none. A Cargo.toml
+# feature edit anywhere can move that, so the gate runs on any manifest,
+# lockfile, Dockerfile or gate change. cargo tree resolves metadata only.
+if git diff --name-only "$BASE_REF"...HEAD 2>/dev/null \
+    | grep -qE '(^|/)Cargo\.(toml|lock)$|^docker/images/server/Dockerfile$|^scripts/ci/check-server-tls-backend(\.test)?\.sh$'; then
+    echo "Tier 1n-tls: Server TLS backend"
+    echo "-------------------------------"
+    if ! "$PROJECT_ROOT/scripts/ci/check-server-tls-backend.sh"; then
+        echo ""
+        echo "FAIL: the server's reqwest clients no longer run on native-tls (OpenSSL)!"
+        exit 1
+    fi
+    if ! "$PROJECT_ROOT/scripts/ci/check-server-tls-backend.test.sh"; then
+        echo ""
+        echo "FAIL: the server TLS backend gate no longer catches what its self-test plants!"
+        exit 1
+    fi
+    echo ""
+fi
+
+# ----------------------------------------------------------------------------
 # Tier 1p: unused dependencies (compile-free, ~2s)
 # ----------------------------------------------------------------------------
 #

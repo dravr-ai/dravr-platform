@@ -556,6 +556,7 @@ jobs:
           ./scripts/ci/prod-src-scan.test.sh
           ./scripts/ci/check-server-features.test.sh
           ./scripts/ci/check-server-features.sh
+          ./scripts/ci/check-server-tls-backend.test.sh
           ./scripts/ci/check-satellite-drift.sh --offline
           ./scripts/ci/check-rust-inputs.test.sh
           ./scripts/ci/cache-budget.test.sh
@@ -867,6 +868,15 @@ jobs:
             exit 1
           fi
           ./scripts/ci/check-lockfile-duplicates.sh
+
+      - name: Server TLS backend (hard fail)
+        # Every reqwest client in the shipped server runs on native-tls, so
+        # on the image's OpenSSL 3.5 and its X25519MLKEM768 post-quantum key
+        # exchange; rustls here runs on ring, which has none (carnet#1960).
+        # Resolves the Dockerfile's feature set with cargo tree and fails when
+        # reqwest's default-tls is gone, http3 is on, a client overrides the
+        # backend, or the runtime stage leaves trixie.
+        run: ./scripts/ci/check-server-tls-backend.sh
 
   # The three dev-profile test jobs, merged into one that compiles once
   # (carnet#1115): the doctests, the platform<->contremaitre coupling suites
