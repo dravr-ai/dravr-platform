@@ -8,7 +8,10 @@
 //! an account, whether a connect waits for it, and the key its answer is
 //! recorded under.
 
-use super::{GARMIN, SCIOTTE_COROS, SCIOTTE_GARMIN, SCIOTTE_TRAININGPEAKS, WHOOP};
+use super::{
+    garmin_device, GARMIN, INTERVALS_ICU, MIRROR_PAIRS, SCIOTTE, SCIOTTE_COROS, SCIOTTE_GARMIN,
+    SCIOTTE_TRAININGPEAKS, STRAVA, TRAININGPEAKS, WHOOP,
+};
 
 /// Which accounts a provider's notice is asked of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +48,17 @@ pub struct ProviderNotice {
     /// it ([`AtConnect`]), and its consent stands for every one of them. A
     /// consent class covers none.
     pub covers: &'static [&'static str],
+    /// The services that relay a recording of the provider this notice is
+    /// about under their own name: a Garmin watch's run reaching Dravr through
+    /// intervals.icu, Strava or TrainingPeaks (carnet#1953). Each is named as
+    /// the relay of an item it serves ([`relayed_recording_consent`]). The
+    /// consent reaches those recordings as it reaches the provider's own data,
+    /// and an account connected to one of these services is asked it with no
+    /// connection to a backend the notice covers. A connect to one of them,
+    /// through its own backend or its session-read mirror, offers it as the
+    /// notice's [`AtConnect`] says ([`offered_at_connect`]). Empty for every
+    /// other notice.
+    pub relayed_by: &'static [&'static str],
     /// Whether a connect to a covered backend waits for it.
     pub at_connect: AtConnect,
     /// The notice's dated version; an acceptance of any other version is no
@@ -93,6 +107,21 @@ impl ProviderNotice {
     #[must_use]
     pub fn covers(&self, backend: &str) -> bool {
         self.covers.contains(&backend)
+    }
+
+    /// Whether a connect to `backend` connects a service this notice names as
+    /// a relay of its provider's recordings ([`Self::relayed_by`]): the
+    /// service's own backend, or its session-read mirror ([`MIRROR_PAIRS`]).
+    /// Only an AI consent reaches what a relay serves, so no other kind
+    /// answers yes.
+    fn connects_relay(&self, backend: &str) -> bool {
+        self.kind == NoticeKind::AiConsent
+            && self.relayed_by.iter().any(|service| {
+                *service == backend
+                    || MIRROR_PAIRS
+                        .iter()
+                        .any(|(facing, mirror)| facing == service && *mirror == backend)
+            })
     }
 }
 
@@ -147,7 +176,12 @@ impl ProviderNotice {
 ///   is the transfer consent, a [`NoticeKind::TransferConsent`] gating every
 ///   workout Dravr writes to the Garmin Connect calendar (carnet#1390). Both
 ///   are [`AtConnect::Offered`]: the connect shows them as two unticked boxes
-///   and goes through whatever the athlete ticks.
+///   and goes through whatever the athlete ticks. The AI consent also reaches
+///   a Garmin device's recording that intervals.icu, Strava or TrainingPeaks
+///   relays under its own name ([`ProviderNotice::relayed_by`], Phil
+///   2026-12-02, carnet#1953): a model reads it only once the consent is
+///   given, an account connected to one of them is asked it in Privacy &
+///   Data, and a connect to one of them offers it alone, as one unticked box.
 ///
 /// A connect to a backend an [`AtConnect::Required`] notice covers — a
 /// credential login or the start of an OAuth flow — is refused until an
@@ -160,6 +194,7 @@ pub const PROVIDER_NOTICES: [ProviderNotice; 7] = [
     ProviderNotice {
         backend: SCIOTTE_TRAININGPEAKS,
         covers: &[SCIOTTE_TRAININGPEAKS],
+        relayed_by: &[],
         at_connect: AtConnect::Required,
         version: "2026-09-24",
         audience: NoticeAudience::FlagArmedAccounts,
@@ -168,6 +203,7 @@ pub const PROVIDER_NOTICES: [ProviderNotice; 7] = [
     ProviderNotice {
         backend: SCIOTTE_COROS,
         covers: &[SCIOTTE_COROS],
+        relayed_by: &[],
         at_connect: AtConnect::Required,
         version: "2026-09-24",
         audience: NoticeAudience::FlagArmedAccounts,
@@ -176,6 +212,7 @@ pub const PROVIDER_NOTICES: [ProviderNotice; 7] = [
     ProviderNotice {
         backend: WHOOP,
         covers: &[WHOOP],
+        relayed_by: &[],
         at_connect: AtConnect::Required,
         version: "2026-09-25",
         audience: NoticeAudience::EveryAccount,
@@ -184,6 +221,7 @@ pub const PROVIDER_NOTICES: [ProviderNotice; 7] = [
     ProviderNotice {
         backend: SENSITIVE_T2,
         covers: &[],
+        relayed_by: &[],
         at_connect: AtConnect::Required,
         version: "2026-11-20",
         audience: NoticeAudience::EveryAccount,
@@ -192,6 +230,7 @@ pub const PROVIDER_NOTICES: [ProviderNotice; 7] = [
     ProviderNotice {
         backend: SENSITIVE_T3,
         covers: &[],
+        relayed_by: &[],
         at_connect: AtConnect::Required,
         version: "2026-11-20",
         audience: NoticeAudience::EveryAccount,
@@ -200,6 +239,7 @@ pub const PROVIDER_NOTICES: [ProviderNotice; 7] = [
     ProviderNotice {
         backend: GARMIN,
         covers: &[GARMIN, SCIOTTE_GARMIN],
+        relayed_by: &[INTERVALS_ICU, STRAVA, TRAININGPEAKS],
         at_connect: AtConnect::Offered,
         version: "2026-11-23",
         audience: NoticeAudience::EveryAccount,
@@ -208,6 +248,7 @@ pub const PROVIDER_NOTICES: [ProviderNotice; 7] = [
     ProviderNotice {
         backend: GARMIN_WORKOUT_TRANSFER,
         covers: &[GARMIN, SCIOTTE_GARMIN],
+        relayed_by: &[],
         at_connect: AtConnect::Offered,
         version: "2026-11-23",
         audience: NoticeAudience::EveryAccount,
@@ -241,13 +282,111 @@ pub fn consent_key(backend: &str, kind: NoticeKind) -> Option<&'static str> {
         .map(|notice| notice.backend)
 }
 
+/// The services relaying recordings that the `kind` consent covering
+/// `backend` reaches ([`ProviderNotice::relayed_by`]). Empty when no such
+/// consent covers `backend`, or when none relays its provider's recordings.
+#[must_use]
+pub fn consent_relays(backend: &str, kind: NoticeKind) -> &'static [&'static str] {
+    PROVIDER_NOTICES
+        .iter()
+        .find(|notice| notice.kind == kind && (notice.backend == backend || notice.covers(backend)))
+        .map_or(&[], |notice| notice.relayed_by)
+}
+
+/// The service that relayed an item, as [`ProviderNotice::relayed_by`] names
+/// it. A session read (`sciotte`) stamps the service it read as the item's
+/// `source`, so that service is the relay. Any other provider is its own
+/// relay.
+fn relay_of<'item>(provider: &'item str, source: Option<&'item str>) -> Option<&'item str> {
+    if provider.eq_ignore_ascii_case(SCIOTTE) {
+        source
+    } else {
+        Some(provider)
+    }
+}
+
+/// The relay listed by `key`'s AI consent that served an item, as the notice spells it.
+///
+/// The list is [`consent_relays`]. A session read (`sciotte`) is matched by
+/// the service it read, its `source`; any other provider by its own name.
+/// `None` when no relay that notice lists served it.
+#[must_use]
+pub fn consent_relay_of(key: &str, provider: &str, source: Option<&str>) -> Option<&'static str> {
+    let relay = relay_of(provider, source)?;
+    consent_relays(key, NoticeKind::AiConsent)
+        .iter()
+        .copied()
+        .find(|service| service.eq_ignore_ascii_case(relay))
+}
+
+/// Whether an item `provider` served from `source` came through a service
+/// that relays recordings an AI consent reaches. This is the cheap test a
+/// reader runs before it looks at the recording's device.
+#[must_use]
+pub fn relays_recordings(provider: &str, source: Option<&str>) -> bool {
+    relay_of(provider, source).is_some_and(|relay| {
+        PROVIDER_NOTICES.iter().any(|notice| {
+            notice
+                .relayed_by
+                .iter()
+                .any(|service| service.eq_ignore_ascii_case(relay))
+        })
+    })
+}
+
+/// The AI consent a relayed recording answers to beyond its relay's own,
+/// or `None`.
+///
+/// It is Garmin's ([`GARMIN`]) for a recording whose `device_name` names a
+/// Garmin device, served by a service Garmin's notice lists as a relay
+/// (carnet#1953). Only Garmin's notice names relays, and a device name is how
+/// those relays identify Garmin's recordings. Every other item answers to no
+/// such consent. That covers a recording its own provider made, which is keyed
+/// by its own name, and one a relay already names Garmin-sourced
+/// (`source: garmin`), which answers to the consent through that `source`.
+#[must_use]
+pub fn relayed_recording_consent(
+    provider: &str,
+    source: Option<&str>,
+    device_name: Option<&str>,
+) -> Option<&'static str> {
+    if !garmin_device(device_name)
+        || source.is_some_and(|source| source.eq_ignore_ascii_case(GARMIN))
+    {
+        return None;
+    }
+    consent_relay_of(GARMIN, provider, source).map(|_| GARMIN)
+}
+
 /// The notices a connect to `backend` offers as boxes the athlete may leave
 /// unticked ([`AtConnect::Offered`]), by key.
+///
+/// A notice covering `backend` is offered, and so is an AI consent reaching
+/// the recordings a service `backend` connects relays: a connect to
+/// intervals.icu, Strava or TrainingPeaks, by its API or its sign-in, offers
+/// Garmin's AI consent alone (carnet#1953). The consent stays Garmin's: it
+/// covers none of those backends ([`consent_key`]).
 pub fn offered_at_connect(backend: &str) -> impl Iterator<Item = &'static str> + '_ {
     PROVIDER_NOTICES
         .iter()
-        .filter(move |notice| notice.at_connect == AtConnect::Offered && notice.covers(backend))
+        .filter(move |notice| {
+            notice.at_connect == AtConnect::Offered
+                && (notice.covers(backend) || notice.connects_relay(backend))
+        })
         .map(|notice| notice.backend)
+}
+
+/// Whether a connect to `backend` offers boxes for another provider's recordings.
+///
+/// The boxes are about recordings that reach Dravr through `backend`, as a
+/// relay, so a surface words them as such.
+#[must_use]
+pub fn offered_as_relay(backend: &str) -> bool {
+    PROVIDER_NOTICES.iter().any(|notice| {
+        notice.at_connect == AtConnect::Offered
+            && !notice.covers(backend)
+            && notice.connects_relay(backend)
+    })
 }
 
 /// The consent class of the athlete's T2 records.
@@ -317,10 +456,98 @@ pub fn provider_terms_version(backend: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ai_consent_backends, consent_key, offered_at_connect, provider_notice, AtConnect,
-        NoticeKind, ProviderNotice, GARMIN, GARMIN_WORKOUT_TRANSFER, SCIOTTE_COROS, SCIOTTE_GARMIN,
-        SCIOTTE_TRAININGPEAKS, SENSITIVE_T2, WHOOP,
+        ai_consent_backends, consent_key, consent_relays, offered_as_relay, offered_at_connect,
+        provider_notice, relayed_recording_consent, relays_recordings, AtConnect, NoticeKind,
+        ProviderNotice, GARMIN, GARMIN_WORKOUT_TRANSFER, INTERVALS_ICU, PROVIDER_NOTICES, SCIOTTE,
+        SCIOTTE_COROS, SCIOTTE_GARMIN, SCIOTTE_TRAININGPEAKS, SENSITIVE_T2, STRAVA, TRAININGPEAKS,
+        WHOOP,
     };
+
+    const FORERUNNER: Option<&str> = Some("Garmin Forerunner 965");
+
+    #[test]
+    fn the_garmin_ai_consent_reaches_what_intervals_strava_and_trainingpeaks_relay() {
+        for backend in [GARMIN, SCIOTTE_GARMIN] {
+            assert_eq!(
+                consent_relays(backend, NoticeKind::AiConsent),
+                [INTERVALS_ICU, STRAVA, TRAININGPEAKS],
+                "bug: the Garmin AI consent asked of {backend} names other relays"
+            );
+            assert!(
+                consent_relays(backend, NoticeKind::TransferConsent).is_empty(),
+                "a transfer to Garmin needs a Garmin connection, whatever relays its recordings"
+            );
+        }
+        for notice in PROVIDER_NOTICES {
+            if notice.backend != GARMIN || notice.kind != NoticeKind::AiConsent {
+                assert!(
+                    notice.relayed_by.is_empty(),
+                    "bug: {} names relays, but relayed recordings are identified by a Garmin device alone",
+                    notice.backend
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_garmin_watchs_recording_answers_to_the_garmin_consent_through_any_relay() {
+        // (provider, source) as each relay stamps its items: a session read
+        // names the service it read as `source`.
+        for (provider, source) in [
+            (INTERVALS_ICU, None),
+            (INTERVALS_ICU, Some(STRAVA)),
+            (STRAVA, None),
+            (SCIOTTE, Some(STRAVA)),
+            (SCIOTTE, Some(TRAININGPEAKS)),
+        ] {
+            assert!(
+                relays_recordings(provider, source),
+                "bug: {provider}/{source:?} is not read as a relay of Garmin recordings"
+            );
+            assert_eq!(
+                relayed_recording_consent(provider, source, FORERUNNER),
+                Some(GARMIN),
+                "bug: a Garmin watch's recording from {provider}/{source:?} reaches a model without Garmin's consent"
+            );
+            assert_eq!(
+                relayed_recording_consent(provider, source, Some("Wahoo ELEMNT ROAM")),
+                None,
+                "bug: another device's recording from {provider}/{source:?} answers to Garmin's consent"
+            );
+            assert_eq!(
+                relayed_recording_consent(provider, source, None),
+                None,
+                "a recording naming no device answers to its relay alone"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_relays_garmin_recording_answers_through_its_device() {
+        for (provider, source) in [
+            (GARMIN, None),
+            (SCIOTTE, Some(GARMIN)),
+            (INTERVALS_ICU, Some(GARMIN)),
+            ("wahoo", None),
+            ("coros", None),
+            ("upload", None),
+            (SCIOTTE, None),
+        ] {
+            assert_eq!(
+                relayed_recording_consent(provider, source, FORERUNNER),
+                None,
+                "{provider}/{source:?} answers to Garmin's consent by its provider or source, or is no relay"
+            );
+        }
+        assert!(
+            !relays_recordings(SCIOTTE, Some(GARMIN)),
+            "the Garmin sign-in is Garmin, not a relay"
+        );
+        assert!(
+            !relays_recordings(WHOOP, None),
+            "WHOOP relays no recordings"
+        );
+    }
 
     #[test]
     fn one_garmin_ai_consent_covers_the_api_and_the_sign_in() {
@@ -377,8 +604,15 @@ mod tests {
                 Some(AtConnect::Required),
                 "bug: a connect to {key} no longer waits for its notice"
             );
+        }
+        for key in [WHOOP, SCIOTTE_COROS] {
             assert_eq!(offered_at_connect(key).count(), 0, "{key} offers no box");
         }
+        assert_eq!(
+            offered_at_connect(SCIOTTE_TRAININGPEAKS).collect::<Vec<_>>(),
+            vec![GARMIN],
+            "the TrainingPeaks sign-in offers the Garmin AI box beside the notice it waits for"
+        );
         assert_eq!(
             consent_key(SENSITIVE_T2, NoticeKind::AiConsent),
             Some(SENSITIVE_T2),
@@ -388,6 +622,44 @@ mod tests {
             consent_key("strava", NoticeKind::AiConsent),
             None,
             "bug: Strava asks for an AI consent"
+        );
+    }
+
+    #[test]
+    fn a_relay_connect_offers_the_garmin_ai_box_alone() {
+        for backend in [INTERVALS_ICU, STRAVA, SCIOTTE, SCIOTTE_TRAININGPEAKS] {
+            assert_eq!(
+                offered_at_connect(backend).collect::<Vec<_>>(),
+                vec![GARMIN],
+                "bug: a connect to {backend} does not offer the Garmin AI box alone"
+            );
+            assert!(
+                offered_as_relay(backend),
+                "bug: a connect to {backend} words the box as Garmin's own connect"
+            );
+        }
+        assert_eq!(
+            offered_at_connect(STRAVA).collect::<Vec<_>>(),
+            offered_at_connect(SCIOTTE).collect::<Vec<_>>(),
+            "bug: the picker's Strava card shows the sign-in's boxes but may start the OAuth"
+        );
+        for backend in [GARMIN, SCIOTTE_GARMIN] {
+            assert_eq!(
+                offered_at_connect(backend).collect::<Vec<_>>(),
+                vec![GARMIN, GARMIN_WORKOUT_TRANSFER],
+                "bug: a connect to {backend} lost one of Garmin's two boxes"
+            );
+        }
+        for backend in [GARMIN, SCIOTTE_GARMIN, WHOOP, SCIOTTE_COROS] {
+            assert!(
+                !offered_as_relay(backend),
+                "bug: a connect to {backend} is worded as a relay's"
+            );
+        }
+        assert_eq!(
+            consent_key(STRAVA, NoticeKind::AiConsent),
+            None,
+            "bug: offering the box made Strava's own data answer to Garmin's consent"
         );
     }
 }

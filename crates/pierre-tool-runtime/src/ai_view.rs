@@ -35,14 +35,24 @@ pub(crate) const UNAVAILABLE_HERE_KEY: &str = "_unavailable_over_this_interface"
 /// Dravr's members (carnet#1170).
 pub(crate) const NOT_IN_GROUP_CHAT_KEY: &str = "_not_shown_in_this_group_chat";
 
+/// The web app's privacy settings under `frontend_url`, where the athlete
+/// gives or withdraws each consent to AI use of their data (carnet#1953).
+#[must_use]
+pub(crate) fn privacy_settings_page(frontend_url: &str) -> String {
+    format!("{}/#settings/privacy", frontend_url.trim_end_matches('/'))
+}
+
 /// Filter every provider item left in a tool's structured result for the
 /// gates `exposure` names, and add a note for each kind of hold-back — here or
 /// in the tool's reads (`read_side`). Nothing happens when no gate applies.
+/// `settings_link` is the caller's own privacy settings, which the withheld
+/// note hands the model where a setting lifts what was held.
 pub(crate) fn withhold_from_caller(
     lookup: &dyn ProviderTerms,
     response: &mut UniversalResponse,
     read_side: Withheld,
     exposure: Option<Exposure>,
+    settings_link: Option<&str>,
 ) {
     let Some(exposure) = exposure else {
         return;
@@ -53,7 +63,7 @@ pub(crate) fn withhold_from_caller(
     }
     let mut notes = Map::new();
     if withheld.from_model() && exposure.to_model {
-        notes.insert(WITHHELD_KEY.to_owned(), withheld.to_note());
+        notes.insert(WITHHELD_KEY.to_owned(), withheld.to_note(settings_link));
     }
     if withheld.off_interface > 0 {
         notes.insert(
@@ -109,7 +119,7 @@ mod tests {
 
     use super::*;
     use dravr_tronc::dates::Timestamp;
-    use pierre_core::ai_policy::SourcePolicy;
+    use pierre_core::ai_policy::{SourcePolicy, WithConsent};
     use pierre_core::models::{Activity, ActivityBuilder, SportType};
     use pierre_core::transport::{Transport, TransportPolicy};
     use pierre_providers::ai_scope::{
@@ -201,7 +211,7 @@ mod tests {
         .await;
 
         let mut response = response(json!({ "activity_list": "1 ride" }));
-        withhold_from_caller(&Lookup, &mut response, read_side, Some(MODEL));
+        withhold_from_caller(&Lookup, &mut response, read_side, Some(MODEL), None);
         let result = response.result.as_ref().unwrap();
         let note = &result[WITHHELD_KEY];
         assert_eq!(note["items_dropped"], 1);
@@ -230,6 +240,7 @@ mod tests {
             &mut response,
             read_side,
             result_exposure(Some(Transport::McpHttp), false),
+            None,
         );
         let result = response.result.expect("a result");
         assert_eq!(result["activities"], json!([]));
@@ -278,7 +289,7 @@ mod tests {
         let mut payload = response(json!([{ "provider": "nolio", "source": "zepp" }]));
         let exposure = for_display(async { result_exposure(Some(Transport::WebApp), false) }).await;
         assert_eq!(exposure, None, "a first-party chart crosses no gate");
-        withhold_from_caller(&Lookup, &mut payload, withheld, exposure);
+        withhold_from_caller(&Lookup, &mut payload, withheld, exposure, None);
         assert_eq!(
             payload.result,
             Some(json!([{ "provider": "nolio", "source": "zepp" }]))
@@ -286,7 +297,7 @@ mod tests {
 
         let mut external = response(json!([{ "provider": "nolio", "source": "zepp" }]));
         let exposure = for_display(async { result_exposure(Some(Transport::A2a), false) }).await;
-        withhold_from_caller(&Lookup, &mut external, Withheld::default(), exposure);
+        withhold_from_caller(&Lookup, &mut external, Withheld::default(), exposure, None);
         let result = external.result.expect("a result");
         assert_eq!(result["result"], json!([]));
         assert_eq!(result[UNAVAILABLE_HERE_KEY]["items_unavailable"], 1);
@@ -297,7 +308,13 @@ mod tests {
         let mut payload = response(json!([
             { "provider": "whoop", "recovery_score": 40.0, "hrv_ms": 60.0 }
         ]));
-        withhold_from_caller(&Lookup, &mut payload, Withheld::default(), Some(MODEL));
+        withhold_from_caller(
+            &Lookup,
+            &mut payload,
+            Withheld::default(),
+            Some(MODEL),
+            None,
+        );
         let result = payload.result.expect("a result");
         assert_eq!(
             result["result"],
@@ -316,8 +333,48 @@ mod tests {
             &mut payload,
             Withheld::default(),
             Some(EXTERNAL_MODEL),
+            None,
         );
         assert_eq!(payload.result, Some(original));
         assert!(payload.metadata.is_none());
+    }
+
+    #[test]
+    fn a_missing_consent_hands_the_model_the_callers_privacy_settings() {
+        let link = privacy_settings_page("https://app.dravr.ai/");
+        assert_eq!(
+            link, "https://app.dravr.ai/#settings/privacy",
+            "bug: a frontend URL's trailing slash doubles in the settings link"
+        );
+        let withheld = BTreeSet::from(["whoop".to_owned()]);
+        let consents = WithConsent {
+            terms: &Lookup,
+            withheld: &withheld,
+        };
+        let mut payload =
+            response(json!({ "recovery": [{ "provider": "whoop", "hrv_ms": 60.0 }] }));
+        withhold_from_caller(
+            &consents,
+            &mut payload,
+            Withheld::default(),
+            Some(MODEL),
+            Some(&link),
+        );
+        let result = payload.result.expect("a result");
+        let note = &result[WITHHELD_KEY];
+        assert_eq!(
+            note["reasons"],
+            json!(["consent_missing"]),
+            "bug: a missing consent must not read as provider terms: {note}"
+        );
+        assert_eq!(
+            note["consent_missing"],
+            json!(["whoop"]),
+            "bug: the note does not name the consent the athlete has not given: {note}"
+        );
+        assert_eq!(
+            note["settings_link"], link,
+            "bug: the model must get the link to the setting it names: {note}"
+        );
     }
 }

@@ -4,15 +4,15 @@
 // ABOUTME: Link modal for the Intervals.icu provider — the authorization when offered, and the athlete id + API key form, which says when a key replaces the authorization
 // ABOUTME: The key form is the coach's path (only a key reads coached athletes); the server validates the pair live before storing
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { providersApi } from '../services/api';
 import { useTranslation } from '@pierre/i18n';
 import { describeApiError, importTombstoneRefusal, type ImportTombstoneRefusal } from '@pierre/ui-logic';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
-import { useDialog } from '../hooks/useDialog';
-import { ALERT_TONE, BADGE_TONE, RevealButton } from './ui';
+import { Alert, BADGE_TONE, Button, Input, Modal, RevealButton } from './ui';
 import ProviderTombstoneNotice from './ProviderTombstoneNotice';
 import { coachPlatformName } from '@pierre/shared-constants';
+import { offeredConsents } from '../utils/oauthReturn';
 
 interface IntervalsIcuLinkModalProps {
   isOpen: boolean;
@@ -32,33 +32,46 @@ interface IntervalsIcuLinkModalProps {
    * so before it is submitted (`intervalsKeyReplacesAuthorization`).
    */
   replacesAuthorization: boolean;
+  /**
+   * The offered consents the athlete ticked before the modal opened
+   * (`ConnectConsentDialog`): Garmin's AI use, for the Garmin watch's
+   * workouts Intervals.icu relays (carnet#1953). A key linked here carries
+   * them; the authorization carries them through `onAuthorize`.
+   */
+  consents?: readonly string[];
 }
+
+/** No offered consent ticked. */
+const NO_CONSENTS: readonly string[] = [];
+
+/** How long the linked confirmation stays before the parent takes over and refetches. */
+const LINKED_HOLD_MS = 1200;
 
 /** What the modal shows: the choice of the two paths, or the key form. */
 type LinkView = 'choose' | 'key';
 
-// AppError serialises as { code, message, ... }; some in-band errors expose
-// { error }. Prefer message, then error, then the raw error as a last resort.
+/**
+ * The account a key linked, as the server named it: its name, else its id.
+ * `null` when it named neither, and the confirmation names no account.
+ */
+type LinkedAccount = { name: string | null };
+
 export default function IntervalsIcuLinkModal({
   isOpen,
   onClose,
   onConnected,
   onAuthorize,
   replacesAuthorization,
+  consents = NO_CONSENTS,
 }: IntervalsIcuLinkModalProps) {
   const { t } = useTranslation();
   const online = useOnlineStatus();
-  // This overlay renders its own chrome instead of composing <Modal>, so it
-  // carried none of the dialog contract: no role, no Escape, no scroll lock,
-  // and Tab walked straight out into the page behind an API-key form.
-  const titleId = useId();
-  const { containerRef } = useDialog({ open: isOpen, onClose });
   const [athleteId, setAthleteId] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [linked, setLinked] = useState<LinkedAccount | null>(null);
   // The account belonged to a deleted Dravr account: the refusal names its
   // tombstone, which the athlete may clear to link it again.
   const [tombstone, setTombstone] = useState<ImportTombstoneRefusal | null>(null);
@@ -73,13 +86,11 @@ export default function IntervalsIcuLinkModal({
       setShowKey(false);
       setIsLoading(false);
       setError(null);
-      setSuccess(null);
+      setLinked(null);
       setTombstone(null);
       setView(offersAuthorize ? 'choose' : 'key');
     }
   }, [isOpen, offersAuthorize]);
-
-  if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,11 +106,11 @@ export default function IntervalsIcuLinkModal({
       const result = await providersApi.linkIntervalsIcu({
         athlete_id: athleteId.trim(),
         api_key: apiKey.trim(),
+        ...offeredConsents(consents),
       });
-      const name = result.athlete?.name || result.athlete?.id || 'your account';
-      setSuccess(`Connected ${name}`);
+      setLinked({ name: result.athlete?.name || result.athlete?.id || null });
       // Brief confirmation, then hand control back to the parent (which refetches).
-      setTimeout(onConnected, 1200);
+      setTimeout(onConnected, LINKED_HOLD_MS);
     } catch (err) {
       const refusal = importTombstoneRefusal(err);
       if (refusal) {
@@ -112,177 +123,145 @@ export default function IntervalsIcuLinkModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
+    // A stray tap beside the dialog never drops a half-typed key: it closes
+    // from its close button and Escape only, as it always has.
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t('shell.intervalsConnectTitle')}
+      size="md"
+      closeOnOverlayClick={false}
     >
-      <div
-        ref={containerRef}
-        tabIndex={-1}
-        className="bg-surface-container-highest rounded-2xl border ghost-border max-w-md w-full mx-4 overflow-hidden"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b ghost-border">
-          <div className="flex items-center gap-3">
-            {/* Intervals.icu brand colours, not Boreal tokens. This is the
-                provider mark next to its name; recolouring it would
-                misrepresent which service is being connected. */}
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center flex-shrink-0">
-              <svg className="w-4 h-4 text-on-surface" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M3 13h4l3 7 4-14 3 7h4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </div>
-            <div>
-              <h2 id={titleId} className="text-lg font-semibold text-on-surface">{t('shell.intervalsConnectTitle')}</h2>
-              {view === 'key' && (
-                <p className="text-xs text-on-surface/50">{t('shell.intervalsApiKeyHint')}</p>
-              )}
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-lg hover:bg-surface-container text-on-surface/60 hover:text-on-surface transition-colors"
-            title={t('common.close')}
-            aria-label={t('shell.intervalsCloseModalAria')}
+      {linked ? (
+        <div className="flex flex-col items-center gap-3 py-4 text-center">
+          <div
+            aria-hidden="true"
+            className={`${BADGE_TONE.success.tone} flex h-12 w-12 items-center justify-center rounded-full`}
           >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+            <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
             </svg>
-          </button>
+          </div>
+          {/* The athlete's name can be anything Intervals.icu holds: long, or
+              one unbroken word, so it wraps rather than widening the dialog. */}
+          <p role="status" className="max-w-full break-words font-medium text-on-surface" data-testid="intervals-linked">
+            {linked.name
+              ? t('shell.intervalsConnectedAs', { name: linked.name })
+              : t('shell.intervalsConnected')}
+          </p>
         </div>
-
-        <div className="p-6">
-          {success ? (
-            <div className="flex flex-col items-center gap-3 py-4 text-center">
-              <div className={`${BADGE_TONE.success.tone} w-12 h-12 rounded-full flex items-center justify-center`}>
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                </svg>
-              </div>
-              <p className="text-on-surface font-medium">{success}</p>
-            </div>
-          ) : tombstone ? (
-            <ProviderTombstoneNotice
-              refusal={tombstone}
-              providerName={coachPlatformName('intervals_icu')}
-              onCleared={() => {
-                setTombstone(null);
-                void link();
-              }}
-            />
-          ) : view === 'choose' && onAuthorize ? (
-            <div className="space-y-4" data-testid="intervals-authorize-choice">
-              <p className="text-sm text-on-surface-variant leading-snug">
-                {t('shell.intervalsAuthorizeHint')}
-              </p>
-              <button
-                type="button"
-                onClick={onAuthorize}
-                disabled={!online}
-                className="w-full py-3 bg-primary rounded-lg text-on-primary font-medium hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
-                data-testid="intervals-authorize"
-              >
-                {t('shell.intervalsAuthorizeAction')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setView('key')}
-                className="w-full py-2 text-sm font-medium text-primary hover:text-primary-hover transition-colors"
-                data-testid="intervals-use-api-key"
-              >
-                {t('shell.intervalsCoachKeyAction')}
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {offersAuthorize && (
-                <button
-                  type="button"
-                  onClick={() => setView('choose')}
-                  className="text-sm font-medium text-primary hover:text-primary-hover transition-colors"
-                  data-testid="intervals-back-to-authorize"
-                >
-                  {t('common.back')}
-                </button>
-              )}
-              {replacesAuthorization && (
-                <p
-                  role="note"
-                  className={`${ALERT_TONE.warning.tone} text-sm leading-snug border rounded-lg px-3 py-2`}
-                  data-testid="intervals-key-replaces-authorization"
-                >
-                  {t('shell.intervalsKeyReplacesAuthorization')}
-                </p>
-              )}
-              <p className="text-sm text-on-surface-variant leading-snug">
-                {t('shell.intervalsCredentialsHelp')}
-              </p>
-              <p className="text-sm text-on-surface-variant leading-snug">
-                {t('shell.intervalsCoachKeyHelp')}
-              </p>
-
-              <div>
-                <label htmlFor="intervals-athlete-id" className="block text-sm text-on-surface/60 mb-1.5">
-                  {t('shell.intervalsAthleteId')}
-                </label>
-                <input
-                  id="intervals-athlete-id"
-                  type="text"
-                  placeholder="i123456"
-                  value={athleteId}
-                  onChange={(e) => setAthleteId(e.target.value)}
-                  className="input-glass w-full"
-                  required
-                  autoFocus
-                  autoComplete="off"
-                  name="athlete_id"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="intervals-api-key" className="block text-sm text-on-surface/60 mb-1.5">
-                  {t('shell.intervalsApiKeyLabel')}
-                </label>
-                <div className="relative">
-                  <input
-                    id="intervals-api-key"
-                    type={showKey ? 'text' : 'password'}
-                    placeholder={t('shell.intervalsApiKeyPlaceholder')}
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    className="input-glass w-full pr-10"
-                    required
-                    autoComplete="off"
-                    name="api_key"
-                  />
-                  <RevealButton
-                    revealed={showKey}
-                    onToggle={() => setShowKey(!showKey)}
-                    label={showKey ? t('shell.intervalsHideApiKey') : t('shell.intervalsShowApiKey')}
-                    inField
-                  />
-                </div>
-              </div>
-
-              {error && (
-                <p className={`${ALERT_TONE.error.tone} text-sm border rounded-lg px-3 py-2`}>
-                  {error}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={isLoading || !athleteId.trim() || !apiKey.trim()}
-                className="w-full py-3 bg-primary rounded-lg text-on-primary font-medium /40 hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
-              >
-                {isLoading ? t('shell.intervalsVerifying') : t('shell.intervalsConnectAction')}
-              </button>
-            </form>
+      ) : tombstone ? (
+        <ProviderTombstoneNotice
+          refusal={tombstone}
+          providerName={coachPlatformName('intervals_icu')}
+          onCleared={() => {
+            setTombstone(null);
+            void link();
+          }}
+        />
+      ) : view === 'choose' && onAuthorize ? (
+        <div className="space-y-4" data-testid="intervals-authorize-choice">
+          <p className="text-sm leading-relaxed text-on-surface-variant">{t('shell.intervalsAuthorizeHint')}</p>
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            onClick={onAuthorize}
+            disabled={!online}
+            data-testid="intervals-authorize"
+          >
+            {t('shell.intervalsAuthorizeAction')}
+          </Button>
+          <Button
+            variant="tertiary"
+            className="w-full"
+            onClick={() => setView('key')}
+            data-testid="intervals-use-api-key"
+          >
+            {t('shell.intervalsCoachKeyAction')}
+          </Button>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {offersAuthorize && (
+            <Button
+              variant="tertiary"
+              size="sm"
+              onClick={() => setView('choose')}
+              data-testid="intervals-back-to-authorize"
+            >
+              {t('common.back')}
+            </Button>
           )}
-        </div>
-      </div>
-    </div>
+          {replacesAuthorization && (
+            <Alert
+              tone="warning"
+              role="note"
+              className="text-sm leading-snug"
+              data-testid="intervals-key-replaces-authorization"
+            >
+              {t('shell.intervalsKeyReplacesAuthorization')}
+            </Alert>
+          )}
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-on-surface">{t('shell.intervalsApiKeyHint')}</p>
+            <p className="text-sm leading-relaxed text-on-surface-variant">{t('shell.intervalsCredentialsHelp')}</p>
+            <p className="text-sm leading-relaxed text-on-surface-variant">{t('shell.intervalsCoachKeyHelp')}</p>
+          </div>
+
+          <Input
+            id="intervals-athlete-id"
+            label={t('shell.intervalsAthleteId')}
+            type="text"
+            placeholder="i123456"
+            value={athleteId}
+            onChange={(e) => setAthleteId(e.target.value)}
+            required
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            autoCapitalize="none"
+            name="athlete_id"
+          />
+
+          <Input
+            id="intervals-api-key"
+            label={t('shell.intervalsApiKeyLabel')}
+            type={showKey ? 'text' : 'password'}
+            placeholder={t('shell.intervalsApiKeyPlaceholder')}
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            required
+            autoComplete="off"
+            spellCheck={false}
+            autoCapitalize="none"
+            name="api_key"
+            rightIcon={
+              <RevealButton
+                revealed={showKey}
+                onToggle={() => setShowKey(!showKey)}
+                label={showKey ? t('shell.intervalsHideApiKey') : t('shell.intervalsShowApiKey')}
+              />
+            }
+          />
+
+          {error && (
+            <Alert tone="error" role="alert" className="text-sm">
+              {error}
+            </Alert>
+          )}
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            className="w-full"
+            disabled={isLoading || !athleteId.trim() || !apiKey.trim()}
+          >
+            {isLoading ? t('shell.intervalsVerifying') : t('shell.intervalsConnectAction')}
+          </Button>
+        </form>
+      )}
+    </Modal>
   );
 }

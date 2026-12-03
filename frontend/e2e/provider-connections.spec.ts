@@ -34,6 +34,8 @@ const mockProviders = {
       needs_reauth: false,
       capabilities: ['activities', 'sleep', 'health'],
       consent_required: false,
+      // Garmin's two boxes, which the server serves while neither is given (carnet#1953).
+      connect_consents: { keys: ['garmin', 'garmin_workout_transfer'], as_relay: false },
     },
     {
       provider: 'synthetic',

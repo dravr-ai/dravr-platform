@@ -1044,7 +1044,16 @@ impl UniversalExecutor {
         // each provider's terms are enforced here once: the AI policies for a
         // model (carnet#723) and the transport gate for an external caller
         // (carnet#724) — the backstop for structured items a read path left,
-        // plus the notes saying what was held back.
+        // plus the notes saying what was held back. The note links the
+        // caller's own privacy settings, so only a note about their consents.
+        let own_consents = subject.is_none() && !read_another_person;
+        let settings_link = self
+            .resources
+            .config()
+            .frontend_url
+            .as_deref()
+            .filter(|_| own_consents)
+            .map(ai_view::privacy_settings_page);
         ai_view::withhold_from_caller(
             &WithConsent {
                 terms: self.resources.provider_registry().as_ref(),
@@ -1053,6 +1062,7 @@ impl UniversalExecutor {
             &mut universal,
             held_back,
             ai_scope::result_exposure(transport, group_chat),
+            settings_link.as_deref(),
         );
         // The caller writes its own reply from this result, and Dravr's claim
         // checker never sees that reply. A result that served the athlete's

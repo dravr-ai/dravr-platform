@@ -37,9 +37,11 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::hosted_page::{locale_for_claims, success_page_locale, PageStrings};
+use crate::oauth::compute_providers_status;
 use crate::sciotte_hosted_templates;
 use crate::short_link::preferred_locale;
 use crate::AuthRoutesContext;
+use pierre_core::constants::oauth_providers::offered_at_connect;
 use pierre_middleware::provider_link_token::{
     mint_signin_session_token, verify_link_token, ProviderLinkTokenClaims,
 };
@@ -177,15 +179,18 @@ pub(crate) async fn handle_sciotte_hosted_login_page(
     // A provider whose exposure notice is in force for this account asks for
     // it until the account has accepted its current version. An unreadable
     // acceptance asks again: the login refuses without it. Ids the token
-    // cannot name leave the page to the login, which re-checks with its own.
+    // cannot name leave the page to the login, which re-checks with its own,
+    // and offer every box: asking twice costs a tap, never asking costs the
+    // consent.
     let backend = SciotteTarget::from_target_param(target).provider_name();
     let ids = (Uuid::parse_str(&claims.sub), Uuid::parse_str(&claims.tid));
     let strings = PageStrings::new(&resources.messaging_strings, locale);
-    let consent_required = match ids {
-        (Ok(user_id), Ok(tenant_id)) => {
-            asks_for_notice(&resources.repos, tenant_id, user_id, backend).await
-        }
-        _ => false,
+    let (consent_required, consents) = match ids {
+        (Ok(user_id), Ok(tenant_id)) => (
+            asks_for_notice(&resources.repos, tenant_id, user_id, backend).await,
+            pending_consents(&resources, user_id, tenant_id, strings.locale(), backend).await,
+        ),
+        _ => (false, every_offered_box(backend)),
     };
 
     Html(sciotte_hosted_templates::render_login_page(
@@ -194,8 +199,47 @@ pub(crate) async fn handle_sciotte_hosted_login_page(
         target,
         &claims.channel,
         consent_required,
+        &consents,
     ))
     .into_response()
+}
+
+/// The boxes a sign-in to `backend` still offers the athlete, by key.
+///
+/// The `connect_consents` of the athlete's card for `backend`, as
+/// `/api/providers` serves it, so the page and the app ask the same boxes:
+/// none for a connected card (a reconnect asks nothing) or once every consent
+/// it offers is given (carnet#1953). Cards that cannot be read offer every box
+/// the connect offers.
+async fn pending_consents(
+    resources: &AuthRoutesContext,
+    user_id: Uuid,
+    tenant_id: Uuid,
+    locale: &str,
+    backend: &str,
+) -> Vec<String> {
+    match compute_providers_status(resources, user_id, Some(tenant_id), locale).await {
+        Ok(status) => status
+            .providers
+            .into_iter()
+            .find(|card| card.provider == backend)
+            .and_then(|card| card.connect_consents)
+            .map_or_default(|offer| offer.keys),
+        Err(e) => {
+            warn!(
+                user_id = %user_id,
+                backend,
+                error = %e,
+                "Hosted sign-in: could not read the athlete's cards; offering every box"
+            );
+            every_offered_box(backend)
+        }
+    }
+}
+
+/// Every box a connect to `backend` offers, by key.
+fn every_offered_box(backend: &str) -> Vec<String> {
+    offered_at_connect(backend).map(str::to_owned).collect()
 }
 
 /// GET `/providers/signin/success`

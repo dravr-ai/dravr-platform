@@ -17,10 +17,11 @@ use crate::ai_policy::SourceClass;
 mod notices;
 
 pub use notices::{
-    ai_consent_backends, consent_key, is_consent_class, offered_at_connect, provider_notice,
-    provider_terms_version, sensitive_display_name, AtConnect, NoticeAudience, NoticeKind,
-    ProviderNotice, CONSENT_CLASSES, GARMIN_PRIVACY_URL, GARMIN_WORKOUT_TRANSFER, PROVIDER_NOTICES,
-    SENSITIVE_T2, SENSITIVE_T3,
+    ai_consent_backends, consent_key, consent_relay_of, consent_relays, is_consent_class,
+    offered_as_relay, offered_at_connect, provider_notice, provider_terms_version,
+    relayed_recording_consent, relays_recordings, sensitive_display_name, AtConnect,
+    NoticeAudience, NoticeKind, ProviderNotice, CONSENT_CLASSES, GARMIN_PRIVACY_URL,
+    GARMIN_WORKOUT_TRANSFER, PROVIDER_NOTICES, SENSITIVE_T2, SENSITIVE_T3,
 };
 
 /// Strava fitness provider identifier

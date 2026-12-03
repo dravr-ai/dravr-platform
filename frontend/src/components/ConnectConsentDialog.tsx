@@ -1,18 +1,26 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The consents a connect offers without requiring them (Garmin's AI use and workout transfer), asked before it starts
+// ABOUTME: The consents a connect offers without requiring them (Garmin's AI use and workout transfer, a relay's Garmin AI use), asked before it starts
 // ABOUTME: Every box starts unticked and Continue is never held: the connect goes through with none, carrying the ticked keys
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from '@pierre/i18n';
-import { GARMIN_CONSENT_KEYS, type ConnectConsent } from '@pierre/shared-constants';
-import { Button, Checkbox, Modal, ModalActions } from './ui';
+import { GARMIN_CONSENT_KEYS, type ConnectConsent, type ConnectConsentCopy } from '@pierre/shared-constants';
+import type { ConsentAudience } from '../utils/pendingConnectConsents';
+import ConnectConsentFields from './ConnectConsentFields';
+import { Button, Modal, ModalActions } from './ui';
 
 interface ConnectConsentDialogProps {
   open: boolean;
-  /** The boxes the connect offers (`connectConsentsFor`). */
+  /** The boxes the connect offers, as the card serves them (`connectConsentBoxes`). */
   consents: readonly ConnectConsent[];
+  /** The title, intro and coach note around the boxes (`connectConsentCopy`). */
+  copy: ConnectConsentCopy;
+  /** The service being connected, as the copy's `{{provider}}` names it. */
+  providerName: string;
+  /** Who is connecting: a coach also reads the copy's coach note, when it has one. */
+  audience?: ConsentAudience;
   onCancel: () => void;
   /**
    * The athlete continued, with the keys of the boxes they ticked — none is
@@ -23,10 +31,19 @@ interface ConnectConsentDialogProps {
 }
 
 /**
- * Asks the consents a connect offers (carnet#1157, carnet#1390): one unticked
+ * Asks the consents a connect offers (carnet#1157, carnet#1390, carnet#1953):
+ * the copy's title as the dialog's, then `ConnectConsentFields`, one unticked
  * box per consent with its hint and, when it has one, the policy it links to.
  */
-export default function ConnectConsentDialog({ open, consents, onCancel, onContinue }: ConnectConsentDialogProps) {
+export default function ConnectConsentDialog({
+  open,
+  consents,
+  copy,
+  providerName,
+  audience,
+  onCancel,
+  onContinue,
+}: ConnectConsentDialogProps) {
   const { t } = useTranslation();
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
 
@@ -44,34 +61,16 @@ export default function ConnectConsentDialog({ open, consents, onCancel, onConti
     });
 
   return (
-    <Modal isOpen={open} onClose={onCancel} title={t(GARMIN_CONSENT_KEYS.title)} size="md">
-      <p className="text-sm text-on-surface-variant leading-relaxed mb-4">{t(GARMIN_CONSENT_KEYS.intro)}</p>
-      <ul className="space-y-4 mb-2" data-testid="connect-consent-list">
-        {consents.map((consent) => (
-          <li key={consent.key}>
-            <Checkbox
-              id={`connect-consent-${consent.key}`}
-              data-testid={`connect-consent-${consent.key}`}
-              label={t(consent.labelKey)}
-              description={t(consent.hintKey)}
-              checked={ticked.has(consent.key)}
-              onChange={(e) => toggle(consent.key, e.target.checked)}
-            />
-            {consent.linkUrl && (
-              <a
-                href={consent.linkUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ml-7 mt-1 inline-block text-xs font-medium text-primary underline hover:text-primary-hover"
-                data-testid={`connect-consent-link-${consent.key}`}
-              >
-                {consent.linkKey ? t(consent.linkKey) : consent.linkUrl}
-              </a>
-            )}
-          </li>
-        ))}
-      </ul>
-      <ModalActions>
+    <Modal isOpen={open} onClose={onCancel} title={t(copy.titleKey, { provider: providerName })} size="md">
+      <ConnectConsentFields
+        consents={consents}
+        copy={copy}
+        providerName={providerName}
+        audience={audience}
+        ticked={ticked}
+        onToggle={toggle}
+      />
+      <ModalActions className="mt-6">
         <Button variant="secondary" onClick={onCancel}>
           {t('common.cancel')}
         </Button>

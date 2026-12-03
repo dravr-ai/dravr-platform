@@ -1,0 +1,13 @@
+<!-- ABOUTME: Garmin's AI consent as one unticked box at a relay's connect (intervals.icu, Strava, TrainingPeaks), spliced into the hosted connect and sign-in pages -->
+<!-- ABOUTME: A neutral frame marked Optional, named by its title, the relay's name in its copy; the connect goes through with the box unticked -->
+<div class="scopes connect-consents" role="group" aria-labelledby="{{BLOCK_ID}}-title {{BLOCK_ID}}-optional" data-relay="{{RELAY}}"{{CONNECT_CONSENTS_HIDDEN}}>
+    <div class="consent-head">
+        <h2 class="consent-title" id="{{BLOCK_ID}}-title">{{RELAY_TITLE}}</h2>
+        <span class="consent-optional" id="{{BLOCK_ID}}-optional">{{t:providers.connectConsent.optional}}</span>
+    </div>
+    <p class="consent-intro">{{RELAY_INTRO}}</p>
+    <div class="consent-option"{{AI_OPTION_HIDDEN}}>
+        <label class="check"><input type="checkbox" data-consent-key="{{GARMIN_AI_CONSENT_KEY}}" aria-describedby="{{BLOCK_ID}}-ai-hint"> <span>{{t:providers.garminConsent.aiLabel}}</span></label>
+        <p class="consent-hint" id="{{BLOCK_ID}}-ai-hint">{{t:providers.garminRelayConsent.aiHint}}</p>
+    </div>
+</div>

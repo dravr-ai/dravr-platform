@@ -35,12 +35,40 @@ interface ChoiceProps {
 
 export interface CheckboxProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'size'>,
-    ChoiceProps {}
+    ChoiceProps {
+  /**
+   * Keeps the description out of the box's accessible name: the box is named
+   * by its label alone (`aria-labelledby`) and described by the description,
+   * which takes this id (`aria-describedby`). The description stays inside
+   * the label, so a tap on it still toggles the box. Without it the label
+   * element names the box, and its name runs on into the description.
+   */
+  descriptionId?: string;
+  /** The description's size and ink, when it is more than a caption. Defaults to the caption voice. */
+  descriptionClassName?: string;
+}
+
+const DESCRIPTION_VOICE = 'text-xs text-outline mt-0.5';
 
 export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
-  ({ label, labelClassName = 'text-on-surface', description, error, className = '', id, disabled, ...props }, ref) => {
+  (
+    {
+      label,
+      labelClassName = 'text-on-surface',
+      description,
+      descriptionId,
+      descriptionClassName = DESCRIPTION_VOICE,
+      error,
+      className = '',
+      id,
+      disabled,
+      ...props
+    },
+    ref,
+  ) => {
     const reactId = useId();
     const inputId = id || reactId;
+    const labelId = descriptionId ? `${inputId}-label` : undefined;
 
     return (
       <div className="w-full">
@@ -54,13 +82,19 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
             type="checkbox"
             disabled={disabled}
             aria-invalid={error ? true : undefined}
+            aria-labelledby={labelId}
+            aria-describedby={descriptionId && description ? descriptionId : undefined}
             className={`${CONTROL} rounded mt-0.5 ${className}`}
             {...props}
           />
           <span className="min-w-0">
-            <span className={`block text-sm ${labelClassName}`}>{label}</span>
+            <span id={labelId} className={`block text-sm ${labelClassName}`}>
+              {label}
+            </span>
             {description && (
-              <span className="block text-xs text-outline mt-0.5">{description}</span>
+              <span id={descriptionId} className={`block ${descriptionClassName}`}>
+                {description}
+              </span>
             )}
           </span>
         </label>

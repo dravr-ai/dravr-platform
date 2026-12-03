@@ -58,6 +58,7 @@ export type {
   FirebaseLoginResponse,
   SessionResponse,
   ConnectOrder,
+  ConnectConsents,
   ExtendedProviderStatus,
   ProviderDelegation,
   HistoryState,

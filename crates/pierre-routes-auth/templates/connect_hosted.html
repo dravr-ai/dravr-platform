@@ -69,13 +69,18 @@
             <p class="fineprint" id="cred-notice"></p>
         </section>
 
-        <!-- Phase: the boxes a connect offers without requiring them
-             (Garmin's AI use and workout transfer), both unticked; Continue
-             goes on with whatever is ticked -->
+        <!-- Phase: the boxes a connect offers without requiring them, all
+             unticked: Garmin's AI use and workout transfer at a Garmin card,
+             Garmin's AI box alone, worded for its service, at a card relaying
+             Garmin recordings. The page holds one block per set and shows the
+             picked card's, with only the boxes its `consents` still offer;
+             Continue goes on with whatever is ticked. A card whose own step
+             asks a required notice shows its boxes there, under the notice,
+             instead of on this step -->
         <section id="phase-connect-consents" hidden>
             <button type="button" class="btn btn-tertiary back-link" id="consents-back">&larr; {{t:hosted.common.back}}</button>
             <h1 id="consents-title"></h1>
-            {{GARMIN_CONSENTS}}
+            <div id="offered-consents">{{GARMIN_CONSENTS}}</div>
             <button type="button" class="btn btn-primary btn-block" id="consents-continue">{{t:providers.garminConsent.continue}}</button>
         </section>
 
@@ -170,7 +175,12 @@
                 token: "{{LINK_TOKEN}}",
                 channel: "{{CHANNEL}}",
                 // Providers JSON embedded server-side (mirrors GET /api/providers):
-                // [{ provider, display_name, description, connected, history_state, history_sign_in, archive_url?, kind: 'oauth'|'credentials'|'api_key', target, consent_required, notice?, form_url?, login_identifier: 'email'|'username'|'email_or_username', oauth_fallback }]
+                // [{ provider, display_name, description, connected, history_state, history_sign_in, archive_url?, kind: 'oauth'|'credentials'|'api_key', target, consent_required, notice?, form_url?, login_identifier: 'email'|'username'|'email_or_username', oauth_fallback, consents, consents_as_relay }]
+                // `consents`: the keys of the boxes a connect of the card
+                // still offers, as `/api/providers` serves them; empty for a
+                // connected card and once each is given. `consents_as_relay`:
+                // they are about the Garmin recordings the card's service
+                // relays.
                 // `history_state` ('needed'|'imported'|'not_applicable'):
                 // a connected card whose history is `needed` opens the
                 // credential sign-in that brings it in when
@@ -439,6 +449,11 @@
                 document.getElementById('oauth-consent-label').textContent = p.notice.consent;
                 document.getElementById('oauth-tos-consent').checked = false;
                 document.getElementById('oauth-continue').disabled = true;
+                if (offersConsents(p)) {
+                    showOfferedConsents(p, document.getElementById('oauth-consent-block'));
+                } else {
+                    hideOfferedConsents();
+                }
                 showPhase('oauth-consent');
             }
 
@@ -446,23 +461,78 @@
             // goes on to the card's own flow.
             let consentsPending = null;
 
-            // Show the boxes the picked card offers, all unticked; Continue is
-            // never disabled: the connect goes through with none ticked.
+            // Every block of offered boxes, one per set. They move to the step
+            // that asks them: their own, or the card's step under its
+            // required notice.
+            const offeredConsents = document.getElementById('offered-consents');
+
+            // Whether the card offers boxes without requiring them.
+            function offersConsents(p) {
+                return Boolean(p.consents && p.consents.length);
+            }
+
+            // Whether the card's own step asks a required notice first. One
+            // order on every page: the required notice, then the optional
+            // boxes under it, on the same step.
+            function noticeAhead(p) {
+                return Boolean(p.consent_required && p.notice) && !p.form_url;
+            }
+
+            // Show the card's one block right after `anchor` and hide every
+            // other: the block worded for the card's service when its boxes
+            // are about the Garmin recordings it relays, else Garmin's own.
+            // In it, only the boxes the card still offers show, and every box
+            // starts unticked: a consent already given is not asked again. A
+            // card with no sign-in target (Strava's OAuth card in a build
+            // without the session read) names its service by its provider.
+            function showOfferedConsents(p, anchor) {
+                anchor.after(offeredConsents);
+                const service = p.target || p.provider;
+                offeredConsents.querySelectorAll('.connect-consents').forEach((block) => {
+                    const relay = block.dataset.relay;
+                    block.hidden = p.consents_as_relay ? relay !== service : relay !== undefined;
+                    block.querySelectorAll('.consent-option').forEach((option) => {
+                        const box = option.querySelector('[data-consent-key]');
+                        box.checked = false;
+                        option.hidden = !p.consents.includes(box.dataset.consentKey);
+                    });
+                });
+            }
+            function hideOfferedConsents() {
+                offeredConsents.querySelectorAll('.connect-consents').forEach((block) => { block.hidden = true; });
+            }
+
+            // The keys of the boxes ticked among those on screen.
+            function tickedConsents() {
+                return Array.from(
+                    offeredConsents.querySelectorAll(
+                        '.connect-consents:not([hidden]) .consent-option:not([hidden]) [data-consent-key]:checked',
+                    ),
+                ).map((box) => box.dataset.consentKey);
+            }
+
+            // The boxes to send with a step: the ones ticked there when the
+            // step holds them, else those its card's consents phase recorded.
+            function consentsFor(phase) {
+                return document.getElementById('phase-' + phase).contains(offeredConsents)
+                    ? tickedConsents()
+                    : connectConsents;
+            }
+
+            // Continue is never disabled: the connect goes through with none
+            // ticked.
             function openConnectConsents(p) {
                 consentsPending = p;
-                document.getElementById('consents-title').textContent = p.display_name;
-                document.querySelectorAll('#connect-consents [data-consent-key]').forEach((box) => {
-                    box.checked = false;
-                    box.closest('label').hidden = !p.consents.includes(box.dataset.consentKey);
-                });
-                document.getElementById('connect-consents').hidden = false;
+                const title = document.getElementById('consents-title');
+                title.textContent = p.display_name;
+                showOfferedConsents(p, title);
                 showPhase('connect-consents');
             }
 
             function pickProvider(p) {
                 clearError();
                 connectConsents = [];
-                if (!p.form_url && p.consents && p.consents.length) {
+                if (offersConsents(p) && !noticeAhead(p)) {
                     openConnectConsents(p);
                     return;
                 }
@@ -472,10 +542,13 @@
             // The picked card's own flow, once its consents (if any) are asked.
             function continueProvider(p) {
                 // A card with a hosted form of its own (the Intervals.icu
-                // API-key form): full-page navigation to the URL the server
-                // put on the card, which opens from the session cookie.
+                // page): full-page navigation to the URL the server put on the
+                // card, which opens from the session cookie. The boxes ticked
+                // here ride along, for the page's forms to post.
                 if (p.form_url) {
-                    window.location.assign(p.form_url);
+                    const url = new URL(p.form_url, window.location.href);
+                    if (connectConsents.length) url.searchParams.set('consents', connectConsents.join(','));
+                    window.location.assign(url.pathname + url.search);
                     return;
                 }
                 if (p.kind === 'oauth') {
@@ -504,6 +577,13 @@
                     ? fmt(S.historySignInNote, credLabel) + ' ' + fmt(S.credentialsNote, credLabel)
                     : fmt(S.credentialsNote, credLabel);
                 setConsent(Boolean(p.consent_required), p.notice);
+                // A card whose notice is asked here offers its boxes here too,
+                // under the notice; any other card asked them on its own step.
+                if (!historyMode && consentRequired && offersConsents(p)) {
+                    showOfferedConsents(p, document.getElementById('consent-block'));
+                } else {
+                    hideOfferedConsents();
+                }
                 setIdentifier(p.login_identifier);
                 showPhase('credentials');
                 document.getElementById('email').focus();
@@ -669,6 +749,9 @@
                 const consent = document.getElementById('tos-consent');
                 if (consentRequired && !consent.checked) return;
                 clearError();
+                // Kept for the OAuth start a sign-in that cannot complete
+                // falls back to.
+                connectConsents = consentsFor('credentials');
                 // A new sign-in has asked for no other method yet.
                 anotherWayAsked = false;
                 showPhase('logging-in');
@@ -738,6 +821,8 @@
             function backToPicker() {
                 clearError();
                 historyMode = false;
+                // The boxes ticked for the card left behind go with it.
+                connectConsents = [];
                 const pw = document.getElementById('password');
                 if (pw) pw.value = '';
                 showPhase('picker');
@@ -754,6 +839,7 @@
                 document.getElementById('cred-notice').textContent =
                     fmt(S.credentialsNote, label);
                 setConsent(false);
+                hideOfferedConsents();
                 setIdentifier('email');
                 showPhase('credentials');
                 const emailEl = document.getElementById('email');
@@ -812,9 +898,7 @@
                 if (!consentsPending) return;
                 const picked = consentsPending;
                 consentsPending = null;
-                connectConsents = Array.from(
-                    document.querySelectorAll('#connect-consents [data-consent-key]:checked'),
-                ).map((box) => box.dataset.consentKey);
+                connectConsents = tickedConsents();
                 continueProvider(picked);
             });
             document.getElementById('oauth-back').addEventListener('click', () => {
@@ -826,6 +910,7 @@
             });
             document.getElementById('oauth-continue').addEventListener('click', () => {
                 if (!oauthPending || !document.getElementById('oauth-tos-consent').checked) return;
+                connectConsents = consentsFor('oauth-consent');
                 startOAuth(oauthPending.provider, true);
             });
 

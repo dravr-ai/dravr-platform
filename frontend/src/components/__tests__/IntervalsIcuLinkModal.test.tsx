@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 //
 // ABOUTME: Unit tests for IntervalsIcuLinkModal — the authorization when offered, athlete id + API key entry and link submission
-// ABOUTME: Covers closed render, the eye inside the key field, the authorize-first choice and the coach's key path and what it replaces, successful link, and error display
+// ABOUTME: Covers the shared dialog it renders through, the eye inside the key field, the authorize-first choice and the coach's key path, the linked account in the reader's language, its offered consents, and error display
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -41,17 +41,51 @@ describe('IntervalsIcuLinkModal', () => {
 
   it('keeps the show-key eye inside the API key field', () => {
     renderModal();
-    // Taken out of flow and pinned to the field wrapper; without it the eye
-    // wrapped onto its own row under the field (carnet#1298).
+    // Through the field's own icon slot, pinned over the field's right edge;
+    // a hand-placed eye once wrapped onto its own row under it (carnet#1298).
     const eye = screen.getByRole('button', { name: 'Show API key' });
-    expect(eye.parentElement).toHaveClass('relative');
-    expect(eye.parentElement).toContainElement(screen.getByLabelText('API Key'));
-    expect(eye).toHaveClass('absolute', 'right-2', 'top-1/2', '-translate-y-1/2');
+    const slot = eye.parentElement as HTMLElement;
+    expect(slot).toHaveClass('absolute', 'inset-y-0', 'right-0');
+    expect(slot.parentElement).toHaveClass('relative');
+    expect(slot.parentElement).toContainElement(screen.getByLabelText('API Key'));
   });
 
   it('renders nothing when closed', () => {
-    const { container } = renderModal(false);
-    expect(container).toBeEmptyDOMElement();
+    renderModal(false);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  // carnet#1953 F9, F21: the shared dialog, portalled to the body, so a page
+  // that renders it inside a spaced wrapper cannot push its overlay down.
+  it('renders through the shared dialog, outside the tree that renders it', () => {
+    const { container } = render(
+      <div className="space-y-6">
+        <p>above</p>
+        <IntervalsIcuLinkModal isOpen onClose={mockOnClose} onConnected={mockOnConnected} replacesAuthorization={false} />
+      </div>,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Connect Intervals.icu' });
+    expect(container).not.toContainElement(dialog);
+    expect(dialog.parentElement).toBe(document.body);
+  });
+
+  it('closes on Escape, as every dialog does', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await user.keyboard('{Escape}');
+    expect(mockOnClose).toHaveBeenCalled();
+  });
+
+  it('keeps a half-typed key through a stray tap beside the dialog', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await user.type(screen.getByLabelText('Athlete ID'), 'i123456');
+    // The overlay itself: the dialog role sits on it, around the panel.
+    await user.click(screen.getByRole('dialog'));
+
+    expect(mockOnClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Athlete ID')).toHaveValue('i123456');
   });
 
   it('says where Intervals.icu shows the athlete id and API key, as one catalogue sentence', () => {
@@ -87,8 +121,59 @@ describe('IntervalsIcuLinkModal', () => {
       athlete_id: 'i123456',
       api_key: 'secret-key',
     });
+    expect(await screen.findByRole('status')).toHaveTextContent('Intervals.icu connected as Test Athlete.');
     // onConnected fires after a short success-confirmation delay (1200ms).
     await waitFor(() => expect(mockOnConnected).toHaveBeenCalled(), { timeout: 2500 });
+  });
+
+  it('names the linked account by its id when Intervals.icu gives no name, and by neither when it gives none', async () => {
+    const user = userEvent.setup();
+    vi.mocked(providersApi.linkIntervalsIcu).mockResolvedValueOnce({
+      status: 'connected',
+      provider: 'intervals_icu',
+      athlete: { id: 'i123456', name: '' },
+    });
+    const { unmount } = renderModal();
+    await user.type(screen.getByLabelText('Athlete ID'), 'i123456');
+    await user.type(screen.getByLabelText('API Key'), 'secret-key');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Intervals.icu connected as i123456.');
+    unmount();
+
+    vi.mocked(providersApi.linkIntervalsIcu).mockResolvedValueOnce({ status: 'connected', provider: 'intervals_icu' });
+    renderModal();
+    await user.type(screen.getByLabelText('Athlete ID'), 'i123456');
+    await user.type(screen.getByLabelText('API Key'), 'secret-key');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/^Intervals\.icu connected\.$/);
+  });
+
+  it('sends the offered consents ticked before it opened with the key (carnet#1953)', async () => {
+    vi.mocked(providersApi.linkIntervalsIcu).mockResolvedValue({
+      status: 'connected',
+      provider: 'intervals_icu',
+      athlete: { id: 'i123456', name: 'Test Athlete' },
+    });
+    const user = userEvent.setup();
+    render(
+      <IntervalsIcuLinkModal
+        isOpen
+        onClose={mockOnClose}
+        onConnected={mockOnConnected}
+        replacesAuthorization={false}
+        consents={['garmin']}
+      />,
+    );
+
+    await user.type(screen.getByLabelText('Athlete ID'), 'i123456');
+    await user.type(screen.getByLabelText('API Key'), 'secret-key');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+
+    expect(providersApi.linkIntervalsIcu).toHaveBeenCalledWith({
+      athlete_id: 'i123456',
+      api_key: 'secret-key',
+      consents: ['garmin'],
+    });
   });
 
   it('shows an error when the server rejects the credentials', async () => {

@@ -174,12 +174,7 @@ pub fn consented_read(provider: &str) -> AppResult<()> {
         }
         return Ok(());
     }
-    let mut withheld = Withheld {
-        dropped: 1,
-        ..Withheld::default()
-    };
-    withheld.sources.insert(key.clone());
-    record_withheld(withheld);
+    record_withheld(Withheld::for_missing_consent(&key));
     Err(AppError::not_found(format!(
         "{key} data is withheld from AI: the athlete has not consented to its AI use"
     )))

@@ -68,8 +68,14 @@ test.describe('Strava sign-in turned down in onboarding — real backend, script
       await more.click();
     }
     await connectStrava.click();
-
+    // Strava relays a Garmin watch's workouts, so its sign-in offers the
+    // Garmin AI box above its ways in, with no dialog before it (carnet#1953);
+    // left unticked, the login carries no consent.
     const dialog = page.getByRole('dialog');
+    const garminAi = dialog.getByTestId('connect-consent-garmin');
+    await expect(garminAi).toBeVisible({ timeout: 15_000 });
+    await expect(garminAi).not.toBeChecked();
+    await expect(page.getByTestId('connect-consent-continue')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Log in with Strava email' }).click();
     await dialog.getByLabel(/email/i).fill('athlete@strava.example');
     await dialog.getByLabel('Password', { exact: true }).fill('never-real');

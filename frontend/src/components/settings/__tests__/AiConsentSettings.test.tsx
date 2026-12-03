@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { i18n } from '@pierre/i18n';
 import AiConsentSettings from '../AiConsentSettings';
 
 const getProvidersStatus = vi.fn();
@@ -117,6 +118,10 @@ describe('AiConsentSettings', () => {
     await vi.waitFor(() =>
       expect(screen.getByTestId('ai-consent-switch-whoop')).toHaveAttribute('aria-checked', 'true'),
     );
+    // A first allow is not a return: no "again".
+    await vi.waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('AI use allowed. Your agent reads WHOOP data from now on.'),
+    );
   });
 
   it('says so when the change fails, and keeps the server state', async () => {
@@ -183,6 +188,121 @@ describe('AiConsentSettings', () => {
     await vi.waitFor(() =>
       expect(screen.getByTestId('ai-consent-switch-sensitive_t3')).toHaveAttribute('aria-checked', 'false'),
     );
+  });
+
+  describe('Garmin recordings relayed through a connected service (carnet#1953)', () => {
+    let garminConsent: boolean;
+
+    beforeEach(() => {
+      garminConsent = false;
+      getProvidersStatus.mockImplementation(async () => ({
+        providers: [
+          { ...card('sciotte_garmin', 'Garmin', false, garminConsent), relayed_by: ['intervals_icu'] },
+          card('intervals_icu', 'Intervals.icu', true),
+        ],
+      }));
+      grantAiConsent.mockImplementation(async (key: string) => {
+        if (key === 'sciotte_garmin') garminConsent = true;
+      });
+      withdrawAiConsent.mockImplementation(async (key: string) => {
+        if (key === 'sciotte_garmin') garminConsent = false;
+      });
+    });
+
+    it('shows the switch for a Garmin that is not connected but relayed, and allows it in one tap', async () => {
+      const user = userEvent.setup();
+      renderPane();
+      const garmin = await screen.findByTestId('ai-consent-switch-sciotte_garmin');
+      expect(garmin).toHaveAttribute('aria-checked', 'false');
+      expect(screen.getByRole('switch', { name: 'Let my AI agent read Garmin data' })).toBe(garmin);
+      expect(screen.queryByTestId('ai-consent-switch-intervals_icu')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('transfer-consent-settings')).not.toBeInTheDocument();
+
+      await user.click(garmin);
+      expect(grantAiConsent).toHaveBeenCalledWith('sciotte_garmin');
+      expect(withdrawAiConsent).not.toHaveBeenCalled();
+      await vi.waitFor(() =>
+        expect(screen.getByTestId('ai-consent-switch-sciotte_garmin')).toHaveAttribute('aria-checked', 'true'),
+      );
+    });
+
+    it('says which connected service passes the Garmin workouts on, under the switch', async () => {
+      renderPane();
+      await screen.findByTestId('ai-consent-switch-sciotte_garmin');
+      expect(screen.getByTestId('ai-consent-relayed-sciotte_garmin')).toHaveTextContent(
+        'Covers the Garmin workouts that reach Dravr through Intervals.icu.',
+      );
+      // The caption explains the switch; its name stays the label alone.
+      expect(screen.getByRole('switch', { name: 'Let my AI agent read Garmin data' })).toBeInTheDocument();
+    });
+
+    it("names every relay once, as its card names it, joined in the reader's language", async () => {
+      getProvidersStatus.mockResolvedValue({
+        providers: [
+          {
+            ...card('sciotte_garmin', 'Garmin', false, false),
+            relayed_by: ['intervals_icu', 'sciotte', 'sciotte_trainingpeaks', 'strava'],
+          },
+          card('intervals_icu', 'Intervals.icu', true),
+          card('sciotte', 'Strava', true),
+          card('strava', 'Strava', true),
+          card('sciotte_trainingpeaks', 'TrainingPeaks', true),
+        ],
+      });
+      renderPane();
+      expect(await screen.findByTestId('ai-consent-relayed-sciotte_garmin')).toHaveTextContent(
+        'Covers the Garmin workouts that reach Dravr through Intervals.icu, Strava, and TrainingPeaks.',
+      );
+    });
+
+    it('joins the relays in French for a French reader', async () => {
+      getProvidersStatus.mockResolvedValue({
+        providers: [
+          { ...card('sciotte_garmin', 'Garmin', false, false), relayed_by: ['intervals_icu', 'strava'] },
+          card('intervals_icu', 'Intervals.icu', true),
+          card('strava', 'Strava', true),
+        ],
+      });
+      await i18n.changeLanguage('fr');
+      try {
+        renderPane();
+        expect(await screen.findByTestId('ai-consent-relayed-sciotte_garmin')).toHaveTextContent(
+          'Intervals.icu et Strava',
+        );
+      } finally {
+        await i18n.changeLanguage('en');
+      }
+    });
+
+    it('adds no caption once Garmin is connected itself', async () => {
+      getProvidersStatus.mockResolvedValue({
+        providers: [
+          { ...card('sciotte_garmin', 'Garmin', true, true), relayed_by: ['intervals_icu'] },
+          card('intervals_icu', 'Intervals.icu', true),
+          card('whoop', 'WHOOP', true, true),
+        ],
+      });
+      renderPane();
+      await screen.findByTestId('ai-consent-switch-sciotte_garmin');
+      expect(screen.queryByTestId('ai-consent-relayed-sciotte_garmin')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('ai-consent-relayed-whoop')).not.toBeInTheDocument();
+    });
+
+    it('shows no switch for a Garmin that is neither connected nor relayed', async () => {
+      getProvidersStatus.mockResolvedValue({
+        providers: [
+          card('sciotte_garmin', 'Garmin', false, false),
+          { ...card('sciotte_coros', 'COROS', false, false), relayed_by: [] },
+          card('intervals_icu', 'Intervals.icu', true),
+          card('whoop', 'WHOOP', true, true),
+        ],
+      });
+      renderPane();
+      // WHOOP's switch proves the cards have loaded before the absence is read.
+      await screen.findByTestId('ai-consent-switch-whoop');
+      expect(screen.queryByTestId('ai-consent-switch-sciotte_garmin')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('ai-consent-switch-sciotte_coros')).not.toBeInTheDocument();
+    });
   });
 
   describe('workouts sent to your services (carnet#1390)', () => {

@@ -335,8 +335,9 @@ pub(crate) struct SciotteLoginRequest {
     #[serde(default)]
     pub tos_consent: bool,
     /// The consents the connect offers without requiring them that the
-    /// athlete ticked: Garmin's AI use and workout transfer (carnet#1157,
-    /// carnet#1390). See [`record_connect_consents`].
+    /// athlete ticked: Garmin's AI use and workout transfer at a Garmin
+    /// sign-in (carnet#1157, carnet#1390), Garmin's AI use alone at a Strava
+    /// or TrainingPeaks sign-in (carnet#1953). See [`record_connect_consents`].
     #[serde(default)]
     pub consents: Vec<String>,
     /// The sign-in window's attempt id, which a cancel names

@@ -527,6 +527,7 @@ pub fn filter_activities(
         if garmin_device(activity.device_name()) {
             note_attribution(Some(GARMIN_ATTRIBUTION));
         }
+        derived_consent::note_relayed_recording(activity);
     }
     note_rows(kept.len());
     // A grant without routes reads the sessions, not where they were.

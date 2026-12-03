@@ -265,6 +265,29 @@ pub async fn record_connect_consents(
     Ok(())
 }
 
+/// The boxes a connect to `backend` still offers this account, by key.
+///
+/// Of the keys [`offered_at_connect`] names, in its order, each whose notice
+/// is in force for this account and not accepted in its current version
+/// ([`asks_for_notice`]): a consent already given is not asked again
+/// (carnet#1953). An acceptance that cannot be read counts as not given, so
+/// its box stays offered: asking twice costs a tap, never asking costs the
+/// consent.
+pub async fn pending_connect_consents(
+    repos: &RepositoryRegistry,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    backend: &str,
+) -> Vec<&'static str> {
+    let mut pending = Vec::new();
+    for key in offered_at_connect(backend) {
+        if asks_for_notice(repos, tenant_id, user_id, key).await {
+            pending.push(key);
+        }
+    }
+    pending
+}
+
 /// Whether the athlete lets Dravr send workouts to their Garmin Connect
 /// calendar ([`GARMIN_WORKOUT_TRANSFER`], carnet#1390).
 ///

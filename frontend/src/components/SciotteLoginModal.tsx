@@ -4,9 +4,12 @@
 // ABOUTME: Login modal for a session-read provider — collects credentials, Pierre runs Chrome in-process
 // ABOUTME: Supports Google/Apple/email login methods with 2FA (OTP and phone tap) and a provider robot check's takeover
 
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { oauthApi } from '../services/api';
-import { startOAuthInThisTab } from '../utils/oauthReturn';
+import { offeredConsents, startOAuthInThisTab } from '../utils/oauthReturn';
+import type { ConnectConsentOffer } from '../utils/pendingConnectConsents';
+import ConnectConsentFields from './ConnectConsentFields';
 import { detectSigninExtension, ExtensionSignInError, signInWithExtension } from '../utils/signinExtension';
 import OAuthAppSetupModal from './OAuthAppSetupModal';
 import { useTranslation } from '@pierre/i18n';
@@ -83,16 +86,20 @@ interface SciotteLoginModalProps {
    * (`oauthFallbackTarget`): a sign-in that cannot complete, or that the
    * provider stops at a challenge, hands over to the provider's OAuth through
    * this instead of showing the failure (carnet#1477). Wrong credentials still
-   * show theirs, for the athlete to type again.
+   * show theirs, for the athlete to type again. It receives the offered
+   * boxes ticked here, for the authorization to carry.
    */
-  onFallBackToOAuth?: () => void;
+  onFallBackToOAuth?: (consents: readonly string[]) => void;
   /**
-   * The keys of the consents this connect offers without requiring them that
-   * the athlete ticked before the window opened (`ConnectConsentDialog`):
-   * Garmin's AI use and workout transfer. Sent with the sign-in, whichever
-   * way it runs; none is an answer too (carnet#1157, carnet#1390).
+   * The boxes this connect offers without requiring them whose consent is
+   * not given yet, as the card serves them (`connectConsentAsk`): Garmin's AI
+   * use and workout transfer, or a relay's Garmin AI use. They sit under the
+   * provider's required notice, unticked, and the keys ticked go with the
+   * sign-in, whichever way it runs, and with the own-Strava-app
+   * authorization; none is an answer too (carnet#1157, carnet#1390,
+   * carnet#1953).
    */
-  consents?: readonly string[];
+  offer?: ConnectConsentOffer | null;
   /**
    * The card's connect order puts the sign-in extension first (its
    * `connect_order` is not `sign_in_first`): with the extension installed,
@@ -112,8 +119,8 @@ const METHOD_LABELS: Record<LoginMethod, { titleKey: string; emailPlaceholderKey
   apple: { titleKey: 'shell.sciotteAppleAccount', emailPlaceholderKey: 'shell.appleEmail' },
 };
 
-/** No offered consent ticked: one stable value, so the callbacks keep their identity. */
-const NO_CONSENTS: readonly string[] = [];
+/** No offered box ticked, as each opening starts. */
+const NOTHING_TICKED: ReadonlySet<string> = new Set();
 
 export default function SciotteLoginModal({
   isOpen,
@@ -123,7 +130,7 @@ export default function SciotteLoginModal({
   consentRequired = false,
   historyMode = false,
   onFallBackToOAuth,
-  consents = NO_CONSENTS,
+  offer = null,
   extensionFirst = true,
 }: SciotteLoginModalProps) {
   const { t } = useTranslation();
@@ -135,10 +142,26 @@ export default function SciotteLoginModal({
   const titleId = useId();
   const otpErrorId = useId();
   const [phase, setPhase] = useState<LoginPhase>('choose');
+  // The offered boxes the athlete ticked in this window, which every way in
+  // carries: the login, the extension's hand-over, the athlete's own Strava
+  // app and the OAuth a failed sign-in falls back to. In the offer's order.
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(NOTHING_TICKED);
+  const consents = useMemo(
+    () => (offer ? offer.consents.filter((c) => ticked.has(c.key)).map((c) => c.key) : []),
+    [offer, ticked]
+  );
+  const toggleConsent = (key: string, checked: boolean) =>
+    setTicked((current) => {
+      const next = new Set(current);
+      if (checked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  const fallBackToOAuth = onFallBackToOAuth ? () => onFallBackToOAuth(consents) : undefined;
   // The mirror goes first (ADR-034, decision 5): an athlete who closes a
   // takeover without finishing it, on a card that offers its OAuth, is handed
   // to that OAuth rather than left with nothing.
-  const requestClose = phase === 'takeover' && onFallBackToOAuth ? onFallBackToOAuth : onClose;
+  const requestClose = phase === 'takeover' && fallBackToOAuth ? fallBackToOAuth : onClose;
   const { containerRef } = useDialog({ open: isOpen, onClose: requestClose });
   // Closing the window ends the sign-in it started, on the server too.
   const beginRequest = useAbortOnClose(isOpen);
@@ -202,6 +225,9 @@ export default function SciotteLoginModal({
       setPhase(SCIOTTE_LOGIN_PRESETS[target].directCredentials ? 'credentials' : 'choose');
       setMethod('email');
       setConsentAccepted(false);
+      // Each opening asks afresh. A failed or retried sign-in inside the
+      // window keeps the ticks: only a new opening clears them.
+      setTicked(NOTHING_TICKED);
       setStatus('');
       setError(null);
       setEmail('');
@@ -328,8 +354,11 @@ export default function SciotteLoginModal({
 
   // The extension goes first (JF, carnet#1617): once it answers, an opening
   // whose card puts it first starts it at once, unless a notice is still the
-  // athlete's to accept. Once per opening: closing its tab, or a failure,
+  // athlete's to accept or boxes are on offer: the sign-in carries the boxes'
+  // answer, so the athlete sees them before it starts, and starts it from
+  // the button under them. Once per opening: closing its tab, or a failure,
   // leaves the credentials form, and the extension is a button beside it.
+  const offersBoxes = (offer?.consents.length ?? 0) > 0;
   const extensionStarted = useRef(false);
   useEffect(() => {
     if (!isOpen) {
@@ -339,9 +368,10 @@ export default function SciotteLoginModal({
     if (!extensionFirst || !extensionReady || extensionStarted.current) return;
     if (phase !== 'choose' && phase !== 'credentials') return;
     if (notice && !consentAccepted) return;
+    if (offersBoxes) return;
     extensionStarted.current = true;
     void handleBrowserSignin();
-  }, [consentAccepted, extensionFirst, extensionReady, handleBrowserSignin, isOpen, notice, phase]);
+  }, [consentAccepted, extensionFirst, extensionReady, handleBrowserSignin, isOpen, notice, offersBoxes, phase]);
 
   // A refused credential login — or the same refusal a takeover ends with.
   const applyLoginRefusal = useCallback(
@@ -596,9 +626,33 @@ export default function SciotteLoginModal({
     ? { titleKey: preset.titleKey, emailPlaceholderKey: preset.placeholderKey }
     : METHOD_LABELS[method];
 
-  return (
+  // The offered boxes, in a neutral frame under the provider's required
+  // notice and before any way in, as on the hosted sign-in (carnet#1953):
+  // marked Optional beside a required notice, so the two never read as the
+  // same kind of ask. A window with a choice of ways in (Strava) shows them
+  // on that choice; one that opens on its credentials shows them there.
+  const offeredBoxes =
+    offer && offersBoxes ? (
+      <div className="mb-4 rounded-lg border ghost-border p-3" data-testid="sciotte-offered-consents">
+        <ConnectConsentFields
+          consents={offer.consents}
+          copy={offer.copy}
+          providerName={offer.providerName}
+          audience={offer.audience}
+          ticked={ticked}
+          onToggle={toggleConsent}
+          showTitle
+          markOptional={notice !== undefined}
+        />
+      </div>
+    ) : null;
+
+  // Portalled to the body: rendered inside a spaced wrapper (Settings'
+  // `space-y-6`), the fixed overlay took that wrapper's top margin and left a
+  // band of the page above it undimmed and clickable.
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/60"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/60 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -606,10 +660,10 @@ export default function SciotteLoginModal({
       <div
         ref={containerRef}
         tabIndex={-1}
-        className={`bg-surface-container-highest rounded-2xl border ghost-border w-full mx-4 overflow-hidden ${phase === 'takeover' ? 'max-w-xl' : 'max-w-md'}`}
+        className={`flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border ghost-border bg-surface-container-highest ${phase === 'takeover' ? 'max-w-xl' : 'max-w-md'}`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b ghost-border">
+        <div className="flex flex-shrink-0 items-center justify-between px-6 py-4 border-b ghost-border">
           <div className="flex items-center gap-3">
             {/* The mark of the provider being connected, in the ink the
                 provider rows draw it in: the brand's own colour (a third-party
@@ -654,10 +708,13 @@ export default function SciotteLoginModal({
           </button>
         </div>
 
-        <div className={phase === 'takeover' ? 'p-4 sm:p-6' : 'p-6'}>
+        {/* The body scrolls inside the window: a notice and the offered boxes
+            above the credentials outgrow a short phone screen. */}
+        <div className={`min-h-0 flex-1 overflow-y-auto ${phase === 'takeover' ? 'p-4 sm:p-6' : 'p-6'}`}>
           {/* Phase: Choose */}
           {phase === 'choose' && (
             <div className="space-y-3">
+              {offeredBoxes}
               {/* With the extension, the provider's own page opens in a tab of
                   this browser, from this button as from the credentials step. */}
               {extensionReady && (
@@ -753,6 +810,7 @@ export default function SciotteLoginModal({
                   onAcceptedChange={setConsentAccepted}
                 />
               )}
+              {preset.directCredentials && offeredBoxes}
               {extensionReady && (
                 <div className="mb-4">
                   <Button
@@ -790,7 +848,9 @@ export default function SciotteLoginModal({
                     className="input-glass w-full"
                     required
                     autoComplete={accountField.autoComplete}
-                    autoFocus
+                    // Focus would scroll the window's body past a notice or
+                    // boxes above the field, which are read before it.
+                    autoFocus={!notice && !(preset.directCredentials && offersBoxes)}
                     name={accountField.autoComplete}
                   />
                 </div>
@@ -1019,8 +1079,8 @@ export default function SciotteLoginModal({
                     retry. The athlete's click starts it, so the new tab it
                     opens is never a popup the browser blocks. */}
                 <div className="flex flex-col items-center gap-2">
-                  {onFallBackToOAuth && (
-                    <Button variant="primary" onClick={onFallBackToOAuth} data-testid="sciotte-oauth-fallback">
+                  {fallBackToOAuth && (
+                    <Button variant="primary" onClick={fallBackToOAuth} data-testid="sciotte-oauth-fallback">
                       {t('app.continueWithProvider', { provider: providerLabel })}
                     </Button>
                   )}
@@ -1051,13 +1111,15 @@ export default function SciotteLoginModal({
           // back and the page reloads its provider and onboarding status.
           // Calling `onConnected()` prematurely flashed "Provider connected
           // — preparing your dashboard…" before the user had even seen the
-          // consent screen.
-          startOAuthInThisTab(oauthApi.authorizeUrl('strava'));
+          // consent screen. The offered boxes ticked in this window travel on
+          // to the authorization.
+          startOAuthInThisTab(oauthApi.authorizeUrl('strava', offeredConsents(consents)));
         }}
         provider="strava"
         displayName="Strava"
         devPortalUrl="https://www.strava.com/settings/api"
       />
-    </div>
+    </div>,
+    document.body
   );
 }

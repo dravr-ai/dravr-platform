@@ -42,6 +42,25 @@ pub(crate) fn upstream_source(raw: Option<&str>, device_name: Option<&str>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_core::constants::oauth_providers::{
+        consent_relays, relayed_recording_consent, NoticeKind, INTERVALS_ICU,
+    };
+
+    /// This module names a Garmin device's recording `garmin`, so the Garmin
+    /// AI consent must list intervals.icu as a relay: an athlete connected to
+    /// it alone is then asked that consent (carnet#1953).
+    #[test]
+    fn intervals_is_a_relay_the_garmin_ai_consent_reaches() {
+        assert!(
+            consent_relays(GARMIN, NoticeKind::AiConsent).contains(&INTERVALS_ICU),
+            "bug: intervals.icu relays Garmin recordings, yet its athletes are never asked Garmin's AI consent"
+        );
+        assert_eq!(
+            relayed_recording_consent(INTERVALS_ICU, Some("coros"), Some("Garmin Edge 840")),
+            Some(GARMIN),
+            "a Garmin recording a relayed service passed on still answers to Garmin's consent"
+        );
+    }
 
     #[test]
     fn a_relayed_activity_keeps_the_service_that_recorded_it() {

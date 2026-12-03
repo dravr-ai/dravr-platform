@@ -10,7 +10,10 @@
   session to the picker's OAuth start, so no URL carries it. A coach links with their athlete id + personal API key instead,
   since only the key reads the athletes they coach: the form below collects
   both and POSTs them with the connect session (the hidden `token` field) to
-  the same origin. With no client, the form is the only way in. The
+  the same origin. With no client, the form is the only way in. Both forms
+  carry, in the hidden `consents` field, the boxes the athlete ticked on the
+  picker (Garmin's AI consent, which a connect to this relay offers), so the
+  connect records them whichever way it goes. The
   server validates the pair against Intervals.icu before storing it, then
   redirects to the success page. The key is typed here over TLS — never into
   the chat transcript — and is never written back into the page.
@@ -44,12 +47,14 @@
                 <form method="post" action="/api/providers/connect/oauth-init">
                     <input type="hidden" name="token" value="{{LINK_TOKEN}}">
                     <input type="hidden" name="provider" value="intervals_icu">
+                    <input type="hidden" name="consents" value="{{CONSENTS}}">
                     <button type="submit" class="btn btn-primary btn-block" id="authorize-intervals">{{t:shell.intervalsAuthorizeAction}}</button>
                 </form>
                 <p class="fineprint"><strong>{{t:shell.intervalsCoachKeyAction}}</strong><br>{{t:hosted.intervals.coachNote}}</p>
             </div>
             <form id="api-key-form" method="post" action="/providers/connect/intervals_icu">
                 <input type="hidden" name="token" value="{{LINK_TOKEN}}">
+                <input type="hidden" name="consents" value="{{CONSENTS}}">
                 <div class="field">
                     <label for="athlete_id">{{t:shell.intervalsAthleteId}}</label>
                     <input type="text" id="athlete_id" name="athlete_id" value="{{ATHLETE_ID}}" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="i123456">

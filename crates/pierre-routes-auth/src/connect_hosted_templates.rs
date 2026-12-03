@@ -37,7 +37,7 @@ use crate::sciotte::{
     CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON,
     SIGN_IN_UNAVAILABLE_REASON,
 };
-use crate::sciotte_hosted_templates;
+use crate::sciotte_hosted_templates::{self, ConsentBlock, ShownBoxes};
 
 const CONNECT_TEMPLATE: &str = include_str!("../templates/connect_hosted.html");
 const INTERVALS_ICU_TEMPLATE: &str = include_str!("../templates/connect_intervals_icu.html");
@@ -51,7 +51,7 @@ const INTERVALS_ICU_LABEL: &str = "Intervals.icu";
 ///
 /// `providers` is the array of
 /// `{ provider, display_name, description, connected, history_state,
-/// archive_url?, kind, target, … }`
+/// archive_url?, kind, target, consents, consents_as_relay, … }`
 /// [`crate::connect_hosted::build_connect_providers`] produced. It and the
 /// strings the page's script sets go into the `<script>` as JSON, so neither
 /// is ever markup.
@@ -101,13 +101,17 @@ pub(crate) fn render_connect_page(
     // The notice starts hidden and empty: when a card whose
     // `consent_required` is set is picked, the page fills the block with that
     // card's own `notice` and shows it.
-    // The Garmin consent boxes start hidden too: the page shows them when a
-    // card offering them is picked.
-    let page = sciotte_hosted_templates::fill_connect_consents(
-        &strings.fill(&sciotte_hosted_templates::with_connect_consents(
-            &with_hosted_page_css(CONNECT_TEMPLATE),
-        )),
+    // Every block of consent boxes starts hidden too, each with every box:
+    // when a card offering boxes is picked, the page shows that card's one
+    // block, Garmin's or the one worded for that card's relay, with only the
+    // boxes the card still offers (its `consents`), under the card's
+    // required notice when its next step shows one.
+    let page = sciotte_hosted_templates::with_connect_consents(
+        &strings.fill(&with_hosted_page_css(CONNECT_TEMPLATE)),
+        strings,
+        ConsentBlock::all(),
         false,
+        ShownBoxes::Every,
     );
     sciotte_hosted_templates::fill_consent(&page, true, None)
         .replace(
@@ -130,9 +134,22 @@ pub(crate) fn render_connect_page(
         .replace("{{PROVIDERS_JSON}}", &script_json(providers))
 }
 
-/// Render the hosted Intervals.icu page for the connect session `link_token`
-/// of picker page `page_id` (where its Back link returns), in the athlete's
-/// locale.
+/// What the hosted Intervals.icu page carries from the picker that opened it.
+pub(crate) struct IntervalsIcuPage<'page> {
+    /// The connect session, posted by both of the page's forms.
+    pub link_token: &'page str,
+    /// The picker page the Back link returns to.
+    pub page_id: &'page str,
+    /// The channel the connect link was sent to.
+    pub channel: &'page str,
+    /// The boxes the athlete ticked on the picker's consents phase, by key:
+    /// both forms post them, so the connect records them whichever way it
+    /// goes.
+    pub consents: &'page [String],
+}
+
+/// Render the hosted Intervals.icu page for the connect session and picker
+/// page `page` names, in the athlete's locale.
 ///
 /// `offers_authorize` leads the page with the athlete's authorization (a
 /// form POST of the session to the OAuth start) and makes the API-key form the coach's
@@ -144,9 +161,7 @@ pub(crate) fn render_connect_page(
 #[must_use]
 pub(crate) fn render_intervals_icu_form(
     strings: &PageStrings<'_>,
-    link_token: &str,
-    page_id: &str,
-    channel: &str,
+    page: &IntervalsIcuPage<'_>,
     offers_authorize: bool,
     athlete_id: &str,
     error: &str,
@@ -171,16 +186,23 @@ pub(crate) fn render_intervals_icu_form(
         )
         .replace(
             "{{LINKED_FROM}}",
-            &strings.html(KEY_HOSTED_COMMON_LINKED_FROM, &[&strings.channel(channel)]),
+            &strings.html(
+                KEY_HOSTED_COMMON_LINKED_FROM,
+                &[&strings.channel(page.channel)],
+            ),
         )
         .replace(
             "{{ACCOUNT_TITLE}}",
             &strings.html(KEY_HOSTED_COMMON_ACCOUNT_TITLE, &[INTERVALS_ICU_LABEL]),
         )
-        .replace("{{LINK_TOKEN}}", &escape_html_attribute(link_token))
+        .replace("{{LINK_TOKEN}}", &escape_html_attribute(page.link_token))
         .replace(
             "{{PAGE_ID}}",
-            &escape_html_attribute(&urlencoding::encode(page_id)),
+            &escape_html_attribute(&urlencoding::encode(page.page_id)),
+        )
+        .replace(
+            "{{CONSENTS}}",
+            &escape_html_attribute(&page.consents.join(",")),
         )
         .replace(
             "{{ERROR_HIDDEN}}",

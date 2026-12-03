@@ -4,7 +4,7 @@
 // ABOUTME: The provider capability-scope vocabulary — one word per wire slug, in the athlete's language
 // ABOUTME: Also holds each sign-in target's login facts, each provider's notice to accept first, a card's history words, and how Intervals.icu links
 
-import type { ExtendedProviderStatus, HistoryState, SciotteTarget } from '@pierre/shared-types';
+import type { ConnectConsents, ExtendedProviderStatus, HistoryState, SciotteTarget } from '@pierre/shared-types';
 
 /**
  * Every capability slug `GET /api/oauth/providers` can put on a provider card,
@@ -300,6 +300,9 @@ export function syncAuthorizationOwed(
 /**
  * The catalogue keys of the consent-to-AI-use controls both clients show in
  * the privacy settings and on the connection card (carnet#726).
+ * `relayedThrough` captions the switch of a provider that is not connected
+ * but whose recordings reach Dravr through connected services (`relayed_by`,
+ * carnet#1953), so the athlete sees why the switch is there.
  */
 export const AI_CONSENT_KEYS = {
   title: 'providers.aiConsent.title',
@@ -309,6 +312,7 @@ export const AI_CONSENT_KEYS = {
   withdrawn: 'providers.aiConsent.withdrawn',
   allowed: 'providers.aiConsent.allowed',
   failed: 'providers.aiConsent.failed',
+  relayedThrough: 'providers.aiConsent.relayedThrough',
 } as const;
 
 /**
@@ -364,11 +368,28 @@ export const GARMIN_CONSENT_KEYS = {
   continue: 'providers.garminConsent.continue',
 } as const;
 
+/**
+ * The catalogue keys of the Garmin AI-use box a relay's connect offers: the
+ * Garmin watch's workouts intervals.icu, Strava or TrainingPeaks relay wait
+ * for the athlete's Garmin AI consent (carnet#1953). The title, intro and
+ * hint name the relay through `{{provider}}`. The box's label is Garmin's own
+ * (`GARMIN_CONSENT_KEYS.aiLabel`): one consent goes by one name, here and on
+ * its Privacy & Data switch. The coach note tells a coach the box covers the
+ * workouts they record themselves, never the athletes they coach.
+ */
+export const GARMIN_RELAY_CONSENT_KEYS = {
+  title: 'providers.garminRelayConsent.title',
+  intro: 'providers.garminRelayConsent.intro',
+  aiHint: 'providers.garminRelayConsent.aiHint',
+  coachNote: 'providers.garminRelayConsent.coachNote',
+} as const;
+
 /** One box a connect offers without requiring it. */
 export interface ConnectConsent {
   /** The key the server records the consent under, sent in `consents`. */
   key: string;
   labelKey: string;
+  /** What leaving the box unticked means; may name the service through `{{provider}}`. */
   hintKey: string;
   /** A policy the box links to, beside its hint. */
   linkUrl?: string;
@@ -391,11 +412,30 @@ const GARMIN_CONNECT_CONSENTS: readonly ConnectConsent[] = [
 ];
 
 /**
+ * The one box a relay of Garmin recordings offers: Garmin's AI use, never
+ * the workout transfer, which only a Garmin connect sends. It carries
+ * Garmin's own label and a hint of its own, which says what the agent leaves
+ * out without it: the relayed workouts stay visible either way.
+ */
+const GARMIN_RELAY_CONNECT_CONSENTS: readonly ConnectConsent[] = [
+  {
+    key: GARMIN_AI_CONSENT,
+    labelKey: GARMIN_CONSENT_KEYS.aiLabel,
+    hintKey: GARMIN_RELAY_CONSENT_KEYS.aiHint,
+  },
+];
+
+/**
  * The boxes a connect offers without requiring them, by the card or backend
  * id (`offered_at_connect` in
- * `crates/pierre-core/src/constants/oauth/providers.rs`). Garmin's two: AI
- * use of its data and sending planned workouts to its calendar. Both start
- * unticked and the connect goes through with neither (JF 2026-11-23).
+ * `crates/pierre-core/src/constants/oauth/providers/notices.rs`). Garmin's
+ * two: AI use of its data and sending planned workouts to its calendar. Both
+ * start unticked and the connect goes through with neither (JF 2026-11-23).
+ *
+ * This is the phone app's list: dravr-pitoune reads `connectConsentsFor`
+ * through the web-shared mirror, and the dravr-ios app replaces it
+ * (carnet#1955). The web reads each card's served `connect_consents` instead
+ * ({@link connectConsentBoxes}), so a relay's box is never listed here.
  */
 export const CONNECT_CONSENTS: Readonly<Record<string, readonly ConnectConsent[]>> = {
   garmin: GARMIN_CONNECT_CONSENTS,
@@ -405,6 +445,53 @@ export const CONNECT_CONSENTS: Readonly<Record<string, readonly ConnectConsent[]
 /** The boxes a connect to `provider` offers, or none. */
 export function connectConsentsFor(provider: string): readonly ConnectConsent[] {
   return CONNECT_CONSENTS[provider] ?? [];
+}
+
+/**
+ * The boxes the web words for a card's served `connect_consents`, in the
+ * web's order: the relay's box when the offer is worded for a relay, else
+ * Garmin's own, keeping only the keys the server serves. A served key the
+ * web cannot word is left out.
+ */
+export function connectConsentBoxes(offer: ConnectConsents): readonly ConnectConsent[] {
+  const boxes = offer.as_relay ? GARMIN_RELAY_CONNECT_CONSENTS : GARMIN_CONNECT_CONSENTS;
+  return boxes.filter((box) => offer.keys.includes(box.key));
+}
+
+/**
+ * The catalogue keys of the title and intro shown above a connect's offered
+ * boxes. Both may name the service being connected through `{{provider}}`.
+ */
+export interface ConnectConsentCopy {
+  titleKey: string;
+  introKey: string;
+  /**
+   * A note shown to a coach only: what the boxes cover when the account
+   * connecting also coaches other athletes, each of whom consents for
+   * themselves.
+   */
+  coachNoteKey?: string;
+}
+
+const GARMIN_CONNECT_CONSENT_COPY: ConnectConsentCopy = {
+  titleKey: GARMIN_CONSENT_KEYS.title,
+  introKey: GARMIN_CONSENT_KEYS.intro,
+};
+
+const GARMIN_RELAY_CONNECT_CONSENT_COPY: ConnectConsentCopy = {
+  titleKey: GARMIN_RELAY_CONSENT_KEYS.title,
+  introKey: GARMIN_RELAY_CONSENT_KEYS.intro,
+  coachNoteKey: GARMIN_RELAY_CONSENT_KEYS.coachNote,
+};
+
+/**
+ * The title, intro and coach note around a connect's boxes, by the served
+ * offer's `as_relay`: a relay offering the Garmin AI-use box speaks of the
+ * Garmin workouts it passes on, and tells a coach the box covers their own
+ * workouts only; otherwise the boxes speak as Garmin's own connect.
+ */
+export function connectConsentCopy(asRelay: boolean): ConnectConsentCopy {
+  return asRelay ? GARMIN_RELAY_CONNECT_CONSENT_COPY : GARMIN_CONNECT_CONSENT_COPY;
 }
 
 /**
@@ -425,6 +512,7 @@ export interface AiConsentCard {
   provider: string;
   connected: boolean;
   ai_consent?: boolean;
+  relayed_by?: readonly string[];
 }
 
 /** The fields of a provider card the transfer-consent controls read. */
@@ -444,11 +532,16 @@ export function transferConsentCards<T extends TransferConsentCard>(cards: reado
 
 /**
  * The cards whose consent to AI use the athlete can give or withdraw: the
- * connected providers whose card carries `ai_consent` (WHOOP's owner
- * authorization). A provider asking no such consent is never listed.
+ * providers whose card carries `ai_consent` (WHOOP's owner authorization,
+ * Garmin's AI use) and that are connected, or whose recordings a connected
+ * backend relays (`relayed_by`: a Garmin watch synced through Intervals.icu,
+ * Strava or TrainingPeaks, carnet#1953). A provider asking no such consent is
+ * never listed.
  */
 export function aiConsentCards<T extends AiConsentCard>(cards: readonly T[]): T[] {
-  return cards.filter((card) => card.connected && typeof card.ai_consent === 'boolean');
+  return cards.filter(
+    (card) => (card.connected || (card.relayed_by?.length ?? 0) > 0) && typeof card.ai_consent === 'boolean',
+  );
 }
 
 /** The fields of a provider card the Intervals.icu connect path reads. */

@@ -44,8 +44,13 @@ humanCoach.access.openHome
 messaging.envelope.purpose.*
 messaging.evidence.*
 
+# The Optional marker on a connect's offered boxes beside a required notice
+# (frontend/src/components/ConnectConsentFields.tsx).
+providers.connectConsent.optional
+
 # Garmin's connect consent dialog (packages/shared-constants/src/providers.ts,
 # GARMIN_CONSENT_KEYS; frontend/src/components/ConnectConsentDialog.tsx).
+# A relay's Garmin box reads its label too.
 providers.garminConsent.aiHint
 providers.garminConsent.aiLabel
 providers.garminConsent.continue
@@ -54,6 +59,13 @@ providers.garminConsent.privacyLink
 providers.garminConsent.title
 providers.garminConsent.transferHint
 providers.garminConsent.transferLabel
+
+# The hint of the same box on a relay of Garmin recordings: intervals.icu,
+# Strava, TrainingPeaks (packages/shared-constants/src/providers.ts,
+# GARMIN_RELAY_CONSENT_KEYS; frontend/src/components/ConnectConsentFields.tsx).
+# The relay's title and intro are the web's own keys: the hosted page reads
+# positional twins under hosted.garminRelayConsent.
+providers.garminRelayConsent.aiHint
 
 # The archive import flow (packages/ui-logic/src/archiveImport.ts holds the
 # copy tables and builds `providers.import.<service>` keys by name;

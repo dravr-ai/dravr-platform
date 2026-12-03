@@ -24,7 +24,8 @@ use crate::AuthRoutesContext;
 ///
 /// `consents` names, comma-separated, the boxes the athlete ticked among the
 /// consents the connect offers without requiring them (Garmin's AI use and
-/// workout transfer, carnet#1157 and carnet#1390); see
+/// workout transfer, carnet#1157 and carnet#1390; Garmin's AI use alone at a
+/// service relaying Garmin recordings, carnet#1953); see
 /// [`record_connect_consents`].
 ///
 /// `sign_in_blocked` is `true` when the athlete's sign-in for the provider

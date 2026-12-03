@@ -1,5 +1,5 @@
 // ABOUTME: Unit tests for the UserSettings component
-// ABOUTME: Tests tab navigation, profile display, change password modal, and about tab
+// ABOUTME: Tests tab navigation, profile, password, about, and the connections rows and banner Settings puts over the shared connect path
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -13,7 +13,7 @@ import { ThemeProvider } from '../../hooks/useTheme';
 import { ToastProvider } from '../ui';
 import { userApi } from '../../services/api';
 import { i18n } from '@pierre/i18n';
-import { OAUTH_RESULT_FRESH_MS, OAUTH_RESULT_KEY } from '../../utils/oauthReturn';
+import { OAUTH_RESULT_KEY } from '../../utils/oauthReturn';
 import type { HistoryState } from '@pierre/shared-types';
 
 // Mock lazy-loaded components
@@ -100,6 +100,7 @@ const disconnectProvider = vi.fn().mockResolvedValue(undefined);
 const withdrawAiConsent = vi.fn().mockResolvedValue(undefined);
 const listConnectedApps = vi.fn().mockResolvedValue([]);
 const getImports = vi.fn().mockResolvedValue({ imports: [] });
+const linkIntervalsIcu = vi.fn();
 const revokeConnectedApp = vi.fn().mockResolvedValue(undefined);
 
 // Mock API service - factory must be self-contained (vi.mock is hoisted)
@@ -152,57 +153,37 @@ vi.mock('../../services/api', () => ({
   importsApi: {
     getImports: (...args: unknown[]) => getImports(...args),
   },
+  providersApi: {
+    linkIntervalsIcu: (...args: unknown[]) => linkIntervalsIcu(...args),
+  },
   // Read by the shared hook bindings at import; this spec asserts nothing they fetch.
   notificationsApi: {},
 }));
 
-// Render the sign-in modal as a testid carrying its target so a fallback that
-// opens it (target="strava") is observable.
+// The sign-in, reduced to its target, whether it still asks its notice, and
+// whether it copies a card's history: what a row's action opened. What a tap
+// does is the shared connect path's (connect/__tests__/useProviderConnect.test.tsx).
 vi.mock('../SciotteLoginModal', () => ({
   default: ({
     isOpen,
     target,
     consentRequired,
     historyMode,
-    onFallBackToOAuth,
-    consents,
   }: {
     isOpen: boolean;
     target: string;
     consentRequired?: boolean;
     historyMode?: boolean;
-    onFallBackToOAuth?: () => void;
-    consents?: readonly string[];
   }) =>
     isOpen ? (
       <div
         data-testid="sciotte-modal"
         data-consent={String(Boolean(consentRequired))}
-        data-consents={(consents ?? []).join(',')}
         data-history-mode={String(Boolean(historyMode))}
       >
         {target}
-        {/* What a sign-in that could not complete does, when the card offers it. */}
-        {onFallBackToOAuth && (
-          <button type="button" data-testid="sign-in-unavailable" onClick={onFallBackToOAuth}>
-            unavailable
-          </button>
-        )}
       </div>
     ) : null,
-}));
-
-// The own-app setup, reduced to the callback it shows and the Save that
-// resumes the connect; its own form is OAuthAppSetupModal.test.tsx's.
-vi.mock('../OAuthAppSetupModal', () => ({
-  default: ({ callbackUrl, onSaved }: { callbackUrl?: string; onSaved: () => void }) => (
-    <div data-testid="own-app-setup">
-      {callbackUrl}
-      <button type="button" onClick={onSaved}>
-        own-app-save
-      </button>
-    </div>
-  ),
 }));
 
 function renderUserSettings(props: Parameters<typeof UserSettings>[0] = {}) {
@@ -230,8 +211,8 @@ function stubConnectNavigation() {
   return assign;
 }
 
-// A Garmin connect asks its offered consents first (ConnectConsentDialog);
-// Continue goes on with none ticked, as the athlete may.
+// A connect that leaves for an authorization asks its offered consents first
+// (ConnectConsentDialog); Continue goes on with none ticked, as the athlete may.
 async function continueConsents(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByTestId('connect-consent-continue'));
 }
@@ -948,64 +929,7 @@ describe('UserSettings Component', () => {
     });
   });
 
-  describe('Data Providers — a WHOOP no app of the server can authorize', () => {
-    const whoopCard = (own_app_required: boolean) => ({
-      provider: 'whoop',
-      display_name: 'WHOOP',
-      requires_oauth: true,
-      connected: false,
-      needs_reauth: false,
-      capabilities: ['sleep', 'recovery'],
-      consent_required: true,
-      own_app_required,
-      oauth_callback_url: 'https://app.dravr.ai/api/oauth/callback/whoop',
-    });
-
-    let assign: ReturnType<typeof vi.fn>;
-    beforeEach(() => {
-      localStorage.clear();
-      assign = stubConnectNavigation();
-    });
-
-    it('asks for the athlete\'s own app first, then the owner authorization, then starts the flow', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [whoopCard(true)] });
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByTestId('provider-connect-whoop'));
-      expect(await screen.findByTestId('own-app-setup')).toHaveTextContent(
-        'https://app.dravr.ai/api/oauth/callback/whoop',
-      );
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(assign).not.toHaveBeenCalled();
-
-      await user.click(screen.getByText('own-app-save'));
-      const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByRole('note')).toHaveTextContent('Before you connect WHOOP');
-      await user.click(within(dialog).getByRole('checkbox'));
-      await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
-
-      expect(authorizeUrl).toHaveBeenCalledWith('whoop', { tosConsent: true });
-      expect(assign).toHaveBeenCalledWith('/api/oauth/authorize/whoop');
-      expect(window.open).not.toHaveBeenCalled();
-    });
-
-    it('goes to the owner authorization with no setup while an app of the server can authorize it', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [whoopCard(false)] });
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByTestId('provider-connect-whoop'));
-      expect(await screen.findByRole('dialog')).toBeInTheDocument();
-      expect(screen.queryByTestId('own-app-setup')).not.toBeInTheDocument();
-    });
-  });
-
-  describe('Data Providers — Intervals.icu, by authorization or by key', () => {
+  describe("Data Providers — Intervals.icu's key action on an authorized card", () => {
     const intervalsCard = (overrides: Record<string, unknown> = {}) => ({
       provider: 'intervals_icu',
       display_name: 'Intervals.icu',
@@ -1019,64 +943,9 @@ describe('UserSettings Component', () => {
       ...overrides,
     });
 
-    let assign: ReturnType<typeof vi.fn>;
     beforeEach(() => {
       localStorage.clear();
-      assign = stubConnectNavigation();
-    });
-
-    async function openConnect() {
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-      await user.click(await screen.findByTestId('provider-connect-intervals_icu'));
-      return user;
-    }
-
-    it('offers the authorization first for a new link, and starts it from the dialog', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [intervalsCard()] });
-      const user = await openConnect();
-
-      expect(await screen.findByTestId('intervals-authorize-choice')).toBeInTheDocument();
-      expect(assign).not.toHaveBeenCalled();
-
-      await user.click(screen.getByTestId('intervals-authorize'));
-
-      expect(authorizeUrl).toHaveBeenCalledWith('intervals_icu', { tosConsent: false });
-      expect(assign).toHaveBeenCalledWith('/api/oauth/authorize/intervals_icu');
-      expect(window.open).not.toHaveBeenCalled();
-    });
-
-    it('reconnects a key-linked card through the key form, never the authorization', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [intervalsCard({ connected: true, needs_reauth: true, connection_type: 'manual' })],
-      });
-      await openConnect();
-
-      expect(await screen.findByLabelText('Athlete ID')).toBeInTheDocument();
-      expect(screen.queryByTestId('intervals-authorize-choice')).not.toBeInTheDocument();
-      expect(assign).not.toHaveBeenCalled();
-    });
-
-    it('reconnects an authorized card straight through the authorization', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [intervalsCard({ connected: true, needs_reauth: true, connection_type: 'oauth' })],
-      });
-      await openConnect();
-
-      expect(assign).toHaveBeenCalledWith('/api/oauth/authorize/intervals_icu');
-      expect(window.open).not.toHaveBeenCalled();
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
-
-    it('opens the key form alone, never an own-app setup, while no client resolves', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [intervalsCard({ own_app_required: true })] });
-      await openConnect();
-
-      expect(await screen.findByLabelText('Athlete ID')).toBeInTheDocument();
-      expect(screen.queryByTestId('own-app-setup')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('intervals-authorize')).not.toBeInTheDocument();
+      stubConnectNavigation();
     });
 
     // carnet#1828: a key linked over an authorization replaces it, and the
@@ -1099,41 +968,9 @@ describe('UserSettings Component', () => {
       expect(await screen.findByLabelText('Athlete ID')).toBeInTheDocument();
       expect(screen.getByRole('note')).toHaveTextContent(REPLACES);
     });
-
-    it('says it when an authorized card with no client reconnects through the key form', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [
-          intervalsCard({ connected: true, needs_reauth: true, connection_type: 'oauth', own_app_required: true }),
-        ],
-      });
-      await openConnect();
-
-      expect(await screen.findByLabelText('Athlete ID')).toBeInTheDocument();
-      expect(screen.getByText(REPLACES)).toBeInTheDocument();
-    });
-
-    it('says nothing of an authorization on a key-linked reconnect', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [intervalsCard({ connected: true, needs_reauth: true, connection_type: 'manual' })],
-      });
-      await openConnect();
-
-      expect(await screen.findByLabelText('Athlete ID')).toBeInTheDocument();
-      expect(screen.queryByTestId('intervals-key-replaces-authorization')).not.toBeInTheDocument();
-    });
-
-    it('says nothing of an authorization on a new link, through the choice to its key form', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [intervalsCard()] });
-      const user = await openConnect();
-
-      await user.click(await screen.findByTestId('intervals-use-api-key'));
-
-      expect(await screen.findByLabelText('Athlete ID')).toBeInTheDocument();
-      expect(screen.queryByTestId('intervals-key-replaces-authorization')).not.toBeInTheDocument();
-    });
   });
 
-  describe('Data Providers — Strava OAuth-first with sign-in fallback', () => {
+  describe("Data Providers — a row's Connect goes through the shared connect path", () => {
     const stravaCard = (recommended_backend: 'oauth' | 'mirror') => ({
       provider: 'sciotte',
       display_name: 'Strava',
@@ -1143,6 +980,9 @@ describe('UserSettings Component', () => {
       capabilities: ['activities'],
       recommended_backend,
       seats_left: recommended_backend === 'oauth' ? 3 : 0,
+      // The Garmin AI box the server serves a relay of Garmin recordings while
+      // the consent is not given (carnet#1953).
+      connect_consents: { keys: ['garmin'], as_relay: true },
     });
 
     let assign: ReturnType<typeof vi.fn>;
@@ -1160,6 +1000,7 @@ describe('UserSettings Component', () => {
 
       const connect = await screen.findByRole('button', { name: 'Connect' });
       await user.click(connect);
+      await continueConsents(user);
 
       // Asserting the URL this tab goes to, and that no other tab opens: the
       // connect returns to the page it started from, never a second dashboard.
@@ -1168,127 +1009,11 @@ describe('UserSettings Component', () => {
       expect(screen.queryByTestId('sciotte-modal')).not.toBeInTheDocument();
     });
 
-    it('opens the sign-in modal directly once the pool is exhausted', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [stravaCard('mirror')] });
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      const connect = await screen.findByRole('button', { name: 'Connect' });
-      await user.click(connect);
-
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('strava');
-      expect(assign).not.toHaveBeenCalled();
-      expect(window.open).not.toHaveBeenCalled();
-    });
-
-    const garminCard = (recommended_backend: 'oauth' | 'mirror', needs_reauth = false) => ({
-      provider: 'sciotte_garmin',
-      display_name: 'Garmin',
-      requires_oauth: false,
-      connected: needs_reauth,
-      needs_reauth,
-      capabilities: ['activities'],
-      recommended_backend,
-      seats_left: recommended_backend === 'oauth' ? 999 : 0,
-    });
-
-    it('launches Garmin OAuth (not the credential login) while Garmin seats remain', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [garminCard('oauth')] });
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByRole('button', { name: 'Connect' }));
-      await continueConsents(user);
-
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/api/oauth/authorize/garmin'));
-      expect(window.open).not.toHaveBeenCalled();
-      expect(screen.queryByTestId('sciotte-modal')).not.toBeInTheDocument();
-    });
-
-    it('reconnects a usr/pwd-only Garmin athlete whose session died through its sign-in, though seats remain', async () => {
-      // No grant: the dead session serves the card itself (`connected_backend`).
-      getProvidersStatus.mockResolvedValue({
-        providers: [{ ...garminCard('oauth', true), connected_backend: 'sciotte_garmin' }],
-      });
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
-      await continueConsents(user);
-
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('garmin');
-      expect(assign).not.toHaveBeenCalled();
-      expect(window.open).not.toHaveBeenCalled();
-    });
-
-    it('asks the Garmin consents first, and the authorization carries the boxes ticked (carnet#1157, carnet#1390)', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [garminCard('oauth')] });
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByRole('button', { name: 'Connect' }));
-      expect(assign).not.toHaveBeenCalled();
-      const ai = await screen.findByTestId('connect-consent-garmin');
-      const transfer = screen.getByTestId('connect-consent-garmin_workout_transfer');
-      expect(ai).not.toBeChecked();
-      expect(transfer).not.toBeChecked();
-      await user.click(transfer);
-      await continueConsents(user);
-
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/api/oauth/authorize/garmin'));
-      expect(authorizeUrl).toHaveBeenCalledWith('garmin', {
-        tosConsent: false,
-        consents: ['garmin_workout_transfer'],
-      });
-    });
-
-    it('hands the Garmin consents ticked to its credential login', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [garminCard('mirror')] });
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByRole('button', { name: 'Connect' }));
-      await user.click(await screen.findByTestId('connect-consent-garmin'));
-      await user.click(screen.getByTestId('connect-consent-garmin_workout_transfer'));
-      await continueConsents(user);
-
-      expect(await screen.findByTestId('sciotte-modal')).toHaveAttribute(
-        'data-consents',
-        'garmin,garmin_workout_transfer',
-      );
-      expect(assign).not.toHaveBeenCalled();
-    });
-
-    it('opens the Garmin credential login once the Garmin pool is exhausted', async () => {
-      getProvidersStatus.mockResolvedValue({ providers: [garminCard('mirror')] });
-      const user = userEvent.setup();
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByRole('button', { name: 'Connect' }));
-      await continueConsents(user);
-
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('garmin');
-      expect(assign).not.toHaveBeenCalled();
-      expect(window.open).not.toHaveBeenCalled();
-    });
-
     it('renders a connected-but-dead session as "Reconnect needed", not "Connected"', async () => {
       // A connected provider whose signed-in session died (needs_reauth) must show
       // the warning badge + a "Reconnect" affordance instead of a healthy pill.
       getProvidersStatus.mockResolvedValue({
-        providers: [{ ...stravaCard('mirror'), connected: true, needs_reauth: true }],
+        providers: [{ ...stravaCard('mirror'), connected: true, needs_reauth: true, connect_consents: undefined }],
       });
       await act(async () => {
         renderUserSettings({ initialTab: 'connections', hideTabNav: true });
@@ -1357,29 +1082,6 @@ describe('UserSettings Component', () => {
       expect(assign).not.toHaveBeenCalled();
     });
 
-    it('falls back to the Garmin sign-in for a Garmin grant refused because the seats ran out', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [{ ...card('sciotte_garmin', 'Garmin'), recommended_backend: 'mirror' }, card('whoop', 'WHOOP')],
-      });
-      leaveResult('garmin', { reason: 'no_seat' });
-      await openProviders();
-
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('garmin');
-      expect(screen.queryByText('Failed to connect Garmin')).not.toBeInTheDocument();
-      expect(assign).not.toHaveBeenCalled();
-    });
-
-    it('says a Garmin grant refused for any other reason failed, even once the seats are out', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [{ ...card('sciotte_garmin', 'Garmin'), recommended_backend: 'mirror' }, card('whoop', 'WHOOP')],
-      });
-      leaveResult('garmin');
-      await openProviders();
-
-      expect(await screen.findByText('Failed to connect Garmin')).toBeInTheDocument();
-      expect(screen.queryByTestId('sciotte-modal')).not.toBeInTheDocument();
-    });
-
     it('lists the import link under the providers, opening the source list (Apple Health has no card)', async () => {
       const open = vi.fn().mockReturnValue({ closed: false });
       vi.stubGlobal('open', open);
@@ -1394,72 +1096,6 @@ describe('UserSettings Component', () => {
       await userEvent.setup().click(link);
       expect(open).toHaveBeenCalledWith('/import', '_blank');
       expect(assign).not.toHaveBeenCalled();
-    });
-
-    it('opens the Strava OAuth in a new tab when a sign-in-first Strava card\'s sign-in cannot complete (carnet#1477, carnet#1667)', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [
-          { ...card('sciotte', 'Strava'), requires_oauth: false, recommended_backend: 'mirror', seats_left: 3 },
-          card('whoop', 'WHOOP'),
-        ],
-      });
-      await openProviders();
-      const user = userEvent.setup();
-
-      await user.click(screen.getByTestId('provider-connect-sciotte'));
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('strava');
-      expect(assign).not.toHaveBeenCalled();
-      await user.click(screen.getByTestId('sign-in-unavailable'));
-
-      // A new tab, so Settings stays; the start says the sign-in was blocked,
-      // so the server never turns it back into that sign-in.
-      expect(authorizeUrl).toHaveBeenCalledWith('strava', { signInBlocked: true });
-      expect(window.open).toHaveBeenCalledWith('/api/oauth/authorize/strava', '_blank');
-      expect(assign).not.toHaveBeenCalled();
-      expect(screen.queryByTestId('sciotte-modal')).not.toBeInTheDocument();
-    });
-
-    it('offers the Garmin OAuth when the reconnect sign-in of a dead Garmin card cannot complete (carnet#1667)', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [
-          {
-            ...card('sciotte_garmin', 'Garmin'),
-            requires_oauth: false,
-            connected: true,
-            connected_backend: 'sciotte_garmin',
-            needs_reauth: true,
-            recommended_backend: 'mirror',
-            seats_left: 900,
-          },
-          card('whoop', 'WHOOP'),
-        ],
-      });
-      await openProviders();
-      const user = userEvent.setup();
-
-      await user.click(screen.getByTestId('provider-connect-sciotte_garmin'));
-      await continueConsents(user);
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('garmin');
-      await user.click(screen.getByTestId('sign-in-unavailable'));
-
-      expect(authorizeUrl).toHaveBeenCalledWith('garmin', { signInBlocked: true });
-      expect(window.open).toHaveBeenCalledWith('/api/oauth/authorize/garmin', '_blank');
-      expect(assign).not.toHaveBeenCalled();
-    });
-
-    it('offers no OAuth fallback from a Strava sign-in with the pool full', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [
-          { ...card('sciotte', 'Strava'), requires_oauth: false, recommended_backend: 'mirror', seats_left: 0 },
-          card('whoop', 'WHOOP'),
-        ],
-      });
-      await openProviders();
-
-      await userEvent.setup().click(screen.getByTestId('provider-connect-sciotte'));
-
-      expect(await screen.findByTestId('sciotte-modal')).toBeInTheDocument();
-      expect(screen.queryByTestId('sign-in-unavailable')).not.toBeInTheDocument();
     });
 
     it('offers each card\'s export link where the server names a source, and opens that import', async () => {
@@ -1478,14 +1114,6 @@ describe('UserSettings Component', () => {
       expect(screen.queryByTestId('provider-export-whoop')).not.toBeInTheDocument();
     });
 
-    it('opens the Strava credential login for a refused Strava grant', async () => {
-      leaveResult('strava');
-      await openProviders();
-
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('strava');
-      expect(localStorage.getItem(OAUTH_RESULT_KEY)).toBeNull();
-    });
-
     it('names the provider a refused grant of any other provider failed for', async () => {
       leaveResult('whoop');
       await openProviders();
@@ -1493,6 +1121,18 @@ describe('UserSettings Component', () => {
       expect(await screen.findByText('Failed to connect WHOOP')).toBeInTheDocument();
       expect(screen.queryByTestId('sciotte-modal')).not.toBeInTheDocument();
       expect(localStorage.getItem(OAUTH_RESULT_KEY)).toBeNull();
+    });
+
+    it('clears its banner as the next connect leaves, the tapped card on its way', async () => {
+      leaveResult('whoop');
+      await openProviders();
+      expect(await screen.findByText('Failed to connect WHOOP')).toBeInTheDocument();
+
+      await userEvent.setup().click(screen.getByTestId('provider-connect-whoop'));
+
+      expect(assign).toHaveBeenCalledWith('/api/oauth/authorize/whoop');
+      expect(screen.queryByText('Failed to connect WHOOP')).not.toBeInTheDocument();
+      expect(screen.getByTestId('provider-connect-whoop')).toBeDisabled();
     });
 
     it('announces a grant by the card\'s name, once', async () => {
@@ -1529,44 +1169,6 @@ describe('UserSettings Component', () => {
       expect(localStorage.getItem(OAUTH_RESULT_KEY)).toBeNull();
     });
 
-    it('names a Garmin grant by the card it serves, never by the bare backend id', async () => {
-      // The raw `garmin` row is withheld: the grant lights the
-      // `sciotte_garmin` card, which names it through `connected_backend`.
-      getProvidersStatus.mockResolvedValue({
-        providers: [
-          { ...card('sciotte_garmin', 'Garmin'), connected: true, connected_backend: 'garmin' },
-          card('whoop', 'WHOOP'),
-        ],
-      });
-      leaveResult('garmin', { success: true, hasError: false });
-      await openProviders();
-
-      expect(await screen.findByText('Garmin connected successfully!')).toBeInTheDocument();
-      expect(screen.queryByText('garmin connected successfully!')).not.toBeInTheDocument();
-    });
-
-    it('opens the Garmin sign-in in history mode on a Garmin grant whose history is still needed (carnet#1472)', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [
-          {
-            ...card('sciotte_garmin', 'Garmin'),
-            connected: true,
-            connected_backend: 'garmin',
-            history: garminHistory('needed'),
-          },
-          card('whoop', 'WHOOP'),
-        ],
-      });
-      leaveResult('garmin', { success: true, hasError: false });
-      await openProviders();
-
-      expect(await screen.findByText('Garmin connected successfully!')).toBeInTheDocument();
-      const modal = await screen.findByTestId('sciotte-modal');
-      expect(modal).toHaveTextContent('garmin');
-      expect(modal).toHaveAttribute('data-history-mode', 'true');
-      expect(assign).not.toHaveBeenCalled();
-    });
-
     it('offers no "Add history" and opens no sign-in when the server names no sign-in for the card', async () => {
       getProvidersStatus.mockResolvedValue({
         providers: [
@@ -1585,26 +1187,6 @@ describe('UserSettings Component', () => {
       expect(await screen.findByText('Garmin connected successfully!')).toBeInTheDocument();
       expect(screen.queryByTestId('provider-history-add-sciotte_garmin')).not.toBeInTheDocument();
       expect(screen.queryByTestId('sciotte-modal')).not.toBeInTheDocument();
-    });
-
-    it('leaves a Garmin grant whose history is in alone', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [
-          {
-            ...card('sciotte_garmin', 'Garmin'),
-            connected: true,
-            connected_backend: 'garmin',
-            history: garminHistory('imported'),
-          },
-          card('whoop', 'WHOOP'),
-        ],
-      });
-      leaveResult('garmin', { success: true, hasError: false });
-      await openProviders();
-
-      expect(await screen.findByText('Garmin connected successfully!')).toBeInTheDocument();
-      expect(screen.queryByTestId('sciotte-modal')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('provider-history-add-sciotte_garmin')).not.toBeInTheDocument();
     });
 
     it('offers "Add history" on a Garmin grant whose history is needed, its tap opening the login in history mode', async () => {
@@ -1678,56 +1260,6 @@ describe('UserSettings Component', () => {
         expect(screen.queryByTestId('provider-history-whoop')).not.toBeInTheDocument();
         expect(screen.queryByTestId('provider-history-add-sciotte_garmin')).not.toBeInTheDocument();
       });
-    });
-
-    it('asks for a reconnect through the Garmin sign-in once the Garmin grant itself is flagged (carnet#1494)', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [
-          {
-            ...card('sciotte_garmin', 'Garmin'),
-            connected: true,
-            connected_backend: 'garmin',
-            recommended_backend: 'oauth',
-            needs_reauth: true,
-          },
-          card('whoop', 'WHOOP'),
-        ],
-      });
-      await openProviders();
-
-      expect(await screen.findByTestId('provider-reconnect-needed-sciotte_garmin')).toHaveTextContent(
-        'Reconnect needed',
-      );
-      const user = userEvent.setup();
-      await user.click(screen.getByRole('button', { name: 'Reconnect' }));
-      await continueConsents(user);
-
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('garmin');
-      expect(assign).not.toHaveBeenCalled();
-    });
-
-    it('names a refused grant whose backend no card serves by its capitalised id', async () => {
-      leaveResult('wahoo');
-      await openProviders();
-
-      expect(await screen.findByText('Failed to connect Wahoo')).toBeInTheDocument();
-    });
-
-    it('ignores a result older than a connect the athlete just made', async () => {
-      leaveResult('garmin', { timestamp: Date.now() - OAUTH_RESULT_FRESH_MS - 60_000 });
-      await openProviders();
-
-      expect(screen.queryByTestId('sciotte-modal')).not.toBeInTheDocument();
-      expect(screen.queryByText(/connected successfully|Failed to connect/)).not.toBeInTheDocument();
-    });
-
-    it('offers no other way in for a tombstoned refusal, which the callback page resolved', async () => {
-      leaveResult('garmin', { tombstoned: true });
-      await openProviders();
-
-      expect(screen.queryByTestId('sciotte-modal')).not.toBeInTheDocument();
-      expect(screen.queryByText(/connected successfully|Failed to connect/)).not.toBeInTheDocument();
-      expect(localStorage.getItem(OAUTH_RESULT_KEY)).toBeNull();
     });
   });
 
@@ -2026,41 +1558,6 @@ describe('UserSettings Component', () => {
 
       expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('strava');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(assign).not.toHaveBeenCalled();
-      expect(disconnectProvider).not.toHaveBeenCalled();
-    });
-
-    it('reconnects a dead grant through the Strava sign-in without a switch prompt (carnet#1494)', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [stravaCard({ connected_backend: 'strava', needs_reauth: true })],
-      });
-      const user = userEvent.setup();
-
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
-
-      expect(screen.queryByText('Switch Provider')).not.toBeInTheDocument();
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('strava');
-      expect(assign).not.toHaveBeenCalled();
-      expect(window.open).not.toHaveBeenCalled();
-    });
-
-    it('reconnects a dead grant through the Strava sign-in with the seats gone too, disconnecting nothing', async () => {
-      getProvidersStatus.mockResolvedValue({
-        providers: [stravaCard({ needs_reauth: true, recommended_backend: 'mirror', seats_left: 0 })],
-      });
-      const user = userEvent.setup();
-
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
-
-      expect(await screen.findByTestId('sciotte-modal')).toHaveTextContent('strava');
       expect(assign).not.toHaveBeenCalled();
       expect(disconnectProvider).not.toHaveBeenCalled();
     });

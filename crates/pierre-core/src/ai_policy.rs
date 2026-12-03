@@ -32,6 +32,7 @@
 //! (carnet#765). A relay whose terms name a source settles that source's
 //! items by its own rule alone (carnet#767): intervals.icu licenses the
 //! Garmin-recorded data it relays on its own terms.
+//! The AI rules alone also read a relayed item's recording device (`relayed`, carnet#1953).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -44,8 +45,14 @@ use crate::transport::{AudiencePolicy, TransportPolicy};
 
 /// Who may read a provider's data among a surface's readers (carnet#1170).
 mod audience;
+/// Why the AI rules held data back, and the note a model reads in its place (carnet#1953).
+mod note;
+/// The rule a relayed recording answers to beyond its relay (carnet#1953).
+mod relayed;
 
 pub use audience::members_only;
+
+use relayed::{device_name_of, relayed_recording_rule, relayed_rule_may_apply};
 
 /// Where a served item came from, as the trust label on a tool result names
 /// it (owl T02 §3.1): what recorded or wrote it, not which service relayed it.
@@ -182,6 +189,15 @@ pub trait ProviderTerms: Send + Sync {
         let _ = provider;
         None
     }
+
+    /// Whether the data `key` names waits for the athlete's consent to its AI
+    /// use, which they have not given or withdrew: the AI rules deny it whole
+    /// for that alone, and the withheld note says so apart from the terms
+    /// (carnet#1953). `false` (the default) where only the terms decide.
+    fn awaits_ai_consent(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
 }
 
 /// A provider's terms, with the athlete's AI consent on top.
@@ -235,6 +251,10 @@ impl ProviderTerms for WithConsent<'_> {
 
     fn audience_policy(&self, provider: &str) -> Option<AudiencePolicy> {
         self.terms.audience_policy(provider)
+    }
+
+    fn awaits_ai_consent(&self, key: &str) -> bool {
+        self.withheld.contains(&key.to_ascii_lowercase()) || self.terms.awaits_ai_consent(key)
     }
 }
 
@@ -363,6 +383,16 @@ pub struct Withheld {
     pub reduced: usize,
     /// The upstream services the data the AI rules withheld came from.
     pub sources: BTreeSet<String>,
+    /// Of [`Self::dropped`] and [`Self::reduced`], the items held back for a
+    /// consent in [`Self::consent_missing`]; their service's terms held the
+    /// rest, which no setting changes (carnet#1953).
+    pub held_for_consent: usize,
+    /// The AI consents the athlete has not given, or withdrew, that held
+    /// items back, by key.
+    pub consent_missing: BTreeSet<String>,
+    /// The services that relayed the recordings held back for another
+    /// service's consent: Strava, for a Garmin watch's run it served.
+    pub relayed_through: BTreeSet<String>,
     /// Items dropped because the call is external and their provider's terms
     /// keep them to Dravr's own surfaces.
     pub off_interface: usize,
@@ -400,52 +430,13 @@ impl Withheld {
         self.dropped += other.dropped;
         self.reduced += other.reduced;
         self.sources.extend(other.sources);
+        self.held_for_consent += other.held_for_consent;
+        self.consent_missing.extend(other.consent_missing);
+        self.relayed_through.extend(other.relayed_through);
         self.off_interface += other.off_interface;
         self.off_interface_tier += other.off_interface_tier;
         self.sensitive_reduced += other.sensitive_reduced;
         self.off_group_chat += other.off_group_chat;
-    }
-
-    fn record(&mut self, outcome: Outcome, provider: &str, source: Option<&str>) {
-        match outcome {
-            Outcome::Kept => return,
-            Outcome::Reduced => self.reduced += 1,
-            Outcome::Dropped => self.dropped += 1,
-        }
-        self.sources
-            .insert(source.unwrap_or(provider).to_ascii_lowercase());
-    }
-
-    /// The neutral note a model reads in place of what was withheld: enough
-    /// to say that data exists it cannot see, never the data itself.
-    ///
-    /// Each cause has its reason and its own text: `provider_terms` while the
-    /// provider rules held anything back, `sensitive_tier` while the
-    /// athlete's tier consent did ([`Self::sensitive_reduced`]). `reason` is
-    /// the first of `reasons`; a note may carry both.
-    #[must_use]
-    pub fn to_note(&self) -> Value {
-        const PROVIDER_TERMS: &str = "Some of this athlete's data is withheld from AI, by the terms of the service it came from or because the athlete has not consented to AI use of that service's data. Where it is a missing consent, only the athlete can give it, in Dravr's Privacy & Data settings under AI use of your data. The athlete can still see it in the app; do not guess its contents.";
-        const SENSITIVE_TIER: &str = "Some of this athlete's sensitive records (health records, or their notes and their agent's memory) are withheld because the athlete keeps them from AI. Only the athlete can allow it, in Dravr's Privacy & Data settings under Sensitive health records. The athlete can still see them in the app; do not guess their contents.";
-        let mut reasons = Vec::new();
-        let mut notes = Vec::new();
-        if self.dropped > 0 || self.reduced > 0 {
-            reasons.push("provider_terms");
-            notes.push(PROVIDER_TERMS);
-        }
-        if self.sensitive_reduced > 0 {
-            reasons.push("sensitive_tier");
-            notes.push(SENSITIVE_TIER);
-        }
-        serde_json::json!({
-            "items_dropped": self.dropped,
-            "items_reduced": self.reduced,
-            "sensitive_withheld": self.sensitive_reduced,
-            "sources": self.sources.iter().collect::<Vec<_>>(),
-            "reason": reasons.first().copied().unwrap_or("provider_terms"),
-            "reasons": reasons,
-            "note": notes.join(" "),
-        })
     }
 
     /// The neutral note a caller on an external transport reads in place of
@@ -522,13 +513,30 @@ where
             kept.push(item);
             continue;
         }
-        let rules = rules_for(lookup, &provider, source.as_deref());
+        let mut rules = rules_for(lookup, &provider, source.as_deref());
+        // Only a relay's item, while Garmin's rule restricts, is serialized to read its device.
+        let mut serialized = None;
+        let mut answered_to = None;
+        if relayed_rule_may_apply(lookup, &provider, source.as_deref()) {
+            let Ok(value) = serde_json::to_value(&item) else {
+                withheld.record(lookup, Outcome::Dropped, &provider, source.as_deref(), None);
+                continue;
+            };
+            if let Some((key, rule)) =
+                relayed_recording_rule(lookup, &provider, source.as_deref(), device_name_of(&value))
+            {
+                rules.push(rule);
+                answered_to = Some(key);
+            }
+            serialized = Some(value);
+        }
         if rules.is_empty() {
             kept.push(item);
             continue;
         }
-        let Ok(mut value) = serde_json::to_value(&item) else {
-            withheld.record(Outcome::Dropped, &provider, source.as_deref());
+        let source = source.as_deref();
+        let Ok(mut value) = serialized.map_or_else(|| serde_json::to_value(&item), Ok) else {
+            withheld.record(lookup, Outcome::Dropped, &provider, source, answered_to);
             continue;
         };
         let outcome = apply_to_value(&rules, &mut value);
@@ -542,9 +550,9 @@ where
         match rebuilt {
             Some(reduced) => {
                 kept.push(reduced);
-                withheld.record(outcome, &provider, source.as_deref());
+                withheld.record(lookup, outcome, &provider, source, answered_to);
             }
-            None => withheld.record(Outcome::Dropped, &provider, source.as_deref()),
+            None => withheld.record(lookup, Outcome::Dropped, &provider, source, answered_to),
         }
     }
     (kept, withheld)
@@ -632,12 +640,19 @@ fn filter_item(
     if !exposure.to_model {
         return false;
     }
-    let rules = rules_for(lookup, &provider, source.as_deref());
+    let mut rules = rules_for(lookup, &provider, source.as_deref());
+    // A Garmin device's recording a relay served answers to Garmin's rule too.
+    let relayed =
+        relayed_recording_rule(lookup, &provider, source.as_deref(), device_name_of(value));
+    if let Some((_, rule)) = relayed {
+        rules.push(rule);
+    }
+    let answered_to = relayed.map(|(key, _)| key);
     if rules.is_empty() {
         return false;
     }
     let outcome = apply_to_value(&rules, value);
-    withheld.record(outcome, &provider, source.as_deref());
+    withheld.record(lookup, outcome, &provider, source.as_deref(), answered_to);
     outcome == Outcome::Dropped
 }
 
@@ -730,61 +745,6 @@ mod tests {
         fn relayed_transport_policy(&self, relay: &str, source: &str) -> Option<TransportPolicy> {
             (relay == "intervals" && source == "coros").then_some(TransportPolicy::AnyTransport)
         }
-    }
-
-    #[test]
-    fn the_note_gives_each_cause_its_own_reason_and_text() {
-        let terms = Withheld {
-            dropped: 1,
-            ..Withheld::default()
-        };
-        let note = terms.to_note();
-        assert_eq!(
-            note["reason"], "provider_terms",
-            "bug: a provider hold-back keeps its reason: {note}"
-        );
-        assert_eq!(
-            note["reasons"],
-            json!(["provider_terms"]),
-            "bug: one cause, one reason: {note}"
-        );
-
-        let sensitive = Withheld {
-            sensitive_reduced: 2,
-            ..Withheld::default()
-        };
-        assert!(
-            sensitive.from_model(),
-            "a tier hold-back is noted to a model"
-        );
-        let note = sensitive.to_note();
-        assert_eq!(
-            note["reason"], "sensitive_tier",
-            "bug: a tier hold-back has its own reason: {note}"
-        );
-        assert_eq!(
-            note["sensitive_withheld"], 2,
-            "bug: the note counts each withheld record: {note}"
-        );
-        let text = note["note"].as_str().unwrap_or_default();
-        assert!(
-            text.contains("keeps them from AI") && !text.contains("terms of the service"),
-            "bug: the tier note is its own, not the provider terms': {text}"
-        );
-
-        let mut both = terms;
-        both.merge(sensitive);
-        let note = both.to_note();
-        assert_eq!(
-            note["reasons"],
-            json!(["provider_terms", "sensitive_tier"]),
-            "bug: a merged count carries both causes: {note}"
-        );
-        let text = note["note"].as_str().unwrap_or_default();
-        assert!(
-            text.contains("terms of the service") && text.contains("keeps them from AI"),
-            "bug: a merged note carries both texts: {text}"
-        );
     }
 
     #[test]

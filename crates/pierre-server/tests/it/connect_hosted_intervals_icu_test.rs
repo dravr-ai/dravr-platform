@@ -36,7 +36,7 @@ use helpers::hosted_signin::{
 use helpers::notify_capture::capture_logs;
 use pierre_auth::security::cookies::auth_cookie_name;
 use pierre_config::environment::ServerConfig;
-use pierre_core::constants::oauth::INTERVALS_ICU;
+use pierre_core::constants::oauth::{NoticeKind, GARMIN, INTERVALS_ICU};
 use pierre_core::models::{ConnectionType, TenantId, UserOAuthToken};
 use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -45,6 +45,7 @@ use pierre_middleware::provider_link_token::{
     MintProviderLinkTokenArgs,
 };
 use pierre_routes_auth::AuthRoutes;
+use pierre_services::provider_notice::consent_state;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -614,6 +615,63 @@ async fn posting_valid_credentials_links_the_account_and_redirects_to_success() 
             "the API key reached a log line: {line:?}"
         );
     }
+}
+
+/// carnet#1953: intervals.icu relays a Garmin watch's recordings, so the
+/// picker asks the Garmin AI box before it opens this page. The ticked box
+/// rides the page's URL; the page writes back only the boxes a connect to
+/// Intervals.icu offers, in both of its forms, and the key form's submit
+/// records them with the link.
+#[tokio::test]
+async fn the_boxes_ticked_on_the_picker_ride_both_forms_and_the_link_records_them() {
+    let (base_url, stub) = stub_once(
+        "HTTP/1.1 200 OK",
+        r#"{"id":"i123456","name":"Test Athlete"}"#,
+    )
+    .await;
+    let fixture = setup(&base_url).await;
+    let (url, cookie) = opened_connect_page(
+        &format!("{FORM_PATH}?consents=garmin,garmin_workout_transfer"),
+        &connect_token(&fixture),
+        &fixture.resources.auth.admin_jwt_secret,
+    );
+    let page = AxumTestRequest::get(&url)
+        .header("cookie", &cookie)
+        .send(fixture.router.clone())
+        .await
+        .text();
+    assert_eq!(
+        page.matches(r#"<input type="hidden" name="consents" value="garmin">"#)
+            .count(),
+        2,
+        "bug: the authorization and the key form do not both carry the ticked box alone: {page}"
+    );
+    assert!(!page.contains("{{"), "no placeholder survives the render");
+    let session = hidden_form_token(&page).to_owned();
+
+    let resp = AxumTestRequest::post(FORM_PATH)
+        .form(&[
+            ("token", session.as_str()),
+            ("athlete_id", "i123456"),
+            ("api_key", SECRET_KEY),
+            ("consents", GARMIN),
+        ])
+        .send(fixture.router.clone())
+        .await;
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER, "{}", resp.body_text());
+    stub.await.expect("stub task joins");
+    assert_eq!(
+        consent_state(
+            &fixture.resources.common.repos,
+            fixture.tenant_id.as_uuid(),
+            fixture.user_id,
+            GARMIN,
+            NoticeKind::AiConsent,
+        )
+        .await,
+        Some(true),
+        "bug: the Garmin AI box ticked on the picker was not recorded with the link"
+    );
 }
 
 #[tokio::test]

@@ -21,8 +21,9 @@ use std::iter::once;
 
 use pierre_core::ai_policy::Withheld;
 use pierre_core::constants::oauth_providers::{
-    consent_key, is_consent_class, kept_out_of_ai_memory, NoticeKind,
+    consent_key, is_consent_class, kept_out_of_ai_memory, relayed_recording_consent, NoticeKind,
 };
+use pierre_core::models::Activity;
 use pierre_core::transport::TransportPolicy;
 
 #[cfg(doc)]
@@ -44,6 +45,20 @@ pub(super) fn note_served_consent(provider: &str, source: Option<&str>) {
         if let Some(key) = consent_key(&name.to_ascii_lowercase(), NoticeKind::AiConsent) {
             note_consent_key(key);
         }
+    }
+}
+
+/// Record the AI consent a relayed recording answers to beyond its relay:
+/// Garmin's, for a Garmin device's run intervals.icu, Strava or TrainingPeaks
+/// served (carnet#1953). What is derived from it then names that consent, and
+/// a withdrawal reaches it.
+pub(super) fn note_relayed_recording(activity: &Activity) {
+    if let Some(key) = relayed_recording_consent(
+        activity.provider(),
+        activity.source(),
+        activity.device_name(),
+    ) {
+        note_consent_key(key);
     }
 }
 
@@ -93,12 +108,13 @@ pub fn admit_consent_sources(sources: &[String], kept_out_applies: bool) -> bool
         mark_members_only_served();
     }
     if let Some(refused) = refused_key(sources, kept_out_applies) {
-        let mut withheld = Withheld {
-            dropped: 1,
-            ..Withheld::default()
-        };
-        withheld.sources.insert(refused);
-        record_withheld(withheld);
+        // A key the athlete withheld waits for their consent; any other was
+        // refused because its terms keep it out of the agent's memory.
+        record_withheld(if withheld_providers().contains(&refused) {
+            Withheld::for_missing_consent(&refused)
+        } else {
+            Withheld::by_terms_of(&refused)
+        });
         return false;
     }
     for key in sources {
@@ -265,6 +281,122 @@ mod tests {
         assert!(
             turn.members_only(),
             "bug: what is derived from it may not be posted into a group chat"
+        );
+    }
+
+    /// What a model read of `activities` in the web app serves under the
+    /// athlete's `withheld` consents, and the AI consents what is derived from
+    /// it names. The web app is Dravr's own surface: a read with no declared
+    /// transport would drop Strava's first-party-only data before any consent
+    /// is asked.
+    async fn served_under(
+        withheld: BTreeSet<String>,
+        activities: Vec<Activity>,
+    ) -> (usize, Vec<String>) {
+        use crate::ai_scope::{filter_activities, serve_over};
+        use crate::registry::global_registry;
+        use pierre_core::transport::Transport;
+
+        let turn = Provenance::new();
+        let served = tracking(
+            turn.clone(),
+            serve_over(
+                Transport::WebApp,
+                for_model(with_ai_consent(withheld, async {
+                    filter_activities(global_registry().as_ref(), activities)
+                })),
+            ),
+        )
+        .await;
+        (served.len(), turn.consent_sources())
+    }
+
+    fn run(provider: &str, source: Option<&str>, device: &str) -> Activity {
+        use dravr_tronc::dates::Timestamp;
+        use pierre_core::models::{ActivityBuilder, SportType};
+
+        let start = Timestamp::parse_from_rfc3339("2026-11-30T14:00:00Z").unwrap();
+        let builder = ActivityBuilder::new("run", "Run", SportType::Run, start, 3360, provider)
+            .device_name(device);
+        match source {
+            Some(source) => builder.source(source).build(),
+            None => builder.build(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_relayed_garmin_recording_waits_for_the_garmin_consent_and_is_recorded_under_it() {
+        let garmin_withheld = || BTreeSet::from(["garmin".to_owned()]);
+        for (provider, source) in [
+            ("intervals_icu", None),
+            ("strava", None),
+            ("sciotte", Some("strava")),
+            ("sciotte", Some("trainingpeaks")),
+        ] {
+            assert_eq!(
+                served_under(consented_to_all(), vec![run(provider, source, "Garmin Forerunner 965")])
+                    .await,
+                (1, keys(&["garmin"])),
+                "bug: a Garmin recording {provider}/{source:?} relayed is served under no Garmin consent"
+            );
+            assert_eq!(
+                served_under(garmin_withheld(), vec![run(provider, source, "Garmin Forerunner 965")])
+                    .await
+                    .0,
+                0,
+                "bug: a Garmin recording {provider}/{source:?} relayed reaches a model without Garmin's consent"
+            );
+            assert_eq!(
+                served_under(
+                    garmin_withheld(),
+                    vec![run(provider, source, "Wahoo ELEMNT ROAM")]
+                )
+                .await,
+                (1, Vec::new()),
+                "another device's recording owes Garmin nothing"
+            );
+        }
+    }
+
+    /// A session read stamps the service it read as each item's `source`, so
+    /// the Strava and TrainingPeaks reads are relays of Garmin recordings and
+    /// Garmin's own read and COROS's are not (carnet#1953).
+    #[cfg(feature = "provider-sciotte")]
+    #[test]
+    fn the_strava_and_trainingpeaks_reads_relay_garmin_recordings() {
+        use crate::sciotte_provider::SciotteTarget;
+
+        let read_through = |target: SciotteTarget| {
+            let recording = run(
+                "sciotte",
+                Some(target.service_provider_name()),
+                "Garmin fenix 8",
+            );
+            relayed_recording_consent(
+                recording.provider(),
+                recording.source(),
+                recording.device_name(),
+            )
+        };
+        assert_eq!(
+            read_through(SciotteTarget::Strava),
+            Some("garmin"),
+            "bug: a Garmin recording the Strava read relays owes Garmin no consent"
+        );
+        assert_eq!(
+            read_through(SciotteTarget::TrainingPeaks),
+            Some("garmin"),
+            "bug: a Garmin recording the TrainingPeaks read relays owes Garmin no consent"
+        );
+        assert_eq!(
+            read_through(SciotteTarget::Garmin),
+            None,
+            "Garmin's own read is no relay"
+        );
+        assert_eq!(
+            read_through(SciotteTarget::Coros),
+            None,
+            "COROS records on its own watches"
         );
     }
 

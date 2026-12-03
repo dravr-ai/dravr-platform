@@ -11,7 +11,6 @@ import {
   signInThroughHostedPage,
   SIGN_IN_BUTTON,
   pickViewModeAtSignIn,
-  answerConnectConsents,
 } from './test-helpers';
 
 // Helper to set up mocks for an authenticated user session
@@ -723,10 +722,20 @@ test.describe('Settings Page - User Mode', () => {
     await expect(page.getByText('Recovery, strain, and sleep metrics')).toBeVisible();
   });
 
-  test('TrainingPeaks connects only after its notice is accepted', async ({ page }) => {
+  test('TrainingPeaks connects only after its notice is accepted, carrying the Garmin AI box ticked under it', async ({ page }) => {
     const testProviders = [
       { provider: 'sciotte_garmin', display_name: 'Garmin', requires_oauth: false, connected: false, capabilities: ['activities', 'sleep', 'recovery', 'health'], consent_required: false },
-      { provider: 'sciotte_trainingpeaks', display_name: 'TrainingPeaks', requires_oauth: false, connected: false, capabilities: ['activities'], consent_required: true },
+      {
+        provider: 'sciotte_trainingpeaks',
+        display_name: 'TrainingPeaks',
+        requires_oauth: false,
+        connected: false,
+        capabilities: ['activities'],
+        consent_required: true,
+        // The Garmin AI box the server serves a relay of Garmin recordings
+        // while the consent is not given (carnet#1953).
+        connect_consents: { keys: ['garmin'], as_relay: true },
+      },
     ];
     await loginAndNavigateToSettings(page, false, { providers: testProviders });
 
@@ -745,8 +754,15 @@ test.describe('Settings Page - User Mode', () => {
       .getByTestId('provider-row-sciotte_trainingpeaks')
       .getByRole('button', { name: 'Connect', exact: true })
       .click();
-
+    // TrainingPeaks relays a Garmin watch's workouts, so its sign-in offers the
+    // Garmin AI box alone, under the required notice and marked Optional, with
+    // no dialog before it (carnet#1953); the login sends both answers at once.
     const dialog = page.getByRole('dialog');
+    await expect(page.getByTestId('connect-consent-continue')).toHaveCount(0);
+    const boxes = dialog.getByRole('group', { name: /Garmin workouts through TrainingPeaks/ });
+    await expect(boxes).toContainText('Optional');
+    await expect(boxes.getByTestId('connect-consent-garmin')).not.toBeChecked();
+    await expect(boxes.getByTestId('connect-consent-garmin_workout_transfer')).toHaveCount(0);
     const notice = dialog.getByRole('note');
     await expect(notice).toContainText('Before you connect TrainingPeaks');
     await expect(notice).toContainText('Terms of Use (section 13)');
@@ -763,6 +779,9 @@ test.describe('Settings Page - User Mode', () => {
     const logIn = dialog.getByRole('button', { name: 'Log In' });
     await expect(logIn).toBeDisabled();
 
+    // The optional box never stands in for the notice.
+    await boxes.getByTestId('connect-consent-garmin').check();
+    await expect(logIn).toBeDisabled();
     await dialog
       .getByLabel('I understand that TrainingPeaks could suspend my account, and I accept that risk.')
       .check();
@@ -778,6 +797,7 @@ test.describe('Settings Page - User Mode', () => {
       method: 'email',
       target: 'trainingpeaks',
       tos_consent: true,
+      consents: ['garmin'],
       // Each sign-in window names its attempt so closing it can cancel the login.
       attempt_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
@@ -873,10 +893,10 @@ test.describe('Settings Page - User Mode', () => {
 
     await page.getByRole('button', { name: 'Data Providers' }).click();
     await page.getByTestId('provider-connect-sciotte_garmin').click();
-    // The reconnect asks its offered consents first; the transfer box ticked
-    // there must reach the OAuth the sign-in falls back to.
-    await answerConnectConsents(page, ['garmin_workout_transfer']);
+    // A reconnect asks no box (carnet#1953): its consents were asked when the
+    // card first connected, so the OAuth it falls back to carries none.
     const dialog = page.getByRole('dialog');
+    await expect(dialog.getByTestId('connect-consent-fields')).toHaveCount(0);
     await dialog.getByLabel(/email/i).fill('athlete@example.com');
     await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
     await dialog.getByRole('button', { name: 'Log In' }).click();
@@ -890,7 +910,7 @@ test.describe('Settings Page - User Mode', () => {
     await tab.waitForLoadState();
     expect(new URL(tab.url()).pathname).toBe('/api/oauth/authorize/garmin');
     expect(new URL(tab.url()).searchParams.get('sign_in_blocked')).toBe('true');
-    expect(new URL(tab.url()).searchParams.get('consents')).toBe('garmin_workout_transfer');
+    expect(new URL(tab.url()).searchParams.has('consents')).toBe(false);
 
     // Settings stays where the athlete was, the window closed.
     await expect(dialog).toBeHidden();

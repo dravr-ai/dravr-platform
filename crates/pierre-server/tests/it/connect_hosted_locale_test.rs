@@ -32,6 +32,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use helpers::axum_test::AxumTestRequest;
 use helpers::hosted_signin::{connect_session, hosted_signin_session, opened_connect_page};
 use pierre_contremaitre::hosted_strings::{
+    KEY_CONNECT_CONSENT_OPTIONAL, KEY_GARMIN_CONSENT_AI_LABEL, KEY_GARMIN_RELAY_CONSENT_AI_HINT,
+    KEY_GARMIN_RELAY_CONSENT_INTRO, KEY_GARMIN_RELAY_CONSENT_TITLE,
     KEY_HOSTED_COMMON_ACCOUNT_TITLE, KEY_HOSTED_COMMON_BACK, KEY_HOSTED_COMMON_CREDENTIALS_NOTE,
     KEY_HOSTED_COMMON_EMAIL_LABEL, KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL,
     KEY_HOSTED_COMMON_LINKED_FROM, KEY_HOSTED_COMMON_LOG_IN, KEY_HOSTED_COMMON_OTP_LABEL_NAMED,
@@ -768,6 +770,91 @@ async fn the_hosted_login_is_written_in_the_athletes_locale_in_all_five() {
             assert!(
                 text.as_str().is_some_and(|text| !text.is_empty()),
                 "{locale}: script string {name} is empty"
+            );
+        }
+    }
+}
+
+/// carnet#1953: the Garmin box a relay's connect offers names the relay in
+/// the athlete's language, on its sign-in and on the picker's block for it.
+/// The title and intro are the hosted twins with a positional slot, filled
+/// with the relay's brand; no `{0}` and no app-side `{{provider}}` reaches the
+/// page, in any of the five locales.
+#[tokio::test]
+async fn a_relays_garmin_box_names_the_relay_in_the_athletes_locale_in_all_five() {
+    for locale in SUPPORTED_LOCALES {
+        let fixture = athlete(locale).await;
+        let catalogue = Catalogue::new(locale);
+        let relay_copy = |brand: &str| {
+            [
+                (
+                    KEY_GARMIN_RELAY_CONSENT_TITLE,
+                    catalogue.html(KEY_GARMIN_RELAY_CONSENT_TITLE, &[brand]),
+                ),
+                (
+                    KEY_GARMIN_RELAY_CONSENT_INTRO,
+                    catalogue.html(KEY_GARMIN_RELAY_CONSENT_INTRO, &[brand]),
+                ),
+                (
+                    KEY_GARMIN_CONSENT_AI_LABEL,
+                    catalogue.html(KEY_GARMIN_CONSENT_AI_LABEL, &[]),
+                ),
+                (
+                    KEY_GARMIN_RELAY_CONSENT_AI_HINT,
+                    catalogue.html(KEY_GARMIN_RELAY_CONSENT_AI_HINT, &[]),
+                ),
+                (
+                    KEY_CONNECT_CONSENT_OPTIONAL,
+                    catalogue.html(KEY_CONNECT_CONSENT_OPTIONAL, &[]),
+                ),
+            ]
+        };
+
+        for (target, brand) in [("trainingpeaks", "TrainingPeaks"), ("strava", "Strava")] {
+            let body = fixture
+                .get(
+                    &format!(
+                        "/providers/sciotte/login?token={}",
+                        fixture.login_token(target)
+                    ),
+                    None,
+                )
+                .await;
+            let what = format!("{locale} {target} sign-in");
+            assert_fully_rendered(&body, &what);
+            assert!(
+                !body.contains("{{provider}}"),
+                "{what}: a raw {{{{provider}}}}"
+            );
+            for (key, text) in relay_copy(brand) {
+                assert!(
+                    markup(&body).contains(&text),
+                    "{what}: the relay's block shows {key} as {text:?}"
+                );
+            }
+        }
+
+        let picker = fixture
+            .get(
+                &format!("/providers/connect?token={}", fixture.connect_token()),
+                None,
+            )
+            .await;
+        let what = format!("{locale} picker");
+        assert_fully_rendered(&picker, &what);
+        assert!(
+            !picker.contains("{{provider}}"),
+            "{what}: a raw {{{{provider}}}}"
+        );
+        for card in picker_cards(&picker) {
+            if card["consents"] != json!(["garmin"]) {
+                continue;
+            }
+            let brand = card["display_name"].as_str().expect("a card names itself");
+            let title = catalogue.html(KEY_GARMIN_RELAY_CONSENT_TITLE, &[brand]);
+            assert!(
+                markup(&picker).contains(&format!(">{title}</h2>")),
+                "{what}: no block is worded for the {brand} card"
             );
         }
     }

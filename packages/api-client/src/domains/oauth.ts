@@ -151,8 +151,10 @@ export interface OAuthStartOptions {
   signInBlocked?: boolean;
   /**
    * The consents the connect offers without requiring them that the athlete
-   * ticked, by key (`CONNECT_CONSENTS`): Garmin's AI use and workout
-   * transfer. The connect goes through with none (carnet#1157, carnet#1390).
+   * ticked, by key (the card's `connect_consents`): Garmin's AI use and
+   * workout transfer, or Garmin's AI use alone on a relay of Garmin
+   * recordings (intervals.icu, Strava, TrainingPeaks). The connect goes
+   * through with none (carnet#1157, carnet#1390, carnet#1953).
    */
   consents?: readonly string[];
 }
@@ -368,6 +370,12 @@ export function createOAuthApi(axios: AxiosInstance) {
     async linkIntervalsIcu(params: {
       athlete_id: string;
       api_key: string;
+      /**
+       * The offered consents the athlete ticked on this connect
+       * (the card's `connect_consents`): Garmin's AI use, for the Garmin watch's
+       * workouts Intervals.icu relays (carnet#1953). None is an answer too.
+       */
+      consents?: readonly string[];
     }): Promise<IntervalsIcuLinkResponse> {
       const response = await axios.post<IntervalsIcuLinkResponse>(
         ENDPOINTS.PROVIDERS.INTERVALS_ICU_LINK,
@@ -394,7 +402,7 @@ export function createOAuthApi(axios: AxiosInstance) {
       target: SciotteTarget;
       /** The user ticked the provider's exposure notice on this attempt (TrainingPeaks, COROS). */
       tos_consent?: boolean;
-      /** The offered consents the athlete ticked on this connect (`CONNECT_CONSENTS`). */
+      /** The offered consents the athlete ticked on this connect (the card's `connect_consents`). */
       consents?: readonly string[];
     }, options: SciotteRequestOptions = {}): Promise<SciotteLoginResponse> {
       const response = await postWithSciotteBackpressureRetry<

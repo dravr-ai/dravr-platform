@@ -39,6 +39,7 @@ use pierre_services::delegated_connections::{forget_coach_roster, supersede_dele
 use pierre_services::import_tombstones::{provider_account_tombstone, refuse_provider_account};
 use pierre_services::oauth_flow::OAuthService;
 use pierre_services::provider_connected::{self, ConnectVia, ProviderConnected};
+use pierre_services::provider_notice::record_connect_consents;
 use pierre_services::provider_revocation::{self, DisconnectReason, RevocationOutcome};
 use serde::Deserialize;
 use tracing::{info, warn};
@@ -58,6 +59,12 @@ pub(crate) struct IntervalsIcuLinkRequest {
     pub athlete_id: String,
     /// Personal API key from the athlete's Intervals.icu settings — the password.
     pub api_key: SecretString,
+    /// The boxes the athlete ticked among the consents a connect to
+    /// Intervals.icu offers without requiring them: Garmin's AI consent, for
+    /// the Garmin recordings Intervals.icu relays (carnet#1953). See
+    /// [`record_connect_consents`].
+    #[serde(default)]
+    pub consents: Vec<String>,
 }
 
 /// Why an Intervals.icu link attempt did not go through.
@@ -162,6 +169,7 @@ pub(crate) async fn handle_intervals_icu_link(
         tenant_id,
         &request.athlete_id,
         request.api_key.expose_secret(),
+        &request.consents,
     )
     .await?;
 
@@ -221,17 +229,23 @@ async fn revoke_replaced_grant(
 /// resolver treats it like any other connected backend. The connect is then
 /// announced like every other ([`provider_connected::announce`]).
 ///
+/// `consents` names the offered boxes the athlete ticked; they are recorded
+/// before the credentials are checked, as an OAuth start records them before
+/// the provider's page ([`record_connect_consents`]).
+///
 /// # Errors
 ///
-/// Returns [`IntervalsLinkError`] when a field is empty, the provider is
-/// unavailable (feature not compiled in), Intervals.icu rejects the
-/// credentials, or the token or connection cannot be stored.
+/// Returns [`IntervalsLinkError`] when a field is empty, `consents` names a
+/// box the connect does not offer, the provider is unavailable (feature not
+/// compiled in), Intervals.icu rejects the credentials, or the token or
+/// connection cannot be stored.
 pub(crate) async fn link_intervals_icu_account(
     resources: &AuthRoutesContext,
     user_id: Uuid,
     tenant_id: Uuid,
     athlete_id: &str,
     api_key: &str,
+    consents: &[String],
 ) -> Result<Athlete, IntervalsLinkError> {
     let athlete_id = athlete_id.trim().to_owned();
     let api_key = api_key.trim().to_owned();
@@ -241,6 +255,14 @@ pub(crate) async fn link_intervals_icu_account(
     if api_key.is_empty() {
         return Err(IntervalsLinkError::MissingApiKey);
     }
+    record_connect_consents(
+        &resources.repos,
+        tenant_id,
+        user_id,
+        INTERVALS_ICU,
+        consents,
+    )
+    .await?;
 
     // Validate the credentials live before persisting them.
     let provider = resources
