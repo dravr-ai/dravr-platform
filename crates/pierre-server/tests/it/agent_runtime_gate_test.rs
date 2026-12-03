@@ -23,7 +23,6 @@ use axum::http::StatusCode;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use dravr_tronc::mcp::tool::{McpTool, ToolContext};
 use pierre_chat_pipeline::agent_welcome::{post_agent_welcome, WelcomeTarget};
-use pierre_chat_pipeline::stages::introduction;
 use pierre_chat_pipeline::{
     ChatPipelineContext, CommandPersistence, InputSource, PipelineHooks, RotatedTo, ServedTurn,
     SurfaceId, SurfaceProfile, SurfaceRequest, TurnOrigin, TurnRequest,
@@ -296,19 +295,6 @@ impl World {
         (row.agent_title, row.agent_handle)
     }
 
-    /// The agent a resumed turn names its stored reply by.
-    async fn attributed(&self, who: Person, conversation: &str) -> Option<String> {
-        let user = who.id.to_string();
-        let row = self
-            .repos()
-            .chat
-            .get_conversation(conversation, &user, who.tenant)
-            .await
-            .unwrap()
-            .expect("the conversation is stored");
-        introduction::agent_title(&self.ctx, &row, &user, who.tenant, "fr").await
-    }
-
     /// The agent the rule names for a turn by `who` in `conversation`.
     async fn answering(&self, who: Person, conversation: &str) -> Option<String> {
         let user = who.id.to_string();
@@ -473,11 +459,6 @@ async fn a_thread_bound_to_an_unreadable_agent_neither_runs_nor_names_it() {
         (None, None),
         "bug: the list names an agent its reader cannot read"
     );
-    assert_eq!(
-        w.attributed(w.mallory, &thread).await,
-        None,
-        "bug: a stored reply is attributed to an agent that may not answer"
-    );
     let session = w
         .repos()
         .chat
@@ -499,10 +480,6 @@ async fn a_thread_bound_to_an_unreadable_agent_neither_runs_nor_names_it() {
     );
     assert_eq!(
         w.listed(w.mallory, &thread).await.0.as_deref(),
-        Some(w.private.title.as_str())
-    );
-    assert_eq!(
-        w.attributed(w.mallory, &thread).await.as_deref(),
         Some(w.private.title.as_str())
     );
 }
@@ -556,11 +533,6 @@ async fn a_room_row_on_a_former_group_agent_runs_the_current_one() {
         w.listed(w.mallory, &room).await.0.as_deref(),
         Some(current.title.as_str()),
         "bug: the list does not name the agent that answers the room"
-    );
-    assert_eq!(
-        w.attributed(w.mallory, &room).await.as_deref(),
-        Some(current.title.as_str()),
-        "a stored reply is attributed to the agent that answers the room"
     );
 }
 

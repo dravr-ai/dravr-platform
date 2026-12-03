@@ -40,9 +40,6 @@ pub mod turn_lease;
 pub mod turn_lifecycle;
 /// Where a messaging turn is started: in this process, or as a Cloud Tasks request.
 pub mod turn_runner;
-/// The check that notifies an athlete of an in-app reply they did not see (carnet#1352).
-#[cfg(feature = "client-notifications")]
-pub mod unseen_reply;
 
 /// Chat verdict service: maps ClaimVerdict rows into chat-facing wire shapes
 pub mod chat_verdicts;

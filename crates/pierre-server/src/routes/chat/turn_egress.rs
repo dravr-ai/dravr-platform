@@ -12,8 +12,6 @@
 //! output through the one code here, so a resumed turn cannot be served as
 //! something the live one would not have been.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -35,11 +33,6 @@ use super::turn_response::{
 };
 use crate::mcp::resources::ServerContext;
 use crate::services::failed_turn_notice::TurnThread;
-
-/// Work a served reply still owes the athlete once its response is on the
-/// wire, run while the request that produced the reply is still live
-/// (carnet#1352).
-pub(super) type OwedWork = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// Model label recorded for a turn a slash-command handler answered. Named
 /// rather than blank so a telemetry row with no token counts is explicable.
@@ -139,37 +132,19 @@ impl TurnEgress {
         }
     }
 
-    /// Serialize whatever the turn service produced, and name the work the
-    /// reply still owes the athlete once that body is on the wire.
-    ///
-    /// A posted reply the athlete may not see owes the unseen-reply check
-    /// ([`crate::services::unseen_reply`]). It is handed back rather than run
-    /// here: the caller sends the body first and then runs it, while its
-    /// request is still live, so no reply waits on a Cloud Tasks round trip.
+    /// Serialize whatever the turn service produced.
     pub(super) fn into_response_body(
         self,
         served: ServedTurn,
         request: &SendMessageRequest,
         start_time: Instant,
-    ) -> (TurnResponse, Option<OwedWork>) {
+    ) -> TurnResponse {
         // Safe cast: execution time will never exceed u64::MAX milliseconds
         // (~584 million years).
         #[allow(clippy::cast_possible_truncation)]
         let execution_time_ms = start_time.elapsed().as_millis() as u64;
         match served {
             ServedTurn::Pipeline(envelope) => {
-                #[cfg(feature = "client-notifications")]
-                let owed = envelope
-                    .posted
-                    .then(|| {
-                        self.unseen_reply_check(
-                            envelope.answered_by.clone(),
-                            envelope.assistant.message.id.clone(),
-                        )
-                    })
-                    .flatten();
-                #[cfg(not(feature = "client-notifications"))]
-                let owed = None;
                 let mut response = TurnResponse::from_envelope(
                     *envelope,
                     execution_time_ms,
@@ -178,44 +153,12 @@ impl TurnEgress {
                 // The one quote a send shows is the one this request verified
                 // under the thread's coaching gates, which its row now holds.
                 response.user_message.quote = self.quote.map(Into::into);
-                (response, owed)
+                response
             }
             ServedTurn::Command { command, quota } => {
-                (self.command_response(*command, &quota, request), None)
+                self.command_response(*command, &quota, request)
             }
         }
-    }
-
-    /// The check that notifies the athlete of reply `message_id`, spoken as
-    /// `answered_by`, if they have not read it once the grace has passed.
-    ///
-    /// A caller outside Dravr's apps — an API key — read the reply in its own
-    /// response and never moves the marker, so it is never notified; neither
-    /// is a reply no agent spoke as.
-    #[cfg(feature = "client-notifications")]
-    pub(super) fn unseen_reply_check(
-        &self,
-        answered_by: Option<String>,
-        message_id: String,
-    ) -> Option<OwedWork> {
-        use crate::services::unseen_reply::{queue_unseen_reply, UnseenReply};
-        use pierre_core::models::NotificationRoom;
-
-        if !self.transport.is_app_session() {
-            return None;
-        }
-        let reply = UnseenReply {
-            tenant_id: self.tenant_id.to_string(),
-            user_id: self.user_id,
-            conversation_id: self.conversation.id.clone(),
-            message_id,
-            agent_name: answered_by?,
-            room: NotificationRoom::of_conversation(&self.conversation).key(),
-        };
-        let resources = Arc::clone(&self.resources);
-        Some(Box::pin(async move {
-            queue_unseen_reply(&resources, reply).await;
-        }))
     }
 
     /// Serialize a slash-command answer as a turn.

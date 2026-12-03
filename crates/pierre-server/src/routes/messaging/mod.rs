@@ -59,8 +59,6 @@ use crate::routes::connect_follow_up;
 use crate::routes::routines;
 #[cfg(all(feature = "protocol-rest", feature = "provider-sciotte"))]
 use crate::routes::sign_in_follow_up;
-#[cfg(feature = "client-notifications")]
-use crate::routes::unseen_reply;
 use axum::Extension;
 use pierre_core::errors::AppError;
 use pierre_services::channel_adapters::ChannelAdapterFactory;
@@ -125,21 +123,6 @@ fn mount_coach_access_probe(router: Router<Arc<ServerContext>>) -> Router<Arc<Se
     router
 }
 
-/// Mount the unseen-reply check an in-app reply queues (carnet#1352).
-///
-/// The path is `unseen_reply::UNSEEN_REPLY_PATH`, spelled out: the route scan
-/// reads only literal paths.
-#[cfg(feature = "client-notifications")]
-fn mount_unseen_reply(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
-    router.route("/internal/chat/unseen-reply", post(unseen_reply::deliver))
-}
-
-/// A build without notifications queues no unseen-reply check.
-#[cfg(not(feature = "client-notifications"))]
-fn mount_unseen_reply(router: Router<Arc<ServerContext>>) -> Router<Arc<ServerContext>> {
-    router
-}
-
 /// Messaging gateway routes handler
 #[derive(Debug)]
 pub struct MessagingRoutes;
@@ -181,9 +164,7 @@ impl MessagingRoutes {
                 // `routine_waker::WAKE_PATH`, spelled out: the route scan
                 // reads only literal paths.
                 .route("/internal/routines/wake", post(routines::wake));
-            mount_unseen_reply(mount_coach_access_probe(mount_connect_follow_up(
-                mount_sign_in_follow_up(router),
-            )))
+            mount_coach_access_probe(mount_connect_follow_up(mount_sign_in_follow_up(router)))
         } else {
             router
         };

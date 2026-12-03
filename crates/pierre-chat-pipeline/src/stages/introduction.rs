@@ -326,25 +326,6 @@ async fn localized_title(
     translated_title(ctx, read, &conv.id, locale).await
 }
 
-/// The title, as the store shows it in `locale`, of the agent that answers
-/// `sender` in `conv`, read under `tenant`; `None` when no agent does, or it
-/// or its translation cannot be read.
-///
-/// What a reply that was stored names its agent by after the turn that
-/// wrote it is gone: a resumed in-app turn that finds its answer already on
-/// file reads the thread's answering agent here, for the notification that
-/// tells the athlete the reply landed (carnet#1352).
-pub async fn agent_title(
-    ctx: &ChatPipelineContext,
-    conv: &ConversationRecord,
-    sender: &str,
-    tenant: TenantId,
-    locale: &str,
-) -> Option<String> {
-    let read = answering_agent(&ctx.repos, conv, sender, tenant).await;
-    translated_title(ctx, read, &conv.id, locale).await
-}
-
 /// The title of the agent `read` returned, translated into `locale`; `None`
 /// when the read failed, found nothing, or the translation is unreadable.
 async fn translated_title(

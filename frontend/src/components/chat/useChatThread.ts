@@ -419,7 +419,7 @@ export function useChatThread({
   const { data: messagesData, isLoading: messagesLoading, isPending: messagesPending } = useQuery<MessagesResponse>({
     queryKey: QUERY_KEYS.chat.messages(selectedConversation),
     // A read from a hidden tab is a peek: the athlete has not seen it, so it
-    // leaves the read marker, and the missed-reply push, alone.
+    // leaves the read marker, and the thread's unread badge, alone.
     queryFn: () =>
       chatApi.getConversationMessages(selectedConversation!, {
         peek: typeof document !== 'undefined' && document.visibilityState === 'hidden',

@@ -22,9 +22,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_stream::stream;
-use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
-use axum::http::header::{ACCEPT, CONTENT_TYPE};
+use axum::http::header::ACCEPT;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -33,7 +32,7 @@ use pierre_core::models::ConversationTurnId;
 use pierre_services::call_room::CallRoom;
 use pierre_services::locale::resolve_user_locale;
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::{field, info, instrument, trace, warn, Span};
 
@@ -54,7 +53,7 @@ use super::common::{conversation_not_found, get_tenant_id, refuse_unshared_subje
 use super::dto::SendMessageRequest;
 use super::recorded_turn::{claim, record_live, recording_runner, HeldRow, Recording};
 use super::room_quote::verify_room_quote;
-use super::turn_egress::{OwedWork, TurnEgress};
+use super::turn_egress::TurnEgress;
 use super::turn_response::TurnResponse;
 use crate::mcp::resources::ServerContext;
 use pierre_middleware::AuthenticatedUser;
@@ -332,49 +331,8 @@ pub(super) async fn send_message(
     }
     drop(held);
     evict_idle_turn_lock(&egress.conversation.id, &lock);
-    let resources = Arc::clone(&egress.resources);
-    let (response, owed) = egress.into_response_body(served?, &request, start_time);
-    json_body(&resources, &response, owed)
-}
-
-/// The blocking branch's body: the JSON document, then the work the reply
-/// still owes (`OwedWork`), while the request is still live (carnet#1352).
-///
-/// The document's bytes are sent first, but the body ends only once that
-/// work is done: a client that parses the whole body (`response.json()`)
-/// still waits for it — one Cloud Tasks create — and only one that reads the
-/// bytes as they arrive has the reply sooner. The work runs on the in-flight
-/// tracker, so a client that closes the connection once it has the document
-/// cannot cut it short.
-fn json_body(
-    resources: &ServerContext,
-    response: &TurnResponse,
-    owed: Option<OwedWork>,
-) -> Result<Response, AppError> {
-    let Some(owed) = owed else {
-        return Ok((StatusCode::OK, Json(response)).into_response());
-    };
-    let document = serde_json::to_vec(response)
-        .map_err(|e| AppError::internal(format!("turn response did not serialize: {e}")))?;
-    let (done_tx, done_rx) = oneshot::channel();
-    resources.common.turns.spawn(async move {
-        owed.await;
-        if done_tx.send(()).is_err() {
-            trace!("turn response body dropped before its owed work finished");
-        }
-    });
-    let body = stream! {
-        yield Ok::<_, Infallible>(Bytes::from(document));
-        if done_rx.await.is_err() {
-            trace!("turn's owed work was dropped before it finished");
-        }
-    };
-    Ok((
-        StatusCode::OK,
-        [(CONTENT_TYPE, "application/json")],
-        Body::from_stream(body),
-    )
-        .into_response())
+    let response = egress.into_response_body(served?, &request, start_time);
+    Ok((StatusCode::OK, Json(response)).into_response())
 }
 
 /// Inputs threaded into [`send_message_sse`].
@@ -431,11 +389,6 @@ struct SseInputs {
 /// - Every other turn — in-process, a slash command, a tapped suggestion, an
 ///   outside caller, a support session — is carried to its end by the
 ///   tracker, as it always has been.
-///
-/// The body is read to the channel's close, not to the terminal frame: the
-/// turn's task sends that frame, then does the work the reply still owes —
-/// the unseen-reply check — while the request is still live, and only then
-/// lets the body end.
 ///
 /// A drain that gives up on a running turn hands a recorded one back while
 /// it has attempts left and wrote nothing; otherwise [`close_interrupted_turn`]
@@ -495,7 +448,7 @@ enum Ended<S = Result<ServedTurn, AppError>> {
 type HeldTurn = (HeldRow, Arc<CloudTasksRunner>);
 
 /// The streamed turn: recorded where it is recorded, run, its row settled,
-/// its terminal frames sent, and the work its reply still owes done.
+/// and its terminal frames sent.
 async fn stream_turn(
     inputs: SseInputs,
     events_tx: mpsc::UnboundedSender<pipeline::TurnEvent>,
@@ -580,14 +533,10 @@ async fn stream_turn(
         request,
         start_time,
     };
-    let (outcome, owed) = streamed
+    let outcome = streamed
         .settle(ended, held.as_ref(), superseded(), wrote)
         .await;
     send_terminal(&terminal_tx, outcome);
-    // After the terminal frame, while the body still holds the request open.
-    if let Some(owed) = owed {
-        owed.await;
-    }
 }
 
 /// Run `run` until it ends, or until the drain or — when `watch_hang_up`, on
@@ -694,8 +643,7 @@ struct StreamedTurn {
 }
 
 impl StreamedTurn {
-    /// Settle the row however the run ended, and say what the stream ends on
-    /// and what the reply still owes once it has.
+    /// Settle the row however the run ended, and say what the stream ends on.
     ///
     /// A served turn finishes its row, unless the run lost the row to another,
     /// which answers instead. A recorded turn the drain or a hang-up cut is
@@ -707,35 +655,32 @@ impl StreamedTurn {
         held: Option<&HeldTurn>,
         superseded: bool,
         wrote: bool,
-    ) -> (Result<TurnResponse, AppError>, Option<OwedWork>) {
+    ) -> Result<TurnResponse, AppError> {
         let resources = Arc::clone(&self.egress.resources);
         match ended {
             Ended::Served(Ok(served)) => {
                 if let Some((row, _)) = held {
                     row.finish(&resources).await;
                 }
-                let (response, owed) =
-                    self.egress
-                        .into_response_body(served, &self.request, self.start_time);
-                (Ok(response), owed)
+                Ok(self
+                    .egress
+                    .into_response_body(served, &self.request, self.start_time))
             }
             Ended::Served(Err(error)) => {
                 if let Some((row, _)) = held.filter(|_| !superseded) {
                     row.finish(&resources).await;
                 }
-                (Err(error), None)
+                Err(error)
             }
             Ended::Drained => {
                 self.cut(held, "shutdown_drain", wrote).await;
-                (
-                    Err(AppError::internal("turn interrupted by shutdown")),
-                    None,
-                )
+                Err(AppError::internal("turn interrupted by shutdown"))
             }
             Ended::HungUp => {
                 self.cut(held, "client_hung_up", wrote).await;
-                let error = AppError::internal("client hung up before the turn was answered");
-                (Err(error), None)
+                Err(AppError::internal(
+                    "client hung up before the turn was answered",
+                ))
             }
         }
     }
@@ -865,6 +810,7 @@ mod tests {
     use std::pin::pin;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use tokio::sync::oneshot;
     use tokio::task::yield_now;
 
     use super::*;

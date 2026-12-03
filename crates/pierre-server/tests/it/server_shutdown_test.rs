@@ -129,7 +129,7 @@ fn a_drained_server_exits_within_the_budget_while_a_sync_is_mid_tick() {
 #[cfg(feature = "client-notifications")]
 mod notification_drain {
     use pierre_core::models::NotificationRoom;
-    use pierre_notifications::triggers::trigger_agent_message_in_room;
+    use pierre_notifications::triggers::trigger_plan_proposal_coach_silent;
     use pierre_notifications::TenantId as CommTenantId;
     use uuid::Uuid;
 
@@ -149,12 +149,14 @@ mod notification_drain {
         let (user_id, tenant_id) = (Uuid::new_v4(), CommTenantId(Uuid::new_v4()));
 
         let before = turns.len();
-        trigger_agent_message_in_room(
+        // A message in the recipient's room: its dispatch reads their door and
+        // reaches their linked chats, not the app alone.
+        trigger_plan_proposal_coach_silent(
             service,
             user_id,
             tenant_id,
-            "conversation-tracked",
             "Coach",
+            "conversation-tracked",
             NotificationRoom::Personal,
         )
         .await;

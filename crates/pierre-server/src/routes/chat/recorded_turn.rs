@@ -22,8 +22,8 @@
 //! - **On hang-up before the reply is committed**, the run is dropped, the
 //!   row released and enqueued again: the delivery re-runs the turn inside a
 //!   request, answering the question the first run stored
-//!   ([`pierre_chat_pipeline::hooks::RecordedTurn`]), and the athlete learns
-//!   of the reply from the unseen-reply notification. A run that already
+//!   ([`pierre_chat_pipeline::hooks::RecordedTurn`]); the athlete finds the
+//!   reply in the thread, and nothing notifies them of it. A run that already
 //!   sent a write to the dispatch gate is not run again — the re-run would
 //!   make the same call twice — and is closed with the interrupted notice.
 //!   The gate marks the row before the tool runs
@@ -383,7 +383,6 @@ pub(super) async fn claim(
 #[cfg(feature = "client-messaging")]
 mod delivery {
     use std::sync::Arc;
-    use std::time::Instant;
 
     use pierre_chat_pipeline::turn_stop::TurnStop;
     use pierre_chat_pipeline::{self as pipeline, SurfaceId};
@@ -484,11 +483,10 @@ mod delivery {
 
     /// Settle a row that must not run again: one past its attempt cap, whose
     /// closing run died too, is closed with the interrupted notice; one the
-    /// run it was handed off from already answered is finished, and the
-    /// unseen-reply check that run may not have lived to queue is queued for
-    /// that answer; one whose earlier run sent a write to the dispatch gate
-    /// is closed with the interrupted notice, because running it again would
-    /// make the same call twice. `true` when the row was settled here.
+    /// run it was handed off from already answered is finished; one whose
+    /// earlier run sent a write to the dispatch gate is closed with the
+    /// interrupted notice, because running it again would make the same call
+    /// twice. `true` when the row was settled here.
     async fn settled_without_running(
         rebuilt: &Rebuilt,
         held: &HeldRow,
@@ -513,8 +511,7 @@ mod delivery {
         false
     }
 
-    /// Finish a row the run it was handed off from already answered, and
-    /// queue the unseen-reply check that run may not have lived to queue.
+    /// Finish a row the run it was handed off from already answered.
     /// `false` when the turn has no answer on file.
     async fn settled_as_answered(
         rebuilt: &Rebuilt,
@@ -528,61 +525,7 @@ mod delivery {
         }
         info!(row_id = %row.id, "in-app turn already answered by the run it was handed off from");
         held.finish(&rebuilt.egress.resources).await;
-        #[cfg(feature = "client-notifications")]
-        if let Some(owed) = answered_reply_check(rebuilt).await {
-            owed.await;
-        }
         true
-    }
-
-    /// The unseen-reply check for the answer already on file: the thread's
-    /// newest row, an assistant reply, named for the thread's bound agent as
-    /// the run that wrote it named it.
-    ///
-    /// The stored row carries no agent column, so the name is read where the
-    /// run read it, from the agent that answers in the conversation, in the
-    /// athlete's stored language. A thread no agent answers in was answered
-    /// as nobody, and is notified of nothing, as a live reply would be.
-    #[cfg(feature = "client-notifications")]
-    async fn answered_reply_check(
-        rebuilt: &Rebuilt,
-    ) -> Option<super::super::turn_egress::OwedWork> {
-        use pierre_chat_pipeline::stages::introduction::agent_title;
-        use pierre_core::transport::TransportPolicy;
-        use pierre_services::locale::resolve_user_locale;
-
-        let egress = &rebuilt.egress;
-        let resources = &egress.resources;
-        let latest = resources
-            .common
-            .repos
-            .chat
-            .get_recent_messages(
-                &egress.conversation.id,
-                &egress.user_id.to_string(),
-                egress.tenant_id,
-                1,
-                TransportPolicy::FirstPartyOnly,
-            )
-            .await
-            .inspect_err(|e| warn!(error = %e, "answered in-app turn's reply unreadable; not checked for unseen"))
-            .ok()?;
-        let reply = latest
-            .into_iter()
-            .next()
-            .filter(|m| m.role == "assistant")?;
-        let locale =
-            resolve_user_locale(resources.common.repos.users.as_ref(), egress.user_id).await;
-        let ctx = resources.chat_pipeline_context();
-        let title = agent_title(
-            &ctx,
-            &egress.conversation,
-            &egress.user_id.to_string(),
-            egress.tenant_id,
-            &locale,
-        )
-        .await;
-        egress.unseen_reply_check(title, reply.id)
     }
 
     /// Serve a rebuilt turn under its row's lease, and settle the row.
@@ -593,7 +536,6 @@ mod delivery {
             request,
         } = rebuilt;
         let resources = Arc::clone(&egress.resources);
-        let start = Instant::now();
         let stop = TurnStop::armed();
         let leased = held.leased(&resources, question);
         let hooks = pipeline::PipelineHooks {
@@ -637,15 +579,8 @@ mod delivery {
         let wrote = outcome.is_none()
             && TurnStop::dispatched_a_write(&ctx, egress.tenant_id, egress.turn_id);
         match outcome {
-            Some(Ok(served)) => {
+            Some(Ok(_)) => {
                 held.finish(&resources).await;
-                // Serialized only for what it owes: the unseen-reply check is
-                // how the athlete who hung up learns the reply landed, queued
-                // inside this delivery's request.
-                let (_, owed) = egress.into_response_body(served, &request, start);
-                if let Some(owed) = owed {
-                    owed.await;
-                }
                 TurnClose::Finished
             }
             // Another run holds the row and answers; this one settles nothing.

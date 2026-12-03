@@ -1,5 +1,5 @@
-// ABOUTME: Agent traffic triggers: an agent's reply in a room, and a routine's post or brief digest that landed in the app
-// ABOUTME: All bypass the frequency cap; what a routine raises reaches the app alone, never a linked chat
+// ABOUTME: Agent traffic triggers: a routine's post or the coach's brief digest that landed in the app
+// ABOUTME: Both bypass the frequency cap and reach the app alone, never a linked chat; an unread live reply notifies no one
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -7,46 +7,16 @@
 //! Agent triggers (bypass frequency cap).
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use pierre_core::models::NotificationRoom;
 use pierre_core::transport::TransportPolicy;
 use serde_json::json;
 use tracing::warn;
 use uuid::Uuid;
 
-use super::{conversation_route, deliver_in_room};
+use super::conversation_route;
 use crate::events::{NotificationActionSpec, ACTION_REPLY};
 use crate::models::{NotificationActionType, NotificationCategory, TenantId};
-use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier, RoomDelivery};
-
-/// How long an agent's in-app reply may sit unread before
-/// [`trigger_agent_message_in_room`] is raised for it.
-///
-/// Both apps advance the thread's read marker the moment a reply lands on a
-/// thread the athlete is looking at; a reply still unread once this has
-/// passed was not seen, and is the one worth a push.
-pub const UNSEEN_REPLY_GRACE: Duration = Duration::from_secs(5);
-
-/// Trigger notification when an agent sends a message to an athlete in
-/// `room`: the athlete's door for that room decides whether their phone is
-/// pushed and whether their linked chats are told (carnet#1860).
-pub async fn trigger_agent_message_in_room(
-    service: &Arc<NotificationService>,
-    athlete_id: Uuid,
-    tenant_id: TenantId,
-    conversation_id: &str,
-    agent_name: &str,
-    room: NotificationRoom,
-) {
-    deliver_in_room(
-        service,
-        agent_message_dispatch(athlete_id, tenant_id, conversation_id, agent_name),
-        PushTier::P1,
-        RoomDelivery::message_in(room),
-    )
-    .await;
-}
+use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier};
 
 /// Trigger the notification that a routine's post, written by `agent_name`,
 /// landed in the recipient's app thread `conversation_id` (carnet#1948).

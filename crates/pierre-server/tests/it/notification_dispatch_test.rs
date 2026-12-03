@@ -20,7 +20,6 @@
 mod dispatch_tests {
     use crate::common::{create_test_server_resources, create_test_tenant};
     use dravr_tronc::dates::{Elapsed, Timestamp};
-    use pierre_core::models::NotificationRoom;
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::factory::DatabaseBackend;
     use pierre_mcp_server::mcp::resources::ServerContext;
@@ -910,7 +909,7 @@ mod dispatch_tests {
     // ════════════════════════════════════════════════════════════════
 
     #[tokio::test]
-    async fn test_trigger_agent_message_in_room() {
+    async fn test_trigger_routine_post_stores_the_agent_message() {
         let resources = create_test_server_resources().await.unwrap();
         let (user, _token) = create_test_tenant(&resources, "coach_msg@example.com")
             .await
@@ -926,13 +925,12 @@ mod dispatch_tests {
 
         let service = Arc::new(notification_service(&resources));
 
-        notification_triggers::trigger_agent_message_in_room(
+        notification_triggers::trigger_routine_post(
             &service,
             user.id,
             tenant_id,
             "conv-001",
             "Running Coach",
-            NotificationRoom::Personal,
         )
         .await;
 
@@ -1394,13 +1392,12 @@ mod dispatch_tests {
             .unwrap();
 
         // Agent triggers use bypass_frequency_cap: true, so should deliver despite cap
-        notification_triggers::trigger_agent_message_in_room(
+        notification_triggers::trigger_routine_post(
             &service,
             user.id,
             tenant_id,
             "conv-bypass",
             "Test Coach",
-            NotificationRoom::Personal,
         )
         .await;
 

@@ -506,7 +506,7 @@ fn since_last_divider(history: &mut Vec<MessageRecord>) {
 /// front of it — except on Dravr's own apps: there the athlete may have left
 /// the thread before the reply landed, and the app advances the marker itself
 /// once the reply is on screen ([`app_reports_reading`]). The marker is then
-/// what tells an unseen reply, which notifies them, from one they read.
+/// what tells an unread reply, which badges the thread, from one they read.
 /// A reply the platform posted on its own initiative (`origin` is
 /// [`TurnOrigin::Platform`]) does neither: the athlete has not seen it, so it
 /// stays unread and badges the conversation, and it is their own coaching,

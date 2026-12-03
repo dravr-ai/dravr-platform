@@ -19,7 +19,6 @@ mod notification_event_locale_tests {
     use crate::common::{create_test_server_resources, create_test_tenant};
     use crate::helpers::axum_test::AxumTestRequest;
     use axum::http::StatusCode;
-    use pierre_core::models::NotificationRoom;
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::factory::DatabaseBackend;
     use pierre_mcp_server::mcp::resources::ServerContext;
@@ -91,13 +90,12 @@ mod notification_event_locale_tests {
         let tenant = tenant_of(&resources, user.id).await;
         let service = Arc::new(notification_service(&resources));
 
-        notification_triggers::trigger_agent_message_in_room(
+        notification_triggers::trigger_routine_post(
             &service,
             user.id,
             tenant,
             "conv-77",
             "Coach Alice",
-            NotificationRoom::Personal,
         )
         .await;
         sleep(Duration::from_millis(300)).await;
@@ -148,13 +146,12 @@ mod notification_event_locale_tests {
         let service = Arc::new(notification_service(&resources));
         let router = NotificationRoutes::routes(Arc::clone(&resources));
 
-        notification_triggers::trigger_agent_message_in_room(
+        notification_triggers::trigger_routine_post(
             &service,
             user.id,
             tenant,
             "conv-88",
             "Coach Alice",
-            NotificationRoom::Personal,
         )
         .await;
         sleep(Duration::from_millis(300)).await;

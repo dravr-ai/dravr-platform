@@ -36,7 +36,6 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 
-use super::ConversationRecord;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -117,21 +116,6 @@ impl NotificationRoom {
             return Some(Self::Personal);
         }
         Uuid::parse_str(key).ok().map(Self::Group)
-    }
-
-    /// The room a thread belongs to: its group's room for a group's shared
-    /// thread, the owner's personal room for every other thread (their own,
-    /// and a coach's thread about one athlete, which is no room).
-    #[must_use]
-    pub fn of_conversation(conversation: &ConversationRecord) -> Self {
-        match conversation
-            .group_id
-            .as_deref()
-            .and_then(|group_id| Uuid::parse_str(group_id).ok())
-        {
-            Some(group_id) if conversation.subject().is_none() => Self::Group(group_id),
-            _ => Self::Personal,
-        }
     }
 
     /// The group, for a group's room.

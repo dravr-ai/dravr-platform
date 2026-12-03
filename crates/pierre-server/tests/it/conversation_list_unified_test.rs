@@ -559,7 +559,7 @@ async fn reading_the_thread_and_the_read_routes_move_the_unread_badge() {
     assert_eq!(row(&fx, &fx.owner_auth, &conv.id).await.unread_count, 2);
 
     // A peek (a poll from a hidden tab) returns the rows but reads nothing,
-    // so the missed-reply push is not suppressed.
+    // so the thread keeps badging the rows the athlete has not seen.
     let resp = AxumTestRequest::get(&format!(
         "/api/chat/conversations/{}/messages?peek=true",
         conv.id

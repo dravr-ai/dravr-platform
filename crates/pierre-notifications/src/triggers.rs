@@ -56,8 +56,7 @@ use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier, Roo
 /// the linked-chat copies — so a request that raises a notification answers
 /// only once it has left. Nothing runs after the handler returns, where a
 /// Cloud Run instance with `cpu_idle` has no CPU to run it and may be reaped
-/// (carnet#1352). A caller that must not wait — the unseen-reply check, after
-/// its grace — awaits the trigger inside its own tracked task.
+/// (carnet#1352).
 async fn deliver(service: &NotificationService, dispatch: EventDispatch, tier: PushTier) {
     deliver_in_room(service, dispatch, tier, RoomDelivery::personal()).await;
 }
@@ -247,9 +246,7 @@ pub async fn trigger_fitness_improvement(
 
 mod agent;
 
-pub use agent::{
-    trigger_agent_message_in_room, trigger_coach_digest, trigger_routine_post, UNSEEN_REPLY_GRACE,
-};
+pub use agent::{trigger_coach_digest, trigger_routine_post};
 
 // ============================================================================
 // Agent Administration Triggers
@@ -997,11 +994,10 @@ mod tests {
         use pierre_test_support::db::create_sqlite_test_db;
         use uuid::Uuid;
 
-        use pierre_core::models::NotificationRoom;
         use pierre_core::transport::TransportPolicy;
 
         use super::super::{
-            trigger_agent_message_in_room, trigger_coach_digest, trigger_routine_post,
+            trigger_coach_digest, trigger_routine_post, trigger_training_load_alert,
         };
         use crate::events::notification_policy;
         use crate::models::TenantId;
@@ -1040,13 +1036,12 @@ mod tests {
                 Arc::new(NotificationService::from_sqlite(pool).with_channel_sink(channel_sink));
             let (user_id, tenant_id) = (Uuid::new_v4(), TenantId(Uuid::new_v4()));
 
-            trigger_agent_message_in_room(
+            trigger_training_load_alert(
                 &service,
                 user_id,
                 tenant_id,
-                "conversation-1",
-                "Coach",
-                NotificationRoom::Personal,
+                120.0,
+                Some("conversation-1"),
             )
             .await;
 
@@ -1117,13 +1112,12 @@ mod tests {
                         .with_provenance(Arc::new(move || probe)),
                 );
                 let (user_id, tenant_id) = (Uuid::new_v4(), TenantId(Uuid::new_v4()));
-                trigger_agent_message_in_room(
+                trigger_training_load_alert(
                     &service,
                     user_id,
                     tenant_id,
-                    "conversation-1",
-                    "Coach",
-                    NotificationRoom::Personal,
+                    120.0,
+                    Some("conversation-1"),
                 )
                 .await;
 

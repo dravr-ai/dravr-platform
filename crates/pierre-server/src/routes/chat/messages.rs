@@ -68,7 +68,7 @@ pub(super) struct MessagesQuery {
     pub before: Option<String>,
     /// A read that does not count as the athlete reading: a client polling
     /// while its thread is off screen (a hidden tab) sets it, so the read
-    /// marker stays put and the push for a reply they missed still goes out.
+    /// marker stays put and a reply they missed still badges the thread.
     #[serde(default)]
     pub peek: bool,
 }

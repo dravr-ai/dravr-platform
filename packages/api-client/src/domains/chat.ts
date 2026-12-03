@@ -119,8 +119,8 @@ export interface MessageWindow {
   before?: string;
   /**
    * Read without counting as read: the caller's thread is off screen (a
-   * hidden tab), so the read marker stays put and the missed-reply push
-   * still goes out. Only the newest window ever moves the marker.
+   * hidden tab), so the read marker stays put and a missed reply still
+   * badges the thread. Only the newest window ever moves the marker.
    */
   peek?: boolean;
 }
