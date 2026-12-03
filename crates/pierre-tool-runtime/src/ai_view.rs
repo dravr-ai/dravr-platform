@@ -17,7 +17,7 @@
 //! inventing it.
 
 use pierre_core::ai_policy::{
-    carries_first_party_only, filter_json, Exposure, ProviderTerms, Withheld,
+    carries_first_party_only, filter_json, ConsentPointer, Exposure, ProviderTerms, Withheld,
 };
 use serde_json::{Map, Value};
 
@@ -42,17 +42,34 @@ pub(crate) fn privacy_settings_page(frontend_url: &str) -> String {
     format!("{}/#settings/privacy", frontend_url.trim_end_matches('/'))
 }
 
+/// Where a withheld note sends the athlete to give a missing consent.
+///
+/// The switch under the reply when the surface draws one (carnet#1968), the
+/// sensitive tier keeping `settings_link`; else that link, when the
+/// deployment names a web app and the consents are the caller's own.
+#[must_use]
+pub(crate) const fn consent_pointer(
+    switch_in_reply: bool,
+    settings_link: Option<&str>,
+) -> ConsentPointer<'_> {
+    match (switch_in_reply, settings_link) {
+        (true, settings_link) => ConsentPointer::SwitchInReply { settings_link },
+        (false, Some(link)) => ConsentPointer::Link(link),
+        (false, None) => ConsentPointer::None,
+    }
+}
+
 /// Filter every provider item left in a tool's structured result for the
 /// gates `exposure` names, and add a note for each kind of hold-back — here or
 /// in the tool's reads (`read_side`). Nothing happens when no gate applies.
-/// `settings_link` is the caller's own privacy settings, which the withheld
-/// note hands the model where a setting lifts what was held.
+/// `pointer` says where the withheld note sends the athlete to give a missing
+/// consent: a switch under the reply, or their own privacy settings.
 pub(crate) fn withhold_from_caller(
     lookup: &dyn ProviderTerms,
     response: &mut UniversalResponse,
     read_side: Withheld,
     exposure: Option<Exposure>,
-    settings_link: Option<&str>,
+    pointer: ConsentPointer<'_>,
 ) {
     let Some(exposure) = exposure else {
         return;
@@ -63,7 +80,7 @@ pub(crate) fn withhold_from_caller(
     }
     let mut notes = Map::new();
     if withheld.from_model() && exposure.to_model {
-        notes.insert(WITHHELD_KEY.to_owned(), withheld.to_note(settings_link));
+        notes.insert(WITHHELD_KEY.to_owned(), withheld.to_note(pointer));
     }
     if withheld.off_interface > 0 {
         notes.insert(
@@ -211,7 +228,13 @@ mod tests {
         .await;
 
         let mut response = response(json!({ "activity_list": "1 ride" }));
-        withhold_from_caller(&Lookup, &mut response, read_side, Some(MODEL), None);
+        withhold_from_caller(
+            &Lookup,
+            &mut response,
+            read_side,
+            Some(MODEL),
+            ConsentPointer::None,
+        );
         let result = response.result.as_ref().unwrap();
         let note = &result[WITHHELD_KEY];
         assert_eq!(note["items_dropped"], 1);
@@ -240,7 +263,7 @@ mod tests {
             &mut response,
             read_side,
             result_exposure(Some(Transport::McpHttp), false),
-            None,
+            ConsentPointer::None,
         );
         let result = response.result.expect("a result");
         assert_eq!(result["activities"], json!([]));
@@ -289,7 +312,13 @@ mod tests {
         let mut payload = response(json!([{ "provider": "nolio", "source": "zepp" }]));
         let exposure = for_display(async { result_exposure(Some(Transport::WebApp), false) }).await;
         assert_eq!(exposure, None, "a first-party chart crosses no gate");
-        withhold_from_caller(&Lookup, &mut payload, withheld, exposure, None);
+        withhold_from_caller(
+            &Lookup,
+            &mut payload,
+            withheld,
+            exposure,
+            ConsentPointer::None,
+        );
         assert_eq!(
             payload.result,
             Some(json!([{ "provider": "nolio", "source": "zepp" }]))
@@ -297,7 +326,13 @@ mod tests {
 
         let mut external = response(json!([{ "provider": "nolio", "source": "zepp" }]));
         let exposure = for_display(async { result_exposure(Some(Transport::A2a), false) }).await;
-        withhold_from_caller(&Lookup, &mut external, Withheld::default(), exposure, None);
+        withhold_from_caller(
+            &Lookup,
+            &mut external,
+            Withheld::default(),
+            exposure,
+            ConsentPointer::None,
+        );
         let result = external.result.expect("a result");
         assert_eq!(result["result"], json!([]));
         assert_eq!(result[UNAVAILABLE_HERE_KEY]["items_unavailable"], 1);
@@ -313,7 +348,7 @@ mod tests {
             &mut payload,
             Withheld::default(),
             Some(MODEL),
-            None,
+            ConsentPointer::None,
         );
         let result = payload.result.expect("a result");
         assert_eq!(
@@ -333,7 +368,7 @@ mod tests {
             &mut payload,
             Withheld::default(),
             Some(EXTERNAL_MODEL),
-            None,
+            ConsentPointer::None,
         );
         assert_eq!(payload.result, Some(original));
         assert!(payload.metadata.is_none());
@@ -358,7 +393,7 @@ mod tests {
             &mut payload,
             Withheld::default(),
             Some(MODEL),
-            Some(&link),
+            ConsentPointer::Link(&link),
         );
         let result = payload.result.expect("a result");
         let note = &result[WITHHELD_KEY];

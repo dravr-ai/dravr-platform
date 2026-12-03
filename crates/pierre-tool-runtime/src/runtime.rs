@@ -29,6 +29,7 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::models::TenantId;
 use uuid::Uuid;
 
+use crate::consent_offers::ConsentOfferStore;
 use crate::envelope_notices::EnvelopeNotices;
 use crate::guardian::{Guardian, GuardianTurns};
 use crate::incomplete_window::IncompleteWindows;
@@ -409,6 +410,16 @@ pub trait ToolRuntime: Send + Sync + 'static {
         static NOTICES: LazyLock<Arc<EnvelopeNotices>> =
             LazyLock::new(|| Arc::new(EnvelopeNotices::new()));
         &NOTICES
+    }
+
+    /// The process-wide store of the AI consents one headless turn's reads
+    /// offered as switches under the reply (carnet#1968). Shared for the
+    /// reason [`Self::reconnect_offers`] is: the headless loop's tools run on
+    /// the tool-host surface's own executor.
+    fn consent_offers(&self) -> &Arc<ConsentOfferStore> {
+        static OFFERS: LazyLock<Arc<ConsentOfferStore>> =
+            LazyLock::new(|| Arc::new(ConsentOfferStore::new()));
+        &OFFERS
     }
 
     /// The process-wide store of the tools each outside caller's turn ran

@@ -28,6 +28,8 @@ pub mod activity_fold;
 /// answers that turn only.
 pub mod agent_mention;
 pub mod agent_session;
+/// Stage 19.1 — the AI consent switches a reply carries under it (carnet#1968).
+pub(crate) mod ai_consent;
 /// Re-auth recovery: short-circuit a turn with a hosted-login URL.
 pub mod auth_recovery;
 /// The repair re-asks capability recovery sends, and when their reply replaces

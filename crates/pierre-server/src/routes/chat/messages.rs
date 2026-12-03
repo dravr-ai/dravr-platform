@@ -174,6 +174,7 @@ pub(super) async fn get_messages(
                 finish_reason: m.finish_reason,
                 actions: blocks.actions,
                 envelope_notice: blocks.envelope_notice,
+                ai_consent: blocks.ai_consent,
                 channel_type: m.channel_type,
                 quote,
                 check_in,

@@ -63,15 +63,19 @@ export interface UserSurface {
 }
 
 /**
- * What the in-app chat renders, straight from the generated catalogue.
+ * What the in-app chat renders on both clients, straight from the generated
+ * catalogue.
  *
- * One column for both clients because both resolve the same server-side
- * capabilities. That is proven rather than assumed: `SurfaceParity.test.tsx` in
- * each client asserts the catalogue's `web_chat` and `mobile_chat` rows list
- * the same blocks, so the day they diverge the assertion fails instead of this
- * constant quietly describing only one of them.
+ * One column for both clients, so it lists the blocks both rows list. The rows
+ * differ in one block: the web app also draws the AI consent switch
+ * (`ai_consent`, carnet#1968), which the phone app does not (carnet#1955). That
+ * is proven rather than assumed: the web `SurfaceParity.test.tsx` asserts it is
+ * their only difference, so a second one fails instead of this constant quietly
+ * describing only one client.
  */
-const CHAT_BLOCKS: readonly ReplyBlockKind[] = SURFACE_CAPABILITIES.web_chat.blocks;
+const CHAT_BLOCKS: readonly ReplyBlockKind[] = SURFACE_CAPABILITIES.web_chat.blocks.filter((kind) =>
+  SURFACE_CAPABILITIES.mobile_chat.blocks.includes(kind),
+);
 
 /** A surface that carries no agent reply renders no reply blocks. */
 const NO_BLOCKS: readonly ReplyBlockKind[] = [];

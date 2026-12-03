@@ -112,6 +112,8 @@ use turn_frames::{
     answered_turn, dispatch_llm, recovered_and_post_processed, scoped_turn, BoxedStage,
 };
 
+use std::mem;
+
 use dravr_colleur::attribute_reply;
 use dravr_tronc::dates::Timestamp;
 use pierre_agui::AgUiEvent;
@@ -877,6 +879,12 @@ async fn answer_stored_turn(
             warn!(error = %e, "next steps could not be stored; persisting the reply without them");
             post_processed.content_blocks.clone()
         });
+    // Stage 19.1: the AI consents the turn's reads held data back for ride
+    // under the reply as switches where the surface draws them, stored with
+    // the row so a reload draws them again (carnet#1968).
+    let ai_consent =
+        stages::ai_consent::offered(&profile.render, mem::take(&mut result.ai_consent));
+    let content_blocks = stages::ai_consent::stored_with(content_blocks, &ai_consent);
     let assistant_params = AddMessageParams {
         tenant_id: input.conversation_tenant_id,
         conversation_id: &input.conversation_id,
@@ -1025,6 +1033,7 @@ async fn answer_stored_turn(
             },
             quota,
             reconnect,
+            ai_consent,
             verdict_chips,
             scene_images,
             actions: next_steps.into_actions(),

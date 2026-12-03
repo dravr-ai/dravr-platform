@@ -13,33 +13,17 @@ import {
   SENSITIVE_T3_CONSENT,
   TRANSFER_CONSENT_KEYS,
   aiConsentCards,
-  providerName,
+  aiConsentRelayNames,
   QUERY_KEYS,
   transferConsentCards,
 } from '@pierre/shared-constants';
 import { formatList } from '@pierre/chat-utils';
 import { useTranslation } from '@pierre/i18n';
-import { oauthApi, type ProviderStatus } from '../../services/api';
+import { oauthApi } from '../../services/api';
 import { useAuth } from '../../hooks/useAuth';
 import { useAiConsent, useAiConsentState } from '../../hooks/useAiConsent';
 import { useTransferConsent } from '../../hooks/useTransferConsent';
 import { Switch } from '../ui';
-
-/** The fields of a provider card the relay caption reads. */
-type NamedCard = Pick<ProviderStatus, 'provider' | 'display_name'>;
-
-/**
- * The names of the services `relayedBy` lists, as their own cards name them,
- * each once: the `sciotte` sign-in and the `strava` authorization both read
- * Strava. A relay is a connected backend, so its card is in `cards`; the
- * brand table names one the list does not carry.
- */
-function relayNames(relayedBy: readonly string[], cards: readonly NamedCard[]): string[] {
-  const names = relayedBy.map(
-    (relay) => cards.find((card) => card.provider === relay)?.display_name ?? providerName(relay),
-  );
-  return [...new Set(names)];
-}
 
 /**
  * One switch per provider whose consent to AI use the athlete can give or
@@ -113,7 +97,7 @@ export default function AiConsentSettings() {
             {cards.map((card) => {
               const allowed = card.ai_consent === true;
               const label = t(AI_CONSENT_KEYS.label, { provider: card.display_name });
-              const relays = card.connected ? [] : relayNames(card.relayed_by ?? [], providers);
+              const relays = card.connected ? [] : aiConsentRelayNames(card.relayed_by ?? [], providers);
               return (
                 <li key={card.provider} className="flex items-center justify-between gap-4">
                   <div className="min-w-0 max-w-prose">

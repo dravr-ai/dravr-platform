@@ -18,10 +18,12 @@ import {
   PROVIDER_NOTICES,
   TRANSFER_CONSENT_KEYS,
   aiConsentCards,
+  aiConsentRelayNames,
   connectConsentBoxes,
   connectConsentCopy,
   connectConsentsFor,
   noticeRequired,
+  providerCardName,
   syncAuthorizationOwed,
   transferConsentCards,
 } from '../src/providers';
@@ -124,6 +126,22 @@ describe('provider notices', () => {
       { provider: 'relayed_no_consent', connected: false, relayed_by: ['strava'] },
     ];
     expect(aiConsentCards(cards).map((card) => card.provider)).toEqual(['sciotte_garmin']);
+  });
+
+  it('names a provider by its own card, else by its brand', () => {
+    const cards = [{ provider: 'sciotte', display_name: 'Strava' }];
+    expect(providerCardName('sciotte', cards)).toBe('Strava');
+    expect(providerCardName('intervals_icu', cards)).toBe('Intervals.icu');
+    expect(providerCardName('nolio', [])).toBe('Nolio');
+  });
+
+  it('names each relay once, as its card does: the sign-in and the authorization both read Strava', () => {
+    const cards = [
+      { provider: 'sciotte', display_name: 'Strava' },
+      { provider: 'strava', display_name: 'Strava' },
+    ];
+    expect(aiConsentRelayNames(['sciotte', 'strava', 'intervals_icu'], cards)).toEqual(['Strava', 'Intervals.icu']);
+    expect(aiConsentRelayNames([], cards)).toEqual([]);
   });
 });
 

@@ -35,15 +35,18 @@
 use std::fmt;
 use std::fmt::Write as _;
 
-use pierre_core::models::{ConversationTurnId, ACTIONS_BLOCK_TYPE, ENVELOPE_NOTICE_BLOCK_TYPE};
+use pierre_core::models::{AiConsentOffer, ConversationTurnId};
 use pierre_core::narration::IdentityLeakMatch;
 use pierre_database::database::{ConversationRecord, MessageRecord};
 use pierre_llm::TokenUsage;
-use pierre_services::plan_card::{PlanCardDraft, WORKOUT_PLAN_BLOCK_TYPE};
-use serde_json::Value;
+use pierre_services::plan_card::PlanCardDraft;
 
 use crate::suggestions::is_postback;
 use crate::surface_profile::{RenderCapabilities, SurfaceProfile};
+
+mod stored_blocks;
+
+use stored_blocks::{split_stored_blocks, StoredBlocks, StoredNotice, StoredPlan};
 
 /// The complete result of one chat turn.
 #[derive(Debug, Clone)]
@@ -194,6 +197,14 @@ pub enum ReplyBlock {
         /// anchor its targets sit on.
         lines: Vec<String>,
     },
+    /// The AI consents this turn's reads held data back for, each drawn as
+    /// a switch the athlete can turn on right under the reply (carnet#1968).
+    /// Only a surface that draws it is handed one: the model's note pointed
+    /// every other surface to the settings instead, so nothing is folded.
+    AiConsent {
+        /// One switch per consent, in key order.
+        consents: Vec<AiConsentOffer>,
+    },
     /// A platform-level notice about the turn that is not coaching.
     Notice {
         /// What the notice is about.
@@ -254,6 +265,10 @@ impl fmt::Debug for ReplyBlock {
                 .debug_struct("EnvelopeNotice")
                 .field("lines", &lines.len())
                 .finish(),
+            Self::AiConsent { consents } => f
+                .debug_struct("AiConsent")
+                .field("consents", consents)
+                .finish(),
             Self::Notice { kind } => f.debug_struct("Notice").field("kind", kind).finish(),
         }
     }
@@ -290,17 +305,20 @@ pub enum ReplyBlockKind {
     Reconnect,
     /// [`ReplyBlock::EnvelopeNotice`].
     EnvelopeNotice,
+    /// [`ReplyBlock::AiConsent`].
+    AiConsent,
     /// [`ReplyBlock::Notice`].
     Notice,
 }
 
 impl ReplyBlockKind {
     /// Every kind, in the order [`build_envelope`] lays a reply out.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Prose,
         Self::ActivityList,
         Self::WorkoutPlan,
         Self::EnvelopeNotice,
+        Self::AiConsent,
         Self::Scene,
         Self::SceneImage,
         Self::Verdicts,
@@ -326,6 +344,7 @@ impl ReplyBlockKind {
             Self::Actions => "actions",
             Self::Reconnect => "reconnect",
             Self::EnvelopeNotice => "envelope_notice",
+            Self::AiConsent => "ai_consent",
             Self::Notice => "notice",
         }
     }
@@ -345,6 +364,7 @@ impl ReplyBlock {
             Self::Actions { .. } => ReplyBlockKind::Actions,
             Self::Reconnect { .. } => ReplyBlockKind::Reconnect,
             Self::EnvelopeNotice { .. } => ReplyBlockKind::EnvelopeNotice,
+            Self::AiConsent { .. } => ReplyBlockKind::AiConsent,
             Self::Notice { .. } => ReplyBlockKind::Notice,
         }
     }
@@ -600,6 +620,9 @@ pub struct TurnState {
     /// Provider re-auth offer, on a turn that blanked for want of a connection
     /// and on one a healthy sibling served without it.
     pub reconnect: Option<ReconnectPrompt>,
+    /// The AI consents the turn's reads held data back for, offered as
+    /// switches under the reply on a surface that draws them (carnet#1968).
+    pub ai_consent: Vec<AiConsentOffer>,
     /// Flagged claims, populated only when the surface renders chips — the
     /// verification stage folds a banner into [`Self::content`] otherwise.
     pub verdict_chips: Vec<VerdictChip>,
@@ -672,6 +695,7 @@ pub fn build_envelope(profile: &SurfaceProfile, state: TurnState) -> TurnEnvelop
         telemetry,
         quota,
         reconnect,
+        ai_consent,
         verdict_chips,
         scene_images,
         actions,
@@ -725,6 +749,13 @@ pub fn build_envelope(profile: &SurfaceProfile, state: TurnState) -> TurnEnvelop
 
     if let (Some(StoredNotice { heading, lines }), true) = (stored_notice, notice_renders) {
         blocks.push(ReplyBlock::EnvelopeNotice { heading, lines });
+    }
+
+    // No fold: where no switch is drawn, the model's note named the settings.
+    if render.renders(ReplyBlockKind::AiConsent) && !ai_consent.is_empty() {
+        blocks.push(ReplyBlock::AiConsent {
+            consents: ai_consent,
+        });
     }
 
     push_scene_blocks(&mut blocks, render, scene_specs, scene_images);
@@ -875,111 +906,6 @@ fn push_actions(
     }
 }
 
-/// Split the stored `content_blocks` array into the workout plan and the
-/// scene specs.
-///
-/// One stored rail, three block kinds: the plan extraction and the inline-viz
-/// extraction both write this array, and they are told apart by the block's
-/// own `type` rather than by which stage produced them. The reply's controls
-/// are stored there too, as one actions entry, so a reload draws them; the
-/// live turn carries them as [`TurnState::actions`], so that entry is neither
-/// a plan nor a scene.
-///
-/// A plan entry from a coach's thread about one athlete carries `subject` and
-/// `draft` beside its `plan`; both travel on with it. An entry whose fields
-/// do not read as that pair carries neither, and the card shows no draft.
-fn split_stored_blocks(stored: Option<&str>) -> StoredBlocks {
-    let Some(raw) = stored else {
-        return StoredBlocks::default();
-    };
-    let Ok(entries) = serde_json::from_str::<Vec<Value>>(raw) else {
-        return StoredBlocks::default();
-    };
-    let block_type = |entry: &Value| entry.get("type").and_then(Value::as_str).map(str::to_owned);
-    let (notices, rest): (Vec<Value>, Vec<Value>) = entries
-        .into_iter()
-        .filter(|entry| block_type(entry).as_deref() != Some(ACTIONS_BLOCK_TYPE))
-        .partition(|entry| block_type(entry).as_deref() == Some(ENVELOPE_NOTICE_BLOCK_TYPE));
-    let (plans, scenes): (Vec<Value>, Vec<Value>) = rest
-        .into_iter()
-        .partition(|entry| block_type(entry).as_deref() == Some(WORKOUT_PLAN_BLOCK_TYPE));
-    let plan = plans.into_iter().next().and_then(|entry| {
-        let plan = serde_json::to_string(entry.get("plan")?).ok()?;
-        let coach_draft = if entry.get("subject").is_some() {
-            serde_json::from_value::<PlanCardDraft>(entry).ok()
-        } else {
-            None
-        };
-        Some(StoredPlan { plan, coach_draft })
-    });
-    let notice = notices.first().and_then(StoredNotice::from_entry);
-    let scenes = if scenes.is_empty() {
-        None
-    } else {
-        serde_json::to_string(&scenes).ok()
-    };
-    StoredBlocks {
-        plan,
-        notice,
-        scenes,
-    }
-}
-
-/// A stored `content_blocks` array, split by what each entry becomes.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct StoredBlocks {
-    /// The plan card.
-    plan: Option<StoredPlan>,
-    /// The envelope notice.
-    notice: Option<StoredNotice>,
-    /// Every visual spec, as the JSON array text the scene renderer reads.
-    scenes: Option<String>,
-}
-
-/// The envelope-notice entry of a stored `content_blocks` array.
-#[derive(Debug, PartialEq, Eq)]
-struct StoredNotice {
-    /// The heading.
-    heading: String,
-    /// One line per session.
-    lines: Vec<String>,
-}
-
-impl StoredNotice {
-    /// The notice a stored entry holds; `None` when it carries no heading or
-    /// no line.
-    fn from_entry(entry: &Value) -> Option<Self> {
-        let heading = entry.get("heading")?.as_str()?.to_owned();
-        let lines: Vec<String> = entry
-            .get("lines")?
-            .as_array()?
-            .iter()
-            .filter_map(|line| line.as_str().map(str::to_owned))
-            .collect();
-        (!heading.is_empty() && !lines.is_empty()).then_some(Self { heading, lines })
-    }
-
-    /// The notice as prose, for a surface with no block for it: the heading,
-    /// then each session on its own line.
-    fn as_text(&self) -> String {
-        let mut text = self.heading.clone();
-        for line in &self.lines {
-            text.push('\n');
-            text.push_str(line);
-        }
-        text
-    }
-}
-
-/// The plan entry of a stored `content_blocks` array.
-#[derive(Debug, PartialEq, Eq)]
-struct StoredPlan {
-    /// The card, as JSON text.
-    plan: String,
-    /// `subject` and `draft`, on a card from a coach's athlete thread.
-    coach_draft: Option<PlanCardDraft>,
-}
-
 /// Append `addition` as its own paragraph, leaving a single blank line.
 fn append_paragraph(target: &mut String, addition: &str) {
     if addition.is_empty() {
@@ -1073,127 +999,6 @@ mod tests {
             fold_activity_list(content, list, Some(content.len())),
             "Je suis Élan. Ta semaine est chargée.\n\n1. [Run] Tempo",
             "a reply that is all introduction is followed by the list"
-        );
-    }
-
-    /// The envelope notice stored beside a chart is the platform's text: read
-    /// apart, never as a scene, and folded as its heading over its lines
-    /// (carnet#1495). An entry with no line reads as no notice.
-    #[test]
-    fn a_stored_envelope_notice_is_read_apart_from_the_charts() {
-        let stored = serde_json::json!([
-            { "type": "line", "title": "Load" },
-            { "type": "envelope_notice", "heading": "Saved as written:", "lines": ["2026-07-14 mar: one.", "2026-07-16 jeu: two."] }
-        ])
-        .to_string();
-        let StoredBlocks { notice, scenes, .. } = split_stored_blocks(Some(&stored));
-        let notice = notice.expect("the notice entry");
-        assert_eq!(
-            notice.as_text(),
-            "Saved as written:\n2026-07-14 mar: one.\n2026-07-16 jeu: two.",
-            "bug: folded as its heading over one line per session"
-        );
-        let scenes: Vec<Value> = serde_json::from_str(&scenes.expect("the chart")).unwrap();
-        assert_eq!(scenes.len(), 1, "bug: the notice is no chart");
-
-        let empty =
-            serde_json::json!([{ "type": "envelope_notice", "heading": "Saved:", "lines": [] }])
-                .to_string();
-        assert_eq!(
-            split_stored_blocks(Some(&empty)),
-            StoredBlocks::default(),
-            "bug: an entry with no line is no notice"
-        );
-    }
-
-    /// A reply's stored controls are drawn from the live turn's actions, so
-    /// the stored actions entry beside a chart is neither a scene nor a plan
-    /// (carnet#830).
-    #[test]
-    fn a_stored_actions_entry_is_not_read_as_a_scene_or_a_plan() {
-        let stored = serde_json::json!([
-            { "type": "line", "title": "Load" },
-            { "type": "workout_plan", "plan": { "weeks": 2 } },
-            { "type": "actions", "title": null, "actions": [
-                { "label": "My next 2 weeks", "action_type": "postback", "value": "nx:0:fortnight" }
-            ] }
-        ])
-        .to_string();
-        let StoredBlocks {
-            plan,
-            notice,
-            scenes,
-        } = split_stored_blocks(Some(&stored));
-        assert_eq!(notice, None, "bug: an actions entry is no envelope notice");
-        assert_eq!(
-            plan,
-            Some(StoredPlan {
-                plan: r#"{"weeks":2}"#.to_owned(),
-                coach_draft: None,
-            })
-        );
-        let scenes: Vec<Value> = serde_json::from_str(&scenes.expect("the chart")).unwrap();
-        assert_eq!(
-            scenes,
-            [serde_json::json!({ "type": "line", "title": "Load" })]
-        );
-
-        let only_actions =
-            serde_json::json!([{ "type": "actions", "title": null, "actions": [] }]).to_string();
-        assert_eq!(
-            split_stored_blocks(Some(&only_actions)),
-            StoredBlocks::default(),
-            "bug: a stored actions entry alone is neither a plan, a notice nor a scene"
-        );
-    }
-
-    /// A card stored in a coach's athlete thread hands its `subject` and
-    /// `draft` on with the plan, a `draft: null` included; a card stored
-    /// anywhere else, or one whose fields do not read, hands on neither
-    /// (carnet#1070).
-    #[test]
-    fn a_stored_athlete_card_carries_its_subject_and_draft_on() {
-        let athlete = "7b0e4c0e-55a4-4a49-9d3e-3c3c8f0a1b2c";
-        let card = |extra: Value| {
-            let mut entry = serde_json::json!({
-                "type": "workout_plan",
-                "source_tool": "save_training_plan",
-                "plan": { "weeks": [] },
-            });
-            if let (Value::Object(entry), Value::Object(extra)) = (&mut entry, extra) {
-                entry.extend(extra);
-            }
-            split_stored_blocks(Some(&Value::Array(vec![entry]).to_string()))
-                .plan
-                .expect("the plan entry")
-        };
-        let subject = serde_json::json!({ "user_id": athlete, "display_name": "Mira" });
-
-        let drafted = card(serde_json::json!({
-            "subject": subject,
-            "draft": {
-                "draft_id": "draft-1",
-                "updated_at": "2026-10-16T09:30:00Z",
-                "conflicts": [{ "week_start": "2026-10-19", "reason": "athlete_changed_week" }],
-                "season_relaid": false,
-            },
-        }));
-        let coach_draft = drafted.coach_draft.expect("the drafted card's fields");
-        assert_eq!(coach_draft.subject.display_name, "Mira");
-        assert_eq!(coach_draft.subject.user_id.to_string(), athlete);
-        let state = coach_draft.draft.expect("the draft's standing");
-        assert_eq!(state.draft_id, "draft-1");
-        assert_eq!(state.conflicts[0].week_start, "2026-10-19");
-
-        let live = card(serde_json::json!({ "subject": subject, "draft": null }));
-        let coach_draft = live.coach_draft.expect("the live card names its athlete");
-        assert_eq!(coach_draft.draft, None);
-
-        assert_eq!(card(serde_json::json!({})).coach_draft, None);
-        assert_eq!(
-            card(serde_json::json!({ "subject": "Mira" })).coach_draft,
-            None,
-            "a subject that does not read hands on nothing"
         );
     }
 }

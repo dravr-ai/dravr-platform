@@ -59,6 +59,7 @@ fn in_app_renders_every_block_except_the_rasterised_chart() {
             "activity_list",
             "workout_plan",
             "envelope_notice",
+            "ai_consent",
             "scene",
             "verdicts",
             "reconnect",
@@ -70,15 +71,31 @@ fn in_app_renders_every_block_except_the_rasterised_chart() {
 }
 
 #[test]
-fn both_in_app_surfaces_render_the_same_blocks() {
-    // Web and Mobile are separate identities sharing one capability set. The
-    // shared registry publishes a single `blocks` column for the chat surface
-    // on the strength of this, so it is asserted rather than assumed.
+fn both_in_app_surfaces_render_the_same_blocks_but_the_consent_switch() {
+    // Web and Mobile are separate identities sharing one capability set but
+    // for the AI consent switch, which the phone app does not draw yet
+    // (carnet#1968, carnet#1955). The catalogue publishes a `blocks` column
+    // per surface, so the fork is asserted rather than assumed.
     let web = profile(SurfaceId::Web, None);
     let mobile = profile(SurfaceId::Mobile, None);
+    let web_blocks: Vec<ReplyBlockKind> = web
+        .render
+        .renderable_blocks()
+        .into_iter()
+        .filter(|kind| *kind != ReplyBlockKind::AiConsent)
+        .collect();
     assert_eq!(
-        web.render.renderable_blocks(),
-        mobile.render.renderable_blocks()
+        web_blocks,
+        mobile.render.renderable_blocks(),
+        "bug: the in-app rows differ in a block other than the consent switch"
+    );
+    assert!(
+        web.render.renders(ReplyBlockKind::AiConsent),
+        "bug: the web app draws the consent switch under a reply"
+    );
+    assert!(
+        !mobile.render.renders(ReplyBlockKind::AiConsent),
+        "bug: the phone app is handed a consent switch it does not draw (carnet#1955)"
     );
     assert_eq!(web.render.max_reply_chars, mobile.render.max_reply_chars);
 }
@@ -133,10 +150,13 @@ fn every_block_kind_names_itself_once() {
         .iter()
         .map(|kind| kind.as_str())
         .collect();
-    assert_eq!(tokens.len(), 10);
     tokens.sort_unstable();
     tokens.dedup();
-    assert_eq!(tokens.len(), 10, "two kinds share a wire token");
+    assert_eq!(
+        tokens.len(),
+        ReplyBlockKind::ALL.len(),
+        "bug: two kinds share a wire token"
+    );
 }
 
 #[test]

@@ -333,12 +333,12 @@ pub mod carried_read;
 pub use carried_read::{CarriedRead, ReadWay};
 pub use conversation::{
     is_in_app_channel, is_turn_marker_block, split_visuals, AddMessageParams, AgentRuntimeContext,
-    ConversationLastMessage, ConversationPage, ConversationParticipant, ConversationRecord,
-    ConversationSubject, ConversationSummary, ConversationTurnId, InputSource,
+    AiConsentOffer, ConversationLastMessage, ConversationPage, ConversationParticipant,
+    ConversationRecord, ConversationSubject, ConversationSummary, ConversationTurnId, InputSource,
     MessageFeedbackRecord, MessagePage, MessageRecord, ParticipantRole, PersistedAction,
     PersistedReplyBlock, StopState, ThreadTopic, TurnOrigin, UpsertMessageFeedbackParams,
-    ACTIONS_BLOCK_TYPE, AGENT_WELCOME_FINISH_REASON, CHANNEL_TYPE_MOBILE, CHANNEL_TYPE_WEB,
-    COMMAND_FINISH_REASON, DIVIDER_FINISH_REASON, ENVELOPE_NOTICE_BLOCK_TYPE,
+    ACTIONS_BLOCK_TYPE, AGENT_WELCOME_FINISH_REASON, AI_CONSENT_BLOCK_TYPE, CHANNEL_TYPE_MOBILE,
+    CHANNEL_TYPE_WEB, COMMAND_FINISH_REASON, DIVIDER_FINISH_REASON, ENVELOPE_NOTICE_BLOCK_TYPE,
     FILTERED_REPLY_FINISH_REASON, GUARDIAN_DENIED_FINISH_REASON, NOTICE_FINISH_REASON,
     STOPPED_TURN_FINISH_REASON, STOP_CAVEAT_SEPARATOR, TRUNCATED_REPLY_FINISH_REASON,
     TURN_AUTHOR_BLOCK_TYPE, TURN_STOP_BLOCK_TYPE, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON,

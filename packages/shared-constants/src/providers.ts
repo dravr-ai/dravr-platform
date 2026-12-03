@@ -5,6 +5,7 @@
 // ABOUTME: Also holds each sign-in target's login facts, each provider's notice to accept first, a card's history words, and how Intervals.icu links
 
 import type { ConnectConsents, ExtendedProviderStatus, HistoryState, SciotteTarget } from '@pierre/shared-types';
+import { providerName } from './brands';
 
 /**
  * Every capability slug `GET /api/oauth/providers` can put on a provider card,
@@ -542,6 +543,33 @@ export function aiConsentCards<T extends AiConsentCard>(cards: readonly T[]): T[
   return cards.filter(
     (card) => (card.connected || (card.relayed_by?.length ?? 0) > 0) && typeof card.ai_consent === 'boolean',
   );
+}
+
+/** The fields of a provider card a name lookup reads. */
+export interface NamedProviderCard {
+  provider: string;
+  display_name: string;
+}
+
+/**
+ * The name `id` is shown under: its own card's `display_name` when `cards`
+ * holds one, else its brand ({@link providerName}).
+ */
+export function providerCardName(id: string, cards: readonly NamedProviderCard[]): string {
+  return cards.find((card) => card.provider === id)?.display_name ?? providerName(id);
+}
+
+/**
+ * The names of the services `relayedBy` lists, as their own cards name them,
+ * each once: the `sciotte` sign-in and the `strava` authorization both read
+ * Strava. A relay is a connected backend, so its card is in `cards`; the
+ * brand table names one the list does not carry.
+ */
+export function aiConsentRelayNames(
+  relayedBy: readonly string[],
+  cards: readonly NamedProviderCard[],
+): string[] {
+  return [...new Set(relayedBy.map((relay) => providerCardName(relay, cards)))];
 }
 
 /** The fields of a provider card the Intervals.icu connect path reads. */

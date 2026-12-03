@@ -268,6 +268,7 @@ pub(crate) fn withheld_platform_reply(
             },
             quota: draft.input.quota.clone(),
             reconnect: None,
+            ai_consent: Vec::new(),
             verdict_chips: Vec::new(),
             scene_images: Vec::new(),
             actions: Vec::new(),

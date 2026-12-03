@@ -47,8 +47,8 @@ use crate::tool_loop_io::{
 use crate::tool_loop_telemetry::millis_elapsed;
 use crate::tool_results::strip_synthetic_function_calls;
 use crate::tool_results::{
-    extract_activity_list, format_tool_results_as_text, incomplete_window_in_responses,
-    reconnect_offer_in_responses, render_tool_payload_for_prompt,
+    consent_offers_in_responses, extract_activity_list, format_tool_results_as_text,
+    incomplete_window_in_responses, reconnect_offer_in_responses, render_tool_payload_for_prompt,
 };
 use pierre_core::errors::AppError;
 use pierre_llm::call_record::{emit_call_record_with_text, CallRecordInputs};
@@ -139,6 +139,9 @@ pub(crate) async fn run_api_tool_loop(
                     &mut tally.envelope_days,
                     envelope_in_responses(&function_responses),
                 );
+                tally
+                    .ai_consent
+                    .merge(consent_offers_in_responses(&function_responses));
                 if let Some(provider) = reconnect_offer_in_responses(&function_responses) {
                     tally.served_without_provider = Some(provider);
                 }
@@ -256,6 +259,9 @@ pub(crate) async fn run_api_tool_loop(
                 &mut tally.envelope_days,
                 envelope_in_responses(&function_responses),
             );
+            tally
+                .ai_consent
+                .merge(consent_offers_in_responses(&function_responses));
             if let Some(provider) = reconnect_offer_in_responses(&function_responses) {
                 tally.served_without_provider = Some(provider);
             }
@@ -493,6 +499,9 @@ pub async fn run_cli_tool_loop(
             &mut tally.envelope_days,
             envelope_in_responses(&function_responses),
         );
+        tally
+            .ai_consent
+            .merge(consent_offers_in_responses(&function_responses));
         if let Some(provider) = reconnect_offer_in_responses(&function_responses) {
             tally.served_without_provider = Some(provider);
         }

@@ -51,6 +51,7 @@ mod note;
 mod relayed;
 
 pub use audience::members_only;
+pub use note::{ConsentPointer, CONSENT_SWITCH_KEY, RELAYED_THROUGH_KEY};
 
 use relayed::{device_name_of, relayed_recording_rule, relayed_rule_may_apply};
 

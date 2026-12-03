@@ -39,7 +39,7 @@ use super::peer_grounding::{
 };
 use super::prefetch::{
     inject_startup_context, maybe_refresh_activity_context, turn_history_len,
-    ActivityRefreshInputs, PREFETCH_TOOL,
+    ActivityRefreshInputs, PrefetchGrounding, PREFETCH_TOOL,
 };
 use super::routine_context::{inject_routines, RoutineContextFor};
 use super::turn_clock::{inject_turn_clock, mark_history_cache_breakpoint};
@@ -275,14 +275,15 @@ pub(crate) async fn dispatch_llm_with_tools(
 
     // Stage 10: Deterministic activity prefetch driven by agent DataRequirements.
     //
-    // The return value is provenance, not status: `true` means a real
-    // `get_activities` run put the athlete's activities in front of the model.
-    // Stage 14 folds that into `tools_called` so downstream gates can tell
-    // platform-fetched data from anything the model made up. Skipped for the
-    // coach's seat and a coach's athlete thread (here and at 12b): the
-    // sender's activities are not the group's, nor the athlete's.
-    let mut prefetched_activities = prefetches
-        && inject_startup_context(
+    // `served` is provenance, not status: it means a real `get_activities`
+    // run put the athlete's activities in front of the model. Stage 14 folds
+    // that into `tools_called` so downstream gates can tell platform-fetched
+    // data from anything the model made up, and the window's consent
+    // switches into the reply's (carnet#1968). Skipped for the coach's seat
+    // and a coach's athlete thread (here and at 12b): the sender's activities
+    // are not the group's, nor the athlete's.
+    let mut grounding = if prefetches {
+        inject_startup_context(
             &executor,
             llm_messages,
             history,
@@ -291,7 +292,10 @@ pub(crate) async fn dispatch_llm_with_tools(
             input.tool_tenant_id,
             guided_flow_active,
         )
-        .await;
+        .await
+    } else {
+        PrefetchGrounding::default()
+    };
 
     // Stage 11: LLM provider resolution.
     let provider_arc =
@@ -330,8 +334,8 @@ pub(crate) async fn dispatch_llm_with_tools(
     // real activities, not the agent persona alone. Runs AFTER compaction so
     // the freshly injected block is never summarized away and cannot desync
     // the `source_ids`/`llm_messages` vectors compaction consumed above.
-    prefetched_activities |= prefetches
-        && maybe_refresh_activity_context(
+    if prefetches {
+        let refreshed = maybe_refresh_activity_context(
             ActivityRefreshInputs {
                 executor: &executor,
                 history,
@@ -343,6 +347,10 @@ pub(crate) async fn dispatch_llm_with_tools(
             llm_messages,
         )
         .await;
+        grounding.served |= refreshed.served;
+        grounding.consent_offers.merge(refreshed.consent_offers);
+    }
+    let prefetched_activities = grounding.served;
 
     // Stage 12c: Peer-mention grounding. A group turn that names a roster
     // member gets that member's real activities fetched platform-side and
@@ -593,6 +601,9 @@ pub(crate) async fn dispatch_llm_with_tools(
     if prefetched_activities && !result.tools_called.iter().any(|t| t == PREFETCH_TOOL) {
         result.tools_called.push(PREFETCH_TOOL.to_owned());
     }
+    // The pre-loaded window's note told the model of the same switches the
+    // loop's own reads did, so the reply carries both (carnet#1968).
+    result.ai_consent.merge(grounding.consent_offers);
     // Same provenance contract for the peer grounding: the platform ran the
     // consent-gated peer fetch on the model's behalf, so downstream gates
     // (viz `source_tool`, the peer-claim verifier) must see it as a real run.

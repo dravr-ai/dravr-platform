@@ -259,6 +259,7 @@ fn unpersisted_message(role: &str, content: String, created_at: String) -> Messa
         finish_reason: Some(COMMAND_FINISH_REASON.to_owned()),
         actions: None,
         envelope_notice: None,
+        ai_consent: None,
         channel_type: None,
         quote: None,
         check_in: None,

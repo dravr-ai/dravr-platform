@@ -32,7 +32,8 @@ use pierre_chat_pipeline::{
 };
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
-    ConversationRecord, ConversationTurnId, MessageRecord, TenantId, CHANNEL_TYPE_WEB,
+    AiConsentOffer, ConversationRecord, ConversationTurnId, MessageRecord, TenantId,
+    CHANNEL_TYPE_WEB,
 };
 use pierre_core::narration::{IdentityLeakMatch, IdentityPatternClass};
 use pierre_mcp_server::services::messaging_ingress::identity_leak_notify::{
@@ -150,6 +151,7 @@ fn turn_state() -> TurnState {
         telemetry: telemetry(None),
         quota: QuotaState::Ok,
         reconnect: None,
+        ai_consent: Vec::new(),
         verdict_chips: Vec::new(),
         scene_images: Vec::new(),
         actions: Vec::new(),
@@ -505,6 +507,101 @@ fn a_messaging_surface_reads_the_envelope_notice_in_the_reply() {
         prose.contains("2026-07-14 mar: The average"),
         "bug: the session's line is folded in whole: {prose}"
     );
+}
+
+/// A reply offering the switch for a consent its read held back, its stored
+/// entry beside the chart and the plan as the row holds it (carnet#1968).
+fn ai_consent_state() -> TurnState {
+    const STORED: &str = r#"[{"type":"chart","source_tool":"get_activities","title":"Charge"},
+         {"type":"workout_plan","source_tool":"save_training_plan","plan":{"weeks":3}},
+         {"type":"ai_consent","consents":[{"provider":"garmin","relayed_through":["intervals_icu"]}]}]"#;
+    let mut state = turn_state();
+    state.assistant_message = message("msg-asst", "assistant", REPLY, Some(STORED));
+    state.ai_consent = vec![AiConsentOffer {
+        provider: "garmin".to_owned(),
+        relayed_through: vec!["intervals_icu".to_owned()],
+    }];
+    state
+}
+
+/// The web app draws the switch under the reply, after the plan card and
+/// before the charts, and its stored entry is never read as a chart.
+#[test]
+fn the_web_app_draws_the_consent_switch_as_its_own_block() {
+    let envelope = build_envelope(&in_app_profile(), ai_consent_state());
+    let blocks = &envelope.assistant.blocks;
+    let kinds: Vec<&str> = blocks.iter().map(|b| b.kind().as_str()).collect();
+    let plan = kinds.iter().position(|k| *k == "workout_plan");
+    let switch = kinds.iter().position(|k| *k == "ai_consent");
+    let scene = kinds.iter().position(|k| *k == "scene");
+    assert!(
+        plan.zip(switch).is_some_and(|(p, s)| s == p + 1)
+            && switch.zip(scene).is_some_and(|(s, c)| c == s + 1),
+        "bug: the switch follows the plan card and precedes the charts: {kinds:?}"
+    );
+    let consents = blocks
+        .iter()
+        .find_map(|b| match b {
+            ReplyBlock::AiConsent { consents } => Some(consents.clone()),
+            _ => None,
+        })
+        .expect("an ai_consent block");
+    assert_eq!(
+        consents,
+        [AiConsentOffer {
+            provider: "garmin".to_owned(),
+            relayed_through: vec!["intervals_icu".to_owned()],
+        }],
+        "bug: the block carries the turn's switches as the state handed them"
+    );
+    let specs = blocks
+        .iter()
+        .find_map(|b| match b {
+            ReplyBlock::Scene { specs } => Some(specs.as_str()),
+            _ => None,
+        })
+        .expect("the chart");
+    assert!(
+        !specs.contains("ai_consent"),
+        "bug: the stored switch is handed to the chart renderer: {specs}"
+    );
+    assert_eq!(
+        prose_of(blocks),
+        REPLY,
+        "the switch is not folded into the prose"
+    );
+}
+
+/// The phone app and a messaging chat draw no switch, and nothing is folded
+/// in its place: the model's note named the settings there instead.
+#[test]
+fn a_surface_without_the_switch_gets_no_block_and_no_fold() {
+    let mobile = SurfaceProfile::resolve(&SurfaceRequest {
+        surface: SurfaceId::Mobile,
+        locale: "fr".to_owned(),
+        transport: None,
+        prose_contract: None,
+    });
+    for profile in [mobile, telegram_profile()] {
+        let offered = build_envelope(&profile, ai_consent_state());
+        assert!(
+            !offered
+                .assistant
+                .blocks
+                .iter()
+                .any(|b| matches!(b, ReplyBlock::AiConsent { .. })),
+            "bug: {} is handed a switch it cannot draw",
+            profile.surface.as_str()
+        );
+        let mut without = ai_consent_state();
+        without.ai_consent.clear();
+        assert_eq!(
+            offered.assistant.blocks,
+            build_envelope(&profile, without).assistant.blocks,
+            "bug: {} folds something for a switch it does not draw",
+            profile.surface.as_str()
+        );
+    }
 }
 
 /// A soft quota hit reaches the athlete inside the reply they are already

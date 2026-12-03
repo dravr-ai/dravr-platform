@@ -111,6 +111,35 @@ describe('transcriptBlocks', () => {
     expect(empty.some((block) => block.type === 'envelope_notice')).toBe(false);
   });
 
+  it('draws the stored consent switches after the prose and activities, before the verdicts (carnet#1968)', () => {
+    const consents = [
+      { provider: 'garmin', relayed_through: ['intervals_icu'] },
+      { provider: 'whoop', relayed_through: [] },
+    ];
+    const blocks = transcriptBlocks(
+      assistantRow({
+        content: 'Your Activities:\n1. Long run - 24 km - 2h02\n\n---\n\n**Analysis:**\n\nYour load is climbing.',
+        ai_consent: { consents },
+      }),
+      [verdictRow()],
+    );
+    expect(blocks.map((block) => block.type)).toEqual(['activity_list', 'prose', 'ai_consent', 'verdicts']);
+    expect(blocks[2]).toEqual({ type: 'ai_consent', consents });
+
+    const empty = transcriptBlocks(assistantRow({ ai_consent: { consents: [] } }));
+    expect(empty.some((block) => block.type === 'ai_consent')).toBe(false);
+  });
+
+  it('keeps the consent switches ahead of the controls a reply carried, as the live turn does', () => {
+    const blocks = transcriptBlocks(
+      assistantRow({
+        ai_consent: { consents: [{ provider: 'garmin', relayed_through: [] }] },
+        actions: { actions: [{ label: 'Plan my week', action_type: 'postback', value: 'Plan my week' }] },
+      }),
+    );
+    expect(blocks.map((block) => block.type)).toEqual(['prose', 'ai_consent', 'actions']);
+  });
+
   it('turns the conversation\'s verdict rows into the reply\'s verdicts block', () => {
     const blocks = transcriptBlocks(assistantRow(), [
       verdictRow(),

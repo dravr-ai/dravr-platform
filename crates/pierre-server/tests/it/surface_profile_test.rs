@@ -323,8 +323,23 @@ fn web_and_mobile_are_separate_identities_over_one_capability_set() {
 
     // Half two: proven-identical capabilities, field by field. `RenderCapabilities`
     // is `PartialEq`, so a capability added to one client and not the other
-    // reds this line rather than hiding behind a shared variant.
-    assert_eq!(web.render, mobile.render);
+    // reds this line rather than hiding behind a shared variant. The one fork
+    // is declared here: the AI consent switch under a reply, which only the
+    // web app draws so far (carnet#1968; the phone app's is carnet#1955).
+    assert!(
+        web.render.blocks.ai_consent_switch,
+        "bug: the web app draws the consent switch under a reply"
+    );
+    assert!(
+        !mobile.render.blocks.ai_consent_switch,
+        "bug: the phone app is handed a consent switch it does not draw (carnet#1955)"
+    );
+    let mut mobile_render = mobile.render;
+    mobile_render.blocks.ai_consent_switch = web.render.blocks.ai_consent_switch;
+    assert_eq!(
+        web.render, mobile_render,
+        "bug: the in-app capabilities fork somewhere other than the consent switch"
+    );
     assert_eq!(web.budget, mobile.budget);
     assert_eq!(mobile.render.prose, ProseFormat::Markdown);
     assert!(mobile.render.blocks.scene_inline);

@@ -1,5 +1,5 @@
 // ABOUTME: Why the AI rules held an athlete's data back — a consent they have not given, or a service's terms — and the note a model reads
-// ABOUTME: The consent text names the services and the relays a held recording came through, and links the settings where it is given (carnet#1953)
+// ABOUTME: The consent text names the services and relays, and points to the switch under the reply or the settings link (carnet#1953, #1968)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -19,6 +19,10 @@
 //! waits for the Garmin consent ([`relayed`](super::relayed)). The consent
 //! text names the relay, since the athlete knows the run by the service it
 //! came through, not by the device that recorded it.
+//!
+//! Where the consent is given is the [`ConsentPointer`]'s to say: a switch the
+//! web app draws under the reply (carnet#1968), a link to the athlete's own
+//! privacy settings, or nowhere.
 
 use std::collections::BTreeSet;
 
@@ -33,10 +37,40 @@ const CONSENT_MISSING: &str = "consent_missing";
 const PROVIDER_TERMS: &str = "provider_terms";
 /// The reason of sensitive records the athlete keeps from AI.
 const SENSITIVE_TIER: &str = "sensitive_tier";
+/// The note's key listing the missing consents whose switch is under the
+/// reply ([`ConsentPointer::SwitchInReply`]).
+pub const CONSENT_SWITCH_KEY: &str = "consent_switch";
+/// The note's key naming the services the held recordings came through, as
+/// the consents' notices spell them.
+pub const RELAYED_THROUGH_KEY: &str = "relayed_through";
 
 const TERMS_TEXT: &str = "Some of this athlete's data is withheld from AI by the terms of the service it came from. No setting changes that, so do not send the athlete looking for one. The athlete can still see it in the app; do not guess its contents.";
 const SENSITIVE_TEXT: &str = "Some of this athlete's sensitive records (health records, or their notes and their agent's memory) are withheld because the athlete keeps them from AI. Only the athlete can allow it, in Dravr's Privacy & Data settings under Sensitive health records. The athlete can still see them in the app; do not guess their contents.";
 const LINK_TEXT: &str = "settings_link opens those settings in the Dravr web app: give the athlete that link as it is, and name the setting in their language.";
+/// [`LINK_TEXT`] beside a consent whose switch is under the reply: the link is
+/// the sensitive tier's alone.
+const SENSITIVE_LINK_TEXT: &str = "settings_link opens the Sensitive health records settings in the Dravr web app: give the athlete that link as it is for those records only, and name the setting in their language.";
+/// Where a missing consent is given, when the settings are the only place.
+const GIVEN_IN_SETTINGS: &str = "If they want you to use that data, they give the consent in Dravr's Privacy & Data settings, under AI use of your data.";
+/// Where a missing consent is given, when its switch is under the reply.
+const GIVEN_UNDER_REPLY: &str = "Dravr shows a switch for that consent under your reply, so write no link and no address for it: if they want you to use that data, they can turn it on right there, or at any time in Dravr's Privacy & Data settings, under AI use of your data.";
+
+/// Where a missing consent's note points the athlete (carnet#1968).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsentPointer<'link> {
+    /// Nowhere: the deployment names no web app, or the consents are not the
+    /// caller's own.
+    None,
+    /// The caller's own privacy settings in the web app, handed to the model.
+    Link(&'link str),
+    /// A switch the surface draws under the reply for each consent the note
+    /// lists in `consent_switch`.
+    SwitchInReply {
+        /// The caller's own privacy settings, for the sensitive tier alone,
+        /// which has no switch; `None` where the deployment names no web app.
+        settings_link: Option<&'link str>,
+    },
+}
 
 impl Withheld {
     /// One item, or a read with no item to filter, dropped whole because the
@@ -120,17 +154,20 @@ impl Withheld {
     /// consent did ([`Self::sensitive_reduced`]). `reason` is the first of
     /// `reasons`; a note may carry all three.
     ///
-    /// `settings_link` is the athlete's own privacy settings in the web app.
-    /// It rides the note only when a setting there lifts a cause: never for
-    /// terms alone. Pass `None` where the deployment names no web app, or
-    /// where the consents are not the caller's own.
+    /// `pointer` says where a missing consent is given. A
+    /// [`ConsentPointer::Link`] rides the note as `settings_link` only when a
+    /// setting there lifts a cause: never for terms alone. With
+    /// [`ConsentPointer::SwitchInReply`] the note lists the missing consents
+    /// in `consent_switch`, tells the model their switch is under its reply,
+    /// and carries a `settings_link` for the sensitive tier alone.
     #[must_use]
-    pub fn to_note(&self, settings_link: Option<&str>) -> Value {
+    pub fn to_note(&self, pointer: ConsentPointer<'_>) -> Value {
+        let switch_in_reply = matches!(pointer, ConsentPointer::SwitchInReply { .. });
         let mut reasons = Vec::new();
         let mut notes = Vec::new();
         if !self.consent_missing.is_empty() {
             reasons.push(CONSENT_MISSING);
-            notes.push(self.consent_text());
+            notes.push(self.consent_text(switch_in_reply));
         }
         if self.held_by_terms() > 0 {
             reasons.push(PROVIDER_TERMS);
@@ -140,10 +177,24 @@ impl Withheld {
             reasons.push(SENSITIVE_TIER);
             notes.push(SENSITIVE_TEXT.to_owned());
         }
-        let settings_link = settings_link
-            .filter(|_| !self.consent_missing.is_empty() || self.sensitive_reduced > 0);
+        let settings_link = match pointer {
+            ConsentPointer::None => None,
+            ConsentPointer::Link(link) => {
+                (!self.consent_missing.is_empty() || self.sensitive_reduced > 0).then_some(link)
+            }
+            ConsentPointer::SwitchInReply { settings_link } => {
+                settings_link.filter(|_| self.sensitive_reduced > 0)
+            }
+        };
         if settings_link.is_some() {
-            notes.push(LINK_TEXT.to_owned());
+            notes.push(
+                if switch_in_reply {
+                    SENSITIVE_LINK_TEXT
+                } else {
+                    LINK_TEXT
+                }
+                .to_owned(),
+            );
         }
         let mut note = json!({
             "items_dropped": self.dropped,
@@ -151,13 +202,21 @@ impl Withheld {
             "sensitive_withheld": self.sensitive_reduced,
             "sources": self.sources.iter().collect::<Vec<_>>(),
             "consent_missing": self.consent_missing.iter().collect::<Vec<_>>(),
-            "relayed_through": self.relayed_through.iter().collect::<Vec<_>>(),
+            RELAYED_THROUGH_KEY: self.relayed_through.iter().collect::<Vec<_>>(),
             "reason": reasons.first().copied().unwrap_or(PROVIDER_TERMS),
             "reasons": reasons,
             "note": notes.join(" "),
         });
-        if let (Some(link), Value::Object(fields)) = (settings_link, &mut note) {
-            fields.insert("settings_link".to_owned(), Value::from(link));
+        if let Value::Object(fields) = &mut note {
+            if let Some(link) = settings_link {
+                fields.insert("settings_link".to_owned(), Value::from(link));
+            }
+            if switch_in_reply && !self.consent_missing.is_empty() {
+                fields.insert(
+                    CONSENT_SWITCH_KEY.to_owned(),
+                    self.consent_missing.iter().map(String::as_str).collect(),
+                );
+            }
         }
         note
     }
@@ -166,7 +225,10 @@ impl Withheld {
     /// consent, the relays a held recording came through, and how to raise it
     /// without pressing (PRODUCT principle 6: AI use waits for an explicit,
     /// withdrawable consent, and an optional one never blocks anything).
-    fn consent_text(&self) -> String {
+    ///
+    /// Where it is given is the switch under the reply when
+    /// `switch_in_reply`, else the settings.
+    fn consent_text(&self, switch_in_reply: bool) -> String {
         let services = listed(self.consent_missing.iter().map(String::as_str));
         // Only a consent whose notice names relays reaches a recording another
         // service relayed, so that is the device the relayed workouts came from.
@@ -182,7 +244,12 @@ impl Withheld {
         } else {
             format!(" That includes workouts a {devices} device recorded that reached Dravr through {relays}: they wait for the {devices} consent, not for anything about {relays}.")
         };
-        format!("Some of this athlete's data from {services} is withheld from AI because the athlete has not given their consent to its AI use, or has withdrawn it.{relayed} The consent is optional and theirs to give or withdraw at any time, and everything else works without it: mention it once, plainly, and do not press them. If they want you to use that data, they give the consent in Dravr's Privacy & Data settings, under AI use of your data. The athlete can still see the data in the app; do not guess its contents.")
+        let given = if switch_in_reply {
+            GIVEN_UNDER_REPLY
+        } else {
+            GIVEN_IN_SETTINGS
+        };
+        format!("Some of this athlete's data from {services} is withheld from AI because the athlete has not given their consent to its AI use, or has withdrawn it.{relayed} The consent is optional and theirs to give or withdraw at any time, and everything else works without it: mention it once, plainly, and do not press them. {given} The athlete can still see the data in the app; do not guess its contents.")
     }
 }
 
@@ -205,6 +272,7 @@ mod tests {
     use super::super::{
         filter_json, AiUse, Exposure, ProviderTerms, SourcePolicy, WithConsent, Withheld,
     };
+    use super::{ConsentPointer, CONSENT_SWITCH_KEY};
     use crate::transport::TransportPolicy;
 
     /// A read for a model on one of Dravr's own surfaces.
@@ -269,7 +337,7 @@ mod tests {
                 {"id": "2", "provider": "garmin", "source": "strava"}
             ]),
         );
-        let note = held.to_note(None);
+        let note = held.to_note(ConsentPointer::None);
         assert_eq!(
             note["reasons"],
             json!(["consent_missing"]),
@@ -311,7 +379,7 @@ mod tests {
             &[],
             json!([{"id": "1", "provider": "nolio", "source": "strava", "name": "Tempo"}]),
         );
-        let note = held.to_note(Some(LINK));
+        let note = held.to_note(ConsentPointer::Link(LINK));
         assert_eq!(
             note["reasons"],
             json!(["provider_terms"]),
@@ -346,7 +414,7 @@ mod tests {
                 {"id": "2", "provider": "nolio", "source": "strava", "name": "Tempo"}
             ]),
         );
-        let note = held.to_note(Some(LINK));
+        let note = held.to_note(ConsentPointer::Link(LINK));
         assert_eq!(
             note["reasons"],
             json!(["consent_missing", "provider_terms"]),
@@ -378,7 +446,7 @@ mod tests {
             ]),
         );
         assert_eq!(held.dropped, 2, "only the Garmin devices' recordings wait");
-        let note = held.to_note(None);
+        let note = held.to_note(ConsentPointer::None);
         assert_eq!(
             note["consent_missing"],
             json!(["garmin"]),
@@ -398,10 +466,121 @@ mod tests {
         );
     }
 
+    /// Each pointer says where the consent is given, and only the switch lists
+    /// it in `consent_switch`: the surface draws a switch per key there and
+    /// nowhere else (carnet#1968).
+    #[test]
+    fn each_pointer_says_where_a_missing_consent_is_given() {
+        let held = tally(
+            &["garmin"],
+            json!([{"id": "1", "provider": "strava", "device_name": "Garmin Forerunner 965"}]),
+        );
+
+        let nowhere = held.to_note(ConsentPointer::None);
+        assert!(
+            nowhere.get("settings_link").is_none() && nowhere.get(CONSENT_SWITCH_KEY).is_none(),
+            "bug: a note pointing nowhere carries a link or a switch: {nowhere}"
+        );
+        assert!(
+            text(&nowhere)
+                .contains("in Dravr's Privacy & Data settings, under AI use of your data")
+                && !text(&nowhere).contains("switch"),
+            "bug: with no pointer the consent is given in the settings, by name: {nowhere}"
+        );
+
+        let linked = held.to_note(ConsentPointer::Link(LINK));
+        assert_eq!(
+            linked["settings_link"], LINK,
+            "bug: a link pointer hands the model the link: {linked}"
+        );
+        assert!(
+            linked.get(CONSENT_SWITCH_KEY).is_none() && !text(&linked).contains("switch"),
+            "bug: a linked note speaks of a switch no surface draws: {linked}"
+        );
+
+        let switched = held.to_note(ConsentPointer::SwitchInReply {
+            settings_link: Some(LINK),
+        });
+        assert_eq!(
+            switched[CONSENT_SWITCH_KEY],
+            json!(["garmin"]),
+            "bug: the switch pointer must list the consents the surface draws a switch for: {switched}"
+        );
+        assert!(
+            switched.get("settings_link").is_none(),
+            "bug: a consent whose switch is under the reply still hands the model a link: {switched}"
+        );
+        assert_eq!(
+            switched["relayed_through"],
+            json!(["strava"]),
+            "bug: the switch keeps the relay its recordings came through: {switched}"
+        );
+        let words = text(&switched);
+        assert!(
+            words.contains("switch for that consent under your reply")
+                && words.contains("write no link and no address")
+                && words.contains("turn it on right there")
+                && words.contains("AI use of your data")
+                && words.contains("mention it once, plainly, and do not press them"),
+            "bug: the switch text must point under the reply, forbid a link and keep the rules: {words}"
+        );
+        assert!(
+            !words.contains("settings_link"),
+            "bug: the text points at a link the note does not carry: {words}"
+        );
+    }
+
+    /// The sensitive tier has no switch: beside a consent's switch it keeps
+    /// its link, named as its own (carnet#1968).
+    #[test]
+    fn the_sensitive_tier_keeps_its_link_beside_a_switch() {
+        let sensitive = Withheld {
+            sensitive_reduced: 1,
+            ..Withheld::default()
+        };
+        let alone = sensitive.to_note(ConsentPointer::SwitchInReply {
+            settings_link: Some(LINK),
+        });
+        assert_eq!(
+            alone["settings_link"], LINK,
+            "bug: the sensitive tier loses its link where a consent has a switch: {alone}"
+        );
+        assert!(
+            alone.get(CONSENT_SWITCH_KEY).is_none(),
+            "bug: no consent is missing, so no switch is listed: {alone}"
+        );
+
+        let mut both = Withheld::for_missing_consent("garmin");
+        both.merge(sensitive);
+        let note = both.to_note(ConsentPointer::SwitchInReply {
+            settings_link: Some(LINK),
+        });
+        assert_eq!(
+            note[CONSENT_SWITCH_KEY],
+            json!(["garmin"]),
+            "bug: the sensitive tier beside it drops the consent's switch: {note}"
+        );
+        assert_eq!(
+            note["settings_link"], LINK,
+            "bug: a consent's switch drops the sensitive tier's link: {note}"
+        );
+        assert!(
+            text(&note).contains("for those records only"),
+            "bug: the link beside a switch must say it is the sensitive tier's: {note}"
+        );
+        let unlinked = both.to_note(ConsentPointer::SwitchInReply {
+            settings_link: None,
+        });
+        assert!(
+            unlinked.get("settings_link").is_none(),
+            "bug: a deployment that names no web app gets no invented link: {unlinked}"
+        );
+    }
+
     #[test]
     fn the_settings_link_rides_a_note_a_setting_lifts() {
         let consent = Withheld::for_missing_consent("Garmin");
-        let note = consent.to_note(Some(LINK));
+        let note = consent.to_note(ConsentPointer::Link(LINK));
         assert_eq!(
             note["settings_link"], LINK,
             "bug: a missing consent's note drops the link to where it is given: {note}"
@@ -410,7 +589,7 @@ mod tests {
             text(&note).contains("settings_link opens those settings"),
             "bug: the model is not told what the link is for: {note}"
         );
-        let unlinked = consent.to_note(None);
+        let unlinked = consent.to_note(ConsentPointer::None);
         assert!(
             unlinked.get("settings_link").is_none(),
             "bug: a note given no link invents one: {unlinked}"
@@ -425,13 +604,16 @@ mod tests {
             ..Withheld::default()
         };
         assert_eq!(
-            sensitive.to_note(Some(LINK))["settings_link"],
+            sensitive.to_note(ConsentPointer::Link(LINK))["settings_link"],
             LINK,
             "the tier consent is given in the same settings"
         );
         let terms = Withheld::by_terms_of("garmin");
         assert!(
-            terms.to_note(Some(LINK)).get("settings_link").is_none(),
+            terms
+                .to_note(ConsentPointer::Link(LINK))
+                .get("settings_link")
+                .is_none(),
             "bug: terms no setting changes send the athlete to settings"
         );
     }
@@ -440,12 +622,12 @@ mod tests {
     fn a_hand_built_refusal_keeps_its_cause() {
         let consent = Withheld::for_missing_consent("Garmin");
         assert_eq!(
-            consent.to_note(None)["reasons"],
+            consent.to_note(ConsentPointer::None)["reasons"],
             json!(["consent_missing"]),
             "bug: a refused read for a missing consent reads as terms"
         );
         assert_eq!(
-            consent.to_note(None)["consent_missing"],
+            consent.to_note(ConsentPointer::None)["consent_missing"],
             json!(["garmin"]),
             "bug: the missing consent is not named by its lowercase key"
         );
@@ -457,7 +639,7 @@ mod tests {
 
         let terms = Withheld::by_terms_of("garmin");
         assert_eq!(
-            terms.to_note(None)["reasons"],
+            terms.to_note(ConsentPointer::None)["reasons"],
             json!(["provider_terms"]),
             "bug: a read the terms refused reads as a missing consent"
         );
@@ -465,7 +647,7 @@ mod tests {
         let mut both = consent;
         both.merge(terms);
         assert_eq!(
-            both.to_note(None)["reasons"],
+            both.to_note(ConsentPointer::None)["reasons"],
             json!(["consent_missing", "provider_terms"]),
             "bug: a merge keeps each cause's count apart"
         );
@@ -477,7 +659,7 @@ mod tests {
             dropped: 1,
             ..Withheld::default()
         };
-        let note = terms.to_note(None);
+        let note = terms.to_note(ConsentPointer::None);
         assert_eq!(
             note["reason"], "provider_terms",
             "bug: a provider hold-back keeps its reason: {note}"
@@ -496,7 +678,7 @@ mod tests {
             sensitive.from_model(),
             "a tier hold-back is noted to a model"
         );
-        let note = sensitive.to_note(None);
+        let note = sensitive.to_note(ConsentPointer::None);
         assert_eq!(
             note["reason"], "sensitive_tier",
             "bug: a tier hold-back has its own reason: {note}"
@@ -513,7 +695,7 @@ mod tests {
 
         let mut both = terms;
         both.merge(sensitive);
-        let note = both.to_note(None);
+        let note = both.to_note(ConsentPointer::None);
         assert_eq!(
             note["reasons"],
             json!(["provider_terms", "sensitive_tier"]),

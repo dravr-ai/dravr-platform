@@ -25,8 +25,9 @@ describe('home surface', () => {
       web: 'home',
       mobile: '/(app)/(tabs)/(home)',
       webNav: 'Home',
-      // Home holds the athlete's own conversation on web, so it renders what the chat does.
-      blocks: SURFACE_CAPABILITIES.web_chat.blocks,
+      // Home holds the athlete's own conversation on web, so it renders what the
+      // chat does on both clients: the web-only consent switch aside (carnet#1955).
+      blocks: SURFACE_CAPABILITIES.web_chat.blocks.filter((kind) => kind !== 'ai_consent'),
     });
     expect(surfacesFor('web').some((surface) => surface.id === 'home')).toBe(true);
     expect(surfacesFor('mobile').some((surface) => surface.id === 'home')).toBe(true);

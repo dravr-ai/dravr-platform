@@ -135,6 +135,7 @@ mod agents_routes_test;
 mod agents_tools_integration_test;
 mod agents_version_test;
 mod agui_test;
+mod ai_consent_in_thread_test;
 mod ai_source_policy_e2e_test;
 mod algorithm_integration_test;
 mod analytics_sink_test;

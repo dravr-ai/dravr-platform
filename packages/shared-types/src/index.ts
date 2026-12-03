@@ -118,6 +118,7 @@ export type {
   EnvelopeNotice,
   Message,
   MessageActions,
+  MessageAiConsent,
   MessageRole,
   MessageFeedbackEntry,
   MessageAudience,
@@ -134,6 +135,7 @@ export type {
 
 // Chat turn envelope (the terminal document of one turn, on every surface)
 export type {
+  AiConsentOffer,
   ChatMessageAction,
   MessageOrigin,
   TurnSendOptions,

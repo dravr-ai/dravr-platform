@@ -58,6 +58,7 @@ import WorkoutPlanCard from './WorkoutPlanCard';
 import CoachPlanCard from './CoachPlanCard';
 import PlanChangeEntry from './PlanChangeEntry';
 import EnvelopeNotice from './EnvelopeNotice';
+import AiConsentCard from './AiConsentCard';
 import PlanDraftControls from './PlanDraftControls';
 import { verdictBadgeTone } from './verdictBadgeTone';
 import { BADGE_TONE } from '../ui';
@@ -530,6 +531,12 @@ const MessageItem = memo(function MessageItem({
             </a>
           </div>
         );
+
+      // The switch for each consent to AI use the turn's reads were withheld
+      // for, under the reply: the agent's prose names it, this gives it
+      // (carnet#1968).
+      case 'ai_consent':
+        return <AiConsentCard key={key} consents={block.consents} />;
 
       // What the envelope check found on this turn's sessions, in the
       // platform's own sentences beside the plan card (carnet#1495).

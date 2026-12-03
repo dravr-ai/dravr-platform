@@ -1054,6 +1054,14 @@ impl UniversalExecutor {
             .as_deref()
             .filter(|_| own_consents)
             .map(ai_view::privacy_settings_page);
+        // On the web app the switch for a missing consent is drawn under the
+        // reply instead (carnet#1968), in the athlete's own thread: a group
+        // thread's members would each see their own switch. The turn collects
+        // what such a note lists, from the reads the model asked for and from
+        // the activity window the platform pre-loaded alike.
+        let switch_in_reply = own_consents
+            && transport == Some(Transport::WebApp)
+            && self.turn_direct_message != Some(false);
         ai_view::withhold_from_caller(
             &WithConsent {
                 terms: self.resources.provider_registry().as_ref(),
@@ -1062,7 +1070,7 @@ impl UniversalExecutor {
             &mut universal,
             held_back,
             ai_scope::result_exposure(transport, group_chat),
-            settings_link.as_deref(),
+            ai_view::consent_pointer(switch_in_reply, settings_link.as_deref()),
         );
         // The caller writes its own reply from this result, and Dravr's claim
         // checker never sees that reply. A result that served the athlete's

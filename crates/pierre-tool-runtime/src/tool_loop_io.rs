@@ -30,6 +30,7 @@ use pierre_core::errors::AppError;
 use pierre_core::llm::is_llm_provider_fault;
 use pierre_core::models::{CarriedRead, TenantId, GUARDIAN_DENIED_FINISH_REASON};
 
+use crate::consent_offers::ConsentOffers;
 use crate::envelope_notices::{merge_notice_days, NoticeDay};
 use crate::protocol::UniversalExecutor;
 use crate::registry::ToolRegistry;
@@ -241,6 +242,10 @@ pub struct ToolLoopResult {
     /// A session written twice keeps its latest report. The chat pipeline
     /// renders the findings itself under the reply (carnet#1495).
     pub envelope_days: Vec<NoticeDay>,
+    /// The AI consents this turn's reads held data back for, whose switch
+    /// the reply carries on a surface that draws one (carnet#1968): each
+    /// consent once, with every relay any read named.
+    pub ai_consent: ConsentOffers,
     /// The first tool the runtime Guardian blocked this turn (`enforce` mode).
     /// The chat pipeline detects this and short-circuits with a localized reply
     /// saying what went through before the block. `None` when nothing was denied.
@@ -281,6 +286,8 @@ pub(crate) struct ToolLoopTally {
     pub window_incomplete: bool,
     /// Sessions this turn's writes reported, plan days stored clean included.
     pub envelope_days: Vec<NoticeDay>,
+    /// The AI consents the turn's reads offered as switches so far.
+    pub ai_consent: ConsentOffers,
     /// Provider warnings seen so far, deduplicated in first-seen order.
     pub provider_warnings: Vec<String>,
 }
@@ -314,6 +321,7 @@ impl ToolLoopTally {
             served_without_provider: self.served_without_provider,
             window_incomplete: self.window_incomplete,
             envelope_days: self.envelope_days,
+            ai_consent: self.ai_consent,
             guardian_denied: None,
             capability_claim_unverified: false,
             provider_warnings: self.provider_warnings,
@@ -338,6 +346,7 @@ impl ToolLoopTally {
             served_without_provider: self.served_without_provider,
             window_incomplete: self.window_incomplete,
             envelope_days: self.envelope_days,
+            ai_consent: self.ai_consent,
             guardian_denied: Some(denial),
             capability_claim_unverified: false,
             provider_warnings: self.provider_warnings,
@@ -363,6 +372,7 @@ impl ToolLoopTally {
             served_without_provider: self.served_without_provider,
             window_incomplete: self.window_incomplete,
             envelope_days: self.envelope_days,
+            ai_consent: self.ai_consent,
             guardian_denied: None,
             capability_claim_unverified: false,
             provider_warnings: self.provider_warnings,
@@ -383,6 +393,7 @@ impl ToolLoopTally {
             served_without_provider: self.served_without_provider,
             window_incomplete: self.window_incomplete,
             envelope_days: self.envelope_days,
+            ai_consent: self.ai_consent,
             guardian_denied: None,
             capability_claim_unverified: false,
             provider_warnings: self.provider_warnings,
@@ -432,7 +443,8 @@ impl ToolLoopResult {
     ///
     /// The answer and every exit signal are this result's; the tools that ran,
     /// their count, the tokens spent and the warnings seen are both results'
-    /// together, earlier rounds first. The activity list and the
+    /// together, earlier rounds first, and so are the consents offered as
+    /// switches. The activity list and the
     /// served-without-a-provider offer are this result's when it has its own,
     /// else the earlier rounds': the tail may answer from the tool results it
     /// was handed without calling the tool again.
@@ -460,6 +472,11 @@ impl ToolLoopResult {
                 let mut days = prior.envelope_days;
                 merge_notice_days(&mut days, self.envelope_days);
                 days
+            },
+            ai_consent: {
+                let mut offers = prior.ai_consent;
+                offers.merge(self.ai_consent);
+                offers
             },
             provider_warnings,
             ..self
@@ -608,6 +625,7 @@ mod tests {
     use pierre_llm::TokenUsage;
 
     use super::{GuardianDenial, HeadlessRoute, ToolLoopResult, ToolLoopTally};
+    use crate::consent_offers::ConsentOffers;
     use crate::registry::ToolRegistry;
 
     fn tally(tools: &[&str], activity_list: Option<&str>, warning: &str) -> ToolLoopTally {
@@ -618,6 +636,7 @@ mod tests {
             served_without_provider: None,
             window_incomplete: false,
             envelope_days: Vec::new(),
+            ai_consent: ConsentOffers::default(),
             provider_warnings: vec![warning.to_owned()],
         }
     }
@@ -638,6 +657,7 @@ mod tests {
             served_without_provider: None,
             window_incomplete: false,
             envelope_days: Vec::new(),
+            ai_consent: ConsentOffers::default(),
             guardian_denied: None,
             capability_claim_unverified: false,
             provider_warnings: Vec::new(),

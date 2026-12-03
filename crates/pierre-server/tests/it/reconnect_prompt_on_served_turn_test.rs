@@ -78,6 +78,7 @@ use pierre_providers::ai_scope;
 use pierre_services::chat_stream::{
     TurnEvent, TurnEventSink, TOOL_STATUS_COMPLETED, TOOL_STATUS_IN_PROGRESS,
 };
+use pierre_tool_runtime::consent_offers::ConsentOffers;
 use pierre_tool_runtime::headless_stream::forward_headless_stream;
 use pierre_tool_runtime::implementations::data::GetActivitiesTool;
 use pierre_tool_runtime::protocol::{UniversalExecutor, UniversalRequest};
@@ -120,6 +121,7 @@ pub(crate) fn loop_result(blank: Option<&str>, served: Option<&str>) -> ToolLoop
         served_without_provider: served.map(str::to_owned),
         window_incomplete: false,
         envelope_days: Vec::new(),
+        ai_consent: ConsentOffers::default(),
         guardian_denied: None,
         capability_claim_unverified: false,
         provider_warnings: Vec::new(),
@@ -1538,6 +1540,7 @@ fn envelope_state(result: &ToolLoopResult, recovery: AuthRecovery) -> TurnState 
         },
         quota: QuotaState::Ok,
         reconnect: recovery.prompt,
+        ai_consent: Vec::new(),
         verdict_chips: Vec::new(),
         scene_images: Vec::new(),
         actions: Vec::new(),

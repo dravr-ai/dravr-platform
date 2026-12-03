@@ -479,6 +479,26 @@ pub const ACTIONS_BLOCK_TYPE: &str = "actions";
 /// sessions, never a chart (carnet#1495).
 pub const ENVELOPE_NOTICE_BLOCK_TYPE: &str = "envelope_notice";
 
+/// The `type` discriminator of a reply's stored AI consent switches.
+///
+/// The entry sits in `chat_messages.content_blocks` beside the visual specs:
+/// the consents this turn's reads held data back for, drawn as switches under
+/// the reply, never a chart (carnet#1968). See [`PersistedReplyBlock::AiConsent`].
+pub const AI_CONSENT_BLOCK_TYPE: &str = "ai_consent";
+
+/// One AI consent a reply offers as a switch under it (carnet#1968).
+///
+/// The athlete's reads held data back because this consent is not given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConsentOffer {
+    /// The consent's key, e.g. `garmin`.
+    pub provider: String,
+    /// The services that relayed the held recordings, as the consent's notice
+    /// names them (`intervals_icu`, `strava`, `trainingpeaks`); empty when
+    /// none did.
+    pub relayed_through: Vec<String>,
+}
+
 /// One control persisted with a command reply.
 ///
 /// Same wire vocabulary as a messaging card action and the in-app
@@ -554,6 +574,12 @@ pub enum PersistedReplyBlock {
     /// see [`CheckInCard`]. Carried by the answer's `user` row beside its
     /// [`Self::TurnAuthor`] entry (carnet#1855).
     CheckInAnswer(CheckInCard),
+    /// The AI consents the reply offered as switches, so a reload draws them
+    /// again ([`AI_CONSENT_BLOCK_TYPE`], carnet#1968).
+    AiConsent {
+        /// One switch per consent, in key order.
+        consents: Vec<AiConsentOffer>,
+    },
 }
 
 /// Where a stopped notice stands with the turn it stopped (carnet#1519).

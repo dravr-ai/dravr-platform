@@ -68,6 +68,7 @@ use pierre_llm::claim_judge::RecordedJudge;
 use pierre_llm::{ChatMessage, ChatRequest};
 use pierre_services::chat_provider_factory::chat_provider_from_resources_arc;
 use pierre_tool_runtime::coach_seat::TurnSeat;
+use pierre_tool_runtime::consent_offers::consent_offers_in_payload;
 use pierre_tool_runtime::protocol::{
     auth_required_provider, is_no_provider_refusal, UniversalRequest, UniversalResponse,
 };
@@ -300,6 +301,9 @@ async fn settle_requester(
             }
         }
         VerificationOutcome::Verified(payload) => {
+            // A reply regrounded on this read carries the switches for what
+            // it held back, as one the loop read does (carnet#1968).
+            result.ai_consent.merge(consent_offers_in_payload(&payload));
             reground_requester(deps, input, result, payload, claimed_failure).await;
         }
     }

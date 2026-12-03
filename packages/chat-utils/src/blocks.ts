@@ -138,6 +138,13 @@ export function transcriptBlocks(
     blocks.push({ type: 'envelope_notice', heading: notice.heading, lines: notice.lines });
   }
 
+  // The consent switches the reply offered (carnet#1968), ahead of its
+  // controls as the live turn lays them out, so a reload still offers them.
+  const consent = message.ai_consent;
+  if (consent && consent.consents.length > 0) {
+    blocks.push({ type: 'ai_consent', consents: consent.consents });
+  }
+
   // A persisted command reply keeps the controls it carried, so a reload
   // draws the same buttons the live turn did. The block is the live shape
   // exactly — no `title` key when the reply had no title — so both renderers'

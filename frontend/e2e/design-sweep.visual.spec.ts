@@ -390,6 +390,9 @@ const THREAD_MESSAGES = {
       created_at: '2026-09-05T14:32:00Z',
       model: 'claude-sonnet-5',
       execution_time_ms: 900,
+      // A read withheld for want of the Garmin consent: the switch under the
+      // reply, relayed through Intervals.icu (carnet#1968).
+      ai_consent: { consents: [{ provider: 'garmin', relayed_through: ['intervals_icu'] }] },
     },
   ],
 };
@@ -398,6 +401,9 @@ async function sweepThread(page: Page, theme: (typeof THEMES)[number]) {
   await setupDashboardMocks(page, { role: 'user' });
   await page.route('**/api/chat/conversations/*/messages**', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(THREAD_MESSAGES) });
+  });
+  await page.route('**/api/providers/*/ai-consent', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ai_consent: false }) });
   });
   // The list pattern also matches the messages and read-marker URLs; those
   // fall through to the routes above and in the shared mocks.
@@ -417,6 +423,9 @@ async function sweepThread(page: Page, theme: (typeof THEMES)[number]) {
   await page.waitForTimeout(700);
   await setTheme(page, theme);
   await page.screenshot({ path: `design-sweep/${theme}/user-chat-thread.png`, fullPage: true });
+  const consent = page.getByTestId('ai-consent-card');
+  await expect(consent.getByRole('switch')).toBeEnabled();
+  await consent.screenshot({ path: `design-sweep/${theme}/user-chat-ai-consent.png` });
   const layoutFailures = describeLayoutFailures('user/chat-thread', await measurePageLayout(page));
   expect(layoutFailures, `layout contract broken:\n${layoutFailures.join('\n')}`).toEqual([]);
 }
