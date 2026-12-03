@@ -1673,6 +1673,7 @@ jobs:
           # server-e2e.yml checks the thin binary against this ceiling
           # scaled to that build (159), so a branch push that skips this job
           # is still sized against it. Move both together.
+          # 2026-12-02 carnet#1962: thin 154 to 157MB of 159 with aws-lc-rs linked (allowed by ChefFamille's decision); ceilings unchanged.
           MAX_SIZE_MB=131
           # Warn band at 95% of the ceiling. A bare pass/fail cliff gives no
           # signal until the build is already broken, and one fat dependency

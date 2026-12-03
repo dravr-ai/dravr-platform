@@ -44,10 +44,11 @@ tracing-opentelemetry = { version = "0.33", optional = true }
 # The exporters send through `otel::OtlpHttpClient`, a reqwest 0.12 blocking client,
 # not otlp's own `reqwest-blocking-client`: that one is reqwest 0.13, a second HTTP
 # client stack in the shipped binary next to the 0.12 every other client and
-# satellite links (carnet#1645). 0.12's `rustls-tls` is ring-backed, the provider
-# every other TLS client here uses, so no aws-lc-rs and no process default to
-# install. The blocking client fits the SDK's dedicated-thread batch/periodic
-# exporters, which run without an async runtime.
+# satellite links (carnet#1645). 0.12's `rustls-tls` falls back to ring and
+# needs no process default of its own; it takes the server binary's aws-lc-rs
+# default when one is installed (carnet#1962). The blocking client fits the
+# SDK's dedicated-thread batch/periodic exporters, which run without an async
+# runtime.
 opentelemetry-http = { version = "0.32", default-features = false, optional = true }
 async-trait = { version = "0.1", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"], optional = true }

@@ -114,6 +114,9 @@ pub use pierre_config::utils;
 pub mod services;
 pub mod startup_banner;
 
+/// rustls client TLS: aws-lc-rs, post-quantum key exchange first (carnet#1962)
+pub mod tls;
+
 // Re-export messaging outbound worker and channel seeder for binary startup
 #[cfg(all(feature = "health-sync", feature = "provider-garmin"))]
 pub use crate::routes::garmin_webhook::{start_garmin_grant_refresh, start_garmin_push_worker};

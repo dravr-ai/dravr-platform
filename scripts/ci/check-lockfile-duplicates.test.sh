@@ -255,20 +255,34 @@ expect "a lockfile with no ecosystem crate fails rather than passing vacuously" 
 # --- 9. unreadable path: misuse, distinct from a verdict -------------------------
 expect "a missing lockfile is misuse (exit 2)" "$(run_guard "$WORK/does-not-exist.lock")" 2
 
-# --- 10a. a shed crate returning --------------------------------------------------
-# aws-lc-rs is what reqwest 0.13's default `rustls` feature drags in; one
-# consumer enabling it puts a second crypto library back beside ring.
+# --- 10a. a crypto library at a second version ------------------------------------
+# aws-lc-rs is linked on purpose (carnet#1962); a consumer resolving another
+# version of it puts a second copy of the library in the binary.
 f="$WORK/aws-lc.lock"
+plant "$f" <<'LOCK'
+[[package]]
+name = "aws-lc-rs"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+LOCK
+expect "aws-lc-rs at one version passes" "$(run_guard "$f")" 0
 plant "$f" <<'LOCK'
 [[package]]
 name = "aws-lc-rs"
 version = "1.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[[package]]
+name = "aws-lc-rs"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 LOCK
 code="$(run_guard "$f")"
-expect "aws-lc-rs back in the lockfile fails" "$code" 1
-grep -q "aws-lc-rs is back in the lockfile" "$OUT" || fail "aws-lc: failure output must name the crate"
+expect "aws-lc-rs at two versions fails" "$code" 1
+grep -q "aws-lc-rs resolves more than once" "$OUT" || fail "aws-lc: failure output must name the crate"
 grep -q "1.18.1" "$OUT" || fail "aws-lc: failure output must name the version"
 
 # --- 5b. photograveur from a registry: declared, not only git-sourced -------------

@@ -22,7 +22,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 use tracing::{debug, info, warn};
 
 type SlackWs = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -32,6 +32,7 @@ use crate::services::messaging_ingress;
 use crate::services::messaging_ingress::reactions;
 use crate::services::ops_slack;
 use crate::services::ops_slack::SLACK_API_ORIGIN;
+use crate::tls::post_quantum_client_config;
 
 /// The signing secret a Socket Mode adapter is built with when the tenant's
 /// Slack config stores none. Socket Mode frames are authed by the `xapp-`
@@ -162,10 +163,17 @@ async fn connect_and_stream(
     let wss_url = open_connection(api_origin, app_token).await?;
     debug!("Slack Socket Mode: opening WSS connection");
 
-    // LIMITATION(registre#1962): `connect_async` runs rustls on ring, so Socket Mode cannot offer X25519MLKEM768 although Slack accepts it.
-    let (mut ws, _) = tokio_tungstenite::connect_async(&wss_url)
-        .await
-        .map_err(|e| format!("WSS connect failed: {e}"))?;
+    // The config names aws-lc-rs, so the socket offers X25519MLKEM768 first
+    // and never reads the process's default provider.
+    let tls = post_quantum_client_config().map_err(|e| format!("TLS config failed: {e}"))?;
+    let (mut ws, _) = tokio_tungstenite::connect_async_tls_with_config(
+        &wss_url,
+        None,
+        false,
+        Some(Connector::Rustls(tls)),
+    )
+    .await
+    .map_err(|e| format!("WSS connect failed: {e}"))?;
 
     while let Some(frame) = StreamExt::next(&mut ws).await {
         match handle_ws_frame(frame, &mut ws, allowed_bot_ids, sinks).await? {
@@ -265,7 +273,7 @@ async fn handle_events_api(
 ///
 /// Slack auths this endpoint with the app-level `xapp-…` token via an HTTP
 /// Bearer header; the response carries a short-lived WSS URL suitable for
-/// immediate `connect_async`.
+/// an immediate connect.
 async fn open_connection(api_origin: &str, app_token: &str) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))

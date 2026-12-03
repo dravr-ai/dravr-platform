@@ -295,9 +295,19 @@ hex = "0.4"
 axum = { version = "0.8", features = ["json", "query", "macros", "tokio", "http2", "form"], default-features = false }
 http = "1.5"
 futures-util = "0.3"
-# WebSocket client for Slack Socket Mode ingress; `connect_async` opens a
-# TLS-protected WSS to Slack after `apps.connections.open` returns an URL.
+# WebSocket client for Slack Socket Mode ingress: a WSS to Slack after
+# `apps.connections.open` returns an URL, dialled with the `tls` module's
+# config.
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+# The `tls` module: rustls on aws-lc-rs, because ring has no ML-KEM; with
+# `prefer-post-quantum` the hybrid X25519MLKEM768 is the first key share
+# (carnet#1962). ring stays linked through sqlx, which names it, and
+# reqwest's `rustls-tls`, which uses it only when no process default is
+# installed. The binary installs aws-lc-rs as that default, so a rustls
+# client that names no provider takes it; reqwest's clients still build on
+# native-tls (OpenSSL 3.5, carnet#1960) and never reach rustls.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+webpki-roots = "1"
 # Product analytics — optional PostHog integration for messaging funnel tracking
 # posthog-rs removed: it depends on reqwest 0.11/hyper 0.14, causing duplicate hyper.
 # PostHog capture API is called directly via the existing reqwest 0.12 dependency.

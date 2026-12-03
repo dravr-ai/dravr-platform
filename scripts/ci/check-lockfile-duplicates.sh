@@ -150,30 +150,30 @@ fi
 
 echo -e "${GREEN}✅ lockfile-duplicates: ${scanned} dravr-ecosystem crate(s), each resolved exactly once${NC}"
 
-# --- crates the release binary does not link (carnet#471) ------------------------
+# --- crypto libraries the release binary links once (carnet#471, carnet#1962) ---
 # Cargo resolves a second copy of a registry crate without a word, and each
-# copy links its own stack into the binary. `aws-lc-rs` is a whole second
-# crypto library beside the ring every TLS client here links; reqwest 0.13's
-# `rustls` feature pulls it in by default, so a reqwest 0.13 consumer builds
-# with `rustls-no-provider` instead. The release binary shed it on
-# 2026-09-18, and this keeps it shed per push — the fixture test runs the
-# guard against the real lockfile in the fast gate. A name here is exact.
-NEVER_LINKED="aws-lc-rs"
+# copy links its own stack into the binary. ring and aws-lc-rs are whole
+# crypto libraries. aws-lc-rs was shed on 2026-09-18 (carnet#471) and is back
+# on purpose since carnet#1962: ring has no ML-KEM, and the server's own
+# rustls sockets offer the post-quantum X25519MLKEM768 through aws-lc-rs. Each
+# may be linked, but never at two versions — the fixture test runs the guard
+# against the real lockfile in the fast gate. A name here is exact.
+LINKED_ONCE="ring aws-lc-rs"
 
 shape_failed=0
-for name in $NEVER_LINKED; do
+for name in $LINKED_ONCE; do
   copies="$(printf '%s\n' "$all_entries" | awk -F '\t' -v n="$name" '$1 == n { print "       " $2 "  " $3 }')"
-  if [ -n "$copies" ]; then
-    echo "::error::${name} is back in the lockfile — the release binary does not link it (carnet#471):"
+  if [ "$(printf '%s\n' "$copies" | grep -c .)" -gt 1 ]; then
+    echo "::error::${name} resolves more than once — each copy links a second crypto library (carnet#471):"
     echo -e "  ${RED}❌ ${name}:${NC}"
     printf '%s\n' "$copies"
     shape_failed=1
   fi
 done
 if [ "$shape_failed" -ne 0 ]; then
-  echo "   Find the consumer with \`cargo tree -i <crate> -e features\` and move it to the feature"
-  echo "   that leaves the crate out."
+  echo "   Find the consumer with \`cargo tree -i <crate>@<version> -e features\` and move it to the"
+  echo "   version the rest of the graph links."
   exit 1
 fi
 
-echo -e "${GREEN}✅ lockfile-never-linked: ${NEVER_LINKED} absent${NC}"
+echo -e "${GREEN}✅ lockfile-linked-once: ${LINKED_ONCE} at one version each${NC}"
