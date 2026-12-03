@@ -1036,7 +1036,6 @@ jobs:
             configuration_mcp_integration_test
         env:
           DATABASE_URL: "sqlite::memory:"
-          ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_MASTER_ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_RSA_KEY_SIZE: "2048"
           STRAVA_CLIENT_ID: "test_client_id_ci"
@@ -1074,7 +1073,6 @@ jobs:
         timeout-minutes: 45
         env:
           DATABASE_URL: "sqlite::memory:"
-          ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_MASTER_ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_RSA_KEY_SIZE: "2048"
           STRAVA_CLIENT_ID: "test_client_id_ci"
@@ -1315,7 +1313,6 @@ jobs:
           scripts/ci/server-suites.sh run --binaries "$RUNNER_TEMP/sqlite-pack/test-binaries.tsv" "${SHARD_TESTS[@]}"
         env:
           DATABASE_URL: "sqlite::memory:"
-          ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_MASTER_ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_RSA_KEY_SIZE: "2048"
           STRAVA_CLIENT_ID: "test_client_id_ci"
@@ -1441,7 +1438,6 @@ jobs:
           SCOPE_MODE: ${{ needs.detect-changes.outputs.scope-mode }}
           SCOPE_TESTED: ${{ needs.detect-changes.outputs.scope-tested }}
           DATABASE_URL: "sqlite::memory:"
-          ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_MASTER_ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_RSA_KEY_SIZE: "2048"
           STRAVA_CLIENT_ID: "test_client_id_ci"
@@ -1489,7 +1485,6 @@ jobs:
         timeout-minutes: 30
         env:
           DATABASE_URL: "sqlite::memory:"
-          ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_MASTER_ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_RSA_KEY_SIZE: "2048"
 

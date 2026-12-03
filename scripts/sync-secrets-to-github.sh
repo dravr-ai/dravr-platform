@@ -12,7 +12,6 @@ REPO="dravr-ai/dravr-platform"
 # All GCP secrets to mirror to GitHub
 SECRETS=(
   "dravr-mcp-server-db-password"
-  "dravr-mcp-server-encryption-key"
   "dravr-mcp-server-strava-client-id"
   "dravr-mcp-server-strava-client-secret"
   "dravr-mcp-server-gemini-api-key"
