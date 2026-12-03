@@ -513,7 +513,7 @@ async fn a_linked_chat_whose_window_closed_gets_no_reconnect_notice() {
 
     let reached = dm
         .notifier(&channel)
-        .push_reauth_to_linked_channels(dm.user, dm.tenant, PROVIDER, ReauthRetry::WhileFlagged)
+        .push_reauth_to_chat(dm.user, dm.tenant, PROVIDER, ReauthRetry::WhileFlagged)
         .await;
 
     assert_eq!(reached, 0, "a held chat is not counted as reached");
@@ -545,7 +545,7 @@ async fn a_linked_chat_inside_its_window_gets_the_reconnect_notice_ledgered() {
 
     let reached = dm
         .notifier(&channel)
-        .push_reauth_to_linked_channels(dm.user, dm.tenant, PROVIDER, ReauthRetry::WhileFlagged)
+        .push_reauth_to_chat(dm.user, dm.tenant, PROVIDER, ReauthRetry::WhileFlagged)
         .await;
 
     assert_eq!(reached, 1, "the open chat is reached");
@@ -566,6 +566,51 @@ async fn a_linked_chat_inside_its_window_gets_the_reconnect_notice_ledgered() {
     assert_eq!(
         notice.purpose, "provider_reauth",
         "the row names the notice"
+    );
+}
+
+/// carnet#1948: the notice takes one chat, the one a notification's relay
+/// takes. With the `WhatsApp` DM's window closed, a Telegram link the athlete
+/// never wrote on is that chat, and the closed DM is not reported held: the
+/// notice reached a chat, as a routine's post reports nothing held once it
+/// has its DM.
+#[tokio::test]
+async fn an_open_chat_takes_the_reconnect_notice_and_a_closed_dm_is_not_held() {
+    const TELEGRAM_ID: &str = "tg-window-gate-1948";
+    let dm = whatsapp_dm(Elapsed::hours(30)).await;
+    seed_channel_link(
+        dm.db(),
+        &dm.user.to_string(),
+        dm.tenant,
+        "telegram",
+        TELEGRAM_ID,
+    )
+    .await;
+    let channel = whatsapp(&[]);
+    let (events, _guard) = capture_notify();
+
+    let reached = dm
+        .notifier(&channel)
+        .push_reauth_to_chat(dm.user, dm.tenant, PROVIDER, ReauthRetry::WhileFlagged)
+        .await;
+
+    assert_eq!(reached, 1, "the open Telegram chat is reached");
+    let recipients: Vec<String> = channel
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|message| message.recipient_id.clone())
+        .collect();
+    assert_eq!(
+        recipients,
+        [TELEGRAM_ID],
+        "one message, on the Telegram chat; the closed WhatsApp DM gets none"
+    );
+    assert!(
+        named(&events, HELD).is_empty(),
+        "the notice reached a chat, so nothing was held: {:?}",
+        named(&events, HELD)
     );
 }
 

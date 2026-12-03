@@ -13,22 +13,24 @@
 //!    the app gets routine posts in the app only. The door's chat half is the
 //!    same whatever the topic: a [`DoorTopic`] changes only its app half.
 //! 2. **The DM they last wrote from**, while its window is open
-//!    ([`channel_allows_proactive`]: Meta's 24 hours on `WhatsApp` and
-//!    Messenger; Telegram, Slack and Discord are always open).
+//!    ([`channel_allows_proactive`](pierre_services::messaging_window::channel_allows_proactive):
+//!    Meta's 24 hours on `WhatsApp` and Messenger; Telegram, Slack and
+//!    Discord are always open).
 //! 3. **Otherwise any other linked DM whose window is open**, newest inbound
 //!    first.
 //! 4. **Otherwise the app.** The DMs whose window closed are reported held.
 //!
 //! Rules 2 and 3 are one choice: among the open DMs, the one with the newest
-//! inbound. The one they last wrote from is that DM whenever it is open.
+//! inbound. The one they last wrote from is that DM whenever it is open. It is
+//! [`linked_dm_windows`]' order, which a notification's relay to a chat reads
+//! too (carnet#1948).
 
 use std::sync::Arc;
 
 use dravr_tronc::dates::Timestamp;
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{DoorTopic, NotificationRoom, TenantId};
-use pierre_services::messaging_broadcast::resolve_linked_targets;
-use pierre_services::messaging_window::{channel_allows_proactive, session_last_inbound};
+use pierre_services::messaging_broadcast::{linked_dm_windows, LinkedDm};
 use pierre_services::notification_door::DoorResolver;
 use serde_json::Value;
 use tracing::{info, warn};
@@ -38,13 +40,13 @@ use crate::mcp::resources::ServerContext;
 
 /// The person's linked DMs as a post sees them now, before their door is
 /// read.
-pub(crate) struct LinkedDms {
+struct LinkedDms {
     /// The DM they last wrote from among those that may be written to
     /// unprompted, if any.
-    pub open: Option<OpenDm>,
+    open: Option<OpenDm>,
     /// The channels whose DM may not be written to unprompted now: the window
     /// closed, so a post there is held.
-    pub held: Vec<ChannelType>,
+    held: Vec<ChannelType>,
 }
 
 impl LinkedDms {
@@ -164,57 +166,42 @@ async fn door_lets_chats_in(
 
 /// `person`'s linked DMs at `now`: the one they last wrote from among those
 /// whose channel may be written to unprompted, and the channels held by a
-/// closed window. Their door is not read: a routine's post asks
-/// [`Destination::resolve`].
-pub(crate) async fn linked_dms(
-    resources: &ServerContext,
-    person: PostAthlete,
-    now: Timestamp,
-) -> LinkedDms {
-    let messaging = resources.common.repos.messaging.as_ref();
-    let mut open: Vec<OpenDm> = Vec::new();
-    let mut held: Vec<ChannelType> = Vec::new();
-    for target in resolve_linked_targets(messaging, person.user_id).await {
-        let channel_str = target.channel_type.to_string();
-        // A DM's session is stored under the person's own tenant, never the
-        // bot's, and keyed on whatever chat id its channel reports: an empty
-        // one is WhatsApp's alone (carnet#1946).
-        let session = match messaging
-            .get_direct_message_session(person.tenant_id, &channel_str, &target.recipient_id)
-            .await
-        {
-            Ok(Some(session)) => session,
-            Ok(None) => continue,
-            Err(e) => {
-                warn!(error = %e, channel = %channel_str, "Platform post: DM session lookup failed");
-                continue;
-            }
-        };
-        let last_inbound = session_last_inbound(&session);
-        if !channel_allows_proactive(target.channel_type, last_inbound, now) {
-            info!(channel = %channel_str, "Platform post: the DM's window is closed");
-            held.push(target.channel_type);
-            continue;
-        }
-        let (Some(session_id), Some(conversation_id)) = (
-            session.get("id").and_then(Value::as_str),
-            session
-                .get("pierre_conversation_id")
-                .and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        open.push(OpenDm {
-            session_id: session_id.to_owned(),
-            conversation_id: conversation_id.to_owned(),
-            channel_type: target.channel_type,
-            recipient: target.recipient_id,
-            channel_tenant_id: target.tenant_id,
-            last_inbound,
-        });
+/// closed window. Their door is not read here: [`Destination::resolve`]
+/// reads it first.
+///
+/// A post is made in a DM's own thread, so an open link with no DM session
+/// (one the person never wrote on) is passed over.
+async fn linked_dms(resources: &ServerContext, person: PostAthlete, now: Timestamp) -> LinkedDms {
+    let windows = linked_dm_windows(
+        resources.common.repos.messaging.as_ref(),
+        person.user_id,
+        person.tenant_id,
+        now,
+    )
+    .await;
+    for channel in &windows.held {
+        info!(channel = %channel, "Platform post: the DM's window is closed");
     }
     LinkedDms {
-        open: open.into_iter().max_by_key(|dm| dm.last_inbound),
-        held,
+        open: windows.open.into_iter().find_map(open_dm),
+        held: windows.held,
     }
+}
+
+/// The DM a post is made on, from an open linked DM: `None` when it has no
+/// session, or one that names no thread.
+fn open_dm(dm: LinkedDm) -> Option<OpenDm> {
+    let session = dm.session?;
+    let session_id = session.get("id").and_then(Value::as_str)?;
+    let conversation_id = session
+        .get("pierre_conversation_id")
+        .and_then(Value::as_str)?;
+    Some(OpenDm {
+        session_id: session_id.to_owned(),
+        conversation_id: conversation_id.to_owned(),
+        channel_type: dm.target.channel_type,
+        recipient: dm.target.recipient_id,
+        channel_tenant_id: dm.target.tenant_id,
+        last_inbound: dm.last_inbound,
+    })
 }

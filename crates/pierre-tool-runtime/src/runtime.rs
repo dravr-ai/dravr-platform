@@ -191,7 +191,7 @@ pub struct DetailWalkCompletion<'job> {
 /// returns unit, so a notification failure never affects the backfill itself.
 ///
 /// The same seam carries the chat half of the provider-reconnect notice
-/// ([`BackfillNotifier::push_reauth_to_linked_channels`]): the messaging
+/// ([`BackfillNotifier::push_reauth_to_chat`]): the messaging
 /// adapters, the channel-link rows and the link-token secret it needs live in
 /// the server crate, behind the implementation.
 #[async_trait]
@@ -247,19 +247,23 @@ pub trait BackfillNotifier: Send + Sync {
         provider: &str,
     );
 
-    /// Send the chat half of the reconnect notice: on every messaging channel
-    /// `user_id` has linked, the reconnect sentence in that link's locale, with
-    /// a one-time sign-in link minted for that channel where `provider` has a
-    /// hosted login, and the same sentence without one otherwise. Returns how
-    /// many channels accepted it.
+    /// Send the chat half of the reconnect notice on one chat, the one a
+    /// notification's relay takes (carnet#1948): the open DM `user_id` last
+    /// wrote from or, with none of those open, a Telegram, Slack or Discord
+    /// link they never wrote on. The reconnect sentence is in that link's
+    /// locale, with a one-time sign-in link minted for that channel where
+    /// `provider` has a hosted login, and the same sentence without one
+    /// otherwise. With no open chat, each DM whose window closed is reported
+    /// held. Returns 1 when the chat accepted it, else 0.
     ///
     /// Called only by [`crate::protocol::reauth_notice`], after it won the
     /// connection's once-per-transition claim, so an implementation sends
-    /// unconditionally. Best-effort: a channel that is unconfigured is logged
-    /// and skipped; one that refuses the send is queued for retry on its own,
-    /// bounded by the link's life and, as `retry` says, by the connection
-    /// staying `needs_reauth`, and is not counted.
-    async fn push_reauth_to_linked_channels(
+    /// unconditionally. Best-effort: a chat whose channel is unconfigured is
+    /// logged and sent nothing, and no other chat is tried; one that refuses
+    /// the send is queued for retry, bounded by the link's life and, as
+    /// `retry` says, by the connection staying `needs_reauth`, and is not
+    /// counted.
+    async fn push_reauth_to_chat(
         &self,
         user_id: Uuid,
         tenant_id: TenantId,

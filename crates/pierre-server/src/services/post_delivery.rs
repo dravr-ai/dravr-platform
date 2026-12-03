@@ -13,10 +13,11 @@
 //!   is forged for the post when they have none, and removed again when
 //!   nothing was posted into it, unless the athlete wrote into it while the
 //!   post ran.
-//! - **On a DM**: the messaging DM they last wrote from, among those whose
-//!   channel may be written to unprompted right now (Meta's 24-hour window
-//!   on `WhatsApp` and Messenger). A DM whose window is closed is *held*: no
-//!   turn runs for it, and the caller says so.
+//! - **On a DM**: unless their notification door keeps posts in the app, the
+//!   messaging DM they last wrote from, among those whose channel may be
+//!   written to unprompted right now (Meta's 24-hour window on `WhatsApp` and
+//!   Messenger). A DM whose window is closed is *held*: no turn runs for it,
+//!   and the caller says so.
 //!
 //! A routine's post goes where [`Destination::resolve`] says, one rule for
 //! every routine (carnet#1947): the person's door, then the open DM they last
@@ -68,7 +69,7 @@ use crate::services::platform_post::{
 
 mod destination;
 
-pub(crate) use destination::{linked_dms, Destination};
+pub(crate) use destination::Destination;
 
 /// How long an unposted, unreleased once-claim is a post under way.
 ///

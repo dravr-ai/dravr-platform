@@ -31,10 +31,12 @@
 //! ## Where it lands
 //!
 //! Both destinations [`crate::services::post_delivery`] decides before any
-//! turn runs: the athlete's own in-app thread, and the messaging DM they last
-//! wrote from when its channel may still be written to unprompted. Each is its
-//! own turn, laid out for its surface and stored in its own conversation, so a
-//! reply in either thread reads the post as history.
+//! turn runs: the athlete's own in-app thread, and the messaging DM a
+//! routine's post would take ([`Destination`]): none when their notification
+//! door is the app, else the DM they last wrote from when its channel may
+//! still be written to unprompted. Each is its own turn, laid out for its
+//! surface and stored in its own conversation, so a reply in either thread
+//! reads the post as history.
 //!
 //! ## Strava and Wahoo
 //!
@@ -95,7 +97,7 @@ use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
 use crate::services::platform_post::{PlatformPost, PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    linked_dms, post_in_app, post_to_dm, PostAthlete, PostEnd, PostIntent, POST_CLAIM_LEASE,
+    post_in_app, post_to_dm, Destination, PostAthlete, PostEnd, PostIntent, POST_CLAIM_LEASE,
 };
 use crate::services::training_status::request_status_depth;
 
@@ -166,17 +168,20 @@ impl FirstSyncPoster {
         };
         let prompt = |locale: &str| first_sync_prompt(&resources, locale, &display);
 
-        // Decided before any turn runs: the DM the athlete last wrote from,
-        // when its window is open; a held DM gets no turn.
-        let dms = linked_dms(&resources, athlete, Timestamp::now()).await;
+        // Decided before any turn runs, as a routine's post: the athlete's
+        // door, then the DM they last wrote from when its window is open; a
+        // held DM gets no turn.
+        let dm = Destination::resolve(&resources, athlete, Timestamp::now())
+            .await
+            .into_dm(tenant_id, PostPurpose::FirstSync.as_str());
         // A DM writing into the personal thread posts into the thread the app
         // shows, so the app gets no second post (carnet#840).
-        let dm_is_the_thread = match &dms.open {
+        let dm_is_the_thread = match &dm {
             Some(dm) => dm.shares_personal_thread(&resources, athlete).await,
             None => false,
         };
 
-        let posted_to_dm = match dms.open {
+        let posted_to_dm = match dm {
             Some(dm) => {
                 let surface = PostSurface::Channel(dm.channel_type);
                 let posted = post_to_dm(

@@ -1,4 +1,4 @@
-// ABOUTME: A connection flagged needs_reauth tells its athlete once — in the app and on every linked chat — whichever path flagged it
+// ABOUTME: A connection flagged needs_reauth tells its athlete once — in the app and on the chat last written from — whichever path flagged it
 // ABOUTME: Pins the dedup, the per-channel hosted-login link, the re-arm, the fallback-served and Garmin grant-writes notices
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -56,7 +56,8 @@ use crate::common::{
     create_test_user_with_plan, test_server_config,
 };
 use crate::messaging_fixtures::{
-    seed_channel_link, seed_conversation, seed_session, strings, CapturingChannel, FakeResolver,
+    backdate_session, seed_channel_link, seed_conversation, seed_session, strings,
+    CapturingChannel, FakeResolver,
 };
 use dravr_tronc::dates::Elapsed;
 
@@ -209,6 +210,20 @@ impl Fixture {
         }
     }
 
+    /// Move the athlete's last message on the chat `channel_user_id` linked
+    /// with [`Self::link_chat`] back to `at`.
+    async fn last_wrote_on(&self, channel: &str, channel_user_id: &str, at: Timestamp) {
+        let session = self
+            .database
+            .repositories()
+            .messaging
+            .get_session_by_channel_identity(self.tenant, channel, channel_user_id, None)
+            .await
+            .unwrap()
+            .expect("the chat was linked");
+        backdate_session(&self.database, session["id"].as_str().unwrap(), at).await;
+    }
+
     /// Link a DM the athlete wrote from just now, stored as the ingress
     /// stores it: the session keyed on the chat id its channel reports and
     /// recorded as a direct message.
@@ -349,14 +364,20 @@ async fn signed_in_target(f: &Fixture, body: &str) -> (String, String) {
 }
 
 /// The incident's path. The capture sweep flags a connection whose credential
-/// is gone, and the athlete hears it once in the app and once on each chat
-/// they linked. A second flag of the same, already-told connection sends
-/// nothing anywhere.
+/// is gone, and the athlete hears it once in the app and once on the chat they
+/// last wrote from, not on every chat they linked (carnet#1948). A second flag
+/// of the same, already-told connection sends nothing anywhere.
 #[tokio::test]
-async fn a_sweep_flag_tells_the_athlete_once_in_the_app_and_on_every_linked_chat() {
+async fn a_sweep_flag_tells_the_athlete_once_in_the_app_and_on_the_chat_last_written_from() {
     let f = fixture().await;
     f.connect("strava").await;
     f.link_chat("telegram", "tg-athlete-1").await;
+    f.last_wrote_on(
+        "telegram",
+        "tg-athlete-1",
+        Timestamp::now() - Elapsed::hours(3),
+    )
+    .await;
     f.link_chat("whatsapp", "15145550101").await;
 
     let report = refresh_captures(
@@ -380,10 +401,10 @@ async fn a_sweep_flag_tells_the_athlete_once_in_the_app_and_on_every_linked_chat
     let recipients: BTreeSet<&str> = chat.iter().map(|(to, _)| to.as_str()).collect();
     assert_eq!(
         recipients,
-        BTreeSet::from(["tg-athlete-1", "15145550101"]),
-        "one message on each linked chat"
+        BTreeSet::from(["15145550101"]),
+        "one message, on the WhatsApp chat written from just now; the Telegram chat, three hours quiet, is left alone"
     );
-    assert_eq!(chat.len(), 2);
+    assert_eq!(chat.len(), 1, "one chat message: {chat:?}");
     for (_, body) in &chat {
         assert!(body.contains("Strava"), "names the provider: {body}");
         // A dead Strava grant reconnects through the hosted sign-in, never
@@ -414,15 +435,15 @@ async fn a_sweep_flag_tells_the_athlete_once_in_the_app_and_on_every_linked_chat
     .unwrap();
     assert_eq!(mark, ReauthMark::AlreadyFlagged);
     assert!(!notice.claimed, "the transition's notice was already sent");
-    assert_eq!(f.chat().len(), 2, "no second chat message");
+    assert_eq!(f.chat().len(), 1, "no second chat message");
     assert_eq!(f.app_notices().await.len(), 1, "no second notification");
 }
 
-/// A signed-in session reconnects on the hosted login page, so each chat gets
-/// its own one-time link, minted for its channel and opening the
+/// A signed-in session reconnects on the hosted login page, so the chat told
+/// gets a one-time link of its own, minted for its channel and opening the
 /// provider the athlete connected — never the backend slug.
 #[tokio::test]
-async fn a_signed_in_session_notice_links_each_chat_to_its_hosted_login() {
+async fn a_signed_in_session_notice_links_the_chat_to_its_hosted_login() {
     let f = fixture().await;
     f.connect("sciotte_garmin").await;
     f.link_chat("whatsapp", "15145550102").await;

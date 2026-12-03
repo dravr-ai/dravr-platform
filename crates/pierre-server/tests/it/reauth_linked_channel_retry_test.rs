@@ -1,5 +1,5 @@
 // ABOUTME: A reconnect notice a linked chat refused is retried by the outbound worker until delivered, moot, expired or given up
-// ABOUTME: Pins one delivery with a valid link, no re-send to reached chats or the app, cancel on reconnect, and the attempt bound
+// ABOUTME: Pins one delivery with a valid link, nothing to the other chat or the app, cancel on reconnect, and the attempt bound
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -51,7 +51,9 @@ use uuid::Uuid;
 
 use crate::common::offline_channel::{REFUSED_GATEWAY, REFUSED_STATUS_API};
 use crate::common::{create_test_server_resources, create_test_user};
-use crate::messaging_fixtures::{seed_channel_link, seed_conversation, seed_session, strings};
+use crate::messaging_fixtures::{
+    backdate_session, seed_channel_link, seed_conversation, seed_session, strings,
+};
 
 /// The secret the notifier under test signs reconnect-link tokens with.
 const LINK_SECRET: &str = "test-jwt-secret";
@@ -327,8 +329,9 @@ impl Fixture {
 
     /// Link a chat the athlete wrote from just now: linking one takes writing
     /// to the bot, and its DM session opens the channel's window, without
-    /// which a `WhatsApp` chat is sent no notice at all (carnet#1672).
-    async fn link_chat(&self, channel: &str, channel_user_id: &str) {
+    /// which a `WhatsApp` chat is sent no notice at all (carnet#1672). Returns
+    /// the DM's session id.
+    async fn link_chat(&self, channel: &str, channel_user_id: &str) -> String {
         let owner = self.user_id.to_string();
         seed_channel_link(
             &self.database,
@@ -348,7 +351,7 @@ impl Fixture {
             None,
             &conversation,
         )
-        .await;
+        .await
     }
 
     /// Flag `provider` and send its notice.
@@ -508,7 +511,8 @@ fn short_code(body: &str) -> String {
 
 /// The chat that refused the first send receives the notice exactly once, on
 /// the worker's retry, with a link that still opens the provider's login for
-/// that chat. The chat that took the first send is not sent it again, and the
+/// that chat. The notice goes to the chat the athlete last wrote from only, so
+/// their other chat is sent nothing, first or on retry (carnet#1948), and the
 /// app gets no second notice.
 #[tokio::test]
 async fn a_refused_linked_chat_is_delivered_once_on_retry_with_a_valid_link() {
@@ -528,13 +532,20 @@ async fn a_refused_linked_chat_is_delivered_once_on_retry_with_a_valid_link() {
     )
     .await;
     f.connect("sciotte_garmin").await;
-    f.link_chat("telegram", "tg-athlete-650").await;
+    let telegram = f.link_chat("telegram", "tg-athlete-650").await;
+    backdate_session(&f.database, &telegram, Timestamp::now() - Elapsed::hours(3)).await;
     f.link_chat("whatsapp", "15145550650").await;
 
     let notice = f.flag("sciotte_garmin").await;
     assert!(notice.claimed);
-    assert_eq!(notice.chat_channels, 1, "only Telegram took the first send");
-    assert_eq!(telegram_first.delivered.lock().unwrap().len(), 1);
+    assert_eq!(
+        notice.chat_channels, 0,
+        "WhatsApp, the chat last written from, refused the first send"
+    );
+    assert!(
+        telegram_first.delivered.lock().unwrap().is_empty(),
+        "the Telegram chat, three hours quiet, is not the one the notice goes to"
+    );
     assert!(whatsapp_first.delivered.lock().unwrap().is_empty());
     assert_eq!(f.app_notice_count().await, 1);
 
@@ -605,9 +616,12 @@ async fn a_refused_linked_chat_is_delivered_once_on_retry_with_a_valid_link() {
     assert_eq!(
         telegram_retry.raw_attempts.load(Ordering::SeqCst),
         0,
-        "the chat the first send reached is never re-sent"
+        "the retry is the refused chat's alone"
     );
-    assert_eq!(telegram_first.delivered.lock().unwrap().len(), 1);
+    assert!(
+        telegram_first.delivered.lock().unwrap().is_empty(),
+        "the other chat is never sent the notice"
+    );
     assert_eq!(f.app_notice_count().await, 1, "no second app notice");
 }
 

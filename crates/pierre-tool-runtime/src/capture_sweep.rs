@@ -19,8 +19,8 @@
 //! [`refresh_captures`] **never attempts a login.** It refreshes only what is
 //! already authenticated, and when a capture fails in an auth-shaped way it
 //! flags the connection and moves on. The flag sends the athlete the reconnect
-//! notice once ([`flag_needs_reauth`]), in the app and on every chat they
-//! linked, and their next turn consults it and hands back a reconnect link.
+//! notice once ([`flag_needs_reauth`]), in the app and on the chat they last
+//! wrote from, and their next turn consults it and hands back a reconnect link.
 //!
 //! A flag on a signed-in session is one read's verdict, and the service can be
 //! wrong about a session that is fine, so the sweep also retries flagged signed-in

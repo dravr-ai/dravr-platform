@@ -110,9 +110,9 @@ use crate::services::messaging_ingress::surface::messaging_render_profile;
 use crate::services::platform_post::{PlatformPost, PostSurface};
 use crate::services::post_delivery::{report_held, HELD_WINDOW_CLOSED};
 use pierre_services::messaging_broadcast::{
-    proactive_text, resolve_linked_targets, LinkedChannelTarget,
+    linked_dm_windows, proactive_text, LinkedChannelTarget, LinkedDm,
 };
-use pierre_services::messaging_window::{channel_allows_proactive, session_last_inbound};
+use pierre_services::messaging_window::session_last_inbound;
 
 /// Max activities rendered inline in the completion notice; the rest collapse
 /// into a "… and N more" footer so a deep backfill can't flood the channel.
@@ -271,14 +271,14 @@ impl ServerBackfillNotifier {
     /// Queue a reconnect notice whose send to a linked chat failed, for the
     /// outbound retry worker.
     ///
-    /// Only this chat's notice is queued: the app notice and the chats that
-    /// were reached are already done. A linked chat has no messaging session,
-    /// so the entry carries no message row; it is keyed by the link's own
-    /// tenant (whose bot holds the chat), its channel and the rendered payload,
-    /// which already addresses the recipient. The worker re-sends it with
-    /// backoff while `guard`'s connection is still `needs_reauth` (with no
-    /// guard, whatever the connection's rows), and never after `send_by`,
-    /// when the link in it would be about to expire.
+    /// Only this chat's notice is queued: the app notice is already done, and
+    /// no other chat is sent one. The notice is no turn of the chat's
+    /// conversation, so the entry carries no message row; it is keyed by the
+    /// link's own tenant (whose bot holds the chat), its channel and the
+    /// rendered payload, which already addresses the recipient. The worker
+    /// re-sends it with backoff while `guard`'s connection is still
+    /// `needs_reauth` (with no guard, whatever the connection's rows), and
+    /// never after `send_by`, when the link in it would be about to expire.
     async fn queue_linked_reauth(
         &self,
         adapter: &dyn MessagingChannel,
@@ -1012,112 +1012,117 @@ impl BackfillNotifier for ServerBackfillNotifier {
         }
     }
 
-    async fn push_reauth_to_linked_channels(
+    async fn push_reauth_to_chat(
         &self,
         user_id: Uuid,
         tenant_id: TenantId,
         provider: &str,
         retry: ReauthRetry,
     ) -> usize {
-        let mut delivered = 0;
-        for target in resolve_linked_targets(self.repos.messaging.as_ref(), user_id).await {
-            let channel_str = target.channel_type.to_string();
-            // The chat's own session says when the athlete last wrote there,
-            // which opens its window; the notice's app half stands for a chat
-            // whose window is closed.
-            let session = self.linked_session(tenant_id, &target).await;
-            if !channel_allows_proactive(
-                target.channel_type,
-                session.as_ref().and_then(session_last_inbound),
-                Timestamp::now(),
-            ) {
-                info!(channel = %channel_str, provider = %provider, "Reconnect notice: the linked chat's window is closed; not sent there");
+        // One chat, the one a notification's relay takes (carnet#1948): the
+        // first open DM, the one the athlete last wrote from. A DM whose window
+        // closed is held only when no chat is open, as a routine's post
+        // reports it; the notice's app half stands for it.
+        let windows = linked_dm_windows(
+            self.repos.messaging.as_ref(),
+            user_id,
+            tenant_id,
+            Timestamp::now(),
+        )
+        .await;
+        let Some(LinkedDm {
+            target, session, ..
+        }) = windows.open.into_iter().next()
+        else {
+            for channel in &windows.held {
+                info!(channel = %channel, provider = %provider, "Reconnect notice: the linked chat's window is closed; not sent there");
                 report_held(
                     tenant_id,
-                    target.channel_type,
+                    *channel,
                     PURPOSE_PROVIDER_REAUTH,
                     HELD_WINDOW_CLOSED,
                 );
-                continue;
             }
-            let locale = resolve_channel_locale(
-                self.repos.messaging.as_ref(),
-                self.repos.users.as_ref(),
-                target.tenant_id,
-                &channel_str,
-                &target.recipient_id,
-                Some(user_id),
-            )
+            return 0;
+        };
+        let channel_str = target.channel_type.to_string();
+        let locale = resolve_channel_locale(
+            self.repos.messaging.as_ref(),
+            self.repos.users.as_ref(),
+            target.tenant_id,
+            &channel_str,
+            &target.recipient_id,
+            Some(user_id),
+        )
+        .await;
+        let notice = self
+            .reauth_notice_body(user_id, tenant_id, provider, &channel_str, &locale)
             .await;
-            let notice = self
-                .reauth_notice_body(user_id, tenant_id, provider, &channel_str, &locale)
-                .await;
-            let outgoing = proactive_text(
-                target.channel_type,
-                target.recipient_id.clone(),
-                notice.body,
-            );
-            // The link's own tenant holds the bot that can post into its chat.
-            let Some((adapter, channel_config)) = self
-                .resolver
-                .resolve(target.tenant_id, &channel_str, target.channel_type)
-                .await
-            else {
-                continue;
-            };
-            match adapter.send(&outgoing, &channel_config).await {
-                Ok(receipt) => {
-                    info!(channel = %channel_str, provider = %provider, "Sent reconnect notice on linked channel");
-                    delivered += 1;
-                    let session_id = session
-                        .as_ref()
-                        .and_then(|session| session.get("id"))
-                        .and_then(Value::as_str);
-                    if let (true, Some(session_id)) =
-                        (reports_window_failure_late(target.channel_type), session_id)
-                    {
-                        NoticeLedger {
-                            repos: &self.repos,
-                            session_tenant_id: tenant_id,
-                            session_id,
-                            channel: &channel_str,
-                            purpose: PURPOSE_PROVIDER_REAUTH,
-                            chat_message_id: None,
-                        }
-                        .record(&outgoing, &receipt)
-                        .await;
+        let outgoing = proactive_text(
+            target.channel_type,
+            target.recipient_id.clone(),
+            notice.body,
+        );
+        // The link's own tenant holds the bot that can post into its chat.
+        let Some((adapter, channel_config)) = self
+            .resolver
+            .resolve(target.tenant_id, &channel_str, target.channel_type)
+            .await
+        else {
+            return 0;
+        };
+        match adapter.send(&outgoing, &channel_config).await {
+            Ok(receipt) => {
+                info!(channel = %channel_str, provider = %provider, "Sent reconnect notice on linked channel");
+                let session_id = session
+                    .as_ref()
+                    .and_then(|session| session.get("id"))
+                    .and_then(Value::as_str);
+                if let (true, Some(session_id)) =
+                    (reports_window_failure_late(target.channel_type), session_id)
+                {
+                    NoticeLedger {
+                        repos: &self.repos,
+                        session_tenant_id: tenant_id,
+                        session_id,
+                        channel: &channel_str,
+                        purpose: PURPOSE_PROVIDER_REAUTH,
+                        chat_message_id: None,
                     }
-                }
-                Err(e) => {
-                    warn!(error = %e, channel = %channel_str, provider = %provider, "Reconnect notice: linked channel send failed; queued for retry");
-                    // A withdrawn grant's rows go right after its notice is
-                    // claimed, so its copy is owed until the link expires,
-                    // not only while a connection row stays flagged.
-                    let (guard, send_by) = match retry {
-                        ReauthRetry::WhileFlagged => (
-                            Some(OutboundReauthGuard {
-                                tenant_id,
-                                provider,
-                            }),
-                            notice.send_by,
-                        ),
-                        ReauthRetry::UntilLinkExpires => (
-                            None,
-                            Some(notice.send_by.unwrap_or_else(reconnect::hosted_send_by)),
-                        ),
-                    };
-                    self.queue_linked_reauth(
-                        adapter.as_ref(),
-                        &outgoing,
-                        &target,
-                        user_id,
-                        guard,
-                        send_by,
-                    )
+                    .record(&outgoing, &receipt)
                     .await;
                 }
+                1
+            }
+            Err(e) => {
+                warn!(error = %e, channel = %channel_str, provider = %provider, "Reconnect notice: linked channel send failed; queued for retry");
+                // A withdrawn grant's rows go right after its notice is
+                // claimed, so its copy is owed until the link expires,
+                // not only while a connection row stays flagged.
+                let (guard, send_by) = match retry {
+                    ReauthRetry::WhileFlagged => (
+                        Some(OutboundReauthGuard {
+                            tenant_id,
+                            provider,
+                        }),
+                        notice.send_by,
+                    ),
+                    ReauthRetry::UntilLinkExpires => (
+                        None,
+                        Some(notice.send_by.unwrap_or_else(reconnect::hosted_send_by)),
+                    ),
+                };
+                self.queue_linked_reauth(
+                    adapter.as_ref(),
+                    &outgoing,
+                    &target,
+                    user_id,
+                    guard,
+                    send_by,
+                )
+                .await;
+                0
             }
         }
-        delivered
     }
 }

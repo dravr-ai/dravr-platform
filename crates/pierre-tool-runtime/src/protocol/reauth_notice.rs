@@ -1,5 +1,5 @@
 // ABOUTME: The one notice telling an athlete a provider connection needs reconnecting, whichever path flagged it
-// ABOUTME: Deduped per needs_reauth transition; reaches the app (push + notification row) and every linked chat
+// ABOUTME: Deduped per needs_reauth transition; reaches the app (push + notification row) and the chat last written from
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -20,20 +20,20 @@
 //!
 //! - the app: a P1 push and the stored notification row both clients list,
 //!   routed to the connections screen;
-//! - every messaging channel the athlete linked, through the runtime's
-//!   [`crate::runtime::BackfillNotifier`]: the reconnect sentence with a
-//!   one-time sign-in link minted for that channel. A channel whose send fails
-//!   is queued for the messaging outbound retry worker on its own — the app
-//!   half and the channels already reached are not sent again — and retried
-//!   with backoff while the connection is still `needs_reauth` and its link has
-//!   time left to run; a withdrawn grant's, whose rows are deleted once its
-//!   notice is claimed, for as long as its link has time left to run.
+//! - one chat, through the runtime's [`crate::runtime::BackfillNotifier`]:
+//!   the one a notification's relay takes, the open DM the athlete last wrote
+//!   from (carnet#1948), with the reconnect sentence and a one-time sign-in
+//!   link minted for that channel. A send that fails is queued for the
+//!   messaging outbound retry worker — the app half is not sent again — and
+//!   retried with backoff while the connection is still `needs_reauth` and its
+//!   link has time left to run; a withdrawn grant's, whose rows are deleted
+//!   once its notice is claimed, for as long as its link has time left to run.
 //!
-//! The app half is dispatched without the platform's chat fan-out, because
+//! The app half is dispatched without the platform's chat relay, because
 //! the chat half carries the link and a link token has no place in a stored
 //! notification row. A notice the notification pipeline suppresses (the
 //! athlete's own preferences, quiet hours, the daily cap) is suppressed in
-//! chat as well, as the fan-out would have been.
+//! chat as well, as the relay would have been.
 //!
 //! The push is worded from the catalogue in the athlete's locale. Every
 //! reconnect goes through the provider's hosted sign-in, a dead OAuth grant's
@@ -96,10 +96,10 @@ pub struct ReauthNotice {
     /// `needs_reauth` transition. `false` when another caller already sent it,
     /// or the connection is not `needs_reauth`.
     pub claimed: bool,
-    /// Messaging channels the notice reached on its first send. Zero when it
-    /// was not claimed, the pipeline suppressed it, the athlete linked no
-    /// channel, or messaging is not wired. A channel whose send failed is not
-    /// counted: it was queued for retry.
+    /// Messaging channels the notice reached on its first send, one at most.
+    /// Zero when it was not claimed, the pipeline suppressed it, the athlete
+    /// has no open chat, or messaging is not wired. A channel whose send
+    /// failed is not counted: it was queued for retry.
     pub chat_channels: usize,
 }
 
@@ -109,9 +109,9 @@ pub struct ReauthNotice {
 /// Claims the connection's notice marker first and sends nothing without it:
 /// a connection that is not `needs_reauth`, or whose notice another caller
 /// already sent, is left alone. With the claim, the notice goes to the app
-/// (push and stored row) and to every linked messaging channel, as the module
-/// doc describes. Best-effort: every failure is logged and the flag stands
-/// either way.
+/// (push and stored row) and to the chat the athlete last wrote from, as the
+/// module doc describes. Best-effort: every failure is logged and the flag
+/// stands either way.
 ///
 /// A dead OAuth grant the session beside it answers for
 /// ([`session_answers_for_grant`]) is not surfaced: a session that serves
@@ -189,8 +189,8 @@ async fn writes_owed(
 }
 
 /// Claim the connection's one notice and, on the won claim, send it in the
-/// app and on every linked chat, worded as `copy`, a refused chat's copy
-/// retried as `retry` says.
+/// app and on the chat the athlete last wrote from, worded as `copy`, a
+/// refused chat's copy retried as `retry` says.
 ///
 /// Boxed rather than `async fn` so its body is compiled once, not again in
 /// every codegen unit that awaits it (binary size).
@@ -429,7 +429,7 @@ async fn claim_notice(
 }
 
 /// Send the chat half through the runtime's messaging notifier, and report how
-/// many linked channels it reached; zero when messaging is not wired.
+/// many chats it reached (one at most); zero when messaging is not wired.
 async fn send_chat_half(
     runtime: &Arc<dyn ToolRuntime>,
     user_id: Uuid,
@@ -441,7 +441,7 @@ async fn send_chat_half(
         return 0;
     };
     let chat_channels = notifier
-        .push_reauth_to_linked_channels(user_id, tenant_id, provider, retry)
+        .push_reauth_to_chat(user_id, tenant_id, provider, retry)
         .await;
     info!(
         user_id = %user_id,
