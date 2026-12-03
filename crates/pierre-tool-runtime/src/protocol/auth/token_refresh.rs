@@ -357,6 +357,8 @@ impl AuthService {
     /// access token and written back to the row, so the next push event naming
     /// this athlete routes to them. Best-effort — a failed read leaves the row
     /// as it was and the next refresh tries again.
+    ///
+    /// LIMITATION(registre#1974): `owner_id_after_refresh` fills a Garmin id without the connect's takeover (`take_over_push_grant`).
     async fn owner_id_after_refresh(
         &self,
         stored: &UserOAuthToken,

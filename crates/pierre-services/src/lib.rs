@@ -420,6 +420,9 @@ mod oauth_exchange_lookups;
 /// Redeeming a callback's state, the only path to a flow's mobile redirect URL
 mod oauth_state_redeem;
 
+/// A push-only provider's connect taking the athlete's account over from every other holder
+mod push_grant_takeover;
+
 /// Announcing a provider connect: the notify event and the athlete's log entry
 pub mod provider_connected;
 

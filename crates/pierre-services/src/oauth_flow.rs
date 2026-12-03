@@ -103,17 +103,19 @@ pub struct OAuthService {
 /// pairing belongs here rather than in each of them (see `backend_pair_for`
 /// for why resolution alone is not enough).
 ///
-/// A seat reclaim and the provider's own revocation withdraw one grant, not
-/// the athlete's whole connection, so they clear the backend they name and
-/// nothing beside it: the athlete's sign-in session of the same provider
-/// keeps serving them (carnet#1494). A revocation still deletes what that
+/// A seat reclaim, the provider's own revocation and a takeover withdraw one
+/// grant, not the athlete's whole connection, so they clear the backend they
+/// name and nothing beside it: the athlete's sign-in session of the same
+/// provider keeps serving them (carnet#1494). Each still deletes what that
 /// grant contributed, as the provider's terms require.
 fn disconnected_backends(provider: &str, reason: DisconnectReason) -> Vec<String> {
     match reason {
         DisconnectReason::Athlete | DisconnectReason::Admin => {
             backend_resolver::backend_pair_for(provider)
         }
-        DisconnectReason::SeatReclaim | DisconnectReason::ProviderRevoked => {
+        DisconnectReason::SeatReclaim
+        | DisconnectReason::ProviderRevoked
+        | DisconnectReason::TakenOver => {
             vec![provider.to_owned()]
         }
     }
@@ -158,11 +160,13 @@ impl OAuthService {
     }
 
     /// Exchange the authorization code of a flow whose state
-    /// [`Self::redeem_state`] already redeemed, store the token, and notify.
+    /// [`Self::redeem_state`] already redeemed, store the token, take a
+    /// push-only provider account over from its other holders, and notify.
     ///
     /// # Errors
     /// Returns an error when the user or tenant cannot be resolved, the code
-    /// exchange fails, or the token cannot be stored.
+    /// exchange fails, the token cannot be stored, or another holder of a
+    /// push-only provider account cannot be cleared (the token stays stored).
     #[tracing::instrument(
         skip(self, code, parsed_state),
         fields(
@@ -264,6 +268,10 @@ impl OAuthService {
         // Now that the token is durable, a move onto another Strava app
         // withdraws the grants it supersedes.
         replaced.revoke_superseded(self, attribution).await;
+        // A push-only provider pushes one holder: this connect takes the
+        // athlete's account over from any other Dravr account holding it.
+        self.take_over_push_grant(user_id, storage_tenant, provider, &token)
+            .await?;
 
         // notify: provider successfully linked. Fires after token persist +
         // notifications dispatch so a Slack ping only goes out for a usable link.
@@ -1160,8 +1168,9 @@ mod tests {
 
     use super::{disconnected_backends, DisconnectReason};
 
-    /// The athlete's disconnect clears the pair; a reclaim or a revocation
-    /// withdraws the grant it names and keeps the session (carnet#1494).
+    /// The athlete's disconnect clears the pair; a reclaim, a revocation or a
+    /// takeover withdraws the grant it names and keeps the session
+    /// (carnet#1494).
     #[test]
     fn only_the_athlete_or_an_admin_clears_the_whole_pair() {
         for reason in [DisconnectReason::Athlete, DisconnectReason::Admin] {
@@ -1174,6 +1183,7 @@ mod tests {
         for reason in [
             DisconnectReason::SeatReclaim,
             DisconnectReason::ProviderRevoked,
+            DisconnectReason::TakenOver,
         ] {
             assert_eq!(
                 disconnected_backends(oauth_providers::STRAVA, reason),

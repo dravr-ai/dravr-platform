@@ -142,21 +142,34 @@ async fn athlete(resources: &Arc<ServerContext>) -> (Uuid, TenantId) {
 /// Dravr's authorization URL, the consent page's redirect, the callback.
 /// Returns the Garmin user id the connection captured.
 async fn connect(resources: &Arc<ServerContext>, user_id: Uuid, tenant_id: TenantId) -> String {
+    connect_as(resources, user_id, tenant_id, None).await
+}
+
+/// [`connect`], signing in at the consent page as `garmin_user` when one is
+/// named: the same Garmin account connected again, from another Dravr account.
+async fn connect_as(
+    resources: &Arc<ServerContext>,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    garmin_user: Option<&str>,
+) -> String {
     let service = OAuthService::new(resources.data(), resources.common.config.clone());
     let authorization = service
         .get_auth_url(user_id, tenant_id, "garmin", AuthUrlOptions::default())
         .await
         .expect("a Garmin authorization URL");
+    let mut consent_url = Url::parse(&authorization.authorization_url).unwrap();
+    if let Some(garmin_user) = garmin_user {
+        consent_url
+            .query_pairs_mut()
+            .append_pair("garmin_user", garmin_user);
+    }
 
     let browser = reqwest::Client::builder()
         .redirect(Policy::none())
         .build()
         .unwrap();
-    let consent = browser
-        .get(&authorization.authorization_url)
-        .send()
-        .await
-        .unwrap();
+    let consent = browser.get(consent_url).send().await.unwrap();
     assert_eq!(consent.status(), StatusCode::FOUND);
     let location = consent
         .headers()
@@ -457,6 +470,104 @@ async fn a_garmin_api_athlete_connects_is_pushed_to_and_reads_through_the_tools(
         .map(|p| p.reason)
         .collect();
     assert_eq!(purges, ["provider_revoked", "permission_withdrawn"]);
+}
+
+/// A second Dravr account connecting the same Garmin account takes it over
+/// (carnet#1969), so no push for that Garmin user is dropped for having two
+/// holders: the older holder's connection and its pushed copies go, Garmin
+/// hears no deregistration (which would end the new connection too), and the
+/// next push lands with the newest holder.
+#[tokio::test]
+async fn the_newest_connect_of_a_garmin_account_takes_its_pushes_over() {
+    let stack = stack().await;
+    let resources = &stack.resources;
+    let repos = &resources.common.repos;
+    let (first, first_tenant) = athlete(resources).await;
+    let (second, second_tenant) = athlete(resources).await;
+
+    let garmin_user = connect(resources, first, first_tenant).await;
+    emit(&stack, &garmin_user, &["activities"]).await;
+    let held = call(
+        resources,
+        first,
+        first_tenant,
+        &GetActivitiesTool,
+        json!({ "provider": "garmin", "limit": 10, "mode": "summary" }),
+    )
+    .await;
+    assert_eq!(
+        activity_ids(&held).len(),
+        2,
+        "the first holder's pushes land: {held}"
+    );
+
+    let taken = connect_as(resources, second, second_tenant, Some(&garmin_user)).await;
+    assert_eq!(
+        taken, garmin_user,
+        "the second account signed in as the same Garmin user"
+    );
+
+    let holders = repos
+        .oauth_tokens
+        .list_users_by_provider_user_id("garmin", &garmin_user)
+        .await
+        .unwrap();
+    assert_eq!(
+        holders,
+        [(second, second_tenant.to_string())],
+        "bug: the Garmin account is still held twice, so every push for it is dropped"
+    );
+    assert!(
+        stack.fixture.deregistered().is_empty(),
+        "bug: the takeover deregistered the Garmin user, which ends the new connection too: {:?}",
+        stack.fixture.deregistered()
+    );
+    assert!(
+        repos
+            .activity_cache
+            .get_cached_activities(
+                first,
+                &first_tenant,
+                Some("garmin"),
+                Timestamp::now() - Elapsed::days(30),
+                Timestamp::now() + Elapsed::days(1),
+                10,
+            )
+            .await
+            .unwrap()
+            .is_empty(),
+        "bug: the older holder kept the copies its Garmin grant contributed"
+    );
+    let purges: Vec<String> = repos
+        .provider_data
+        .list_provider_data_purges("garmin", 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| p.reason)
+        .collect();
+    assert_eq!(
+        purges,
+        ["taken_over"],
+        "bug: the takeover attests one purge, the older holder's, as taken_over"
+    );
+
+    emit(&stack, &garmin_user, &["activities"]).await;
+    let list = call(
+        resources,
+        second,
+        second_tenant,
+        &GetActivitiesTool,
+        json!({ "provider": "garmin", "limit": 10, "mode": "summary" }),
+    )
+    .await;
+    let mut ids = activity_ids(&list);
+    ids.sort();
+    assert_eq!(
+        ids,
+        [RIDE_ID, RUN_ID],
+        "bug: the push did not reach the account that took Garmin over: {list}"
+    );
 }
 
 /// Every data template the dev stack sends a new connection lands: the

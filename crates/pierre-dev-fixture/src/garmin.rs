@@ -11,12 +11,15 @@
 //!
 //! - `GET /oauth2Confirm`: the consent page. It grants at once and sends the
 //!   browser back to the `redirect_uri` with a code and the caller's `state`.
-//!   Each authorization stands for a new Garmin user, named in the code.
+//!   Each authorization stands for a new Garmin user, named in the code,
+//!   unless the request names one already handed out in `garmin_user`: the
+//!   same person signing in to Garmin again, from another Dravr account.
 //! - `POST /di-oauth2-service/oauth/token`: the code and refresh exchanges.
 //!   The access token is `devfixture:<garmin user>`, the bearer shape the
 //!   rest of the fixture already reads.
 //! - `GET /user/id` and `DELETE /user/registration`: who the bearer is, and
-//!   the deregistration a disconnect sends.
+//!   the deregistration a disconnect sends, which the fixture records
+//!   ([`GarminFixture::deregistered`]).
 //! - The pushes. [`GarminFixture::emit`] renders the push templates for one
 //!   Garmin user and posts each to Dravr's `/webhooks/garmin/{token}/{type}`
 //!   with the `garmin-client-id` header Garmin sends. The binary also emits
@@ -298,6 +301,7 @@ struct Inner {
     http: reqwest::Client,
     next_user: AtomicU64,
     auto_pushed: Mutex<HashSet<String>>,
+    deregistered: Mutex<Vec<String>>,
 }
 
 impl GarminFixture {
@@ -320,8 +324,20 @@ impl GarminFixture {
                 http,
                 next_user: AtomicU64::new(seed),
                 auto_pushed: Mutex::new(HashSet::new()),
+                deregistered: Mutex::new(Vec::new()),
             }),
         })
+    }
+
+    /// The Garmin users a `DELETE /user/registration` deregistered, in the
+    /// order the requests came.
+    #[must_use]
+    pub fn deregistered(&self) -> Vec<String> {
+        self.inner
+            .deregistered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// A new Garmin user id, never handed out before by this fixture.
@@ -442,9 +458,10 @@ fn oauth_error(status: StatusCode, error: &str) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
 }
 
-/// `GET /oauth2Confirm`: consent granted at once for a new Garmin user. The
-/// request must be a PKCE code request with a redirect and a state, as
-/// Garmin requires.
+/// `GET /oauth2Confirm`: consent granted at once for a new Garmin user, or
+/// for the one `garmin_user` names (signing in to an account already
+/// connected elsewhere). The request must be a PKCE code request with a
+/// redirect and a state, as Garmin requires.
 async fn authorize(
     State(fixture): State<GarminFixture>,
     Query(params): Query<HashMap<String, String>>,
@@ -460,7 +477,10 @@ async fn authorize(
     let Ok(mut location) = Url::parse(redirect) else {
         return oauth_error(StatusCode::BAD_REQUEST, "invalid_request");
     };
-    let garmin_user = fixture.mint_user();
+    let garmin_user = params
+        .get("garmin_user")
+        .cloned()
+        .unwrap_or_else(|| fixture.mint_user());
     location
         .query_pairs_mut()
         .append_pair("code", &format!("{CODE_PREFIX}{garmin_user}"))
@@ -508,10 +528,17 @@ async fn user_id(State(fixture): State<GarminFixture>, headers: HeaderMap) -> Re
     Json(json!({ "userId": user })).into_response()
 }
 
-/// `DELETE /user/registration`: the deregistration a disconnect sends.
-async fn deregister(headers: HeaderMap) -> StatusCode {
+/// `DELETE /user/registration`: the deregistration a disconnect sends,
+/// recorded for [`GarminFixture::deregistered`].
+async fn deregister(State(fixture): State<GarminFixture>, headers: HeaderMap) -> StatusCode {
     user_from_bearer(&headers).map_or(StatusCode::UNAUTHORIZED, |user| {
         info!(garmin_user = %user, "deregistered a Garmin user");
+        fixture
+            .inner
+            .deregistered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(user);
         StatusCode::NO_CONTENT
     })
 }

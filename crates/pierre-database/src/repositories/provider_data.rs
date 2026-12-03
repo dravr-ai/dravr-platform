@@ -179,6 +179,10 @@ pub enum PurgeReason {
     /// by a read that misread whose they were (a `TrainingPeaks` coach
     /// account read before the session-read service's 0.14).
     MisfiledActivities,
+    /// A newer connect of the same push-only provider account, from another
+    /// Dravr account or tenant, took the grant over: the provider pushes one
+    /// holder, so the older one's copies go with its connection.
+    TakenOver,
 }
 
 impl PurgeReason {
@@ -198,6 +202,7 @@ impl PurgeReason {
             Self::WellnessExpired => "wellness_expired",
             Self::AthleteDeletedImport => "athlete_deleted_import",
             Self::MisfiledActivities => "misfiled_activities",
+            Self::TakenOver => "taken_over",
         }
     }
 }
