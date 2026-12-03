@@ -1060,6 +1060,7 @@ platform_post.check_in.weekly_prompt
 platform_post.check_in_answer.coached_prompt
 platform_post.check_in_answer.prompt
 platform_post.first_sync.prompt
+platform_post.held.lead_in
 platform_post.morning_brief.links
 platform_post.morning_brief.missed_off
 platform_post.morning_brief.missed_unchecked

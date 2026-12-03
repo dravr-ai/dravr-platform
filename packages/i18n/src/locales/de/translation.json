@@ -4923,6 +4923,9 @@
       "rate": "Normalerweise trainierst du an {0} Tagen pro Woche.",
       "rate_one": "Normalerweise trainierst du an 1 Tag pro Woche.",
       "close": "Das ist eine Zählung, kein Urteil, und ich rate nicht, warum. Wenn du wieder einsteigen willst, sag es mir, und wir finden einen leichten Weg zurück. Um diese Nachrichten zu beenden, sag es mir oder pausiere „Ungewöhnliche Pausen“ in den Einstellungen unter Routinen."
+    },
+    "held": {
+      "lead_in": "Vorhin in der App:"
     }
   },
   "profile": {

@@ -4923,6 +4923,9 @@
       "rate": "D’habitude, tu t’entraînes {0} jours par semaine.",
       "rate_one": "D’habitude, tu t’entraînes 1 jour par semaine.",
       "close": "C’est un décompte, pas un jugement, et je ne cherche pas à deviner pourquoi. Si tu veux t’y remettre, dis-le-moi et on trouvera une façon simple de reprendre. Pour arrêter ces messages, dis-le-moi, ou mets « Pauses inhabituelles » en pause dans Réglages, sous Routines."
+    },
+    "held": {
+      "lead_in": "Plus tôt aujourd’hui, dans l’app :"
     }
   },
   "profile": {

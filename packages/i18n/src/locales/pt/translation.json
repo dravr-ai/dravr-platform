@@ -4923,6 +4923,9 @@
       "rate": "Costumas treinar {0} dias por semana.",
       "rate_one": "Costumas treinar 1 dia por semana.",
       "close": "É uma contagem, não um julgamento, e não tento adivinhar o porquê. Se quiseres retomar, diz-me e encontramos uma forma fácil de voltar. Para parar estas mensagens, diz-me, ou pausa «Pausas invulgares» nas Definições, em Rotinas."
+    },
+    "held": {
+      "lead_in": "Hoje, mais cedo, no app:"
     }
   },
   "profile": {

@@ -4923,6 +4923,9 @@
       "rate": "You usually train {0} days a week.",
       "rate_one": "You usually train 1 day a week.",
       "close": "That is a count, not a judgement, and I don’t guess at why. If you want to get going again, tell me and we’ll find an easy way back in. To stop these messages, tell me, or pause “Unusual breaks” in Settings, under Routines."
+    },
+    "held": {
+      "lead_in": "Earlier today, in the app:"
     }
   },
   "profile": {

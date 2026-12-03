@@ -4923,6 +4923,9 @@
       "rate": "Normalmente entrenas {0} días por semana.",
       "rate_one": "Normalmente entrenas 1 día por semana.",
       "close": "Es un recuento, no un juicio, y no intento adivinar el porqué. Si quieres retomar, dímelo y encontraremos una forma fácil de volver. Para dejar de recibir estos mensajes, dímelo, o pausa «Pausas inusuales» en Ajustes, en Rutinas."
+    },
+    "held": {
+      "lead_in": "Hoy, más temprano, en la app:"
     }
   },
   "profile": {
