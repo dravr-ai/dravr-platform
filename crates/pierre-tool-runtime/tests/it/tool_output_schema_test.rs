@@ -206,6 +206,13 @@ use pierre_tool_runtime::implementations::recipes::{
 use pierre_tool_runtime::implementations::routes::{
     DiscoverRoutesResult, DiscoverRoutesTool, DiscoveredRouteEntry, RouteSearchCenter,
 };
+use pierre_tool_runtime::implementations::routines::findings::{
+    Evidence, GetRoutineFindingsTool, RoutineFinding, RoutineFindingsResult, RoutineRunView,
+};
+use pierre_tool_runtime::implementations::routines::{
+    AboutView, DeleteRoutineResult, DeleteRoutineTool, ListRoutinesResult, ListRoutinesTool,
+    OutsideOutcome, RoutineView, SetRoutineStateTool, StateView, TriggerView,
+};
 use pierre_tool_runtime::implementations::segments::answer::{
     MatchedSegment, SegmentHistoryEffort, SegmentHistoryResult, SegmentSummary,
 };
@@ -6639,5 +6646,219 @@ fn get_planned_workouts_declares_a_schema_that_accepts_its_payload() {
             planned_workouts: vec![],
         },
         "get_planned_workouts",
+    );
+}
+
+// ── Routines over MCP (carnet#1794) ────────────────────────────────────────
+
+/// A routine a person built, as `list_routines` and `set_routine_state` show
+/// it.
+fn sample_routine_view() -> RoutineView {
+    RoutineView {
+        id: "0a4f1c7e-5a43-4c26-9d0b-0c9a5a2c7e11".to_owned(),
+        kind: "custom".to_owned(),
+        title: Some("Legs check".to_owned()),
+        about: AboutView::Me,
+        state: StateView::Active,
+        trigger: TriggerView::Schedule,
+        days: vec!["mon".to_owned(), "thu".to_owned()],
+        hour: Some(7),
+        zone: "America/Montreal".to_owned(),
+        event_sport: None,
+        event_min_minutes: None,
+        instruction: Some("Ask me how my legs feel before I look at the plan.".to_owned()),
+        next_run: Some("2026-12-03T12:00:00+00:00".to_owned()),
+        last_run_at: Some("2026-11-30T12:00:04+00:00".to_owned()),
+        last_run_outcome: Some(OutsideOutcome::Posted),
+        can_pause: true,
+        can_resume: false,
+        can_delete: true,
+    }
+}
+
+/// A paused check-in that never ran: every optional field absent.
+fn sample_builtin_view() -> RoutineView {
+    RoutineView {
+        id: "5d0c2b1e-8f0a-4a0f-a4a5-0f6c1d2e3f40".to_owned(),
+        kind: "check_in".to_owned(),
+        title: None,
+        about: AboutView::Me,
+        state: StateView::Paused,
+        trigger: TriggerView::Schedule,
+        days: Vec::new(),
+        hour: None,
+        zone: "UTC".to_owned(),
+        event_sport: None,
+        event_min_minutes: None,
+        instruction: None,
+        next_run: None,
+        last_run_at: None,
+        last_run_outcome: None,
+        can_pause: false,
+        can_resume: false,
+        can_delete: false,
+    }
+}
+
+#[test]
+fn list_routines_declares_a_schema_that_accepts_its_payload() {
+    let sample = ListRoutinesResult {
+        routines: vec![sample_builtin_view(), sample_routine_view()],
+        active_custom: 1,
+        max_active_custom: 3,
+        how_to_create: "Routines are created and reworded only inside Dravr.".to_owned(),
+    };
+    assert_declares_and_accepts(
+        <ListRoutinesTool as McpTool<dyn ToolRuntime>>::definition(&ListRoutinesTool).output_schema,
+        &output_schema_for::<ListRoutinesResult>(),
+        &sample,
+        "list_routines",
+    );
+}
+
+#[test]
+fn list_routines_schema_rejects_a_list_that_does_not_say_how_one_is_set_up() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<ListRoutinesResult>()).expect("compiles");
+    assert!(
+        !validator.is_valid(&json!({
+            "routines": [],
+            "active_custom": 0,
+            "max_active_custom": 3,
+        })),
+        "every list carries `how_to_create`; a schema that lets it be absent does not promise it"
+    );
+}
+
+#[test]
+fn set_routine_state_declares_a_schema_that_accepts_its_payload() {
+    for (sample, what) in [
+        (sample_routine_view(), "set_routine_state"),
+        (
+            sample_builtin_view(),
+            "set_routine_state (a paused check-in)",
+        ),
+    ] {
+        assert_declares_and_accepts(
+            <SetRoutineStateTool as McpTool<dyn ToolRuntime>>::definition(&SetRoutineStateTool)
+                .output_schema,
+            &output_schema_for::<RoutineView>(),
+            &sample,
+            what,
+        );
+    }
+}
+
+#[test]
+fn a_routine_schema_rejects_an_outcome_an_outside_tool_is_never_told() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<RoutineView>()).expect("compiles");
+    let mut skipped = serde_json::to_value(sample_routine_view()).expect("sample serializes");
+    skipped["last_run_outcome"] = json!("skipped");
+    assert!(
+        !validator.is_valid(&skipped),
+        "a run is posted, nothing_posted or held here; `skipped` would say an athlete could not \
+         be read"
+    );
+}
+
+#[test]
+fn delete_routine_declares_a_schema_that_accepts_its_payload() {
+    let sample = DeleteRoutineResult {
+        deleted: true,
+        routine_id: "0a4f1c7e-5a43-4c26-9d0b-0c9a5a2c7e11".to_owned(),
+    };
+    assert_declares_and_accepts(
+        <DeleteRoutineTool as McpTool<dyn ToolRuntime>>::definition(&DeleteRoutineTool)
+            .output_schema,
+        &output_schema_for::<DeleteRoutineResult>(),
+        &sample,
+        "delete_routine",
+    );
+}
+
+#[test]
+fn delete_routine_schema_rejects_an_answer_that_names_no_routine() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<DeleteRoutineResult>()).expect("compiles");
+    assert!(
+        !validator.is_valid(&json!({ "deleted": true })),
+        "a delete says which routine went"
+    );
+}
+
+/// A human coach's findings: one run, one athlete named, two not covered.
+fn sample_findings() -> RoutineFindingsResult {
+    RoutineFindingsResult {
+        since: "2026-12-01T12:00:00+00:00".to_owned(),
+        until: "2026-12-02T12:00:00+00:00".to_owned(),
+        clamped: false,
+        runs: vec![RoutineRunView {
+            routine_id: "9b0e7c1a-2d3f-4e5a-8b6c-7d8e9f0a1b2c".to_owned(),
+            kind: "morning_brief".to_owned(),
+            title: None,
+            about: AboutView::Roster,
+            ran_at: "2026-12-02T11:00:02+00:00".to_owned(),
+            outcome: OutsideOutcome::Posted,
+        }],
+        findings: Some(vec![RoutineFinding {
+            routine_id: "9b0e7c1a-2d3f-4e5a-8b6c-7d8e9f0a1b2c".to_owned(),
+            athlete: "Ana Able".to_owned(),
+            reason: "planned_sessions_missed".to_owned(),
+            what: "No matching activity on planned days in a row.".to_owned(),
+            listed_at: "2026-12-02T11:00:02+00:00".to_owned(),
+            handled: false,
+        }]),
+        left_out: Some(2),
+        note: Some("Up to 2 athletes are not covered by these findings.".to_owned()),
+        evidence: Evidence::NotStored,
+        truncated: false,
+    }
+}
+
+#[test]
+fn get_routine_findings_declares_a_schema_that_accepts_both_of_its_answers() {
+    // An athlete who coaches nobody is served no roster field at all.
+    let own = RoutineFindingsResult {
+        runs: Vec::new(),
+        findings: None,
+        left_out: None,
+        note: None,
+        ..sample_findings()
+    };
+    for (sample, what) in [
+        (sample_findings(), "get_routine_findings (a human coach)"),
+        (own, "get_routine_findings (an athlete, nothing ran)"),
+    ] {
+        assert_declares_and_accepts(
+            <GetRoutineFindingsTool as McpTool<dyn ToolRuntime>>::definition(
+                &GetRoutineFindingsTool,
+            )
+            .output_schema,
+            &output_schema_for::<RoutineFindingsResult>(),
+            &sample,
+            what,
+        );
+    }
+}
+
+#[test]
+fn the_findings_schema_rejects_an_answer_that_does_not_say_figures_are_not_stored() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<RoutineFindingsResult>()).expect("compiles");
+    let mut silent = serde_json::to_value(sample_findings()).expect("sample serializes");
+    silent
+        .as_object_mut()
+        .expect("an object")
+        .remove("evidence");
+    assert!(
+        !validator.is_valid(&silent),
+        "every answer says `evidence: not_stored`, so a model never states a figure from it"
+    );
+    let mut cause = serde_json::to_value(sample_findings()).expect("sample serializes");
+    cause["left_out"] = json!({ "not_sharing": 1, "unreadable": 1 });
+    assert!(
+        !validator.is_valid(&cause),
+        "athletes not covered are one number; a schema that takes a breakdown would serve causes"
     );
 }

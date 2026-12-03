@@ -225,6 +225,25 @@ impl RoutineKind {
             Self::ActivityLanded | Self::GroupDigest | Self::CommitmentVerdict => false,
         }
     }
+
+    /// Whether it exists for an AI tool its owner connected from outside
+    /// Dravr (carnet#1794): listed there, found there, its runs read there.
+    ///
+    /// A kind its owner is not shown ([`Self::listed_to_owner`]) is not
+    /// served either. Nor is the unusual-break routine: its card told the
+    /// athlete that only they see it, and listing it would tell an outside
+    /// model's provider that they turned the profiling on. One of these is
+    /// answered for exactly as an id that is nobody's.
+    #[must_use]
+    pub const fn served_outside(self) -> bool {
+        match self {
+            Self::CheckIn | Self::MorningBrief | Self::Custom => true,
+            Self::BaselineNudge
+            | Self::ActivityLanded
+            | Self::GroupDigest
+            | Self::CommitmentVerdict => false,
+        }
+    }
 }
 
 impl fmt::Display for RoutineKind {
@@ -823,6 +842,30 @@ mod tests {
             !RoutineKind::CommitmentVerdict.listed_to_owner(),
             "bug: the verdict routine is listed, with a pause the athlete does not have"
         );
+    }
+
+    #[test]
+    fn an_outside_tool_is_served_what_its_owner_built_and_the_two_plain_built_ins() {
+        let served: Vec<RoutineKind> = RoutineKind::ALL
+            .into_iter()
+            .filter(|kind| kind.served_outside())
+            .collect();
+        assert_eq!(
+            served,
+            [
+                RoutineKind::CheckIn,
+                RoutineKind::MorningBrief,
+                RoutineKind::Custom
+            ],
+            "bug: a kind reached an outside AI tool that its owner was told only they see, or \
+             one they control was hidden from it"
+        );
+        for kind in RoutineKind::ALL {
+            assert!(
+                kind.listed_to_owner() || !kind.served_outside(),
+                "bug: {kind} is served to an outside tool though its owner is never shown it"
+            );
+        }
     }
 
     #[test]

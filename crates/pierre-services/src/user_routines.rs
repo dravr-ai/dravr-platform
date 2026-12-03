@@ -57,6 +57,16 @@
 //! ([`RoutineKind::listed_to_owner`]: the reaction to a landed workout) is
 //! neither listed nor found, so nothing here can change or delete it.
 //!
+//! ## A change made from outside Dravr
+//!
+//! An AI tool its owner connected may pause, resume or delete a routine
+//! (carnet#1794), through [`change`] and [`remove`] like Settings and the
+//! card, so the rules and the retired card are the same. Each call says where
+//! it came from ([`ChangeOrigin`]), and the event of a change made from
+//! outside names the transport. A built-in is paused or resumed through
+//! [`BuiltinRoutines`], which the server implements over the setting each one
+//! encodes.
+//!
 //! ## Without the engine
 //!
 //! With no scheduler (a build without messaging, or before the engine is
@@ -72,6 +82,7 @@ use pierre_core::models::{
     RoutineScope, RoutineState, RoutineTrigger, Schedule, TenantId, Weekdays,
     MAX_ACTIVE_CUSTOM_ROUTINES,
 };
+use pierre_core::transport::Transport;
 use pierre_database::repositories::{
     Activation, CustomChange, NewCustomRoutine, Withdrawal, Withdrawn, CONSENT_SOURCE_SETTINGS,
 };
@@ -134,6 +145,71 @@ pub trait RoutineScheduler: Send + Sync {
     /// Queue the wake of `routine_id` for its firing at `fire`. A wake that
     /// cannot be queued is logged, never an error: the reconcile queues it.
     async fn wake_at(&self, tenant_id: TenantId, routine_id: Uuid, fire: Timestamp);
+}
+
+/// Where a change to a routine was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeOrigin {
+    /// On one of Dravr's own surfaces: Settings, the card in chat.
+    Dravr,
+    /// Through an AI tool the owner connected, over the transport the call
+    /// declared; `None` for a call that declared none.
+    Outside(Option<Transport>),
+}
+
+impl ChangeOrigin {
+    /// The origin of a change made by a call served over `transport`. A call
+    /// that declared no transport is read as made from outside, as the AI
+    /// gates read it.
+    #[must_use]
+    pub const fn served_over(transport: Option<Transport>) -> Self {
+        match transport {
+            Some(served) if served.is_first_party() => Self::Dravr,
+            outside => Self::Outside(outside),
+        }
+    }
+
+    /// The transport's stored label, as a routine event's optional `via`
+    /// names it; `None` for a change made in Dravr.
+    #[must_use]
+    pub const fn via(self) -> Option<&'static str> {
+        match self {
+            Self::Dravr => None,
+            Self::Outside(transport) => Some(Transport::label_of(transport)),
+        }
+    }
+}
+
+/// What pausing or resuming a built-in routine did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BuiltinChange {
+    /// The routine as it now stands. Boxed: a routine dwarfs the other
+    /// variant.
+    Done(Box<Routine>),
+    /// Nothing was written: a check-in is resumed by choosing its cadence.
+    UseCheckInCadence,
+}
+
+/// Pauses or resumes a built-in routine through the setting it encodes.
+///
+/// That setting is the brief's own change or the check-in's cadence. The
+/// server implements it; Settings and the tools an outside AI tool calls
+/// both go through it.
+#[async_trait]
+pub trait BuiltinRoutines: Send + Sync {
+    /// Pause (`true`) or resume (`false`) the built-in `routine`. One
+    /// already in the asked state is answered as it stands.
+    ///
+    /// # Errors
+    ///
+    /// Not found for a routine that is no built-in; the repository error
+    /// otherwise.
+    async fn set_paused(
+        &self,
+        routine: &Routine,
+        paused: bool,
+        origin: ChangeOrigin,
+    ) -> AppResult<BuiltinChange>;
 }
 
 /// Whose routines a call reads or writes, and the tenants they live in.
@@ -372,6 +448,7 @@ pub async fn change(
     owner: Owner,
     id: Uuid,
     change: &Change,
+    origin: ChangeOrigin,
     now: Timestamp,
 ) -> AppResult<Written> {
     let Some(routine) = find(repos, owner, id).await? else {
@@ -460,7 +537,7 @@ pub async fn change(
     let Some(after) = repos.routines.routine(routine.tenant_id, id).await? else {
         return Ok(Written::NotFound);
     };
-    report_changes(&routine, &after);
+    report_changes(&routine, &after, origin);
     if (after.state, after.trigger) != (routine.state, routine.trigger) {
         wake(scheduler, &after).await;
     }
@@ -530,7 +607,12 @@ async fn change_nudge(
 /// # Errors
 ///
 /// A database error when the routine cannot be read or deleted.
-pub async fn remove(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppResult<Removed> {
+pub async fn remove(
+    repos: &RepositoryRegistry,
+    owner: Owner,
+    id: Uuid,
+    origin: ChangeOrigin,
+) -> AppResult<Removed> {
     let Some(routine) = find(repos, owner, id).await? else {
         return Ok(Removed::NotFound);
     };
@@ -562,6 +644,7 @@ pub async fn remove(repos: &RepositoryRegistry, owner: Owner, id: Uuid) -> AppRe
         tenant_id = %routine.tenant_id,
         kind = routine.kind.as_str(),
         scope = routine.scope.as_str(),
+        via = origin.via(),
         "routine deleted"
     );
     Ok(Removed::Deleted)
@@ -581,6 +664,25 @@ pub async fn built(
     Ok(find(repos, owner, id)
         .await?
         .filter(|routine| routine.kind == RoutineKind::Custom && routine.custom.is_some()))
+}
+
+/// `owner`'s routine `id` as an AI tool they connected from outside Dravr is
+/// served it ([`RoutineKind::served_outside`]).
+///
+/// `None` for one that is not theirs, one that is gone, and one that does
+/// not exist there, with nothing telling the three apart.
+///
+/// # Errors
+///
+/// A database error when the routine cannot be read.
+pub async fn served_outside(
+    repos: &RepositoryRegistry,
+    owner: Owner,
+    id: Uuid,
+) -> AppResult<Option<Routine>> {
+    Ok(find(repos, owner, id)
+        .await?
+        .filter(|routine| routine.kind.served_outside()))
 }
 
 /// Retire the card that offers to change `routine`, if one waits: its owner
@@ -623,8 +725,9 @@ async fn wake(scheduler: Option<&dyn RoutineScheduler>, routine: &Routine) {
 }
 
 /// Report what its owner changed between `before` and `after`: paused or
-/// resumed, and each setting that moved.
-fn report_changes(before: &Routine, after: &Routine) {
+/// resumed, and each setting that moved. A pause or a resume made from
+/// outside Dravr names the transport as `via`.
+fn report_changes(before: &Routine, after: &Routine, origin: ChangeOrigin) {
     if after.state != before.state {
         info!(
             target: "notify",
@@ -634,6 +737,7 @@ fn report_changes(before: &Routine, after: &Routine) {
             kind = after.kind.as_str(),
             paused = after.state == RoutineState::Paused,
             scope = after.scope.as_str(),
+            via = origin.via(),
             "routine paused or resumed"
         );
     }
@@ -780,6 +884,27 @@ mod tests {
         assert!(
             changed_fields(&on(rides), &on(rides)).is_empty(),
             "bug: an untouched activity filter is reported as changed"
+        );
+    }
+
+    #[test]
+    fn only_a_call_from_outside_dravr_names_how_it_came() {
+        for transport in Transport::ALL {
+            let origin = ChangeOrigin::served_over(Some(transport));
+            assert_eq!(
+                origin.via().is_none(),
+                transport.is_first_party(),
+                "bug: a change over {transport:?} is reported as made on the wrong side of Dravr"
+            );
+        }
+        assert_eq!(
+            ChangeOrigin::served_over(Some(Transport::McpHttp)).via(),
+            Some(Transport::McpHttp.as_str()),
+            "bug: a change made over MCP does not name MCP"
+        );
+        assert!(
+            ChangeOrigin::served_over(None).via().is_some(),
+            "bug: a call that declared no transport is reported as made in Dravr"
         );
     }
 

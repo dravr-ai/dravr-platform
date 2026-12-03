@@ -53,6 +53,7 @@ use pierre_providers::ProviderRegistry;
 use pierre_runtime_context::{AdminConfigLookup, DataContext};
 use pierre_services::group_chat_poster::GroupChatPoster;
 use pierre_services::live_activities::{LandedSession, LiveActivityStore};
+use pierre_services::user_routines::{BuiltinRoutines, RoutineScheduler};
 
 #[cfg(feature = "health-sync")]
 use dravr_enforme::SyncOrchestrator;
@@ -473,6 +474,24 @@ pub trait ToolRuntime: Send + Sync + 'static {
     /// behind it announces nothing; the production `ServerContext` overrides
     /// it.
     fn session_landed_sink(&self) -> Option<Arc<dyn SessionLandedSink>> {
+        None
+    }
+
+    /// Optional seam into the routine engine, through which a routine an
+    /// outside AI tool resumed has its next firing queued (carnet#1794).
+    /// Defaults to `None` — a build without the engine writes the row with
+    /// its next firing and the engine's reconcile queues the wake; the
+    /// production `ServerContext` overrides it.
+    fn routine_scheduler(&self) -> Option<&dyn RoutineScheduler> {
+        None
+    }
+
+    /// Optional seam through which a built-in routine (the check-in, a human
+    /// coach's morning brief) is paused or resumed by the setting it encodes
+    /// (carnet#1794). Defaults to `None` — a build without messaging runs no
+    /// built-in routine, and a call for one is refused; the production
+    /// `ServerContext` overrides it.
+    fn builtin_routines(&self) -> Option<&dyn BuiltinRoutines> {
         None
     }
 

@@ -28,6 +28,8 @@ use pierre_runtime_context::{AdminConfigLookup, DataContext};
 #[cfg(all(feature = "client-messaging", feature = "client-groups"))]
 use pierre_services::group_chat_poster::GroupChatPoster;
 use pierre_services::live_activities::LiveActivityStore;
+#[cfg(feature = "client-messaging")]
+use pierre_services::user_routines::{BuiltinRoutines, RoutineScheduler};
 use pierre_tool_runtime::guardian::Guardian;
 use pierre_tool_runtime::registry::ToolRegistry;
 #[cfg(feature = "client-messaging")]
@@ -126,6 +128,19 @@ impl ToolRuntime for ServerContext {
     #[cfg(all(feature = "client-messaging", feature = "client-groups"))]
     fn group_chat_poster(&self) -> Option<&Arc<dyn GroupChatPoster>> {
         Some(&self.mcp.group_chat_poster)
+    }
+
+    #[cfg(feature = "client-messaging")]
+    fn routine_scheduler(&self) -> Option<&dyn RoutineScheduler> {
+        self.mcp
+            .routines
+            .get()
+            .map(|engine| -> &dyn RoutineScheduler { engine.as_ref() })
+    }
+
+    #[cfg(feature = "client-messaging")]
+    fn builtin_routines(&self) -> Option<&dyn BuiltinRoutines> {
+        Some(self)
     }
 
     fn session_landed_sink(&self) -> Option<Arc<dyn SessionLandedSink>> {

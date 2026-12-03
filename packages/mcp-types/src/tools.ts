@@ -1,7 +1,7 @@
 // ABOUTME: Auto-generated TypeScript type definitions for Pierre MCP tool parameters
 // ABOUTME: Generated from server tool schemas - DO NOT EDIT MANUALLY
 //
-// Tool count: 86
+// Tool count: 90
 // To regenerate: bun run generate (from packages/mcp-types)
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-object-type */
@@ -328,6 +328,16 @@ export interface DeleteRecipeParams {
 
   /** Recipe ID to delete */
   recipe_id: string;
+}
+
+
+/**
+ * Delete one routine the person built with Dravr, with its run history. This cannot be undone: ask the person first. A built-in routine (the check-in, a human coach's morning brief) is paused with `set_routine_state` instead.
+ */
+export interface DeleteRoutineParams {
+
+  /** The routine's `id`, as `list_routines` gives it. */
+  routine_id: string;
 }
 
 
@@ -833,6 +843,16 @@ export interface GetRosterOverviewParams {
 
 
 /**
+ * What this person's routines did since `since` (default the last 24 hours, at most 7 days): each run and whether it posted in Dravr and, for a human coach, the athletes their morning brief listed and the reason. Dravr keeps no cursor: pass the `until` of your last call as the next `since`. A finding carries the reason, not the figures; read the athlete's training with the other tools. `left_out` counts athletes not covered: never infer who or why.
+ */
+export interface GetRoutineFindingsParams {
+
+  /** Read runs after this RFC 3339 instant, for example 2026-12-01T07:00:00Z. Omit for the last 24 hours; at most 7 days back. */
+  since?: string;
+}
+
+
+/**
  * A segment's efforts (a named climb or road stretch) in a window, each with its activity; summary has every effort's count per year and best time; efforts lists 50 at most (best, ranked, newest). coverage.window.total counts the window's activities, returned those whose segments were read; when incomplete, say how many were read, not a final count or best.
  */
 export interface GetSegmentHistoryParams {
@@ -1008,6 +1028,12 @@ export interface ListRecipesParams {
   /** Pagination offset */
   offset?: number;
 }
+
+
+/**
+ * List this person's Dravr routines: what Dravr does on its own, on a schedule or after an activity, with each one's state, schedule, instruction and last run. Routines are created and reworded only inside Dravr: `how_to_create` says how, so relay it when asked to add or change one. Pause or resume with `set_routine_state`; delete with `delete_routine`.
+ */
+export interface ListRoutinesParams {}
 
 
 /**
@@ -1919,6 +1945,19 @@ export interface SetPreferredCalendarParams {
 
 
 /**
+ * Pause or resume one routine, by the `id` `list_routines` gives. It changes nothing else: a routine's wording, days and hour are changed only inside Dravr. At most 3 routines built with Dravr may be active at once.
+ */
+export interface SetRoutineStateParams {
+
+  /** The routine's `id`, as `list_routines` gives it. */
+  routine_id: string;
+
+  /** Exactly `paused` to pause the routine, or `active` to resume it. */
+  state: string;
+}
+
+
+/**
  * Suggest up to five fitness goals from the athlete's activity history and fitness level; with a known latitude, out-of-season sports are dropped, not replaced.
  */
 export interface SuggestGoalsParams {
@@ -2153,6 +2192,7 @@ export const TOOL_NAMES = [
   "connect_provider",
   "delete_fitness_config",
   "delete_recipe",
+  "delete_routine",
   "detect_patterns",
   "disconnect_provider",
   "discover_routes",
@@ -2180,6 +2220,7 @@ export const TOOL_NAMES = [
   "get_recipe_constraints",
   "get_recovery_metrics",
   "get_roster_overview",
+  "get_routine_findings",
   "get_segment_history",
   "get_sleep_sessions",
   "get_stats",
@@ -2191,6 +2232,7 @@ export const TOOL_NAMES = [
   "import_provider_thresholds",
   "list_data_sources",
   "list_recipes",
+  "list_routines",
   "list_stretching_exercises",
   "list_workout_templates",
   "list_yoga_poses",
@@ -2212,6 +2254,7 @@ export const TOOL_NAMES = [
   "set_goal",
   "set_physiology",
   "set_preferred_calendar",
+  "set_routine_state",
   "suggest_goals",
   "suggest_rest_day",
   "suggest_stretches_for_activity",
@@ -2250,6 +2293,7 @@ export interface ToolParamsMap {
   "connect_provider": ConnectProviderParams;
   "delete_fitness_config": DeleteFitnessConfigParams;
   "delete_recipe": DeleteRecipeParams;
+  "delete_routine": DeleteRoutineParams;
   "detect_patterns": DetectPatternsParams;
   "disconnect_provider": DisconnectProviderParams;
   "discover_routes": DiscoverRoutesParams;
@@ -2277,6 +2321,7 @@ export interface ToolParamsMap {
   "get_recipe_constraints": GetRecipeConstraintsParams;
   "get_recovery_metrics": GetRecoveryMetricsParams;
   "get_roster_overview": GetRosterOverviewParams;
+  "get_routine_findings": GetRoutineFindingsParams;
   "get_segment_history": GetSegmentHistoryParams;
   "get_sleep_sessions": GetSleepSessionsParams;
   "get_stats": GetStatsParams;
@@ -2288,6 +2333,7 @@ export interface ToolParamsMap {
   "import_provider_thresholds": ImportProviderThresholdsParams;
   "list_data_sources": ListDataSourcesParams;
   "list_recipes": ListRecipesParams;
+  "list_routines": ListRoutinesParams;
   "list_stretching_exercises": ListStretchingExercisesParams;
   "list_workout_templates": ListWorkoutTemplatesParams;
   "list_yoga_poses": ListYogaPosesParams;
@@ -2309,6 +2355,7 @@ export interface ToolParamsMap {
   "set_goal": SetGoalParams;
   "set_physiology": SetPhysiologyParams;
   "set_preferred_calendar": SetPreferredCalendarParams;
+  "set_routine_state": SetRoutineStateParams;
   "suggest_goals": SuggestGoalsParams;
   "suggest_rest_day": SuggestRestDayParams;
   "suggest_stretches_for_activity": SuggestStretchesForActivityParams;

@@ -78,7 +78,9 @@ use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::messaging_ingress::block_render::render_reply;
 use pierre_mcp_server::services::messaging_ingress::surface::messaging_surface_request;
 use pierre_providers::ai_scope::{self, Provenance};
-use pierre_services::user_routines::{self, About, Change, Owner, RoutineScheduler, Written};
+use pierre_services::user_routines::{
+    self, About, Change, ChangeOrigin, Owner, RoutineScheduler, Written,
+};
 use pierre_test_support::delegation::{add_group_member, create_coached_group, create_group_agent};
 use serde_json::json;
 use uuid::Uuid;
@@ -1076,9 +1078,17 @@ async fn confirm_at_three_active_answers_the_limit_and_keeps_the_draft() {
         paused: Some(true),
         ..Change::default()
     };
-    user_routines::change(repos, None, resolved, held[0].id, &pause, Timestamp::now())
-        .await
-        .unwrap();
+    user_routines::change(
+        repos,
+        None,
+        resolved,
+        held[0].id,
+        &pause,
+        ChangeOrigin::Dravr,
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
     let answer = press(&desk, &owner, &reply.confirm()).await;
     assert!(
         answer.starts_with(&format!("[{KEY_ROUTINES_CARD_CONFIRMED}]")),
@@ -1166,7 +1176,7 @@ async fn confirming_a_change_to_a_deleted_routine_says_it_is_gone() {
     let resolved = Owner::resolve(repos, owner.user, owner.tenant)
         .await
         .unwrap();
-    user_routines::remove(repos, resolved, legs.id)
+    user_routines::remove(repos, resolved, legs.id, ChangeOrigin::Dravr)
         .await
         .unwrap();
 

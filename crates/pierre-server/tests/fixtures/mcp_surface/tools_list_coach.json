@@ -5111,6 +5111,54 @@
       }
     },
     {
+      "name": "delete_routine",
+      "description": "Delete one routine the person built with Dravr, with its run history. This cannot be undone: ask the person first. A built-in routine (the check-in, a human coach's morning brief) is paused with `set_routine_state` instead.",
+      "inputSchema": {
+        "properties": {
+          "routine_id": {
+            "description": "The routine's `id`, as `list_routines` gives it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "routine_id"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `delete_routine` answers with.",
+        "properties": {
+          "deleted": {
+            "description": "Always true: a routine that could not be deleted is refused instead.",
+            "type": "boolean"
+          },
+          "routine_id": {
+            "description": "The id that was deleted.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "routine_id"
+        ],
+        "title": "DeleteRoutineResult",
+        "type": "object"
+      },
+      "annotations": {
+        "title": "Delete a routine",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "ai.dravr.vault/tool": {
+          "def_hash": "sha256:9f37c073b008f627315d1ef72a0cf50439df43f2bf4b5ea25d7dd47415ae8a4b"
+        }
+      }
+    },
+    {
       "name": "detect_patterns",
       "description": "Detect one training pattern per call: weekly schedule, hard/easy balance, volume progression or overtraining signs. Needs at least 3 activities.",
       "inputSchema": {
@@ -15972,6 +16020,231 @@
       }
     },
     {
+      "name": "get_routine_findings",
+      "description": "What this person's routines did since `since` (default the last 24 hours, at most 7 days): each run and whether it posted in Dravr and, for a human coach, the athletes their morning brief listed and the reason. Dravr keeps no cursor: pass the `until` of your last call as the next `since`. A finding carries the reason, not the figures; read the athlete's training with the other tools. `left_out` counts athletes not covered: never infer who or why.",
+      "inputSchema": {
+        "properties": {
+          "since": {
+            "description": "Read runs after this RFC 3339 instant, for example 2026-12-01T07:00:00Z. Omit for the last 24 hours; at most 7 days back.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "outputSchema": {
+        "$defs": {
+          "AboutView": {
+            "description": "Whom a routine is about, as a list says it: never who.",
+            "oneOf": [
+              {
+                "const": "me",
+                "description": "The person themselves.",
+                "type": "string"
+              },
+              {
+                "const": "athlete",
+                "description": "One athlete a human coach coaches. The athlete is not named.",
+                "type": "string"
+              },
+              {
+                "const": "roster",
+                "description": "Every athlete a human coach coaches.",
+                "type": "string"
+              }
+            ]
+          },
+          "Evidence": {
+            "description": "Whether what a run found is kept with it.",
+            "oneOf": [
+              {
+                "const": "not_stored",
+                "description": "The figures behind a finding are not stored with it: read the\nathlete's training with the other tools, never state one from here.",
+                "type": "string"
+              }
+            ]
+          },
+          "OutsideOutcome": {
+            "description": "What one run did, as an AI tool outside Dravr is told.",
+            "oneOf": [
+              {
+                "const": "posted",
+                "description": "It posted: the reply is in the person's Dravr conversation.",
+                "type": "string"
+              },
+              {
+                "const": "nothing_posted",
+                "description": "It ran and posted nothing. Never a statement about why.",
+                "type": "string"
+              },
+              {
+                "const": "held",
+                "description": "The person's own gates held it: quiet hours, a conversation under\nway, the daily cap.",
+                "type": "string"
+              }
+            ]
+          },
+          "RoutineFinding": {
+            "description": "One athlete a human coach's morning brief listed.",
+            "properties": {
+              "athlete": {
+                "description": "The athlete's roster name: what the other tools take as `athlete`.",
+                "type": "string"
+              },
+              "handled": {
+                "description": "Their human coach has since marked them Handled or opened them in Dravr.",
+                "type": "boolean"
+              },
+              "listed_at": {
+                "description": "When they were listed (RFC 3339).",
+                "type": "string"
+              },
+              "reason": {
+                "description": "Why they were listed, as a stable code.",
+                "type": "string"
+              },
+              "routine_id": {
+                "description": "The routine whose run listed them.",
+                "type": "string"
+              },
+              "what": {
+                "description": "What the code means. It carries no figure.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "routine_id",
+              "athlete",
+              "reason",
+              "what",
+              "listed_at",
+              "handled"
+            ],
+            "type": "object"
+          },
+          "RoutineRunView": {
+            "description": "One run of a routine.",
+            "properties": {
+              "about": {
+                "$ref": "#/$defs/AboutView",
+                "description": "Whom it is about. Never who."
+              },
+              "kind": {
+                "description": "`check_in`, `morning_brief` or `custom`.",
+                "type": "string"
+              },
+              "outcome": {
+                "$ref": "#/$defs/OutsideOutcome",
+                "description": "What it did. `posted` means the reply is in the person's Dravr\nconversation; it is not served here."
+              },
+              "ran_at": {
+                "description": "When it ran (RFC 3339).",
+                "type": "string"
+              },
+              "routine_id": {
+                "description": "The routine that ran, as `list_routines` names it.",
+                "type": "string"
+              },
+              "title": {
+                "description": "What the person calls it; absent for a built-in.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "routine_id",
+              "kind",
+              "title",
+              "about",
+              "ran_at",
+              "outcome"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `get_routine_findings` answers with.",
+        "properties": {
+          "clamped": {
+            "description": "True when the call asked for further back than 7 days.",
+            "type": "boolean"
+          },
+          "evidence": {
+            "$ref": "#/$defs/Evidence",
+            "description": "The figures behind a run or a finding are not stored with it."
+          },
+          "findings": {
+            "description": "For a human coach: the athletes their morning brief listed, newest\nfirst. Absent for anyone else.",
+            "items": {
+              "$ref": "#/$defs/RoutineFinding"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "left_out": {
+            "description": "For a human coach: how many athletes these findings do not cover, at\nmost. Never infer who or why. Absent for anyone else.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "note": {
+            "description": "What to say about `left_out`; present when it is above zero.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runs": {
+            "description": "The runs in the window, newest first.",
+            "items": {
+              "$ref": "#/$defs/RoutineRunView"
+            },
+            "type": "array"
+          },
+          "since": {
+            "description": "The start of the window read (RFC 3339): runs after it.",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "True when the window held more runs or findings than one call\nreturns.",
+            "type": "boolean"
+          },
+          "until": {
+            "description": "When this was answered (RFC 3339): pass it as the next `since`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "clamped",
+          "runs",
+          "evidence",
+          "truncated"
+        ],
+        "title": "RoutineFindingsResult",
+        "type": "object"
+      },
+      "annotations": {
+        "title": "Get routine findings",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "ai.dravr.vault/tool": {
+          "def_hash": "sha256:0cd615339341d1eccc7ba9f03dd6930fa85dc8f94ff2e11dbc5d93ccb4bec531"
+        }
+      }
+    },
+    {
       "name": "get_segment_history",
       "description": "A segment's efforts (a named climb or road stretch) in a window, each with its activity; summary has every effort's count per year and best time; efforts lists 50 at most (best, ranked, newest). coverage.window.total counts the window's activities, returned those whose segments were read; when incomplete, say how many were read, not a final count or best.",
       "inputSchema": {
@@ -24581,6 +24854,297 @@
       "_meta": {
         "ai.dravr.vault/tool": {
           "def_hash": "sha256:0d0b302132ed99eed855ec8d153e6042c52025d419297c5536879e59acbfaa46"
+        }
+      }
+    },
+    {
+      "name": "list_routines",
+      "description": "List this person's Dravr routines: what Dravr does on its own, on a schedule or after an activity, with each one's state, schedule, instruction and last run. Routines are created and reworded only inside Dravr: `how_to_create` says how, so relay it when asked to add or change one. Pause or resume with `set_routine_state`; delete with `delete_routine`.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "outputSchema": {
+        "$defs": {
+          "AboutView": {
+            "description": "Whom a routine is about, as a list says it: never who.",
+            "oneOf": [
+              {
+                "const": "me",
+                "description": "The person themselves.",
+                "type": "string"
+              },
+              {
+                "const": "athlete",
+                "description": "One athlete a human coach coaches. The athlete is not named.",
+                "type": "string"
+              },
+              {
+                "const": "roster",
+                "description": "Every athlete a human coach coaches.",
+                "type": "string"
+              }
+            ]
+          },
+          "OutsideOutcome": {
+            "description": "What one run did, as an AI tool outside Dravr is told.",
+            "oneOf": [
+              {
+                "const": "posted",
+                "description": "It posted: the reply is in the person's Dravr conversation.",
+                "type": "string"
+              },
+              {
+                "const": "nothing_posted",
+                "description": "It ran and posted nothing. Never a statement about why.",
+                "type": "string"
+              },
+              {
+                "const": "held",
+                "description": "The person's own gates held it: quiet hours, a conversation under\nway, the daily cap.",
+                "type": "string"
+              }
+            ]
+          },
+          "RoutineView": {
+            "description": "One routine, as an AI tool outside Dravr is shown it.",
+            "properties": {
+              "about": {
+                "$ref": "#/$defs/AboutView",
+                "description": "Whom it is about. A routine about one athlete never says who."
+              },
+              "can_delete": {
+                "description": "`delete_routine` can delete it; a built-in is paused instead.",
+                "type": "boolean"
+              },
+              "can_pause": {
+                "description": "`set_routine_state` can pause it.",
+                "type": "boolean"
+              },
+              "can_resume": {
+                "description": "`set_routine_state` can resume it.",
+                "type": "boolean"
+              },
+              "days": {
+                "description": "The days it fires on, Monday first; none for a routine an activity\nfires and for a paused check-in.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "event_min_minutes": {
+                "description": "The shortest activity that fires it, in minutes moved; absent for any\nand for a scheduled routine.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "event_sport": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SportFamily"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The sport of the activities that fire it; absent for any sport and\nfor a scheduled routine."
+              },
+              "hour": {
+                "description": "The hour of the person's clock it fires at; absent when it has no\nschedule.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "id": {
+                "description": "The routine's id: what `set_routine_state` and `delete_routine` take.",
+                "type": "string"
+              },
+              "instruction": {
+                "description": "What a routine built with Dravr runs, in its owner's words; absent\nfor a built-in.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "description": "`check_in`, `morning_brief` (a human coach's), or `custom` for one\nthe person built with Dravr.",
+                "type": "string"
+              },
+              "last_run_at": {
+                "description": "When it last ran (RFC 3339); absent before its first run.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_run_outcome": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/OutsideOutcome"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What that run did; absent before its first run."
+              },
+              "next_run": {
+                "description": "When it fires next (RFC 3339); absent while paused and for a routine\nan activity fires.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "$ref": "#/$defs/StateView",
+                "description": "Whether it fires."
+              },
+              "title": {
+                "description": "What the person calls it; absent for a built-in.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "trigger": {
+                "$ref": "#/$defs/TriggerView",
+                "description": "What makes it fire."
+              },
+              "zone": {
+                "description": "The IANA zone that hour is read on.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "about",
+              "state",
+              "trigger",
+              "days",
+              "hour",
+              "zone",
+              "event_sport",
+              "event_min_minutes",
+              "instruction",
+              "next_run",
+              "last_run_at",
+              "last_run_outcome",
+              "can_pause",
+              "can_resume",
+              "can_delete"
+            ],
+            "type": "object"
+          },
+          "SportFamily": {
+            "description": "The family a session belongs to, for questions that care whether an\nathlete trains one discipline or several — not for anything that needs\nthe discipline itself.\n\nVirtual and terrain variants fold into their family: a trainer ride is\ncycling, a trail run is running. Everything without a family of its own\n— walking, hiking, gym work, snow sports — is `Other`, so a runner who\nalso hikes is still single-sport.",
+            "oneOf": [
+              {
+                "const": "running",
+                "description": "Running, on any surface, real or virtual.",
+                "type": "string"
+              },
+              {
+                "const": "cycling",
+                "description": "Cycling, on any bike, real or virtual.",
+                "type": "string"
+              },
+              {
+                "const": "swimming",
+                "description": "Swimming.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "Anything without a family of its own.",
+                "type": "string"
+              }
+            ]
+          },
+          "StateView": {
+            "description": "Whether a routine fires.",
+            "oneOf": [
+              {
+                "const": "active",
+                "description": "It fires on its trigger.",
+                "type": "string"
+              },
+              {
+                "const": "paused",
+                "description": "It does not fire until resumed.",
+                "type": "string"
+              }
+            ]
+          },
+          "TriggerView": {
+            "description": "What makes a routine fire.",
+            "oneOf": [
+              {
+                "const": "schedule",
+                "description": "Days of the week at an hour of the person's clock.",
+                "type": "string"
+              },
+              {
+                "const": "activity",
+                "description": "Each activity the person syncs that its filter lets through.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "What `list_routines` answers with.",
+        "properties": {
+          "active_custom": {
+            "description": "How many routines built with Dravr are active.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "how_to_create": {
+            "description": "How a routine is added or changed: only inside Dravr. Relay it when\nthe person asks for either.",
+            "type": "string"
+          },
+          "max_active_custom": {
+            "description": "The most that may be active at once.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "routines": {
+            "description": "The person's routines: the built-ins first, then what they built with\nDravr, oldest first.",
+            "items": {
+              "$ref": "#/$defs/RoutineView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "routines",
+          "active_custom",
+          "max_active_custom",
+          "how_to_create"
+        ],
+        "title": "ListRoutinesResult",
+        "type": "object"
+      },
+      "annotations": {
+        "title": "List routines",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "ai.dravr.vault/tool": {
+          "def_hash": "sha256:4644675ac229adea7db1139cec672c1ae27d8dbe4305aaa316043d3629802232"
         }
       }
     },
@@ -35734,6 +36298,275 @@
       "_meta": {
         "ai.dravr.vault/tool": {
           "def_hash": "sha256:a093686a57f7ed83882d9d14669e8965d93f70e5f72248666785922fcacf76fb"
+        }
+      }
+    },
+    {
+      "name": "set_routine_state",
+      "description": "Pause or resume one routine, by the `id` `list_routines` gives. It changes nothing else: a routine's wording, days and hour are changed only inside Dravr. At most 3 routines built with Dravr may be active at once.",
+      "inputSchema": {
+        "properties": {
+          "routine_id": {
+            "description": "The routine's `id`, as `list_routines` gives it.",
+            "type": "string"
+          },
+          "state": {
+            "description": "Exactly `paused` to pause the routine, or `active` to resume it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "routine_id",
+          "state"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "$defs": {
+          "AboutView": {
+            "description": "Whom a routine is about, as a list says it: never who.",
+            "oneOf": [
+              {
+                "const": "me",
+                "description": "The person themselves.",
+                "type": "string"
+              },
+              {
+                "const": "athlete",
+                "description": "One athlete a human coach coaches. The athlete is not named.",
+                "type": "string"
+              },
+              {
+                "const": "roster",
+                "description": "Every athlete a human coach coaches.",
+                "type": "string"
+              }
+            ]
+          },
+          "OutsideOutcome": {
+            "description": "What one run did, as an AI tool outside Dravr is told.",
+            "oneOf": [
+              {
+                "const": "posted",
+                "description": "It posted: the reply is in the person's Dravr conversation.",
+                "type": "string"
+              },
+              {
+                "const": "nothing_posted",
+                "description": "It ran and posted nothing. Never a statement about why.",
+                "type": "string"
+              },
+              {
+                "const": "held",
+                "description": "The person's own gates held it: quiet hours, a conversation under\nway, the daily cap.",
+                "type": "string"
+              }
+            ]
+          },
+          "SportFamily": {
+            "description": "The family a session belongs to, for questions that care whether an\nathlete trains one discipline or several — not for anything that needs\nthe discipline itself.\n\nVirtual and terrain variants fold into their family: a trainer ride is\ncycling, a trail run is running. Everything without a family of its own\n— walking, hiking, gym work, snow sports — is `Other`, so a runner who\nalso hikes is still single-sport.",
+            "oneOf": [
+              {
+                "const": "running",
+                "description": "Running, on any surface, real or virtual.",
+                "type": "string"
+              },
+              {
+                "const": "cycling",
+                "description": "Cycling, on any bike, real or virtual.",
+                "type": "string"
+              },
+              {
+                "const": "swimming",
+                "description": "Swimming.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "Anything without a family of its own.",
+                "type": "string"
+              }
+            ]
+          },
+          "StateView": {
+            "description": "Whether a routine fires.",
+            "oneOf": [
+              {
+                "const": "active",
+                "description": "It fires on its trigger.",
+                "type": "string"
+              },
+              {
+                "const": "paused",
+                "description": "It does not fire until resumed.",
+                "type": "string"
+              }
+            ]
+          },
+          "TriggerView": {
+            "description": "What makes a routine fire.",
+            "oneOf": [
+              {
+                "const": "schedule",
+                "description": "Days of the week at an hour of the person's clock.",
+                "type": "string"
+              },
+              {
+                "const": "activity",
+                "description": "Each activity the person syncs that its filter lets through.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One routine, as an AI tool outside Dravr is shown it.",
+        "properties": {
+          "about": {
+            "$ref": "#/$defs/AboutView",
+            "description": "Whom it is about. A routine about one athlete never says who."
+          },
+          "can_delete": {
+            "description": "`delete_routine` can delete it; a built-in is paused instead.",
+            "type": "boolean"
+          },
+          "can_pause": {
+            "description": "`set_routine_state` can pause it.",
+            "type": "boolean"
+          },
+          "can_resume": {
+            "description": "`set_routine_state` can resume it.",
+            "type": "boolean"
+          },
+          "days": {
+            "description": "The days it fires on, Monday first; none for a routine an activity\nfires and for a paused check-in.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "event_min_minutes": {
+            "description": "The shortest activity that fires it, in minutes moved; absent for any\nand for a scheduled routine.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "event_sport": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SportFamily"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sport of the activities that fire it; absent for any sport and\nfor a scheduled routine."
+          },
+          "hour": {
+            "description": "The hour of the person's clock it fires at; absent when it has no\nschedule.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The routine's id: what `set_routine_state` and `delete_routine` take.",
+            "type": "string"
+          },
+          "instruction": {
+            "description": "What a routine built with Dravr runs, in its owner's words; absent\nfor a built-in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`check_in`, `morning_brief` (a human coach's), or `custom` for one\nthe person built with Dravr.",
+            "type": "string"
+          },
+          "last_run_at": {
+            "description": "When it last ran (RFC 3339); absent before its first run.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_run_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OutsideOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What that run did; absent before its first run."
+          },
+          "next_run": {
+            "description": "When it fires next (RFC 3339); absent while paused and for a routine\nan activity fires.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/$defs/StateView",
+            "description": "Whether it fires."
+          },
+          "title": {
+            "description": "What the person calls it; absent for a built-in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trigger": {
+            "$ref": "#/$defs/TriggerView",
+            "description": "What makes it fire."
+          },
+          "zone": {
+            "description": "The IANA zone that hour is read on.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "about",
+          "state",
+          "trigger",
+          "days",
+          "hour",
+          "zone",
+          "event_sport",
+          "event_min_minutes",
+          "instruction",
+          "next_run",
+          "last_run_at",
+          "last_run_outcome",
+          "can_pause",
+          "can_resume",
+          "can_delete"
+        ],
+        "title": "RoutineView",
+        "type": "object"
+      },
+      "annotations": {
+        "title": "Pause or resume a routine",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "ai.dravr.vault/tool": {
+          "def_hash": "sha256:58ceeaa438099884b3ee8c4db1bb5d07d988a82055d3b048f62b2fc104f5b71d"
         }
       }
     },

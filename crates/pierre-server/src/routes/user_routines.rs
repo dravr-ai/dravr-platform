@@ -80,10 +80,10 @@ use dravr_tronc::dates::{Timestamp, Weekday, Zone};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::check_in::CHECK_IN_HOUR;
 use pierre_core::models::{
-    ActivityFilter, CheckInCadence, DraftRefusal, Routine, RoutineKind, RoutineScope, RoutineState,
-    RoutineTrigger, RunOutcome, Schedule, SportFamily, Weekdays, BASELINE_NUDGE_HOUR,
-    EVENT_MIN_MINUTES, INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR,
-    NO_WAKE_BEFORE_HOUR, TITLE_MAX_CHARS,
+    ActivityFilter, DraftRefusal, Routine, RoutineKind, RoutineScope, RoutineState, RoutineTrigger,
+    RunOutcome, Schedule, SportFamily, Weekdays, BASELINE_NUDGE_HOUR, EVENT_MIN_MINUTES,
+    INSTRUCTION_CHARS, MAX_ACTIVE_CUSTOM_ROUTINES, MORNING_BRIEF_HOUR, NO_WAKE_BEFORE_HOUR,
+    TITLE_MAX_CHARS,
 };
 use pierre_database::RepositoryRegistry;
 use pierre_middleware::extractors::AuthenticatedUser;
@@ -91,15 +91,14 @@ use pierre_runtime_context::require_tenant;
 use pierre_services::coach_sharing::self_coached;
 use pierre_services::coached_athlete::on_roster;
 use pierre_services::user_routines::{
-    self, Change, Listed, Owner, Removed, RoutineScheduler, Written,
+    self, BuiltinChange, BuiltinRoutines, Change, ChangeOrigin, Listed, Owner, Removed,
+    RoutineScheduler, Written,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tracing::info;
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
-use crate::routes::check_in::store_cadence;
 use crate::routes::coach_brief::{change_brief, BriefChange};
 
 /// A day of the week, as the wire spells it.
@@ -603,6 +602,7 @@ async fn handle_update(
         owner,
         id,
         &change,
+        ChangeOrigin::Dravr,
         Timestamp::now(),
     )
     .await?;
@@ -628,7 +628,9 @@ async fn handle_remove(
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<RoutineRemoval>> {
     let owner = owner_of(&resources, &auth).await?;
-    match user_routines::remove(&resources.common.repos, owner, id).await? {
+    let removed =
+        user_routines::remove(&resources.common.repos, owner, id, ChangeOrigin::Dravr).await?;
+    match removed {
         Removed::Deleted => Ok(Json(RoutineRemoval {
             removed: true,
             routine: None,
@@ -682,7 +684,7 @@ async fn change_builtin(
                 reasons_off: None,
                 muted: None,
             };
-            change_brief(resources, routine, &change).await
+            change_brief(resources, routine, &change, ChangeOrigin::Dravr).await
         }
         RoutineKind::CheckIn => {
             if update.names_custom_setting(false) {
@@ -710,52 +712,17 @@ async fn change_builtin(
     }
 }
 
-/// Pause the built-in `routine` through the setting it encodes: the brief's
-/// own change, or a check-in cadence of `off`. The routine as it now stands.
+/// Pause the built-in `routine` through the setting it encodes
+/// ([`BuiltinRoutines::set_paused`], the path an AI tool its owner connected
+/// pauses it by too). The routine as it now stands.
 async fn pause_builtin(resources: &ServerContext, routine: &Routine) -> AppResult<Routine> {
-    if routine.state == RoutineState::Paused {
-        return Ok(routine.clone());
-    }
-    match routine.kind {
-        RoutineKind::MorningBrief => {
-            let pause = BriefChange {
-                paused: Some(true),
-                hour: None,
-                reasons_off: None,
-                muted: None,
-            };
-            change_brief(resources, routine, &pause).await
-        }
-        RoutineKind::CheckIn => {
-            store_cadence(
-                resources,
-                routine.tenant_id,
-                routine.owner_user_id,
-                CheckInCadence::Off,
-            )
-            .await?;
-            info!(
-                target: "notify",
-                event = "routine.paused",
-                user_id = %routine.owner_user_id,
-                tenant_id = %routine.tenant_id,
-                kind = routine.kind.as_str(),
-                paused = true,
-                "routine paused or resumed"
-            );
-            resources
-                .common
-                .repos
-                .routines
-                .routine(routine.tenant_id, routine.id)
-                .await?
-                .ok_or_else(|| AppError::not_found("Routine"))
-        }
-        RoutineKind::Custom
-        | RoutineKind::ActivityLanded
-        | RoutineKind::BaselineNudge
-        | RoutineKind::GroupDigest
-        | RoutineKind::CommitmentVerdict => Err(AppError::not_found("Routine")),
+    match resources
+        .set_paused(routine, true, ChangeOrigin::Dravr)
+        .await?
+    {
+        BuiltinChange::Done(paused) => Ok(*paused),
+        // Only a resume is sent to the cadence.
+        BuiltinChange::UseCheckInCadence => Err(use_check_in_cadence()),
     }
 }
 

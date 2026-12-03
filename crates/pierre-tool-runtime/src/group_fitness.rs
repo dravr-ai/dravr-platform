@@ -75,7 +75,7 @@ const RECENT_ACTIVITIES_LIMIT: usize = 12;
 /// 76%, of it and band a daily rider as deep fatigue. A member whose load
 /// changed within the fetched window is still read through the 1/N daily
 /// update from that seed.
-const TRAINING_LOAD_LOOKBACK_DAYS: i64 = 60;
+pub const TRAINING_LOAD_LOOKBACK_DAYS: i64 = 60;
 
 // ══════════════════════════════════════════════════════════════
 // Activity fetch across every provider

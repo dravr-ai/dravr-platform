@@ -19,7 +19,7 @@ use pierre_core::usage_log::{self, LimitHit};
 use pierre_database::repositories::{
     is_routine_draft, ClaimOutcome, ROUTINE_BASELINE_DRAFT_ACTION, ROUTINE_CHANGE_OFFER_ACTION,
 };
-use pierre_services::user_routines::{self, Change, Owner, Written};
+use pierre_services::user_routines::{self, Change, ChangeOrigin, Owner, Written};
 use tracing::info;
 use uuid::Uuid;
 
@@ -221,7 +221,16 @@ async fn confirm(
                 asks: Some(draft.asks),
                 ..Change::default()
             };
-            user_routines::change(repos, scheduler, owner, id, &change, now).await?
+            user_routines::change(
+                repos,
+                scheduler,
+                owner,
+                id,
+                &change,
+                ChangeOrigin::Dravr,
+                now,
+            )
+            .await?
         }
     };
     let routine = match written {

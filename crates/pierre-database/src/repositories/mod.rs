@@ -471,7 +471,9 @@ pub use routine_consent::{
     CONSENT_SOURCE_CARD, CONSENT_SOURCE_CHAT_CARD, CONSENT_SOURCE_RECONCILE,
     CONSENT_SOURCE_SETTINGS,
 };
-pub use routine_runs::{ListedItem, NewRoutineRun, RoutineRunRepository};
+pub use routine_runs::{
+    HeldAtListing, ListedAthlete, ListedItem, NewRoutineRun, RoutineRunRepository, RunWithItems,
+};
 pub use routines::{
     Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NewGroupRoutine, NextFiring,
     RoutineChange, RoutineRepository,

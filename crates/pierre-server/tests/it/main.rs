@@ -856,6 +856,7 @@ mod routine_engine_test;
 mod routine_event_test;
 mod routine_group_digest_test;
 mod routine_group_scope_migration_test;
+mod routine_mcp_test;
 mod routine_repository_custom_test;
 mod routine_unknown_rows_test;
 mod rs256_integration_test;

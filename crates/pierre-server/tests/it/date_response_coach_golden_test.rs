@@ -706,3 +706,84 @@ async fn the_roster_tool_over_mcp_shows_no_member_who_did_not_allow_it_and_no_da
     );
     assert_eq!(dates_in(&envelope), table(&[]), "{envelope}");
 }
+
+/// What a person's routines did reaches the model they connected as instants
+/// in UTC with an offset: the window's two ends and each run, to the
+/// fraction the run was recorded with (carnet#1794). `until` is a reading of
+/// now, which the caller passes back as its next `since`.
+#[cfg(feature = "client-messaging")]
+#[tokio::test]
+async fn routine_findings_date_the_window_and_each_run_in_utc() {
+    use pierre_core::models::{CustomDraft, LeftOut, RoutineScope, RunOutcome, Weekdays};
+    use pierre_database::repositories::NewRoutineRun;
+    use pierre_services::user_routines::{self, About, Owner, Written};
+
+    on_the_clock(|| async {
+        let res = common::create_test_server_resources().await.unwrap();
+        let today = Today::read();
+        let tag = Uuid::new_v4();
+        let robin = person(&res, &format!("robin-{tag}@example.com"), "Robin").await;
+        let repos = &res.common.repos;
+        let draft = CustomDraft::try_new(
+            Weekdays::EVERY_DAY,
+            7,
+            "Ask me how my legs feel before I look at the plan.",
+            Some("Legs check"),
+            RoutineScope::Me,
+            true,
+        )
+        .unwrap();
+        let owner = Owner::resolve(repos, robin.id, robin.tenant).await.unwrap();
+        let created = user_routines::create(
+            repos,
+            None,
+            owner,
+            &draft,
+            About::Me,
+            instant("2026-11-01T00:00:00"),
+        )
+        .await
+        .unwrap();
+        let Written::Done(routine) = created else {
+            panic!("the routine was not created: {created:?}");
+        };
+        let [ran_on, since_on] = [1, 3].map(|back| shifted(today.utc, -back));
+        let ran_at = instant(&format!("{ran_on}T07:00:03.250"));
+        repos
+            .routine_runs
+            .record_run(&NewRoutineRun {
+                routine: &routine,
+                slot: ran_at,
+                ran_at,
+                outcome: RunOutcome::Posted,
+                items: &[],
+                left_out: LeftOut::default(),
+            })
+            .await
+            .unwrap();
+        let as_robin = Athlete {
+            user_id: robin.id,
+            tenant: robin.tenant,
+            token: String::new(),
+        };
+
+        let findings = tool_payload(
+            &res,
+            &as_robin,
+            "get_routine_findings",
+            json!({ "since": format!("{since_on}T00:00:00Z") }),
+        )
+        .await;
+
+        assert_eq!(
+            dates_in_stamped(&findings, &["/until"]),
+            rows(owned(&[
+                ("/since", format!("{since_on}T00:00:00+00:00")),
+                ("/until", "dddd-dd-ddTdd:dd:dd.f+dd:dd".to_owned()),
+                ("/runs/0/ran_at", format!("{ran_on}T07:00:03.250+00:00")),
+            ])),
+            "{findings}"
+        );
+    })
+    .await;
+}
