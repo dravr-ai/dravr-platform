@@ -1257,10 +1257,11 @@ jobs:
           REGION="${{ vars.GCP_DEV_CLOUD_RUN_REGION }}"
           SERVICE="${{ vars.GCP_DEV_SERVICE_NAME }}"
 
-          JOBS="seed-bootstrap seed-coaches seed-mobility"
-          if [ "${{ vars.ENABLE_SYNTHETIC_SEED }}" = "true" ]; then
-            JOBS="$JOBS seed-synthetic"
-          fi
+          # seed-synthetic is re-imaged even when ENABLE_SYNTHETIC_SEED is off
+          # (only its execution is gated): a job left on an old digest loses it
+          # to the dravr-images cleanup policy, and Cloud Run then refuses every
+          # Terraform update to the job (carnet#1975).
+          JOBS="seed-bootstrap seed-coaches seed-mobility seed-synthetic"
 
           # sciotte-login-canary-job runs pierre-cli's canary on a schedule
           # (dravr-chantier infra/environments/dev/sciotte_login_canary.tf) and ships with the
