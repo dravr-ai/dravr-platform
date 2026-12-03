@@ -154,7 +154,7 @@ async fn no_location_reads_the_top_place_rounded_and_its_daylight_there() {
         asked: Mutex::new(Vec::new()),
     };
     let args = json!({ "timestamp": "2026-11-21T14:00:00Z" });
-    let answer = forecast_at_place(&provider, &args, &Zone::utc(), chosen)
+    let answer = forecast_at_place(&provider, &args, &Zone::utc(), chosen.clone())
         .await
         .unwrap();
     assert!(
@@ -189,6 +189,40 @@ async fn no_location_reads_the_top_place_rounded_and_its_daylight_there() {
         answer.content["daylight"]["sunset"],
         json!(sunset.to_rfc3339()),
         "bug: the daylight must be computed at the rounded pair the vendor was asked for"
+    );
+
+    // A plan's hours at the default place: one answer, the place named once,
+    // every hour read at the rounded centroid.
+    let batch = RecordingProvider {
+        asked: Mutex::new(Vec::new()),
+    };
+    let args = json!({ "timestamps": ["2026-11-21T14:00:00Z", "2026-11-22T14:00:00Z"] });
+    let answer = forecast_at_place(&batch, &args, &Zone::utc(), chosen)
+        .await
+        .unwrap();
+    assert!(
+        !answer.is_error,
+        "bug: the batch must answer: {:#}",
+        answer.content
+    );
+    assert_eq!(
+        answer.content["default_place"]["id"],
+        json!(top.id),
+        "bug: a batch names the place used once"
+    );
+    let hours = answer.content["forecasts"]
+        .as_array()
+        .expect("bug: a timestamps call answers with forecasts");
+    assert_eq!(hours.len(), 2, "bug: one entry per hour asked");
+    assert!(
+        batch
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|q| q.latitude.to_bits() == 45.51_f64.to_bits()
+                && q.longitude.to_bits() == (-73.57_f64).to_bits()),
+        "bug: every hour of a batch is read at the rounded centroid, never the point"
     );
 }
 

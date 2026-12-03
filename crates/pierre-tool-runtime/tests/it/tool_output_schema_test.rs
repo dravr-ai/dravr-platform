@@ -20,7 +20,7 @@
 use dravr_cageux::nutrition_calculator::TrainingDayLoad;
 use dravr_meteo::{
     DummyWeatherProvider, GeocodeError, Geocoded, Geocoder, Place, PlaceQuery, WeatherError,
-    WeatherProvider, WeatherQuery, WeatherSample,
+    WeatherProvider, WeatherQuery, WeatherSample, MAX_PLACE_CHARS, MAX_TIMESTAMPS,
 };
 use dravr_tronc::dates::CivilDate;
 use dravr_tronc::dates::Timestamp;
@@ -3935,13 +3935,263 @@ impl WeatherProvider for RecordingProvider {
     }
 }
 
+/// Counts the batches and the single lookups it is asked, answering each hour
+/// with its UTC hour as the temperature and failing hour 23.
+#[derive(Default)]
+struct BatchCountingProvider {
+    batches: Mutex<Vec<usize>>,
+    singles: Mutex<usize>,
+}
+
+#[async_trait::async_trait]
+impl WeatherProvider for BatchCountingProvider {
+    async fn weather_at(&self, query: WeatherQuery) -> Result<WeatherSample, WeatherError> {
+        *self.singles.lock().unwrap() += 1;
+        let hour = query.timestamp.utc_time().hour();
+        if hour == 23 {
+            return Err(WeatherError::DataUnavailable);
+        }
+        Ok(WeatherSample {
+            temperature_celsius: f32::from(u8::try_from(hour).unwrap()),
+            humidity_percentage: None,
+            wind_speed_kmh: None,
+            conditions: "rain".to_owned(),
+        })
+    }
+
+    async fn weather_at_many(
+        &self,
+        queries: &[WeatherQuery],
+    ) -> Vec<Result<WeatherSample, WeatherError>> {
+        self.batches.lock().unwrap().push(queries.len());
+        let mut out = Vec::new();
+        for query in queries {
+            out.push(self.weather_at(*query).await);
+        }
+        *self.singles.lock().unwrap() -= queries.len();
+        out
+    }
+
+    fn name(&self) -> &'static str {
+        "batch-counting"
+    }
+}
+
+#[tokio::test]
+async fn a_plan_of_nine_days_is_one_batch_and_validates() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<WeatherForecastResult>()).expect("compiles");
+    let provider = BatchCountingProvider::default();
+    let timestamps: Vec<String> = (4..=12)
+        .map(|day| format!("2026-12-{day:02}T09:00:00Z"))
+        .chain(["2026-12-12T23:00:00Z".to_owned()])
+        .collect();
+    let args = json!({ "latitude": 38.64, "longitude": 0.04, "timestamps": timestamps });
+
+    let result = forecast(
+        &provider,
+        &StubGeocoder,
+        &args,
+        &Zone::from_name("Europe/Madrid").unwrap(),
+    )
+    .await
+    .expect("renders");
+    assert!(
+        !result.is_error,
+        "bug: a plan's hours must be answered: {:#}",
+        result.content
+    );
+    assert_eq!(
+        *provider.batches.lock().unwrap(),
+        vec![10],
+        "bug: a plan's ten hours must reach the vendor as one batch"
+    );
+    assert_eq!(
+        *provider.singles.lock().unwrap(),
+        0,
+        "bug: no hour may be looked up outside the batch"
+    );
+
+    let content = &result.content;
+    assert!(
+        content.get("timestamp").is_none() && content.get("sample").is_none(),
+        "bug: a timestamps answer carries no single-hour fields: {content:#}"
+    );
+    assert!(
+        content.get("daylight").is_none(),
+        "bug: each hour carries its own daylight: {content:#}"
+    );
+    let forecasts = content["forecasts"].as_array().expect("forecasts");
+    assert_eq!(forecasts.len(), 10, "bug: one entry per hour asked");
+    assert_eq!(
+        forecasts[0]["timestamp"], "2026-12-04T09:00:00+00:00",
+        "bug: entries keep the order asked"
+    );
+    assert_eq!(
+        forecasts[0]["sample"]["temperature_celsius"], 9.0,
+        "bug: an entry carries its own hour's sample"
+    );
+    let sunset = forecasts[0]["daylight"]["sunset"].as_str().expect("sunset");
+    assert!(
+        sunset.ends_with("+01:00"),
+        "bug: an hour's sunset must read on the athlete's clock: {sunset}"
+    );
+    // An hour the vendor lacks is an entry error, not a failed call.
+    assert!(
+        forecasts[9].get("sample").is_none(),
+        "bug: an hour without data has no sample"
+    );
+    assert!(
+        forecasts[9]["error"]
+            .as_str()
+            .expect("bug: an hour without data says why")
+            .contains("no data"),
+        "bug: the entry error names the missing data: {:#}",
+        forecasts[9]
+    );
+    assert!(
+        validator.is_valid(content),
+        "bug: the batch answer must match the declared schema: {content:#}"
+    );
+}
+
+/// Fails every hour as the vendor's transport would, naming the hour.
+struct DownProvider;
+
+#[async_trait::async_trait]
+impl WeatherProvider for DownProvider {
+    async fn weather_at(&self, query: WeatherQuery) -> Result<WeatherSample, WeatherError> {
+        Err(WeatherError::Transport(format!(
+            "connection reset at {}",
+            query.timestamp.to_rfc3339()
+        )))
+    }
+
+    fn name(&self) -> &'static str {
+        "down"
+    }
+}
+
+#[tokio::test]
+async fn a_vendor_failure_in_a_batch_is_each_hours_error() {
+    let args = json!({
+        "latitude": 38.64,
+        "longitude": 0.04,
+        "timestamps": ["2026-12-04T09:00:00Z", "2026-12-05T09:00:00Z"],
+    });
+    let result = forecast(&DownProvider, &StubGeocoder, &args, &Zone::utc())
+        .await
+        .expect("renders");
+    assert!(
+        !result.is_error,
+        "bug: a batch answers even when every hour failed: {:#}",
+        result.content
+    );
+    let forecasts = result.content["forecasts"]
+        .as_array()
+        .expect("bug: a timestamps call answers with forecasts");
+    assert_eq!(forecasts.len(), 2, "bug: one entry per hour asked");
+    for hour in forecasts {
+        assert!(
+            hour.get("sample").is_none(),
+            "bug: a failed hour has no sample: {hour:#}"
+        );
+        assert_eq!(
+            hour["error"],
+            format!(
+                "HTTP transport error: connection reset at {}",
+                hour["timestamp"]
+                    .as_str()
+                    .expect("bug: an entry names its hour")
+            ),
+            "bug: a failed hour carries the vendor's error for that hour"
+        );
+    }
+}
+
+#[tokio::test]
+async fn timestamp_and_timestamps_together_are_refused() {
+    let args = json!({
+        "latitude": 38.64,
+        "longitude": 0.04,
+        "timestamp": "2026-12-04T09:00:00Z",
+        "timestamps": ["2026-12-05T09:00:00Z"],
+    });
+    let result = forecast(
+        &BatchCountingProvider::default(),
+        &StubGeocoder,
+        &args,
+        &Zone::utc(),
+    )
+    .await
+    .expect("renders");
+    assert!(result.is_error, "bug: both given must be refused");
+    assert!(
+        result.content["error"]
+            .as_str()
+            .expect("bug: a refusal carries an error")
+            .contains("not both"),
+        "bug: the refusal says why: {:#}",
+        result.content
+    );
+}
+
+#[tokio::test]
+async fn more_timestamps_than_meteos_bound_are_refused() {
+    // dravr-meteo's bound is answered in one batch; one more hour is refused.
+    let timestamps: Vec<String> = (0..MAX_TIMESTAMPS)
+        .map(|day| format!("2026-12-{:02}T09:00:00Z", day % 12 + 1))
+        .collect();
+    let args = json!({ "latitude": 38.64, "longitude": 0.04, "timestamps": timestamps });
+    let provider = BatchCountingProvider::default();
+    let result = forecast(&provider, &StubGeocoder, &args, &Zone::utc())
+        .await
+        .expect("renders");
+    assert!(
+        !result.is_error,
+        "bug: {MAX_TIMESTAMPS} hours is within the bound: {:#}",
+        result.content
+    );
+    assert_eq!(
+        *provider.batches.lock().unwrap(),
+        vec![MAX_TIMESTAMPS],
+        "bug: {MAX_TIMESTAMPS} hours go to the vendor as one batch"
+    );
+
+    let timestamps: Vec<String> = (0..=MAX_TIMESTAMPS)
+        .map(|hour| format!("2026-12-04T{:02}:00:00Z", hour % 24))
+        .collect();
+    let args = json!({ "latitude": 38.64, "longitude": 0.04, "timestamps": timestamps });
+    let result = forecast(
+        &BatchCountingProvider::default(),
+        &StubGeocoder,
+        &args,
+        &Zone::utc(),
+    )
+    .await
+    .expect("renders");
+    assert!(
+        result.is_error,
+        "bug: {} hours must be refused",
+        MAX_TIMESTAMPS + 1
+    );
+    assert!(
+        result.content["error"]
+            .as_str()
+            .expect("bug: a refusal carries an error")
+            .contains(&format!("1 to {MAX_TIMESTAMPS}")),
+        "bug: the refusal names the bound: {:#}",
+        result.content
+    );
+}
+
 #[test]
 fn the_forecast_takes_meteos_input_schema() {
     // One get_weather_forecast across the platform and dravr-meteo: an RFC
-    // 3339 timestamp, required, and a location given either as latitude and
-    // longitude or as a place name narrowed by an optional country code.
-    // Which of the two is checked at run time — a top-level oneOf would drop
-    // the tool from several LLM function-calling APIs.
+    // 3339 timestamp or a list of them, and a location given either as
+    // latitude and longitude or as a place name narrowed by an optional
+    // country code. Which of each is checked at run time — a top-level oneOf
+    // would drop the tool from several LLM function-calling APIs.
     let tool =
         <GetWeatherForecastTool as McpTool<dyn ToolRuntime>>::definition(&GetWeatherForecastTool);
     let schema = serde_json::to_value(&tool.input_schema).expect("serializes");
@@ -3959,16 +4209,41 @@ fn the_forecast_takes_meteos_input_schema() {
             "latitude",
             "longitude",
             "place",
-            "timestamp"
+            "timestamp",
+            "timestamps"
         ]
     );
-    assert_eq!(schema["required"], json!(["timestamp"]));
+    assert!(
+        schema.get("required").is_none(),
+        "bug: neither timestamp nor timestamps is required by the schema: {schema:#}"
+    );
+    assert_eq!(
+        schema["properties"]["timestamps"]["type"], "array",
+        "bug: timestamps is a list"
+    );
+    assert_eq!(
+        schema["properties"]["timestamps"]["maxItems"], MAX_TIMESTAMPS,
+        "bug: the schema states the bound dravr-meteo's parser enforces"
+    );
+    assert_eq!(
+        schema["properties"]["timestamps"]["items"]["format"], "date-time",
+        "bug: each of timestamps is an RFC 3339 instant"
+    );
+    assert!(
+        tool.description
+            .contains("one call with every session's hour"),
+        "bug: the description must ask for one call per plan: {}",
+        tool.description
+    );
     assert!(schema.get("oneOf").is_none() && schema.get("anyOf").is_none());
     assert_eq!(schema["properties"]["latitude"]["minimum"], -90.0);
     assert_eq!(schema["properties"]["longitude"]["maximum"], 180.0);
     assert_eq!(schema["properties"]["timestamp"]["format"], "date-time");
     assert_eq!(schema["properties"]["place"]["minLength"], 1);
-    assert_eq!(schema["properties"]["place"]["maxLength"], 200);
+    assert_eq!(
+        schema["properties"]["place"]["maxLength"], MAX_PLACE_CHARS,
+        "bug: the schema states the bound dravr-meteo's parser enforces"
+    );
     assert_eq!(
         schema["properties"]["country_code"]["pattern"],
         "^[A-Za-z]{2}$"
@@ -4020,6 +4295,11 @@ async fn a_forecast_answers_with_meteos_shape_plus_daylight_and_validates() {
         "bug: the sunrise must read on the athlete's clock: {sunrise}"
     );
     assert!(full.content["daylight"].get("polar").is_none());
+    assert!(
+        full.content.get("forecasts").is_none(),
+        "bug: a single timestamp answers in the single-sample shape: {:#}",
+        full.content
+    );
     assert!(full.content.get("default_place").is_none());
     // Coordinates were given: no place resolved, nothing to note.
     assert!(full.content.get("place").is_none());
@@ -4175,6 +4455,14 @@ async fn a_forecast_refuses_what_meteo_refuses() {
         (
             json!({ "place": "Chamonix", "timestamp": "2026-09-28" }),
             "timestamp must be RFC 3339",
+        ),
+        (
+            json!({ "place": "Chamonix", "timestamps": [] }),
+            "timestamps must be a list of 1 to 24 RFC 3339 instants",
+        ),
+        (
+            json!({ "place": "Chamonix", "timestamps": ["2026-09-28T07:00:00Z", "2026-09-29"] }),
+            "timestamps entry \"2026-09-29\" must be RFC 3339",
         ),
     ] {
         let result = forecast(&provider, &StubGeocoder, &args, &Zone::utc())

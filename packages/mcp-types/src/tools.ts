@@ -938,7 +938,7 @@ export interface GetTrainingPlanParams {
 
 
 /**
- * Forecast weather (temperature, humidity, wind, conditions) for the hour of a timestamp up to about 16 days ahead. Call it for every outdoor session you plan, a route included, at the session's hour. Give the location as latitude and longitude, or as a place name (optionally narrowed by country_code). For a place, the output names the town used and says when an ambiguous name took the top-ranked match. Omit the location for the athlete's most frequent training place (Dravr's own app and chats only). The output carries that day's sunrise and sunset, on the athlete's clock.
+ * Forecast weather (temperature, humidity, wind, conditions) for the hour of a timestamp up to about 16 days ahead. Call it for every outdoor session you plan, a route included, at the session's hour; for a plan, one call with every session's hour in timestamps (up to 24). Give the location as latitude and longitude, or as a place name (optionally narrowed by country_code). For a place, the output names the town used and says when an ambiguous name took the top-ranked match. Omit the location for the athlete's most frequent training place (Dravr's own app and chats only). The output carries that day's sunrise and sunset, on the athlete's clock, for each hour.
  */
 export interface GetWeatherForecastParams {
 
@@ -955,7 +955,10 @@ export interface GetWeatherForecastParams {
   place?: string;
 
   /** RFC 3339 instant within the next ~16 days */
-  timestamp: string;
+  timestamp?: string;
+
+  /** Several RFC 3339 instants at the same location, answered in one call — every session of a plan. Give this or timestamp, not both */
+  timestamps?: string[];
 }
 
 

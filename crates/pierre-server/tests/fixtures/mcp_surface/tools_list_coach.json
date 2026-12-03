@@ -21827,7 +21827,7 @@
     },
     {
       "name": "get_weather_forecast",
-      "description": "Forecast weather (temperature, humidity, wind, conditions) for the hour of a timestamp up to about 16 days ahead. Call it for every outdoor session you plan, a route included, at the session's hour. Give the location as latitude and longitude, or as a place name (optionally narrowed by country_code). For a place, the output names the town used and says when an ambiguous name took the top-ranked match. Omit the location for the athlete's most frequent training place (Dravr's own app and chats only). The output carries that day's sunrise and sunset, on the athlete's clock.",
+      "description": "Forecast weather (temperature, humidity, wind, conditions) for the hour of a timestamp up to about 16 days ahead. Call it for every outdoor session you plan, a route included, at the session's hour; for a plan, one call with every session's hour in timestamps (up to 24). Give the location as latitude and longitude, or as a place name (optionally narrowed by country_code). For a place, the output names the town used and says when an ambiguous name took the top-ranked match. Omit the location for the athlete's most frequent training place (Dravr's own app and chats only). The output carries that day's sunrise and sunset, on the athlete's clock, for each hour.",
       "inputSchema": {
         "properties": {
           "country_code": {
@@ -21857,11 +21857,18 @@
             "description": "RFC 3339 instant within the next ~16 days",
             "format": "date-time",
             "type": "string"
+          },
+          "timestamps": {
+            "description": "Several RFC 3339 instants at the same location, answered in one call — every session of a plan. Give this or timestamp, not both",
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "maxItems": 24,
+            "minItems": 1,
+            "type": "array"
           }
         },
-        "required": [
-          "timestamp"
-        ],
         "type": "object"
       },
       "outputSchema": {
@@ -21911,6 +21918,42 @@
                 ]
               }
             },
+            "type": "object"
+          },
+          "ForecastHour": {
+            "description": "One hour of a forecast asked for several `timestamps`: its sample and\ndaylight, or why the hour has no data.",
+            "properties": {
+              "daylight": {
+                "$ref": "#/$defs/ForecastDaylight",
+                "description": "Sunrise and sunset of that hour's day, on the athlete's clock."
+              },
+              "error": {
+                "description": "Why the hour has no sample. Absent when it has one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sample": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ForecastSample"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The forecast for the hour containing `timestamp`. Absent when the\nvendor has none for it; `error` then says why."
+              },
+              "timestamp": {
+                "description": "RFC 3339 instant the entry is for, as asked.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "timestamp",
+              "daylight"
+            ],
             "type": "object"
           },
           "ForecastPlace": {
@@ -22011,8 +22054,15 @@
         "description": "What `get_weather_forecast` answers with.\n\nThe query as resolved and the provider's sample — dravr-meteo's shape for\nthe tool of the same name — plus `daylight` and `default_place`, which the\nplatform adds (carnet#1486).",
         "properties": {
           "daylight": {
-            "$ref": "#/$defs/ForecastDaylight",
-            "description": "Sunrise and sunset of the place's day, on the athlete's clock."
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ForecastDaylight"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sunrise and sunset of the place's day, on the athlete's clock. Absent\nwhen the caller asked several `timestamps`."
           },
           "default_place": {
             "anyOf": [
@@ -22024,6 +22074,16 @@
               }
             ],
             "description": "The athlete's training place the forecast was read at, when the\ncaller gave no location. Absent otherwise."
+          },
+          "forecasts": {
+            "description": "One entry per hour asked, in the order asked, when the caller gave\n`timestamps`. Absent for a single `timestamp`.",
+            "items": {
+              "$ref": "#/$defs/ForecastHour"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "latitude": {
             "description": "Latitude the forecast was read at.",
@@ -22058,21 +22118,28 @@
             "type": "string"
           },
           "sample": {
-            "$ref": "#/$defs/ForecastSample",
-            "description": "The forecast for the hour containing `timestamp`."
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ForecastSample"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The forecast for the hour containing `timestamp`. Absent when the\ncaller asked several `timestamps`."
           },
           "timestamp": {
-            "description": "RFC 3339 instant the sample is for.",
-            "type": "string"
+            "description": "RFC 3339 instant the sample is for. Absent when the caller asked\nseveral `timestamps`: each entry of `forecasts` carries its own.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "provider",
           "latitude",
-          "longitude",
-          "timestamp",
-          "sample",
-          "daylight"
+          "longitude"
         ],
         "title": "WeatherForecastResult",
         "type": "object"
@@ -22086,7 +22153,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:1ded4bbc172e89313b7ac50c431809084c860e9f9130e4a2e2f96b50efbe8650"
+          "def_hash": "sha256:744a555db825e3fbe9ef78cd1e741d8e49be2ceb239fcbfe7f590dbafb4cf1ad"
         }
       }
     },

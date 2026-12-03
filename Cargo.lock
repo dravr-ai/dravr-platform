@@ -1623,8 +1623,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-meteo"
-version = "0.13.0"
-source = "git+https://github.com/dravr-ai/dravr-meteo.git?tag=v0.13.0#aee72c9f733c8ee3975685092e36df350197cbfd"
+version = "0.15.0"
+source = "git+https://github.com/dravr-ai/dravr-meteo.git?tag=v0.15.0#0348bc18011ba88cce4f8cf489bad13d8d92099c"
 dependencies = [
  "async-trait",
  "dravr-tronc",
