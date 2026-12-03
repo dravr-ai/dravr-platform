@@ -222,12 +222,18 @@ export default function ChatThread({
   // say whom the line goes to; an athlete's keep the app's own words; one not
   // yet known says nothing.
   const { planSubjectName, coachRoomName, roomName, composerPending } = thread;
-  const coachPlaceholder = coachComposerPlaceholder(t, { planSubjectName, coachRoomName, roomName, pending: composerPending });
   // A thread an outside app owns (an API key's, an A2A agent's) is read-only
   // here: a turn the app ran there would carry the agent's memory to that app,
   // and the server refuses the post (carnet#1966). The composer is disabled
-  // there; the transcript stays readable.
+  // there, and says where to reply instead; the transcript stays readable.
   const outsideAppThread = isOutsideAppThread(thread.activeConversation);
+  const coachPlaceholder = coachComposerPlaceholder(t, {
+    planSubjectName,
+    coachRoomName,
+    roomName,
+    pending: composerPending,
+    outsideApp: outsideAppThread,
+  });
 
   // The coach's open draft on the plan thread's athlete, drawn whenever no
   // card in the thread shows it: "Review the draft" lands on a thread whose
