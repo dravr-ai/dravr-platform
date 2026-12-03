@@ -108,7 +108,7 @@ async fn failed_push_is_enqueued_for_retry_not_dropped() {
     );
 
     // (b) The dropped notice is now a PENDING outbound-queue entry. No channel
-    //     link is seeded, so `resolve_channel_owner_tenant` falls back to the
+    //     link is seeded, so `channel_owner_tenant` falls back to the
     //     session tenant — the queue row owner is `tenant_id`.
     let pending = repos
         .messaging

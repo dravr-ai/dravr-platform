@@ -1027,8 +1027,6 @@ pub const KEY_COMMITMENT_MISSED: &str = "messaging.commitment.missed";
 /// Key: generic activity noun used when a commitment counts any sport, so the
 /// three verdict templates need no sport-present and sport-absent variants.
 pub const KEY_COMMITMENT_ACTIVITY_ANY: &str = "messaging.commitment.activity_any";
-/// Key: notification title when a verdict is delivered as an app push.
-pub const KEY_COMMITMENT_PUSH_TITLE: &str = "messaging.commitment.push_title";
 
 // ── OTP / channel-linking flow keys ───────────────────────────────────────
 // Emitted by messaging_ingress while the user is not yet linked to a Dravr

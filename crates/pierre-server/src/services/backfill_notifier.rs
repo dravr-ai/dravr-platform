@@ -56,7 +56,6 @@
 //! app's own activity views.
 
 use std::fmt;
-use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -66,7 +65,7 @@ use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_BACKFILL_LIST_HEADER, KEY_BACKFILL_LIST_MORE, KEY_BACKFILL_READY,
 };
 use pierre_core::ai_policy::ProviderTerms;
-use pierre_core::models::messaging::{ChannelType, OutgoingMessage};
+use pierre_core::models::messaging::OutgoingMessage;
 use pierre_core::models::{is_in_app_channel, Activity, ConversationRecord, TenantId};
 use pierre_core::transport::Transport;
 use pierre_database::backends::MessagingRepository;
@@ -101,7 +100,6 @@ use crate::services::backfill_delivery::{
     PURPOSE_BACKFILL_COMPLETE, PURPOSE_PROVIDER_REAUTH,
 };
 use crate::services::backfill_window::read_warmed_window;
-use crate::services::messaging_ingress::addressing::reply_recipient;
 use crate::services::messaging_ingress::block_render::{render_reply, RenderedReply};
 use crate::services::messaging_ingress::outbound_retry::{
     enqueue_failed_outbound, FailedOutbound, TranscriptRecord,
@@ -112,7 +110,6 @@ use crate::services::post_delivery::{report_held, HELD_WINDOW_CLOSED};
 use pierre_services::messaging_broadcast::{
     linked_dm_windows, proactive_text, LinkedChannelTarget, LinkedDm,
 };
-use pierre_services::messaging_window::session_last_inbound;
 
 /// Max activities rendered inline in the completion notice; the rest collapse
 /// into a "… and N more" footer so a deep backfill can't flood the channel.
@@ -326,57 +323,18 @@ impl ServerBackfillNotifier {
         let session = self
             .lookup_session(tenant_id, pierre_conversation_id)
             .await?;
-
-        // `id` is the `messaging_sessions.id` column (see
-        // `get_session_by_pierre_conversation_id_impl`'s JSON projection) — the
-        // session a retry-queued notice must be persisted under on a send failure.
-        let session_id = session.get("id").and_then(Value::as_str)?;
-        let channel_str = session.get("channel_type").and_then(Value::as_str)?;
-        let channel_user_id = session.get("channel_user_id").and_then(Value::as_str)?;
-        // Route to the EXACT originating chat. `channel_conversation_id` keys the
-        // group/DM split: it holds a group's native conversation id but is NULL
-        // for a DM (one DM per user — the lookup projects it as JSON null, and
-        // `reply_recipient` also treats an empty string as absent). For a DM
-        // the recipient is the channel-native user id (e.g. the WhatsApp phone),
-        // exactly how the synchronous reply addresses a private reply
-        // (messaging_ingress send_private_reply). Requiring the conversation id
-        // dropped EVERY DM notice silently — the backfill push never reached a
-        // single direct-message user.
-        let recipient = reply_recipient(
-            session
-                .get("channel_conversation_id")
-                .and_then(Value::as_str),
-            channel_user_id,
-        );
-        let Ok(channel_type) = ChannelType::from_str(channel_str) else {
-            warn!(channel = %channel_str, "Unknown channel type for backfill-ready notice");
-            return None;
-        };
-
-        let channel_tenant_id = self
-            .resolve_channel_owner_tenant(channel_str, channel_user_id, tenant_id)
-            .await;
-
+        let route = ResolvedRoute::of_session(&self.repos, &session, tenant_id).await?;
         // Observability: the route resolved, so the notice is about to send.
-        // The prior silent `?`-drop on a NULL conversation id left zero trace
-        // when every DM push died — log the success path so a future drop is
-        // diagnosable from the absence of this line, not guesswork.
-        // Neutral wording: this route resolver serves both the completion
-        // notice and the reauth nudge.
+        // A silent drop once left no trace when every DM push died; the
+        // absence of this line is what makes a future drop diagnosable.
+        // Neutral wording: this route serves both the completion notice and
+        // the reauth nudge.
         info!(
-            channel = %channel_str,
-            is_dm = recipient == channel_user_id,
+            channel = %route.channel_str,
+            is_dm = route.recipient == route.channel_user_id,
             "Backfill push: routing notice to originating chat"
         );
-        Some(ResolvedRoute {
-            session_id: session_id.to_owned(),
-            channel_str: channel_str.to_owned(),
-            channel_type,
-            recipient: recipient.to_owned(),
-            channel_user_id: channel_user_id.to_owned(),
-            channel_tenant_id,
-            last_inbound: session_last_inbound(&session),
-        })
+        Some(route)
     }
 
     /// The messaging route that answers this conversation, unless the athlete
@@ -545,29 +503,6 @@ impl ServerBackfillNotifier {
                 None
             }
         }
-    }
-
-    /// Resolve the tenant that owns the channel config + outbound adapter. When a
-    /// user DMs an admin-owned bot this is the BOT/channel-owner tenant (from the
-    /// channel link — the authoritative channel-identity -> tenant map),
-    /// distinct from the session's own tenant (the user's, post the
-    /// one-tenant-per-DM-unit fix). Absent a link (self-host where the user owns
-    /// the bot), the session tenant owns the config, so fall back to it.
-    async fn resolve_channel_owner_tenant(
-        &self,
-        channel_str: &str,
-        channel_user_id: &str,
-        session_tenant: TenantId,
-    ) -> TenantId {
-        let db: &dyn MessagingRepository = self.repos.messaging.as_ref();
-        db.get_channel_link_tenant(channel_str, channel_user_id)
-            .await
-            .inspect_err(|e| {
-                warn!(error = %e, "Backfill push: channel-link tenant lookup failed");
-            })
-            .ok()
-            .flatten()
-            .unwrap_or(session_tenant)
     }
 
     /// Compose the completion-notice body: a localized header followed by a

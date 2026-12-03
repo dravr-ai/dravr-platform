@@ -641,9 +641,8 @@ async fn deliver_labeled(
         return Ok(Told::DayTaken);
     };
     let Some(route) = reporter.report(first).await else {
-        // No open route now — hold the verdict rather than burning it. The
-        // Meta channels both close outside their re-engagement window, and
-        // both reopen the moment the athlete speaks again.
+        // Nothing could be said anywhere now — hold the verdict rather than
+        // burning it; the next firing tries again.
         outcome.held += 1;
         let released = claims
             .release_platform_post(

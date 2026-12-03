@@ -10,13 +10,17 @@
 //! kind `commitment_verdict`, that fires every morning at 09:00 on their own
 //! clock. Its firing runs one pass of
 //! [`pierre_services::commitment_sweep`]: their due commitments are counted
-//! against what they recorded, and at most one verdict goes out, through the
-//! channel the promise was made in ([`ServerCommitmentReporter`]).
+//! against what they recorded, and at most one verdict goes out
+//! ([`ServerCommitmentReporter`]).
 //!
 //! - **When** is the engine's: the wake, the morning window, quiet hours and
 //!   a conversation the athlete is in.
-//! - **What** is the sweep's and the reporter's, unchanged: the freshness
-//!   rule, the route, the counts-only text. No model turn runs.
+//! - **What** is the sweep's and the reporter's: the freshness rule and the
+//!   counts-only text. No model turn runs.
+//! - **Where**: a promise made in a group's chat is answered there while the
+//!   chat can take it; every other verdict goes where every routine's
+//!   message goes: the athlete's door, the DM they last wrote from while its
+//!   window is open, otherwise the app (carnet#1951).
 //! - **Once a day** is the day's claim, the one every routine's post takes.
 //!
 //! The routine follows the athlete's commitments in three places: the
@@ -64,13 +68,7 @@ pub(crate) async fn run_commitment_verdict(
     let since = zone
         .start_of_day(zone.date_at(now))
         .map_err(|e| AppError::internal(format!("the athlete's local midnight: {e}")))?;
-    let reporter = ServerCommitmentReporter::new(
-        Arc::clone(&resources.common.repos),
-        Arc::clone(&resources.mcp.messaging_strings_registry),
-        Arc::clone(resolver),
-        #[cfg(feature = "client-notifications")]
-        resources.common.notification_service.clone(),
-    );
+    let reporter = ServerCommitmentReporter::new(Arc::clone(resources), Arc::clone(resolver));
     let runtime: Arc<dyn ToolRuntime> = Arc::<ServerContext>::clone(resources);
     let refresher = ServerActivityRefresher::new(runtime);
     let subject = routine.id.to_string();
