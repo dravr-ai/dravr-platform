@@ -54,7 +54,7 @@ dravr-commere = { git = "https://github.com/dravr-ai/dravr-commere.git", tag = "
 
 # Coach catalogue, locale strings and notify-event catalogue. Pinned by rev
 # rather than tag; contremaitre-bump.yml advances it.
-dravr-contremaitre = { git = "https://github.com/dravr-ai/dravr-contremaitre.git", rev = "ad87f06de3218ab5a006d82e6809674f90edfa5e" }
+dravr-contremaitre = { git = "https://github.com/dravr-ai/dravr-contremaitre.git", rev = "4d1a6f94c3805681e9b2156c424c0ed6a060ad3b" }
 
 # Health provider sync. default-features off so each consumer's own
 # provider-* features select the backends.

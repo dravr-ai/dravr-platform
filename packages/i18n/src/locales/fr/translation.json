@@ -1248,7 +1248,8 @@
       "fitness_score": "Une précision sur ton score de forme : le 26 novembre, j'ai changé la façon de le calculer. Il lit maintenant tes séances selon tes propres zones de fréquence cardiaque (travail aérobie 40 %, travail intense 30 %) et le nombre de séances que tu places dans une semaine (30 %), et il compare la période avec la précédente au lieu de donner un niveau. Il a besoin de ta fréquence cardiaque au repos et de ta fréquence cardiaque maximale. Ton entraînement n'a pas changé, seulement la façon de le noter.",
       "pace_zones": "Une précision sur tes zones d'allure : depuis le 23 novembre, je trace chaque limite de zone à partir de la courbe de coût en oxygène de Daniels. Ta plage d'allure facile paraît maintenant de 15 à 50 secondes par kilomètre plus rapide qu'avant, et ta plage marathon se situe autour de ton allure marathon prédite. Ta course n'a pas changé, seulement la façon de tracer les zones.",
       "training_load": "Une précision sur tes chiffres : le 21 novembre, j'ai changé la façon de calculer la charge d'entraînement. Les sorties à vélo comptent maintenant selon la puissance normalisée, les séances au cardio selon ta réserve de fréquence cardiaque, et les courses par rapport à ton allure seuil. Ta forme de fond (CTL) a pu monter ou baisser d'un coup à cette date. Ton entraînement n'a pas changé, seulement la façon de le compter."
-    }
+    },
+    "outsideAppThreadReadOnly": "Ce fil appartient à une app externe. Lis-le ici ; réponds depuis cette app."
   },
   "coachHome": {
     "switch": {
@@ -2218,7 +2219,7 @@
     "unlinked": "Lien {{platform}} terminé",
     "waitingFor": "En attente de la confirmation de {{member}}",
     "wellnessAppsGranted": "Partage sommeil, VFC, fréquence cardiaque au repos, poids, forme du jour et notes quotidiennes",
-    "wellnessAppsHint": "{{coach}} les consulte via Dravr et via les outils d'IA que {{coach}} connecte à Dravr, peu importe l'application d'où elles viennent. Désactiver met fin à cet accès et retire seulement ce que Dravr a synchronisé via le compte {{platform}} de {{coach}}. Ce que tes propres applications synchronisent reste dans ton compte. Tes notes quotidiennes n’atteignent ces outils d’IA que si tu autorises les dossiers de santé intime dans Confidentialité et données.",
+    "wellnessAppsHint": "{{coach}} les consulte via Dravr et via les outils d'IA que {{coach}} connecte à Dravr, peu importe l'application d'où elles viennent. Désactiver met fin à cet accès et retire seulement ce que Dravr a synchronisé via le compte {{platform}} de {{coach}}. Ce que tes propres applications synchronisent reste dans ton compte. Tes notes quotidiennes n’atteignent jamais ces outils d’IA.",
     "wellnessAppsLabel": "Laisser {{coach}} voir ton sommeil, ta VFC, ta fréquence cardiaque au repos, ton poids, ta forme du jour et tes notes quotidiennes depuis tes applications connectées",
     "wellnessAppsRevokeBody": "{{coach}} ne verra plus ton sommeil, ta VFC, ta fréquence cardiaque au repos, ton poids, ta forme du jour ni tes notes quotidiennes. Dravr retire ce qu'il a synchronisé via le compte {{platform}} de {{coach}}. Ce que tes propres applications synchronisent reste dans ton compte.",
     "wellnessReadOwnSource": "Les données de bien-être viennent de sa propre connexion Garmin ou WHOOP",
@@ -5053,7 +5054,7 @@
         "t3Label": "Autoriser l’IA à lire mes dossiers de santé intime (suivi du cycle, santé mentale et reproductive)",
         "allowed": "Autorisé. Ton agent lit ces dossiers dès maintenant.",
         "withdrawn": "Retiré. Ton agent ne lit plus ces dossiers.",
-        "t3Hint": "Permet aussi aux applications d’IA que tu connectes à Dravr, comme Claude ou ChatGPT, de lire tes notes et la mémoire de ton agent. Ton agent Dravr et ton coach humain les lisent dans tous les cas.",
+        "t3Hint": "Les applications d’IA que tu connectes à Dravr, comme Claude ou ChatGPT, ne lisent jamais tes notes, la mémoire de ton agent ni tes dossiers de santé intime, quel que soit ton choix ici. Ton agent Dravr et ton coach humain lisent tes notes et la mémoire de ton agent dans tous les cas.",
         "agentBlurb": "Tes dossiers de santé (tes réponses au questionnaire médical, tes blessures, résultats de laboratoire, dossiers cliniques, glycémie), tes dossiers de santé intime (suivi du cycle, santé mentale et reproductive), tes notes et la mémoire de ton agent restent fermés à l’IA, ton agent Dravr compris, tant que tu ne les autorises pas ici. Ton coach humain lit tes dossiers de santé seulement si tu les partages aussi dans ton groupe, et jamais tes dossiers de santé intime. Tu vois toujours tout dans l’application. Retirer l’autorisation arrête l’utilisation par l’IA immédiatement.",
         "agentT2Label": "Autoriser mon agent IA à lire mes dossiers de santé (réponses au questionnaire médical, blessures, résultats de laboratoire, dossiers cliniques, glycémie)",
         "agentT3Label": "Autoriser l’IA à lire mes notes, la mémoire de mon agent et mes dossiers de santé intime (suivi du cycle, santé mentale et reproductive)",
@@ -6323,7 +6324,6 @@
         "athletes_one": "{{count}} athlète",
         "athletes_other": "{{count}} athlètes",
         "now": "Maintenant",
-        "alerted": "Douleur, maladie ou pause · tu as été prévenu tout de suite",
         "decisionsBy": "Ton avis avant {{time}} · {{count}}",
         "decisions": "Ton avis · {{count}}",
         "proposal": "Proposé : {{proposed}} au lieu de {{planned}}",

@@ -1248,7 +1248,8 @@
       "fitness_score": "Uma nota sobre a tua pontuação de forma: a 26 de novembro mudei a forma de a calcular. Agora lê as tuas sessões segundo as tuas próprias zonas de frequência cardíaca (trabalho aeróbio 40 %, trabalho intenso 30 %) e quantas sessões fazes numa semana (30 %), e compara o período com o anterior em vez de dar um nível. Precisa da tua frequência cardíaca em repouso e da tua frequência cardíaca máxima. O teu treino não mudou, só a forma de o pontuar.",
       "pace_zones": "Uma nota sobre as tuas zonas de ritmo: desde 23 de novembro traço cada limite de zona a partir da curva de custo de oxigénio de Daniels. A tua faixa fácil aparece agora entre 15 e 50 segundos por quilómetro mais rápida do que antes, e a tua faixa de maratona fica à volta do teu ritmo de maratona previsto. A tua corrida não mudou, só a forma de traçar as zonas.",
       "training_load": "Uma nota sobre os teus números: a 21 de novembro mudei a forma de calcular a carga de treino. As saídas de bicicleta contam agora pela potência normalizada, as sessões com frequência cardíaca pela tua reserva de frequência cardíaca e as corridas face ao teu ritmo de limiar. A tua forma de base (CTL) pode ter subido ou descido de repente nessa data. O teu treino não mudou, só a forma de o contar."
-    }
+    },
+    "outsideAppThreadReadOnly": "Esta conversa pertence a uma app externa. Lê-a aqui; responde a partir dessa app."
   },
   "coachHome": {
     "switch": {
@@ -2218,7 +2219,7 @@
     "unlinked": "Ligação ao {{platform}} terminada",
     "waitingFor": "A aguardar a confirmação de {{member}}",
     "wellnessAppsGranted": "Partilha sono, VFC, frequência cardíaca em repouso, peso, prontidão e notas diárias",
-    "wellnessAppsHint": "{{coach}} lê-os através do Dravr e das ferramentas de IA que {{coach}} liga ao Dravr, seja qual for a aplicação de onde vêm. Desativar termina esse acesso e remove apenas o que o Dravr sincronizou através da conta {{platform}} de {{coach}}; o que as tuas próprias aplicações sincronizam fica na tua conta. Suas notas diárias chegam a essas ferramentas de IA só enquanto você permitir os registros de saúde íntima em Privacidade e dados.",
+    "wellnessAppsHint": "{{coach}} lê-os através do Dravr e das ferramentas de IA que {{coach}} liga ao Dravr, seja qual for a aplicação de onde vêm. Desativar termina esse acesso e remove apenas o que o Dravr sincronizou através da conta {{platform}} de {{coach}}; o que as tuas próprias aplicações sincronizam fica na tua conta. Suas notas diárias nunca chegam a essas ferramentas de IA.",
     "wellnessAppsLabel": "Deixar {{coach}} ver o teu sono, VFC, frequência cardíaca em repouso, peso, prontidão e notas diárias das tuas aplicações ligadas",
     "wellnessAppsRevokeBody": "{{coach}} deixa de ver o teu sono, VFC, frequência cardíaca em repouso, peso, prontidão e notas diárias. O Dravr remove o que sincronizou através da conta {{platform}} de {{coach}}; o que as tuas próprias aplicações sincronizam fica na tua conta.",
     "wellnessReadOwnSource": "Os dados de bem-estar vêm da própria ligação Garmin ou WHOOP",
@@ -5053,7 +5054,7 @@
         "t3Label": "Permitir que a IA leia meus registros de saúde íntima (acompanhamento do ciclo, saúde mental e reprodutiva)",
         "allowed": "Permitido. Seu agente lê esses registros a partir de agora.",
         "withdrawn": "Retirado. Seu agente não lê mais esses registros.",
-        "t3Hint": "Também permite que os apps de IA que você conecta ao Dravr, como Claude ou ChatGPT, leiam suas notas e a memória do seu agente. Seu agente Dravr e seu coach humano as leem de qualquer forma.",
+        "t3Hint": "Os apps de IA que você conecta ao Dravr, como Claude ou ChatGPT, nunca leem suas notas, a memória do seu agente nem seus registros de saúde íntima, seja qual for a sua escolha aqui. Seu agente Dravr e seu coach humano leem suas notas e a memória do seu agente de qualquer forma.",
         "agentBlurb": "Seus registros de saúde (suas respostas ao questionário médico, lesões, resultados de laboratório, prontuários clínicos, glicemia), seus registros de saúde íntima (acompanhamento do ciclo, saúde mental e reprodutiva), suas notas e a memória do seu agente ficam fechados para a IA, incluindo seu agente Dravr, até você permitir aqui. Seu coach humano lê seus registros de saúde só se você também os compartilhar no seu grupo, e nunca seus registros de saúde íntima. Você continua vendo tudo no app. Retirar a permissão interrompe o uso pela IA na hora.",
         "agentT2Label": "Permitir que meu agente de IA leia meus registros de saúde (respostas ao questionário médico, lesões, resultados de laboratório, prontuários clínicos, glicemia)",
         "agentT3Label": "Permitir que a IA leia minhas notas, a memória do meu agente e meus registros de saúde íntima (acompanhamento do ciclo, saúde mental e reprodutiva)",
@@ -6323,7 +6324,6 @@
         "athletes_one": "{{count}} atleta",
         "athletes_other": "{{count}} atletas",
         "now": "Agora",
-        "alerted": "Dor, doença ou pausa · foste avisado de imediato",
         "decisionsBy": "A tua decisão antes das {{time}} · {{count}}",
         "decisions": "A tua decisão · {{count}}",
         "proposal": "Proposta: {{proposed}} em vez de {{planned}}",
