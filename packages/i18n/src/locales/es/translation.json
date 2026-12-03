@@ -6345,8 +6345,7 @@
         "publish": "Proponer a {{name}}",
         "later": "Más tarde",
         "setAside": "Apartado · el plan de {{name}} sigue igual.",
-        "publishFailed": "No se envió nada a {{name}}.",
-        "laterFailed": "No se pudo apartar la propuesta."
+        "publishFailed": "No se envió nada a {{name}}."
       }
     }
   },

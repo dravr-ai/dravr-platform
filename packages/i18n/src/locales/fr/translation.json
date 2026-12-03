@@ -6345,8 +6345,7 @@
         "publish": "Proposer à {{name}}",
         "later": "Plus tard",
         "setAside": "Mis de côté · le plan de {{name}} reste tel quel.",
-        "publishFailed": "Rien n'a été envoyé à {{name}}.",
-        "laterFailed": "La proposition n'a pas pu être mise de côté."
+        "publishFailed": "Rien n'a été envoyé à {{name}}."
       }
     }
   },

@@ -6345,8 +6345,7 @@
         "publish": "Propose to {{name}}",
         "later": "Later",
         "setAside": "Set aside · {{name}}'s plan stays as it is.",
-        "publishFailed": "Nothing was sent to {{name}}.",
-        "laterFailed": "The proposal couldn't be set aside."
+        "publishFailed": "Nothing was sent to {{name}}."
       }
     }
   },

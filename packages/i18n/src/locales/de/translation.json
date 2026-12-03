@@ -6345,8 +6345,7 @@
         "publish": "{{name}} vorschlagen",
         "later": "Später",
         "setAside": "Zurückgestellt · der Plan von {{name}} bleibt, wie er ist.",
-        "publishFailed": "An {{name}} wurde nichts gesendet.",
-        "laterFailed": "Der Vorschlag konnte nicht zurückgestellt werden."
+        "publishFailed": "An {{name}} wurde nichts gesendet."
       }
     }
   },

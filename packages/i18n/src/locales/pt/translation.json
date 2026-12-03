@@ -6345,8 +6345,7 @@
         "publish": "Propor a {{name}}",
         "later": "Mais tarde",
         "setAside": "Posto de lado · o plano de {{name}} fica como está.",
-        "publishFailed": "Nada foi enviado a {{name}}.",
-        "laterFailed": "Não foi possível pôr a proposta de lado."
+        "publishFailed": "Nada foi enviado a {{name}}."
       }
     }
   },
