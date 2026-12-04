@@ -839,6 +839,21 @@ jobs:
         with:
           tool: cargo-deny
 
+      # Every advisory ignore in deny.toml carries a `Next Review:` date; the
+      # shared gate fails once one has passed, so an exception is re-read
+      # instead of outliving its reason (RUSTSEC-2026-0459's "no sqlx release
+      # accepts the fix" stayed in force a release after sqlx 0.9.1 did).
+      - name: Checkout the shared deny gate
+        uses: actions/checkout@v6
+        with:
+          repository: dravr-ai/dravr-build-config
+          ref: main
+          path: .deny-shared
+          submodules: false
+
+      - name: Advisory ignores are within their review dates
+        run: bash .deny-shared/ci/deny-review-dates.sh deny.toml
+
       - name: Security Audit (via deny.toml)
         run: cargo deny check
 
