@@ -483,10 +483,16 @@ async fn read_plan(
         .await?;
     let authors = plan_authors(repos, &plan, &weeks, &scope.writer).await?;
     // The plan snapshots the goal at save time; flag it stale if the
-    // living goal fact has since expired so the agent re-confirms.
-    let goal_stale = match plan.goal_fact_id.as_deref() {
-        Some(fid) => plan_goal_is_stale(repos, tenant, &user_id, fid).await?,
-        None => false,
+    // living goal fact has since expired so the agent re-confirms. Not
+    // reported to an outside client: the flag is read from the Goal fact,
+    // the agent's memory, which is first-party only (carnet#1982).
+    let goal_stale = if ai_scope::memory_withheld_outside() {
+        None
+    } else {
+        Some(match plan.goal_fact_id.as_deref() {
+            Some(fid) => plan_goal_is_stale(repos, tenant, &user_id, fid).await?,
+            None => false,
+        })
     };
     let active_weeks: Vec<PlanWeek> = weeks
         .iter()
@@ -532,7 +538,7 @@ async fn read_plan(
             weeks_omitted,
             fueling_withheld,
             authors,
-            goal_stale: Some(goal_stale),
+            goal_stale,
             calendar,
             state,
             draft,
@@ -856,7 +862,14 @@ impl McpTool<dyn ToolRuntime> for SaveTrainingPlanTool {
 
             // Don't trust an LLM-supplied goal_fact_id that isn't a real fact of
             // this athlete — drop it and let the outline path mint/reuse one.
-            if let Some(fid) = goal_fact_id.clone() {
+            //
+            // Served to an outside client, the id is dropped unread: the Goal
+            // fact is the agent's memory, first-party only, and looking it up
+            // would tell the caller whether a fact of that id exists
+            // (carnet#1982). The plan saves without a Goal fact, as below.
+            if ai_scope::memory_withheld_outside() {
+                goal_fact_id = None;
+            } else if let Some(fid) = goal_fact_id.clone() {
                 if !fact_belongs_to_user(repos, tenant, &user_id, &fid).await? {
                     warn!("save_training_plan: dropping unknown goal_fact_id");
                     goal_fact_id = None;

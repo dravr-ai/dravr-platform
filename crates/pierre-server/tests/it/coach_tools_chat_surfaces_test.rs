@@ -4186,9 +4186,10 @@ mod coach_tools_chat_surfaces_tests {
         );
     }
 
-    /// The coach's own thread with a private read naming Alex and a short
-    /// reply about Alex as its newest row, then colleague Dana added to it
-    /// over the route: the app, Dana and the thread. The coach types in the
+    /// The coach's own thread with a private read naming Alex and two short
+    /// replies about Alex as its newest rows, one per way a row names a
+    /// member, then colleague Dana added to it over the route: the app, Dana
+    /// and the thread. The coach types in the
     /// app; the private read is the stored row a coach's read of Alex leaves,
     /// since Dravr's own chat takes no `athlete` and the app never posts on a
     /// thread an API key opened (carnet#1966).
@@ -4207,10 +4208,21 @@ mod coach_tools_chat_surfaces_tests {
             !body.contains(ALEX_UPLOAD),
             "premise: the typed turn read no member: {body}"
         );
+        // The read is planted twice, once per way a row says it is about a
+        // member: its `about_user_id`, and a `chat_message_members` row on a
+        // row about no one, as a turn that read Alex among others writes it.
+        // A durable draft must withhold both.
         add_row_about_alex(squad, &own, &format!("Alex rode {ALEX_UPLOAD}."), None).await;
-        assert!(
-            history(squad, &own).await.contains(ALEX_UPLOAD),
-            "premise: the thread holds the coach's private read of Alex"
+        add_row_carrying_alex(
+            squad,
+            &own,
+            &format!("Your squad: Alex rode {ALEX_UPLOAD}."),
+        )
+        .await;
+        assert_eq!(
+            history(squad, &own).await.matches(ALEX_UPLOAD).count(),
+            2,
+            "premise: the thread holds the coach's private read of Alex, both ways"
         );
         let (status, body) = call_as(
             &app,
@@ -4222,6 +4234,43 @@ mod coach_tools_chat_surfaces_tests {
         .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
         (app, dana, own)
+    }
+
+    /// An assistant row of the coach's in `conversation_id` that is about no
+    /// one by its own column and carries the coach's read of Alex as a
+    /// `chat_message_members` row.
+    async fn add_row_carrying_alex(squad: &Squad, conversation_id: &str, content: &str) {
+        squad
+            .res
+            .common
+            .repos
+            .chat
+            .add_message_about(
+                &AddMessageParams {
+                    tenant_id: squad.casey.tenant,
+                    conversation_id,
+                    user_id: &squad.casey.id.to_string(),
+                    role: "assistant",
+                    content,
+                    token_count: None,
+                    finish_reason: None,
+                    prompt_tokens: None,
+                    model: None,
+                    content_blocks: None,
+                    transport_policy: TransportPolicy::AnyTransport,
+                    channel_type: Some("web"),
+                    about_user_id: None,
+                    turn_attempted_write: None,
+                    ai_consent_sources: &[],
+                },
+                &[CarriedRead::coach(
+                    squad.alex.id,
+                    squad.group,
+                    squad.casey.id,
+                )],
+            )
+            .await
+            .unwrap();
     }
 
     /// An assistant row of the coach's about Alex in `conversation_id`, with

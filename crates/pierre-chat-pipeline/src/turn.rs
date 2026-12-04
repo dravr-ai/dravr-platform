@@ -233,3 +233,56 @@ impl TurnInput {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use pierre_core::models::{ConversationTurnId, InputSource, TenantId, TurnOrigin};
+    use pierre_core::permissions::scopes::OAuthScope;
+    use pierre_tool_runtime::tool_access::CallerRole;
+    use uuid::Uuid;
+
+    use super::TurnInput;
+    use crate::envelope::QuotaState;
+
+    fn turn(grant: Vec<OAuthScope>, served_outside: bool) -> TurnInput {
+        let tenant = TenantId::from_uuid(Uuid::nil());
+        TurnInput {
+            origin: TurnOrigin::Athlete,
+            input_source: InputSource::Typed,
+            conversation_id: "conversation".to_owned(),
+            user_id: Uuid::nil().to_string(),
+            conversation_tenant_id: tenant,
+            tool_tenant_id: tenant,
+            is_direct_message: true,
+            content: "Hello".to_owned(),
+            turn_id: ConversationTurnId::new(),
+            ambient_context: None,
+            quote: None,
+            quota: QuotaState::Ok,
+            mentioned_agent: None,
+            steps_after: None,
+            grant,
+            role: CallerRole::default(),
+            served_outside,
+        }
+    }
+
+    /// The athlete's own turn learns; a third party's read-only grant never
+    /// teaches the agent, nor does a turn served outside Dravr's own
+    /// surfaces, whatever its grant (carnet#1966).
+    #[test]
+    fn only_a_first_party_turn_under_a_write_grant_learns() {
+        assert!(
+            turn(OAuthScope::self_grant(), false).may_learn(),
+            "bug: the athlete's own turn under a write grant did not learn"
+        );
+        assert!(
+            !turn(OAuthScope::read_only_grant(), false).may_learn(),
+            "bug: a read-only grant taught the agent"
+        );
+        assert!(
+            !turn(OAuthScope::self_grant(), true).may_learn(),
+            "bug: a turn served outside wrote to the agent's memory"
+        );
+    }
+}

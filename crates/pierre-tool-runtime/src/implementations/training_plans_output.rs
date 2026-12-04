@@ -74,9 +74,10 @@ pub struct GetTrainingPlanResult {
     /// when there is no plan or no agent wrote any of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<PlanAuthorView>,
+    // An outside transport never reads the Goal fact (carnet#1982).
     /// Whether the goal the plan snapshotted has since expired, so the agent
     /// re-confirms it rather than planning toward a race that moved. Absent
-    /// when there is no plan.
+    /// when there is no plan, and to an outside AI app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal_stale: Option<bool>,
     /// What Dravr has on the athlete's calendar provider.

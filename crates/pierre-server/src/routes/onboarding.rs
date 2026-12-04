@@ -155,15 +155,25 @@ async fn pillar_coverage(
 
 /// `GET /api/me/onboarding-status`
 ///
+/// First-party only (carnet#1982): pillar coverage is read from the agent's
+/// memory, which an outside client never reads, so its answer there would be
+/// a coverage of zero for an athlete who has done the walk. The app's routing
+/// gate is the only reader; an outside client is refused as Home refuses it.
+///
 /// # Errors
 ///
 /// Returns `AppError` when authentication fails or the provider-connections
-/// query errors.
+/// query errors; `UnavailableOverTransport` for an outside client.
 pub async fn handle_self_get(
     State(resources): State<Arc<ServerContext>>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let auth = extract_auth_from_headers(&headers, &resources).await?;
+    if ai_scope::served_outside(auth.acts_for_outside_client()) {
+        return Err(AppError::unavailable_over_transport(
+            "onboarding status is read only in Dravr, never by outside AI apps",
+        ));
+    }
     // An account mid-signup may not have a tenant yet, and still needs its
     // routing answer.
     let tenant = resolve_tenant(&resources, &auth, TenantMode::Optional).await?;

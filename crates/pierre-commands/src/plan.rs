@@ -520,8 +520,9 @@ async fn render_plan_reply(
     // Flag a plan whose goal fact has since been superseded, using the same
     // predicate `get_training_plan` reports `goal_stale` from. The note asks
     // the athlete to have their agent refresh it, so it reaches the athlete
-    // alone.
-    if owner.reader == PlanReader::Owner {
+    // alone, and never over an outside transport: the predicate reads the
+    // Goal fact, the agent's memory, which is first-party only (carnet#1982).
+    if owner.reader == PlanReader::Owner && !ai_scope::memory_withheld_outside() {
         if let Some(fact_id) = plan.goal_fact_id.as_deref() {
             if plan_goal_is_stale(repos, owner.tenant, &user, fact_id).await? {
                 body.push_str(&reg.render(KEY_PLAN_STALE_GOAL, &ctx.locale, &[]));

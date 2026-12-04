@@ -347,7 +347,10 @@ fn previewed_to(outside: bool, reader: Uuid, row: &ConversationSummary) -> bool 
 /// it — newest activity first, one page at a time.
 ///
 /// An outside client is previewed only its own API-key threads
-/// ([`previewed_to`], carnet#1966).
+/// ([`previewed_to`], carnet#1966), and reads no other thread's title: an
+/// in-app thread's title is drawn from turns built on the agent's memory
+/// (carnet#1982). The row stays listed with an empty title, so the page and
+/// `total` count what the caller takes part in.
 ///
 /// `total` is the caller's real count, so a client knows whether a "load more"
 /// is owed; the page bounds are clamped server-side (see
@@ -404,7 +407,7 @@ pub(super) async fn list_conversations(
                 ConversationSummaryResponse {
                     solo_athlete: row_solo_athlete(&c, &solo_athletes),
                     id: c.id,
-                    title: c.title,
+                    title: if previewed { c.title } else { String::new() },
                     model: c.model,
                     message_count: c.message_count,
                     total_tokens: c.total_tokens,

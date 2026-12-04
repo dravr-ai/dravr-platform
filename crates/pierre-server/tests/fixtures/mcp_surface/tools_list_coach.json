@@ -22022,7 +22022,7 @@
             "description": "Present when fuelling amounts are withheld (`figures_withheld` says\nwhy): no day in `weeks` carries `fueling` rates, `dates` names the days\nwhose stored rates were withheld, and a save carrying `fueling` is\nrefused. Describe fuelling in words."
           },
           "goal_stale": {
-            "description": "Whether the goal the plan snapshotted has since expired, so the agent\nre-confirms it rather than planning toward a race that moved. Absent\nwhen there is no plan.",
+            "description": "Whether the goal the plan snapshotted has since expired, so the agent\nre-confirms it rather than planning toward a race that moved. Absent\nwhen there is no plan, and to an outside AI app.",
             "type": [
               "boolean",
               "null"
@@ -22094,7 +22094,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:0dfd2772d0c53cbed98828e75151957a567f78232c20cfb1c18f3341497a190c"
+          "def_hash": "sha256:e35ee325469a0e48865cd295e19f027eab59f15e7af9c113fc7e5386e65d3f90"
         }
       }
     },
