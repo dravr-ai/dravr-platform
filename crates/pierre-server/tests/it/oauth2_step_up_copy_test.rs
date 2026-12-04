@@ -349,7 +349,11 @@ async fn a_pushed_step_up_is_resolved_from_the_store_for_its_sign_in_reason() {
         .send(app(&world.resources))
         .await;
     assert_eq!(to_login.status(), 303, "{}", to_login.body_text());
-    assert_eq!(param(&to_login, "request_uri"), request_uri);
+    assert_eq!(
+        param(&to_login, "request_uri"),
+        request_uri,
+        "bug: the sign-in redirect drops the pushed request_uri"
+    );
     let page = follow_to_login(&world, &to_login).await;
     assert!(
         page.contains(

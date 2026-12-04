@@ -958,6 +958,12 @@ async fn the_coach_family_stays_off_a_text_turn() {
         })
         .expect("a text turn's prompt carries its tool index");
     let index = index_lines.join("\n");
+    // The control: the slice is the line of names, so a coach tool missing
+    // from it is the index's doing and not a slice that missed the list.
+    assert!(
+        index.contains("get_activities"),
+        "test setup bug: the slice holds the index's names, which offer get_activities: {index}"
+    );
     assert!(
         !index.contains("get_roster_overview"),
         "a text turn's tool index names no coach tool (carnet#1511): {index}"
