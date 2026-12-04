@@ -112,7 +112,6 @@ impl OAuth2AuthorizationServer {
     fn create_refreshed_response(
         new_access_token: String,
         refresh_token_value: &str,
-        client_id: &str,
     ) -> ValidateRefreshResponse {
         ValidateRefreshResponse {
             status: ValidationStatus::Refreshed,
@@ -214,7 +213,6 @@ impl OAuth2AuthorizationServer {
         Ok(Self::create_refreshed_response(
             new_access_token,
             &new_refresh_token_value,
-            &refresh_token_data.client_id,
         ))
     }
 

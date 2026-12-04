@@ -171,9 +171,11 @@ pub fn admit_memory(policy: TransportPolicy, sources: &[String]) -> bool {
     admit_consent_sources(sources, true) && admit_derived(policy)
 }
 
-/// Whether the agent's memory is kept from the read made now: it is served to
-/// an outside client, which never reads T3 by the one tier rule
-/// ([`tier_readable`]): no step-up grant opens T3 (carnet#1544 slice 4b).
+/// Whether the agent's memory is kept from the read made now.
+///
+/// It is when the read is served to an outside client, which never reads T3
+/// by the one tier rule ([`tier_readable`]): no step-up grant opens T3
+/// (carnet#1544 slice 4b).
 ///
 /// For a caller that decides from the memory rather than reading it — whether
 /// the athlete's pillar walk still owes a topic — and must not take memory
