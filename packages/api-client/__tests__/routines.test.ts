@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Unit cover for the routines domain — the list, a change and a removal (carnet#1793)
-// ABOUTME: Runs the real domain over a stub axios, so web and mobile share the paths and bodies pinned here
+// ABOUTME: Runs the real domain over a stub axios, so the paths and bodies the web sends are pinned here
 
 import { describe, expect, it, vi } from 'vitest';
 import type { AxiosInstance } from 'axios';

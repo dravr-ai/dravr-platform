@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The billing vocabulary both plan pages print — tiers, plan rows, quota counters and statuses as corpus keys
-// ABOUTME: A constants module cannot translate, so it names the keys and each client resolves them with its own t()
+// ABOUTME: A constants module cannot translate, so it names the keys and the client resolves them with its own t()
 
 import type { PlanTier, PlanView } from '@pierre/shared-types';
 

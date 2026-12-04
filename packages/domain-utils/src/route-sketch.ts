@@ -1,5 +1,5 @@
 // ABOUTME: Route geometry for the Home sketches — decodes a Google encoded polyline and projects a track into an SVG path
-// ABOUTME: Pure functions shared by the web and mobile sketches, so both platforms draw a route with the same projection
+// ABOUTME: Pure functions behind the web sketches, so every sketch draws a route with the same projection
 
 /** A `[latitude, longitude]` pair in degrees — the order `RouteView.coordinates` uses. */
 export type LatLon = [number, number];

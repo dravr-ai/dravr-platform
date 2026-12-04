@@ -253,7 +253,7 @@
       "Do lift resting surfaces with a 1px ghost-border hairline and a fill step; reserve shadow-floating for what floats.",
       "Do use sentence-case labels, 13px medium interface text and 15px reading text; set compared numbers in font-mono.",
       "Do keep touch targets at 44×44px on coarse pointers and under lg, and honour prefers-reduced-motion.",
-      "Do route every colour through a token (alpha modifiers on token classes work), including the phone via useThemeColors()."
+      "Do route every colour through a token (alpha modifiers on token classes work), including the native app, which generates its colours from packages/shared-constants/boreal-tokens.json."
     ],
     "donts": [
       "Don't pair a dark brand fill (bg-primary, or an inline background at or below #234e40) with text-on-surface; dark-on-dark is a bug.",

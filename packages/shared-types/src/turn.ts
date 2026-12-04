@@ -1,5 +1,5 @@
 // ABOUTME: The chat turn envelope every surface reads — reply blocks, telemetry, and the terminal turn shape
-// ABOUTME: Mirrors crates/pierre-server/src/routes/chat/turn_response.rs; shared verbatim by web and mobile
+// ABOUTME: Mirrors crates/pierre-server/src/routes/chat/turn_response.rs, field for field
 
 import type { Message } from './api.js';
 import type { DraftState, PlanSubject } from './coach-plan.js';

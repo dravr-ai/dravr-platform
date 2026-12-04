@@ -34,12 +34,12 @@ import path from 'path';
 // filtering it as non-copy — the ceiling then reads 0 by measuring less.
 //
 // Among the seven was the sentence in PrivacySettingsTab naming what data
-// actually leaves the device, on the one surface whose own comment insists
-// both clients must promise the same thing. The longest real string in either
+// actually leaves the device, on the one surface whose own comment insisted
+// both clients must promise the same thing. The longest real string in the
 // app is 379 raw characters.
 //
 // The floor is two characters, not three. `<span>or</span>` between the login
-// form and the Google button is the shortest real copy either app renders, and
+// form and the Google button is the shortest real copy the app renders, and
 // a three-character floor could not see it — nor any other two-letter word a
 // designer reaches for.
 const JSX_TEXT = /(?<!=)>\s*([A-Za-z][^<>{}]{1,800}?)\s*[<{]/g;
@@ -486,13 +486,6 @@ const DATA_MODULES = [
   'shared-constants/src/commands.ts',
   // Font family names.
   'shared-constants/src/design-system.ts',
-  // The keys a keyboard reports (`Enter`, `Escape`, `ArrowDown`). Translating
-  // one would stop the palette answering to it.
-  'src/hooks/composerKeys.ts',
-  // HealthKit and Health Connect type identifiers (`HKQuantityTypeIdentifierBodyMass`,
-  // `WeightRecord`) the phone hands its OS store. Translating one would stop the
-  // store answering to it.
-  'src/services/deviceHealth/catalogue.ts',
 ];
 
 /** Whether `file` is one of the data registries above. */
@@ -677,7 +670,7 @@ function collect(input: string): string[] {
   return [...found].filter(
     (text) =>
       // Two characters, because `<span>or</span>` between the login form and
-      // the Google button is the shortest copy either app renders and a
+      // the Google button is the shortest copy the app renders and a
       // three-character floor could not see it.
       text.length >= 2 &&
       /[a-z]/.test(text) &&

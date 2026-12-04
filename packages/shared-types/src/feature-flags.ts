@@ -1,5 +1,5 @@
 // ABOUTME: Shared feature-flag types for the GET /api/me/features surface
-// ABOUTME: Single declaration consumed by the api-client featureFlags domain on web and mobile
+// ABOUTME: Single declaration consumed by the api-client featureFlags domain
 
 /** Effective per-flag map returned by `GET /api/me/features`. */
 export type FeatureFlagMap = Record<string, boolean>;

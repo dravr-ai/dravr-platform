@@ -235,7 +235,7 @@ describe('sendTurn — the one request every surface sends', () => {
 
     expect(onDone).not.toHaveBeenCalled();
     // The transport reports the idle stop as a typed error with no
-    // athlete-facing words; each client words it from the shared catalogue.
+    // athlete-facing words; the client words it from the shared catalogue.
     expect(failure).toBeInstanceOf(TurnIdleAbortedError);
   });
 

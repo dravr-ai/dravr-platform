@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Distances, elevation, pace and speed in the athlete's unit system — kilometres and metres, or miles and feet
-// ABOUTME: The one conversion both clients print through, so a mile on Home, the activity view and the route marks is the same mile
+// ABOUTME: The one conversion the web app prints through, so a mile on Home, the activity view and the route marks is the same mile
 
 import type { UnitSystem } from '@pierre/shared-types';
 

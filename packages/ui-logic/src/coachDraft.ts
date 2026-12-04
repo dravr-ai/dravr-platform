@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The two ways an installed agent is used from any chat, as the post-install hint teaches them on both clients
+// ABOUTME: The two ways an installed agent is used from any chat, as the post-install hint teaches them
 // ABOUTME: `/agent add @handle` binds it to the conversation; `@handle` in a message brings it in for one turn
 
 import { COMMAND_DRAFTS, MENTION_PREFIX } from '@pierre/shared-constants';

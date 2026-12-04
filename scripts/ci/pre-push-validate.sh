@@ -1092,8 +1092,8 @@ fi
 # ============================================================================
 # TIER 4: Shared Package Tests (if packages/* changed)
 # ============================================================================
-# packages/chat-utils, ui-logic, domain-utils and mcp-types hold the logic both
-# clients share. Their vitest suites reach neither client's runner: frontend's
+# packages/chat-utils, ui-logic, domain-utils and mcp-types hold logic that
+# lives outside frontend/. Their vitest suites never reach frontend's runner: its
 # vitest `include` is 'src/**', so nothing ran them. Seconds to run, and it is the only local gate
 # on that code.
 if [[ "$HAS_SHARED_PACKAGE_CHANGES" == "true" ]]; then

@@ -579,9 +579,8 @@ export class PierreMcpClient {
 
     // ReturnType<typeof setTimeout> rather than NodeJS.Timeout: this package is
     // built inside a monorepo whose root node_modules carries DOM-flavoured
-    // globals (@types/react-native, @types/jsdom), and when those win the
-    // resolution setTimeout returns number. The inferred form is correct under
-    // either.
+    // globals (@types/jsdom), and when those win the resolution setTimeout
+    // returns number. The inferred form is correct under either.
     let budgetTimer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
 

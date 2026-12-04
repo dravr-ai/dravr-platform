@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: What the Home activity list says about its provider sync — fetching, failed or settled — on web and mobile alike
+// ABOUTME: What the Home activity list says about its provider sync — fetching, failed or settled
 // ABOUTME: One derivation from the real in-flight state, plus the in-flight tracker the athlete's Retry is counted with
 
 import { useCallback, useEffect, useRef, useState } from 'react';

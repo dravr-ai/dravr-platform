@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Tests for the shared notification hooks — each client's badge poll, and what reading a notification refreshes
+// ABOUTME: Tests for the notification hooks — the web's badge poll, and what reading a notification refreshes
 // ABOUTME: A read notification must leave the feed and the badge, which a single `notifications` prefix never reached
 
 import { describe, it, expect, vi } from 'vitest';
@@ -17,7 +17,6 @@ const WEB_POLL: UnreadCountPolling = {
   refetchOnWindowFocus: false,
   refetchOnMount: false,
 };
-const MOBILE_POLL: UnreadCountPolling = { staleTime: 30_000, refetchInterval: 60_000 };
 
 function setup(polling: UnreadCountPolling) {
   const api = {
@@ -41,7 +40,7 @@ function optionsOf(client: QueryClient, queryKey: readonly unknown[]) {
 }
 
 describe('createNotificationHooks — the unread badge', () => {
-  it('polls as the web client asks: 60 s fresh, every 120 s, no focus or mount refetch', async () => {
+  it('polls as the web asks: 60 s fresh, every 120 s, no focus or mount refetch', async () => {
     const { client, wrapper, hooks } = setup(WEB_POLL);
 
     const { result } = renderHook(() => hooks.useUnreadCount(), { wrapper });
@@ -54,21 +53,8 @@ describe('createNotificationHooks — the unread badge', () => {
     expect(options?.refetchOnMount).toBe(false);
   });
 
-  it('polls as the mobile client asks: 30 s fresh, every 60 s, the client defaults for focus and mount', async () => {
-    const { client, wrapper, hooks } = setup(MOBILE_POLL);
-
-    const { result } = renderHook(() => hooks.useUnreadCount(), { wrapper });
-
-    await waitFor(() => expect(result.current.unreadCount).toBe(4));
-    const options = optionsOf(client, ['notifications-unread-count']);
-    expect(options?.staleTime).toBe(30_000);
-    expect(options?.refetchInterval).toBe(60_000);
-    expect(options?.refetchOnWindowFocus).toBeUndefined();
-    expect(options?.refetchOnMount).toBeUndefined();
-  });
-
   it('tells a count that arrived from one that never did: isSuccess is false until the read lands, and stays false when it fails', async () => {
-    const { api, wrapper, hooks } = setup(MOBILE_POLL);
+    const { api, wrapper, hooks } = setup(WEB_POLL);
     api.getUnreadCount.mockRejectedValueOnce(new Error('offline'));
 
     const failed = renderHook(() => hooks.useUnreadCount(), { wrapper });
@@ -78,7 +64,7 @@ describe('createNotificationHooks — the unread badge', () => {
     expect(failed.result.current.unreadCount).toBe(0);
     expect(failed.result.current.isSuccess).toBe(false);
 
-    const { wrapper: freshWrapper, hooks: freshHooks } = setup(MOBILE_POLL);
+    const { wrapper: freshWrapper, hooks: freshHooks } = setup(WEB_POLL);
     const landed = renderHook(() => freshHooks.useUnreadCount(), { wrapper: freshWrapper });
 
     await waitFor(() => expect(landed.result.current.isSuccess).toBe(true));
@@ -88,7 +74,7 @@ describe('createNotificationHooks — the unread badge', () => {
 
 describe('createNotificationHooks — the feed and its actions', () => {
   it('reads the feed for a category under that category key', async () => {
-    const { api, client, wrapper, hooks } = setup(MOBILE_POLL);
+    const { api, client, wrapper, hooks } = setup(WEB_POLL);
 
     const { result } = renderHook(() => hooks.useNotificationFeed({ category: 'training' }), { wrapper });
 
@@ -99,7 +85,7 @@ describe('createNotificationHooks — the feed and its actions', () => {
   });
 
   it('marking a notification read refreshes the category feed and the badge', async () => {
-    const { api, client, wrapper, hooks } = setup(MOBILE_POLL);
+    const { api, client, wrapper, hooks } = setup(WEB_POLL);
     client.setQueryData(['notifications-feed', 'training'], { data: [{ id: 'n1' }], total: 1, unread_count: 1 });
     client.setQueryData(['notifications-unread-count'], { unread_count: 1 });
     client.setQueryData(['notifications-preferences'], { preferences: [] });

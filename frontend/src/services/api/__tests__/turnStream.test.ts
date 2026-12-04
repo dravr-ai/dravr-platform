@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Unit cover for the ONE turn parser both clients read a chat reply through
+// ABOUTME: Unit cover for the ONE turn parser the web app reads a chat reply through
 // ABOUTME: Frames, the single-JSON slash-command answer, keep-alives and error frames, in one reader
 
 import { describe, it, expect, vi } from 'vitest';

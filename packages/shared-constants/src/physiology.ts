@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Names Settings › Physiology in the reader's language — each anchor's label, each family's heading, each confidence, the edit form
-// ABOUTME: The server writes an anchor's value and source; both clients render the rest, and the coach's view, through these keys
+// ABOUTME: The server writes an anchor's value and source; the web app renders the rest, and the coach's view, through these keys
 
 import type { AnchorConfidence, AnchorKind, SportAnchorName, SportFamily } from '@pierre/shared-types';
 

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Pins the sentence each registration outcome greets a new account with
-// ABOUTME: One translation key per outcome, so web and mobile word it the same in every language
+// ABOUTME: One translation key per outcome, so it is worded the same way in every language
 
 import { describe, expect, it } from 'vitest';
 import { describeRegistration } from '../src/registration';

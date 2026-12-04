@@ -9,7 +9,7 @@ import { coachRosterApi } from '../services/api';
 
 /**
  * The brief's hooks over the web client's coach roster API. The definitions
- * live in `@pierre/ui-logic`, one for web and mobile; the API is reached when
+ * live in `@pierre/ui-logic`; the API is reached when
  * a hook runs, so importing this touches no client.
  */
 export const { useCoachBrief, useUpdateCoachBrief, useBriefOpenedPing } = createCoachBriefHooks({

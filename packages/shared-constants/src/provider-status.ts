@@ -7,7 +7,7 @@
 import { countKey } from '@pierre/chat-utils';
 import { PROVIDERS_CONNECTED_KEYS } from './count-keys';
 
-/** The fields the line reads off a provider row, from either client's status call. */
+/** The fields the line reads off a provider row, from the providers status call. */
 export interface ProviderStatusRow {
   connected: boolean;
   display_name: string;
@@ -20,7 +20,7 @@ export interface ProviderStatusRow {
  * handle to name: the providers the coach can actually read, or that there are
  * none.
  *
- * `loaded` gates it. Both clients start with an empty provider list, so a line
+ * `loaded` gates it. The web app starts with an empty provider list, so a line
  * derived from that alone tells a connected athlete "no provider connected"
  * for as long as the status call is in flight.
  *
@@ -29,7 +29,7 @@ export interface ProviderStatusRow {
  * only the rows still syncing are. When none is and a flagged one is, the
  * line says a reconnect is needed; the app-shell banner names which.
  *
- * Shared because the phone said nothing at all in this state — an athlete whose
+ * One rule because the phone app once said nothing at all in this state — an athlete whose
  * Strava session had died saw an ordinary header and a coach that had quietly
  * stopped citing their activities, with nothing anywhere saying why
  * (carnet#231).

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the import-tombstone clear call both clients make to start fresh with a deleted account's identity
+// ABOUTME: Pins the import-tombstone clear call the web app makes to start fresh with a deleted account's identity
 // ABOUTME: The clear posts to /api/user/import-tombstones/clear, naming the tombstone a refusal named or none
 
 import { describe, it, expect, vi } from 'vitest'

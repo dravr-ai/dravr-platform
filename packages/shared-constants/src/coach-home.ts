@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The words Coach Home prints for what the roster endpoint names — actions, evidence sources, season states, phases, counts
-// ABOUTME: The server sends keys and numbers only; web and mobile resolve them through these tables and their own t() (carnet#1250, #1252, #1253)
+// ABOUTME: The server sends keys and numbers only; the web app resolves them through these tables and its own t() (carnet#1250, #1252, #1253)
 
 import type {
   CoachAttentionAction,

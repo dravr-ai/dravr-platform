@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Tests the shared @pierre/api-client featureFlags domain that replaced the duplicated web client
-// ABOUTME: Pins the endpoint, the parsed map, and the one request-failure answer web and mobile share
+// ABOUTME: Pins the endpoint, the parsed map, and the one request-failure answer the domain gives
 
 import { describe, it, expect, vi } from 'vitest'
 import type { AxiosInstance } from 'axios'
@@ -69,7 +69,7 @@ describe('shared featureFlags domain', () => {
   })
 
   it('resolves an absent response to every flag off', () => {
-    // The single request-failure answer both clients use: a network failure
+    // The single request-failure answer the domain gives: a network failure
     // can never reveal a gated surface.
     expect(mergeFeatureFlags(undefined)).toEqual({
       api_tokens: false,

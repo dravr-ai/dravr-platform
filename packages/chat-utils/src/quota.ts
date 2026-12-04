@@ -1,5 +1,5 @@
-// ABOUTME: The usage banner both clients show: decided from the status endpoint's counters or a turn's own `notice` block
-// ABOUTME: One decision, one wording and one counter reading; the clients keep only the query and the translator
+// ABOUTME: The usage banner the web app shows: decided from the status endpoint's counters or a turn's own `notice` block
+// ABOUTME: One decision, one wording and one counter reading; the client keeps only the query and the translator
 
 import type { LimitCheckResult, ReplyNotice, UsageStatusResponse } from '@pierre/shared-types';
 
@@ -55,8 +55,8 @@ export const USAGE_SENTENCE_KEYS = {
  * The reset instant in the reader's language and own timezone: `12:00 AM UTC`
  * in English, `00:00 UTC` in French.
  *
- * Every usage surface — the chat banner on both clients and both settings
- * usage cards — prints the reset instant through this one function.
+ * Every usage surface — the chat banner and the settings usage
+ * cards — prints the reset instant through this one function.
  *
  * `fallback` is the caller's translated wording for an unparseable instant:
  * this module has no catalogue, so it cannot reach the wording itself.
@@ -85,8 +85,8 @@ const COMPACT_COUNT_KEYS = {
  * thousand it is the plain grouped figure.
  *
  * The suffix comes from the catalogue rather than from `Intl.NumberFormat`'s
- * compact notation, which the phone's JavaScript engine does not carry on
- * every platform.
+ * compact notation, which not every JavaScript engine carries (adopted for
+ * the former React Native app).
  */
 export function formatCompactNumber(value: number, t: Translate, language: string): string {
   if (value >= 1_000_000) {

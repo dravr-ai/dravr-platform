@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The sport picked on Home's volume card, held above the card so the recent-activities list filters on it too
-// ABOUTME: One choice per page on web and mobile alike; a sport that drops out of the weeks falls back to every sport
+// ABOUTME: One choice per page; a sport that drops out of the weeks falls back to every sport
 
 import { useMemo, useState } from 'react';
 import { ALL_SPORTS } from '@pierre/shared-constants';

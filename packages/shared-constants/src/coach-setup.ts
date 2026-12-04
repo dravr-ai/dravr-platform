@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The pending coach's Home — who lands on it, whether they train too, and the words of « Préparer ton coaching »
-// ABOUTME: Web and phone route on these and read the checklist from GET /api/me/coach-setup, so both draw the same Home (carnet#1529)
+// ABOUTME: The web app routes on these and reads the checklist from GET /api/me/coach-setup, so the server decides the Home (carnet#1529)
 
 import { canRequestCoachAccessWithoutGroup } from './coach-seat';
 import { athleteStepsWaived, type PersistedOnboardingStep } from './onboarding';

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Tests for a coach's private lane in a one-athlete room — who sees the switch, the work thread's rows, the quote, the send
-// ABOUTME: Both clients bind this hook, so a divergence here would route a coach's private words differently on web and the phone
+// ABOUTME: The web app binds this hook, so a defect here would route a coach's private words to the wrong lane
 
 import { describe, it, expect, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';

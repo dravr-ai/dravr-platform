@@ -1,5 +1,5 @@
 // ABOUTME: The record both chat clients keep of a turn whose stream dropped while the athlete was away
-// ABOUTME: One reducer says when it is kept, superseded and answered; each client paints its note its own way
+// ABOUTME: One reducer says when it is kept, superseded and answered; the client paints its note its own way
 
 import type { Message } from '@pierre/shared-types';
 import { replyLandedSince } from './conversation';
@@ -16,7 +16,7 @@ import { replyLandedSince } from './conversation';
  * `note` is what the client paints while the note stands: the web chat keeps
  * the failure's text for the note under its transcript, the mobile thread
  * keeps the question and note rows it appends to its own. The record and its
- * transitions are shared; the painting is each client's.
+ * transitions are shared; the painting is the client's.
  */
 export interface LostTurn<Note> {
   conversationId: string;

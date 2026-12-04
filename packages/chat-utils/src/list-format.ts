@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Several items as one phrase in the reader's language — "Garmin and Strava", "Garmin et Strava"
-// ABOUTME: Intl.ListFormat where the runtime carries it; the phone's engine does not, so it joins with a comma there
+// ABOUTME: Intl.ListFormat where the runtime carries it; where it does not (as the former React Native app's Hermes did not), it joins with a comma
 
 /** The part of `Intl.ListFormat` this module calls. */
 interface ListFormatter {
@@ -27,8 +27,8 @@ function listFormatConstructor(): ListFormatConstructor | undefined {
 /**
  * `items` as one phrase in `locale`: "Garmin, Strava, and COROS" in English,
  * "Garmin, Strava und COROS" in German. On a runtime without
- * `Intl.ListFormat` — Hermes, the phone's engine — the items are joined with
- * a comma, which every locale reads.
+ * `Intl.ListFormat` (Hermes, the former React Native app's engine, was one)
+ * the items are joined with a comma, which every locale reads.
  */
 export function formatList(items: readonly string[], locale: string): string {
   const ListFormat = listFormatConstructor();

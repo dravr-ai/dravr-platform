@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: A coach's athlete workspace on both clients — the fortnight laid out as seven dates a week, and each plan change worded « when · who · what »
+// ABOUTME: A coach's athlete workspace on the web — the fortnight laid out as seven dates a week, and each plan change worded « when · who · what »
 // ABOUTME: Layout and words only: which dates are proposed is the server's `proposed_dates`, what changed is the server's history (carnet#1816)
 
 import { COACH_CALL_KEYS, countKey, entriesByDate, formatList, type CountKeys, type Translate } from '@pierre/chat-utils';

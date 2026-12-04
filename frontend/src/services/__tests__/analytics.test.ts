@@ -21,8 +21,8 @@ vi.mock('posthog-js', () => ({
   },
 }))
 
-// The same pair is pinned by `hash_id` in crates/pierre-services/src/analytics.rs,
-// by the phone's analytics test and by the shared helper's own test.
+// The same pair is pinned by `hash_id` in crates/pierre-services/src/analytics.rs
+// and by the shared helper's own test.
 const USER_ID = '123e4567-e89b-12d3-a456-426614174000'
 const DISTINCT_ID = '986c0dc956dc822b5d8f698661b9eb1ef880786ff9043c16744d2a420e99e9bb'
 

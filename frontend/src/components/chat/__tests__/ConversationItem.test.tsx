@@ -422,13 +422,13 @@ describe('avatar palette', () => {
   });
 
   it('binds every slot to the hue the shared list names for it', () => {
-    // Slot n must be the same hue on web and on the phone; both bind the
-    // shared list, so each class pair carries the hue at its own index.
+    // The classes bind the shared list, so each class pair carries the hue
+    // at its own index.
     // The primary slot is the badge's accent tone (the primary container pair).
     AVATAR_SLOT_HUES.forEach((hue, slot) => {
       expect(AVATAR_SLOT_CLASSES[slot]).toMatch(new RegExp(`\\b(bg|badge)-${hue === 'primary' ? 'accent' : hue}\\b`));
     });
-    // Pinned by value so a reorder of the shared list that both clients follow
+    // Pinned by value so a reorder of the shared list
     // still surfaces here as a deliberate test change.
     expect(AVATAR_SLOT_CLASSES[1]).toBe(BADGE_TONE.activity.tone);
     expect(AVATAR_SLOT_CLASSES[5]).toBe('bg-tertiary/15 text-tertiary');

@@ -34,13 +34,6 @@ export interface LinkInitResponse {
   qr_svg: string | null;
 }
 
-/** What the server answers when the phone app finishes an OAuth link it started. */
-export interface LinkCompleteResponse {
-  status: 'linked';
-  channel: string;
-  channel_user_id: string;
-}
-
 /** A channel the user has already linked. */
 export interface ChannelLink {
   channel: string;
@@ -68,18 +61,11 @@ export function createMessagingApi(axios: AxiosInstance) {
 
     /**
      * Start linking a channel: returns the linking URL/code (+ QR for deep-link).
-     *
-     * `appReturnUri` is the phone app's channel-link callback. An OAuth link
-     * (Slack, Discord) started with it hands the provider's code back to the
-     * app, which finishes it with its own login at `LINK_COMPLETE`; one started
-     * without it completes only in a browser signed in as this account
-     * (carnet#1580).
+     * An OAuth link (Slack, Discord) completes only in a browser signed in as
+     * this account (carnet#1580).
      */
-    async initLink(channel: string, appReturnUri?: string): Promise<LinkInitResponse> {
-      const response = await axios.post<LinkInitResponse>(
-        ENDPOINTS.MESSAGING.LINK_INIT(channel),
-        appReturnUri === undefined ? undefined : { app_return_uri: appReturnUri },
-      );
+    async initLink(channel: string): Promise<LinkInitResponse> {
+      const response = await axios.post<LinkInitResponse>(ENDPOINTS.MESSAGING.LINK_INIT(channel));
       return response.data;
     },
 

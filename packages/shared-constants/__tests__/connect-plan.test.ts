@@ -7,18 +7,14 @@
 import { describe, expect, it } from 'vitest';
 import type { HistoryState } from '@pierre/shared-types';
 import {
-  OAUTH_NO_SEAT,
   cardForSlug,
   cardStatus,
   connectPlan,
   credentialFallbackOnRefusal,
-  refusalReloadsCards,
   refusalReturnsToCard,
   type ConnectPlanCard,
-  SIGN_IN_UNAVAILABLE,
   oauthFallbackTarget,
   signInExtensionStep,
-  signInFallsBackToOAuth,
   signinExtensionBrowser,
 } from '../src/connect-plan';
 
@@ -263,13 +259,6 @@ describe('a refused connect', () => {
     expect(refusalReturnsToCard('garmin')).toBe(true);
     expect(refusalReturnsToCard('whoop')).toBe(false);
   });
-
-  it('reads the cards again when the seat it was shown went', () => {
-    expect(refusalReloadsCards(OAUTH_NO_SEAT)).toBe(true);
-    expect(refusalReloadsCards('login_flow_expired')).toBe(false);
-    expect(refusalReloadsCards('login_challenge')).toBe(false);
-    expect(refusalReloadsCards(undefined)).toBe(false);
-  });
 });
 
 describe('the OAuth a failed sign-in falls back to (carnet#1477)', () => {
@@ -303,14 +292,6 @@ describe('the OAuth a failed sign-in falls back to (carnet#1477)', () => {
     expect(oauthFallbackTarget(signInFirst('sciotte', 3, true))).toBeNull();
     expect(oauthFallbackTarget(signInFirst('sciotte_coros', 3))).toBeNull();
     expect(oauthFallbackTarget(card({ provider: 'sciotte', recommended_backend: 'mirror' }))).toBeNull();
-  });
-
-  it('moves on by itself on a sign-in that could not complete or met a challenge, never on any other refusal', () => {
-    expect(signInFallsBackToOAuth(SIGN_IN_UNAVAILABLE)).toBe(true);
-    expect(signInFallsBackToOAuth('login_challenge')).toBe(true);
-    for (const reason of ['login_flow_expired', 'login_cancelled', 'no_seat', null, undefined]) {
-      expect(signInFallsBackToOAuth(reason)).toBe(false);
-    }
   });
 });
 

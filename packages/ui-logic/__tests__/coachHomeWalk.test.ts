@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Coach Home rules a walk of the phone pinned — a reason restated, mornings as one line, a plan's last day, a cut reading's day, the filter's order
+// ABOUTME: Coach Home rules a walk of the coach screens pinned — a reason restated, a plan's last day, a cut reading's day, the filter's order
 // ABOUTME: Run on a key-echoing translator so a catalogue edit cannot hide a rule that changed
 
 import { describe, it, expect } from 'vitest';
 import type { CoachAttentionEvidence, CoachAttentionReason, CoachRosterAthlete } from '@pierre/shared-types';
 import {
-  FORM_MORNING_EVIDENCE_KEY,
   buildQueue,
   cutReadingDay,
-  describeEvidence,
   endedPlan,
   planLastDay,
   restatesReason,
@@ -64,26 +62,6 @@ describe('a reason the lead already says', () => {
     const queue = buildQueue([athlete({ attention: [lead, reconnect] })]);
     expect(queue.today[0].reason.id).toBe('nothing_received');
     expect(queue.today[0].others).toEqual([]);
-  });
-});
-
-describe('describeEvidence', () => {
-  it('reads a streak of mornings as one line, today first, the earlier ones in brackets, where the first stood', () => {
-    const mornings = ['2026-10-30', '2026-11-02', '2026-10-31', '2026-11-01'].map((date, i) =>
-      line(FORM_MORNING_EVIDENCE_KEY, { date, form_pct: -30 - i }),
-    );
-    const lines = describeEvidence(echo, 'en', [line('coachHome.evidence.planWeek', { week: 3 }), ...mornings]);
-    expect(lines).toHaveLength(2);
-    expect(lines[0].line.key).toBe('coachHome.evidence.planWeek');
-    expect(lines[1].line.params.date).toBe('2026-11-02');
-    expect(lines[1].text).toMatch(/^coachHome\.evidence\.formMornings/);
-    expect(lines[1].text).toContain('coachHome.evidence.formMorningEarlier');
-  });
-
-  it('leaves a single morning as the line it came as', () => {
-    const lines = describeEvidence(echo, 'en', [line(FORM_MORNING_EVIDENCE_KEY, { date: '2026-11-02', form_pct: -34 })]);
-    expect(lines).toHaveLength(1);
-    expect(lines[0].text).toMatch(/^coachHome\.evidence\.formMorning\{/);
   });
 });
 

@@ -35,7 +35,7 @@ export function createBillingApi(axios: AxiosInstance) {
   return {
     /**
      * Start a hosted checkout. The body carries only the plan and where the
-     * provider sends the athlete back; each client supplies its own targets.
+     * provider sends the athlete back; the client supplies its own targets.
      */
     async startCheckout(request: CheckoutRequest): Promise<CheckoutResponse> {
       const response = await axios.post<CheckoutResponse>(ENDPOINTS.BILLING.CHECKOUT, request);

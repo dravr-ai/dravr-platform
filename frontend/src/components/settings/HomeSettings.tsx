@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The Home choices in Settings — the switches that bring back the plan suggestion and Getting started
-// ABOUTME: Writes the same server-side preferences Home's "Hide" links set, so web and mobile agree (carnet#820, carnet#1098)
+// ABOUTME: Writes the same server-side preferences Home's "Hide" links set, so the web and iOS apps agree (carnet#820, carnet#1098)
 
 import { useTranslation } from '@pierre/i18n';
 import type { HomePreferencesUpdate } from '@pierre/shared-types';

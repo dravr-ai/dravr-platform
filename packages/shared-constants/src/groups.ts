@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Phrases group health flags and the weekly report from their numbers, in the reader's language
-// ABOUTME: The server sends evidence and stats only; both clients render them through these keys and their own t()
+// ABOUTME: The server sends evidence and stats only; the web app renders them through these keys and its own t()
 
 import { distanceInUnit, distanceSymbol, METRES_PER_KILOMETRE, type DistanceUnit } from '@pierre/chat-utils';
 import type {
@@ -81,8 +81,9 @@ function roundHalfEven(value: number): number {
  * while `140.85` (stored just below the tie) → `140.8`. `Intl.NumberFormat`
  * rounds the shortest decimal form half away from zero and would print
  * `38.3` and `140.9`, so the tenth is chosen here ([`nearestTenthHalfEven`])
- * and `Intl.NumberFormat` only writes it. It is the one Intl service both the
- * browser and the phone's Hermes runtime carry in full.
+ * and `Intl.NumberFormat` only writes it: the one Intl service every engine
+ * carries in full, a rule adopted when the former React Native app ran this on
+ * Hermes.
  */
 export function oneDecimal(language: string, value: number): string {
   const tenths = nearestTenthHalfEven(value);
@@ -232,7 +233,7 @@ export function weeklyReportRecommendations(t: Translate, stats: GroupAggregateS
 /**
  * Each weekly-digest mode's option label and the one-line hint shown beside it
  * while it is chosen, as corpus keys: the table is built at import time, where
- * `t` does not exist, and each client's render resolves them.
+ * `t` does not exist, and the client's render resolves them.
  */
 export const DIGEST_MODES: Record<GroupDigestMode, { labelKey: string; hintKey: string }> = {
   off: { labelKey: 'groups.digestOff', hintKey: 'groups.digestOffHint' },

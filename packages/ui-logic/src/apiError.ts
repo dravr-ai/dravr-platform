@@ -58,7 +58,7 @@ export interface ClassifiedApiError {
 }
 
 /**
- * A translator, as either client's `t` is.
+ * A translator, as the web's `t` is.
  *
  * Takes the interpolation bag because a quota sentence has to name the numbers
  * it hit. A caller holding a bare `(key) => string` still satisfies this — TS

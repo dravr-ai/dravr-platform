@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The line Garmin's brand guidelines owe a figure derived from Garmin-sourced data, in the reader's language
-// ABOUTME: The server says what Garmin contributed; both clients print this line beneath the figure's title, never in a tooltip
+// ABOUTME: The server says what Garmin contributed; the web prints this line beneath the figure's title, never in a tooltip
 
 import type { GarminContribution } from '@pierre/shared-types';
 import { GARMIN_CONNECT_BRAND } from './brands';

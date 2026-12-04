@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The web client's binding of the shared plan-thread hooks — Group info's "Work on" and "View" plan actions, the draft card, the athlete workspace
-// ABOUTME: The hooks themselves live in @pierre/ui-logic, one definition for web and mobile
+// ABOUTME: The hooks themselves live in @pierre/ui-logic
 
 import { createCoachPlanHooks } from '@pierre/ui-logic';
 import { chatApi } from '../services/api';

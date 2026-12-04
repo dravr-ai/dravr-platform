@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Coach replies domain API - the human coach's review of the agent's group replies: the page of replies, a flag, a correction, the weekly count
-// ABOUTME: Shared by the web Replies page and the phone's reply review; wire types come from @pierre/shared-types (carnet#847, carnet#1304)
+// ABOUTME: Behind the web Replies page; wire types come from @pierre/shared-types (carnet#847, carnet#1304)
 
 import type { AxiosInstance } from 'axios';
 import type {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: What both clients say about an import: its one state line, the phase its screen shows, and every code's copy key
-// ABOUTME: Pure functions over the wire shape, so the web window and the mobile screen cannot drift apart on a state
+// ABOUTME: What the web says about an import: its one state line, the phase its screen shows, and every code's copy key
+// ABOUTME: Pure functions over the wire shape, so every import surface reads a state the same way
 
 import {
   APPLE_HEALTH_ARCHIVE_SOURCE,
@@ -105,8 +105,6 @@ export interface UploadSourceCopy extends SourceCopyBase {
   intake: 'upload';
   /** The file types its picker offers, as a web input's `accept` takes them. */
   accept: string;
-  /** The media types its document picker offers on a phone. */
-  documentTypes: readonly string[];
   /** The picker's action, for a new upload. */
   pick: string;
   pickHint: string;
@@ -196,7 +194,6 @@ export const APPLE_HEALTH_COPY: UploadSourceCopy = {
   inProgress: 'providers.import.apple.inProgress',
   notAnExport: 'providers.import.apple.failure.not_an_export',
   accept: '.zip,application/zip',
-  documentTypes: ['application/zip'],
   pick: 'providers.import.apple.pick',
   pickHint: 'providers.import.apple.pickHint',
   resume: 'providers.import.apple.resume',
@@ -225,7 +222,6 @@ function uploadCopy(service: 'coros' | 'whoop', source: string): UploadSourceCop
     inProgress: `${key}.inProgress`,
     notAnExport: `${key}.failure.not_an_export`,
     accept: '.zip,application/zip',
-    documentTypes: ['application/zip'],
     pick: `${key}.pick`,
     pickHint: `${key}.pickHint`,
     resume: `${key}.resume`,
@@ -245,7 +241,7 @@ const WHOOP_COPY: UploadSourceCopy = {
   unknownColumns: 'providers.import.whoop.failure.unknown_columns',
 };
 
-/** Every source both clients list, in the order their lists show them. */
+/** Every source the web lists, in the order its list shows them. */
 export const IMPORT_SOURCE_COPY: readonly ImportSourceCopy[] = [
   STRAVA_COPY,
   GARMIN_COPY,

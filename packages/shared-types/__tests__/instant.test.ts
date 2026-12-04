@@ -1,5 +1,5 @@
 // ABOUTME: Unit tests for reading an RFC 3339 instant — no fraction, three, six and nine digits, offsets, and what is not an instant
-// ABOUTME: Also runs every case against a Date.parse that reads only the ECMA-262 format, the floor the phone's Hermes is held to
+// ABOUTME: Also runs every case against a Date.parse that reads only the ECMA-262 format, the floor a stricter engine is held to
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { instantMs } from '../src/instant';

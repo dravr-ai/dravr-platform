@@ -257,7 +257,7 @@ export default function SessionEditorSheet(props: SessionEditorSheetProps) {
     startBuild !== null &&
     build !== null &&
     familyBuildChanged(baseline, startBuild, build);
-  // What a close would lose, in either mode: the one rule web and mobile share.
+  // What a close would lose, in either mode: the shared `editorDirty` rule.
   // Opening the family mode is not a change; picking in it is.
   const dirty = editorDirty(baseline, hand, startBuild, familyEdit);
 

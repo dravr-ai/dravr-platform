@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Proves each provider notice both clients show reads as keys the en catalogue carries, in five locales
+// ABOUTME: Proves each provider notice the web app shows reads as keys the en catalogue carries, in five locales
 // ABOUTME: And that a notice is asked for only when the card says so and a notice exists for that provider; a connect's offered boxes too
 
 import { describe, it, expect } from 'vitest';

@@ -1,5 +1,5 @@
 // ABOUTME: Reads the end of a downloaded data export — whether the document is whole, and whether the server cut it short
-// ABOUTME: Shared by web and mobile, which each read only the file's last bytes: the document can reach half a gigabyte
+// ABOUTME: The web reads only the file's last bytes: the document can reach half a gigabyte
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai

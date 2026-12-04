@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The coach-access hooks both clients bind — a grant picked up without signing out, the Groups list rows' coach-seat line, the seat read back after a platform links
-// ABOUTME: One definition for web and phone: each client hands in its APIs, its signed-in session and its translation
+// ABOUTME: The coach-access hooks the web app binds — a grant picked up without signing out, the Groups list rows' coach-seat line, the seat read back after a platform links
+// ABOUTME: One definition: the caller hands in its APIs, its signed-in session and its translation
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -49,7 +49,8 @@ export interface CoachAccessHooksDeps {
   useWords: () => CoachAccessWords;
   /**
    * Whether the request is read again when the window regains focus. The web
-   * says so; the phone's foreground read comes from its focus manager.
+   * says so; a caller whose foreground read comes from a focus manager leaves
+   * it off.
    */
   refetchOnWindowFocus?: boolean;
 }

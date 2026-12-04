@@ -15,7 +15,7 @@ export type { OriginalsBundle };
  * Creates the data export API methods bound to an axios instance.
  *
  * The bytes of a bundle are not read here: a download can be gigabytes, so
- * each client fetches `ENDPOINTS.USER.EXPORT_ORIGINALS_DOWNLOAD` natively.
+ * the client fetches `ENDPOINTS.USER.EXPORT_ORIGINALS_DOWNLOAD` natively.
  */
 export function createDataExportApi(axios: AxiosInstance) {
   return {

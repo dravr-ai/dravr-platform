@@ -25,7 +25,7 @@ export type ProviderScope = (typeof PROVIDER_SCOPES)[number];
 
 /**
  * The corpus key naming each scope. Module scope cannot hold a hook, so the
- * table carries the key and each client resolves it with its own `t` — the
+ * table carries the key and the client resolves it with its own `t` — the
  * card's capability line then reads as words in the athlete's language
  * instead of as the wire slugs under otherwise translated chrome.
  */
@@ -115,7 +115,7 @@ export interface LoginIdentifierField {
 }
 
 /**
- * The account field for an identifier kind, read by both clients' login
+ * The account field for an identifier kind, read by the web login
  * modals. An email-typed field refuses anything without an `@`, so only a
  * provider that accepts nothing else gets one.
  */
@@ -131,9 +131,9 @@ export function loginIdentifierField(identifier: LoginIdentifier): LoginIdentifi
 }
 
 /**
- * The login facts of every session-read target, read by both clients' login
+ * The login facts of every session-read target, read by the web login
  * modals. Each backend is the server's `backend_resolver::hosted_login_target`
- * pairing, which the hosted pages read, so the web and mobile cards open the
+ * pairing, which the hosted pages read, so the web cards open the
  * same login the channel link does.
  */
 export const SCIOTTE_LOGIN_PRESETS: Record<SciotteTarget, SciotteLoginPreset> = {
@@ -299,7 +299,7 @@ export function syncAuthorizationOwed(
 }
 
 /**
- * The catalogue keys of the consent-to-AI-use controls both clients show in
+ * The catalogue keys of the consent-to-AI-use controls the web app shows in
  * the privacy settings and on the connection card (carnet#726).
  * `relayedThrough` captions the switch of a provider that is not connected
  * but whose recordings reach Dravr through connected services (`relayed_by`,

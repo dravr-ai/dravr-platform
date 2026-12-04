@@ -1,4 +1,4 @@
-// ABOUTME: Date and text formatting utilities shared across web and mobile
+// ABOUTME: Date and text formatting utilities for the web app
 // ABOUTME: Pure functions with no platform-specific dependencies
 
 /**
@@ -12,8 +12,8 @@ export type DurationTranslate = (key: string, options: { value: number }) => str
  * `{{value}}` plus the unit as the language abbreviates it: `1h`/`30m`/`10s`
  * in English, `1 h`/`30 min`/`10 s` in French, `1 Std.`/`30 Min.`/`10 Sek.`
  * in German. The words come from the catalogue rather than from
- * `Intl.NumberFormat`'s unit style, which the phone's JavaScript engine
- * renders through a different formatter on each platform, or not at all.
+ * `Intl.NumberFormat`'s unit style, which JavaScript engines render through
+ * different formatters, or not at all.
  */
 export const DURATION_UNIT_KEYS = {
   hours: 'common.duration.hours',

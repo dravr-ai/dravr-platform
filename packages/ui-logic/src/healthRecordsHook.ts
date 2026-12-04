@@ -15,7 +15,7 @@ import {
   type LabDocumentView,
 } from '@pierre/shared-types';
 
-/** The catalogue keys both clients' health records surfaces render. */
+/** The catalogue keys the web's health records surfaces render. */
 export const HEALTH_RECORDS_KEYS = {
   title: 'healthRecords.title',
   blurb: 'healthRecords.blurb',

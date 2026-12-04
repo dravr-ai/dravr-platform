@@ -1,4 +1,4 @@
-// ABOUTME: What a chat header says under the thread title, decided once for both clients
+// ABOUTME: What a chat header says under the thread title, decided once
 // ABOUTME: A plan thread's athlete, then group, then coach handle, then nothing — the precedence the two headers disagreed on
 
 import type { Conversation } from '@pierre/shared-types';

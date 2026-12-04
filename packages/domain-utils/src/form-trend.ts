@@ -1,5 +1,5 @@
 // ABOUTME: Geometry for the Home form trend — projects a per-day series of form percentages into an SVG line and its zero line
-// ABOUTME: Pure functions shared by the web and mobile charts, so both draw the same days at the same heights
+// ABOUTME: Pure functions behind the web chart, so the same days always land at the same heights
 
 import type { SketchBox } from './route-sketch';
 

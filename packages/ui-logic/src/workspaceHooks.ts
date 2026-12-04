@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The athlete workspace both clients draw — its two threads found or opened, the coach's answers to the draft, and which state its plan and tabs are in
-// ABOUTME: One definition for web and phone: each client hands in its groups API and freshness, its list, its plan and day-editor hooks, its words and its error report (carnet#1816, #1818)
+// ABOUTME: The athlete workspace the web draws — its two threads found or opened, the coach's answers to the draft, and which state its plan and tabs are in
+// ABOUTME: One definition: the web hands in its groups API and freshness, its list, its plan and day-editor hooks, its words and its error report (carnet#1816, #1818)
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';

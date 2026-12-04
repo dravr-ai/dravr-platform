@@ -1,5 +1,5 @@
 // ABOUTME: The pure half of the workout-plan card — a step's compact duration, a day's fuelling fragments and its evidence words
-// ABOUTME: Both clients print the plan's figures and evidence from here, so a chip or a sodium line cannot read differently on the phone
+// ABOUTME: The plan card prints its figures and evidence from here, so a chip or a sodium line is decided in one place
 
 import type { PlanDay, PlanDayEvidence, PlanFueling } from '@pierre/shared-types';
 

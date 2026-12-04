@@ -1,5 +1,5 @@
-// ABOUTME: The focus/idle contract both clients obey — when a client is allowed to talk to the server
-// ABOUTME: One policy, stated outright, instead of two clients inheriting an unstated library default
+// ABOUTME: The focus/idle contract the web client obeys — when it is allowed to talk to the server
+// ABOUTME: One policy, stated outright, instead of inheriting an unstated library default
 
 /**
  * When the clients are allowed to talk to the server.
@@ -14,12 +14,10 @@
  *
  * - **Backgrounded.** React Query already skips an interval refetch while the
  *   client is unfocused, because `refetchIntervalInBackground` defaults to
- *   `false`. Web inherited that default silently; mobile bridged `AppState`
- *   into `focusManager` and wrote down why. Same intent, two mechanisms, one
- *   of them invisible — exactly the divergence shape a client-parity phase
- *   exists to end, which is why {@link QUERY_FOCUS_POLICY} states it outright
- *   on both sides rather than leaving one to a library default.
- * - **Visible but idle.** Neither client handled this, and it is the case
+ *   `false`. The web inherited that default silently, which is why
+ *   {@link QUERY_FOCUS_POLICY} states it outright rather than leaving it to a
+ *   library default.
+ * - **Visible but idle.** Nothing handled this, and it is the case
  *   that costs money: a tab on a second monitor is focused and visible, so
  *   every interval keeps firing against a nobody. {@link IdleWatch} is the
  *   answer — see {@link IDLE_STOP_AFTER_MS}.
@@ -144,8 +142,8 @@ export const HOME_ROUTE_PENDING_SLACK_MS = 30_000;
 /**
  * The query defaults that encode the focus contract.
  *
- * Spread into each client's `QueryClient` `defaultOptions.queries`, ahead of
- * whatever else that client needs. Written out rather than inherited so that
+ * Spread into the web's `QueryClient` `defaultOptions.queries`, ahead of
+ * whatever else it needs. Written out rather than inherited so that
  * a future React Query upgrade changing a default cannot silently change what
  * the clients cost.
  */
@@ -200,7 +198,7 @@ export interface IdleWatchOptions {
  * it again when somebody is.
  *
  * Deliberately platform-free: it knows nothing about DOM events, `AppState`,
- * or React Query. Each client feeds it interactions from whatever its
+ * or React Query. The client feeds it interactions from whatever its
  * platform calls an interaction, reports visibility through
  * {@link IdleWatch.suspend} / {@link IdleWatch.resume}, and binds the
  * callbacks to `focusManager.setFocused(false | true)` plus the abort of its
@@ -233,7 +231,6 @@ export class IdleWatch {
   #stopped = false;
   #busy = 0;
   #absences = 0;
-  #onReturn: (() => void)[] = [];
 
   constructor(options: IdleWatchOptions) {
     this.#options = options;
@@ -283,7 +280,7 @@ export class IdleWatch {
     const returning = this.#idle;
     this.#idle = false;
     this.#arm();
-    if (returning) this.#returned();
+    if (returning) this.#options.onActive();
   }
 
   /**
@@ -349,32 +346,13 @@ export class IdleWatch {
     this.#hidden = false;
     this.#idle = false;
     this.#arm();
-    this.#returned();
-  }
-
-  /**
-   * Run `work` once somebody is here: now when the client is visible and
-   * active, otherwise on its return, right after `onActive` has restarted the
-   * polls.
-   *
-   * What a turn that failed while the athlete was away queues: the re-read
-   * that shows them the reply the server went on to write. Queued work runs
-   * once, on the first return; a watch torn down first drops it.
-   */
-  whenPresent(work: () => void): void {
-    if (this.#stopped) return;
-    if (!this.#idle && !this.#hidden) {
-      work();
-      return;
-    }
-    this.#onReturn.push(work);
+    this.#options.onActive();
   }
 
   /** Tear the watch down. It reports and does nothing further. */
   stop(): void {
     this.#stopped = true;
     this.#disarm();
-    this.#onReturn = [];
   }
 
   #arm(): void {
@@ -403,12 +381,5 @@ export class IdleWatch {
     // started while it was hidden is answered by `trackAbsence`'s start check.
     if (!this.#hidden) this.#absences += 1;
     this.#options.onIdle();
-  }
-
-  #returned(): void {
-    this.#options.onActive();
-    const work = this.#onReturn;
-    this.#onReturn = [];
-    for (const run of work) run();
   }
 }

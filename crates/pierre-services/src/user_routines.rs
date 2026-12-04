@@ -281,7 +281,8 @@ pub struct Change {
     pub instruction: Option<String>,
     /// What its owner calls it.
     pub title: Option<String>,
-    /// Whether a reply landing in the app pushes its owner's phone.
+    /// Whether a reply landing in the app notifies its owner (feed row and
+    /// linked chat; device push awaits carnet#1857).
     pub push: Option<bool>,
     /// Whether its job is to ask its owner a question: set by a confirmed
     /// card, which shows it, never by the settings.

@@ -1,5 +1,5 @@
 // ABOUTME: Slash-command palette matching — one rule for when it opens and what it lists
-// ABOUTME: Shared by web and mobile so a "/" means the same thing on both composers
+// ABOUTME: One rule, so a "/" means the same thing on every composer
 
 import type { CommandEntry } from '@pierre/shared-types';
 import { MENTION_PREFIX } from './mentions';
@@ -13,7 +13,7 @@ export const COMMAND_PREFIX = '/';
  * Every entry names a command the catalogue serves, spelled exactly as the
  * parser expects it, so a hint card, a "New group chat" prompt, an invite deep
  * link and a swipe action all produce the same line an athlete would type.
- * One spelling here, on both clients, is what keeps a renamed command from
+ * One spelling here is what keeps a renamed command from
  * silently stranding one of them.
  */
 export const COMMAND_DRAFTS = {
@@ -33,7 +33,7 @@ export const COMMAND_DRAFTS = {
  * The corpus key of the one line an empty thread shows beside the composer —
  * the discoverable path to the command palette and the mention grammar, on
  * every client. A constants module cannot translate, so it names the key and
- * each client resolves it with its own `t()`.
+ * the client resolves it with its own `t()`.
  */
 export const SLASH_HINT_KEY = 'chat.slashHint';
 

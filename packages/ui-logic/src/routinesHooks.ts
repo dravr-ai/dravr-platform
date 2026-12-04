@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hooks for a user's routines, bound to each client's routines API — the list, a change to one, and its removal (carnet#1793)
+// ABOUTME: React Query hooks for a user's routines, bound to the client's routines API — the list, a change to one, and its removal (carnet#1793)
 // ABOUTME: A change shows at once and rolls back when refused; the built-ins' own settings (check-in cadence, the brief) are re-read with the list
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';

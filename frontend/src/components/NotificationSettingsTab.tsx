@@ -59,7 +59,7 @@ export default function NotificationSettingsTab() {
 
   // The shared merge: every category in the shared display order, each one
   // showing its stored override or the default it runs on until the athlete
-  // changes it. Web and mobile call the same function so neither can invent a
+  // changes it. Every surface calls the same function so none can invent a
   // different answer for an account with nothing stored.
   const rows = useMemo(() => mergeNotificationPreferences(preferences), [preferences]);
 

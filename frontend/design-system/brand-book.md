@@ -31,7 +31,7 @@ Dravr Boreal is the design system of Dravr, fitness intelligence for athletes an
 - **Plus Jakarta Sans** (`sans`) sets everything else. `text-sm` (13/18) is **interface text** and the body default: nav, tabs, rows, tables, buttons and labels, with weight 500 on anything navigable. `text-base` (15/23) is **reading text**: messages and descriptions. `text-xs` (12/16) is the floor. There is no separate label face.
 - **JetBrains Mono** (`mono`, tabular figures) sets numbers that get compared: TSS, CTL, dates in a column, unread counts and IDs.
 - **Newsreader italic** (`serif-line`) sets the one editorial line on the login and onboarding pages, and nowhere else.
-- The phone renders body text in the platform face (SF / Roboto). It loads only Schibsted Grotesk and JetBrains Mono, and its reading text is 16 (`m-text-base`).
+- The phone (dravr-ios) renders body text in the platform face (SF). It bundles only Schibsted Grotesk SemiBold and JetBrains Mono Regular and Medium, and sizes its reading text with Dynamic Type.
 - All four families load from Google Fonts: `Schibsted+Grotesk:wght@400;500;600;700`, `Plus+Jakarta+Sans:wght@400;500;600;700`, `Newsreader:ital,opsz,wght@1,6..72,400` and `JetBrains+Mono:wght@400;500`.
 
 ## Surfaces and elevation

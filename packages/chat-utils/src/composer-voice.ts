@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Whose composer the thread on screen has — an athlete's or its coach's — its placeholder, and when it is too unread to say
-// ABOUTME: Until it is known both clients show no placeholder, so a coach's room never flashes the athlete's "Message Dravr…"
+// ABOUTME: Until it is known the composer shows no placeholder, so a coach's room never flashes the athlete's "Message Dravr…"
 
 import { OUTSIDE_APP_THREAD_READ_ONLY_KEY } from './conversation';
 import { GROUP_ROOM_KEYS, PLAN_THREAD_KEYS } from './plan-draft';

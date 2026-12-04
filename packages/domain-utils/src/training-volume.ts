@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The Home weekly volume, read for the page — the sports trained, a week's totals for one sport or all, the bars of the trend
-// ABOUTME: Pure functions shared by the web and mobile cards, so both sum the same weeks and draw the same heights
+// ABOUTME: Pure functions behind the web's volume cards, so each sums the same weeks and draws the same heights
 
 import type { SketchBox } from './route-sketch';
 

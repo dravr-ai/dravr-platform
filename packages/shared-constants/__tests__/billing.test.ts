@@ -115,9 +115,9 @@ describe('plan rows, quota counters and statuses', () => {
     }
   });
 
-  it('words an uncapped plan the same on both clients: unlimited rows, custom included usage', () => {
+  it('words an uncapped plan from one table: unlimited rows, custom included usage', () => {
     // The phone once read app.unlimited / app.custom ("Personnalisé") where the
-    // web read these keys ("Sur mesure"); both pages now read them from here.
+    // web read these keys ("Sur mesure"); the keys now live here alone.
     expect(lookup(fr, PLAN_UNLIMITED_KEY)).toBe('Illimité');
     expect(lookup(fr, PLAN_INCLUDED_CUSTOM_KEY)).toBe('Sur mesure');
     expect(lookup(en, PLAN_INCLUDED_CUSTOM_KEY)).toBe('Custom');

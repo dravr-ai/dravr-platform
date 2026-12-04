@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hook for the calling user's feature flag map, bound to each client's flags API
-// ABOUTME: Gates surfaces like the MCP tokens and API keys settings rows and the Billing header on both clients
+// ABOUTME: React Query hook for the calling user's feature flag map, bound to the web's flags API
+// ABOUTME: Gates surfaces like the MCP tokens and API keys settings rows and the Billing header on the web
 
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';

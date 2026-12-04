@@ -404,7 +404,7 @@ export default function MessageInput({
                     : 'text-on-surface-variant cursor-not-allowed'
                 )}
               >
-                {/* An arrow, as the phone's composer draws it: a paper plane
+                {/* An arrow, as the iOS app's composer draws it: a paper plane
                     at this size reads as a warning triangle. */}
                 <ArrowUp className="h-4 w-4" aria-hidden="true" />
               </button>

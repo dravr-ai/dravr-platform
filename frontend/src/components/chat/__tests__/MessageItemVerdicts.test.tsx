@@ -159,8 +159,8 @@ describe('MessageItem claim verdict chip', () => {
         ]}
       />,
     );
-    // The label joins the counts with VERDICT_SPOKEN_SEPARATOR, as the phone's
-    // accessibilityLabel does, while the visible chip keeps its middle dot.
+    // The label joins the counts with VERDICT_SPOKEN_SEPARATOR, while the
+    // visible chip keeps its middle dot.
     const chip = screen.getByRole('button', { name: 'Claim verdicts: 2 supported, 1 unverifiable' });
     expect(chip).toHaveAttribute('data-testid', 'verdict-chip');
     expect(chip).toHaveTextContent('2 supported · 1 unverifiable');

@@ -172,7 +172,7 @@ export function entryReferencesToLazyKeys(
  * it). Under Vitest (mode `test`) the entry catalogue keeps every key, so a
  * component test renders a lazily loaded surface without loading its group,
  * as the browser does once the surface's lazy import has resolved. The files
- * on disk, and what `@pierre/i18n` hands the phone app, are untouched.
+ * on disk, and what `@pierre/i18n` exports, are untouched.
  *
  * The build then fails if code that runs before first paint names a lazy
  * key: French would render it raw until the group loaded, and nothing loads

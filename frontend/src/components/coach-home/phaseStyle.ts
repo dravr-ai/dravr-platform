@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: How a plan phase is painted on Coach Home — a tint per kind, a dashed outline for the quiet ones and for a draft
-// ABOUTME: Tokens only; the same bands draw the athlete pane's plan, the season view's rows and the phone's countdown
+// ABOUTME: Tokens only; the same bands draw the athlete pane's plan and the season view's rows
 
 import type { CoachRosterPhaseKind } from '@pierre/shared-types';
 import { BADGE_TONE } from '../ui/badgeTone';

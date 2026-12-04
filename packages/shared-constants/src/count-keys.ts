@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The singular and plural catalogue keys of every count the web and mobile clients print, for countKey to choose between
-// ABOUTME: One object per count, so web and mobile cannot pick the form differently (carnet#1212)
+// ABOUTME: The singular and plural catalogue keys of every count the web app prints, for countKey to choose between
+// ABOUTME: One object per count, so no two surfaces pick the form differently (carnet#1212)
 //
 // chat-utils sits below this package and keeps its own folded-turn pair beside
 // TURN_TRAIL_KEYS; every other count lives here.
@@ -85,12 +85,6 @@ export const CLAIM_VERDICT_SUMMARY_STATUS_ONLY_KEYS: CountKeys = {
   many: 'app.claimVerdictSummaryStatusOnlyN',
 };
 
-/** A conversation row's spoken label with its unread count (mobile). */
-export const OPEN_ROW_UNREAD_KEYS: CountKeys = {
-  one: 'app.openRowUnreadOne',
-  many: 'app.openRowUnreadN',
-};
-
 /** A conversation row's unread badge, spoken (web): « 1 non lu », « 3 non lus ». */
 export const UNREAD_COUNT_ARIA_KEYS: CountKeys = {
   one: 'chat.unreadCountAriaOne',
@@ -131,12 +125,6 @@ export const ACTIVE_TOKEN_COUNT_KEYS: CountKeys = {
 export const A2A_TOTAL_APPS_KEYS: CountKeys = {
   one: 'a2a.totalAppsCountOne',
   many: 'a2a.totalAppsCountN',
-};
-
-/** The onboarding proposal's summary of the activities found over its window. */
-export const ONBOARDING_WINDOW_SUMMARY_KEYS: CountKeys = {
-  one: 'app.obWindowSummaryOne',
-  many: 'app.obWindowSummaryN',
 };
 
 /** A coach's weekly review: replies flagged this week. */

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The invite card's public read of a group invite code — who sent it, to which group, and whether it works (carnet#1649)
-// ABOUTME: Web-only: /groups/join/<code> opens the web app's card; the phone's link holds the invite and Home names it
+// ABOUTME: Web-only: /groups/join/<code> opens the web app's card
 
 import type { GroupInvitePreview } from '@pierre/shared-types';
 import { axios } from './client';

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Names the Home training status in the reader's language — each form band, the form line, the load ratio, the recovery days
-// ABOUTME: The server sends bands and numbers only; both clients render them through these keys and their own t()
+// ABOUTME: The server sends bands and numbers only; the web app renders them through these keys and its own t()
 
 import type { FormBand, FormReading, TrainingLoadRatio } from '@pierre/shared-types';
 import { signedWhole } from './groups';

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: A coach's draft on a plan card or in the athlete workspace's header — the badge, Publish and Discard, a refused publish's conflict and Publish anyway
-// ABOUTME: Shown to the thread's owner alone; which state it is in comes from the shared hook, so the phone shows the same
+// ABOUTME: Shown to the thread's owner alone; which state it is in comes from the shared hook
 
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';

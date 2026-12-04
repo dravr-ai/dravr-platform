@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: A small SVG outline of an activity's route — the shape alone, no basemap, in the route orange the map uses
-// ABOUTME: The projection is the shared domain-utils one, so the phone's sketch of the same route is the same drawing
+// ABOUTME: The projection is the shared domain-utils one, so every sketch of the same route is the same drawing
 
 import { useMemo } from 'react';
 import { projectRouteToSvgPath, type SketchBox } from '@pierre/domain-utils';

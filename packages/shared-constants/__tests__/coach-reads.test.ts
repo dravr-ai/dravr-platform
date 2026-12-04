@@ -86,7 +86,7 @@ describe('the catalogue', () => {
   it.each(LOCALES)('carries every key the record asks for in %s', (locale) => {
     // The catalogue is the data under test: the keys are authored in
     // dravr-contremaitre and copied here by the bump lane, so a key this
-    // module names that the copy lacks would print raw on both clients.
+    // module names that the copy lacks would print raw on the web.
     const path = resolve(__dirname, '../../i18n/src/locales', locale, 'translation.json');
     const catalogue: unknown = JSON.parse(readFileSync(path, 'utf8'));
     const missing = COACH_READ_LOG_ALL_KEYS.filter((key) => typeof lookup(catalogue, key) !== 'string');

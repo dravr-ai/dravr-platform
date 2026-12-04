@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: A coach's day editor on both clients — the day's own session edited by hand, or a family build with its live preview (carnet#1515, #1714)
+// ABOUTME: A coach's day editor on the web — the day's own session edited by hand, or a family build with its live preview (carnet#1515, #1714)
 // ABOUTME: The kernel derives every number on the server; this only holds what the coach wrote or picked and lays out what came back
 
 import { useEffect, useState } from 'react';
@@ -778,7 +778,7 @@ export interface SessionAt {
   expect: SessionExpect;
 }
 
-/** The chat API calls the editor makes, bound by each client. */
+/** The chat API calls the editor makes, bound by the web. */
 export interface SessionEditorApis {
   chatApi: Pick<
     ChatApi,

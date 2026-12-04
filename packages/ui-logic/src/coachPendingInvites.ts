@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Coach Home's invited-but-not-joined rows on both clients — which groups still wait on their athlete, and the invite link that waits
+// ABOUTME: Coach Home's invited-but-not-joined rows on the web — which groups still wait on their athlete, and the invite link that waits
 // ABOUTME: A row only for a group nobody has joined that holds a member invite still usable: never "invited" for a link that cannot be used
 
 import type { CoachRosterGroup, GroupInvite } from '@pierre/shared-types';

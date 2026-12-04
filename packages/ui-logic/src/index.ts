@@ -1,5 +1,5 @@
 // ABOUTME: Main entry point for @pierre/ui-logic package
-// ABOUTME: Re-exports the headless UI hooks and the server-state hooks both clients bind
+// ABOUTME: Re-exports the headless UI hooks and the server-state hooks the web binds
 
 // Async action hook
 export {
@@ -52,13 +52,8 @@ export {
   takeoverTextChunks,
   takeoverTokenProvider,
 } from './sciotteTakeover';
-export {
-  browserSigninLanded,
-  hostOfHttps as browserSigninHost,
-  hostUnder as browserSigninHostUnder,
-} from './browserSignin';
 
-// API error classification — one classifier for web and mobile, so a failed
+// API error classification — one classifier, so a failed
 // request is named by its transport state and status, never by matching on
 // the server's own prose.
 export {
@@ -114,7 +109,7 @@ export {
   originalsStillBuilding,
   sealPassphraseAccepted,
 } from './dataExport';
-// What both clients say about an import of the athlete's own data
+// What the web says about an import of the athlete's own data
 export type { CopyLine, ImportPhase, ImportSourceCopy, LinkSourceCopy, UploadSourceCopy } from './archiveImport';
 export {
   APPLE_HEALTH_COPY,
@@ -147,7 +142,7 @@ export {
   type IntervalsDialog,
 } from './connectDispatch';
 export { coachAddDraft, coachMention } from './coachDraft';
-export { orderTeam, teamInOrder, type OrderedTeam } from './team';
+export { orderTeam, type OrderedTeam } from './team';
 
 export type { ImportTombstoneRefusal } from './importTombstone';
 export { describeRegistration } from './registration';
@@ -158,10 +153,10 @@ export {
   describeEmailTombstone,
 } from './importTombstone';
 
-// Server-state hooks both clients bind to their own API instance. Each client
-// keeps a thin `hooks/<name>` module that calls the factory once; only what is
-// genuinely platform-specific (the API instance, a freshness the two clients
-// set differently, how a key event is read) stays there.
+// Server-state hooks the web app binds to its own API instance. It keeps a
+// thin `hooks/<name>` module that calls the factory once; only what is
+// specific to the caller (the API instance, a freshness it sets, how a key
+// event is read) stays there.
 export { type GroupFreshness, createGroupHooks } from './groupHooks';
 // The coach-group onboarding sequence: group, thread, then the athlete invite, resumed on a retry.
 export {
@@ -204,7 +199,7 @@ export {
   usablePlanThread,
 } from './planWorkspace';
 // The athlete's own Plan tab: its catalogue keys, its fortnight paired with what was done, « Idées »,
-// « Envoyer », the history and the hooks both clients bind (carnet#1843)
+// « Envoyer », the history and the hooks the web binds (carnet#1843)
 export { PLAN_SELF_KEYS } from './ownPlanKeys';
 export {
   type OwnCalendarDay,
@@ -256,7 +251,7 @@ export {
   createOwnPlanHooks,
   ownWriteRefusal,
 } from './ownPlanHooks';
-// The athlete workspace's two threads, the coach's answers to the draft and which state its plan and tabs are in, one definition both clients bind (carnet#1816, #1818)
+// The athlete workspace's two threads, the coach's answers to the draft and which state its plan and tabs are in, one definition the web binds (carnet#1816, #1818)
 export {
   type WorkspaceAnswers,
   type WorkspaceGroupTab,
@@ -403,8 +398,6 @@ export {
   createAiConsentStateHook,
   createTransferConsentHook,
 } from './aiConsentHook';
-// The provider cards on the one provider-status key: every screen that connects or disconnects reads them here.
-export { type ProviderCards, type ProviderCardsOptions, createProviderCardsHook } from './providerCardsHook';
 // The "Who read your data" feed, and the one Connected-apps key and revoke it shares with both Connected-apps screens (carnet#1543).
 export {
   type AccessFeedApiKeyGroup,
@@ -569,7 +562,7 @@ export {
   speedForm,
   splitsTable,
 } from './activityView';
-// Home's words and figures: calendar days, instants, sports, row figures and the plan drafts, one rule on both clients.
+// Home's words and figures: calendar days, instants, sports, row figures and the plan drafts, one rule.
 export {
   type PlanWindow,
   type Translate,
@@ -580,10 +573,7 @@ export {
   activityStartLine,
   calendarDayLabel,
   civilDayMonth,
-  civilDayOfMonth,
-  civilMonthTitle,
   civilShortDate,
-  civilWeekdayNarrow,
   formatActivityDay,
   formatCivilDate,
   formatInstant,
@@ -601,10 +591,10 @@ export {
 export { type ActivityDetailState, createActivityDetailHook } from './activityDetailHook';
 export { type ActivityConversationState, createActivityConversationHook } from './activityConversation';
 
-// An agent system prompt's estimated size, worded by one catalogue sentence on both clients.
+// An agent system prompt's estimated size, worded by one catalogue sentence.
 export { PROMPT_TOKEN_ESTIMATE_KEY, estimatePromptTokens } from './promptTokens';
 
-// Home activity list: whether it is fetching, failed or settled, said once on both clients.
+// Home activity list: whether it is fetching, failed or settled, said once.
 export {
   type RecentActivitiesSync,
   type RecentActivitiesSyncInput,
@@ -635,7 +625,7 @@ export {
   splitGear,
 } from './gearLedger';
 
-// Coach Home: the queue, the team table's order, the season's layout and the words of an evidence line, one rule on both clients.
+// Coach Home: the queue, the team table's order, the season's layout and the words of an evidence line, one rule.
 export {
   FORM_STRIP_STEPS,
   agentCell,
@@ -650,7 +640,6 @@ export {
   cutReadingDay,
   daysBetween,
   daysToARace,
-  describeEvidence,
   describeLine,
   describeReasonTitle,
   describeSource,
@@ -669,7 +658,6 @@ export {
   trainingCut,
   type CoachQueue,
   type EndedPlan,
-  type EvidenceLineText,
   type MergedRoster,
   type QueueEntry,
   type ReasonTitle,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Proves both clients say the same thing about an import: its state line, its screen's phase, each code's copy
+// ABOUTME: Proves every surface says the same thing about an import: its state line, its screen's phase, each code's copy
 // ABOUTME: Every key the copy names exists in every shipped locale, so no state renders as a raw key
 
 import { describe, it, expect } from 'vitest';
@@ -71,7 +71,7 @@ function entry(status: ImportStatus, overrides: Partial<ArchiveImport> = {}): Ar
   };
 }
 
-describe('an import, as both clients say it', () => {
+describe('an import, as the app says it', () => {
   it('gives each state its line, and a late link its own', () => {
     const created = Date.parse('2026-10-27T08:00:00Z');
     expect(importStateCopy(entry('awaiting_link'), STRAVA, 'en', created + 1000).key).toBe('providers.import.state.awaitingLink');
@@ -104,7 +104,7 @@ describe('an import, as both clients say it', () => {
   });
 
   // carnet#1212: the history line and the delete confirmation read one plural
-  // form, so « Delete 1 activities »; both clients now read these helpers.
+  // form, so « Delete 1 activities »; both now read these helpers.
   it('counts the held history and the deletion in the reader\'s language', () => {
     expect(importHistoryCopy(entry('completed', { imported: 1 }), 'en')).toEqual({
       key: 'providers.import.strava.historyLineOne',

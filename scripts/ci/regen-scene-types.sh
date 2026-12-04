@@ -6,7 +6,7 @@
 # Copyright (c) 2026 dravr.ai
 #
 # packages/scene-types is generated from photograveur's Rust types by ts-rs. Bumping
-# the crate without regenerating leaves web and mobile type-checking against the
+# the crate without regenerating leaves the web app type-checking against the
 # previous Scene shape — which compiles, and then fails to render the field that
 # moved. So this runs inside the bump commit rather than as a follow-up: the pins and
 # the bindings they describe land together or not at all.

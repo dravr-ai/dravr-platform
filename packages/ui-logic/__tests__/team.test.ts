@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the athlete's team as Home draws it on both clients: assigned agents only, the lead apart, the others by title
-// ABOUTME: A lead that is not on the team marks nobody, and the flat order puts the lead first
+// ABOUTME: Pins the athlete's team as Home draws it on the web: assigned agents only, the lead apart, the others by title
+// ABOUTME: A lead that is not on the team marks nobody, and an athlete with no team gets an empty one
 
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@pierre/shared-types';
-import { orderTeam, teamInOrder } from '../src/team';
+import { orderTeam } from '../src/team';
 
 function agent(id: string, title: string, assigned: 'yes' | 'no' | 'unset' = 'yes'): Agent {
   return {
@@ -51,15 +51,5 @@ describe('orderTeam', () => {
 
   it('answers an empty team for an athlete with none', () => {
     expect(orderTeam([agent('off', 'Aardvark', 'no')], 'off')).toEqual({ lead: null, members: [] });
-  });
-});
-
-describe('teamInOrder', () => {
-  it('reads lead first, then the others', () => {
-    expect(teamInOrder(orderTeam(AGENTS, 'lead')).map((member) => member.id)).toEqual(['lead', 'a', 'z']);
-  });
-
-  it('is the members alone when nobody leads', () => {
-    expect(teamInOrder(orderTeam(AGENTS, null)).map((member) => member.id)).toEqual(['a', 'lead', 'z']);
   });
 });

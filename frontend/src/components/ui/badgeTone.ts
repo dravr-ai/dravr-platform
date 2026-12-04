@@ -5,7 +5,7 @@
 // ABOUTME: Maps a tone to its `.badge-*` colour class in index.css and the hover tint an interactive chip takes
 
 /**
- * A pill's colour: the phone's `BadgeVariant` set; the four pillars, for a
+ * A pill's colour: the Badge's variant set (`ui/Badge`); the four pillars, for a
  * category pill and nothing else (a state takes its feedback tone);
  * `accent`, the solid primary container for a primary-family pill that must
  * read apart from a `primary` one or mark the current moment (a conversation

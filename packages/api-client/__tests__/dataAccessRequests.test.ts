@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Unit cover for the data access requests domain — the routes and bodies each step sends, and the shape check on every answer (carnet#1646)
-// ABOUTME: Runs the real domain over a stub axios, so web and mobile share what is pinned here
+// ABOUTME: Runs the real domain over a stub axios, so what the web sends is pinned here
 
 import { describe, expect, it, vi } from 'vitest';
 import type { AxiosInstance } from 'axios';

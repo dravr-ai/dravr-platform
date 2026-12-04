@@ -308,7 +308,7 @@ export function useChatThread({
   // A reply that lands while the tab is hidden marks the tab's title.
   const markReplyLanded = useReplyTabMark();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  // A failed turn, kept by the reducer both clients share until a read of the
+  // A failed turn, kept by the shared reducer until a read of the
   // thread holds its reply or another turn starts. Web paints its note as the
   // error text under the transcript, and keeps the athlete's question so a
   // turn refused before the server stored it stays on screen with a retry.
@@ -644,7 +644,7 @@ export function useChatThread({
 
   // What the thread is called: its stored title, which the server already
   // spells as the group, the agent, or the moment it started — the same
-  // string the list row and the phone's header print. Before a thread
+  // string the list row prints. Before a thread
   // exists, the agent about to be talked to, else a new conversation.
   const title = useMemo<string>(() => {
     if (activeConversation) return activeConversation.title?.trim() || t('app.newConversation');

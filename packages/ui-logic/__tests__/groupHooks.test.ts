@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Tests for the shared group hooks — the keys they read, the freshness each client passes, what a write refreshes
-// ABOUTME: Both clients bind these, so a divergence here would be a divergence on web and mobile at once
+// ABOUTME: Tests for the group hooks — the keys they read, the freshness the web passes, what a write refreshes
+// ABOUTME: The web's Group info binds these, so a divergence here is a divergence on the web
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createElement, type ReactNode } from 'react';
@@ -12,7 +12,6 @@ import type { GroupsApi } from '@pierre/api-client';
 import { createGroupHooks, type GroupFreshness } from '../src/groupHooks';
 
 const WEB: GroupFreshness = { detail: 30_000, members: 30_000, stats: 60_000 };
-const MOBILE: GroupFreshness = { detail: 60_000, members: 60_000, stats: 5 * 60_000 };
 
 function fakeGroupsApi() {
   return {
@@ -60,7 +59,7 @@ describe('createGroupHooks — reads', () => {
     expect(client.getQueryCache().find({ queryKey: ['groups', 'g1'], exact: true })).toBeDefined();
   });
 
-  it('keeps the web freshness the web client passes: 30 s, 30 s, 60 s', async () => {
+  it('keeps the freshness the web passes: 30 s, 30 s, 60 s', async () => {
     const { client, wrapper, hooks } = setup(WEB);
 
     renderHook(
@@ -72,20 +71,6 @@ describe('createGroupHooks — reads', () => {
     expect(staleTimeOf(client, ['groups', 'g1'])).toBe(30_000);
     expect(staleTimeOf(client, ['groups', 'g1', 'members'])).toBe(30_000);
     expect(staleTimeOf(client, ['groups', 'g1', 'stats'])).toBe(60_000);
-  });
-
-  it('keeps the mobile freshness the mobile client passes: 60 s, 60 s, 5 min', async () => {
-    const { client, wrapper, hooks } = setup(MOBILE);
-
-    renderHook(
-      () => [hooks.useGroup('g1'), hooks.useGroupMembers('g1'), hooks.useGroupStats('g1')],
-      { wrapper },
-    );
-
-    await waitFor(() => expect(staleTimeOf(client, ['groups', 'g1', 'stats'])).toBeDefined());
-    expect(staleTimeOf(client, ['groups', 'g1'])).toBe(60_000);
-    expect(staleTimeOf(client, ['groups', 'g1', 'members'])).toBe(60_000);
-    expect(staleTimeOf(client, ['groups', 'g1', 'stats'])).toBe(300_000);
   });
 
   it('never asks for stats the coach is not admitted to', async () => {

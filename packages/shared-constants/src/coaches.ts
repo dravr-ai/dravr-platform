@@ -1,4 +1,4 @@
-// ABOUTME: Agent tuning bounds and the category vocabulary shared by the web and mobile agent surfaces
+// ABOUTME: Agent tuning bounds and the category vocabulary read by the web agent surfaces
 // ABOUTME: Bounds mirror pierre_core::constants::tool_execution; category labels are corpus keys resolved with t()
 
 import type { AgentCategory } from '@pierre/shared-types';
@@ -54,7 +54,7 @@ export type CategoryPillar = 'activity' | 'nutrition' | 'recovery' | 'mobility';
  * phone alike. Recipes are food, so they sit under nutrition. `analysis` and
  * `custom` belong to no pillar and are absent.
  *
- * Each client keeps only what it draws from the pillar — a class, an ink, a
+ * The client keeps only what it draws from the pillar — a class, an ink, a
  * tone — and its own fallback for a category with none.
  */
 const CATEGORY_PILLAR: Partial<Record<AgentCategory, CategoryPillar>> = {

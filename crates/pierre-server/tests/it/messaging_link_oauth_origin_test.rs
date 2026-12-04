@@ -1,5 +1,5 @@
 // ABOUTME: A Slack or Discord OAuth link exchanges its code at the origin the adapter factory names
-// ABOUTME: Drives both completion routes on a configured channel against a stand-in provider, never the real one
+// ABOUTME: Drives the browser callback on a configured channel against a stand-in provider, never the real one
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -13,7 +13,8 @@
 //! (carnet#1615). The exchange now asks the adapter factory the server
 //! context was built on for the origin, as the pairing-code lookup does.
 //!
-//! Each test configures the channel and completes a link through a route:
+//! Each test configures the channel and completes a link through the
+//! callback, in a browser signed in as the account that started it:
 //! against a stand-in provider the factory names, the link is made with the
 //! identity the stand-in states; on the offline factory every test context
 //! is built on, the exchange is refused on loopback and nothing is spent.
@@ -228,7 +229,6 @@ impl Fixture {
             method: "oauth",
             channel_user_id: None,
             sender_name: None,
-            app_return_uri: None,
             expires_at: &expires_at,
         })
         .await
@@ -267,23 +267,30 @@ impl Fixture {
     }
 }
 
+/// The provider's redirect after an approved authorize step, in a browser
+/// whose session is `token`'s.
+fn callback_in_browser(channel: &str, state: &str, token: &str) -> AxumTestRequest {
+    AxumTestRequest::get(&format!(
+        "/api/messaging/link/callback/{channel}?state={state}&code={PROVIDER_CODE}"
+    ))
+    .header("cookie", &format!("{}={token}", auth_cookie_name()))
+}
+
 fn field<'a>(form: &'a [(String, String)], name: &str) -> Option<&'a str> {
     form.iter()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.as_str())
 }
 
-/// The app's completion route exchanges a Slack code at the factory's
-/// origin, on Slack's own paths, and links the identity read there.
+/// The browser callback exchanges a Slack code at the factory's origin, on
+/// Slack's own paths, and links the identity read there.
 #[tokio::test]
-async fn the_app_completion_exchanges_a_slack_code_at_the_factorys_origin() {
+async fn the_browser_callback_exchanges_a_slack_code_at_the_factorys_origin() {
     let (origin, asked) = stand_in_provider().await;
     let f = fixture("slack").await;
     let state = f.pending_link("slack").await;
 
-    let resp = AxumTestRequest::post("/api/messaging/link/complete/slack")
-        .header("authorization", &format!("Bearer {}", f.starter_token))
-        .json(&json!({ "state": state, "code": PROVIDER_CODE }))
+    let resp = callback_in_browser("slack", &state, &f.starter_token)
         .send(f.router_linking_at(&origin))
         .await;
 
@@ -323,15 +330,9 @@ async fn the_browser_callback_exchanges_a_discord_code_at_the_factorys_origin() 
     let f = fixture("discord").await;
     let state = f.pending_link("discord").await;
 
-    let resp = AxumTestRequest::get(&format!(
-        "/api/messaging/link/callback/discord?state={state}&code={PROVIDER_CODE}"
-    ))
-    .header(
-        "cookie",
-        &format!("{}={}", auth_cookie_name(), f.starter_token),
-    )
-    .send(f.router_linking_at(&origin))
-    .await;
+    let resp = callback_in_browser("discord", &state, &f.starter_token)
+        .send(f.router_linking_at(&origin))
+        .await;
 
     let status = resp.status();
     let body = resp.text();
@@ -366,9 +367,7 @@ async fn a_test_contexts_own_factory_refuses_the_exchange_and_spends_nothing() {
         let f = fixture(channel).await;
         let state = f.pending_link(channel).await;
 
-        let resp = AxumTestRequest::post(&format!("/api/messaging/link/complete/{channel}"))
-            .header("authorization", &format!("Bearer {}", f.starter_token))
-            .json(&json!({ "state": state, "code": PROVIDER_CODE }))
+        let resp = callback_in_browser(channel, &state, &f.starter_token)
             .send(MessagingRoutes::routes(Arc::clone(&f.resources)))
             .await;
 
@@ -388,9 +387,9 @@ async fn a_test_contexts_own_factory_refuses_the_exchange_and_spends_nothing() {
 }
 
 /// A linked chat keeps acting as the athlete after a support session ends:
-/// an admin acting as the starter completes no link, in the app or in a
-/// browser, the code is unspent and the provider is asked nothing; the
-/// starter's own session then completes it (carnet#1634).
+/// an admin acting as the starter completes no link in a browser, the code is
+/// unspent and the provider is asked nothing; the starter's own session then
+/// completes it (carnet#1634).
 #[tokio::test]
 async fn a_support_session_completes_no_link() {
     let (origin, asked) = stand_in_provider().await;
@@ -399,32 +398,10 @@ async fn a_support_session_completes_no_link() {
         let starter = format!("Bearer {}", f.starter_token);
         let support = impersonation_of(&f.resources, &starter).await;
 
-        let app_state = f.pending_link(channel).await;
-        let resp = AxumTestRequest::post(&format!("/api/messaging/link/complete/{channel}"))
-            .header("authorization", &support)
-            .json(&json!({ "state": app_state, "code": PROVIDER_CODE }))
+        let state = f.pending_link(channel).await;
+        let resp = callback_in_browser(channel, &state, support.trim_start_matches("Bearer "))
             .send(f.router_linking_at(&origin))
             .await;
-        assert_support_refused(
-            resp.status(),
-            &resp.body_text(),
-            &format!("complete a {channel} app link"),
-        );
-
-        let browser_state = f.pending_link(channel).await;
-        let resp = AxumTestRequest::get(&format!(
-            "/api/messaging/link/callback/{channel}?state={browser_state}&code={PROVIDER_CODE}"
-        ))
-        .header(
-            "cookie",
-            &format!(
-                "{}={}",
-                auth_cookie_name(),
-                support.trim_start_matches("Bearer ")
-            ),
-        )
-        .send(f.router_linking_at(&origin))
-        .await;
         assert_support_refused(
             resp.status(),
             &resp.body_text(),
@@ -432,21 +409,17 @@ async fn a_support_session_completes_no_link() {
         );
 
         let db: &dyn MessagingRepository = &*f.resources.common.repos.messaging;
-        for state in [&app_state, &browser_state] {
-            assert!(
-                db.get_link_state(state).await.unwrap().is_some(),
-                "{channel}: a refused completion leaves the code unspent"
-            );
-        }
+        assert!(
+            db.get_link_state(&state).await.unwrap().is_some(),
+            "{channel}: a refused completion leaves the code unspent"
+        );
         assert!(f.links().await.is_empty(), "{channel}: nothing is linked");
         assert!(
             asked.lock().unwrap().exchanges.is_empty(),
             "{channel}: the provider is asked nothing"
         );
 
-        let resp = AxumTestRequest::post(&format!("/api/messaging/link/complete/{channel}"))
-            .header("authorization", &starter)
-            .json(&json!({ "state": app_state, "code": PROVIDER_CODE }))
+        let resp = callback_in_browser(channel, &state, &f.starter_token)
             .send(f.router_linking_at(&origin))
             .await;
         assert_eq!(resp.status(), 200, "{channel}: {}", resp.body_text());

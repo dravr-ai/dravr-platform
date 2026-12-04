@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The classes the web's three readers derive from an agent category's pillar, which the shared table decides
-// ABOUTME: The admin pill's tone, the store's dot and the team picker's avatar — each with its own fallback, as the phone's readers keep theirs
+// ABOUTME: The admin pill's tone, the store's dot and the team picker's avatar — each with its own fallback
 
 import { coachCategoryPillar, type CategoryPillar } from '@pierre/shared-constants';
 import { BADGE_TONE, type BadgeTone } from './ui/badgeTone';

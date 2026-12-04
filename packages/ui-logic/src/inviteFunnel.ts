@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Coach Home's invite funnel on both clients — link sent, opened, account created, then not yet in the group or the group full
+// ABOUTME: Coach Home's invite funnel on the web — link sent, opened, account created, then not yet in the group or the group full
 // ABOUTME: One pure reading of the server's funnel counts, so a coach can tell "never opened" from "signed up, never joined" (carnet#1650)
 
 import type { GroupInviteFunnel } from '@pierre/shared-types';

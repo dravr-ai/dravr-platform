@@ -218,7 +218,7 @@ else
         printf '%b' "$STALE"
         echo -e "${YELLOW}   Regenerate it against a running server:${NC}"
         echo -e "${YELLOW}     ${REGENERATE}${NC}"
-        echo -e "${YELLOW}   Both clients read that file. Until it is regenerated they are${NC}"
+        echo -e "${YELLOW}   The web app reads that file. Until it is regenerated it is${NC}"
         echo -e "${YELLOW}   generating code for a surface table the server no longer has.${NC}"
         FAILED=true
     else

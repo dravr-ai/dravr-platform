@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Estimates how much of the model's context an agent's system prompt takes
-// ABOUTME: One formula and one catalogue sentence for the web agent form and the phone's agent editor
+// ABOUTME: One formula and one catalogue sentence for the agent form
 
 /** The context window the estimate is measured against, in tokens. */
 export const PROMPT_CONTEXT_WINDOW_TOKENS = 128_000;

@@ -1,5 +1,5 @@
 // ABOUTME: Pins the form trend's projection — the zero line, the scale, the break at a day without a reading
-// ABOUTME: The web and mobile charts both draw from these functions, so a day sits at the same height on each
+// ABOUTME: The web chart draws from these functions, so a day's height is pinned here
 
 import { describe, expect, it } from 'vitest';
 import { nearestTrendIndex, projectFormTrend } from '../src/form-trend';

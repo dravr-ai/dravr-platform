@@ -84,7 +84,7 @@ export function loadStripSet(listFile = LIST_FILE, keepFile = KEEP_FILE): Set<st
  * server-rendered keys before Vite's own JSON handling sees it. It runs in
  * the build, the dev server and Vitest alike, so a component test renders
  * from the catalogue a browser gets. The files on disk, and what
- * `@pierre/i18n` hands the phone app, are untouched.
+ * `@pierre/i18n` exports, are untouched.
  */
 export function stripServerRenderedKeys(): Plugin {
   let strip: Set<string> | undefined;

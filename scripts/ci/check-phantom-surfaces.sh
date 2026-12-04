@@ -502,8 +502,8 @@ else
     }
     surface_files frontend/src > "$TMP/files_web.txt"
     # `packages/ui-logic` holds the React Query hooks a client binds to its
-    # own API instance: `createGroupHooks(groupsApi, …)` in the app's
-    # hooks/useGroups. The call sits in the shared factory, not in either app,
+    # own API instance: `createGroupHooks(groupsApi, …)` in the web app's
+    # hooks/useGroups. The call sits in the shared factory, not in the app,
     # so leaving it out of this pool read every group, notification and palette
     # method as having no caller at all.
     surface_files packages/api-client/src packages/shared-constants/src \

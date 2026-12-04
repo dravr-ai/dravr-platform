@@ -198,10 +198,6 @@ impl MessagingRoutes {
                 "/api/messaging/link/callback/{channel}",
                 get(linking::link_callback),
             )
-            .route(
-                "/api/messaging/link/complete/{channel}",
-                post(linking::complete_app_link),
-            )
             // Connecting a group to a chat (carnet#1683). With the messaging
             // routes because every answer needs the channel side: the serving
             // bot, its add-to-group link, the poster.

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the one provider brand table both clients read, spelled as each brand spells itself
+// ABOUTME: Pins the one provider brand table the web reads, spelled as each brand spells itself
 // ABOUTME: WHOOP and COROS are all capitals; an id the table does not know answers null, an inherited key included
 
 import { describe, expect, it } from 'vitest';
-import { PROVIDER_BRAND, SIGN_IN_BRAND, providerBrand, providerName } from '../src/brands';
+import { PROVIDER_BRAND, providerBrand, providerName } from '../src/brands';
 
 describe('PROVIDER_BRAND', () => {
   it('spells each brand as its owner does', () => {
@@ -27,12 +27,5 @@ describe('PROVIDER_BRAND', () => {
     expect(providerName('trainingpeaks')).toBe('TrainingPeaks');
     expect(providerName('zwift')).toBe('Zwift');
     expect(providerName('')).toBe('');
-  });
-});
-
-describe('SIGN_IN_BRAND', () => {
-  it('names the identity providers a sign-in goes through, apart from the data sources', () => {
-    expect(SIGN_IN_BRAND).toEqual({ google: 'Google', apple: 'Apple' });
-    expect(Object.values(PROVIDER_BRAND)).not.toContain('Apple');
   });
 });

@@ -1,5 +1,5 @@
 // ABOUTME: Headless async action hook for loading/error/success state management
-// ABOUTME: Shared logic for async operations across web and mobile
+// ABOUTME: Shared logic for async operations in the web app
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 

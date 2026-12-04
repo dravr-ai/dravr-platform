@@ -12,7 +12,7 @@
 #   strings/server-rendered-keys.txt  ->  packages/i18n/src/server-rendered-keys.txt
 #
 # because the server compiles the catalogue in as the messaging registry's seed
-# and both clients bundle it as their cold-start catalogue. The list names the
+# and the web app bundles it as its cold-start catalogue. The list names the
 # keys only the server renders: the web build drops them from the catalogues it
 # ships (frontend/scripts/strip-server-rendered-keys.ts), and it has no
 # contremaitre checkout to read them from, so the list is copied like the

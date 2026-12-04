@@ -1,4 +1,4 @@
-# ABOUTME: Regenerates the web brand assets from the Boreal Ripple master the mobile app already ships.
+# ABOUTME: Regenerates the web brand assets from the Boreal Ripple master (design-system/sources/boreal-ripple-mark.png).
 # ABOUTME: Dev-only asset tool — not wired into the build or CI. Needs Pillow; the PNGs are committed.
 
 import sys

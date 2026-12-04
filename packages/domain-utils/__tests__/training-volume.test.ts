@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Pins the weekly volume helpers — the sports in time order, a week's totals per filter, the metric choice, the bars
-// ABOUTME: The web and mobile cards both read through these, so a week sums and draws the same on each
+// ABOUTME: The web cards read through these, so a week sums and draws the same on every card
 
 import { describe, expect, it } from 'vitest';
 import {

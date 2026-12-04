@@ -66,7 +66,7 @@ describe('providerStatusLine', () => {
   });
 
   /**
-   * Both clients start with an empty list. Deriving the line from that alone
+   * The web app starts with an empty list. Deriving the line from that alone
    * tells a connected athlete "no provider connected" for as long as the status
    * call is in flight, which is a wrong sentence, not a slow one.
    */

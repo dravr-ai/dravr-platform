@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The coach seat — who may ask for coach access, where their request stands, what the onboarding seat step and the list row say, and its words
-// ABOUTME: The room strip, the thread header, Group info, Settings, Home, the Groups list and the seat step read these on web and phone, from server state alone
+// ABOUTME: The room strip, the thread header, Group info, Settings, Home, the Groups list and the seat step read these on the web, from server state alone
 
 import { formatDate, formatMessageTime } from '@pierre/chat-utils';
 import type { CoachAccessRequest, CoachingGroup } from '@pierre/shared-types';
@@ -42,7 +42,7 @@ export interface CoachSeatInputs {
  *
  * The one place the rule lives. Every surface that offers the request — the
  * room strip, the thread header, the Group info block, the onboarding invite,
- * on web and phone — calls this, so changing who may ask is a change here and
+ * — calls this, so changing who may ask is a change here and
  * nowhere else.
  */
 export function canRequestCoachAccess({ group, isOwner, managesRoster }: CoachSeatInputs): boolean {
@@ -210,7 +210,7 @@ export const COACH_SEAT_CHECK_POLL_MS = 2_500;
 
 /**
  * How often the signed-in app reads a waiting coach-access request again, so
- * a grant shows without signing out and in (carnet#1521), on web and phone.
+ * a grant shows without signing out and in (carnet#1521).
  */
 export const COACH_ACCESS_WAIT_POLL_MS = 60_000;
 

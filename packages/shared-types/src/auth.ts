@@ -9,7 +9,7 @@ import type { DelegationReadRefusal } from './groups.js';
 export type UserRole = 'admin' | 'user';
 
 /**
- * Whether an account holds the admin role: the one way either client asks.
+ * Whether an account holds the admin role: the one way the web app asks.
  *
  * `role` decides. The `is_admin` field the server sends beside it is derived
  * from `role`, and no gate reads it where `role` is sent: the two columns once
@@ -143,7 +143,7 @@ export interface User {
 /**
  * The user a sign-in or session restore hands the client — the server's
  * `UserInfo`, sent by `/oauth/token`, `/api/auth/session` and the Firebase
- * login. It always carries `analytics_consent`, the flag both clients boot
+ * login. It always carries `analytics_consent`, the flag a client boots
  * analytics on, so a client that replaces its user with this copy never
  * loses the consent the user gave.
  */

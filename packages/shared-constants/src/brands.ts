@@ -36,7 +36,7 @@ export type ChannelBrandId = keyof typeof CHANNEL_BRAND;
  * table holds brands only. Trademarks, so data rather than copy, and spelled
  * as their owner spells them: WHOOP and COROS are all capitals.
  *
- * The one table on the web and the phone: a surface that names a provider
+ * The one table on the web: a surface that names a provider
  * without a server `display_name` to hand reads it here.
  */
 export const PROVIDER_BRAND = {
@@ -81,24 +81,13 @@ export function providerName(id: string): string {
 }
 
 /**
- * How each identity provider an account sign-in can go through writes its own
- * name. Not data sources, so they stay out of {@link PROVIDER_BRAND}: a
- * translator seeing "Apple" in a list of strings has no way to know it is a
- * company rather than the fruit.
- */
-export const SIGN_IN_BRAND = {
-  google: 'Google',
-  apple: 'Apple',
-} as const;
-
-/**
  * How Dravr writes its own name.
  *
  * A proper noun, so it is data rather than copy: the wordmark is identical in
  * all five locales and must never travel through `t()`, where a translator
  * would see an ordinary-looking five-letter string with no way to know it is
- * the product's name. Every surface that draws the lockup — the login hero,
- * the phone's chat header — reads it from here so the five letters exist once.
+ * the product's name. Every surface that draws the lockup — the login hero
+ * among them — reads it from here so the five letters exist once.
  */
 export const PRODUCT_WORDMARK = 'DRAVR' as const;
 

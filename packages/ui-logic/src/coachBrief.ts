@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The coach's morning brief on both clients — its status line, its hours, and the lists its settings replace in full (carnet#1791)
+// ABOUTME: The coach's morning brief on the web — its status line, its hours, and the lists its settings replace in full (carnet#1791)
 // ABOUTME: Pure over the client's own t(): the status reads the last run's outcome, a paused brief says so, and a change is the brief the server will answer
 
 import type {

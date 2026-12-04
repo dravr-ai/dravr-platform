@@ -10,7 +10,6 @@ import {
   ESRI_WORLD_TOPO_ATTRIBUTION,
   MAP_LAYERS,
   ROUTE_INK,
-  localizeBasemapStyle,
   localizedLabel,
   mapLayerStyle,
 } from '../src/index';
@@ -167,27 +166,5 @@ describe('localizedLabel', () => {
   it('leaves a label that reads no name, and every label for an unusable language, as it is', () => {
     expect(localizedLabel(SHIELD_LABEL, 'fr')).toBe(SHIELD_LABEL);
     expect(localizedLabel(PLACE_LABEL, '')).toBe(PLACE_LABEL);
-  });
-});
-
-describe('localizeBasemapStyle', () => {
-  it('rewrites every label layer and leaves the rest of the style untouched', () => {
-    const style = {
-      version: 8,
-      glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-      layers: [
-        { id: 'background', type: 'background' },
-        { id: 'label_city', type: 'symbol', layout: { 'text-field': PLACE_LABEL, 'text-size': 14 } },
-        { id: 'road_shield_us', type: 'symbol', layout: { 'text-field': SHIELD_LABEL } },
-      ],
-    };
-    const localized = localizeBasemapStyle(style, 'fr');
-    expect(localized.glyphs).toBe(style.glyphs);
-    expect(localized.layers[0]).toBe(style.layers[0]);
-    expect(localized.layers[1].layout?.['text-size']).toBe(14);
-    expect((localized.layers[1].layout?.['text-field'] as unknown[])[1]).toEqual(['get', 'name:fr']);
-    expect(localized.layers[2]).toBe(style.layers[2]);
-    // The document handed in is not mutated.
-    expect(style.layers[1].layout['text-field']).toBe(PLACE_LABEL);
   });
 });

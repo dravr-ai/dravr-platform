@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Tests for the shared plan-thread hooks — opening a thread from Group info, and the draft card's state, Publish and Discard
-// ABOUTME: Both clients bind these, so a divergence here would show the coach different controls on web and on the phone
+// ABOUTME: The web app binds these, so a defect here would show the coach the wrong controls
 
 import { describe, it, expect, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';
@@ -108,8 +108,8 @@ interface ListPage {
 const LIST_ROUND_TRIP_MS = 20;
 
 /**
- * Mount the conversation list the clients draw — an active infinite query on
- * the list key, as the phone's tab badge and both list screens hold it — in
+ * Mount the conversation list the app draws — an active infinite query on
+ * the list key, as the list screens hold it — in
  * the same client, answering `before` on its first read and `after`, one
  * round trip later, on every read since.
  */

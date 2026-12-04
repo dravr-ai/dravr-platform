@@ -340,10 +340,10 @@ expect "a missing services directory fails closed" "$root" 1 HEAD~1
 expect_output "the refusal says the scan is stale" "frontend/src/services/api not found — this scan is stale."
 
 # ---------------------------------------------------------------------------
-# 9. A method reached through a shared hook both clients bind
+# 9. A method reached through a shared hook the web app binds
 # ---------------------------------------------------------------------------
-# The React Query hooks live in packages/ui-logic as factories each client
-# binds to its own API instance, so the call sits there and in neither app.
+# The React Query hooks live in packages/ui-logic as factories the web app
+# binds to its own API instance, so the call sits there and not in frontend/.
 root="$(tree sharedhook)"
 commit "$root" base
 cat > "$root/packages/api-client/src/domains/demo.ts" <<'TS'

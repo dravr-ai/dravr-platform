@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Whether a stored reply may be re-run: only when the server says its turn changed nothing
-// ABOUTME: One rule for web and phone, since re-running sends the question as a new turn on a fresh budget
+// ABOUTME: One rule, since re-running sends the question as a new turn on a fresh budget
 
 import type { Message } from '@pierre/shared-types';
 

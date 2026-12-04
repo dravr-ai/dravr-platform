@@ -394,7 +394,6 @@ async fn test_pg_link_state_web_initiated() {
             method: "deep_link",
             channel_user_id: None,
             sender_name: None,
-            app_return_uri: None,
             expires_at: &expires_at,
         })
         .await
@@ -443,7 +442,6 @@ async fn test_pg_pairing_code_hold_and_release() {
             method: "deep_link",
             channel_user_id: None,
             sender_name: None,
-            app_return_uri: None,
             expires_at: &expires_at,
         })
         .await
@@ -544,7 +542,6 @@ async fn test_pg_pairing_code_spends_only_for_its_holder() {
             method: "deep_link",
             channel_user_id: None,
             sender_name: None,
-            app_return_uri: None,
             expires_at: &expires_at,
         })
         .await
@@ -599,7 +596,6 @@ async fn test_pg_link_state_channel_initiated_then_complete() {
             method: "channel_initiated",
             channel_user_id: Some("+15551234567"),
             sender_name: Some("Bob"),
-            app_return_uri: None,
             expires_at: &expires_at,
         })
         .await
@@ -646,7 +642,6 @@ async fn test_pg_otp_flow_opens_in_its_language_within_its_tenant() {
             method: "otp",
             channel_user_id: Some("12125550123"),
             sender_name: None,
-            app_return_uri: None,
             expires_at: &expires_at,
         })
         .await
@@ -759,7 +754,6 @@ async fn test_pg_create_link_state_rejects_orphan_tenant() {
             method: "channel_initiated",
             channel_user_id: Some("sender-id"),
             sender_name: None,
-            app_return_uri: None,
             expires_at: &expires_at,
         })
         .await

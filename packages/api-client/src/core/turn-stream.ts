@@ -125,7 +125,7 @@ export class TurnFailedError extends Error {
  *
  * It carries no athlete-facing words. The server kept going after the stream
  * closed, so the reply may well be written by the time the athlete reads the
- * note; each client renders `chat.turnIdleAborted` from the shared catalogue,
+ * note; the client renders `chat.turnIdleAborted` from the shared catalogue,
  * in the athlete's language, and hides it once a re-read of the conversation
  * shows the reply. The message below is for logs and tests only.
  */

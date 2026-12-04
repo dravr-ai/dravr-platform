@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Statutory access requests, shared by both clients — the words and tones of each state, the form's checks, the dates' bounds
-// ABOUTME: And the React Query hooks bound to each client's API: the list, a letter, and every step, which settle instead of throwing
+// ABOUTME: Statutory access requests on the web — the words and tones of each state, the form's checks, the dates' bounds
+// ABOUTME: And the React Query hooks bound to the web's API: the list, a letter, and every step, which settle instead of throwing
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PROVIDER_BRAND, QUERY_KEYS } from '@pierre/shared-constants';
@@ -118,7 +118,7 @@ export function gdprExtensionWindow(sentOn: string | null): { after: string; lat
   return after !== null && latest !== null ? { after, latest } : null;
 }
 
-/** The badge tone a state is drawn in; both clients map it to their own badge. */
+/** The badge tone a state is drawn in; the web maps it to its own badge. */
 export type DataAccessTone = 'neutral' | 'primary' | 'warning' | 'error' | 'success' | 'secondary';
 
 /** The state the athlete reads: a sent request is "due soon" or "overdue" when the server says so. */

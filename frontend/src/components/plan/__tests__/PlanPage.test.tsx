@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The athlete's own Plan page — loading, a failed read, the first visit, an empty plan with history, a plan — and where the send and the panel sit by width
-// ABOUTME: Pins when « Envoyer » is offered (never with no calendar, nothing to send or a coach who writes the calendar), the phone's bar, fold and day sheet (carnet#1843)
+// ABOUTME: Pins when « Envoyer » is offered (never with no calendar, nothing to send or a coach who writes the calendar), the phone-width bar, fold and day sheet (carnet#1843)
 
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';

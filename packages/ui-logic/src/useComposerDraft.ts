@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Both clients' unsent composer line, kept per thread — opening another chat shows that chat's own draft
+// ABOUTME: The app's unsent composer line, kept per thread — opening another chat shows that chat's own draft
 // ABOUTME: One store outlives the screen that typed it, scoped to the signed-in user; "new chat" is a chat too, its line moving only into a thread made for it
 
 import { useCallback, useSyncExternalStore } from 'react';

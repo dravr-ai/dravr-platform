@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The one WCAG 2.x colour calculator — the stylesheet generators and every contrast test on both clients measure with it
+// ABOUTME: The one WCAG 2.x colour calculator — the stylesheet generators and every contrast test measure with it
 // ABOUTME: Hex parsing, alpha compositing over a ground, relative luminance, contrast ratio and the two floors
 
 /** WCAG 1.4.3 for text, 1.4.11 for a graphic or a component's edge. */

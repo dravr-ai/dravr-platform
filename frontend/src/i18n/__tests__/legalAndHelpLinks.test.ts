@@ -53,7 +53,7 @@ function words(label: string): string[] {
 }
 
 describe('help and legal destinations', () => {
-  it('points both clients at a page that answers', () => {
+  it('points the app at a page that answers', () => {
     expect(HELP_URL).toBe('https://dravr.ai/docs');
     expect(LEGAL_URL).toBe('https://dravr.ai/privacy');
   });
@@ -65,7 +65,7 @@ describe('help and legal destinations', () => {
     for (const root of ROOTS) {
       for (const file of sourceFiles(root)) {
         // Why this reads source: a rule across the codebase — no dead address in
-        // any string either client ships. The trees span three packages, each
+        // any string the app ships. The trees span three packages, each
         // linted by its own config, and a link also hides in a template or a
         // concatenation no literal selector sees; one scan with one list of dead
         // paths is the single place a retired address is declared.

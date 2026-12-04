@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Coach Home's rules on both clients — the queue, the team table's order, the season's layout, and the words of an evidence line
+// ABOUTME: Coach Home's rules on the web — the queue, the team table's order, the season's layout, and the words of an evidence line
 // ABOUTME: The server ranks and evidences; a client never derives a band, never scores form, and never compares one athlete's form with another's
 
 import type {
@@ -703,51 +703,6 @@ export function describeReasonTitle(
 ): string | null {
   const title = reasonTitle(reason, athleteName, language);
   return title === null ? null : t(title.key, formatLineParams(t, language, title.params));
-}
-
-/** The evidence key one fatigued morning's form reading comes under. */
-export const FORM_MORNING_EVIDENCE_KEY = 'coachHome.evidence.formMorning';
-
-/** One evidence line ready to print: its words, and the source and time of what it says. */
-export interface EvidenceLineText {
-  /** The line it was built from (the latest morning, for merged mornings): its key, source and time. */
-  line: CoachAttentionEvidence;
-  text: string;
-}
-
-/**
- * A reason's evidence as the lines a coach reads. A streak of fatigued
- * mornings arrives as one line per morning, each with the same source; it is
- * read as one line — this morning's form with the earlier ones in brackets —
- * where the first of them stood, under the latest one's source.
- */
-export function describeEvidence(
-  t: Translate,
-  language: string,
-  evidence: readonly CoachAttentionEvidence[],
-): EvidenceLineText[] {
-  const mornings = evidence
-    .filter((line) => line.key === FORM_MORNING_EVIDENCE_KEY)
-    .sort((a, b) => String(b.params.date ?? '').localeCompare(String(a.params.date ?? '')));
-  const out: EvidenceLineText[] = [];
-  let mergedPlaced = false;
-  for (const line of evidence) {
-    if (line.key !== FORM_MORNING_EVIDENCE_KEY || mornings.length < 2) {
-      out.push({ line, text: describeLine(t, language, line.key, line.params) });
-      continue;
-    }
-    if (mergedPlaced) continue;
-    mergedPlaced = true;
-    const [latest, ...earlier] = mornings;
-    const earlierText = earlier
-      .map((m) => t('coachHome.evidence.formMorningEarlier', formatLineParams(t, language, m.params)))
-      .join(', ');
-    out.push({
-      line: latest,
-      text: t('coachHome.evidence.formMornings', { ...formatLineParams(t, language, latest.params), earlier: earlierText }),
-    });
-  }
-  return out;
 }
 
 /** The source of an evidence line: « Garmin · Calcul · 27 oct., 06:30 ». */

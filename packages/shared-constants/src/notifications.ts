@@ -1,4 +1,4 @@
-// ABOUTME: Shared notification constants and utilities for web and mobile
+// ABOUTME: Notification constants and utilities for the web app
 // ABOUTME: Category metadata (scheme-aware hues, labels, blurbs, icon names), time formatting, preference choices and merging
 
 import type { ColorScheme } from './design-system';
@@ -17,7 +17,7 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 export interface NotificationCategoryMeta {
   /** Corpus key for the category name; the client resolves it. */
   labelKey: string;
-  /** Lucide icon name (both web and mobile use lucide) */
+  /** Lucide icon name (the web app uses lucide) */
   iconName: string;
 }
 
@@ -144,7 +144,7 @@ export function defaultNotificationPreference(
  * nothing — no rows, no quiet hours, no daily cap, on a screen whose entire
  * content is that list.
  *
- * One function, because both clients ask the same question and a second copy is
+ * One function, because every surface asks the same question and a second copy is
  * a second answer. Anything the server returns that this build does not know is
  * appended rather than dropped, so a category added server-side still reaches
  * the athlete. A retired category is the exception: it is dropped, and the rest
@@ -170,10 +170,10 @@ export function mergeNotificationPreferences(
 /**
  * Format a timestamp as a relative time string, in the athlete's language.
  *
- * Shared between web and mobile. It built `Just now` and `5m ago` by hand,
+ * It built `Just now` and `5m ago` by hand,
  * which both notification centres rendered verbatim under French chrome, and
- * the first fix reached for `Intl.RelativeTimeFormat` — which the phone's
- * JavaScript engine does not ship, so the notification list crashed with
+ * the first fix reached for `Intl.RelativeTimeFormat` — which the former React
+ * Native app's JavaScript engine did not ship, so its notification list crashed with
  * "Cannot read property 'prototype' of undefined" (carnet#227). The catalogue
  * carries the wording instead: it exists on every runtime, and the four
  * phrasings are short enough that no locale needs a plural rule.
@@ -197,9 +197,9 @@ export function formatNotificationTime(dateStr: string, t: Translate): string {
  * Format a collapsed notification count for display, in the athlete's language.
  *
  * Returns null when the notification is not collapsed (count <= 1). The
- * catalogue carries the words, one and many, so both notification centres
- * read it in the athlete's language; [`countKey`] picks between them, since
- * the phone's engine has no plural rules to make it.
+ * catalogue carries the words, one and many, so the notification centre
+ * reads it in the athlete's language; [`countKey`] picks between them, a rule
+ * kept from the former React Native app, whose engine had no plural rules.
  */
 export function formatCollapsedCount(
   count: number | undefined,

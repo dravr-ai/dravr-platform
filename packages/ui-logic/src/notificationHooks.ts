@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: React Query hooks for the notification feed, unread badge, actions and per-category preferences
-// ABOUTME: Bound to each client's notifications API; only the unread-badge poll differs between the clients
+// ABOUTME: Bound to the web's notifications API, which passes the unread-badge poll
 
 import { useCallback } from 'react';
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,13 +14,11 @@ import type {
 } from '@pierre/shared-types';
 
 /**
- * How a client polls the unread-notification badge.
+ * How the unread-notification badge is polled.
  *
- * Web reads it fresh for 60 s, polls every 120 s, and skips the refetch on
+ * The web reads it fresh for 60 s, polls every 120 s, and skips the refetch on
  * window focus and on mount, because tab-hopping generated 80+ requests per
- * session for a low-value background counter. Mobile reads it fresh for 30 s,
- * polls every 60 s, and keeps its client defaults for focus and mount. Each
- * client passes its own values rather than one being chosen for both.
+ * session for a low-value background counter.
  */
 export interface UnreadCountPolling {
   staleTime: number;
@@ -29,7 +27,7 @@ export interface UnreadCountPolling {
   refetchOnMount?: boolean;
 }
 
-/** Notification reads both clients keep fresh for the same span. */
+/** Notification reads with one fixed freshness. */
 const FEED_STALE_MS = 30_000;
 const PREFERENCES_STALE_MS = 5 * 60_000;
 
@@ -58,7 +56,7 @@ export async function invalidateNotificationReads(queryClient: QueryClient): Pro
 /**
  * Build the notification hooks over one client's notifications API.
  *
- * Each client binds this once, in its own `hooks/useNotifications`, with its
+ * The client binds this once, in its own `hooks/useNotifications`, with its
  * API instance and its {@link UnreadCountPolling}.
  */
 export function createNotificationHooks(
@@ -95,7 +93,7 @@ export function createNotificationHooks(
    *
    * `isSuccess` is what tells a count of zero from a count that never arrived:
    * `unreadCount` reads 0 in both, so a consumer that writes the number
-   * somewhere durable (the phone's app-icon badge) waits for it.
+   * somewhere durable (an app-icon badge) waits for it.
    */
   function useUnreadCount() {
     const query = useQuery({

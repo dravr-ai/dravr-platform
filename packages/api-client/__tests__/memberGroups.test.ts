@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Unit cover for the member-groups read — GET /api/groups/mine answers the caller's groups (carnet#1890)
-// ABOUTME: Runs the real groups domain over a stub axios, so web and mobile share the path pinned here
+// ABOUTME: Runs the real groups domain over a stub axios, so the path the web sends is pinned here
 
 import { describe, expect, it, vi } from 'vitest';
 import type { AxiosInstance } from 'axios';

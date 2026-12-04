@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The express-consent words shown where an MCP token or an API key is created name distinct keys
-// ABOUTME: Every one resolves in all five catalogues, so neither client prints a raw key beside its create action
+// ABOUTME: Every one resolves in all five catalogues, so the web app never prints a raw key beside its create action
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

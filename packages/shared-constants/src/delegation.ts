@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The coaching-platform link vocabulary both group-info surfaces print — each refusal and consent as a corpus key
-// ABOUTME: A constants module cannot translate, so it names the keys and the platform each client passes to its own t()
+// ABOUTME: A constants module cannot translate, so it names the keys and the platform the client passes to its own t()
 
 import { PROVIDER_BRAND } from './brands';
 import type {

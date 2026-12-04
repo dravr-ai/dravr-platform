@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: What a provider card offers for its past workouts in both clients: its export source, and the sign-in a grant chains into
+// ABOUTME: What a provider card offers for its past workouts on the web: its export source, and the sign-in a grant chains into
 // ABOUTME: An export is offered only for a source the server put on the card and this build carries the copy of
 
 import { connectPlan, type ConnectPlanCard } from '@pierre/shared-constants';

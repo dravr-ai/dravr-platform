@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The team-issued coach-seat invitation's mark on onboarding — which steps it settles, and the bar's state for them
-// ABOUTME: Read by the progress bar on web and phone from server state: the status says an invitation settled the role and the seat
+// ABOUTME: Read by the web progress bar from server state: the status says an invitation settled the role and the seat
 
 import type { OnboardingProgressItem, OnboardingStepId } from './onboarding';
 

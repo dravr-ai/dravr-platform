@@ -10,7 +10,7 @@ import { ONBOARDING_INVITE_DAYS, QUERY_KEYS } from '@pierre/shared-constants';
 import type { ChatApi, GroupsApi } from '@pierre/api-client';
 import type { CoachingGroup } from '@pierre/shared-types';
 
-/** The APIs the sequence calls, bound by each client. */
+/** The APIs the sequence calls, bound by the client. */
 export interface CoachGroupSetupApis {
   groupsApi: Pick<GroupsApi, 'createGroup' | 'createInvite'>;
   chatApi: Pick<ChatApi, 'createConversation'>;
@@ -33,7 +33,7 @@ export interface UseCoachGroupSetupResult {
   group: CoachingGroup | null;
   /** The coach's thread for the group, where "Go to my group" lands. */
   conversationId: string | null;
-  /** The athlete invite's code once issued; each client builds its own link from it. */
+  /** The athlete invite's code once issued; the client builds its own link from it. */
   inviteCode: string | null;
 }
 

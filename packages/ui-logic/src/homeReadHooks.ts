@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query reads behind Home on both clients — recent activities, one activity's route, the plan, status and volume
+// ABOUTME: React Query reads behind Home on the web — recent activities, one activity's route, the plan, status and volume
 // ABOUTME: A stale activity answer is followed up on a schedule that ends, and only while somebody is using the app; never polled
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -18,7 +18,7 @@ import type {
 import { readActivityRoute, retryRouteRead, routeAnswerStaleTime, routeRecheckInterval } from './activityRoute';
 import { recentActivitiesSync, useRequestsInFlight, type RecentActivitiesSync } from './recentActivitiesSync';
 
-/** The athlete reads Home binds, from each client's athlete API. */
+/** The athlete reads Home binds, from the web's athlete API. */
 export type HomeReadApi = Pick<
   AthleteApi,
   'getRecentActivities' | 'getActivityRoute' | 'getTrainingPlan' | 'getTrainingStatus' | 'getTrainingVolume'
@@ -99,7 +99,7 @@ const NO_ANSWER = { dataUpdatedAt: 0, errorUpdateCount: 0 } as const;
 /**
  * Build Home's reads over one client's athlete API.
  *
- * Each client binds this once, in its own `hooks/useHome`; the keys, the read
+ * The client binds this once, in its own `hooks/useHome`; the keys, the read
  * policy and the stale-answer schedule are this one definition.
  */
 export function createHomeReadHooks(athleteApi: HomeReadApi, { useLanguage }: HomeReadPlatform) {

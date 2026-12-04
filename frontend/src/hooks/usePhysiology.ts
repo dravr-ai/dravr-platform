@@ -11,9 +11,8 @@ import { athleteApi } from '../services/api';
 const platform = { useLanguage: () => useTranslation().language };
 
 /**
- * The definitions live in `@pierre/ui-logic`, one for web and mobile; the
- * API is reached when the read or the save runs, so importing this touches no
- * client.
+ * The definitions live in `@pierre/ui-logic`; the API is reached when the read
+ * or the save runs, so importing this touches no client.
  */
 export const usePhysiology = createPhysiologyHook(
   { getPhysiology: (locale) => athleteApi.getPhysiology(locale) },

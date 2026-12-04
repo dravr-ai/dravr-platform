@@ -1,5 +1,5 @@
 // ABOUTME: Decodes a persisted transcript row into the same ReplyBlock list a live turn arrives in
-// ABOUTME: So each client walks one block list, whether the turn just landed or was read back from history; a command reply keeps its line breaks on the way
+// ABOUTME: So the client walks one block list, whether the turn just landed or was read back from history; a command reply keeps its line breaks on the way
 
 import type { ClaimVerdict, DraftState, Message, PlanSubject, ReplyBlock } from '@pierre/shared-types';
 import { cardShowsOpenDraft, parseDraftState, parsePlanSubject } from '@pierre/shared-types';
@@ -30,7 +30,7 @@ const INTERRUPTED_FINISH_REASON = 'interrupted';
 /**
  * The `finish_reason` of the `system` row that opens a new topic inside the
  * athlete's personal thread — what "+" and `/reset` write there instead of a
- * new conversation. It has no content: each client draws it as a rule with
+ * new conversation. It has no content: the client draws it as a rule with
  * its date.
  */
 export const DIVIDER_FINISH_REASON = 'divider';

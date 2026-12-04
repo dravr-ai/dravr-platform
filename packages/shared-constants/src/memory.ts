@@ -10,7 +10,7 @@ import { MEMORY_FACT_COUNT_KEYS } from './count-keys';
 
 /**
  * The corpus key naming each kind. Module scope cannot hold a hook, so the
- * table carries the key and each client resolves it with its own `t` — the
+ * table carries the key and the client resolves it with its own `t` — the
  * filter dropdown and the group badge then show the same word, in the
  * athlete's language, instead of one translated word beside a raw enum.
  */

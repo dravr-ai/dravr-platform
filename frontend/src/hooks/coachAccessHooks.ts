@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The web binding of the coach-access hooks — a grant picked up without signing out, the Groups list's coach-seat line, the seat read after a platform links
-// ABOUTME: The definitions live in @pierre/ui-logic, one for web and phone; this hands in the web's APIs, session and words
+// ABOUTME: The definitions live in @pierre/ui-logic; this hands in the web's APIs, session and words
 
 import { createCoachAccessHooks } from '@pierre/ui-logic';
 import { useTranslation } from '@pierre/i18n';

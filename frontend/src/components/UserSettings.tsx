@@ -1101,7 +1101,7 @@ Authorization: Bearer <your-token-here>`}
         )}
 
         {/* About Tab — rows in the order the shared pane declaration holds
-            them, so the phone's About screen lists the same four things. */}
+            them. */}
         {activeTab === 'about' && (
           <Section title={t('about.title')}>
             <div>

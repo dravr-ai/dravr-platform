@@ -27,8 +27,8 @@ export function isToolPlumbingMessage(message: Pick<Message, 'role'>): boolean {
 /**
  * Drop tool-plumbing rows (`tool_call` / `tool_result`) from a message list
  * before rendering. The remaining `user` / `assistant` / `system` turns are the
- * only ones a human should ever see. Used identically by the web and mobile
- * chat thread renderers so both surfaces behave the same — including for
+ * only ones a human should ever see. Used by the web chat thread renderer so
+ * every thread behaves the same — including for
  * conversations that originated on a messaging channel (Telegram, WhatsApp, …),
  * which carry the same scaffolding rows as web chat.
  *
@@ -87,7 +87,7 @@ export function stripToolScaffolding(content: string): string {
  * neither answers this turn. No question outside `heldIds` means the server
  * never received the turn, so nothing it holds answers it.
  *
- * The lost-turn reducer asks exactly this, for both clients, before the note
+ * The lost-turn reducer asks exactly this before the note
  * that told the athlete the reply had not arrived comes down.
  */
 export function replyLandedSince(

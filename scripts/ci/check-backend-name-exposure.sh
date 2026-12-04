@@ -17,7 +17,7 @@
 # What is scanned, and what is not:
 #   - Every string VALUE of a catalogue file (packages/i18n/src/locales/*/
 #     translation.json — the copy of dravr-contremaitre's strings/<l>.json that
-#     both clients bundle and the messaging-strings registry seeds from, so the
+#     the web app bundles and the messaging-strings registry seeds from, so the
 #     messaging strings are this same file). KEYS are not scanned: the i18n keys
 #     are identifiers (`providers.stravaSciotte`, `connect.sciotteBack`) and the
 #     task that added this gate forbids renaming them.

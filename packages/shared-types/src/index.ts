@@ -153,7 +153,7 @@ export type {
 export type { RoomQuote, RoomQuoteRefusalReason } from './room-quote.js';
 export { isRoomQuoteRefusalReason } from './room-quote.js';
 
-// Claim-verdict row and the one severity rollup both clients read
+// Claim-verdict row and the one severity rollup the web app reads
 export type {
   ClaimVerdictStatus,
   ClaimEvidenceStrength,
@@ -196,7 +196,7 @@ export type {
 } from './workout-plan.js';
 export { parseWorkoutPlan } from './workout-plan.js';
 
-// An RFC 3339 instant as epoch milliseconds, read the same in the browser and on Hermes
+// An RFC 3339 instant as epoch milliseconds, read the same whatever engine parses it
 export { instantMs } from './instant.js';
 
 // A coach's plan draft for one athlete: its state, the subject-plan read, publish, its conflict, the change history
@@ -411,29 +411,6 @@ export {
   parseLabDocumentView,
   parseLabRecord,
 } from './health-records.js';
-
-// The on-device health stores (HealthKit, Health Connect): the raw samples the phone sends and the counts it gets back
-export type {
-  DeviceCategorySample,
-  DeviceDaySample,
-  DeviceDeletedSamples,
-  DeviceHealthCounts,
-  DeviceHealthSource,
-  DeviceMeasure,
-  DeviceQuantitySample,
-  DeviceQuantityWindow,
-  DeviceRecorder,
-  DeviceSamples,
-  DeviceSleepWindow,
-  DeviceStateOfMindSample,
-  DeviceWorkoutSample,
-} from './device-health.js';
-export {
-  DEVICE_HEALTH_SOURCES,
-  DEVICE_SAMPLES_MAX,
-  deviceSamplesCount,
-  parseDeviceHealthCounts,
-} from './device-health.js';
 
 // The athlete's originals bundle: the files the data export leaves out, built on request
 export type {

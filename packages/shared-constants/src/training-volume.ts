@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Names the Home weekly volume in the reader's language — the heading, the figures, the trend's label and readout
-// ABOUTME: The server sends weeks of numbers and sport keys only; both clients render them through these keys and their own t()
+// ABOUTME: The server sends weeks of numbers and sport keys only; the web app renders them through these keys and its own t()
 
 import { countKey } from '@pierre/chat-utils';
 import { WEEK_ACTIVITY_COUNT_KEYS } from './count-keys';
@@ -38,7 +38,7 @@ export function activitiesLine(t: Translate, count: number, language: string | u
 
 /**
  * The trend's label: what the bars measure, over how many weeks they cover.
- * One plural form is enough: both clients draw the trend only from two weeks
+ * One plural form is enough: the web app draws the trend only from two weeks
  * up, and show `trendTooShort` below that.
  */
 export function volumeChartLabel(t: Translate, metric: 'distance' | 'duration', weeks: number): string {

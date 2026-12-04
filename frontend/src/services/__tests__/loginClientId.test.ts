@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the first-party sign-in each app performs: the authorize URL it opens and the code exchange it sends
+// ABOUTME: Pins the web app's first-party sign-in: the authorize URL it opens and the code exchange it sends
 // ABOUTME: Authorization code + PKCE (S256) as the named first-party client; never a password grant (carnet#787)
 
 import { describe, it, expect, vi } from 'vitest'

@@ -38,11 +38,7 @@ use destination::build_linking_url;
 pub(crate) use destination::can_complete_a_link;
 pub(crate) use destination::telegram_add_to_group_url;
 use link_account::resolve_user_from_form;
-pub(crate) use oauth_link::complete_app_link;
-use oauth_link::{
-    complete_oauth_link, hand_back_to_app, pending_oauth_link, require_starter, signed_in_account,
-    ProviderAnswer,
-};
+use oauth_link::{complete_oauth_link, pending_oauth_link, require_starter, signed_in_account};
 use pierre_auth::auth::AuthResult;
 use pierre_core::errors::AppError;
 use pierre_middleware::{extract_auth_from_headers, PeerAddress};
@@ -72,17 +68,6 @@ impl fmt::Debug for LinkCallbackQuery {
             .field("code", &self.code.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
-}
-
-/// Optional body of `POST /api/messaging/link/init/{channel}`.
-///
-/// The phone app names where the provider's code comes back to it, because the
-/// auth session it opens has no Dravr session that could vouch for the
-/// account (carnet#1580). The web app sends no body.
-#[derive(Debug, Default, Deserialize)]
-pub(crate) struct LinkInitBody {
-    /// The app's channel-link callback: `dravr://messaging/link-callback`.
-    pub app_return_uri: Option<String>,
 }
 
 /// Response body for a channel link initiation
@@ -184,7 +169,6 @@ pub(crate) async fn init_channel_link(
     Extension(adapters): Extension<Arc<dyn ChannelAdapterFactory>>,
     Path(channel): Path<String>,
     headers: HeaderMap,
-    body: Option<Json<LinkInitBody>>,
 ) -> Result<impl IntoResponse, AppError> {
     let auth = extract_auth_from_headers(&headers, &resources).await?;
     // A linked chat keeps acting as the athlete after the support session ends.
@@ -194,33 +178,12 @@ pub(crate) async fn init_channel_link(
     )
     .await?;
     let caller_tenant_id = resolve_tenant_id(&auth, &resources).await?;
-    let Json(body) = body.unwrap_or_default();
     let user_id = auth.user_id.to_string();
 
     let channel_type = ChannelType::from_str(&channel)
         .map_err(|_| AppError::invalid_input(format!("Unknown messaging channel: {channel}")))?;
 
     let method = channel_type.linking_method();
-    // Only an OAuth link reaches the callback, so only it hands a code back.
-    // The return URI is the app's own fixed callback or nothing: one the
-    // caller chose would collect the code of anyone they forwarded the link to.
-    let app_return_uri = match (method, body.app_return_uri.as_deref()) {
-        (LinkingMethod::OAuth, Some(uri)) => {
-            if !resources
-                .common
-                .config
-                .oauth2_server
-                .first_party_redirects
-                .accepts_channel_link_return(uri)
-            {
-                return Err(AppError::invalid_input(
-                    "app_return_uri is not the Dravr app's channel-link callback",
-                ));
-            }
-            Some(uri)
-        }
-        _ => None,
-    };
     let code = generate_link_code();
     let expires_at = Timestamp::now() + Elapsed::minutes(LINK_CODE_TTL_MINUTES);
     let id = Uuid::new_v4().to_string();
@@ -277,7 +240,6 @@ pub(crate) async fn init_channel_link(
         method: &method.to_string(),
         channel_user_id: None,
         sender_name: None,
-        app_return_uri,
         expires_at: &expires_at.to_rfc3339(),
     };
     db.create_link_state(&params).await?;
@@ -321,10 +283,8 @@ pub(crate) async fn init_channel_link(
 /// someone else's Slack or Discord id to their account, and every later DM
 /// from that id would then run as theirs (carnet#1577).
 ///
-/// The link completes only for the account that started it (carnet#1580): a
-/// link the phone app started hands the code back to the app, which finishes
-/// it with its own login; any other completes only in a browser signed in as
-/// that account. See [`oauth_link`].
+/// The link completes only for the account that started it (carnet#1580): in
+/// a browser signed in as that account. See [`oauth_link`].
 ///
 /// The link state is checked before the provider is called, so a stale,
 /// unknown, cross-channel or foreign code costs no exchange.
@@ -347,23 +307,9 @@ pub(crate) async fn link_callback(
     let db: &dyn MessagingRepository = resources.common.repos.messaging.as_ref();
     let pending = pending_oauth_link(db, state_code, &channel).await?;
 
-    let answer = query
-        .code
-        .as_deref()
-        .map_or(ProviderAnswer::Declined, ProviderAnswer::Approved);
-    if let Some(app_return_uri) = pending.app_return_uri.as_deref() {
-        return Ok(hand_back_to_app(
-            app_return_uri,
-            &channel,
-            state_code,
-            answer,
-        ));
-    }
-    let ProviderAnswer::Approved(oauth_code) = answer else {
-        return Err(AppError::invalid_input(
-            "Callback carried no OAuth code, so there is no identity to link.",
-        ));
-    };
+    let oauth_code = query.code.as_deref().ok_or_else(|| {
+        AppError::invalid_input("Callback carried no OAuth code, so there is no identity to link.")
+    })?;
     require_starter(signed_in_account(&resources, &headers).await?, &pending)?;
 
     let linked = complete_oauth_link(

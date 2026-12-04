@@ -12,7 +12,7 @@
 #
 # The throwaway is what makes this seconds rather than minutes: PROJECT_ROOT
 # resolves to it, so the tiers invoke the no-op stubs written below instead of
-# the real frontend/mobile/design-system suites. Each stub stands in for a
+# the real frontend/design-system suites. Each stub stands in for a
 # script that carries its own coverage; what is under test here is which tiers
 # the classification selects, not what those scripts do.
 set -euo pipefail
@@ -140,9 +140,9 @@ expect_exit() { # $1 = label, $2 = expected exit code
 
 echo "pre-push-validate.sh tier-selection fixture tests"
 
-# 1. A locale-only diff. Both clients read their whole string catalogue out of
-#    packages/i18n, so both client tiers must run even though neither client
-#    directory was touched. The SDK does not import it, so Tier 6 must not.
+# 1. A locale-only diff. The web app reads its whole string catalogue out of
+#    packages/i18n, so both web tiers (frontend and design system) must run
+#    even though frontend/ was not touched. The SDK does not import it, so Tier 6 must not.
 echo "  case 1: packages/i18n/src/locales only"
 dir="$(make_repo)"
 run_change "$dir" packages/i18n/src/locales/en/translation.json '{"common":{"probe":"probe"}}'
@@ -177,7 +177,7 @@ expect_contains "shared-constants diff runs the frontend tier" "Tier 5: Frontend
 expect_contains "the echo block names the package" "Changed packages: shared-constants"
 expect_exit "shared-constants diff passes" 0
 
-# 4. api-client feeds both clients, and its own flag drives Tier 1c.
+# 4. api-client feeds the web app, and its own flag drives Tier 1c.
 echo "  case 4: packages/api-client only"
 dir="$(make_repo)"
 run_change "$dir" packages/api-client/src/domains/probe.ts "export const probeEndpoint = '/api/probe';"
@@ -253,7 +253,7 @@ expect_contains "a dead target names the failure" "FAIL: a workflow runs a cargo
 expect_exit "a dead target fails the push" 1
 
 # 10. The root manifest. Its `overrides` pin react and react-dom for every
-#     workspace, so a bump there moves the web app and the mobile app with
+#     workspace, so a bump there moves the web app and the shared packages with
 #     neither directory in the diff. The SDK is not a workspace, so its tier
 #     stays out.
 echo "  case 10: root package.json only"

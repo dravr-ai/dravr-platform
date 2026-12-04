@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The human coach's week line picks each count's own form, so « 0 signalée » and « 1 signalée » never share a key
-// ABOUTME: Web and phone both print this line; the keys it asks the catalogue for are pinned here (carnet#1304)
+// ABOUTME: The web app prints this line; the keys it asks the catalogue for are pinned here (carnet#1304)
 
 import { describe, expect, it } from 'vitest';
 import { REPLY_FLAG_REASONS, coachReviewWeekSummary } from '../src/coach-review';

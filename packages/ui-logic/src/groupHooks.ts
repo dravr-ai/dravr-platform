@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hooks behind Group info on both clients — the group, members, invites, settings, links, chat app
-// ABOUTME: Bound to each client's groups API; creating and joining a group are commands, so no hook does either
+// ABOUTME: React Query hooks behind the web's Group info — the group, members, invites, settings, links, chat app
+// ABOUTME: Bound to the web's groups API; creating and joining a group are commands, so no hook does either
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { CHANNEL_LINK_POLL_INTERVAL_MS, QUERY_KEYS } from '@pierre/shared-constants';
@@ -24,13 +24,9 @@ import type {
 } from '@pierre/shared-types';
 
 /**
- * How long, in milliseconds, each group read whose freshness the two clients
- * set differently stays fresh.
- *
- * Web keeps the group row and the member list fresh for 30 s and the stats for
- * 60 s; mobile keeps them for 60 s, 60 s and 5 min. Nothing in either client
- * says why they differ, so each passes its own values here rather than one
- * being chosen for both. Every other group read has one freshness, below.
+ * How long, in milliseconds, the group row, the member list and the stats
+ * stay fresh, as the caller passes them (the web's `WEB_GROUP_FRESHNESS`).
+ * Every other group read has one freshness, below.
  */
 export interface GroupFreshness {
   /** The group row: name, description, coach, the caller's role. */
@@ -41,7 +37,7 @@ export interface GroupFreshness {
   stats: number;
 }
 
-/** Group reads both clients keep fresh for the same span. */
+/** Group reads with one fixed freshness. */
 const INVITES_STALE_MS = 30_000;
 const PERMISSIONS_STALE_MS = 60_000;
 const DIGEST_STALE_MS = 5 * 60_000;

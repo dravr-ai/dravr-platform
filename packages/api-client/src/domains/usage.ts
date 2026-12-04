@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Usage domain API — the calling user's quota counters, polled by the chat banner and the settings usage cards
-// ABOUTME: One method both clients call; the admin consumption analytics stay in the web app
+// ABOUTME: One method the web calls; the admin consumption analytics stay in the web app
 
 import type { AxiosInstance } from 'axios';
 import type { LimitCheckResult, UsageStatusResponse } from '@pierre/shared-types';

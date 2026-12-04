@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: What the human coach's reply review shares between web and phone — page size, text limits, flag reasons, the week line
-// ABOUTME: The limits mirror pierre_services::coach_replies; a constants module cannot translate, so keys are named and each client resolves them (carnet#847, #1304)
+// ABOUTME: What the human coach's reply review reads on the web — page size, text limits, flag reasons, the week line
+// ABOUTME: The limits mirror pierre_services::coach_replies; a constants module cannot translate, so keys are named and the client resolves them (carnet#847, #1304)
 
 import type { CoachReviewWeek, ReplyFlagReason } from '@pierre/shared-types';
 import { countKey } from '@pierre/chat-utils';
@@ -37,7 +37,8 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
  * Each count agrees with its own number: the sentence holds two counts, and no
  * single plural form fits both, so each is its own phrase (carnet#1191). One
  * and many are catalogue keys and `countKey` picks between them per language —
- * French reads « 0 signalée » — since the phone's engine has no plural rules.
+ * French reads « 0 signalée » — a rule kept from the former React Native app,
+ * whose engine had no plural rules.
  */
 export function coachReviewWeekSummary(
   t: Translate,

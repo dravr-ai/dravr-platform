@@ -1,5 +1,5 @@
 // ABOUTME: The chat-app offer outside the wizard — the onboarding record its answer is kept on, and the app it names
-// ABOUTME: Shared by web and mobile, so « Pas maintenant » said on one device holds on the other (carnet#1525)
+// ABOUTME: Kept on the server record, so « Pas maintenant » said on one device holds on the other, the iOS app included (carnet#1525)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai

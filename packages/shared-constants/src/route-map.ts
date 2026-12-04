@@ -1,5 +1,5 @@
 // ABOUTME: The map layers both route cards can draw under a track, and the ink the track is drawn in
-// ABOUTME: Web's MapLibre GL and the phone's MapLibre Native read one registry, so a provider is one entry
+// ABOUTME: The web's MapLibre GL reads one registry, so a provider is one entry
 
 import { ESRI_WORLD_IMAGERY_ATTRIBUTION, ESRI_WORLD_TOPO_ATTRIBUTION } from './brands';
 import type { ColorScheme } from './design-system';
@@ -171,7 +171,7 @@ export const MAP_LAYERS: readonly MapLayer[] = [MAP, SATELLITE, TERRAIN];
 
 /**
  * The layer every route map opens on — Home's latest card, the activity view,
- * the chat's route card, on web and phone alike: the plain map ("Plan").
+ * the chat's route card: the plain map ("Plan").
  *
  * A pick in the switcher holds for the map it was made on, inline and full
  * screen, and is not remembered for the next one. A device-wide memory used to
@@ -183,8 +183,8 @@ export const DEFAULT_MAP_LAYER = MAP.id;
 
 /**
  * The raster style MapLibre is handed for a tile layer. Structurally a MapLibre
- * `StyleSpecification`, declared here so this package stays free of either
- * renderer — it runs on Hermes and in the browser alike.
+ * `StyleSpecification`, declared here so this package stays free of the
+ * renderer.
  */
 export interface RasterStyle {
   version: 8;
@@ -214,15 +214,6 @@ export function mapLayerStyle(layer: MapLayer, scheme: ColorScheme): string | Ra
     },
     layers: [{ id: layer.id, type: 'raster', source: layer.id }],
   };
-}
-
-/**
- * The slice of a published MapLibre style the label rewrite reads: its
- * layers, each with an optional layout. Everything else passes through as is.
- */
-export interface BasemapStyleDocument {
-  layers: Array<{ id: string; layout?: Record<string, unknown> } & Record<string, unknown>>;
-  [key: string]: unknown;
 }
 
 /** A primary language subtag the vector tiles carry a `name:<lang>` field for the shape of. */
@@ -277,20 +268,4 @@ export function localizedLabel<T>(field: T, language: string): T {
   const subtag = language.split(/[-_]/)[0]?.toLowerCase() ?? '';
   if (!LANGUAGE_SUBTAG.test(subtag) || !reads(field, 'name_en')) return field;
   return ['coalesce', ['get', `name:${subtag}`], withoutEnglishName(field)] as T;
-}
-
-/**
- * A published style with every label rewritten by {@link localizedLabel} —
- * for a renderer handed the style as a document rather than as a URL.
- */
-export function localizeBasemapStyle<S extends BasemapStyleDocument>(style: S, language: string): S {
-  return {
-    ...style,
-    layers: style.layers.map((layer) => {
-      const field = layer.layout?.['text-field'];
-      if (field === undefined) return layer;
-      const localized = localizedLabel(field, language);
-      return localized === field ? layer : { ...layer, layout: { ...layer.layout, 'text-field': localized } };
-    }),
-  };
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hook for how often the coach checks in, bound to each client's athlete API (carnet#831)
+// ABOUTME: React Query hook for how often the coach checks in, bound to the client's athlete API (carnet#831)
 // ABOUTME: The onboarding step and Settings write the one server-side choice; off is an answer like the others
 
 import { useMemo } from 'react';

@@ -141,7 +141,7 @@ export type {
   NotificationScreen,
 } from './surface-capabilities.generated';
 
-// Notification → destination, resolved once for both platforms.
+// Notification → destination, resolved once for every surface.
 export {
   WEB_DATA_ACCESS_SUBVIEW,
   WEB_THREAD_INFO_SUBVIEW,
@@ -233,16 +233,13 @@ export type {
 // on to: the sign-in extension's step, then the OAuth
 export {
   OAUTH_NO_SEAT,
-  SIGN_IN_UNAVAILABLE,
   cardForSlug,
   cardStatus,
   connectPlan,
   credentialFallbackOnRefusal,
   oauthFallbackTarget,
-  refusalReloadsCards,
   refusalReturnsToCard,
   signInExtensionStep,
-  signInFallsBackToOAuth,
   signinExtensionBrowser,
 } from './connect-plan';
 export type { CardStatus, ConnectPlanCard, SignInExtensionStep, SigninExtensionBrowser } from './connect-plan';
@@ -251,7 +248,7 @@ export type { CardStatus, ConnectPlanCard, SignInExtensionStep, SigninExtensionB
 export { QUERY_KEYS } from './query-keys';
 export type { QueryKeys } from './query-keys';
 
-// The focus/idle contract both clients obey — when a client may talk to the
+// The focus/idle contract the web app obeys — when a client may talk to the
 // server, and when it must stop because nobody is driving it.
 export {
   IDLE_STOP_AFTER_MS,
@@ -275,11 +272,10 @@ export {
   registerIdleWatch,
   holdIdleWhileBusy,
   trackAbsence,
-  whenAthleteReturns,
 } from './idle-signal';
 
 // Claim-verdict vocabulary: the status, evidence and category words both chat surfaces
-// print, as corpus keys resolved with each client's own t()
+// print, as corpus keys resolved with the client's own t()
 export {
   VERDICT_STATUS_LABEL_KEY,
   EVIDENCE_STRENGTH_LABEL_KEY,
@@ -293,7 +289,7 @@ export {
 } from './verdicts';
 
 // The human coach's reply review: page size, text limits, flag reasons and the week line,
-// shared by the web Replies page and the phone's reply review
+// read by the web Replies page
 export {
   COACH_REPLIES_PAGE_SIZE,
   MAX_FLAG_NOTE_CHARS,
@@ -304,7 +300,7 @@ export {
 } from './coach-review';
 
 // Group health flags and the weekly report: the server sends evidence and
-// stats, and both clients phrase them through these keys with their own t()
+// stats, and the web app phrases them through these keys with its own t()
 export {
   HEALTH_FLAG_DETAIL_KEY,
   WEEKLY_REPORT_KEY,
@@ -325,7 +321,7 @@ export {
 
 // Coaching-platform link vocabulary: each refusal the group's link routes
 // send and each consent a member gives their coach, as corpus keys resolved
-// with each client's own t(), and the platform name those keys carry
+// with the client's own t(), and the platform name those keys carry
 export {
   coachPlatformName,
   DELEGATION_REFUSAL_KEY,
@@ -379,12 +375,10 @@ export {
   DEFAULT_MAP_LAYER,
   MAP_LAYERS,
   ROUTE_INK,
-  localizeBasemapStyle,
   localizedLabel,
   mapLayerStyle,
 } from './route-map';
 export type {
-  BasemapStyleDocument,
   MapLayer,
   MapLayerLabelKey,
   RasterMapLayer,
@@ -471,8 +465,6 @@ export {
   MEMORY_FACT_COUNT_KEYS,
   NOTIFICATIONS_BELL_UNREAD_KEYS,
   NOTIFICATIONS_UNREAD_KEYS,
-  ONBOARDING_WINDOW_SUMMARY_KEYS,
-  OPEN_ROW_UNREAD_KEYS,
   PER_DAY_KEYS,
   PLAN_DAY_STEPS_KEYS,
   PLAN_HARD_PER_WEEK_KEYS,
@@ -533,6 +525,6 @@ export type {
 // The pending coach's Home: who lands on it, whether they train too, and its words (carnet#1529)
 export { COACH_SETUP_KEYS, coachTrainsToo, landsOnPendingCoachHome } from './coach-setup';
 
-// The one WCAG contrast calculator (generators and both clients' tone tests).
+// The one WCAG contrast calculator (generators and the web tone tests).
 export { GRAPHIC_FLOOR, TEXT_FLOOR, contrast, contrastHex, hexToRgb, luminanceHex, over } from './wcag';
 export type { Rgb } from './wcag';

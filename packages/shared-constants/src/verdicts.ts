@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The claim-verdict vocabulary both chat surfaces print — status, evidence and category words as corpus keys
-// ABOUTME: A constants module cannot translate, so it names the keys and each client resolves them with its own t()
+// ABOUTME: A constants module cannot translate, so it names the keys and the client resolves them with its own t()
 
 import { VERDICT_STATUS_ORDER } from '@pierre/shared-types';
 import type {
@@ -95,7 +95,7 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
  * hides its supported count behind one abstention. Zero counts are left out.
  * The evidence strength behind a verdict is a per-claim detail and stays in
  * the drawer and the sheet. Every word comes from the corpus, so the chip
- * reads in the athlete's language on web and mobile alike. `separator` is
+ * reads in the athlete's language. `separator` is
  * the chip's middle dot unless the label is spoken
  * ([`VERDICT_SPOKEN_SEPARATOR`]).
  */

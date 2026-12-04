@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The sports a coach picks for a session on both clients — the one-tap chips, the day's own word, and a sport the coach names (carnet#1727)
+// ABOUTME: The sports a coach picks for a session on the web — the one-tap chips, the day's own word, and a sport the coach names (carnet#1727)
 // ABOUTME: The wire word is the plan's own free text; a chip reads as the card prints it, and only a family's three sports open the family mode
 
 import { activitySportLabelKey } from '@pierre/shared-constants';

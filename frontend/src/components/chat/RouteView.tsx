@@ -373,7 +373,7 @@ export default function RouteView({
     }
   }, [screen]);
 
-  // A track with no positions is not a map. Both clients say why rather than
+  // A track with no positions is not a map. The view says why rather than
   // dropping the block silently: the athlete asked to see a route and is owed
   // the reason there is none — and a proposed route is never told it recorded
   // no GPS.

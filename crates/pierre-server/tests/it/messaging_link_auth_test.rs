@@ -85,7 +85,6 @@ async fn create_channel_initiated_link_state(
         method: "channel_initiated",
         channel_user_id: Some(channel_user_id),
         sender_name,
-        app_return_uri: None,
         expires_at: &expires_at,
     };
     db.create_link_state(&params).await.unwrap();
@@ -615,7 +614,6 @@ async fn test_link_callback_channel_mismatch_rejected() {
         method: "deep_link",
         channel_user_id: None,
         sender_name: None,
-        app_return_uri: None,
         expires_at: &expires_at,
     };
     db.create_link_state(&params).await.unwrap();
@@ -661,7 +659,6 @@ async fn link_callback_never_links_a_channel_id_named_in_the_query() {
         method: "oauth",
         channel_user_id: None,
         sender_name: None,
-        app_return_uri: None,
         expires_at: &expires_at,
     };
     db.create_link_state(&params).await.unwrap();
@@ -730,7 +727,6 @@ async fn callback_resolves_the_link_state_by_state_not_by_the_provider_code() {
         method: "oauth",
         channel_user_id: None,
         sender_name: None,
-        app_return_uri: None,
         expires_at: &expires_at,
     };
     db.create_link_state(&params).await.unwrap();

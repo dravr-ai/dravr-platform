@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Proves the athlete workspace's plan state both clients draw — one case per state, and which wins when two hold at once
+// ABOUTME: Proves the athlete workspace's plan state the app draws — one case per state, and which wins when two hold at once
 // ABOUTME: Also the agent's name the workspace's tabs and history read, its brand fallback included
 
 import { describe, it, expect, vi } from 'vitest';

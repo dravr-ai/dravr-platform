@@ -1,5 +1,5 @@
 // ABOUTME: The pure half of the route card — the map's frame and GeoJSON out of the hydrated track, and the words printed under it
-// ABOUTME: Both clients draw the same ride from here, so the framed box, a kilometre mark or a climb grade cannot differ on the phone
+// ABOUTME: The route card draws the ride from here, so the framed box, a kilometre mark and a climb grade are decided in one place
 
 import type { LineString, MultiLineString, Position } from 'geojson';
 import type { RouteBounds, RouteClimb, RouteView } from '@pierre/scene-types';

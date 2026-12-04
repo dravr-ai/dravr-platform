@@ -44,7 +44,7 @@ interface AuthContextType {
   logout: () => void;
   /**
    * Merge what the server just said about the signed-in user — a status an
-   * action changed — into the session, as the phone's `updateUser` does.
+   * action changed — into the session.
    */
   updateUser: (patch: Partial<User>) => void;
   impersonation: ImpersonationState;

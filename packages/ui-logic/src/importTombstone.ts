@@ -1,4 +1,4 @@
-// ABOUTME: Import-tombstone refusals shared by web and mobile — reads a 409 or an OAuth return, words the sentence
+// ABOUTME: Import-tombstone refusals for the web — reads a 409 or an OAuth return, words the sentence
 // ABOUTME: A deleted account's provider account or email waits until the person holding it chooses to start fresh
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0

@@ -88,7 +88,6 @@ mod pairing_confirm {
                     method: "deep_link",
                     channel_user_id: None,
                     sender_name: None,
-                    app_return_uri: None,
                     expires_at: &expires_at,
                 })
                 .await

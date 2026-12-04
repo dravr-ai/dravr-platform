@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The words and figures Home prints on both clients — calendar days, instants, sports, row figures, plan drafts
+// ABOUTME: The words and figures Home prints on the web — calendar days, instants, sports, row figures, plan drafts
 // ABOUTME: A plan date is a calendar day never shifted by the device timezone; an activity start is an instant in the device's zone, unless date-only: then it is the day it names
 
 import type { CalendarDay, HomeActivity, PlanDay, PlanDayLookup, PlanPhase } from '@pierre/shared-types';
@@ -19,7 +19,7 @@ import { formatDuration, type VolumeMetric } from '@pierre/domain-utils';
 import { formatElevation, formatSpokenDistance, type DistanceUnit } from '@pierre/chat-utils';
 import { formatActivityDistance } from './activityView';
 
-/** The translator the helpers take: each client's own `t`, since module scope holds no hook. */
+/** The translator the helpers take: the web's own `t`, since module scope holds no hook. */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 
 const CIVIL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -73,22 +73,6 @@ export function civilShortDate(date: string, language: string): string {
   return formatCivilDate(date, language, { day: 'numeric', month: 'short' });
 }
 
-/** The one-letter weekday a week-strip cell is headed by: "M", "T", … in the app language. */
-export function civilWeekdayNarrow(date: string, language: string): string {
-  return formatCivilDate(date, language, { weekday: 'narrow' });
-}
-
-/** The day of the month a strip cell prints, as a figure; NaN for a string that is not a calendar day. */
-export function civilDayOfMonth(date: string): number {
-  const match = CIVIL_DATE.exec(date);
-  return match === null ? Number.NaN : Number(match[3]);
-}
-
-/** "September 2026" — a month sheet's title, from any day of the month. */
-export function civilMonthTitle(date: string, language: string): string {
-  return formatCivilDate(date, language, { month: 'long', year: 'numeric' });
-}
-
 /** "September 14" — the Monday a paged week is named by. */
 export function civilDayMonth(date: string, language: string): string {
   return formatCivilDate(date, language, { day: 'numeric', month: 'long' });
@@ -97,7 +81,7 @@ export function civilDayMonth(date: string, language: string): string {
 /**
  * An RFC 3339 instant in the app's language and the device's own timezone,
  * read by `instantMs` as the Home parser that admitted it reads it, so a
- * stamp to the microsecond formats on Hermes as it does in the browser.
+ * stamp to the microsecond formats too.
  */
 export function formatInstant(instant: string, language: string, options: Intl.DateTimeFormatOptions): string {
   const ms = instantMs(instant);
@@ -131,8 +115,8 @@ export function isDateOnlyStart(start: string): boolean {
  * The device's offset is asked of that instant, not of today, so a summer ride
  * read in winter compares against summer time. The clock is drawn by moving the
  * instant by the offset and formatting in UTC, the way `formatCivilDate` draws a
- * day: no zone name, which a recording does not state and the phone's reduced
- * `Intl` could not be trusted to resolve.
+ * day: no zone name, which a recording does not state and a reduced `Intl`
+ * (Hermes, under the former React Native app) could not be trusted to resolve.
  */
 export function activityStartLine(
   t: Translate,

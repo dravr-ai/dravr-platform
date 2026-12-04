@@ -1,5 +1,5 @@
 // ABOUTME: Splits a reply on its ⟦viz:N⟧ markers and parses the resolved scene blocks
-// ABOUTME: One implementation so web and mobile interleave prose and charts identically
+// ABOUTME: One implementation so every surface interleaves prose and charts identically
 
 import type { RenderBlock } from '@pierre/scene-types';
 

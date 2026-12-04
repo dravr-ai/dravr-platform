@@ -59,10 +59,6 @@ pub const CALLBACK_PATH: &str = "/auth/callback";
 /// The mobile app's callback: its registered `dravr` scheme.
 pub const MOBILE_CALLBACK_URI: &str = "dravr://auth/callback";
 
-/// Where the mobile app takes back the provider's code for a Slack or
-/// Discord link it started (carnet#1580): its registered `dravr` scheme.
-pub const MOBILE_CHANNEL_LINK_URI: &str = "dravr://messaging/link-callback";
-
 /// Whether `client_id` names one of Dravr's own apps.
 #[must_use]
 pub fn is_first_party(client_id: &str) -> bool {
@@ -102,17 +98,6 @@ impl FirstPartyRedirects {
             MOBILE_CLIENT_ID => redirect_uri == MOBILE_CALLBACK_URI,
             _ => false,
         }
-    }
-
-    /// Whether the mobile app may take back a channel link's provider code
-    /// at `uri`. The callback hands the code there when no signed-in browser
-    /// can vouch for the account that started the link, so it must reach only
-    /// Dravr's own app: an address the starter chose would let them collect
-    /// the code of anyone they forwarded the link to (carnet#1580). Exact
-    /// match.
-    #[must_use]
-    pub fn accepts_channel_link_return(&self, uri: &str) -> bool {
-        uri == MOBILE_CHANNEL_LINK_URI
     }
 }
 
@@ -184,22 +169,6 @@ mod tests {
         assert!(
             !policy.accepts(MOBILE_CLIENT_ID, "exp://192.168.1.20:8082/--/auth/callback"),
             "bug: an Expo Go callback is accepted; dravr:// is the only app scheme"
-        );
-    }
-
-    #[test]
-    fn channel_link_return_is_only_the_app() {
-        let policy = redirects();
-        assert!(policy.accepts_channel_link_return(MOBILE_CHANNEL_LINK_URI));
-        assert!(!policy.accepts_channel_link_return("https://evil.io/messaging/link-callback"));
-        assert!(!policy.accepts_channel_link_return("https://app.dravr.ai/auth/callback"));
-        assert!(!policy.accepts_channel_link_return(MOBILE_CALLBACK_URI));
-        assert!(!policy.accepts_channel_link_return("dravr://messaging/link-callback?x=1"));
-        assert!(!policy.accepts_channel_link_return("dravr://messaging/link-callback/x"));
-        assert!(
-            !policy
-                .accepts_channel_link_return("exp://192.168.1.20:8082/--/messaging/link-callback"),
-            "bug: an Expo Go channel-link return is accepted"
         );
     }
 

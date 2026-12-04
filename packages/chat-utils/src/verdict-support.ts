@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The ids support needs to find one claim verdict, spelled as the text an athlete copies for them
-// ABOUTME: One spelling for web and phone, so a pasted reference reads the same whichever client copied it
+// ABOUTME: One spelling, so a pasted reference reads the same wherever it was copied
 
 import type { ClaimVerdict } from '@pierre/shared-types';
 

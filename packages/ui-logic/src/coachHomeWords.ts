@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The words of one roster row — when the athlete last trained, their form band, plan, agent week and thread, and a non-sharer's status
-// ABOUTME: Pure over the client's own t(), so the phone's two-line list and the athlete's detail read an athlete exactly as the team table does
+// ABOUTME: Pure over the caller's own t(), so the athlete's detail reads an athlete exactly as the team table does
 
 import type { CoachRosterAthlete } from '@pierre/shared-types';
 import {

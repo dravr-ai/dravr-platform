@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hooks for the coach's morning brief, bound to each client's coach roster API — the read, a change, and the open ping (carnet#1791)
+// ABOUTME: React Query hooks for the coach's morning brief, bound to the client's coach roster API — the read, a change, and the open ping (carnet#1791)
 // ABOUTME: A change shows at once and is re-read once settled; a refused one rolls back; the ping never waits and never fails a screen
 
 import { useEffect, useRef } from 'react';

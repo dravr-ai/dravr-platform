@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The words of a group invite on both clients — the card, the line through onboarding, the promise, the Home strip (carnet#1649, #1650)
+// ABOUTME: The words of a group invite on the web — the card, the line through onboarding, the promise, the Home strip (carnet#1649, #1650)
 // ABOUTME: Names the inviter when they have a name, and says what joining shares only about the group's coach, never the inviter
 
 import type { GroupInviteKind, GroupInvitePreviewStatus } from '@pierre/shared-types';

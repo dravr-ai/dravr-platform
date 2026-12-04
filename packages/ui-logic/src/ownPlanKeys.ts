@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The catalogue keys of the athlete's own Plan tab (contremaitre `strings/`, `plan.self`), one table both clients read
+// ABOUTME: The catalogue keys of the athlete's own Plan tab (contremaitre `strings/`, `plan.self`), one table the web reads
 // ABOUTME: Keys reached through this table escape the literal-`t()` key check, so a unit test pins each in all five locales (carnet#1843)
 
 import type { CountKeys } from '@pierre/chat-utils';
@@ -43,7 +43,7 @@ export const PLAN_SELF_KEYS = {
     upToDateLong: 'plan.self.send.upToDateLong',
     /** « Envoyer sur {{destination}} ({{count}}) ». */
     button: 'plan.self.send.button',
-    /** « Envoyer ({{count}}) » — the phone's send bar. */
+    /** « Envoyer ({{count}}) » — the narrow send bar. */
     buttonShort: 'plan.self.send.buttonShort',
     choose: 'plan.self.send.choose',
     chooseCalendar: 'plan.self.send.chooseCalendar',

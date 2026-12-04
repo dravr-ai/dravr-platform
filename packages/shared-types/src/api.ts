@@ -253,7 +253,7 @@ export type MessageAudience = 'room' | 'private';
  * Who a room row in a group thread belongs to.
  *
  * Built by `composeRoomThread` in `@pierre/chat-utils` from a
- * `GroupTranscriptEntry`; both clients draw a row carrying it with the
+ * `GroupTranscriptEntry`; the web app draws a row carrying it with the
  * author's name, and a withheld one as a placeholder.
  */
 export interface RoomAttribution {

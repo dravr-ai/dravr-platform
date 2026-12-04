@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Proves the one credential-login preset table both clients read names text in all five locales
+// ABOUTME: Proves the one credential-login preset table the web app reads names text in all five locales
 // ABOUTME: And that each provider card resolves to its login target and back through that same table
 
 import { describe, it, expect } from 'vitest';

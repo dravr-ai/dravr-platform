@@ -95,7 +95,10 @@ BACKEND = "CI: Backend (Rust)"
 # h.py: the workflows whose last completion is main's verdict on a push.
 # "CI: Server E2E" replaced Integration, TypeScript SDK and MCP Protocol
 # Compliance on 2026-10-21 (carnet#1115); the old names stay so a window that
-# spans the change still counts the runs made before it.
+# spans the change still counts the runs made before it. Likewise "CI: Mobile
+# Unit" and "CI: Mobile E2E (Android)" ran here until the React Native app
+# moved to dravr-pitoune on 2026-11-27 (since archived); a later window reports
+# them empty.
 VERDICT_CI = frozenset(
     {
         "CI: Backend (Rust)",

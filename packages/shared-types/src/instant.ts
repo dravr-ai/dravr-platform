@@ -18,9 +18,10 @@ const RFC3339_INSTANT = /^(\d{4}-\d{2}-\d{2})[Tt](\d{2}:\d{2}:\d{2})(?:\.(\d+))?
  * fractional digits as the value holds: six from a Postgres column, up to
  * nine from the clock. `Date.parse` is only required to read the ECMA-262
  * date-time format, whose fraction is exactly three digits; any other string
- * is the engine's call, and the phone runs Hermes, not the V8 that the
- * browser and the test runner share. So the fraction is cut (never rounded)
- * or padded to three digits, and only that format reaches `Date.parse`.
+ * is the engine's call, and engines differ: the former React Native app ran
+ * Hermes, not the V8 that the browser and the test runner share. So the
+ * fraction is cut (never rounded) or padded to three digits, and only that
+ * format reaches `Date.parse`.
  * Instants less than a millisecond apart therefore read as the same instant.
  */
 export function instantMs(value: string): number {

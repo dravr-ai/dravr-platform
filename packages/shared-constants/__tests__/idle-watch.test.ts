@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The idle contract both clients obey, driven with fake timers and no platform at all
-// ABOUTME: Hidden pauses polls at once; only the idle deadline drops a stream; a return runs queued work
+// ABOUTME: The idle contract the web client obeys, driven with fake timers and no platform at all
+// ABOUTME: Hidden pauses polls at once; only the idle deadline drops a stream
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IDLE_STOP_AFTER_MS, IdleWatch } from '../src/query-policy';
@@ -195,47 +195,13 @@ describe('IdleWatch', () => {
     watch.stop();
   });
 
-  it('runs present work at once and queues absent work for the return, after onActive', () => {
-    const order: string[] = [];
-    const watch = new IdleWatch({
-      onIdle: () => order.push('idle'),
-      onSuspend: () => order.push('suspend'),
-      onActive: () => order.push('active'),
-    });
-
-    watch.whenPresent(() => order.push('now'));
-    expect(order).toEqual(['now']);
-
-    watch.suspend();
-    watch.whenPresent(() => order.push('re-read'));
-    expect(order).toEqual(['now', 'suspend']);
-
-    watch.resume();
-    expect(order).toEqual(['now', 'suspend', 'active', 're-read']);
-
-    // Queued work runs once, on the first return only.
-    watch.suspend();
-    watch.resume();
-    expect(order).toEqual(['now', 'suspend', 'active', 're-read', 'suspend', 'active']);
-
-    // An idle client queues too, and an interaction is the return.
-    vi.advanceTimersByTime(IDLE_STOP_AFTER_MS);
-    watch.whenPresent(() => order.push('after idle'));
-    watch.noteInteraction();
-    expect(order.slice(-3)).toEqual(['idle', 'active', 'after idle']);
-    watch.stop();
-  });
-
-  it('drops queued work when torn down, and reports nothing further', () => {
+  it('reports nothing further once torn down', () => {
     const { watch, events } = watchWithLog();
-    const work = vi.fn();
     watch.suspend();
-    watch.whenPresent(work);
 
     watch.stop();
     watch.resume();
     vi.advanceTimersByTime(IDLE_STOP_AFTER_MS * 2);
-    expect(work).not.toHaveBeenCalled();
     expect(events).toEqual(['suspend']);
   });
 });

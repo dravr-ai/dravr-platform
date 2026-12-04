@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Words a sign-in the provider turned down: its own reason, quoted, and what the athlete does next
-// ABOUTME: Shared by the web and mobile sign-in windows so both say the same thing in the athlete's language
+// ABOUTME: Shared by the web's sign-in windows so each says the same thing in the athlete's language
 
 /**
  * The failure a sign-in window shows when the provider turned the sign-in

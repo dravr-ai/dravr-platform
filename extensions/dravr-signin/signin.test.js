@@ -51,6 +51,19 @@ describe('isSignedIn', () => {
     expect(isSignedIn('https://evil.test/app', request)).toBe(false);
   });
 
+  it('is not a plain-http landing, nor a lookalike of the provider domain', () => {
+    const garmin = signInRequest({
+      type: 'signin',
+      provider: 'garmin',
+      loginUrl: 'https://sso.garmin.com/portal/sso/en-US/sign-in',
+      successPatterns: ['connect.garmin.com/modern'],
+      cookieDomain: 'garmin.com',
+    });
+    expect(isSignedIn('https://connect.garmin.com/modern/', garmin)).toBe(true);
+    expect(isSignedIn('http://connect.garmin.com/modern/', garmin)).toBe(false);
+    expect(isSignedIn('https://evilgarmin.com/connect.garmin.com/modern/', garmin)).toBe(false);
+  });
+
   it('matches a pattern that names the host', () => {
     const tp = signInRequest({
       type: 'signin',

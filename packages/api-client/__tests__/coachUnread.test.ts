@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Unit cover for the « Mes athlètes » badge read and a room thread's mark-read up to a room entry (carnet#1988)
-// ABOUTME: Runs the real domains over a stub axios, so web and mobile share the paths and bodies pinned here
+// ABOUTME: Runs the real domains over a stub axios, so the paths and bodies the web sends are pinned here
 
 import { describe, expect, it, vi } from 'vitest';
 import type { AxiosInstance } from 'axios';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Proves both clients read an import-tombstone refusal off a 409 or an OAuth return, and nothing else
+// ABOUTME: Proves the app reads an import-tombstone refusal off a 409 or an OAuth return, and nothing else
 // ABOUTME: Pins the provider and email sentences in every shipped locale, each naming the deletion date
 
 import { describe, it, expect } from 'vitest';

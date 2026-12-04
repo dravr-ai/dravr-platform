@@ -34,7 +34,7 @@ import {
   type SessionAt,
 } from './sessionEditor';
 
-/** The own-plan API calls the Plan tab makes, bound by each client. */
+/** The own-plan API calls the Plan tab makes, bound by the client. */
 export interface OwnPlanApis {
   ownPlanApi: Pick<
     OwnPlanApi,

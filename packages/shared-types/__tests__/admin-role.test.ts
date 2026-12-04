@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the one question both clients ask about an account: does it hold the admin role, and does the web draw its console
+// ABOUTME: Pins the one question the web app asks about an account: does it hold the admin role, and does the web draw its console
 // ABOUTME: `role` decides alone; the `is_admin` flag sent beside it is never read, whichever way it disagrees
 
 import { describe, it, expect } from 'vitest';

@@ -27,7 +27,7 @@ const STATE_BYTES = 16;
 
 const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
-/** Unpadded base64url (RFC 4648 §5), written out so Hermes needs no `btoa`. */
+/** Unpadded base64url (RFC 4648 §5). */
 export function base64UrlEncode(bytes: Uint8Array): string {
   let out = '';
   for (let i = 0; i < bytes.length; i += 3) {

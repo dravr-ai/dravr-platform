@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Both clients' hold on the turn trail — the live turn's steps, the trail each finished reply folds into, and its ticking clock
+// ABOUTME: The app's hold on the turn trail — the live turn's steps, the trail each finished reply folds into, and its ticking clock
 // ABOUTME: The state machine is @pierre/chat-utils' reduceTurnTrails; these hooks only keep it, and the time, across renders
 
 import { useCallback, useEffect, useReducer, useState } from 'react';

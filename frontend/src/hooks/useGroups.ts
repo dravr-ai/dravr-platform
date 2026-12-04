@@ -2,12 +2,12 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The web client's binding of the shared group hooks — its groups API and its read freshness
-// ABOUTME: The hooks themselves live in @pierre/ui-logic, one definition for web and mobile
+// ABOUTME: The hooks themselves live in @pierre/ui-logic
 
 import { createCoachGroupSetupHook, createGroupHooks, type GroupFreshness } from '@pierre/ui-logic';
 import { chatApi, groupsApi } from '../services/api';
 
-/** The web client's freshness for the group reads the two clients set differently. */
+/** The web client's freshness for the group reads whose freshness the caller sets. */
 export const WEB_GROUP_FRESHNESS: GroupFreshness = {
   detail: 30_000,
   members: 30_000,

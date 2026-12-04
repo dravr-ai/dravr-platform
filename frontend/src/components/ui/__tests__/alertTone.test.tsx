@@ -103,8 +103,7 @@ describe('washes', () => {
   });
 
   it.each(SCHEMES)('the private composer placeholder clears AA on its wash over the bar it sits on, in %s', (scheme) => {
-    // The composer bar is `bg-surface` (MessageInput) and the phone's is
-    // `bg-background-primary`, the same token; `outline` on the wash falls to
+    // The composer bar is `bg-surface` (MessageInput); `outline` on the wash falls to
     // 4.34:1 only on the top tier, where no composer sits.
     expect(inkOnFill(scheme, 'outline', utilityFill(WASH_TONE.privateLane.fill), 'surface')).toBeGreaterThanOrEqual(AA_TEXT);
   });

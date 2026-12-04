@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Proves the shared coach-access hooks — the grant refresh re-reads the session once on a grant, the seat line reads rooms only while it moves, a platform link reads the seat back
-// ABOUTME: The pending line carries the short day both clients print (no year); an athlete's list and a held coach access read nothing
+// ABOUTME: The pending line carries the short day the web prints (no year); an athlete's list and a held coach access read nothing
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createElement, type ReactNode } from 'react';

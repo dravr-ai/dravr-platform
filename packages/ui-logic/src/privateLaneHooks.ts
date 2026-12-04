@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: React Query hooks behind a coach's private lane in a one-athlete group room — the switch, the private rows, the quote, the send
-// ABOUTME: Both clients bind it once; whether the switch shows and where a private turn goes is decided here (carnet#1249)
+// ABOUTME: The web app binds it once; whether the switch shows and where a private turn goes is decided here (carnet#1249)
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -39,8 +39,7 @@ import { COACH_SHARING_REVOKED } from './coachPlanHooks';
 import { describeTurnFailure } from './turnFailure';
 
 /**
- * Where a client keeps the switch's position: `localStorage` on web,
- * `AsyncStorage` on the phone — either satisfies this as it is. A read or a
+ * Where the web keeps the switch's position (`localStorage`). A read or a
  * write that throws or rejects is absorbed: the switch then starts at
  * Everyone, or keeps the choice for this session only.
  */
@@ -49,7 +48,7 @@ export interface AudienceStore {
   setItem(key: string, value: string): void | Promise<void>;
 }
 
-/** What the private lane is built over, bound once by each client. */
+/** What the private lane is built over, bound once by the web. */
 export interface PrivateLaneApis {
   chatApi: Pick<ChatApi, 'openAthleteThread' | 'getConversationMessages' | 'sendTurn'>;
   audienceStore: AudienceStore;
@@ -255,7 +254,7 @@ function asError(error: unknown): Error {
 /**
  * Build the private-lane hook over one client's chat API and storage.
  *
- * Each client binds this once (`hooks/usePrivateLane`), passing its chat API
+ * The client binds this once (`hooks/usePrivateLane`), passing its chat API
  * and its storage. Call `usePrivateLane` once per open room and hand the
  * result down: the quote lives in it.
  */

@@ -1,5 +1,5 @@
 // ABOUTME: The trusted-domain gate every `url` reply action passes through before a client opens it
-// ABOUTME: One allowlist for web and mobile — an action's value is server-declared, never blindly followed
+// ABOUTME: One allowlist — an action's value is server-declared, never blindly followed
 
 /**
  * Registrable domains a reply action may send an athlete to.

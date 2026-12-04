@@ -39,10 +39,9 @@ const SHARED_KEYS = {
 } as const;
 
 /**
- * Read by the browser alone. The phone's empty state is one sentence and, when
- * filtered, one link (`ui/EmptyState`), so it has no hint
- * line to translate; the browser's memory panel still shows one under each
- * sentence. The keys stay in the catalogue for as long as the browser reads them.
+ * Read by the browser alone: the browser's memory panel shows a hint line under
+ * each empty-state sentence. The keys stay in the catalogue for as long as the
+ * browser reads them.
  */
 const WEB_ONLY_KEYS = {
   emptyHint: 'shell.memoryEmptyHint',

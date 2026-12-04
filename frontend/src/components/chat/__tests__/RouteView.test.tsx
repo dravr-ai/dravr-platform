@@ -223,7 +223,7 @@ beforeEach(() => {
 
 // The minimum-span frame, the lat/lon transpose and the inclusive climb slice
 // are pinned in packages/chat-utils/__tests__/route.test.ts, beside the
-// functions both clients draw from.
+// functions the map draws from.
 describe('route ink', () => {
   it('draws the route in the one orange, whatever the scheme', () => {
     addRouteLayers(map, trackGeometry(TRACK), climbGeometry(TRACK, ROUTE.climbs));
@@ -362,10 +362,10 @@ describe('RouteView', () => {
   });
 
   /**
-   * An activity that recorded one fix has an extent that is a point. Both
-   * clients open it on the shared minimum span, so the same ride is framed
-   * from the same distance on the web and on the phone — a zoom cap on the fit
-   * would frame it from wherever that cap happens to land instead.
+   * An activity that recorded one fix has an extent that is a point. The map
+   * opens it on the shared minimum span, so the same ride is always framed
+   * from the same distance — a zoom cap on the fit would frame it from
+   * wherever that cap happens to land instead.
    */
   it('opens a one-fix track on the shared minimum span, with no zoom cap', async () => {
     render(

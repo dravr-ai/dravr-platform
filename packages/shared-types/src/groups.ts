@@ -315,7 +315,7 @@ export interface GroupAggregateStats {
 
 /**
  * Health flag for a group member needing attention. It carries no sentence:
- * each client phrases `evidence` in its reader's language.
+ * the client phrases `evidence` in its reader's language.
  */
 export interface GroupHealthFlag {
   user_id: string;
@@ -343,7 +343,7 @@ export interface FreshMember {
 }
 
 /**
- * Weekly report for a coaching group: numbers only, phrased by each client.
+ * Weekly report for a coaching group: numbers only, phrased by the client.
  * The concerns are the group's health flags; the recommended actions follow
  * from `stats.flagged_members` and `stats.weekly_trend`.
  */

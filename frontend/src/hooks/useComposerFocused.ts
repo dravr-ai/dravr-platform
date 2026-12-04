@@ -40,7 +40,7 @@ export function useComposerFocused(): boolean {
 
 /**
  * For a composer's `onMouseDown`: a press on one of its buttons leaves focus in
- * the field. Focus leaving unfolds the phone's tab bar, which lifts the composer
+ * the field. Focus leaving unfolds the phone-width tab bar, which lifts the composer
  * out from under the finger, so the release lands on the tab bar and the send
  * never happens. The click itself still fires.
  */

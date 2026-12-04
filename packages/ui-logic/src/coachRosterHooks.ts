@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hooks for Coach Home, bound to each client's coach roster API — the roster read page by page, "Traité" and its undo
+// ABOUTME: React Query hooks for Coach Home, bound to the client's coach roster API — the roster read page by page, "Traité" and its undo
 // ABOUTME: A dismissal shows at once and settles on the server's answer; a refused write rolls back to what the server holds
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hook for the athlete's units, bound to each client's athlete API, plus the context surfaces read
+// ABOUTME: React Query hook for the athlete's units, bound to the client's athlete API, plus the context surfaces read
 // ABOUTME: Metric unless Settings chose imperial; every distance, elevation and pace on Home and the activity view reads it
 
 import { createContext, useContext, useMemo } from 'react';

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: A running turn as the steps it has taken, the time it has run and the line it folds into when its reply lands
-// ABOUTME: One reducer for both chat UIs; a step's words are the key the server sent, each client only paints them
+// ABOUTME: One reducer for the chat UI; a step's words are the key the server sent, the client only paints them
 
 import type { AwaitingReply, Message, TurnProgress } from '@pierre/shared-types';
 
@@ -232,7 +232,7 @@ export type TurnTrailsAction =
 export const EMPTY_TURN_TRAILS: TurnTrails = { live: null, finished: new Map() };
 
 /**
- * Move a thread's trails — the one state machine both clients' hooks hold.
+ * Move a thread's trails — the one state machine the thread hook holds.
  *
  * An event or a finish with no live turn changes nothing. A finish with the
  * reply's id closes the trail and keeps it to fold above that reply; without
@@ -301,8 +301,8 @@ export function turnElapsedMs(startedAt: number, now: number): number {
 /**
  * A duration as the indicator prints it — "14 s", "2 min 14 s", "1 h 05 min".
  *
- * Catalogue keys rather than `Intl` unit formatting, which the phone's
- * JavaScript runtime does not carry.
+ * Catalogue keys rather than `Intl` unit formatting, which not every
+ * JavaScript engine carries (adopted for the former React Native app).
  */
 export function formatTurnDuration(ms: number): TranslatableText {
   const totalSeconds = Math.floor(Math.max(0, ms) / 1000);

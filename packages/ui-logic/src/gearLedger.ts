@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The gear ledger both clients render — the React Query hooks over each client's gear API, and the rules a pair's form and picker follow
+// ABOUTME: The gear ledger the web renders — the React Query hooks over the web's gear API, and the rules a pair's form and picker follow
 // ABOUTME: Distances read and typed in the athlete's units (km or mi), the bounds the server holds a pair to, and which pairs an activity is offered
 
 import { useMemo } from 'react';
@@ -35,7 +35,7 @@ import {
 
 /**
  * Catalogue keys of the gear ledger's sentences that the shared rules below
- * produce, so both clients word a refused field the same way.
+ * produce, so every form words a refused field the same way.
  */
 export const GEAR_FORM_KEYS = {
   nameRequired: 'gear.form.nameRequired',

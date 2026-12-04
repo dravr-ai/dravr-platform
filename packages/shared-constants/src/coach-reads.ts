@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: What web and phone share for the member's record of their human coach's reads — its words, the class labels, the outside-tool mark, the notices
-// ABOUTME: A constants module cannot translate, so keys are named here and each client resolves them (carnet#1445)
+// ABOUTME: What the web app reads for the member's record of their human coach's reads — its words, the class labels, the outside-tool mark, the notices
+// ABOUTME: A constants module cannot translate, so keys are named here and the client resolves them (carnet#1445)
 
 import type { CoachReadDataClass } from '@pierre/shared-types';
 

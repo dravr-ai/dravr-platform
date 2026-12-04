@@ -192,12 +192,6 @@ impl FeatureConfig {
         cfg!(feature = "client-tool-selection")
     }
 
-    /// Check if mobile client is enabled
-    #[must_use]
-    pub const fn client_mobile() -> bool {
-        cfg!(feature = "client-mobile")
-    }
-
     /// Check if MCP tokens client is enabled
     #[must_use]
     pub const fn client_mcp_tokens() -> bool {
@@ -230,7 +224,6 @@ impl FeatureConfig {
             || Self::client_impersonation()
             || Self::client_llm_settings()
             || Self::client_tool_selection()
-            || Self::client_mobile()
             || Self::client_mcp_tokens()
             || Self::client_store()
             || Self::client_messaging()
@@ -332,7 +325,6 @@ impl FeatureConfig {
             (Self::client_impersonation(), "impersonation"),
             (Self::client_llm_settings(), "llm-settings"),
             (Self::client_tool_selection(), "tool-selection"),
-            (Self::client_mobile(), "mobile"),
             (Self::client_mcp_tokens(), "mcp-tokens"),
             (Self::client_store(), "store"),
             (Self::client_messaging(), "messaging"),

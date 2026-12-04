@@ -60,7 +60,7 @@ describe('verdictCategoryLabelKey', () => {
   });
 });
 
-/** A `t()` that resolves keys against one shipped locale, as both clients do. */
+/** A `t()` that resolves keys against one shipped locale, as the web app does. */
 function translatorFor(locale: string) {
   return (key: string, values: Record<string, string | number> = {}): string => {
     const template = lookup(locale, key);

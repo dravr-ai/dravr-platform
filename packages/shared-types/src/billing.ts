@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The billing shapes both clients read — subscription, invoices, plan catalogue, quota snapshot, checkout/portal
+// ABOUTME: The billing shapes the web app reads — subscription, invoices, plan catalogue, quota snapshot, checkout/portal
 // ABOUTME: Mirrors pierre_routes_billing::billing and pierre_server::routes::user_profile's quota response
 
 /** A plan tier slug, as the server's `UserTier::as_str` spells it. */

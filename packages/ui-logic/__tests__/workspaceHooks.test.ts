@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Proves the shared athlete workspace hooks — the plan thread found or opened once, the athlete's room found or opened on asking, and the coach's answers to the draft
-// ABOUTME: Each client binds the same factory; what a client hands in (its list, plan hooks, day-editor writes, words and error report) is faked at that seam
+// ABOUTME: The client binds the same factory; what a client hands in (its list, plan hooks, day-editor writes, words and error report) is faked at that seam
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createElement, type ReactNode } from 'react';
@@ -41,7 +41,7 @@ const { useWorkspaceThreads, useWorkspaceAnswers } = createWorkspaceHooks({
   useConversations: () => ({ conversations: client.conversations, isLoading: client.listLoading }),
   useOpenAthleteThread: () => ({ openThread, pendingAthleteId: null }),
   useOpenGroupRoom: () => ({ openRoom, pendingRoomAthleteId: client.pendingRoomAthleteId }),
-  // The day-editor writes as each client binds them: React Query mutations over its chat API.
+  // The day-editor writes as the client binds them: React Query mutations over its chat API.
   useRevertDraftDate: (conversationId, locale) =>
     useMutation({ mutationFn: ({ date }: { date: string }) => revertDate(conversationId, date, locale) }),
   useSetCoachCall: (conversationId, locale) =>

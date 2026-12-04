@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the one password minimum and the one anchored e-mail shape both clients check
+// ABOUTME: Pins the one password minimum and the one anchored e-mail shape every form checks
 // ABOUTME: Red if a seven-character password passes or an eight-character one fails, or the e-mail rule accepts text around an address
 
 import { describe, expect, it } from 'vitest';
@@ -38,7 +38,7 @@ describe('isEmailAddress', () => {
   });
 
   it('is anchored: text around an address is not an address', () => {
-    // The unanchored `/\S+@\S+\.\S+/` the phone used accepted all three.
+    // An unanchored `/\S+@\S+\.\S+/` accepts all three.
     expect(isEmailAddress('write to athlete@example.com')).toBe(false);
     expect(isEmailAddress('athlete@example.com today')).toBe(false);
     expect(isEmailAddress(' athlete@example.com')).toBe(false);

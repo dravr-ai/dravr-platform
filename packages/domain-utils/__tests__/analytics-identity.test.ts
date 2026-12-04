@@ -1,11 +1,11 @@
-// ABOUTME: Tests the PostHog distinct id the web and phone derive from the user UUID
+// ABOUTME: Tests the PostHog distinct id the web app derives from the user UUID
 // ABOUTME: Pins the same hex as the server's hash_id so a coach's client and server events join
 
 import { describe, it, expect, vi } from 'vitest';
 import { analyticsDistinctId, type Sha256Digest } from '../src/analytics-identity';
 
 // The same pair is pinned by `hash_id` in crates/pierre-services/src/analytics.rs
-// and by the web and phone analytics tests: the lowercase hex SHA-256 of the UUID.
+// and by the web analytics tests: the lowercase hex SHA-256 of the UUID.
 const USER_ID = '123e4567-e89b-12d3-a456-426614174000';
 const DISTINCT_ID = '986c0dc956dc822b5d8f698661b9eb1ef880786ff9043c16744d2a420e99e9bb';
 

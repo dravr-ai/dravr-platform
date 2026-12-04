@@ -173,7 +173,6 @@ client-admin = ["client-admin-api", "client-admin-ui", "client-api-keys", "clien
 # ═══════════════════════════════════════════════════════════════
 # OTHER CLIENT FEATURES
 # ═══════════════════════════════════════════════════════════════
-client-mobile = ["protocol-rest"]        # Mobile-specific routes (subset)
 client-mcp-tokens = ["protocol-mcp"]     # user_mcp_tokens.rs
 
 # Depends on tools-groups: a non-DM chat auto-binds to a coaching group through
@@ -187,7 +186,7 @@ client-notifications = ["protocol-rest", "dep:pierre-notifications", "dep:pierre
 # group service.
 slash-commands = ["dep:pierre-commands", "dep:dravr-canot", "tools-groups"]
 
-client-all = ["client-web", "client-admin", "client-mobile", "client-mcp-tokens", "client-messaging", "client-notifications"]
+client-all = ["client-web", "client-admin", "client-mcp-tokens", "client-messaging", "client-notifications"]
 
 # ═══════════════════════════════════════════════════════════════
 # OAUTH (shared infrastructure)

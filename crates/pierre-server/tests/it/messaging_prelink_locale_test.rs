@@ -200,7 +200,6 @@ mod prelink_locale {
                     method: "deep_link",
                     channel_user_id: None,
                     sender_name: None,
-                    app_return_uri: None,
                     expires_at: &expires_at,
                 })
                 .await
@@ -431,7 +430,6 @@ mod prelink_locale {
                 method: "otp",
                 channel_user_id: Some(NEW_YORK),
                 sender_name: None,
-                app_return_uri: None,
                 expires_at: &expires_at,
             })
             .await

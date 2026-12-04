@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The athlete's data export and originals bundle as the browser downloads them, each a file named for the day
-// ABOUTME: Web only: the mobile app downloads the same routes straight to a file, past the JavaScript heap
+// ABOUTME: Web only: the browser saves each response as a file named for the day
 
 import { ENDPOINTS, type OriginalsBundle } from '@pierre/api-client';
 import { parseOriginalsSignedDownload } from '@pierre/shared-types';

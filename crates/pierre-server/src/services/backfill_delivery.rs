@@ -397,12 +397,12 @@ pub(crate) struct InAppDelivery<'a> {
     pub repos: &'a RepositoryRegistry,
     /// Localized strings for the app-notification title and body.
     pub strings: &'a MessagingStringsRegistry,
-    /// App-push service, or `None` when push is not configured. The persisted
-    /// turn is the delivery either way.
+    /// Notification service, or `None` when notifications are not configured.
+    /// The persisted turn is the delivery either way.
     #[cfg(feature = "client-notifications")]
     pub notifications: Option<&'a Arc<NotificationService>>,
     /// The stamp of the backfilled data the notice lists or counts
-    /// (carnet#769), carried by the persisted turn and the app push alike.
+    /// (carnet#769), carried by the persisted turn and the notification alike.
     pub transport_policy: TransportPolicy,
 }
 
@@ -412,9 +412,10 @@ impl InAppDelivery<'_> {
     /// There is no adapter to hand it to: those clients read a thread by
     /// fetching its messages, so persisting an assistant turn IS the delivery,
     /// and the participant read marker turns it into an unread badge on the
-    /// conversation list. The app push that follows is the ping — it tells an
-    /// athlete who closed the app that the answer landed, and a suppressed or
-    /// unconfigured push therefore costs the notification, never the data.
+    /// conversation list. The notification dispatched after it is the ping — a
+    /// feed row, and the linked chat when the athlete has one (no device is
+    /// pushed until carnet#1857) — so a suppressed or unconfigured notification
+    /// costs the ping, never the data.
     ///
     /// Written through `add_message` rather than the pipeline's
     /// `persist_assistant_response`, which does two extra things a proactive

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hooks behind a coach's plan thread on both clients — open it from Group info, read the live plan, publish or discard the draft
-// ABOUTME: What a plan card's draft controls show is decided here once, so web and the phone draw the same state (carnet#1069/#1070)
+// ABOUTME: React Query hooks behind a coach's plan thread on the web — open it from Group info, read the live plan, publish or discard the draft
+// ABOUTME: What a plan card's draft controls show is decided here once, so every plan card draws the same state (carnet#1069/#1070)
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,7 +23,7 @@ import {
 } from '@pierre/shared-types';
 import { refusalReason } from './apiError';
 
-/** The chat API calls a plan thread makes, bound by each client. */
+/** The chat API calls a plan thread makes, bound by the web. */
 export interface CoachPlanApis {
   chatApi: Pick<
     ChatApi,
@@ -257,7 +257,7 @@ function refusedDraftAction(error: unknown): DraftActionAnswer | undefined {
 /**
  * Build the plan-thread hooks over one client's chat API.
  *
- * Each client binds this once, in its own `hooks/useCoachPlan`, with calls
+ * The client binds this once, in its own `hooks/useCoachPlan`, with calls
  * that reach its API when they run — so importing the binding touches no
  * client. Everything else — the query keys, what a publish refreshes, which
  * controls a card shows — is this one definition.

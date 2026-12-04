@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the one category -> pillar table both clients read
+// ABOUTME: Pins the one category -> pillar table the web app reads
 // ABOUTME: Pillars take their pillar, recipes nutrition, casing is ignored, and a category with no pillar answers null
 
 import { describe, expect, it } from 'vitest';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Unit tests for the usage banner decision both clients share
+// ABOUTME: Unit tests for the usage banner decision the web app shows
 // ABOUTME: Red if the worst counter stops speaking, a level changes what it blocks, or a sentence key drifts
 
 import { describe, it, expect } from 'vitest'

@@ -96,7 +96,7 @@ jobs:
       dry_run: ${{ inputs.dry_run || false }}
     # Named, never `inherit`. The callee floats on tronc's main (satellites.toml
     # records why), so `inherit` would hand every repo and org secret here, from
-    # EXPO_TOKEN to NPM_TOKEN, to whatever lands there next. The chain reads these
+    # NPM_TOKEN to whatever lands there next. The chain reads these
     # two, plus the GITHUB_TOKEN every called workflow receives without being
     # passed. GitHub refuses a named secret the callee does not declare under
     # `on.workflow_call.secrets`, so a rename there has to land here too.

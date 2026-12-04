@@ -4,7 +4,7 @@
 // The trusted-domain gate a `url` reply action passes before a client opens it
 export { trustedActionUrl } from './action-url';
 
-// The usage banner both clients show, decided from the status counters or a
+// The usage banner the chat shows, decided from the status counters or a
 // turn's `notice` block, and the reset instant and compacted counter every
 // usage surface prints
 export { computeWarningState, formatCompactNumber, formatResetTime, warningStateFromNotice } from './quota';
@@ -52,14 +52,14 @@ export {
 } from './message-window';
 export type { EarlierWindows } from './message-window';
 
-// A turn lost while the athlete was away: when both clients keep its note,
+// A turn lost while the athlete was away: when the client keeps its note,
 // and when a re-read of the thread has answered it.
 export { readLostTurn, reduceLostTurn } from './lost-turn';
 export type { LostTurn } from './lost-turn';
 
 // The unified conversation-list row: one model, one preview rule, one
-// timestamp rule, one avatar colour — derived identically on web and mobile.
-// The words it cannot spell itself arrive as labels each client resolves
+// timestamp rule, one avatar colour — derived in one place.
+// The words it cannot spell itself arrive as labels the client resolves
 // from CONVERSATION_ROW_LABEL_KEYS with its own t().
 export {
   AVATAR_SLOT_HUES,
@@ -85,8 +85,8 @@ export type {
   ConversationRowModel,
 } from './conversation-row';
 
-// A running turn as a trail of steps: the reducer both clients feed progress
-// frames into, the thread-level state machine both clients' hooks hold, the
+// A running turn as a trail of steps: the reducer the client feeds progress
+// frames into, the thread-level state machine the thread hook holds, the
 // words of the step key each tool frame carries, the timer and the
 // safe-to-leave note's thresholds, the line a finished turn folds into, and
 // when a thread the server says is still being answered has its reply.
@@ -123,8 +123,8 @@ export type {
 export type { TranslatableText, Translate } from './text';
 
 // Inline visual blocks: split a reply on its positional markers, parse the
-// resolved scenes. Shared so web and mobile interleave prose and charts the
-// same way.
+// resolved scenes. One implementation, so every surface interleaves prose and
+// charts the same way.
 export { splitVizMarkers, parseSceneBlocks, blockAt } from './viz';
 export type { VizSegment } from './viz';
 
@@ -142,16 +142,15 @@ export type { ClaimContext } from './claim-context';
 export { parseEvidenceRefs } from './evidence-refs';
 export type { EvidenceRef } from './evidence-refs';
 
-// Whether a stored reply may be re-run: one rule for both clients.
+// Whether a stored reply may be re-run: one rule.
 export { canRegenerateReply } from './regenerate';
 
-// The ids support needs to find a verdict, as both clients copy them.
+// The ids support needs to find a verdict, as the client copies them.
 export { verdictSupportReference } from './verdict-support';
 
 // The route card's frame, geometry and captions, and the plan card's figures:
-// the pure halves of two blocks both clients draw, so the box a map opens on,
-// the words under it and the durations on a plan read the same on web and on
-// the phone.
+// the pure halves of two blocks the web app draws, so the box a map opens on,
+// the words under it and the durations on a plan are decided in one place.
 export {
   alignedSeries,
   climbGeometry,
@@ -197,7 +196,7 @@ export {
   stepDuration,
 } from './workout-plan';
 
-// A figure in the athlete's own decimal notation, for every figure both clients print
+// A figure in the athlete's own decimal notation, for every figure the web app prints
 export { formatCount, formatDecimal, formatMajorCurrency, formatMinorCurrency } from './number-format';
 
 // The bubble clock, the day pill and the grouping window of the messenger thread
@@ -212,7 +211,7 @@ export type { DayLabel } from './message-time';
 
 // A group thread: the room's entries woven through the caller's own
 // conversation, with a placeholder where the author's consent withholds one.
-export { composeRoomThread, correctionAuthorLabel, readMarkerRowId } from './room-thread';
+export { composeRoomThread, correctionAuthorLabel } from './room-thread';
 export type { RoomMessage } from './room-thread';
 
 // A coach's private lane in a one-athlete room (carnet#1249): its words, which
@@ -230,7 +229,7 @@ export type { PrivateLaneComposerText, QuotableRow } from './private-lane';
 // a surface saved earlier — memory facts, verdicts, invites, admin tables.
 export { formatDate, formatDateTime } from './date-format';
 
-// What a chat header says under the title, with one precedence for both clients
+// What a chat header says under the title, with one precedence
 export { threadSubtitle } from './thread-subtitle';
 export type { ThreadSubtitle } from './thread-subtitle';
 

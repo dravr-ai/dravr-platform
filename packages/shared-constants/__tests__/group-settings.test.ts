@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the weekly-digest modes both clients offer, their order and their catalogue keys, and who manages a group
+// ABOUTME: Pins the weekly-digest modes the web app offers, their order and their catalogue keys, and who manages a group
 // ABOUTME: Red if a mode lacks a label or hint in any locale, or a plain member is let into a group's management
 
 import { describe, expect, it } from 'vitest';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: A coach's hand-written session structure on both clients — steps, sets of steps under one ×N, time or distance, and targets (carnet#1727)
+// ABOUTME: A coach's hand-written session structure on the web — steps, sets of steps under one ×N, time or distance, and targets (carnet#1727)
 // ABOUTME: Pure list operations over PlanStep[]; the sets are the providers' repeat grouping made visible, the targets the server's grammar composed
 
 import { clockDuration } from '@pierre/chat-utils';
@@ -404,7 +404,7 @@ export function targetLevel(text: string): number {
   }
 }
 
-/** A bar at or above this level is drawn in the accent on both clients: the session's efforts stand out from its easy parts. */
+/** A bar at or above this level is drawn in the accent: the session's efforts stand out from its easy parts. */
 export const PROFILE_EFFORT_LEVEL = 0.55;
 
 /** One bar of the session's profile: a step, or one repetition of it inside a set. */

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The abort signal every open turn stream rides, so going idle can drop it, for both clients
+// ABOUTME: The abort signal every open turn stream rides, so going idle can drop it
 // ABOUTME: One controller per active stretch; the send path asks the registered watch whether the athlete was away
 
 import type { IdleWatch } from './query-policy';
@@ -13,8 +13,8 @@ import type { IdleWatch } from './query-policy';
  * idle, and a turn opened after they come back must not be — hence a new
  * controller per stretch rather than one for the life of the page or process.
  *
- * Module state, one per client bundle: web and mobile open the same stream
- * through the same `sendTurn`, so they drop it the same way, from here.
+ * Module state, one per bundle: every turn the web app opens goes through
+ * the same `sendTurn`, so each is dropped the same way, from here.
  */
 let controller = new AbortController();
 
@@ -41,11 +41,11 @@ export function resetIdleAbort(): void {
 }
 
 /** The part of the idle watch the send path talks to. */
-type SendPathWatch = Pick<IdleWatch, 'holdWhileBusy' | 'trackAbsence' | 'whenPresent'>;
+type SendPathWatch = Pick<IdleWatch, 'holdWhileBusy' | 'trackAbsence'>;
 
 /**
- * The live idle watch, registered at each client's root — web's
- * `useIdleWatch`, mobile's `QueryProvider`.
+ * The live idle watch, registered at the web client's root by
+ * `useIdleWatch`.
  *
  * Held here rather than passed down because the send path is several
  * components away from where the watch is mounted, and threading it through
@@ -75,7 +75,7 @@ export function holdIdleWhileBusy(): () => void {
  *
  * A turn that failed while nobody was looking — the idle stop dropped its
  * stream, the network went with a sleeping laptop, or the platform dropped a
- * backgrounded app's connection while the athlete was authorizing Strava —
+ * backgrounded tab's connection while the athlete was authorizing Strava —
  * may well have been answered, because the server finishes a turn whether or
  * not anyone is still reading it. One that failed in front of the athlete was
  * not lost to their absence, and is reported as it stands. With no watch
@@ -83,22 +83,4 @@ export function holdIdleWhileBusy(): () => void {
  */
 export function trackAbsence(): () => boolean {
   return watch?.trackAbsence() ?? (() => false);
-}
-
-/**
- * Run `work` once the athlete is here: now if they are, otherwise when they
- * come back to the client, right after the watch's `onActive`.
- *
- * What a send path whose transcript is its own state queues after a lost
- * turn: the re-read that shows the reply the server went on to write. A
- * transcript held in a query that refetches on focus is re-read by that
- * refetch instead, because `onActive` restores the focus. With no watch
- * registered there is nobody to wait for, and the work runs at once.
- */
-export function whenAthleteReturns(work: () => void): void {
-  if (watch) {
-    watch.whenPresent(work);
-  } else {
-    work();
-  }
 }

@@ -131,7 +131,7 @@ export interface MintSignupCodeRequest {
 
 /// The React Query key for the signup-code listing. Web-only, like the
 /// listing itself, so it lives beside the endpoint rather than in the shared
-/// key table the mobile app also reads.
+/// key table.
 export const SIGNUP_CODES_QUERY_KEY = ['admin-signup-codes'] as const;
 
 /// A freshly minted admin code: `code` is in this response and nowhere else.

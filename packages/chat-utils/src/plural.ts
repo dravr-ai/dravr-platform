@@ -44,7 +44,7 @@ export type OrdinalCategory = 'one' | 'two' | 'few' | 'other';
 /**
  * The CLDR ordinal category of a whole count in `language`, written out for
  * the same reason `countKey` is: `Intl.PluralRules` with `type: 'ordinal'` is
- * not there on every runtime the phone ships. English: 1st, 2nd, 3rd, 4th,
+ * not there on every JavaScript engine (adopted for the former React Native app). English: 1st, 2nd, 3rd, 4th,
  * 11th–13th, 21st…; French: 1er, then 2e…; Spanish, German and Portuguese
  * write one ordinal mark for every count. An unknown language reads English.
  */

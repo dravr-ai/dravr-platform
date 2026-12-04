@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hook for the athlete's Home preferences, bound to each client's athlete API
+// ABOUTME: React Query hook for the athlete's Home preferences, bound to the client's athlete API
 // ABOUTME: Home reads it to decide what to offer; a change names only the choices it touches, and Settings brings them back
 
 import { useMemo } from 'react';

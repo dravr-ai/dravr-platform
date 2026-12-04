@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The password and e-mail rules every sign-up, reset and account form checks before it sends
-// ABOUTME: One minimum length and one e-mail shape for both clients, matching what the server accepts
+// ABOUTME: One minimum length and one e-mail shape for every form, matching what the server accepts
 
 /**
  * The shortest password the server accepts (`AuthService::is_valid_password`).

@@ -1,5 +1,5 @@
-// ABOUTME: The one conversation-list row model both clients render — kind, initials, preview, time, unread
-// ABOUTME: Built from a GET /api/chat/conversations row so web and mobile derive every field the same way
+// ABOUTME: The one conversation-list row model the web app renders — kind, initials, preview, time, unread
+// ABOUTME: Built from a GET /api/chat/conversations row so every field is derived the same way
 
 import type { Conversation } from '@pierre/shared-types';
 import { clock24, dayDiff } from './date-buckets';
@@ -20,11 +20,10 @@ export type ConversationKind = 'group' | 'subject' | 'channel' | 'coach' | 'plai
  * The avatar palette, in slot order — the hue each `avatarSlot` value names.
  *
  * The hash below picks an index; this list says what the index means, and it
- * is the only place that does. Each client binds the hue to its own tokens
- * (a Tailwind pair on web, a fill and its ink on the phone), but neither
- * client orders the palette itself: the same thread hashes to the same slot
- * everywhere, and the slot has to mean the same hue everywhere for that to be
- * the same colour.
+ * is the only place that does. The web app binds the hue to its own tokens
+ * (a Tailwind pair), but never orders the palette itself: the same thread
+ * hashes to the same slot everywhere, and the slot has to mean the same hue
+ * everywhere for that to be the same colour.
  */
 export const AVATAR_SLOT_HUES = [
   'primary',
@@ -44,9 +43,9 @@ export const AVATAR_SLOTS = AVATAR_SLOT_HUES.length;
 /**
  * The i18n keys behind the words this model cannot spell itself.
  *
- * A shared package has no translator, so each client resolves these with its
+ * A shared package has no translator, so the client resolves these with its
  * own `t()` into a {@link ConversationRowLabels} and hands that to
- * {@link buildConversationRow} — one key set, so web and mobile read the same
+ * {@link buildConversationRow} — one key set, so every list reads the same
  * catalogue entries for the same row.
  */
 export const CONVERSATION_ROW_LABEL_KEYS = {
@@ -189,8 +188,8 @@ export function listsConversation(conversation: Pick<Conversation, 'plan_thread'
 // or a word that is punctuation alone (the dash in `Tri — longue distance`),
 // that must not become an initial: ASCII and Latin-1 punctuation and symbols,
 // and the General Punctuation block (dashes, curly quotes, bullets,
-// ellipsis). Written as ranges rather than `\p{P}`, which the phone's engine
-// is not guaranteed to read.
+// ellipsis). Written as ranges rather than `\p{P}`, which not every JavaScript
+// engine is guaranteed to read (adopted for the former React Native app).
 const LEADING_PUNCTUATION =
   /^[\u0021-\u002F\u003A-\u0040\u005B-\u0060\u007B-\u007E\u00A1-\u00BF\u00D7\u00F7\u2010-\u2027\u2030-\u205E]+/;
 

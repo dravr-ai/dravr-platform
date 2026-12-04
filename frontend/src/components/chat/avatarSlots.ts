@@ -33,9 +33,7 @@ const HUE_CLASSES: Record<AvatarSlotHue, string> = {
  * The avatar palette, indexed by the row model's `avatarSlot`.
  *
  * The order is `AVATAR_SLOT_HUES`, the shared list the hash indexes into; this
- * module binds tokens to hues and orders nothing. The phone binds its own
- * tokens to the same list, so slot n is the same hue on both clients and a
- * thread keeps its colour from one device to the next. Its length is
+ * module binds tokens to hues and orders nothing. Its length is
  * `AVATAR_SLOTS` by construction, so every slot the hash can produce has a
  * colour.
  */
@@ -43,8 +41,7 @@ export const AVATAR_SLOT_CLASSES: readonly string[] = AVATAR_SLOT_HUES.map((hue)
 
 /**
  * The colour classes for a row, wrapping so a hash beyond the palette never
- * reads undefined. The wrap is Euclidean — `-1` is the last slot, as it is on
- * the phone — so even an out-of-range slot lands on the same hue on both clients.
+ * reads undefined. The wrap is Euclidean — `-1` is the last slot.
  */
 export function avatarSlotClass(slot: number): string {
   return AVATAR_SLOT_CLASSES[((slot % AVATAR_SLOTS) + AVATAR_SLOTS) % AVATAR_SLOTS];
@@ -54,7 +51,6 @@ export function avatarSlotClass(slot: number): string {
  * What the avatar stands for. A circle is one counterpart — a person or an
  * agent; a square is many — a room. The same convention as Fluent 2 and
  * GitLab Pajamas, and the inverse of Primer's, which gives the square to bots.
- * The phone's `InitialsAvatar` takes the same two values.
  */
 export type AvatarShape = 'circle' | 'square';
 

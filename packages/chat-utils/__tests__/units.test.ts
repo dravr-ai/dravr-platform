@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the unit conversions both clients print through — kilometres and metres, or miles and feet (carnet#835)
+// ABOUTME: Pins the unit conversions the web app prints through — kilometres and metres, or miles and feet (carnet#835)
 // ABOUTME: Red if a mile, a foot or a pace per mile drifts, or if a figure loses the athlete's decimal notation
 
 import { describe, expect, it } from 'vitest';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The follow-up reads a stale Home activity list earns on both clients — on HOME_STALE_REFETCH_DELAYS_MS, only while the app is in use
+// ABOUTME: The follow-up reads a stale Home activity list earns — on HOME_STALE_REFETCH_DELAYS_MS, only while the app is in use
 // ABOUTME: A fresh answer ends the schedule, the last delay ends it whatever the answer, and a stale answer after that starts another
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

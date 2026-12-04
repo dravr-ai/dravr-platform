@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: React Query read of one workout's view — its Home row, the figures the cache holds, its splits, laps and thread
-// ABOUTME: Bound to each client's athlete API; a workout the athlete does not hold is said as such and never asked again
+// ABOUTME: Bound to the client's athlete API; a workout the athlete does not hold is said as such and never asked again
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@pierre/shared-constants';

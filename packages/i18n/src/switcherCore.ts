@@ -9,7 +9,7 @@ import { DEFAULT_LANGUAGE, isSupportedLanguage, type SupportedLanguage } from '.
 import { persistLocaleToServer } from './localeSync';
 import { useTranslation } from './types';
 
-/** Storage key holding the viewer's chosen locale on both platforms. */
+/** Storage key holding the viewer's chosen locale in the web app. */
 export const LANGUAGE_STORAGE_KEY = 'pierre_app_language';
 
 /**

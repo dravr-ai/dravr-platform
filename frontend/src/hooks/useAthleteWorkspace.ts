@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The web binding of the athlete workspace hooks — the workspace's two threads and the coach's answers to the draft
-// ABOUTME: The definitions live in @pierre/ui-logic, one for web and phone; this hands in the web's APIs, list, plan and day-editor hooks, words and toasts
+// ABOUTME: The definitions live in @pierre/ui-logic; this hands in the web's APIs, list, plan and day-editor hooks, words and toasts
 
 import { createWorkspaceHooks } from '@pierre/ui-logic';
 import { useTranslation } from '@pierre/i18n';

@@ -1,4 +1,4 @@
-// ABOUTME: Self-serve account deletion rules shared by web and mobile — confirmation matching and refusal wording
+// ABOUTME: Self-serve account deletion rules for the web — confirmation matching and refusal wording
 // ABOUTME: Reads the server's `error` code and blockers off a refused POST /api/user/account-deletion
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0

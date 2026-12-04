@@ -1,4 +1,4 @@
-// ABOUTME: The preference-surface vocabulary both clients read — blurbs, quiet-hour values, cap labels, device zone
+// ABOUTME: The preference-surface vocabulary the web app reads — blurbs, quiet-hour values, cap labels, device zone
 // ABOUTME: Red if the two surfaces could describe the same switch, hour or cap in different words
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -20,7 +20,7 @@ import { COLLAPSED_SIMILAR_KEYS } from '../src/count-keys';
 const t = (key: string, params?: Record<string, string | number>) =>
   params ? `${key}(${JSON.stringify(params)})` : key;
 
-/** A `t()` that resolves keys against one shipped locale and fills `{{name}}`, as both clients do. */
+/** A `t()` that resolves keys against one shipped locale and fills `{{name}}`, as the web app does. */
 function translatorFor(corpus: unknown) {
   return (key: string, params: Record<string, string | number> = {}): string => {
     const template = key.split('.').reduce<unknown>((node, part) => {

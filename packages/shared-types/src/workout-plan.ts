@@ -1,5 +1,5 @@
 // ABOUTME: TypeScript shape of the workout_plan block — the saved plan projected for a card, never a document the model wrote.
-// ABOUTME: Mirrors pierre_services::plan_card::PlanCard; consumed by the web and mobile plan cards.
+// ABOUTME: Mirrors pierre_services::plan_card::PlanCard; consumed by the web plan cards.
 
 import type { SessionParams, SessionSport } from './session-editor.js';
 

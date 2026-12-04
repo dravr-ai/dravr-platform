@@ -6,12 +6,13 @@
 # Copyright (c) 2026 dravr.ai
 #
 # Why this exists:
-#   The e2e lanes compile the release server on every run: 23.8 min on the iOS
-#   macOS runner, 15 on Linux. On Oct 22-29, 13 of 85 iOS builds, 5 of 75
-#   Android and 26 of 217 Server E2E builds compiled inputs an earlier green
-#   build had already compiled (carnet#1258). The build uploads its binaries
-#   under an artifact named after this key; the next run with the same key
-#   downloads them instead (.github/actions/prebuilt-server).
+#   The Server E2E lane compiles the release server on every run (15 min on
+#   Linux). On Oct 22-29, 26 of 217 Server E2E builds, and 13 of 85 iOS and
+#   5 of 75 Android builds of the React Native e2e lanes that ran here then,
+#   compiled inputs an earlier green build had already compiled (carnet#1258).
+#   The build uploads its binaries under an artifact named after this key; the
+#   next run with the same key downloads them instead
+#   (.github/actions/prebuilt-server).
 #
 # What the key covers:
 #   The git object id (tree or blob) of each path in INPUTS, read from HEAD, so

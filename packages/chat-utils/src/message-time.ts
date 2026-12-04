@@ -1,4 +1,4 @@
-// ABOUTME: The clock and the day a message row shows — one rule for web and mobile, in the reader's locale
+// ABOUTME: The clock and the day a message row shows — one rule, in the reader's locale
 // ABOUTME: A 24-hour time inside the bubble, a day pill between days, and the grouping window for consecutive rows
 
 import type { MessageAudience, RoomAttribution } from '@pierre/shared-types';

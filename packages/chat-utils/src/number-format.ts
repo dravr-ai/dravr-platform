@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: A figure with a fixed number of decimals in the athlete's own notation — 42.0 in English, 42,0 in French
-// ABOUTME: Every figure and count both clients print goes through here, so a card never mixes a comma with a full stop
+// ABOUTME: Every figure and count the web app prints goes through here, so a card never mixes a comma with a full stop
 
 /**
  * `value` with exactly `digits` decimals in the notation of `language` —
@@ -10,8 +10,8 @@
  * column of figures keeps one width per digit count.
  *
  * `toFixed` always writes a full stop whatever the athlete reads. This is
- * `Intl.NumberFormat`, the one Intl service the browser and the phone's
- * Hermes runtime both carry in full.
+ * `Intl.NumberFormat`, the one Intl service every engine carries in full —
+ * the browser, and Hermes when the former React Native app ran this.
  */
 export function formatDecimal(value: number, digits: number, language: string): string {
   return new Intl.NumberFormat(language, {
@@ -24,7 +24,7 @@ export function formatDecimal(value: number, digits: number, language: string): 
 /**
  * A whole count in the notation of `language`, grouped as that language
  * groups thousands: `12,345` in English, `12 345` in French, `12.345` in
- * German. Every usage counter and quota figure both clients print reads here
+ * German. Every usage counter and quota figure the web app prints reads here
  * rather than through `toLocaleString()`, which follows the device rather
  * than the language the athlete chose.
  */

@@ -11,8 +11,8 @@ import { classifyApiError } from '@pierre/ui-logic';
  * named (`limit`, possibly unknown), or `null` when the refusal was anything
  * else. Keyed on the limit the server named, not on the status: a spent
  * request budget is a 429 too, and it is not the conversation cap. The
- * refusal is read by `classifyApiError`, the one parser both clients share,
- * so web and mobile agree on what a cap refusal is.
+ * refusal is read by `classifyApiError`, the shared parser, so every web
+ * surface agrees on what a cap refusal is.
  */
 export function conversationCapOf(error: unknown): { limit: number | null } | null {
   const { quota } = classifyApiError(error);

@@ -63,8 +63,8 @@ export type {
 
 /**
  * How long one route read may take on the wire before the client gives up on
- * it, whatever the transport's own default — the phone's is five minutes, for
- * chat turns.
+ * it, whatever the transport's own default — which a transport may set to
+ * minutes, for chat turns.
  *
  * Above the server's own bound on a route answer (25 s,
  * `ROUTE_READ_TIMEOUT_SECS` in pierre-server), which always answers a route,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Tests Home's words and figures, shared by both clients — row and volume distances, durations, dates, the plan drafts
-// ABOUTME: Read through the app's own catalogues, so a row that printed "10.0 km" on one client and "10.00 km" on the other fails here
+// ABOUTME: Tests Home's words and figures — row and volume distances, durations, dates, the plan drafts
+// ABOUTME: Read through the app's own catalogues, so a row that printed "10.0 km" in one place and "10.00 km" in another fails here
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { CalendarDay, HomeActivity, PlanDay, PlanDayLookup, PlanWeek } from '@pierre/shared-types';
@@ -16,8 +16,6 @@ import {
   activityRowFigures,
   activityStartLine,
   calendarDayLabel,
-  civilDayOfMonth,
-  civilWeekdayNarrow,
   DRAFT_DATE,
   formatActivityDay,
   formatCivilDate,
@@ -138,8 +136,6 @@ describe('civil dates', () => {
     expect(formatCivilDate('2026-09-24', 'en', DRAFT_DATE)).toBe('Thursday, September 24');
     expect(formatCivilDate('2026-10-01', 'en', DRAFT_DATE)).toBe('Thursday, October 1');
     expect(formatCivilDate('2026-09-23', 'fr', DRAFT_DATE)).toBe('mercredi 23 septembre');
-    expect(civilWeekdayNarrow('2026-09-21', 'en')).toBe('M');
-    expect(civilDayOfMonth('2026-09-07')).toBe(7);
   });
 
   it('gives back a string that is not a calendar day unchanged rather than a wrong date', () => {
@@ -152,8 +148,8 @@ describe('civil dates', () => {
 
   it('formats a stamp written to the microsecond on an engine whose Date.parse reads only the ECMA-262 format', () => {
     // The Home parser admits `as_of` with the six fractional digits Postgres
-    // stores. Node's Date.parse reads them, so it cannot stand in for Hermes;
-    // this one reads the spec format alone and is NaN on every other string.
+    // stores. Node's Date.parse reads them, so it cannot stand in for a stricter
+    // engine (Hermes, under the former React Native app); this one reads the spec format alone and is NaN on every other string.
     const ecmaDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?(Z|[+-]\d{2}:\d{2})$/;
     const lenient = Date.parse.bind(Date);
     const strict = vi

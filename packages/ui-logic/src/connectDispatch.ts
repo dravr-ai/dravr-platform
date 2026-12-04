@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The step a provider card's connect takes on every surface — Settings and onboarding, web and phone
+// ABOUTME: The step a provider card's connect takes on every surface — Settings and onboarding
 // ABOUTME: One reading of the card's connectPlan, so no surface sends a card the athlete authorized to the key form while the authorization is offered
 
 import { connectPlan, intervalsKeyReplacesAuthorization, type ConnectPlanCard } from '@pierre/shared-constants';

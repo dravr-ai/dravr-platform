@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Pins the bodies a sign-up sends with a landing campaign: utm_* beside the register fields and beside the Firebase id_token
-// ABOUTME: Runs the real auth domain over a stub axios, so web and mobile share what is pinned here
+// ABOUTME: Runs the real auth domain over a stub axios, so what the web sends is pinned here
 
 import { describe, expect, it, vi } from 'vitest';
 import type { AxiosInstance } from 'axios';

@@ -1,4 +1,4 @@
-// ABOUTME: Unit tests for the unified conversation-list row model both clients render
+// ABOUTME: Unit tests for the unified conversation-list row model the web app renders
 // ABOUTME: Pins kind precedence, initials, the avatar hash, preview prefixes, timestamp buckets, sort and search
 
 import { describe, it, expect } from 'vitest';
@@ -166,8 +166,8 @@ describe('avatarSlot', () => {
     ).toBe(memberRow);
   });
 
-  it('names the six hues in the one order both clients bind to', () => {
-    // Both clients follow this list silently, so a reorder here is a change
+  it('names the six hues in the one order the avatars bind to', () => {
+    // The avatars follow this list silently, so a reorder here is a change
     // to every avatar on every device and must be a deliberate edit of this
     // literal, never a side effect of touching one client's palette.
     expect(AVATAR_SLOT_HUES).toEqual([

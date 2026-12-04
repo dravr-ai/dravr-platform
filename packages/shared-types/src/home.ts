@@ -136,7 +136,7 @@ export const ACTIVITY_ROUTE_UNAVAILABLE_REASONS: readonly ActivityRouteUnavailab
  *
  * Exactly one of `route` and `reason` is non-null. `route` is the same
  * `RouteView` the chat map renders, privacy-trimmed and simplified on the
- * server, so both clients' map components take it unchanged.
+ * server, so a client's map component takes it unchanged.
  */
 export interface ActivityRouteResponse {
   route: RouteView | null;

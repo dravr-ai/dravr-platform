@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the mention and the bind command the post-install hint teaches on both clients
+// ABOUTME: Pins the mention and the bind command the post-install hint teaches
 // ABOUTME: A listing with no handle reads as the literal word `handle`, never as an empty name
 
 import { describe, expect, it } from 'vitest';

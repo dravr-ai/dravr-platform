@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Tests for the coach's "build from family" editor logic — the build a day opens on, the picks, the values, the derived rows
-// ABOUTME: Both clients render from these; a value outside its range is kept (D3) and every figure is the server's, only formatted here
+// ABOUTME: The editor renders from these; a value outside its range is kept (D3) and every figure is the server's, only formatted here
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createElement, type ReactNode } from 'react';

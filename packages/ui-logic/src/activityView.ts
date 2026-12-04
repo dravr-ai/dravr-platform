@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: What one activity's view prints — its figures, its split and lap rows, pace or speed by sport — and the questions it offers
-// ABOUTME: Both clients render these lists as given, so the web and the phone show the same figures in the same order and units
+// ABOUTME: The view renders these lists as given, so every figure shows in one order and one unit
 
 import {
   formatDecimal,

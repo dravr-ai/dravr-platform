@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Tests for the shared command and mention palettes — which rows they offer and which keys they take
-// ABOUTME: Both composers hand these the key's name, so one set of cases covers web and mobile
+// ABOUTME: The composer hands these the key's name, so one set of cases covers the web composer
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createElement, type ReactNode } from 'react';

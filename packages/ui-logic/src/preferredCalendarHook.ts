@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: React Query hook for the calendar Dravr's plan and workout pushes go to, bound to each client's athlete API
-// ABOUTME: Connections settings on web and phone read and write it; the agent's set_preferred_calendar writes the same row (carnet#1393)
+// ABOUTME: React Query hook for the calendar Dravr's plan and workout pushes go to, bound to the caller's athlete API
+// ABOUTME: Connections settings read and write it, as the iOS app does through the same endpoint; the agent's set_preferred_calendar writes the same row (carnet#1393)
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';

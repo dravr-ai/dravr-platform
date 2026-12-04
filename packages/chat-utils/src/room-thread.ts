@@ -1,4 +1,4 @@
-// ABOUTME: A group thread as both clients render it — the room's entries woven through the caller's own conversation
+// ABOUTME: A group thread as the web renders it — the room's entries woven through the caller's own conversation
 // ABOUTME: Other members' words, the agent's replies, withheld placeholders and a coach's private rows join in time order
 
 import type { GroupTranscriptEntry, Message, MessageAudience, RoomAttribution } from '@pierre/shared-types';
@@ -23,18 +23,6 @@ export function roomEntryIdOf(row: { id: string; room?: RoomAttribution | null }
   if (!row.room || !row.id.startsWith(ROOM_ROW_ID_PREFIX)) return null;
   const entryId = row.id.slice(ROOM_ROW_ID_PREFIX.length);
   return entryId.length > 0 ? entryId : null;
-}
-
-/**
- * The row a group thread's read marker names: the newest of the caller's own
- * conversation, never a row shown from the room. `null` while the thread
- * holds none of the caller's own.
- */
-export function readMarkerRowId(rows: readonly { id: string; room?: RoomAttribution | null }[]): string | null {
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    if (!rows[i].room) return rows[i].id;
-  }
-  return null;
 }
 
 /**

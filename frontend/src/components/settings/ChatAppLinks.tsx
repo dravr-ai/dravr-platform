@@ -1,5 +1,5 @@
 // ABOUTME: Settings → Messaging groups for the chat apps linked to the account and the ones still available to link
-// ABOUTME: Web counterpart of mobile MessagingChannelsScreen — listLinks / initLink / deleteLink, link shown as QR + deep link
+// ABOUTME: The messaging-channel links pane — listLinks / initLink / deleteLink, link shown as QR + deep link
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -51,8 +51,7 @@ const INK_ACTION_CLASS =
  * plus the deep link, since on a desktop the chat app is on the athlete's
  * phone — and the pane polls the linked channels until that link lands or its
  * code expires. The poll outlives the panel: closing it does not stop the
- * pane from noticing a link finished on the phone afterwards. The mobile
- * counterpart is `MessagingChannelsScreen`, on the same shared calls.
+ * pane from noticing a link finished on the phone afterwards.
  */
 export default function ChatAppLinks() {
   const { t } = useTranslation();

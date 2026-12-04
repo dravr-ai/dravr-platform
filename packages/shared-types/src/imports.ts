@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The import-your-own-data wire shapes — an import's state, a link check, an upload's target, a report page — and their parsers
-// ABOUTME: One declaration both clients read, so the web window and the mobile screen agree on every state and code
+// ABOUTME: One declaration the web app reads, so every import surface agrees with the server on every state and code
 
 /** The source key a Strava export is imported under (`STRAVA_ARCHIVE` in pierre-core). */
 export const STRAVA_ARCHIVE_SOURCE = 'strava_archive';

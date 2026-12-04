@@ -1,5 +1,5 @@
-// ABOUTME: Boreal Editorial design tokens shared across Dravr web and mobile — the one source of every value
-// ABOUTME: The client stylesheets, the hosted page sheet and the native token export are generated from here (packages/shared-constants/scripts)
+// ABOUTME: Boreal Editorial design tokens shared across Dravr web and the iOS token export — the one source of every value
+// ABOUTME: The web stylesheet, the hosted page sheet and the native token export are generated from here (packages/shared-constants/scripts)
 
 // ========== BOREAL LIGHT — MD3 TOKEN TREE ==========
 
@@ -107,13 +107,12 @@ export const BOREAL_LIGHT = {
   scrim: '#1a1c1b',
 } as const;
 
-// ========== BOREAL DARK — tuned variant for mobile OLED night use ==========
+// ========== BOREAL DARK — tuned variant for dark mode ==========
 
 /**
- * Dark counterpart derived via MD3 "dark-on-dark" inversion rules. Both client
- * stylesheets carry it under their dark class (`html.dark` on the web, `.dark`
- * on the phone, generated like the light block); mobile's inline styles select
- * it when the resolved scheme is dark. Ambient shadow darkens from 6%
+ * Dark counterpart derived via MD3 "dark-on-dark" inversion rules. The web
+ * stylesheet carries it under `html.dark`, generated like the light block; the
+ * iOS asset catalog takes it from boreal-tokens.json. Ambient shadow darkens from 6%
  * on_surface to 50% pure black to preserve elevation on near-black surfaces.
  */
 export const BOREAL_DARK = {
@@ -186,7 +185,7 @@ export const BOREAL: Record<ColorScheme, BorealTokens> = {
 
 /**
  * Top-level brand anchors. Export name is preserved for consumer stability;
- * the fields now carry Boreal semantics. Web and mobile both read from here.
+ * the fields now carry Boreal semantics. Web and the iOS token export both read from here.
  */
 export const PIERRE_COLORS = {
   /** Sage-forest — primary brand, filled CTAs, wordmark ink. */
@@ -219,9 +218,9 @@ export const PILLAR_COLORS = {
  *
  * These values already shipped twice — `--color-activity` and friends under
  * `@media (prefers-color-scheme: dark)` in `frontend/src/index.css`, and a
- * private `PILLAR_DARK` in the mobile `ThemeContext` — but never from one
- * place, so only the light half had a shared home. The two copies happened to
- * agree; the light halves did not, and mobile sat on the superseded Editorial
+ * private `PILLAR_DARK` in the former React Native app's `ThemeContext` —
+ * but never from one place, so only the light half had a shared home. The two copies happened to
+ * agree; the light halves did not, and that app sat on the superseded Editorial
  * Tier values until 2026-08-14.
  *
  * Lighter and less saturated than the light set, because a dark surface needs
@@ -316,9 +315,8 @@ export type HairlineInk = { readonly rgb: string } & Readonly<Record<HairlineStr
 
 /**
  * Ghost-border recipes, per scheme (DESIGN.md "Neutral"): the
- * `--ghost-border-faint` / `--ghost-border` / `--ghost-border-strong` of both
- * client stylesheets, the phone's inline `useThemeColors().border.*`, and the
- * hosted pages' `--ghost-border`, so a divider measures the same everywhere.
+ * `--ghost-border-faint` / `--ghost-border` / `--ghost-border-strong` of the
+ * web stylesheet, and the hosted pages' `--ghost-border`, so a divider measures the same everywhere.
  *
  * `default` anchors pane edges, fields and the composer — visible enough to
  * hold a card on the light canvas without becoming a hard rule, where the
@@ -348,9 +346,9 @@ export function ghostBorder(ink: HairlineInk, strength: HairlineStrength): strin
  * The only shadow in the web system, `--shadow-floating`. A resting card is
  * lifted by its hairline; shadow is reserved for what floats over the page —
  * menus, popovers, drawers, modals. The near-black ground needs far more
- * opacity for the same shadow to read at all. The phone draws its floating
- * elevation from `AMBIENT_SHADOW.floating`, because a native view takes one
- * shadow and no CSS list.
+ * opacity for the same shadow to read at all. The native token export
+ * carries it as its layers (`shadows.floating`), because a native view takes
+ * no CSS list.
  */
 export const FLOATING_SHADOW: Record<ColorScheme, string> = {
   light: '0 12px 24px -6px rgba(26, 28, 27, 0.12), 0 6px 12px -3px rgba(26, 28, 27, 0.08)',
@@ -408,9 +406,9 @@ export const SEMANTIC_COLORS = {
  * Past that it stops: /25 on `surface-container-highest` measures 4.00:1. A
  * denser tint on the top tier needs a darker ink, not this one.
  *
- * `frontend/src/index.css` has shipped these since Boreal v2; the phone had
- * only the primary, tertiary and error inks, so any native surface drawing a
- * pillar label had nothing correct to reach for.
+ * `frontend/src/index.css` has shipped these since Boreal v2; the former
+ * React Native app had only the primary, tertiary and error inks, so any
+ * native surface drawing a pillar label had nothing correct to reach for.
  *
  * The `bg-X/10 text-X` chip is used in 115 places on the web — coach
  * categories, verdict badges, status pills. The fill keeps the brand hue; only
@@ -495,8 +493,7 @@ export const PROVIDER_COLORS = {
 
 /**
  * The ink a provider glyph takes in one scheme: a brand hex, or `null` for
- * the body ink (`on-surface` — the web class `text-on-surface`, the phone's
- * `useThemeColors().text.primary`).
+ * the body ink (`on-surface` — the web class `text-on-surface`).
  */
 export interface ProviderGlyphInk {
   readonly light: string | null;

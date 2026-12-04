@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Settings › Physiology on both clients — the React Query read of the athlete's anchors, and the facts under each one
+// ABOUTME: Settings › Physiology on the web — the React Query read of the athlete's anchors, and the facts under each one
 // ABOUTME: The server writes an anchor's value and source; this decides the line under its label: its day, its range, its confidence
 
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';

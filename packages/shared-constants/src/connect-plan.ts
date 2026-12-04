@@ -2,11 +2,10 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: What a provider card offers — how it connects or reconnects, and the sign-in its history needs
-// ABOUTME: The one decision both clients render from, so web and mobile cannot disagree on a tap, a pill or a refused grant
+// ABOUTME: The one decision the web renders from and dravr-ios's ConnectPlan.swift ports, so the clients cannot disagree on a tap, a pill or a refused grant
 
 import type { ExtendedProviderStatus, HistoryState, SciotteTarget } from '@pierre/shared-types';
 import {
-  SCIOTTE_LOGIN_CHALLENGE,
   SCIOTTE_LOGIN_PRESETS,
   cardHistoryState,
   intervalsConnectPath,
@@ -172,22 +171,6 @@ export function refusalReturnsToCard(provider: string): boolean {
 export const OAUTH_NO_SEAT = 'no_seat' as const;
 
 /**
- * Whether a refused connect start means the card's plan changed under the
- * athlete — the seat it was shown went — so the cards are read again and the
- * tap follows the new plan.
- */
-export function refusalReloadsCards(reason: string | null | undefined): boolean {
-  return reason === OAUTH_NO_SEAT;
-}
-
-/**
- * `details.reason` of a sign-in that could not complete for a reason that is
- * not the athlete's credentials — the service failed, timed out or shed the
- * login (mirrors the server's `SIGN_IN_UNAVAILABLE_REASON`).
- */
-export const SIGN_IN_UNAVAILABLE = 'sign_in_unavailable' as const;
-
-/**
  * The provider whose OAuth a failed account sign-in on `card` falls back to,
  * or `null` (carnet#1477): a card whose account sign-in goes first while an
  * OAuth seat is free — `recommended_backend` `mirror` with `seats_left` above
@@ -245,9 +228,6 @@ export function signinExtensionBrowser(userAgent: string): SigninExtensionBrowse
  * - `null`: no step. The extension was tried already (a failed run is never
  *   offered again), or this browser cannot have it, and the card's OAuth (or
  *   the retry) is the next step.
- *
- * The mobile app's counterpart is its in-app WebView sign-in, which is
- * always there: it asks with `installed: true` and no browser.
  */
 export type SignInExtensionStep = 'run' | 'install' | null;
 
@@ -262,27 +242,3 @@ export function signInExtensionStep(state: {
   return state.browser ? 'install' : null;
 }
 
-/**
- * Whether a refused sign-in moves on to its next step by itself rather than
- * waiting on the athlete: the sign-in could not complete
- * ({@link SIGN_IN_UNAVAILABLE}) or the provider stopped it at a challenge,
- * which a retry would meet again. The order is the credentials, then the
- * sign-in on the provider's own page (the extension on the web, the in-app
- * WebView on mobile: {@link signInExtensionStep}), then the card's OAuth
- * where it has one ({@link oauthFallbackTarget}). Despite the name, the next
- * step is the OAuth only once the provider's page was tried, or cannot be.
- *
- * The mobile window starts that next step at once. The web window offers
- * every failure's next step as a button, since only a click may open the tab
- * the extension, its store page or the OAuth opens.
- *
- * Every other way a sign-in fails — another refusal (a lapsed sign-in), a
- * sign-in the provider turns down (`status: failed`: an account it does not
- * know by that email, one opened with Google or Apple, has no password
- * there), a failed code step, a closed provider check — shows the failure
- * with a retry and, beside it, the same next step, started by the athlete. A
- * sign-in window never dead-ends (carnet#1477).
- */
-export function signInFallsBackToOAuth(reason: string | null | undefined): boolean {
-  return reason === SIGN_IN_UNAVAILABLE || reason === SCIOTTE_LOGIN_CHALLENGE;
-}

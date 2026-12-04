@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the reply review's one status line, shared by web and phone — the unmatched count leads, the rollup follows only when it adds something
+// ABOUTME: Pins the reply review's one status line — the unmatched count leads, the rollup follows only when it adds something
 // ABOUTME: Red if a reply can again state the same unverifiable claim as a count, a rollup and a chip
 
 import { describe, expect, it } from 'vitest';

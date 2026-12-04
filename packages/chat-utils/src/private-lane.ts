@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The words and rules of a coach's private lane in a one-athlete group room — keys, audience, divider, the quote
-// ABOUTME: Both clients draw the Everyone / Only <agent> switch and the private rows from these, so they read the same (carnet#1249)
+// ABOUTME: The Everyone / Only <agent> switch and the private rows draw from these, so they read the same (carnet#1249)
 
 import type { MessageAudience, RoomAttribution, RoomQuote } from '@pierre/shared-types';
 import { roomEntryIdOf } from './room-thread';

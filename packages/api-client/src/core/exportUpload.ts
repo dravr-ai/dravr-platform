@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Uploading an export start to finish, for both clients: open the upload or read back the one waiting, send the bytes, finish
+// ABOUTME: Uploading an export start to finish: open the upload or read back the one waiting, send the bytes, finish
 // ABOUTME: The bytes go to the store's session or whole through the API, as the server's answer says
 
 import type { ArchiveImport, ImportUploadTarget } from '@pierre/shared-types';

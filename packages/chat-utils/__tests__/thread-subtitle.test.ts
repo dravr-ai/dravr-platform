@@ -1,4 +1,4 @@
-// ABOUTME: The chat header's subtitle rule — group before handle, decided once for both clients
+// ABOUTME: The chat header's subtitle rule — group before handle, decided once
 // ABOUTME: The two headers disagreed on precedence, so one thread described itself two ways
 
 import { describe, expect, it } from 'vitest';

@@ -14,8 +14,7 @@ import { athleteApi, providersApi } from '../services/api';
  * Home's reads over the web client's athlete API — the recent activities and
  * their stale-answer schedule, one activity's route, the plan, the training
  * status and the weekly volume. The definitions live in `@pierre/ui-logic`,
- * one for web and mobile; the API is reached when a read runs, so importing
- * this touches no client.
+ * and the API is reached when a read runs, so importing this touches no client.
  */
 export const {
   recentActivitiesQuery,

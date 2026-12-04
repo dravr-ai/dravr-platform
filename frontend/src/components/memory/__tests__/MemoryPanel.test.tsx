@@ -220,8 +220,8 @@ describe('MemoryPanel', () => {
   });
 
   // The filter was a browser `select` with its own focus ring beside cards that
-  // follow the design system, answering the same question the phone answers
-  // with chips. One control, both clients.
+  // follow the design system. Chips answer the question in the design system's
+  // own control.
   it('filters with chips, not a native select', async () => {
     vi.mocked(userApi.listMemoryFacts).mockResolvedValue({ facts: [], total: 0 });
     renderPanel();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: A user's routines on both clients — each one's name, schedule and last run in words, the limit they stand against, and the edit a sheet sends (carnet#1793)
+// ABOUTME: A user's routines on the web — each one's name, schedule and last run in words, the limit they stand against, and the edit a sheet sends (carnet#1793)
 // ABOUTME: Pure over the client's own t(): the list is parsed where it comes in, a row this build cannot draw is left out, and a change is the list the server will answer
 
 import { instantMs } from '@pierre/shared-types';
@@ -43,7 +43,7 @@ export const ROUTINE_EVENT_MINUTES_MAX = 600;
 /** The sports a routine that runs after an activity may be about, as its sheet lists them. */
 export const ROUTINE_SPORTS: readonly RoutineSport[] = ['running', 'cycling', 'swimming'];
 
-/** The catalogue keys the Routines section reads, in one table for web and mobile. */
+/** The catalogue keys the Routines section reads, in one table. */
 export const ROUTINE_KEYS = {
   title: 'routines.settings.title',
   description: 'routines.settings.description',

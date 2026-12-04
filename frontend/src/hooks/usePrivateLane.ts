@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The web client's binding of the shared private-lane hook — a coach's "Only <agent>" turns in a one-athlete room
-// ABOUTME: The hook itself lives in @pierre/ui-logic, one definition for web and mobile (carnet#1249)
+// ABOUTME: The hook itself lives in @pierre/ui-logic (carnet#1249)
 
 import { createPrivateLaneHooks, type AudienceStore } from '@pierre/ui-logic';
 import { chatApi } from '../services/api';

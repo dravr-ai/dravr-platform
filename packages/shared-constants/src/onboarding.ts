@@ -1,5 +1,5 @@
 // ABOUTME: Declarative onboarding step registry — canonical order + per-step applicability/completion predicates
-// ABOUTME: Single source of truth for which onboarding step is current; consumed by BOTH web and mobile
+// ABOUTME: Single source of truth for which onboarding step is current; consumed by the web app
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai

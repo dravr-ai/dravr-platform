@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: What web and phone share for the athlete's "Who read your data" card — its words, the credential labels, the coach's and peers' day counts
-// ABOUTME: A constants module cannot translate, so keys are named here and each client resolves them (carnet#1543)
+// ABOUTME: What the web app reads for the athlete's "Who read your data" card — its words, the credential labels, the coach's and peers' day counts
+// ABOUTME: A constants module cannot translate, so keys are named here and the client resolves them (carnet#1543)
 
 import type { CountKeys } from '@pierre/chat-utils';
 import type { AccessFeedCredential } from '@pierre/shared-types';

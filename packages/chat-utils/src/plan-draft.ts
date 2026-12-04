@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The words of a coach's plan thread, its draft card and the group room as the coach reads it — keys, and a refused publish's conflict
-// ABOUTME: Both clients render from these, so a conflict reads the same on web and on the phone (carnet#1069/#1070)
+// ABOUTME: The web app renders from these, so a conflict reads the same wherever it shows (carnet#1069/#1070)
 
 import type { CalendarPushOutcome, CoachingGroup } from '@pierre/shared-types';
 import { formatList } from './list-format';
@@ -116,7 +116,7 @@ const PUSH_REFUSAL_KEYS: Readonly<Record<string, string>> = {
 
 /**
  * Whether a publish's push put every day of the plan on the calendar: it ran,
- * and left no day alone or unwritten. Both clients colour the calendar line
+ * and left no day alone or unwritten. The client colours the calendar line
  * by it, and {@link planPushText} words it, so the two never disagree.
  */
 export function planPushComplete(push: CalendarPushOutcome): boolean {

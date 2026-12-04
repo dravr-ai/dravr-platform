@@ -40,7 +40,6 @@ import {
   countdownBars,
   daysBetween,
   describeLine,
-  describeEvidence,
   describeReasonTitle,
   describeSource,
   queueWhen,
@@ -479,7 +478,7 @@ describe('missed planned sessions', () => {
   });
 
   it('prints each evidence line with its counts, its day, the sport by name and the athlete note word for word', () => {
-    const lines = describeEvidence(t(en), 'en', missed(3).evidence).map((line) => line.text);
+    const lines = missed(3).evidence.map((line) => describeLine(t(en), 'en', line.key, line.params));
     expect(lines).toEqual([
       `3 of the 5 sessions planned since ${civilShortDate('2026-11-17', 'en')} have no matching activity`,
       `Planned on ${civilShortDate('2026-11-24', 'en')}: ${sportLabel(t(en), 'run')}, no matching activity`,
@@ -558,22 +557,19 @@ describe('an unusual break', () => {
   });
 
   it('prints each evidence line in the server order: the longest earlier break, the weekly rate, the last training day', () => {
-    expect(describeEvidence(t(en), 'en', unusual(4).evidence).map((line) => line.text)).toEqual([
+    const lines = (count: number) => unusual(count).evidence.map((line) => describeLine(t(en), 'en', line.key, line.params));
+    expect(lines(4)).toEqual([
       'Longest break in the 8 weeks before: 3 days',
       'Usually trains 4 days a week',
       `Last training day: ${civilShortDate('2026-11-20', 'en')}`,
     ]);
-    expect(describeEvidence(t(en), 'en', unusual(1).evidence)[1]?.text, 'one day a week did not read in the singular').toBe(
+    expect(lines(1)[1], 'one day a week did not read in the singular').toBe(
       'Usually trains one day a week',
     );
-    expect(describeEvidence(t(en), 'en', unusual(null).evidence).map((line) => line.line.key), 'a line was made up for a rate the server left out').toEqual([
-      'coachHome.evidence.breakLongestBefore',
-      'coachHome.evidence.lastTrainingDay',
-    ]);
   });
 
   it('writes the same lines in French, with its own phrase of days', () => {
-    const lines = describeEvidence(t(fr), 'fr', unusual(4).evidence).map((line) => line.text);
+    const lines = unusual(4).evidence.map((line) => describeLine(t(fr), 'fr', line.key, line.params));
     expect(lines[0], 'the French line does not count the longest break in days').toContain('3 jours');
     expect(lines[0]).toContain('8');
     expect(lines[1]).toBe('S’entraîne d’habitude 4 jours par semaine');

@@ -204,7 +204,7 @@ A third-party brand hex (a provider's orange, a provider glyph) is exempt from t
 **Numbers and code:** JetBrains Mono, `tabular-nums`.
 **Editorial accent:** Newsreader italic, one line on the login and onboarding pages only.
 
-**Character:** a confident grotesque for titles over a warm humanist body, with mono for anything compared. On the phone only the wordmark and auth headline are Schibsted and numbers are mono; all other text uses the platform face (SF / Roboto) so Dynamic Type works.
+**Character:** a confident grotesque for titles over a warm humanist body, with mono for anything compared. On the phone only the wordmark and auth headline are Schibsted and numbers are mono; all other text uses the platform face (SF) so Dynamic Type works.
 
 ### Hierarchy (web)
 - **Caption** (`text-xs`, 400, 12/16): timestamps, counts, section labels. The floor.
@@ -339,7 +339,7 @@ The phone shares every token and differs where a thumb and a system ladder make 
 - **Do** lift resting surfaces with a 1px ghost-border hairline and a fill step; reserve `shadow-floating` for what floats.
 - **Do** use sentence-case labels, 13px medium interface text and 15px reading text; set compared numbers in `font-mono`.
 - **Do** keep touch targets at 44×44px on coarse pointers and under `lg`, and honour `prefers-reduced-motion`.
-- **Do** route every colour through a token (alpha modifiers on token classes work), including the phone via `useThemeColors()`.
+- **Do** route every colour through a token (alpha modifiers on token classes work), including the native app, which generates its colours from `packages/shared-constants/boreal-tokens.json`.
 
 ### Don't:
 - **Don't** pair a dark brand fill (`bg-primary`, or an inline background at or below `#234e40`) with `text-on-surface`; dark-on-dark is a bug.

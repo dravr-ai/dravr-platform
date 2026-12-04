@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Unit cover for the health records domain — the routes each call sends, the upload's raw PDF body and its own timeout
-// ABOUTME: Runs the real domain over a stub axios, so web and mobile share what is pinned here
+// ABOUTME: Runs the real domain over a stub axios, so what the web sends is pinned here
 
 import { describe, expect, it, vi } from 'vitest';
 import type { AxiosInstance } from 'axios';

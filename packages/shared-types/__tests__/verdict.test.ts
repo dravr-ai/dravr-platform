@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Unit tests for the one verdict rollup web and mobile share — headline status, per-status counts, tone
+// ABOUTME: Unit tests for the one verdict rollup the web app reads — headline status, per-status counts, tone
 // ABOUTME: Red if an abstention labels a reply whose claims held, or a finding stops leading the chip (carnet#1189)
 
 import { describe, it, expect } from 'vitest';

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The web client's binding of the coach's day editor hooks — the families, the live preview, the per-session writes, a date's revert, the history, the reread
-// ABOUTME: The hooks live in @pierre/ui-logic, one definition for web and mobile (carnet#1515, #1714, #1716)
+// ABOUTME: The hooks live in @pierre/ui-logic (carnet#1515, #1714, #1716)
 
 import { createSessionEditorHooks } from '@pierre/ui-logic';
 import { chatApi } from '../services/api';

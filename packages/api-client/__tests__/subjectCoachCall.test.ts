@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Unit cover for the coach's call on a session of their draft — the route, the body it puts, the answer it parses (carnet#1814)
-// ABOUTME: Runs the real chat domain over a stub axios, so web and mobile share what is pinned here
+// ABOUTME: Runs the real chat domain over a stub axios, so what the web sends is pinned here
 
 import { describe, expect, it, vi } from 'vitest';
 import type { AxiosInstance } from 'axios';

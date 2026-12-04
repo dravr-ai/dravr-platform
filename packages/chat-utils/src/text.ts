@@ -8,7 +8,7 @@
  * Text a shared module wants shown, expressed as the catalogue key that
  * carries it.
  *
- * Modules under `packages/` are imported by both clients and have no locale:
+ * Modules under `packages/` are imported by the web app and have no locale:
  * whatever wording they return is rendered verbatim. Returning English is how
  * the chat progress line and the quota banner once came to read English under
  * French chrome (carnet#206, carnet#207), so they return this instead and the

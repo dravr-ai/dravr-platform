@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The reply review's athlete filter on both clients — every athlete the coach runs, named, in the reader's collation
+// ABOUTME: The reply review's athlete filter on the web — every athlete the coach runs, named, in the reader's collation
 // ABOUTME: A non-sharer is named as one; "All athletes" leads; a reply's one status line, its words and its dot's tone
 
 import type { CoachReply, CoachedAthlete, VerdictTone } from '@pierre/shared-types';

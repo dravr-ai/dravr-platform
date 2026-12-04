@@ -9,7 +9,7 @@ import { dataAccessRequestsApi } from '../services/api';
 
 /**
  * The hooks over this client's data access requests API. The definitions
- * live in `@pierre/ui-logic`, one for web and mobile; the API is reached when
+ * live in `@pierre/ui-logic`; the API is reached when
  * a hook runs, so importing this touches no client.
  */
 export const { useDataAccessRequests, useDataAccessLetter, useDataAccessAction } = createDataAccessRequestHooks({

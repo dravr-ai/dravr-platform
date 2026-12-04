@@ -124,6 +124,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp};
 use dravr_tronc::mcp::schema::ToolResponse;
 use dravr_tronc::mcp::tool::ToolContext;
 use hmac::{Hmac, Mac};
+use pierre_auth::security::cookies::auth_cookie_name;
 use pierre_config::environment::ServerConfig;
 use pierre_config::utils::http_client::shared_client;
 use pierre_contremaitre::notify_routing::NOTIFY_ROUTING_PROVIDER;
@@ -1112,8 +1113,9 @@ fn tenant_token(resources: &ServerContext, user: &User, tenant_id: TenantId) -> 
 }
 
 /// Configure `channel` with an OAuth client for a fresh tenant and finish a
-/// pending link on it through the app's completion route, as the account
-/// that started it. Returns the status the route answered with.
+/// pending link on it through the provider's callback, in a browser signed
+/// in as the account that started it. Returns the status the route answered
+/// with.
 async fn complete_an_oauth_link(resources: &Arc<ServerContext>, channel: &str) -> StatusCode {
     let (_, user, tenant_id) = create_test_user_with_plan(
         &resources.agent.database,
@@ -1150,19 +1152,17 @@ async fn complete_an_oauth_link(resources: &Arc<ServerContext>, channel: &str) -
             method: "oauth",
             channel_user_id: None,
             sender_name: None,
-            app_return_uri: None,
             expires_at: &(Timestamp::now() + Elapsed::minutes(10)).to_rfc3339(),
         })
         .await
         .unwrap();
     let token = tenant_token(resources, &user, tenant_id);
-    let request = Request::post(format!("/api/messaging/link/complete/{channel}"))
-        .header("authorization", format!("Bearer {token}"))
-        .header("content-type", "application/json")
-        .body(Body::from(
-            json!({ "state": state, "code": "egress-guard-provider-code" }).to_string(),
-        ))
-        .unwrap();
+    let request = Request::get(format!(
+        "/api/messaging/link/callback/{channel}?state={state}&code=egress-guard-provider-code"
+    ))
+    .header("cookie", format!("{}={token}", auth_cookie_name()))
+    .body(Body::empty())
+    .unwrap();
     MessagingRoutes::routes(Arc::clone(resources))
         .oneshot(request)
         .await

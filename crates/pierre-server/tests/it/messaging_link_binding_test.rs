@@ -1,5 +1,5 @@
 // ABOUTME: An OAuth channel link completes only for the Dravr account that started it (carnet#1580)
-// ABOUTME: Forwarded links and foreign sessions are refused unspent; app-started links hand the code back to the app
+// ABOUTME: Forwarded links and foreign sessions are refused unspent; no code is handed to a return address
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,9 +11,9 @@
 //! account and forwarded to someone else used to link that person's channel
 //! identity to the sender, whose account then answered their DMs. These tests
 //! hold the binding: the callback completes only in a browser signed in as
-//! the starter, an app-started link hands the code back to the app, and the
-//! app finishes it only with the starter's login. Every refusal leaves the
-//! link code unspent and links nothing.
+//! the starter, and it hands the provider's code to no return address,
+//! whatever address the caller named when it started the link. Every refusal
+//! leaves the link code unspent and links nothing.
 //!
 //! The channels are left unconfigured in the callback tests, so a request
 //! that gets past the binding fails at the configuration lookup, before any
@@ -24,7 +24,6 @@ use crate::common::{create_test_server_resources, create_test_tenant};
 use crate::helpers::axum_test::AxumTestRequest;
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
-use pierre_auth::oauth2_server::first_party::MOBILE_CHANNEL_LINK_URI;
 use pierre_auth::security::cookies::auth_cookie_name;
 use pierre_core::models::{TenantId, User};
 use pierre_database::backends::{CreateLinkStateParams, MessagingRepository};
@@ -73,7 +72,7 @@ async fn fixture() -> Fixture {
 
 impl Fixture {
     /// A pending Slack link the starter began, as `init` would store it.
-    async fn pending_slack_link(&self, app_return_uri: Option<&str>) -> String {
+    async fn pending_slack_link(&self) -> String {
         let db: &dyn MessagingRepository = &*self.resources.common.repos.messaging;
         let code = Uuid::new_v4().to_string();
         let starter = self.starter.id.to_string();
@@ -87,7 +86,6 @@ impl Fixture {
             method: "oauth",
             channel_user_id: None,
             sender_name: None,
-            app_return_uri,
             expires_at: &expires_at,
         })
         .await
@@ -134,7 +132,7 @@ fn session_cookie(token: &str) -> String {
 #[tokio::test]
 async fn a_forwarded_link_is_refused_in_a_browser_with_no_session() {
     let f = fixture().await;
-    let state = f.pending_slack_link(None).await;
+    let state = f.pending_slack_link().await;
 
     let resp = AxumTestRequest::get(&callback_uri(&state))
         .send(f.router())
@@ -149,7 +147,7 @@ async fn a_forwarded_link_is_refused_in_a_browser_with_no_session() {
 #[tokio::test]
 async fn a_link_completed_in_another_accounts_browser_is_refused() {
     let f = fixture().await;
-    let state = f.pending_slack_link(None).await;
+    let state = f.pending_slack_link().await;
     let other = f.another_account_token().await;
 
     let resp = AxumTestRequest::get(&callback_uri(&state))
@@ -169,7 +167,7 @@ async fn a_link_completed_in_another_accounts_browser_is_refused() {
 #[tokio::test]
 async fn the_starters_own_browser_gets_past_the_binding() {
     let f = fixture().await;
-    let state = f.pending_slack_link(None).await;
+    let state = f.pending_slack_link().await;
 
     let resp = AxumTestRequest::get(&callback_uri(&state))
         .header("cookie", &session_cookie(&f.starter_token))
@@ -189,86 +187,24 @@ async fn the_starters_own_browser_gets_past_the_binding() {
     f.assert_unspent(&state).await;
 }
 
+/// No route finishes a link with a bearer token: a provider code completes a
+/// link only through the callback, in the starter's signed-in browser.
 #[tokio::test]
-async fn an_app_started_link_hands_the_code_back_to_the_app() {
+async fn no_route_completes_a_link_with_a_bearer_token() {
     let f = fixture().await;
-    let state = f.pending_slack_link(Some(MOBILE_CHANNEL_LINK_URI)).await;
+    let state = f.pending_slack_link().await;
 
-    let resp = AxumTestRequest::get(&callback_uri(&state))
-        .send(f.router())
-        .await;
-
-    assert_eq!(resp.status(), 302, "the app finishes the link itself");
-    assert_eq!(
-        resp.header("location"),
-        Some(
-            format!("{MOBILE_CHANNEL_LINK_URI}?channel=slack&state={state}&code={PROVIDER_CODE}")
-                .as_str()
-        ),
-    );
-    f.assert_unspent(&state).await;
-}
-
-#[tokio::test]
-async fn the_app_finishes_its_link_only_with_the_starters_login() {
-    let f = fixture().await;
-    let state = f.pending_slack_link(Some(MOBILE_CHANNEL_LINK_URI)).await;
-    let body = json!({ "state": state, "code": PROVIDER_CODE });
-    let other = f.another_account_token().await;
-
-    let anonymous = AxumTestRequest::post("/api/messaging/link/complete/slack")
-        .json(&body)
-        .send(f.router())
-        .await;
-    assert_eq!(
-        anonymous.status(),
-        401,
-        "no login, no link; a 401 lets the app renew a lapsed session and retry"
-    );
-    f.assert_unspent(&state).await;
-
-    let foreign = AxumTestRequest::post("/api/messaging/link/complete/slack")
-        .header("authorization", &format!("Bearer {other}"))
-        .json(&body)
-        .send(f.router())
-        .await;
-    assert_eq!(
-        foreign.status(),
-        403,
-        "another account cannot finish the link"
-    );
-    assert!(foreign.text().contains(NOT_THE_STARTER));
-    f.assert_unspent(&state).await;
-
-    let own = AxumTestRequest::post("/api/messaging/link/complete/slack")
-        .header("authorization", &format!("Bearer {}", f.starter_token))
-        .json(&body)
-        .send(f.router())
-        .await;
-    let status = own.status();
-    let text = own.text();
-    // Past the binding, it fails at the unconfigured channel (a 500).
-    assert_eq!(
-        status, 500,
-        "the starter's login vouches for the link: {text}"
-    );
-    assert!(!text.contains(NOT_THE_STARTER), "{text}");
-    f.assert_unspent(&state).await;
-}
-
-#[tokio::test]
-async fn completion_is_refused_for_another_channel_before_the_binding() {
-    let f = fixture().await;
-    let state = f.pending_slack_link(Some(MOBILE_CHANNEL_LINK_URI)).await;
-
-    let resp = AxumTestRequest::post("/api/messaging/link/complete/discord")
+    let resp = AxumTestRequest::post("/api/messaging/link/complete/slack")
         .header("authorization", &format!("Bearer {}", f.starter_token))
         .json(&json!({ "state": state, "code": PROVIDER_CODE }))
         .send(f.router())
         .await;
 
-    assert_eq!(resp.status(), 400);
-    assert!(resp.text().contains("Channel mismatch"));
+    assert_eq!(
+        resp.status(),
+        404,
+        "bug: a route completes a link with a bearer token, outside the starter's browser"
+    );
     f.assert_unspent(&state).await;
 }
 
@@ -313,54 +249,48 @@ async fn start_slack_link(f: &Fixture, body: Option<Value>) -> (u16, Option<Valu
     (status, db.get_link_state(&state).await.unwrap())
 }
 
+/// Whatever return address a caller names when it starts a link, the link
+/// completes only in the starter's signed-in browser: the callback hands the
+/// provider's code to no address: not the `dravr://` app scheme, not a
+/// foreign origin, not an Expo Go address.
 #[tokio::test]
-async fn the_app_names_its_own_callback_when_it_starts_a_link() {
+async fn a_named_return_address_receives_no_code() {
     let f = fixture().await;
 
-    let (status, stored) = start_slack_link(
-        &f,
-        Some(json!({ "app_return_uri": MOBILE_CHANNEL_LINK_URI })),
-    )
-    .await;
-
-    assert_eq!(status, 200);
-    assert_eq!(stored.unwrap()["app_return_uri"], MOBILE_CHANNEL_LINK_URI);
-}
-
-#[tokio::test]
-async fn a_link_started_on_the_web_has_no_app_to_return_to() {
-    let f = fixture().await;
-
-    let (status, stored) = start_slack_link(&f, None).await;
-
-    assert_eq!(status, 200);
-    assert!(stored.unwrap()["app_return_uri"].is_null());
-}
-
-#[tokio::test]
-async fn a_return_address_other_than_the_apps_is_refused() {
-    let f = fixture().await;
-
-    for foreign in [
+    for named in [
+        "dravr://messaging/link-callback",
         "https://evil.example/messaging/link-callback",
         "dravr://messaging/link-callback?next=https://evil.example",
         "exp://192.168.1.20:8082/--/messaging/link-callback",
     ] {
-        let (status, _) = start_slack_link(&f, Some(json!({ "app_return_uri": foreign }))).await;
+        let (status, stored) = start_slack_link(&f, Some(json!({ "app_return_uri": named }))).await;
+        assert_eq!(status, 200, "{named}");
+        let state = stored.unwrap()["code"].as_str().unwrap().to_owned();
+
+        let resp = AxumTestRequest::get(&callback_uri(&state))
+            .send(f.router())
+            .await;
         assert_eq!(
-            status, 400,
-            "{foreign} must not receive a link's provider code"
+            resp.status(),
+            403,
+            "{named}: no session vouches for the starter"
         );
+        assert_eq!(
+            resp.header("location"),
+            None,
+            "{named} must not receive the code"
+        );
+        f.assert_unspent(&state).await;
     }
 }
 
-/// Pressing Cancel on Slack or Discord sends the browser back with `error` and
-/// no code. An app-started link hands that back too, so the app's sheet closes
-/// rather than stranding the athlete on a refusal page.
+/// A declined authorization with no signed-in browser behind it links
+/// nothing and spends nothing; the provider's own error text is never
+/// reflected.
 #[tokio::test]
-async fn a_declined_app_link_is_handed_back_so_the_sheet_closes() {
+async fn a_declined_link_is_refused_without_reflecting_the_provider() {
     let f = fixture().await;
-    let state = f.pending_slack_link(Some(MOBILE_CHANNEL_LINK_URI)).await;
+    let state = f.pending_slack_link().await;
 
     let resp = AxumTestRequest::get(&format!(
         "/api/messaging/link/callback/slack?state={state}&error=access_denied&error_description=%3Cscript%3E"
@@ -368,14 +298,19 @@ async fn a_declined_app_link_is_handed_back_so_the_sheet_closes() {
     .send(f.router())
     .await;
 
-    assert_eq!(resp.status(), 302);
+    assert_eq!(
+        resp.status(),
+        400,
+        "a callback with no provider code has no identity to link"
+    );
     assert_eq!(
         resp.header("location"),
-        Some(
-            format!("{MOBILE_CHANNEL_LINK_URI}?channel=slack&state={state}&error=access_denied")
-                .as_str()
-        ),
-        "the provider's own error text is never reflected"
+        None,
+        "bug: a declined link redirects somewhere"
+    );
+    assert!(
+        !resp.text().contains("<script>"),
+        "bug: the provider's error text is reflected"
     );
     f.assert_unspent(&state).await;
 }
@@ -398,7 +333,6 @@ async fn a_code_not_started_as_an_oauth_link_is_refused() {
         method: "deep_link",
         channel_user_id: None,
         sender_name: None,
-        app_return_uri: None,
         expires_at: &expires_at,
     })
     .await

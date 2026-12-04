@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Words a failed chat turn from the shared catalogue, keyed on the server's stable error code
-// ABOUTME: Both clients render this one sentence; the server's English text never reaches the thread
+// ABOUTME: The thread renders this one sentence; the server's English text never reaches the thread
 
 import { TurnFailedError, TurnIdleAbortedError, TurnQueuedError } from '@pierre/api-client';
 import {

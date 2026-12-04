@@ -109,7 +109,7 @@ export default function AthleteWorkspace({ athlete, onNavigate, destinations }: 
   const plan = useSubjectPlan(planThreadId, planThreadId !== null);
   const subject = plan.read?.status === 'ok' ? plan.read.plan : null;
   const name = subject?.athlete.display_name.trim() || athlete.name;
-  // Which state the plan is in is decided once, for both clients; this only draws it.
+  // Which state the plan is in is decided once, in the shared helper; this only draws it.
   const planState = workspacePlanState(athlete, threads, plan);
   const planShown = planState.kind === 'plan' ? planState.shown : null;
 

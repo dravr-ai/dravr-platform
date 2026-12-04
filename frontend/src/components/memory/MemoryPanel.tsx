@@ -93,8 +93,7 @@ export default function MemoryPanel() {
 
         {/* Text tabs, the filter language of every athlete surface
             (DESIGN.md "Page header and text tabs"): sentence-case words under a
-            primary underline, the count in mono beside them. The phone's Memory
-            screen draws the same tabs with `TextTabs`. */}
+            primary underline, the count in mono beside them. */}
         <div>
           <div
             role="group"

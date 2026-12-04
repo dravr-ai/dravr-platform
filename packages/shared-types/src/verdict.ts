@@ -1,4 +1,4 @@
-// ABOUTME: The claim-verdict row and the one severity rollup web and mobile both read
+// ABOUTME: The claim-verdict row and the one severity rollup the web app reads
 // ABOUTME: Lifted out of MessageItem.tsx so a chip, a drawer and an admin table cannot disagree
 
 import type { ReplyVerdictChip } from './turn.js';
@@ -241,7 +241,7 @@ export const VERDICT_STATUS_TONE: Record<ClaimVerdictStatus, VerdictTone> = {
  * Only a claim the verifier contradicted or could not support is a warning;
  * a supported, rhetorical or unverifiable one is shown with the plain shield
  * so the icon and the word never disagree about how worried the athlete
- * should be. Both clients read this so their icons cannot drift apart.
+ * should be. Every web surface reads this so their icons cannot drift apart.
  */
 export function verdictToneAlerts(tone: VerdictTone): boolean {
   return tone === 'error' || tone === 'warning';

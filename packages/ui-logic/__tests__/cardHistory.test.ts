@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins what both clients offer for a card's past workouts: the export source, and the sign-in a grant chains straight into
+// ABOUTME: Pins what the app offers for a card's past workouts: the export source, and the sign-in a grant chains straight into
 // ABOUTME: An export this build has no copy for is never offered, and a card with no sign-in to copy its history opens nothing
 
 import { describe, expect, it } from 'vitest';

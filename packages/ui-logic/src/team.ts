@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The athlete's team as Home draws it on both clients: who is on it, who leads, and the order of the others
+// ABOUTME: The athlete's team as Home draws it on the web: who is on it, who leads, and the order of the others
 // ABOUTME: Membership is `is_assigned` on the agent list, the lead the agent the personal thread is bound to
 
 import type { Agent } from '@pierre/shared-types';
@@ -26,9 +26,4 @@ export function orderTeam(agents: readonly Agent[], leadId: string | null): Orde
   const lead = leadId === null ? null : (team.find((agent) => agent.id === leadId) ?? null);
   const members = team.filter((agent) => agent !== lead).sort((a, b) => a.title.localeCompare(b.title));
   return { lead, members };
-}
-
-/** The whole team in the order a row of avatars and names reads it: lead first, then the others. */
-export function teamInOrder({ lead, members }: OrderedTeam): Agent[] {
-  return lead === null ? members : [lead, ...members];
 }
