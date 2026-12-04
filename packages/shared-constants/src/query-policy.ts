@@ -187,8 +187,8 @@ export interface IdleWatchOptions {
   idleAfterMs?: number;
   /**
    * Timer functions, so a test can drive this with fake timers and a host can
-   * supply its own (React Native's `setTimeout` returns a different handle
-   * type than the DOM's).
+   * supply its own (Node's `setTimeout` returns a different handle type than
+   * the DOM's).
    */
   setTimer?: (fn: () => void, ms: number) => unknown;
   /** Cancel a timer started by `setTimer`. */

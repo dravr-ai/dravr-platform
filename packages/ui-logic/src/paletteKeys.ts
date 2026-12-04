@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: The keys the composer's command and mention palettes answer to, spelled as both platforms report them
-// ABOUTME: A DOM KeyboardEvent.key and a React Native onKeyPress nativeEvent.key use the same names
+// ABOUTME: The keys the composer's command and mention palettes answer to
+// ABOUTME: Spelled as a DOM KeyboardEvent.key reports them
 
 /**
  * Arrows move the highlight, Enter and Tab take the highlighted row, Escape
- * dismisses the palette for the current draft — one contract, so an athlete
- * with a keyboard finds the same behaviour on either client.
+ * dismisses the palette for the current draft — one contract for both
+ * palettes, so an athlete with a keyboard finds the same behaviour in each.
  */
 export const PALETTE_KEYS = {
   down: 'ArrowDown',

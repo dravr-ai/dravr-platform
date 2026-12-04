@@ -590,9 +590,10 @@ export const GRADIENT_COLORS = {
 
 /**
  * Product Tier elevation — replaces the marketing-tier 24px-blur ambient with a
- * crisp two-layer recipe. React Native takes only one shadow per view, so we
- * collapse the two-layer recipe to its stronger spread + tune opacity to read
- * on the lighter mobile canvas. See DESIGN.md "Shadow Vocabulary".
+ * crisp two-layer recipe. A native view takes only one shadow, so the iOS app
+ * (through boreal-tokens.json) gets the two-layer recipe collapsed to its
+ * stronger spread, with opacity tuned to read on the lighter mobile canvas.
+ * See DESIGN.md "Shadow Vocabulary".
  */
 export const AMBIENT_SHADOW = {
   /** Resting card elevation. */
