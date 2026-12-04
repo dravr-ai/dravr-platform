@@ -1,33 +1,31 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Turns a notification's server-declared `data.screen` into each platform's own route
-// ABOUTME: One vocabulary, one resolver — the two hand-written client maps this replaces are gone
+// ABOUTME: Turns a notification's server-declared `data.screen` into the web route it opens
+// ABOUTME: One vocabulary, one resolver — the hand-written client maps this replaces are gone
 
 import {
   NOTIFICATION_SCREEN_SURFACES,
   type NotificationScreen,
 } from './surface-capabilities.generated';
-import { destinationRoutes, type DestinationRoutes } from './surfaces';
+import { destinationRoute } from './surfaces';
 
 /**
  * The surface a notification opens.
  *
- * Web and mobile each used to carry a `switch` over the same screen names,
- * in their own file, returning their own route shape. Nothing checked
- * that the two agreed, and nothing checked either against what the server
- * emits — so `connections`, which the provider-reauth notification has always
- * sent, matched neither map and tapping it navigated nowhere on both
- * platforms.
+ * The clients each used to carry a hand-written `switch` over the screen
+ * names, and nothing checked any of them against what the server emits — so
+ * `connections`, which the provider-reauth notification has always sent,
+ * matched no map and tapping it navigated nowhere.
  *
  * There is one map now and the server writes it: `NOTIFICATION_SCREEN_SURFACES`
  * is generated from the server's own `NotificationScreen` enum, and it names a
  * destination rather than a route — a top-level surface or a settings pane —
- * because the registry already holds each platform's route for either.
+ * because the registry already holds the route for either.
  */
 export interface NotificationDestination {
-  /** Where the destination the notification points at is served. */
-  routes: DestinationRoutes;
+  /** The web route of the destination the notification points at. */
+  route: string;
   /**
    * The thread a chat payload names in `id`. For `coach`, the conversation an
    * agent message was sent in, or the one where the agent computed the
@@ -77,8 +75,8 @@ function asScreen(value: unknown): NotificationScreen | null {
  *
  * Returns null when the payload names nowhere to go: no screen, a screen this
  * vocabulary does not carry (a row stored before a token was retired), or the
- * chat without a thread. The clients render such a notification as
- * information rather than as a link, so nothing looks tappable and leads
+ * chat without a thread. The notification centre renders such a notification
+ * as information rather than as a link, so nothing looks tappable and leads
  * nowhere.
  */
 export function resolveNotificationDestination(
@@ -88,8 +86,8 @@ export function resolveNotificationDestination(
   if (!screen) return null;
 
   const surface = NOTIFICATION_SCREEN_SURFACES[screen];
-  const routes = destinationRoutes(surface);
-  if (!routes) return null;
+  const route = destinationRoute(surface);
+  if (route === null) return null;
 
   // Only a screen that opens the chat names a conversation in `id`; a personal
   // record's `id` is its activity, and reading it as a thread would open a
@@ -97,19 +95,19 @@ export function resolveNotificationDestination(
   const conversationId = surface === 'chat' && typeof data?.id === 'string' ? data.id : null;
   if (conversationId !== null) {
     return screen === 'group_info'
-      ? { routes, conversationId, openInfo: true }
-      : { routes, conversationId };
+      ? { route, conversationId, openInfo: true }
+      : { route, conversationId };
   }
 
   // A data access reminder names its request; the pane alone is still where
   // the athlete's requests are, so a payload without one opens it.
   if (screen === 'privacy') {
-    return typeof data?.id === 'string' ? { routes, dataAccessRequestId: data.id } : { routes };
+    return typeof data?.id === 'string' ? { route, dataAccessRequestId: data.id } : { route };
   }
 
   // The chat is a list of threads. A notification that names none has nothing
   // there to show, and opening the empty chat is the dead end this refuses.
-  return surface === 'chat' ? null : { routes };
+  return surface === 'chat' ? null : { route };
 }
 
 /**
@@ -122,8 +120,8 @@ export function webNotificationRoute(
   data: Record<string, unknown> | null | undefined,
 ): string | null {
   const destination = resolveNotificationDestination(data);
-  const web = destination?.routes.web;
-  if (!web) return null;
+  if (destination === null) return null;
+  const web = destination.route;
 
   if (destination.dataAccessRequestId) {
     return `${web}/${WEB_DATA_ACCESS_SUBVIEW}/${encodeURIComponent(destination.dataAccessRequestId)}`;

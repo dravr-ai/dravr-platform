@@ -10,14 +10,12 @@ import {
   webNotificationRoute,
 } from '../src';
 
-const PRIVACY_MOBILE = '/(app)/(tabs)/(settings)/privacy';
-
 describe('a data access reminder (carnet#1659)', () => {
   const reminder = { screen: 'privacy', id: 'req-42', params: { company: 'Acme' } };
 
   it('names the request it is about', () => {
     expect(resolveNotificationDestination(reminder)).toEqual({
-      routes: { web: 'settings/privacy', mobile: PRIVACY_MOBILE },
+      route: 'settings/privacy',
       dataAccessRequestId: 'req-42',
     });
   });
