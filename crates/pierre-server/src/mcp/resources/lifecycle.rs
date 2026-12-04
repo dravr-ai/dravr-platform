@@ -32,9 +32,7 @@ use pierre_auth::admin::jwks::{load_or_store_first_keypair, JwksManager};
 use pierre_auth::auth::AuthManager;
 use pierre_auth::firebase::FirebaseAuth;
 use pierre_auth::human_check::{HumanCheck, TurnstileCheck};
-use pierre_auth::oauth2_server::first_party::MOBILE_PLAY_PACKAGE_NAME;
 use pierre_auth::oauth2_server::grant_standing::GrantStandings;
-use pierre_auth::oauth2_server::play_integrity_decoder::GooglePlayIntegrityDecoder;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_auth::oauth2_server::KnownDeviceKey;
 use pierre_auth::security::csrf::CsrfTokenManager;
@@ -539,8 +537,6 @@ impl ServerContext {
         ));
 
         // Start the background notification scheduler if service is available.
-        // Its tick also sweeps the pending push receipts, so it runs with no
-        // route creating schedules.
         #[cfg(feature = "client-notifications")]
         let scheduler_abort_handle = notification_service.as_ref().map(|s| s.start_scheduler());
 
@@ -640,9 +636,6 @@ impl ServerContext {
             csrf_manager,
             firebase_auth,
             oauth2_rate_limiter,
-            play_integrity: Arc::new(GooglePlayIntegrityDecoder::from_metadata_server(
-                MOBILE_PLAY_PACKAGE_NAME,
-            )),
             human_check: TurnstileCheck::from_env()
                 .map(|check| -> Arc<dyn HumanCheck> { Arc::new(check) }),
             admin_jwt_secret: admin_jwt_secret.into(),
@@ -926,9 +919,9 @@ impl ServerContext {
     /// Create the notification service, dispatching to the appropriate backend
     /// and attaching the messaging delivery sink and the persona policy gate.
     ///
-    /// Without the sink the dispatcher has exactly two outlets — the persisted
-    /// notification row and Expo push — so an athlete who only ever talks to
-    /// Dravr on Telegram, Slack or `WhatsApp` receives nothing, for any category.
+    /// Without the sink the dispatcher has exactly one outlet — the persisted
+    /// notification row — so an athlete who only ever talks to Dravr on
+    /// Telegram, Slack or `WhatsApp` receives nothing, for any category.
     /// The sink hangs off `dispatch` rather than off any one caller, so every
     /// category that raises a notification reaches messaging.
     ///
@@ -969,9 +962,9 @@ impl ServerContext {
         // it is about, so nobody is told twice through the app and the chat
         // app reading the same room (carnet#1860).
         let service = service.with_door_gate(Arc::new(DoorResolver::new(Arc::clone(repos))));
-        // Unconditionally, unlike the messaging sink: an Expo push is read
-        // once and cannot be re-rendered, so every deployment needs the
-        // recipient's own language on it the first time.
+        // Unconditionally, unlike the messaging sink: the stored row carries
+        // the rendered sentence, so every deployment writes it in the
+        // recipient's own language the first time.
         let service = service.with_localizer(Arc::new(UserLocaleNotificationLocalizer::new(
             Arc::clone(repos),
             Arc::clone(messaging_strings),

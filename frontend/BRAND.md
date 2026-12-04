@@ -76,7 +76,7 @@ maskable icon needs a full bleed.
 | PWA icons and Apple touch icon | `public/pwa-*.png`, `public/apple-touch-icon.png` | same — 82 % fill as on the mobile icon; maskable 66 %, inside the W3C 40 %-radius safe zone |
 | Favicon — the reduced mark | `public/favicon.svg` | hand-drawn |
 
-The master is `design-system/sources/boreal-ripple-mark.png` (the phone app keeps its own copy in dravr-pitoune), a 1024px
+The master is `design-system/sources/boreal-ripple-mark.png` (the native iOS app, dravr-ios, keeps its own app icon), a 1024px
 generative raster with no vector original; the web generator reads it directly
 rather than pretending an SVG master exists. The
 script is dev-only — no build or CI step runs it, so the PNGs are committed.
@@ -97,8 +97,7 @@ rendered size, so a 2× display never upsamples.
 
 The full mark degrades below ~40px: the dashed arcs merge and the trees lose
 their separation. `favicon.svg` is the reduced derivative for those sizes; it
-is a proposal to be finalised from a vector master, and until that master
-exists the mobile app keeps its 48px downsample.
+is a proposal to be finalised from a vector master.
 
 ### Logo Don'ts
 - Don't bake the "Dravr" wordmark into the mark — the wordmark is set in HTML, Schibsted Grotesk 600 at 0.15em, in the `primary` ink, and appears only in the lockup.
@@ -117,7 +116,7 @@ exists the mobile app keeps its 48px downsample.
 | Numbers that get compared | JetBrains Mono 400 | Tabular figures |
 
 The Google Fonts request, the scale and the roles are in DESIGN.md "Typography"; the
-web loads them from `frontend/index.html`, the phone via `expo-font`.
+web loads them from `frontend/index.html`; the native iOS app (dravr-ios) bundles them.
 
 ## Accessibility
 

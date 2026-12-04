@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Platform-neutral body of the language switcher shared by web and React Native
+// ABOUTME: The body of the language switcher, over a promise-shaped locale storage
 // ABOUTME: Restores a remembered preference on mount, then moves chrome and server locale together
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -25,9 +25,8 @@ function accountKeyFor(storageKey: string): string {
 export const ACCOUNT_LANGUAGE_STORAGE_KEY = accountKeyFor(LANGUAGE_STORAGE_KEY);
 
 /**
- * Where a chosen locale is remembered between sessions. `localStorage` on the
- * web, `AsyncStorage` on device — both are promise-shaped here so the hook
- * body has one form.
+ * Where a chosen locale is remembered between sessions: `localStorage` on the
+ * web. Promise-shaped, so the hook body has one form whatever backs it.
  */
 export interface LocaleStorage {
   /** The locale tag stored under `key`, or `null` when there is none. */

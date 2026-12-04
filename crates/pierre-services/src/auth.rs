@@ -46,13 +46,12 @@ use dravr_tronc::dates::Elapsed;
 /// Sign-in through an external identity (Firebase, Google) and the account rules both follow
 mod federated;
 
-/// The first-party session a redeemed code (or the CLI's seeded session) opens, and its user.login event
+/// The first-party session a redeemed code opens, and its user.login event
 mod code_sign_in;
 /// The admin's bounds on a stranger's sign-up, and activation on a proven address
 mod self_signup;
 /// Signup codes: register with one, redeem one from the pending page, activate on a proven address
 mod signup_code;
-pub use code_sign_in::SessionOrigin;
 pub use signup_code::RedeemedSignupCode;
 
 pub use federated::{FederatedIdentity, SignupSource};

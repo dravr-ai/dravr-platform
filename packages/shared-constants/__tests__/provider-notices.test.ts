@@ -21,7 +21,6 @@ import {
   aiConsentRelayNames,
   connectConsentBoxes,
   connectConsentCopy,
-  connectConsentsFor,
   noticeRequired,
   providerCardName,
   syncAuthorizationOwed,
@@ -147,17 +146,6 @@ describe('provider notices', () => {
 
 describe('Garmin connect consents (carnet#1157, carnet#1390, carnet#1953)', () => {
   const RELAY_BOX = { key: 'garmin', labelKey: GARMIN_CONSENT_KEYS.aiLabel, hintKey: GARMIN_RELAY_CONSENT_KEYS.aiHint };
-
-  it("lists the phone app's boxes on both Garmin cards, and none elsewhere: no relay's box", () => {
-    for (const card of ['sciotte_garmin', 'garmin']) {
-      expect(connectConsentsFor(card).map((c) => c.key)).toEqual(['garmin', 'garmin_workout_transfer']);
-    }
-    for (const card of ['whoop', 'intervals_icu', 'sciotte', 'strava', 'sciotte_trainingpeaks', 'sciotte_coros']) {
-      expect(connectConsentsFor(card), card).toEqual([]);
-    }
-    const transfer = connectConsentsFor('sciotte_garmin')[1];
-    expect(transfer.linkUrl).toBe(GARMIN_PRIVACY_URL);
-  });
 
   it("words a served Garmin offer as Garmin's own boxes, keeping only the served keys", () => {
     const both = connectConsentBoxes({ keys: ['garmin', 'garmin_workout_transfer'], as_relay: false });

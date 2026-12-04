@@ -145,17 +145,12 @@ export type {
 
 // Notification → destination, resolved once for both platforms.
 export {
-  MOBILE_DATA_ACCESS_REQUEST_PARAM,
-  MOBILE_THREAD_INFO_GROUP,
-  MOBILE_THREAD_INFO_PARAM,
-  MOBILE_THREAD_PATHNAME,
   WEB_DATA_ACCESS_SUBVIEW,
   WEB_THREAD_INFO_SUBVIEW,
   resolveNotificationDestination,
   webNotificationRoute,
-  mobileNotificationTarget,
 } from './notification-routing';
-export type { NotificationDestination, NotificationNavTarget } from './notification-routing';
+export type { NotificationDestination } from './notification-routing';
 
 // Memory fact kinds (the server's FactKind wire values and their label keys)
 export { MEMORY_KIND_LABEL_KEY, memoryFactCountLabel } from './memory';
@@ -183,7 +178,6 @@ export {
 // catalogue key naming each one)
 export {
   AI_CONSENT_KEYS,
-  CONNECT_CONSENTS,
   GARMIN_AI_CONSENT,
   GARMIN_CONSENT_KEYS,
   GARMIN_PRIVACY_URL,
@@ -211,7 +205,6 @@ export {
   cardHistoryState,
   connectConsentBoxes,
   connectConsentCopy,
-  connectConsentsFor,
   intervalsConnectPath,
   intervalsKeyReplacesAuthorization,
   loginIdentifierField,

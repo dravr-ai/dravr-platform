@@ -9,7 +9,6 @@ import type {
   AiConsentStateResponse,
   ExtendedProviderStatus,
   ProvidersStatusResponse,
-  ApiMetadata,
   BrowserSigninCatalog,
   BrowserSigninCookie,
   OAuthGrant,
@@ -127,13 +126,6 @@ async function postWithSciotteBackpressureRetry<TResponse, TBody>(
 // Re-export for consumers
 export type { ExtendedProviderStatus, ProvidersStatusResponse };
 
-export interface MobileOAuthInitResponse {
-  authorization_url: string;
-  state: string;
-  code_verifier?: string;
-  metadata: ApiMetadata;
-}
-
 /** What an OAuth start carries beyond the provider. */
 export interface OAuthStartOptions {
   /**
@@ -160,7 +152,8 @@ export interface OAuthStartOptions {
 }
 
 /** The query string an OAuth start carries for `options`, with its `?`, or empty. */
-function oauthStartQuery(options: OAuthStartOptions, params = new URLSearchParams()): string {
+function oauthStartQuery(options: OAuthStartOptions): string {
+  const params = new URLSearchParams();
   if (options.tosConsent) params.set('tos_consent', 'true');
   if (options.signInBlocked) params.set('sign_in_blocked', 'true');
   if (options.consents?.length) params.set('consents', options.consents.join(','));
@@ -218,25 +211,6 @@ export function createOAuthApi(axios: AxiosInstance) {
     authorizeUrl(provider: string, options: OAuthStartOptions = {}): string {
       const base = (axios.defaults.baseURL ?? '').replace(/\/$/, '');
       return `${base}${ENDPOINTS.OAUTH.AUTHORIZE(provider)}${oauthStartQuery(options)}`;
-    },
-
-    /**
-     * Initialize mobile OAuth flow for a provider.
-     * Returns the authorization URL and PKCE parameters.
-     */
-    async initMobileOAuth(
-      provider: string,
-      redirectUri?: string,
-      options: OAuthStartOptions = {}
-    ): Promise<MobileOAuthInitResponse> {
-      const params = new URLSearchParams();
-      if (redirectUri) {
-        params.set('redirect_uri', redirectUri);
-      }
-      const url = `${ENDPOINTS.OAUTH.MOBILE_INIT(provider)}${oauthStartQuery(options, params)}`;
-
-      const response = await axios.get<MobileOAuthInitResponse>(url);
-      return response.data;
     },
 
     /**

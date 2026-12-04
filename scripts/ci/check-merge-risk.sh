@@ -77,8 +77,8 @@ SURFACES=(
   #
   # ResendEmailService, the process's one Resend send path.
   "crates/pierre-email/src/lib.rs|email send path"
-  # The dispatch facade (dravr-commere's persist + Expo push pipeline, then the
-  # channel sink), and the one fire-and-forget dispatch per product event.
+  # The dispatch facade (dravr-commere's preference checks and persisted row,
+  # then the channel sink), and the one dispatch per product event.
   "crates/pierre-notifications/src/lib.rs|notification dispatch"
   "crates/pierre-notifications/src/triggers.rs|notification triggers"
   # The push-tier ladder and the persona gate enforcing it: what pushes now

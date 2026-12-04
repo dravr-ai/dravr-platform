@@ -6,7 +6,7 @@
 # Copyright (c) 2026 dravr.ai
 #
 # Several worktrees of this repo run their own stack at once, so a name —
-# "pierre-mcp-server", "expo start", "whatever holds 8081" — names all of them,
+# "pierre-mcp-server", "bun run dev", "whatever holds 8081" — names all of them,
 # and a 200 on a port says only that the port answered. The library under test
 # decides both questions by identity instead, and these cases hold it to that: a
 # stop reaches nothing but what this checkout recorded, and a health probe
@@ -233,7 +233,7 @@ if [ -e "$a/logs/sciotte.pid" ]; then fail "a dead record's pid file is removed"
 fi
 
 # --- 4: the whole process group dies, not just the supervisor ---
-# bun and expo fork the process that holds the port, which is why the recorded
+# bun forks the process that holds the port, which is why the recorded
 # pid alone is not enough and the group is what gets signalled.
 sup="$(as_eval "$a" 'dev_spawn vite "$DEV_RUN_DIR/vite.log" bash -c "sleep 40 & wait"; echo "$DEV_SPAWNED_PID"')"
 started+=("$sup")
@@ -253,9 +253,9 @@ else
 fi
 
 # --- 5: a process is resolved to a checkout by its directory ---
-start_service "$a" expo 30
+start_service "$a" tunnel 30
 a_live="$SERVICE_PID"
-start_service "$b" expo 30
+start_service "$b" tunnel 30
 b_live="$SERVICE_PID"
 if as "$a" dev_pid_is_ours "$a_live"; then pass "a process running from this checkout is ours"; else
     fail "a process running from this checkout is ours"
@@ -293,7 +293,7 @@ expect "the process that does hold the port reads as healthy" "$rc" "0"
 kill "$stranger" 2>/dev/null || true
 
 # --- 7: a stop scoped to the backend leaves this checkout's frontend running ---
-# The test-mobile-app skill drives --server-only to simulate a backend outage.
+# --server-only simulates a backend outage while the frontend stays up.
 start_service "$a" pierre-server 40
 srv="$SERVICE_PID"
 start_service "$a" vite 40
@@ -438,8 +438,8 @@ fi
 # --- 12: a spawned service reads no terminal ---
 # dev_spawn puts the job in a process group of its own, which makes it a
 # BACKGROUND group of the controlling terminal; a process in one that calls
-# tcsetattr on that terminal is stopped with SIGTTOU rather than run, and `npx
-# expo start` and `bun run dev` both install raw-mode keypress handlers. Feeding
+# tcsetattr on that terminal is stopped with SIGTTOU rather than run, and `bun
+# run dev` installs raw-mode keypress handlers. Feeding
 # the caller a stdin that carries data is what shows where the child's stdin
 # points: it reads EOF at once, so none of that data reaches the log.
 #

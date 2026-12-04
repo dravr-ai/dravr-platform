@@ -29,7 +29,6 @@ export type {
   RegisterCredentials,
   SignInRequest,
   SignInCallback,
-  DeviceEvidence,
   CompleteSignIn,
   RegistrationSignIn,
   RegistrationSignInRequest,
@@ -53,8 +52,8 @@ export type {
   OpenTopicResponse,
   UseCaseStarter,
 } from './domains/chat';
-// The turn envelope's own shapes live in @pierre/shared-types, where web and
-// mobile read them from one declaration; re-exported here so a client that
+// The turn envelope's own shapes live in @pierre/shared-types, where the web
+// reads them from one declaration; re-exported here so a client that
 // already imports the chat API does not need a second import path.
 export type {
   AssistantTurn,
@@ -97,7 +96,6 @@ export type {
 export { createOAuthApi, sciotteTakeoverSocketUrl } from './domains/oauth';
 export type {
   OAuthApi,
-  MobileOAuthInitResponse,
 } from './domains/oauth';
 
 export { createStoreApi } from './domains/store';
@@ -133,8 +131,6 @@ export type {
 export { createNotificationsApi } from './domains/notifications';
 export type {
   NotificationsApi,
-  DeviceToken,
-  RegisterDeviceTokenRequest,
   NotificationPreferencesResponse,
   UpdateNotificationPreferenceRequest,
   NotificationPreferenceItem,
@@ -197,8 +193,8 @@ export type { DataExportApi, OriginalsBundle } from './domains/dataExport';
 export { createAccessFeedApi } from './domains/accessFeed';
 export type { AccessFeedApi } from './domains/accessFeed';
 // Not built by createPierreApi: the web entry bundle has a gzip budget and only its lazy
-// settings screen uses it, so each app builds it over its own client
-// (frontend/src/services/api/healthRecords.ts, frontend-mobile/src/services/api/index.ts).
+// settings screen uses it, so the web app builds it over its own client
+// (frontend/src/services/api/healthRecords.ts).
 export { createHealthRecordsApi, LAB_DOCUMENT_UPLOAD_TIMEOUT_MS } from './domains/healthRecords';
 export type { HealthRecordsApi, HealthRecordsWindow } from './domains/healthRecords';
 export { createDataAccessRequestsApi } from './domains/dataAccessRequests';
@@ -238,8 +234,6 @@ export type {
 } from './domains/groups';
 
 // Re-export platform adapters
-export { createMobileAdapter } from './adapters/mobile';
-export type { AsyncStorageLike, MobileAdapterOptions } from './adapters/mobile';
 export { createWebAdapter } from './adapters/web';
 export type { WebAdapterOptions } from './adapters/web';
 
@@ -365,15 +359,6 @@ export interface PierreApiService {
  * // Use domain APIs
  * const coaches = await api.coaches.list();
  * const signIn = await api.auth.beginSignIn(redirectUri, pkceCrypto);
- *
- * @example
- * // Mobile usage
- * import { createPierreApi } from '@pierre/api-client';
- * import { createMobileAdapter } from '@pierre/api-client/adapters/mobile';
- * import AsyncStorage from '@react-native-async-storage/async-storage';
- *
- * const adapter = createMobileAdapter({ asyncStorage: AsyncStorage });
- * const api = createPierreApi(adapter);
  */
 export function createPierreApi(adapter: PlatformAdapter): PierreApiService {
   const axios = createAxiosClient(adapter);

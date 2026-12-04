@@ -303,7 +303,7 @@ export interface ConnectProviderParams {
   /** Provider to connect, as get_connection_status names it */
   provider: string;
 
-  /** Redirect URL for mobile-app OAuth flows (dravr://, exp://, http://localhost or https://) */
+  /** Redirect URL for mobile-app OAuth flows (dravr://, http://localhost or https://) */
   redirect_url?: string;
 }
 

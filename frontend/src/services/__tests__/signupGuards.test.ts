@@ -18,8 +18,6 @@ function memoryStorage(): AuthStorage {
     setCsrfToken: vi.fn().mockResolvedValue(undefined),
     getUser: vi.fn().mockResolvedValue(null),
     setUser: vi.fn().mockResolvedValue(undefined),
-    getRefreshToken: vi.fn().mockResolvedValue(null),
-    setRefreshToken: vi.fn().mockResolvedValue(undefined),
     clear: vi.fn().mockResolvedValue(undefined),
   }
 }
@@ -46,7 +44,7 @@ describe('sign-up guards in the shared auth client', () => {
     const post = vi.fn().mockResolvedValue({ data: response })
     const axios = { post, defaults: {} } as unknown as AxiosInstance
 
-    const result = await createAuthApi(axios, memoryStorage(), 'mobile').register({
+    const result = await createAuthApi(axios, memoryStorage(), 'web').register({
       email: 'new@example.com',
       password: 'password123',
       display_name: 'New',

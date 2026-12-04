@@ -46,8 +46,8 @@
       "why": "dev servers, tunnels and e2e need the local stack, a browser or a simulator"
     },
     {
-      "pattern": "(^|[[:space:];&|(])(expo|maestro|playwright|xcrun|adb)([[:space:]]|$)",
-      "why": "needs a simulator, a device or a browser"
+      "pattern": "(^|[[:space:];&|(])(playwright|xcrun)([[:space:]]|$)",
+      "why": "needs a simulator or a browser"
     },
     {
       "match": "git push",
@@ -139,7 +139,7 @@
       "class": "prohibited"
     },
     {
-      "cmd": "maestro test flows/",
+      "cmd": "xcrun simctl list devices",
       "class": "prohibited"
     },
     {

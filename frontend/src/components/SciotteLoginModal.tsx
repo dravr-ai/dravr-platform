@@ -42,7 +42,7 @@ import {
   signInExtensionStep,
   signinExtensionBrowser,
 } from '@pierre/shared-constants';
-import type { BrowserSigninCatalog, SciotteLoginResponse, SciotteTakeoverOutcome, SciotteTarget } from '@pierre/shared-types';
+import type { BrowserSigninCatalog, SciotteLoginResponse, SciotteTarget } from '@pierre/shared-types';
 import { parseLinkToken } from '../utils/tokenLink';
 
 /** The takeover's viewer (ADR-034): loaded only when a robot check parks a sign-in. */
@@ -431,7 +431,7 @@ export default function SciotteLoginModal({
   // try is a new attempt: the server may have ended this one with the
   // takeover, and refuses every later step that names it.
   const handleTakeoverOutcome = useCallback(
-    (_outcome: SciotteTakeoverOutcome, result: TakeoverResult) => {
+    (result: TakeoverResult) => {
       setTakeover(null);
       if (result.kind !== 'answer' || result.data.status === 'failed') attemptId.renew();
       if (result.kind === 'answer') {

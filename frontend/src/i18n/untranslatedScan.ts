@@ -63,27 +63,18 @@ const JSX_TEXT = /(?<!=)>\s*([A-Za-z][^<>{}]{1,800}?)\s*[<{]/g;
  */
 const JSX_TEXT_AFTER_EXPR =
   /\}(?![ \t]*(?:catch|else|finally|while|from|as|satisfies|extends|implements|keyof|typeof)\b)[ \t]*([A-Za-z](?:[^<>{}"'`;=$()]|&\w+;|\([^<>{}"'`;=$()]*\)){1,800}?(?:\s*\()?)\s*[<{]/g;
-/**
- * A quoted prop that carries prose.
- *
- * `accessibilityLabel` and `accessibilityHint` are React Native's spelling of
- * `aria-label`, and their absence here is why the entire mobile app's screen
- * reader vocabulary sat in English behind a gate reporting zero. They are not
- * covered by the lowercase `label` alternative — the capital L in
- * `accessibilityLabel` does not match it.
- */
+/** A quoted prop that carries prose. */
 const PROSE_PROP_NAMES =
-  'placeholder|aria-label|accessibilityLabel|accessibilityHint|title|description|alt|label|helpText|subtitle|hint|emptyText|submitText|cancelText|confirmLabel|cancelLabel';
+  'placeholder|aria-label|title|description|alt|label|helpText|subtitle|hint|emptyText|submitText|cancelText|confirmLabel|cancelLabel';
 const STRING_PROP = new RegExp(`\\b(?:${PROSE_PROP_NAMES})="([A-Z][^"]{2,120})"`, 'g');
 /**
- * The same props given a template literal: ``accessibilityLabel={`Connect ${name}`}``.
+ * The same props given a template literal: ``aria-label={`Connect ${name}`}``.
  *
  * TEMPLATE_PROSE wants two words around the holes, which is right for a loose
  * literal and wrong here — the prop name already says it is copy, and a label
- * is often one verb and a name. The phone's onboarding read every provider
- * button to a screen reader as "Connect Strava" in every language that way.
- * The capture keeps the words and marks each hole `…`, so a hit reads as the
- * sentence it is.
+ * is often one verb and a name, which a screen reader would read as "Connect
+ * Strava" in every language. The capture keeps the words and marks each hole
+ * `…`, so a hit reads as the sentence it is.
  */
 const TEMPLATE_PROP = new RegExp(`\\b(?:${PROSE_PROP_NAMES})=\\{\`((?:[^\`$]|\\$\\{[^}]*\\})*)\`\\}`, 'g');
 
@@ -559,32 +550,20 @@ function stripFontFamily(source: string): string {
  *
  * Widening the template-literal filter to admit sentence punctuation also
  * admitted `className={`text-xs font-medium`}` and
- * `testID={`notification-pref-cap-${id}`}` — hyphenated lowercase tokens read
+ * `data-testid={`notification-pref-cap-${id}`}` — hyphenated lowercase tokens read
  * as a sentence once hyphens are allowed. Blanking the props is precise and
  * needs no guessing about shape; a className is never shown to anyone.
  */
 function stripNonCopyProps(source: string): string {
   return source.replace(
-    /\b(?:className|testID|style|key|id|htmlFor|data-testid)=\{`(?:[^`]|\$\{[^}]*\})*`\}/g,
+    /\b(?:className|style|key|id|htmlFor|data-testid)=\{`(?:[^`]|\$\{[^}]*\})*`\}/g,
     ' ',
   )
-    .replace(/\b(?:className|testID|style|key|id|htmlFor|data-testid)="[^"]*"/g, ' ')
+    .replace(/\b(?:className|style|key|id|htmlFor|data-testid)="[^"]*"/g, ' ')
     // A filename or URL being ASSIGNED is not copy either:
     // `a.download = \`billing-${period}.${format}\`` is what a saved export is
     // called on disk, and translating it would rename the file.
     .replace(/\.(?:download|href|src|action|pathname)\s*=\s*`(?:[^`]|\$\{[^}]*\})*`/g, ' ');
-}
-
-/**
- * React Native's dev log-suppression list.
- *
- * `LogBox.ignoreLogs(['Failed to send message:', …])` is a set of PREFIXES
- * matched against warnings in development. They are shaped exactly like error
- * copy because they are quoting error copy — but translating them would only
- * stop the suppression matching.
- */
-function stripLogBox(source: string): string {
-  return source.replace(/LogBox\.\w+\(\[[^\]]*\]\)/g, ' ');
 }
 
 function stripMatchers(source: string): string {
@@ -592,10 +571,8 @@ function stripMatchers(source: string): string {
 }
 
 function collect(input: string): string[] {
-  const source = stripLogBox(
-    stripNonCopyProps(
-      stripMatchers(stripFontFamily(stripConsole(stripComments(input)))),
-    ),
+  const source = stripNonCopyProps(
+    stripMatchers(stripFontFamily(stripConsole(stripComments(input)))),
   );
   const found = new Set<string>();
   /**

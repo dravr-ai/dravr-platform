@@ -890,7 +890,7 @@ async fn the_publish_button_tells_the_athlete_and_its_conflict_does_not() {
 }
 
 /// A season derived from first-party-only data stamps the notice naming its
-/// race, so it is never pushed to a device an external caller registered
+/// race, so an external caller's read of the feed leaves it out
 /// (carnet#769).
 #[tokio::test]
 async fn publishing_a_first_party_only_season_stamps_its_notice() {

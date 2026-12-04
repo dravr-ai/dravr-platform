@@ -234,7 +234,7 @@ impl AuthResult {
     /// Refuse an action that would leave behind, after a support session
     /// ends, something that authenticates as the athlete or widens who reads
     /// their data: a personal MCP token, an API key, an A2A client, an OAuth
-    /// app, a password, a channel link, a push device, a provider connection,
+    /// app, a password, a channel link, a provider connection,
     /// a stored LLM key or bot credential, a group invite or promotion, a
     /// conversation participant, a consent to share or to process, a billing
     /// session, a coach-access request, the account's deletion.

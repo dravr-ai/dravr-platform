@@ -50,12 +50,8 @@ pub const OFFLINE_ACCESS_SCOPE: &str = OFFLINE_ACCESS;
 
 /// The App Attest app id of Dravr's iOS app: its Apple Team ID and bundle
 /// id, which every attestation and assertion it signs names (carnet#810).
-/// The Team ID is the one EAS signs the app with.
+/// The Team ID is the one dravr-ios signs the app with.
 pub const MOBILE_APP_ATTEST_APP_ID: &str = "RGDD7MLAK7.ai.dravr.app";
-
-/// The package name of Dravr's Android app, which every Play Integrity
-/// verdict it obtains names (carnet#810).
-pub const MOBILE_PLAY_PACKAGE_NAME: &str = "ai.dravr.app";
 
 /// The path both apps receive their authorization code on.
 pub const CALLBACK_PATH: &str = "/auth/callback";
@@ -63,16 +59,9 @@ pub const CALLBACK_PATH: &str = "/auth/callback";
 /// The mobile app's callback: its registered `dravr` scheme.
 pub const MOBILE_CALLBACK_URI: &str = "dravr://auth/callback";
 
-/// The path Expo Go appends its deep links under: a development build run
-/// in Expo Go returns to `exp://<host>:<port>/--/auth/callback`.
-const EXPO_GO_CALLBACK_SUFFIX: &str = "/--/auth/callback";
-
 /// Where the mobile app takes back the provider's code for a Slack or
 /// Discord link it started (carnet#1580): its registered `dravr` scheme.
 pub const MOBILE_CHANNEL_LINK_URI: &str = "dravr://messaging/link-callback";
-
-/// The same return under Expo Go, after its `exp://<host>:<port>` authority.
-const EXPO_GO_CHANNEL_LINK_SUFFIX: &str = "/--/messaging/link-callback";
 
 /// Whether `client_id` names one of Dravr's own apps.
 #[must_use]
@@ -97,18 +86,11 @@ pub struct FirstPartyRedirects {
     /// The origins the web app is served from (`scheme://host[:port]`); its
     /// callback is [`CALLBACK_PATH`] on each.
     pub web_origins: Vec<String>,
-    /// Accept the mobile app's Expo Go callback on any `exp://` host.
-    ///
-    /// Only for a server on a developer's machine or a CI runner: an
-    /// `exp://` URL loads whatever bundle its host serves, so on a deployed
-    /// server it would let anyone who sends an athlete a crafted link receive
-    /// their code.
-    pub allow_expo_go: bool,
 }
 
 impl FirstPartyRedirects {
     /// Whether `client_id`, a first-party client, may receive its code at
-    /// `redirect_uri`. Exact matches only, but for the opt-in Expo Go host.
+    /// `redirect_uri`. Exact matches only.
     #[must_use]
     pub fn accepts(&self, client_id: &str, redirect_uri: &str) -> bool {
         match client_id {
@@ -117,10 +99,7 @@ impl FirstPartyRedirects {
                     .strip_prefix(origin.trim_end_matches('/'))
                     .is_some_and(|path| path == CALLBACK_PATH)
             }),
-            MOBILE_CLIENT_ID => {
-                redirect_uri == MOBILE_CALLBACK_URI
-                    || (self.allow_expo_go && is_expo_go_callback(redirect_uri))
-            }
+            MOBILE_CLIENT_ID => redirect_uri == MOBILE_CALLBACK_URI,
             _ => false,
         }
     }
@@ -130,30 +109,11 @@ impl FirstPartyRedirects {
     /// can vouch for the account that started the link, so it must reach only
     /// Dravr's own app: an address the starter chose would let them collect
     /// the code of anyone they forwarded the link to (carnet#1580). Exact
-    /// match, but for the opt-in Expo Go host.
+    /// match.
     #[must_use]
     pub fn accepts_channel_link_return(&self, uri: &str) -> bool {
         uri == MOBILE_CHANNEL_LINK_URI
-            || (self.allow_expo_go && is_expo_go_uri(uri, EXPO_GO_CHANNEL_LINK_SUFFIX))
     }
-}
-
-/// The sign-in callback under Expo Go: `exp://<authority>/--/auth/callback`.
-fn is_expo_go_callback(redirect_uri: &str) -> bool {
-    is_expo_go_uri(redirect_uri, EXPO_GO_CALLBACK_SUFFIX)
-}
-
-/// `exp://<authority><suffix>`, with nothing in the authority that could
-/// smuggle a path, query, fragment or user-info.
-fn is_expo_go_uri(uri: &str, suffix: &str) -> bool {
-    uri.strip_prefix("exp://")
-        .and_then(|rest| rest.strip_suffix(suffix))
-        .is_some_and(|authority| {
-            !authority.is_empty()
-                && authority
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
-        })
 }
 
 /// The origins Dravr's web app is served from: the frontend's own URL when
@@ -194,19 +154,18 @@ pub(crate) fn first_party_web_origins(
 mod tests {
     use super::*;
 
-    fn redirects(allow_expo_go: bool) -> FirstPartyRedirects {
+    fn redirects() -> FirstPartyRedirects {
         FirstPartyRedirects {
             web_origins: vec![
                 "https://app.dravr.ai".to_owned(),
                 "http://localhost:5173/".to_owned(),
             ],
-            allow_expo_go,
         }
     }
 
     #[test]
     fn web_callback_is_the_callback_path_on_a_configured_origin() {
-        let policy = redirects(false);
+        let policy = redirects();
         assert!(policy.accepts(WEB_CLIENT_ID, "https://app.dravr.ai/auth/callback"));
         assert!(policy.accepts(WEB_CLIENT_ID, "http://localhost:5173/auth/callback"));
         assert!(!policy.accepts(WEB_CLIENT_ID, "https://app.dravr.ai/auth/callback?x=1"));
@@ -217,55 +176,37 @@ mod tests {
 
     #[test]
     fn mobile_callback_is_the_app_scheme() {
-        let policy = redirects(false);
+        let policy = redirects();
         assert!(policy.accepts(MOBILE_CLIENT_ID, MOBILE_CALLBACK_URI));
         assert!(!policy.accepts(MOBILE_CLIENT_ID, "https://app.dravr.ai/auth/callback"));
         assert!(!policy.accepts(MOBILE_CLIENT_ID, "dravr://auth/callback/x"));
-    }
-
-    #[test]
-    fn expo_go_callback_needs_the_opt_in() {
-        let uri = "exp://192.168.1.20:8082/--/auth/callback";
-        assert!(!redirects(false).accepts(MOBILE_CLIENT_ID, uri));
-        assert!(redirects(true).accepts(MOBILE_CLIENT_ID, uri));
-        assert!(redirects(true).accepts(MOBILE_CLIENT_ID, "exp://127.0.0.1:8082/--/auth/callback"));
+        assert!(!policy.accepts(MOBILE_CLIENT_ID, "dravr://auth/callback?x=1"));
+        assert!(
+            !policy.accepts(MOBILE_CLIENT_ID, "exp://192.168.1.20:8082/--/auth/callback"),
+            "bug: an Expo Go callback is accepted; dravr:// is the only app scheme"
+        );
     }
 
     #[test]
     fn channel_link_return_is_only_the_app() {
-        let policy = redirects(false);
+        let policy = redirects();
         assert!(policy.accepts_channel_link_return(MOBILE_CHANNEL_LINK_URI));
         assert!(!policy.accepts_channel_link_return("https://evil.io/messaging/link-callback"));
         assert!(!policy.accepts_channel_link_return("https://app.dravr.ai/auth/callback"));
         assert!(!policy.accepts_channel_link_return(MOBILE_CALLBACK_URI));
         assert!(!policy.accepts_channel_link_return("dravr://messaging/link-callback?x=1"));
         assert!(!policy.accepts_channel_link_return("dravr://messaging/link-callback/x"));
-
-        let expo = "exp://192.168.1.20:8082/--/messaging/link-callback";
-        assert!(!policy.accepts_channel_link_return(expo));
-        assert!(redirects(true).accepts_channel_link_return(expo));
-        assert!(!redirects(true)
-            .accepts_channel_link_return("exp://evil.io/x?/--/messaging/link-callback"));
-    }
-
-    #[test]
-    fn expo_go_authority_cannot_smuggle_a_path_or_user_info() {
-        let policy = redirects(true);
-        for uri in [
-            "exp:///--/auth/callback",
-            "exp://evil.io/x/--/auth/callback",
-            "exp://user@evil.io/--/auth/callback",
-            "exp://evil.io?/--/auth/callback",
-            "exp://evil.io#/--/auth/callback",
-        ] {
-            assert!(!policy.accepts(MOBILE_CLIENT_ID, uri), "{uri}");
-        }
+        assert!(
+            !policy
+                .accepts_channel_link_return("exp://192.168.1.20:8082/--/messaging/link-callback"),
+            "bug: an Expo Go channel-link return is accepted"
+        );
     }
 
     #[test]
     fn other_clients_are_never_first_party() {
         assert!(!is_first_party("mcp_client_123"));
-        assert!(!redirects(true).accepts("mcp_client_123", MOBILE_CALLBACK_URI));
+        assert!(!redirects().accepts("mcp_client_123", MOBILE_CALLBACK_URI));
     }
 
     #[test]
@@ -335,7 +276,6 @@ mod tests {
 
         let policy = FirstPartyRedirects {
             web_origins: origins,
-            allow_expo_go: false,
         };
         assert!(
             policy.accepts(WEB_CLIENT_ID, &format!("{run_app}/auth/callback")),

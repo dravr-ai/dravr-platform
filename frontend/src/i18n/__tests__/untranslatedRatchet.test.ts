@@ -34,8 +34,8 @@ const ROOTS = [
 /**
  * The number of distinct hardcoded strings on ATHLETE-facing surfaces.
  *
- * Zero, and this time it is measured over the whole athlete surface: both
- * apps, every screen, `accessibilityLabel` included. The previous zero was
+ * Zero, and this time it is measured over the whole athlete surface: every
+ * screen and the shared packages it reads. The previous zero was
  * true of two directories — frontend/src/components and frontend/src/onboarding
  * — while 575 strings sat outside the scan, most of the mobile app among them.
  *

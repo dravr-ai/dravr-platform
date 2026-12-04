@@ -534,7 +534,7 @@ export function createUserApi(axios: AxiosInstance) {
     },
 
     /**
-     * Cheap self-read used by web + mobile to decide, right after login,
+     * Cheap self-read the web uses to decide, right after login,
      * whether to render the onboarding screen or route to the main UI.
      *
      * Returns `{ needs_provider_connection: true }` when the caller has zero

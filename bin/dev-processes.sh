@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 #
-# A name — "pierre-mcp-server", "expo start", "whatever holds 8081" — names
+# A name — "pierre-mcp-server", "bun run dev", "whatever holds 8081" — names
 # every checkout's stack at once, and several worktrees of this repo run side
 # by side. Identity here is the pair (pid, kernel start stamp) this checkout
 # records when it spawns a process, plus the checkout a running process
@@ -69,8 +69,8 @@ dev_owned() { # name
 }
 
 # TERM the process group, wait, then KILL it. The group is what makes this
-# correct for bun and expo: the recorded pid is a supervisor, and the vite,
-# esbuild, Metro and NativeWind workers it forks are its group members.
+# correct for bun: the recorded pid is a supervisor, and the vite and esbuild
+# workers it forks are its group members.
 dev_stop() { # name label
     local owned pid pgid
     if ! owned="$(dev_owned "$1")"; then
@@ -97,9 +97,9 @@ dev_stop() { # name label
 #
 # stdin is /dev/null because that same group is a BACKGROUND group of the
 # controlling terminal: a process in one that calls tcsetattr on the terminal
-# receives SIGTTOU and is stopped by the kernel rather than run. `npx expo
-# start` and `bun run dev` both install raw-mode keypress handlers, and both
-# reach for tcsetattr only when stdin is a tty — a service running in the
+# receives SIGTTOU and is stopped by the kernel rather than run. `bun run dev`
+# installs raw-mode keypress handlers, and reaches for tcsetattr only when
+# stdin is a tty — a service running in the
 # background has no keystrokes to read, so it is handed a stdin that is not one.
 dev_spawn() { # name log_file cmd...
     local name="$1" log="$2"
@@ -153,7 +153,7 @@ dev_describe_pid() { # pid
 }
 
 # True when `pid` is behind the port, or leads the group of something that is.
-# bun and expo fork the listener, so the pid a script records is a supervisor
+# bun forks the listener, so the pid a script records is a supervisor
 # and the group is what ties the two together. Any one of the port's listeners
 # answering to `pid` is enough: a server holding IPv4 while a stranger holds
 # IPv6 is still the server this checkout started.

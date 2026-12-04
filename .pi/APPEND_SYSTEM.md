@@ -5,8 +5,7 @@ Code `SessionStart` hooks echoed; the dynamic checks live in `.pi/extensions/dra
 
 ## Ports
 
-`8081` = Pierre Server (RESERVED — never start anything else on it). `8082` = Expo/Metro,
-for the mobile app in `dravr-ai/dravr-pitoune`.
+`8081` = Pierre Server (RESERVED — never start anything else on it).
 
 ## Dev environment
 

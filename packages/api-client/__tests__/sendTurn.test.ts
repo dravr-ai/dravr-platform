@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Unit cover for the body sendTurn posts — the message, its origin and the room entry a coach quotes (carnet#1249)
-// ABOUTME: Runs the real chat domain over a stubbed fetch and a stub adapter, so web and mobile share what is pinned here
+// ABOUTME: Runs the real chat domain over a stubbed fetch and a stub adapter, so what is pinned here holds for any adapter
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
@@ -16,7 +16,7 @@ const THREAD_ID = 'conv-work-alice';
 const ENTRY_ID = '8f0c6a2e-4c1b-4d7e-9a39-2b5f1f1d9e10';
 
 /**
- * A mobile-shaped adapter: a bearer token, no cookie jar. Only what a turn
+ * A bearer-token adapter with no cookie jar. Only what a turn
  * reads is real; the sign-out path is spied on, since a quote refusal must
  * never reach it.
  */
@@ -32,13 +32,11 @@ function stubAdapter() {
       setCsrfToken: async () => undefined,
       getUser: async () => null,
       setUser: async () => undefined,
-      getRefreshToken: async () => null,
-      setRefreshToken: async () => undefined,
       clear: async () => undefined,
     },
     authFailure: { onAuthFailure, subscribe: () => () => undefined },
     turnCredentials: 'omit',
-    platform: 'mobile',
+    platform: 'web',
   };
   return { adapter, onAuthFailure };
 }

@@ -101,7 +101,7 @@ function hasGetter(bag: object): bag is HeaderGetter {
  *
  * `name` is given lowercase. A plain-object bag is still searched
  * case-insensitively, because header names are case-insensitive per RFC 7230
- * §3.2 — axios normalises them and so does React Native's XHR, but a bag this
+ * §3.2 — axios normalises them, but a bag this
  * client did not build has made no such promise.
  */
 export function readHeader(bag: unknown, name: string): string | undefined {
@@ -119,10 +119,9 @@ export function readHeader(bag: unknown, name: string): string | undefined {
 /**
  * The mark the transport leaves on a refusal it has already acted on.
  *
- * `Symbol.for` rather than a private symbol or a plain field: the two apps
- * bundle this package by different means — Vite resolves it as ESM, Metro
- * through its own resolver — and a registry symbol is the same symbol across
- * however many module instances that produces. A plain field would collide with
+ * `Symbol.for` rather than a private symbol or a plain field: a registry
+ * symbol is the same symbol across however many module instances a bundler
+ * produces. A plain field would collide with
  * a server-supplied body key; a private symbol would silently stop matching the
  * day one bundler duplicated the module.
  */
@@ -195,8 +194,8 @@ export async function recoverFromRefusal(
  * sanitised, so prose-matching would break on both axes at once.
  *
  * `headerValue` is whatever the platform handed back for `www-authenticate`;
- * axios lowercases every response header name, and React Native's XHR-backed
- * fetch does the same, so one lookup serves both surfaces.
+ * axios lowercases every response header name and fetch's `Headers` answers
+ * any case, so one lowercase lookup serves both.
  */
 export function refusalRecovery(status: number, headerValue?: string | null): RefusalRecovery {
   // An unauthenticated request has always driven re-auth here, challenge or

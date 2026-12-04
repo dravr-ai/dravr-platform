@@ -8,8 +8,8 @@ import type { SupportedLanguage } from './config';
 
 /**
  * Writes a locale to the signed-in user's account, resolving once the server
- * has it. Each app supplies its own — the web and mobile API clients are
- * separate instances with separate auth storage — and `initI18n` registers it.
+ * has it. The app supplies its own, through its API client and auth storage,
+ * and `initI18n` registers it.
  */
 export type LocalePersister = (language: SupportedLanguage) => Promise<void>;
 

@@ -16,7 +16,7 @@
 #     p), a start before creation floored at 0, and the dependency premise
 #   - branch Backend p90 (push, non-main, success, attempt 1) and the main
 #     verdict p90 (first run of the push -> last verdict workflow), each against
-#     its goal, plus the success-or-failure and with-E2E variants
+#     its goal, plus the success-or-failure variant
 #   - a sampled stratum beside a census window weighs (non-census runs) /
 #     (sampled runs), not cnt/fet: 5.00 job-hours here where cnt/fet gives 5.33
 #   - an empty window, a cache miss under --offline and a failing gh exit
@@ -242,7 +242,6 @@ expect_out "the dependency premise is re-checked" "4 of 5 dependent jobs were cr
 expect_out "branch Backend p90 passes its goal" 'branch "CI: Backend (Rust)" (push to a non-main branch, success, attempt 1): p90=27.4 min, goal <= 30 min: PASS (n=3 p50=25.0 p90=27.4 p99=27.9)'
 expect_out "the success-or-failure variant is shown apart" "success or failure (printed by the baseline too, not the target): n=4 p50=26.5 p90=36.4 p99=39.6"
 expect_out "main verdict p90 misses its goal" "main verdict (main push -> last verdict CI workflow): p90=82.2 min, goal <= 45 min: MISS (n=3 p50=51.0 p90=82.2 p99=89.2)"
-expect_out "the with-E2E verdict is shown" "including mobile E2E (iOS, Android), no goal of its own: n=3 p50=72.0 p90=86.4 p99=89.6"
 report_body >"$WORK/offline.body"
 
 echo "── offline, a sampled stratum beside a census window"

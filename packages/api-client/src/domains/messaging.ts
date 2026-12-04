@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Messaging domain API — end-user channel linking (Telegram/WhatsApp/Slack/…) for onboarding
-// ABOUTME: getAvailableChannels / initLink / listLinks / deleteLink; cross-platform (web + mobile), not the admin config surface
+// ABOUTME: getAvailableChannels / initLink / listLinks / deleteLink; the end-user surface, not the admin config one
 
 import type { AxiosInstance } from 'axios';
 import { ENDPOINTS } from '../core/endpoints';

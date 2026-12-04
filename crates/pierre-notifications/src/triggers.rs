@@ -10,14 +10,14 @@
 //!
 //! A trigger declares *what happened* — a [`NotificationEvent`] plus the
 //! parameters that describe it — and dispatches it before it returns, so the
-//! request or delivery that raised it does not answer while the push is still
-//! pending (carnet#1352). Failures are logged at WARN level and never reach
+//! request or delivery that raised it does not answer while the notification
+//! is still pending (carnet#1352). Failures are logged at WARN level and never reach
 //! the caller: a notification that could not leave never fails the work that
 //! raised it.
 //!
 //! No trigger writes a sentence. The facade renders the title, body and action
-//! labels through its localizer in the recipient's own language, so the push
-//! and the linked chat channels read correctly the first time, and the stored
+//! labels through its localizer in the recipient's own language, so the linked
+//! chat channels read correctly the first time, and the stored
 //! row keeps the event and its parameters so the notification centre can
 //! render it again after the athlete changes language.
 //!
@@ -25,7 +25,7 @@
 //! [`crate::NotificationService`], the platform facade that runs the messaging
 //! sink after the upstream pipeline accepts a notification. Firing them at
 //! `dravr-commere`'s own service would deliver every one of these categories to
-//! persist and Expo push only — which is exactly the gap the sink closes, and
+//! the stored row only — which is exactly the gap the sink closes, and
 //! most notifications the product raises go through a trigger.
 
 use pierre_core::transport::TransportPolicy;
@@ -52,8 +52,8 @@ use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier, Roo
 /// recipient's persona floor. Failures are logged at WARN level but never
 /// propagated to the caller.
 ///
-/// The caller awaits the whole dispatch — the stored row, the device push and
-/// the linked-chat copies — so a request that raises a notification answers
+/// The caller awaits the whole dispatch — the stored row and the linked-chat
+/// copies — so a request that raises a notification answers
 /// only once it has left. Nothing runs after the handler returns, where a
 /// Cloud Run instance with `cpu_idle` has no CPU to run it and may be reaped
 /// (carnet#1352).

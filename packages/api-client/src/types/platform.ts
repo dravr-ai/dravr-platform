@@ -2,13 +2,12 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Platform abstraction interfaces for HTTP client and auth storage
-// ABOUTME: Allows the same API logic to work on web (axios/localStorage) and mobile (axios/AsyncStorage)
+// ABOUTME: The web adapter implements them; the domain APIs read only these interfaces
 
 import type { AxiosInstance } from 'axios';
 
 /**
  * Platform-specific HTTP client configuration.
- * Abstracts differences between web and mobile axios setup.
  */
 export interface HttpClientConfig {
   /** Base URL for API requests */
@@ -23,8 +22,7 @@ export interface HttpClientConfig {
 
 /**
  * Platform-specific authentication storage.
- * Abstracts localStorage (web) vs AsyncStorage (mobile).
- * All methods are async for mobile compatibility.
+ * All methods are async, so a storage that answers later fits the same interface.
  */
 export interface AuthStorage {
   /** Get JWT token */
@@ -41,17 +39,12 @@ export interface AuthStorage {
   getUser<T>(): Promise<T | null>;
   /** Store user data */
   setUser<T>(user: T): Promise<void>;
-  /** Get refresh token */
-  getRefreshToken(): Promise<string | null>;
-  /** Store refresh token */
-  setRefreshToken(token: string): Promise<void>;
   /** Clear all auth data */
   clear(): Promise<void>;
 }
 
 /**
  * Platform-specific auth failure handler.
- * Abstracts window events (web) vs event emitter (mobile).
  */
 export interface AuthFailureHandler {
   /** Called when authentication fails (401 response) */
@@ -74,13 +67,12 @@ export interface PlatformAdapter {
    * How this platform carries its credentials on a turn request.
    *
    * Web authenticates with an httpOnly session cookie, so the fetch must
-   * include it; mobile sends a bearer header and has no cookie jar. Declared
-   * here rather than branched on inside the transport, so the send path has
-   * one shape for every surface.
+   * include it. Declared here rather than branched on inside the transport,
+   * so the send path has one shape whatever the adapter.
    */
   turnCredentials: RequestCredentials;
   /** Platform identifier, and the `X-Client-Platform` header's value. */
-  platform: 'web' | 'mobile';
+  platform: 'web';
 }
 
 /**

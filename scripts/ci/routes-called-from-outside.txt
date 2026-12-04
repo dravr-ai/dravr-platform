@@ -76,3 +76,6 @@
 # --- The dravr.ai website, a separate repository
 /admin/website/sign-in-link             The dravr.ai Cloudflare Worker: mails a docs sign-in link
 /admin/website/sign-in-link/consume     The dravr.ai Cloudflare Worker: redeems a docs sign-in link
+
+# --- The native iOS app, a separate repository (dravr-ai/dravr-ios), which does not use the api-client
+/api/oauth/mobile/init/{provider}       dravr-ios: DravrAccount ProviderEndpoints.authorizationStart starts a provider connect

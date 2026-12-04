@@ -253,8 +253,6 @@ workflows:
         - 'oven-sh/setup-bun@v2'
     '.github/workflows/tronc-bump.yml': []
     '.github/workflows/tronc-canary.yml': []
-    '.github/workflows/web-shared-mirror.yml':
-        - 'actions/checkout@v6'
 dependencies:
     'actions/cache@v6':
         ref: 'v6'

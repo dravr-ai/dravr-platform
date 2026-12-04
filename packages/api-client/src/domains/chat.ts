@@ -208,8 +208,8 @@ function sendMessageBody(content: string, options?: SendTurnOptions): SendMessag
  *
  * `sendTurn` is the one request in the package that bypasses the axios
  * instance — it needs the raw body to read frames from — so the interceptor's
- * work is done here instead: the bearer token where the platform stores one
- * (mobile), the CSRF token, and the client-platform header that decides which
+ * work is done here instead: the bearer token where the adapter stores one,
+ * the CSRF token, and the client-platform header that decides which
  * in-app `SurfaceId` the turn resolves to server-side.
  */
 async function turnHeaders(adapter: PlatformAdapter): Promise<Record<string, string>> {
@@ -825,10 +825,9 @@ export function createChatApi(axios: AxiosInstance, adapter: PlatformAdapter) {
     /**
      * Send one turn and read it back.
      *
-     * The only way any surface puts a chat message on the wire. Web and
-     * mobile call this same method, over the same request, through the same
-     * frame parser — which is what makes a server-side capability reach both
-     * clients instead of whichever one its author happened to be editing.
+     * The only way any surface puts a chat message on the wire: every caller
+     * uses this same method, over the same request, through the same frame
+     * parser.
      *
      * The callbacks describe the turn as it unfolds: `onProgress` for tool
      * calls the pipeline observed, `onDelta` for assistant text arriving

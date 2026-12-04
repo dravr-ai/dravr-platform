@@ -15,8 +15,6 @@
 //! writes through exists: `seed` (reference and demo data, and the first-run
 //! bootstrap) and `key rotate-dek` / `key rewrap-kek` (each bootstraps its own
 //! key management against the database; existing data stays decryptable).
-//! `user mint-session` writes only to a local `SQLite` file and is refused
-//! against any other database.
 
 use std::env;
 

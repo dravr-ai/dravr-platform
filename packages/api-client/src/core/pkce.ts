@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: RFC 7636 PKCE for the first-party sign-in: a random verifier, its S256 challenge, and a state
-// ABOUTME: The platform supplies randomness and SHA-256 (WebCrypto on web, expo-crypto on mobile)
+// ABOUTME: The caller supplies randomness and SHA-256 (WebCrypto on the web)
 
 /** The two primitives PKCE needs, which each platform provides its own way. */
 export interface PkceCrypto {

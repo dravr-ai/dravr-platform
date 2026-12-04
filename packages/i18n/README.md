@@ -1,6 +1,6 @@
 # @pierre/i18n
 
-Unified internationalization for the Dravr web and mobile apps.
+Unified internationalization for the Dravr web app.
 
 ## The contract this package exists to keep
 
@@ -17,13 +17,13 @@ out of them, on every surface:
   `crates/pierre-contremaitre/src/messaging_strings.rs`) and seeds the
   messaging-strings registry from them — the registry renders every Telegram,
   WhatsApp, Slack and `/help` reply, and contremaitre overlays it at runtime;
-- the **clients** embed the same files and overlay the registry's live copy through `GET /api/i18n/{locale}` at start-up
-  and on every language change, so a string fixed upstream reaches a phone on
-  its next open without a store release. The phone embeds all five
-  (`embeddedCatalogue`: it may have no network on first launch); the web
-  embeds French, the default and fallback, and fetches any other locale as its
-  own chunk the first time it is chosen (`lazyCatalogue`) — embedding all five
-  would add ~1 MB of strings to the bundle every visitor downloads before first paint.
+- the **web client** embeds the same files and overlays the registry's live copy through `GET /api/i18n/{locale}` at start-up
+  and on every language change, so a string fixed upstream reaches it with no
+  release. It embeds French, the default and fallback, and fetches any other
+  locale as its own chunk the first time it is chosen (`lazyCatalogue`) —
+  embedding all five would add ~1 MB of strings to the bundle every visitor
+  downloads before first paint. The tests read all five at once
+  (`embeddedCatalogue`).
 
 The same catalogue used to exist twice — a Rust table of 213 messaging keys and a
 JSON corpus of ~2000 chrome keys, each with its own five-locale gate — and a
@@ -47,7 +47,7 @@ those keys from every catalogue it bundles
 (`frontend/scripts/strip-server-rendered-keys.ts`, a Vite plugin: build, dev server and
 the web's Vitest alike) — about a fifth of the French catalogue, which ships in the
 entry and so costs first paint. Nothing changes in this package: the files on disk and
-`embeddedCatalogue`, which the phone app bundles, stay whole. A few listed keys are
+`embeddedCatalogue`, which the tests read, stay whole. A few listed keys are
 rendered by client code too (the import flow, the plan card's evidence chips); the web
 keeps those through `frontend/scripts/server-rendered-keys.keep.txt`, and
 `scripts/ci/check-server-rendered-keys.sh` fails a push in which client code references
@@ -55,7 +55,7 @@ a listed key that file does not keep.
 
 The second thing this package joins is the *language*: `initI18n` takes a
 **required** `persistLocale` writer, and every language change made through
-`useLanguageSwitcher` / `useLanguageSwitcherNative` writes both halves —
+`useLanguageSwitcher` writes both halves —
 i18next for what the user reads, `PUT /api/user/locale` for what the agent
 answers in — so the chrome and the agent never disagree. The same holds on
 mount: a language remembered on this device wins over `serverLocale`, and when
@@ -65,11 +65,10 @@ signed in and nothing chosen on the device, the restore uses the last signed-in
 account's locale, which it keeps under its own key
 (`pierre_app_language_account`) so it never outranks or overwrites the next
 account — that is what keeps the login screen in the account's language.
-The device choice belongs to the session that made it: both clients' sign-out
-calls `forgetLanguageChoice` / `forgetLanguageChoiceNative`, which removes it
-(the account already holds it in `users.locale`) and leaves the last account's
-key alone, so one person's choice is never written onto the next account
-signed in on that browser or phone.
+The device choice belongs to the session that made it: sign-out calls
+`forgetLanguageChoice`, which removes it (the account already holds it in
+`users.locale`) and leaves the last account's key alone, so one person's
+choice is never written onto the next account signed in on that browser.
 
 `SUPPORTED_LANGUAGES` is therefore exactly the server's `SUPPORTED_LOCALES`
 (`pierre_core::models`), and `DEFAULT_LANGUAGE` is exactly `DEFAULT_LOCALE`:
@@ -86,23 +85,17 @@ signed in on that browser or phone.
 
 | Import | Contents |
 |---|---|
-| `@pierre/i18n` | everything platform-neutral, plus `useLanguageSwitcher` (localStorage) |
-| `@pierre/i18n/native` | `useLanguageSwitcherNative` (AsyncStorage) |
-
-The native hook lives behind a subpath so a web bundle never pulls React Native in.
-Mobile resolves both through `metro.config.js` (`resolveRequest`), `tsconfig.json`
-(`paths`) and `jest.config.js` (`moduleNameMapper`).
+| `@pierre/i18n` | everything, `useLanguageSwitcher` (localStorage) included |
 
 ## Setup
 
-Each app registers its own writer once, at the root, before the first render.
+The app registers its writer once, at the root, before the first render.
 
 ```tsx
 // frontend/src/main.tsx
 import { initI18n, lazyCatalogue } from '@pierre/i18n';
 import { persistLocale } from './i18n/localePersister';
 
-// The phone passes `embeddedCatalogue` instead.
 initI18n({ persistLocale, catalogue: lazyCatalogue, fetchBundle: i18nApi.bundle });
 ```
 
@@ -116,15 +109,14 @@ export const persistLocale: LocalePersister = async (language) => {
 };
 ```
 
-`fetchBundle` is the app's api-client `i18nApi.bundle`, passed straight from each app
+`fetchBundle` is the app's api-client `i18nApi.bundle`, passed straight from the app
 root — it needs no wrapper. It is optional and fail-open: init renders
 the embedded catalogue synchronously, the live overlay lands afterwards through
 `addResourceBundle` (mounted chrome repaints via `bindI18nStore: 'added'`), and a
 fetch that fails changes nothing on screen. The digest of each bundle applied goes
 back as `If-None-Match`, so an unchanged catalogue is a bodiless 304.
 
-Mobile is the same call from `app/_layout.tsx`. Test runners initialize it too —
-`frontend/src/test/setup.ts` and `frontend-mobile/jest.setup.js` — with a persister
+The test runner initializes it too — `frontend/src/test/setup.ts` — with a persister
 that **rejects** and no `fetchBundle`, so a test that changes language has to register
 the writer it means to assert instead of passing on a silent no-op, and no test ever
 touches the network for strings.
@@ -171,16 +163,14 @@ const { currentLanguage, changeLanguage, syncState } = useLanguageSwitcher({
 ```
 
 - `serverLocale` is adopted on first load **only** when this device has no stored
-  choice, so a language picked on the web carries over to the phone.
+  choice, so a language picked on another device carries over.
 - `changeLanguage` never rejects. `syncState` reports the server half:
   `'saving'` while the PUT is in flight, `'error'` once the chrome moved but
   `users.locale` did not. Render that error — a silently dropped write is the
   disagreement this package exists to close.
 
-Both `LanguageSwitcher` components (`frontend/src/components/LanguageSwitcher.tsx`,
-`frontend-mobile/src/components/LanguageSwitcher.tsx`) already do this, and are
-mounted in the web `UserSettings` Appearance card and the mobile `SettingsScreen`
-language section.
+The `LanguageSwitcher` component (`frontend/src/components/LanguageSwitcher.tsx`)
+already does this, and is mounted in the web `UserSettings` Appearance card.
 
 ## Adding a locale
 

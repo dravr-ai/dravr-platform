@@ -691,18 +691,6 @@ export type SciotteTakeoverEvent =
   | SciotteTakeoverOutcome;
 
 /**
- * What the `/sign-in-check` page posts to the React Native app that loaded it
- * in a WebView (`window.ReactNativeWebView.postMessage`, as JSON): the
- * sign-in connected, or the takeover is over without connecting. `closed`
- * carries the step answer the takeover ended with, when one arrived, so the
- * app words it as it words the same answer to an HTTP step. `connected` is
- * the end of the connect: no authorization follows a sign-in.
- */
-export type SciotteTakeoverBridgeMessage =
-  | { type: 'connected' }
-  | { type: 'closed'; outcome?: SciotteTakeoverOutcome };
-
-/**
  * Answer of `POST /api/providers/sciotte/cancel`: whether the cancel ended a
  * running step or released a parked flow. `false` also when there was
  * nothing to cancel, or the service could not be reached: a cancel is best

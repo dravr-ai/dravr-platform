@@ -5,10 +5,9 @@
 
 /**
  * Canonical MD3 light token set, first vendored from the dravr-website
- * global.css. The `--color-*` blocks of `frontend/src/index.css` and
- * `frontend-mobile/global.css` are generated from it
- * (`scripts/generate-client-css.ts`); mobile's inline styles read it through
- * its theme context when the resolved scheme is light.
+ * global.css. The `--color-*` block of `frontend/src/index.css` is generated
+ * from it (`scripts/generate-client-css.ts`), and the native app's asset
+ * catalog from its export (`scripts/generate-native-tokens.ts`).
  */
 export const BOREAL_LIGHT = {
   /**

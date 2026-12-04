@@ -20,8 +20,8 @@
 #   2. A @pierre/api-client domain method with ZERO production call sites.
 #      Recurrence: authApi.refreshToken(), which posts grant_type=refresh_token
 #      to an endpoint whose handler rejects that grant — dormant because no
-#      caller has ever exercised it. The mobile app lives in dravr-pitoune, so
-#      its calls are not in this tree and web/mobile parity is not judged here.
+#      caller has ever exercised it. The phone client, the native iOS app in
+#      dravr-ios, does not use the api-client, so only this tree's callers count.
 #   3. An /api/ route the server serves that NO client mentions.
 #      Every check above starts at the client and asks what it fails to reach,
 #      so a capability with no client at all is invisible to all of them.

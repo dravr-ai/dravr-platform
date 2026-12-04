@@ -9,8 +9,7 @@
 //! A group's human coach reads a member's `TrainingPeaks` workouts through the
 //! coach's own `TrainingPeaks` account once the member confirms the coach's
 //! link. This seeder leaves one such link waiting for the member's answer, so
-//! the web and mobile member-confirm flows (the mobile Maestro flow
-//! `chat/10-trainingpeaks-link-confirm.yaml`) have something to answer:
+//! the member-confirm flow has something to answer:
 //!
 //! - the coach (`alice@acme.com` by default) is granted `manages_roster`, holds
 //!   a stand-in `sciotte_trainingpeaks` session recorded as a coach account,

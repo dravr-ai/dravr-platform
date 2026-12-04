@@ -9,22 +9,17 @@
 //! Where the platform's own delivery sinks compose onto `dravr-commere`.
 //!
 //! The notification models, persistence, preference/quiet-hours/frequency
-//! policy, Expo Push delivery and cron scheduling all live in that standalone
-//! crate.
+//! policy and cron scheduling all live in that standalone crate.
 //!
-//! `dravr-commere`'s dispatcher has exactly two sinks: it persists the
-//! notification row, and it pushes to the user's Expo devices. The mobile app
-//! registers its device through `POST /api/notifications/device` once the
-//! athlete has allowed notifications and the build can mint an Expo push
-//! token, so the push sink reaches an athlete who has installed such a build
-//! and said yes; the persisted row, which both clients read through their
-//! notification feed, reaches the rest.
+//! `dravr-commere`'s dispatcher has exactly one sink: it persists the
+//! notification row, which the clients read through their notification feed.
+//! No device is pushed (Apple push is carnet#1857).
 //!
-//! An athlete who talks to Dravr on Telegram, Slack or `WhatsApp` and has never
-//! installed the mobile app, or has refused its notifications, therefore
-//! received *nothing* — not for training, not for recovery, not for agent
-//! follow-ups. [`NotificationChannelSink`] is the seam that fixes that for
-//! every category at once:
+//! An athlete who talks to Dravr on Telegram, Slack or `WhatsApp` would
+//! therefore see a notification only when they next open the app — not for
+//! training, not for recovery, not for agent follow-ups.
+//! [`NotificationChannelSink`] is the seam that reaches them where they are,
+//! for every category at once:
 //! [`NotificationService::dispatch_event`] and
 //! [`NotificationService::dispatch_with_tier`] run the upstream pipeline first,
 //! so preferences, quiet hours and frequency caps decide as they always did,
@@ -52,7 +47,6 @@ use uuid::Uuid;
 
 // Re-export all public modules from dravr-commere
 pub use dravr_commere::constants;
-pub use dravr_commere::expo_push;
 pub use dravr_commere::models;
 
 /// The closed product-event vocabulary a notification row records, and the
@@ -76,7 +70,7 @@ pub use events::{EventDispatch, NotificationActionSpec, NotificationEvent, Subje
 pub use policy::{DigestCadence, PersonaPolicyGate, PushPolicy, PushTier};
 
 /// JSON key marking a persisted notification the persona policy withheld from
-/// push.
+/// every channel.
 ///
 /// The persona digest returns rows carrying this marker on the cadence the
 /// recipient's persona contract names; the in-app list shows them like any
@@ -84,14 +78,13 @@ pub use policy::{DigestCadence, PersonaPolicyGate, PushPolicy, PushTier};
 pub const PERSONA_GATED_DATA_KEY: &str = "persona_gated";
 
 /// Whether an accepted notification also goes out on the chat the channel
-/// sink picks for the recipient, or stays in the app (the stored row and the
-/// device push).
+/// sink picks for the recipient, or stays in the app (the stored row).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChannelFanOut {
-    /// The stored row, the device push and the channel sink's chat: the open
-    /// DM the recipient last wrote from (carnet#1948).
+    /// The stored row and the channel sink's chat: the open DM the recipient
+    /// last wrote from (carnet#1948).
     ChannelSink,
-    /// The stored row and the device push only.
+    /// The stored row only.
     InAppOnly,
 }
 
@@ -184,8 +177,8 @@ pub trait NotificationChannelSink: Send + Sync {
 #[derive(Debug)]
 pub struct Delivery {
     /// The pipeline's verdict. [`DispatchOutcome::PersistedNoDevices`] also
-    /// stands for a notification the persona gate withheld from push and
-    /// every channel.
+    /// stands for a notification the persona gate withheld from every
+    /// channel.
     pub outcome: DispatchOutcome,
     /// Linked chat channels the channel sink delivered it to; zero when the
     /// notification was suppressed, persona-gated, dispatched to the app
@@ -195,14 +188,13 @@ pub struct Delivery {
 }
 
 impl Delivery {
-    /// Whether the notification reached its recipient outside the app: a push
-    /// to at least one device, or a message on at least one linked chat
-    /// channel. A notification that was only persisted is in the in-app list,
-    /// which the recipient sees only when they next open the app.
+    /// Whether the notification reached its recipient outside the app: a
+    /// message on at least one linked chat channel. A notification that was
+    /// only persisted is in the in-app list, which the recipient sees only when
+    /// they next open the app.
     #[must_use]
     pub const fn reached_outside_the_app(&self) -> bool {
         self.channels > 0
-            || matches!(self.outcome, DispatchOutcome::Delivered { devices, .. } if devices > 0)
     }
 }
 
@@ -225,9 +217,9 @@ impl NotificationText {
     /// Such a service holds no string catalogue and no way to read the
     /// recipient's locale, so the only honest thing it can persist is the key
     /// naming the sentence. The notification centre renders the row from its
-    /// event and parameters regardless of what the columns hold, so this text
-    /// only ever reaches an Expo push — which no deployment sends without a
-    /// localizer, since the composition root wires one unconditionally.
+    /// event and parameters regardless of what the columns hold, and every
+    /// deployment wires a localizer, since the composition root wires one
+    /// unconditionally.
     #[must_use]
     pub fn keys(dispatch: &EventDispatch) -> Self {
         Self {
@@ -272,7 +264,7 @@ pub trait NotificationLocalizer: Send + Sync {
 /// fan-out in one place instead of at every call site. The upstream `dispatch`
 /// stays reachable through the deref and runs neither.
 pub struct NotificationService {
-    /// The upstream pipeline: preferences, persistence, Expo push.
+    /// The upstream pipeline: preferences and persistence.
     inner: dravr_commere::NotificationService,
     /// Platform sinks that run after the pipeline accepts a notification.
     /// `None` when no channel sink is configured (messaging not compiled in,
@@ -392,14 +384,6 @@ impl NotificationService {
         self
     }
 
-    /// Point the device push at another Expo API base: a test's stand-in for
-    /// Expo, so a dispatch that pushes never leaves the machine.
-    #[must_use]
-    pub fn with_expo_push(mut self, expo_push: expo_push::ExpoPushService) -> Self {
-        self.inner = self.inner.with_expo_push(expo_push);
-        self
-    }
-
     /// Attach the renderer that turns a product event into the recipient's
     /// own sentence.
     #[must_use]
@@ -431,8 +415,8 @@ impl NotificationService {
     ///
     /// This is how every trigger raises a notification: it declares what
     /// happened and the parameters that describe it, the localizer renders
-    /// the sentence in the recipient's language — so the Expo push and the
-    /// linked chat channels read correctly the first time — and the stored
+    /// the sentence in the recipient's language — so the linked chat channels
+    /// read correctly the first time — and the stored
     /// row keeps the event plus its parameters so the notification centre can
     /// render it again when the athlete changes language.
     ///
@@ -459,8 +443,8 @@ impl NotificationService {
     }
 
     /// Dispatch a product event about `room` at an explicit [`PushTier`]: the
-    /// recipient's notification door for that room decides whether the app
-    /// is pushed and whether their linked chats are told (carnet#1860).
+    /// recipient's notification door for that room decides whether their
+    /// linked chats are told (carnet#1860).
     ///
     /// Everything else runs as it does for [`Self::dispatch_event`]: the
     /// persona gate, the localizer, the user's preferences, and the stored
@@ -481,8 +465,8 @@ impl NotificationService {
 
     /// Dispatch a product event at an explicit [`PushTier`] to the app alone.
     ///
-    /// The persona gate, the localizer, the recipient's door, the stored row
-    /// and the device push run exactly as they do for [`Self::dispatch_event`];
+    /// The persona gate, the localizer, the recipient's door and the stored
+    /// row run exactly as they do for [`Self::dispatch_event`];
     /// the recipient's linked chat channels do not. For an event no linked
     /// chat may carry, such as a routine's post that landed in the app because
     /// no chat could take it (carnet#1948). The returned [`Delivery`] always
@@ -554,12 +538,12 @@ impl NotificationService {
     /// and the event's tier falls above their floor (floor `Pn` delivers tiers
     /// ≤ `Pn` only), the notification is persisted directly — visible in-app
     /// and returned by the persona digest, its `data` carrying
-    /// [`PERSONA_GATED_DATA_KEY`] — and neither Expo push nor the channel sink
-    /// runs. The returned [`DispatchOutcome::PersistedNoDevices`] is then
-    /// indistinguishable from an ungated dispatch to a device-less user: the
-    /// true verdict (gated vs no-devices) lives in this method's structured
-    /// logs, not in the outcome. [`Self::dispatch_event`] returns the whole
-    /// [`Delivery`], whose channel count tells the two apart.
+    /// [`PERSONA_GATED_DATA_KEY`] — and the channel sink does not run. The
+    /// returned [`DispatchOutcome::PersistedNoDevices`] is then
+    /// indistinguishable from an ungated dispatch: the true verdict lives in
+    /// this method's structured logs, not in the outcome.
+    /// [`Self::dispatch_event`] returns the whole [`Delivery`], whose channel
+    /// count tells the two apart.
     ///
     /// When the policy is **not armed** (shadow mode), a structured
     /// shadow-verdict log records what enforcement would have done and the
@@ -568,9 +552,7 @@ impl NotificationService {
     /// Past the gate, the upstream pipeline's verdict is authoritative: a
     /// [`DispatchOutcome::Suppressed`] means the user disabled the category, is
     /// inside quiet hours, or has hit the daily cap, and no sink runs. Anything
-    /// else means the notification was persisted, so the sinks deliver it —
-    /// including [`DispatchOutcome::PersistedNoDevices`], which is precisely
-    /// the athlete who lives in a chat channel and has no mobile app.
+    /// else means the notification was persisted, so the sinks deliver it.
     ///
     /// # Errors
     ///
@@ -599,7 +581,7 @@ impl NotificationService {
     /// carries something the stored row must not — the provider reconnect
     /// notice puts a one-time sign-in link in each chat, minted per channel,
     /// and a link token has no place in a persisted notification. The persona
-    /// gate, the stored row and the device push run exactly as they do for
+    /// gate and the stored row run exactly as they do for
     /// [`Self::dispatch_with_tier`], and the returned outcome is how the caller
     /// learns whether the pipeline suppressed the notice.
     ///
@@ -659,9 +641,9 @@ impl NotificationService {
         room: RoomDelivery,
     ) -> CommereResult<Delivery> {
         // The stored row carries the restriction of what it was derived from:
-        // the caller's, tightened to the derivation this dispatch runs in. The
-        // upstream pipeline reads the same typed field to keep a restricted
-        // push off every device an external caller registered (carnet#789).
+        // the caller's, tightened to the derivation this dispatch runs in, so
+        // an external caller's read of the feed leaves a restricted row out
+        // (carnet#789).
         let caller_policy = events::notification_policy(request.transport_policy);
         let policy = caller_policy.strictest(self.derived_policy());
         let stamped;
@@ -697,7 +679,7 @@ impl NotificationService {
                 user_id = %request.user_id,
                 notification_type = %request.notification_type,
                 room = %room.room.key(),
-                push = reach.app,
+                app = reach.app,
                 chat = reach.chat,
                 "notification door decided where the notification goes"
             );
@@ -706,8 +688,8 @@ impl NotificationService {
             .await
     }
 
-    /// Persist a persona-gated notification without running the pipeline's
-    /// push path or the channel sink. The row is what the persona digest and
+    /// Persist a persona-gated notification without running the pipeline or
+    /// the channel sink. The row is what the persona digest and
     /// the in-app list read; the `persona_gated` marker in `data` is how the
     /// digest finds it.
     async fn persist_gated(
@@ -750,7 +732,7 @@ impl NotificationService {
             event_tier = %tier,
             floor = ?push_policy.floor,
             notification_id = %notification.id,
-            "persona notification policy gated a push; persisted for the digest"
+            "persona notification policy gated a notification; persisted for the digest"
         );
         Ok(Delivery {
             outcome: DispatchOutcome::PersistedNoDevices {
@@ -760,10 +742,10 @@ impl NotificationService {
         })
     }
 
-    /// Run the upstream pipeline — pushing the devices only when the door
-    /// `reach` opens the app — then the channel sink when it accepted, the
-    /// door opens the chat, `fan_out` runs the channel sink, and the
-    /// room's chat does not already carry it (`posted_in_chat`).
+    /// Run the upstream pipeline, which stores the row the app lists whatever
+    /// the door, then the channel sink when it accepted, the door `reach`
+    /// opens the chat, `fan_out` runs the channel sink, and the room's chat
+    /// does not already carry it (`posted_in_chat`).
     async fn deliver(
         &self,
         request: &DispatchRequest,
@@ -771,11 +753,7 @@ impl NotificationService {
         reach: DoorReach,
         posted_in_chat: bool,
     ) -> CommereResult<Delivery> {
-        let outcome = if reach.app {
-            self.inner.dispatch(request).await?
-        } else {
-            self.inner.dispatch_without_push(request).await?
-        };
+        let outcome = self.inner.dispatch(request).await?;
 
         if matches!(outcome, DispatchOutcome::Suppressed(_)) {
             debug!(
@@ -804,9 +782,6 @@ impl NotificationService {
 pub fn to_app_error(err: CommereError) -> AppError {
     match err {
         CommereError::Database(msg) => AppError::internal(msg),
-        CommereError::PushDelivery { service, message } => {
-            AppError::external_service(service, message)
-        }
         CommereError::Validation { field, reason } => {
             AppError::invalid_input(format!("{field}: {reason}"))
         }

@@ -1,5 +1,5 @@
 // ABOUTME: The phone's type ladder — each step's size and line height in points (Boreal v2.2)
-// ABOUTME: Copied from the app in dravr-pitoune; the design-system build reads it for the phone tokens
+// ABOUTME: The design-system build reads it for the phone tokens
 
 /* global module */
 
@@ -11,8 +11,8 @@
  * badge. `2xl` and up are reserved for the auth and onboarding headline.
  *
  * CommonJS because frontend/scripts/design-system/sources.ts loads it with
- * require() from an ES-module package. Keys are React Native style names, as
- * in the app's own ladder.
+ * require() from an ES-module package. Keys are style names (fontSize,
+ * lineHeight).
  */
 const TYPE_SCALE = {
   xs: { fontSize: 12, lineHeight: 16 },

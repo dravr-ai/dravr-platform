@@ -143,7 +143,7 @@ describe('parseTurnBody — the streaming shape', () => {
     expect(shown).toBe(turn.assistant.message.content);
   });
 
-  it('reads the same body handed over in one piece, as React Native hands it over', async () => {
+  it('reads the same body handed over in one piece', async () => {
     const turn = envelope();
     const onDelta = vi.fn();
 

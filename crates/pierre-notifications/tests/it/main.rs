@@ -12,7 +12,5 @@
 //! copy of the crate. Only a suite that writes the process environment stays
 //! one, because the environment is shared by every test in a binary.
 
-#[cfg(feature = "sqlite")]
-mod push_receipts_sqlite_test;
 mod push_tier_policy_test;
 mod smoke_test;

@@ -1,4 +1,4 @@
-// ABOUTME: The notification dispatcher's third sink — an athlete who lives in chat finally gets told
+// ABOUTME: The notification dispatcher's chat sink — an athlete who lives in chat finally gets told
 // ABOUTME: Asserts the relay fires only on accepted notifications, on the one open DM last written from
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -6,10 +6,9 @@
 
 //! carnet#63: the notification dispatcher had no messaging sink.
 //!
-//! `dravr-commere` persists the notification row and pushes to Expo devices.
-//! Those are its only two outlets, so an athlete who talks to Dravr on
-//! Telegram or Slack and never installed the mobile app received nothing,
-//! whatever the category.
+//! `dravr-commere` persists the notification row, and that is its only
+//! outlet, so an athlete who talks to Dravr on Telegram or Slack and never
+//! opens the app received nothing, whatever the category.
 //!
 //! Three things are asserted here:
 //!
@@ -150,7 +149,7 @@ mod sink_tests {
             .unwrap();
         assert!(
             matches!(outcome, DispatchOutcome::PersistedNoDevices { .. }),
-            "no Expo device is registered, so the row is persisted with no push: {outcome:?}"
+            "the row is persisted, and no device is pushed: {outcome:?}"
         );
 
         let seen = sink.seen.lock().unwrap().clone();

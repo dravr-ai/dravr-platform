@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Types for lintFixture.cjs, the fixture linter the web, mobile and SDK suites share
+// ABOUTME: Types for lintFixture.cjs, the fixture linter the web and SDK suites share
 // ABOUTME: Lets the TypeScript suites import the CommonJS helper under strict mode
 
 /** A project and the path, relative to it, a fixture is linted as. */

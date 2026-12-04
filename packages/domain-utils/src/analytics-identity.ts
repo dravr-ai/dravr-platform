@@ -2,8 +2,7 @@
 // ABOUTME: The same value as the server's pierre_services::analytics::hash_id, so web, phone and server events share one person
 
 /**
- * SHA-256 of `data`. Each platform supplies its own: WebCrypto on the web,
- * expo-crypto on the phone (Hermes has no WebCrypto).
+ * SHA-256 of `data`, supplied by the caller: WebCrypto on the web.
  */
 export type Sha256Digest = (data: Uint8Array<ArrayBuffer>) => Promise<ArrayBuffer>;
 
@@ -20,7 +19,7 @@ export type Sha256Digest = (data: Uint8Array<ArrayBuffer>) => Promise<ArrayBuffe
  * @param sha256 The platform's SHA-256.
  */
 export async function analyticsDistinctId(userId: string, sha256: Sha256Digest): Promise<string> {
-  // `from` copies into a plain ArrayBuffer, which WebCrypto and expo-crypto both accept as a BufferSource.
+  // `from` copies into a plain ArrayBuffer, which WebCrypto accepts as a BufferSource.
   const digest = await sha256(Uint8Array.from(new TextEncoder().encode(userId)));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Reads a login takeover's messages — its events, the step answer it ends with, the bridge to the phone app
-// ABOUTME: One reading for web and mobile, so both word a takeover's end as they word the same answer to an HTTP step
+// ABOUTME: Reads a login takeover's messages — its events and the step answer it ends with
+// ABOUTME: One reading, so the web words a takeover's end as it words the same answer to an HTTP step
 
 import {
   SCIOTTE_LOGIN_PRESETS,
@@ -12,7 +12,6 @@ import {
 } from '@pierre/shared-constants';
 import type {
   SciotteLoginResponse,
-  SciotteTakeoverBridgeMessage,
   SciotteTakeoverEvent,
   SciotteTakeoverOutcome,
   SciotteTarget,
@@ -85,29 +84,6 @@ export function parseTakeoverEvent(data: string): SciotteTakeoverEvent | null {
     default:
       return null;
   }
-}
-
-/** `data` (a WebView's posted string) as the takeover page's bridge message, or `null`. */
-export function parseTakeoverBridgeMessage(data: string): SciotteTakeoverBridgeMessage | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(data);
-  } catch {
-    return null;
-  }
-  if (!isRecord(parsed)) return null;
-  // A connected sign-in is the end of the connect: no authorization follows
-  // it, whatever else the message carries.
-  if (parsed.type === 'connected') return { type: 'connected' };
-  if (parsed.type !== 'closed') return null;
-  const outcome = parsed.outcome;
-  if (isRecord(outcome) && outcome.type === 'outcome' && typeof outcome.status_code === 'number') {
-    return {
-      type: 'closed',
-      outcome: { type: 'outcome', status_code: outcome.status_code, body: outcome.body ?? null },
-    };
-  }
-  return { type: 'closed' };
 }
 
 /** The UTF-8 length of one code point. */

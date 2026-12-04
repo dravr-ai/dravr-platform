@@ -43,7 +43,6 @@ async fn server() -> OAuth2AuthorizationServer {
         satellite_resources: vec![SATELLITE.to_owned()],
         first_party_redirects: FirstPartyRedirects {
             web_origins: vec![WEB_ORIGIN.to_owned()],
-            allow_expo_go: false,
         },
         ..OAuth2ServerConfig::default()
     };

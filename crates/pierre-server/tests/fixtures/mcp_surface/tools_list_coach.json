@@ -4929,7 +4929,7 @@
             "type": "string"
           },
           "redirect_url": {
-            "description": "Redirect URL for mobile-app OAuth flows (dravr://, exp://, http://localhost or https://)",
+            "description": "Redirect URL for mobile-app OAuth flows (dravr://, http://localhost or https://)",
             "type": "string"
           }
         },
@@ -4989,7 +4989,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:1c6fe719e2e1dcec3842a757c50bad89ab659fd072ffd7b6740e76ba579cdf72"
+          "def_hash": "sha256:0d769089c087f2a398d5c4491c977673d5af98440aae7eee8b71f0dc84939d3f"
         }
       }
     },

@@ -486,7 +486,7 @@ pub trait AgentsCtx: MiddlewareCtx {
 /// the trait keeps this crate decoupled from those internals.
 #[async_trait]
 pub trait GroupsCtx: Send + Sync + 'static {
-    /// Optional push-notification service (Expo Push + dravr-commere).
+    /// Optional notification service (dravr-commere plus the platform sinks).
     /// `None` when notifications are disabled by feature flag or
     /// initialization failed at startup.
     ///

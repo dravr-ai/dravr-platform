@@ -8,11 +8,11 @@
 //!
 //! A notification row stores the event that happened and the parameters that
 //! describe it; the sentence is this module's job, and it is rendered in the
-//! locale of whoever is about to read it. Both the write path (the Expo push
+//! locale of whoever is about to read it. Both the write path (the stored row
 //! and the linked chat channels, through
 //! [`crate::notification_localizer::UserLocaleNotificationLocalizer`]) and the
 //! read path (`GET /api/notifications`) go through the same renderer, so the
-//! push and the notification centre can never say different things. The group
+//! chat and the notification centre can never say different things. The group
 //! weekly digest a group's own chat receives is rendered here too, from the
 //! same event and parameters, in the language most of its members read.
 //!

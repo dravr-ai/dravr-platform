@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Lints a source fixture through a project's real ESLint config and returns what its restriction rules said
-// ABOUTME: Shared by the web (vitest), mobile (jest) and SDK (jest) suites, so each proves its own rules where its CI lane runs
+// ABOUTME: Shared by the web (vitest) and SDK (jest) suites, so each proves its own rules where its CI lane runs
 
 const { execFile } = require('node:child_process');
 const path = require('node:path');

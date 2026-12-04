@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Main export file for @pierre/i18n package
-// ABOUTME: Provides unified API for web and mobile i18n functionality
+// ABOUTME: Provides the web app's i18n API
 
 export {
   initI18n,

@@ -299,7 +299,6 @@ impl ServerContext {
                 Vec::new()
             },
             rate_limiter: self.auth.oauth2_rate_limiter.clone(),
-            play_integrity: self.auth.play_integrity.clone(),
             human_check: self.auth.human_check.clone(),
             #[cfg(feature = "tools-groups")]
             group_service: Some(self.common.group_service.clone()),

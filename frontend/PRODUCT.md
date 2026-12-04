@@ -6,7 +6,7 @@
 
 web
 
-The web app is also a first-class mobile surface: it must work as a responsive, installable PWA-style app that feels native on a phone. The native app is being redesigned in `dravr-ai/dravr-ios`, which replaces the outgoing `dravr-ai/dravr-pitoune`; pitoune gets no new UI work. Mobile web remains `web`; it does not take OS-specific design languages.
+The web app is also a first-class mobile surface: it must work as a responsive, installable PWA-style app that feels native on a phone. The native phone client is the iOS app in `dravr-ai/dravr-ios`. Mobile web remains `web`; it does not take OS-specific design languages.
 
 ## Users
 

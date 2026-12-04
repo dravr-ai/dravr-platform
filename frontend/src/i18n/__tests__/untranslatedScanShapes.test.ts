@@ -66,11 +66,8 @@ describe('the scanner sees every shape it claims to', () => {
     expect(scan('const A = () => <Text>Confidence {pct}%</Text>;')).toContain('Confidence');
   });
 
-  it('accessibilityLabel — React Native spells aria-label this way', () => {
-    // Its absence hid every screen-reader string in the mobile app.
-    expect(scan('const A = () => <B accessibilityLabel="Back to chats" />;')).toContain(
-      'Back to chats',
-    );
+  it('aria-label', () => {
+    expect(scan('const A = () => <B aria-label="Back to chats" />;')).toContain('Back to chats');
   });
 
   it('helpText and the other prose props', () => {
@@ -155,9 +152,9 @@ describe('the scanner sees every shape it claims to', () => {
   });
 
   it('a prose prop given a template literal, one word around the hole included', () => {
-    // `accessibilityLabel={`Connect ${name}`}` read every onboarding provider
-    // button in English: the loose template shape wants two words.
-    expect(scan('const A = () => <B accessibilityLabel={`Connect ${p.name}`} />;')).toContain(
+    // `aria-label={`Connect ${name}`}` reads a provider button in English: the
+    // loose template shape wants two words.
+    expect(scan('const A = () => <B aria-label={`Connect ${p.name}`} />;')).toContain(
       'Connect …',
     );
     expect(scan('const A = () => <svg aria-label={`Chart: ${summary}`} />;')).toContain('Chart: …');
@@ -241,7 +238,7 @@ describe('the scanner does NOT flag things that are not copy', () => {
   });
 
   it('a template literal in a styling or test prop', () => {
-    expect(scan('const A = () => <B className={`Rounded ${x}`} testID={`Row ${id}`} />;')).toEqual(
+    expect(scan('const A = () => <B className={`Rounded ${x}`} data-testid={`Row ${id}`} />;')).toEqual(
       [],
     );
   });

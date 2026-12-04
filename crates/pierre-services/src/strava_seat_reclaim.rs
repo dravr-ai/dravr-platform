@@ -49,11 +49,11 @@
 //!      seat;
 //!    - candidates not yet warned are warned, as many as the shortfall leaves
 //!      after the reached warnings already out, through the athlete
-//!      notification path the reconnect pushes use (in-app, push, linked chat
+//!      notification path the reconnect notices use (in-app, linked chat
 //!      channels), in the athlete's own language, at the break-glass tier so no
 //!      persona floor withholds it. A warning the pipeline suppressed is not
-//!      recorded and is retried. One that reached no push device and no chat
-//!      channel is recorded as unreached, so it is not sent again every pass,
+//!      recorded and is retried. One that reached no chat channel is recorded
+//!      as unreached, so it is not sent again every pass,
 //!      and it never justifies a disconnect: an idle athlete does not open the
 //!      in-app list, and opening it would cancel the reclaim anyway.
 //! 5. **`observe`** computes the same plan, logs one line per candidate with
@@ -297,7 +297,7 @@ pub enum ReclaimAction {
     /// Nothing this pass: enough seats are free, or the pass's budget went to
     /// holders idle longer.
     Hold,
-    /// Warned, but the warning reached no push device and no chat channel, so
+    /// Warned, but the warning reached no chat channel, so
     /// no disconnect follows it until the athlete is warned again once it
     /// grows stale.
     Unreached,
@@ -370,7 +370,7 @@ pub struct ReclaimReport {
     /// reached the athlete outside the app.
     pub warned: Vec<(Uuid, TenantId)>,
     /// `(athlete, tenant)` of every warning the pass sent and recorded that
-    /// reached no push device and no chat channel.
+    /// reached no chat channel.
     pub warned_unreached: Vec<(Uuid, TenantId)>,
     /// Every seat the pass disconnected.
     pub reclaimed: Vec<ReclaimedSeat>,
@@ -596,7 +596,7 @@ impl StravaSeatReclaimer {
     /// Carry out the planned disconnects, then the planned warnings.
     ///
     /// Disconnects go first: each one was planned on activity read at the
-    /// start of the pass, and a warning's push and channel sends take time
+    /// start of the pass, and a warning's channel sends take time
     /// the athlete could spend coming back.
     async fn enforce(&self, report: &mut ReclaimReport, now: Timestamp) {
         let planned: Vec<ReclaimCandidate> = report
@@ -815,7 +815,7 @@ impl StravaSeatReclaimer {
 }
 
 /// Dispatch a candidate's warning: `Some(reached)` when the pipeline
-/// persisted it, with whether it reached a push device or a chat channel;
+/// persisted it, with whether it reached a chat channel;
 /// `None` when it was suppressed or failed.
 async fn deliver_warning(
     notifications: &NotificationService,

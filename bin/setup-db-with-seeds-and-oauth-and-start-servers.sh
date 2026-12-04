@@ -19,12 +19,6 @@ BUILD_MODE="debug"
 TARGET_DIR="debug"
 STREAM_LOGS=false
 START_TUNNEL=false
-# --maestro: also run the Maestro control process, so the app's flows outside
-# login/ start signed in against this stack (carnet#1201). Opt-in like --tunnel,
-# because it adds a way to sign the app in from a link: a pierre-cli that can
-# mint a session for any account. It does not belong in a stack nobody is
-# driving with Maestro.
-START_MAESTRO_CONTROL=false
 for arg in "$@"; do
     case $arg in
         --release)
@@ -38,10 +32,6 @@ for arg in "$@"; do
             ;;
         --tunnel)
             START_TUNNEL=true
-            shift
-            ;;
-        --maestro)
-            START_MAESTRO_CONTROL=true
             shift
             ;;
     esac
@@ -61,7 +51,6 @@ mkdir -p "$LOG_DIR"
 # Log files
 SERVER_LOG="$LOG_DIR/pierre-server.log"
 FRONTEND_LOG="$LOG_DIR/frontend.log"
-CONTROL_LOG="$LOG_DIR/maestro-control.log"  # --maestro only
 
 # Credentials - use .envrc values or defaults
 # These are set after sourcing .envrc below
@@ -92,7 +81,6 @@ echo ""
 echo -e "${CYAN}=== Configuration ===${NC}"
 echo -e "  Build mode:      ${YELLOW}$BUILD_MODE${NC}"
 echo -e "  Tunnel:          $( [ "$START_TUNNEL" = "true" ] && echo "${GREEN}yes${NC}" || echo "no" )"
-echo -e "  Maestro control: $( [ "$START_MAESTRO_CONTROL" = "true" ] && echo "${GREEN}yes${NC}" || echo "no" )"
 echo -e "  Stream logs:     $( [ "$STREAM_LOGS" = "true" ] && echo "${GREEN}yes${NC}" || echo "no" )"
 echo ""
 
@@ -144,11 +132,6 @@ export HTTP_PORT="$SERVER_PORT"
 if ! "$PROJECT_ROOT/scripts/sciotte-local.sh" check-port "$SERVER_PORT"; then
     exit 1
 fi
-# The mobile app run in Expo Go returns from the hosted sign-in to
-# exp://<host>:<port>/--/auth/callback, which the server accepts only with this
-# opt-in (carnet#787). It is for this local stack alone: on a deployed server an
-# exp:// redirect would let a crafted link receive an athlete's code.
-export OAUTH_ALLOW_EXPO_GO_REDIRECT="${OAUTH_ALLOW_EXPO_GO_REDIRECT:-true}"
 
 # Admin credentials from .envrc (with fallback defaults)
 ADMIN_EMAIL="${ADMIN_EMAIL:-admin@example.com}"
@@ -176,16 +159,10 @@ echo "    Database cleared"
 # Step 3: Build binaries
 # All seeders are now subcommands under `pierre-cli seed <domain>` — no separate binaries.
 print_step 3 "Building server binaries ($BUILD_MODE mode)..."
-# --maestro builds pierre-cli with `user mint-session`, which the control
-# process mints every seeded session with.
-CLI_FEATURES=()
-if [ "$START_MAESTRO_CONTROL" = "true" ]; then
-    CLI_FEATURES=(--features pierre-cli/e2e-seeded-sessions)
-fi
 if [ "$BUILD_MODE" = "release" ]; then
-    cargo build --release --bin pierre-mcp-server --bin pierre-pdf-text --bin pierre-cli --bin pierre-dev-fixture "${CLI_FEATURES[@]}" 2>&1 | tail -3
+    cargo build --release --bin pierre-mcp-server --bin pierre-pdf-text --bin pierre-cli --bin pierre-dev-fixture 2>&1 | tail -3
 else
-    cargo build --bin pierre-mcp-server --bin pierre-pdf-text --bin pierre-cli --bin pierre-dev-fixture "${CLI_FEATURES[@]}" 2>&1 | tail -3
+    cargo build --bin pierre-mcp-server --bin pierre-pdf-text --bin pierre-cli --bin pierre-dev-fixture 2>&1 | tail -3
 fi
 echo "    Build complete"
 
@@ -269,22 +246,20 @@ echo "    Seeding dev provider activities (Strava + Garmin) for test users..."
 "$PIERRE_CLI" seed synthetic-activities --email alice@acme.com --provider strava --count 30 --days 30 2>&1 | tail -1
 "$PIERRE_CLI" seed synthetic-activities --email bob@startup.io --provider garmin --count 30 --days 30 2>&1 | tail -1
 # A group coached by alice whose TrainingPeaks link waits for mobiletest's
-# answer: the member-confirm flows (mobile Maestro chat/10) need one to answer.
+# answer: a member-confirm walk needs one to answer.
 # After synthetic-activities, which gives alice her Strava; alice's
 # TrainingPeaks session is a stand-in, so reads through it fail at the service.
 echo "    Seeding a TrainingPeaks coach link for $MOBILE_TEST_EMAIL..."
 "$PIERRE_CLI" seed trainingpeaks-delegation --member-email "$MOBILE_TEST_EMAIL" 2>&1 | tail -1
-# A reply carrying a supported claim verdict with a DOI: the verdict-sheet
-# flow (mobile Maestro chat/11) opens its chip without a live turn. It lives on
-# its own account so mobiletest's chat list stays empty for the flows that
-# start a chat from it.
+# A reply carrying a supported claim verdict with a DOI, so the verdict sheet
+# opens from its chip without a live turn. It lives on its own account so
+# mobiletest's chat list stays empty.
 echo "    Seeding a verdict conversation for verdicttest@pierre.dev..."
 "$PIERRE_CLI" user create --email verdicttest@pierre.dev --password VerdictTest1234 --force 2>&1 | tail -1
 "$PIERRE_CLI" seed verdict-conversation --email verdicttest@pierre.dev 2>&1 | tail -1
 # A coach's thread about one athlete whose card shows the coach's open draft:
-# Group info → "Work on Maya Tempo's plan" → Publish, by hand. The Maestro
-# flow (coach-plan/01) gets a new pair from its control process on every
-# attempt instead, since publishing consumes the draft.
+# Group info → "Work on Maya Tempo's plan" → Publish, by hand. Publishing
+# consumes the draft, so a second walk needs the setup run again.
 echo "    Seeding a coach plan thread for plancoach@pierre.dev..."
 "$PIERRE_CLI" user create --email plancoach@pierre.dev --password PlanTest1234 --name "Plan Coach" --locale en --force 2>&1 | tail -1
 "$PIERRE_CLI" user create --email planathlete@pierre.dev --password PlanTest1234 --name "Maya Tempo" --locale en --force 2>&1 | tail -1
@@ -390,41 +365,7 @@ if ! dev_wait_healthy "$SERVER_PORT" "$SERVER_PID"; then
 fi
 echo "    Server ready (PID: $SERVER_PID)"
 
-# Step 5a: Start the Maestro control process (if --maestro). It mints the
-# seeded sessions every flow outside login/ starts signed in with, through the
-# pierre-cli built above, against this stack's SQLite database, and serves the
-# onboarding and coach plan-thread setups. It also runs the session-read double the
-# home-sync/ flow scripts, which this server is not pointed at: that flow
-# needs a server started with DRAVR_SCIOTTE_REMOTE_URL naming the double.
-CONTROL_PID=""
-CONTROL_PORT=8098
-if [ "$START_MAESTRO_CONTROL" = "true" ]; then
-    echo -e "${CYAN}    Starting the Maestro control process (port $CONTROL_PORT)...${NC}"
-    if [[ "$DATABASE_URL" != sqlite:* ]]; then
-        echo -e "${YELLOW}    DATABASE_URL is not SQLite; seeded sessions mint only against a local SQLite file. Skipping the control process.${NC}"
-    else
-        dev_stop maestro-control "Maestro control process"
-        dev_spawn maestro-control "$CONTROL_LOG" env \
-            PIERRE_URL="http://127.0.0.1:$SERVER_PORT" \
-            SCIOTTE_CONTROL_PORT="$CONTROL_PORT" \
-            E2E_REAL_DATABASE_PATH="$DB_PATH" \
-            PIERRE_CLI="$PROJECT_ROOT/target/$TARGET_DIR/pierre-cli" \
-            CONTROL_ADMIN_EMAIL="$ADMIN_EMAIL" \
-            CONTROL_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
-            bash -c 'cd "$1/frontend" && exec bun e2e-real/home-sync-control.ts' _ "$PROJECT_ROOT"
-        CONTROL_PID=$DEV_SPAWNED_PID
-        if dev_wait_healthy "$CONTROL_PORT" "$CONTROL_PID" /health 30; then
-            echo "    Control process ready (PID: $CONTROL_PID)"
-        else
-            echo -e "${YELLOW}    The control process did not become healthy; seeded sign-ins will fail. Check: tail -f $CONTROL_LOG${NC}"
-        fi
-        # The app's Metro (dravr-pitoune) serves the seeded-session route only
-        # with these two set, in a development bundle whose API is local.
-        echo "    Start the app's Metro with EXPO_PUBLIC_E2E_SEEDED_SESSIONS=1 EXPO_PUBLIC_E2E_CONTROL_PORT=$CONTROL_PORT"
-    fi
-fi
-
-# Step 5b: Start Cloudflare tunnel (if --tunnel)
+# Step 5a: Start Cloudflare tunnel (if --tunnel)
 if [ "$START_TUNNEL" = "true" ]; then
     echo -e "${CYAN}    Starting Cloudflare tunnel...${NC}"
     if ! command -v cloudflared &> /dev/null; then
@@ -580,15 +521,6 @@ else
     printf "%-15s %-35s ${YELLOW}%-10s${NC} %-8s\n" "Web Frontend" "http://localhost:$FRONTEND_PORT" "Starting" "$FRONTEND_PID"
 fi
 
-# Check the Maestro control process
-if [ -n "$CONTROL_PID" ]; then
-    if dev_pid_owns_port "$CONTROL_PID" "$CONTROL_PORT"; then
-        printf "%-15s %-35s ${GREEN}%-10s${NC} %-8s\n" "Maestro control" "http://127.0.0.1:$CONTROL_PORT" "Running" "$CONTROL_PID"
-    else
-        printf "%-15s %-35s ${RED}%-10s${NC} %-8s\n" "Maestro control" "http://127.0.0.1:$CONTROL_PORT" "Down" "-"
-    fi
-fi
-
 # Check tunnel
 if [ -n "${TUNNEL_URL:-}" ]; then
     printf "%-15s %-35s ${GREEN}%-10s${NC} %-8s\n" "CF Tunnel" "$TUNNEL_URL" "Running" "$TUNNEL_PID"
@@ -599,9 +531,6 @@ echo -e "${CYAN}=== Log Files ===${NC}"
 echo ""
 echo "  Pierre Server:  tail -f $SERVER_LOG"
 echo "  Web Frontend:   tail -f $FRONTEND_LOG"
-if [ -n "$CONTROL_PID" ]; then
-    echo "  Maestro control: tail -f $CONTROL_LOG"
-fi
 echo "  All logs:       tail -f $LOG_DIR/*.log"
 echo ""
 echo -e "${CYAN}=== Quick Commands ===${NC}"

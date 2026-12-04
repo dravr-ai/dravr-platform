@@ -245,7 +245,7 @@ function AppContent() {
   }, []);
 
   // Login takeover (ADR-034). Rendered before every auth branch: the hosted
-  // sign-in pages and the phone app's WebView open it with no session, and
+  // sign-in pages and the iOS app's web view open it with no session, and
   // its token is all the takeover socket asks for.
   // Loaded on demand: only a takeover link opens it, so its viewer stays out
   // of every other page's first paint.

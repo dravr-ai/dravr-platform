@@ -92,7 +92,6 @@ export type {
   SciotteTakeoverKey,
   SciotteTakeoverOutcome,
   SciotteTakeoverEvent,
-  SciotteTakeoverBridgeMessage,
   AccountDeletionBlockerKind,
   AccountDeletionBlocker,
   AccountDeletionPreview,
@@ -574,12 +573,9 @@ export type {
 } from './physiology.js';
 export { parsePhysiologyResponse } from './physiology.js';
 
-// Notification types (push notifications, device tokens, preferences)
+// Notification types (preferences, feed, doors)
 export type {
   NotificationCategory,
-  DevicePlatform,
-  DeviceToken,
-  RegisterDeviceTokenRequest,
   NotificationPreferenceItem,
   NotificationPreferencesResponse,
   UpdateNotificationPreferenceRequest,

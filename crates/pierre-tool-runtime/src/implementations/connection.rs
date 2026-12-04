@@ -98,7 +98,6 @@ fn user_facing_canonical(registry: &ProviderRegistry, name: &str) -> Option<&'st
 /// Validate redirect URL scheme for OAuth mobile flows
 fn validate_redirect_url_scheme(url: &str) -> bool {
     url.starts_with("dravr://")
-        || url.starts_with("exp://")
         || url.starts_with("http://localhost")
         || url.starts_with("https://")
 }
@@ -417,8 +416,7 @@ impl McpTool<dyn ToolRuntime> for ConnectProviderTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "Redirect URL for mobile-app OAuth flows (dravr://, exp://, http://localhost \
-                     or https://)"
+                    "Redirect URL for mobile-app OAuth flows (dravr://, http://localhost or https://)"
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -523,7 +521,7 @@ impl McpTool<dyn ToolRuntime> for ConnectProviderTool {
         if let Some(url) = redirect_url {
             if !validate_redirect_url_scheme(url) {
                 return Ok(ToolResult::error(json!({
-                    "error": "Invalid redirect_url scheme. Allowed: dravr://, exp://, http://localhost, https://"
+                    "error": "Invalid redirect_url scheme. Allowed: dravr://, http://localhost, https://"
                 })));
             }
         }

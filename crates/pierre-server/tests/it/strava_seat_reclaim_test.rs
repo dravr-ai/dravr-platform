@@ -1304,8 +1304,7 @@ mod strava_seat_reclaim_tests {
         }
     }
 
-    /// An athlete with no push device and no linked chat channel — the web
-    /// app only — is warned through the production notification service,
+    /// An athlete with no linked chat channel — the app only — is warned through the production notification service,
     /// which can only put the warning in their in-app list. That reached
     /// nobody: it is recorded as unreached, is not sent again every pass, and
     /// never leads to a disconnect, and the pass moves its budget to the next

@@ -29,8 +29,7 @@
 #
 # Five checks, all compile-free:
 #   1. regenerate the hosted sheet into a temp file and diff it against the committed one;
-#   2. regenerate the web client block the same way and diff it (the phone
-#      app's block lives with the app in dravr-pitoune);
+#   2. regenerate the web client block the same way and diff it;
 #   3. regenerate the native token export the same way and diff it;
 #   4. every hosted template asks for the sheet and declares no styles of its own;
 #   5. each client stylesheet imports its block and declares no custom property itself.
@@ -117,7 +116,7 @@ fi
 if ! command -v bun >/dev/null 2>&1; then
     echo -e "${RED}❌ bun is not on PATH, so the client token blocks cannot be regenerated to compare.${NC}"
     FAILED=true
-elif ! CLIENT_OUT="$(bun "$CLIENT_GENERATOR" --only web --out-dir "$TMP/client" 2>&1)"; then
+elif ! CLIENT_OUT="$(bun "$CLIENT_GENERATOR" --out-dir "$TMP/client" 2>&1)"; then
     echo -e "${RED}❌ The client stylesheet generator failed:${NC}"
     printf '%s\n' "$CLIENT_OUT" | sed 's/^/   /'
     FAILED=true
@@ -146,7 +145,7 @@ else
         echo -e "${YELLOW}     ${CLIENT_REGENERATE}${NC}"
         FAILED=true
     else
-        echo -e "${GREEN}✅ Client token blocks: both committed blocks are the generator's output.${NC}"
+        echo -e "${GREEN}✅ Client token block: the committed web block is the generator's output.${NC}"
     fi
 fi
 
@@ -247,7 +246,7 @@ if [[ -n "$SHEET_OFFENDERS" ]]; then
     echo -e "${YELLOW}   a client needs goes into ${CLIENT_GENERATOR}, measured in both schemes.${NC}"
     FAILED=true
 else
-    echo -e "${GREEN}✅ Client stylesheets: both import their generated block and declare no palette of their own.${NC}"
+    echo -e "${GREEN}✅ Client stylesheet: the web stylesheet imports its generated block and declares no palette of its own.${NC}"
 fi
 
 if [[ "$FAILED" == "true" ]]; then

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins a data access reminder's route on both platforms: the privacy pane, opened on the request it names
+// ABOUTME: Pins a data access reminder's web route: the privacy pane, opened on the request it names
 // ABOUTME: And that a build whose catalogue predates the `privacy` screen opens nothing rather than a wrong screen
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  MOBILE_DATA_ACCESS_REQUEST_PARAM,
-  mobileNotificationTarget,
   resolveNotificationDestination,
   webNotificationRoute,
 } from '../src';
@@ -32,18 +30,10 @@ describe('a data access reminder (carnet#1659)', () => {
     );
   });
 
-  it('opens that request on the phone privacy screen', () => {
-    expect(mobileNotificationTarget(reminder)).toEqual({
-      pathname: PRIVACY_MOBILE,
-      params: { [MOBILE_DATA_ACCESS_REQUEST_PARAM]: 'req-42' },
-    });
-  });
-
   it('opens the pane alone when the payload names no request', () => {
     // The pane is still where every request is listed.
     expect(webNotificationRoute({ screen: 'privacy' })).toBe('settings/privacy');
     expect(webNotificationRoute({ screen: 'privacy', id: 42 })).toBe('settings/privacy');
-    expect(mobileNotificationTarget({ screen: 'privacy' })).toEqual({ pathname: PRIVACY_MOBILE });
   });
 
   it('never reads a privacy id as a conversation', () => {
@@ -58,7 +48,6 @@ describe('a build whose catalogue predates the privacy screen', () => {
   });
 
   it('resolves the reminder to nothing, so the row reads as information in the centre', async () => {
-    // The phone ships the resolver and the generated catalogue in its bundle.
     // A build from before carnet#1659 has the same resolver over a catalogue
     // without `privacy`: the screen is unknown to it, and an unknown screen
     // resolves to null — no navigation, and the notification centre shows the
@@ -72,11 +61,8 @@ describe('a build whose catalogue predates the privacy screen', () => {
     const older = await import('../src/notification-routing');
     const reminder = { screen: 'privacy', id: 'req-42' };
     expect(older.resolveNotificationDestination(reminder)).toBeNull();
-    expect(older.mobileNotificationTarget(reminder)).toBeNull();
     expect(older.webNotificationRoute(reminder)).toBeNull();
     // The screens it does know still route.
-    expect(older.mobileNotificationTarget({ screen: 'connections' })).toEqual({
-      pathname: '/(app)/(tabs)/(settings)/connections',
-    });
+    expect(older.webNotificationRoute({ screen: 'connections' })).not.toBeNull();
   });
 });

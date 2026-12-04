@@ -61,16 +61,6 @@ export const WEB_THREAD_INFO_SUBVIEW = 'info' as const;
  */
 export const WEB_DATA_ACCESS_SUBVIEW = 'data-access' as const;
 
-/** The phone's privacy-route param naming the data access request to open. */
-export const MOBILE_DATA_ACCESS_REQUEST_PARAM = 'request' as const;
-
-/**
- * The phone's thread-route param that opens the thread's info over it,
- * and the value a group's info is asked for with.
- */
-export const MOBILE_THREAD_INFO_PARAM = 'info' as const;
-export const MOBILE_THREAD_INFO_GROUP = 'group' as const;
-
 /** Read a value as a screen name the server declares, or null. */
 function asScreen(value: unknown): NotificationScreen | null {
   return typeof value === 'string' && value in NOTIFICATION_SCREEN_SURFACES
@@ -141,54 +131,4 @@ export function webNotificationRoute(
   if (!destination.conversationId) return web;
   const thread = `${web}/${encodeURIComponent(destination.conversationId)}`;
   return destination.openInfo ? `${thread}/${WEB_THREAD_INFO_SUBVIEW}` : thread;
-}
-
-/**
- * The thread route on the phone. It lives beside the tabs rather than under
- * the chat tab: pushed in the app stack it covers the tab bar, so the
- * composer is the only chrome at the bottom of a discussion. The app's
- * `CHAT_THREAD_ROUTE` is this value, so a notification and a row open the
- * same screen.
- */
-export const MOBILE_THREAD_PATHNAME = '/(app)/chat/[conversationId]' as const;
-
-/** An expo-router navigation target: a grouped pathname plus optional params. */
-export interface NotificationNavTarget {
-  /**
-   * The grouped pathname, e.g. `/(app)/(tabs)/(chat)` — or, for an agent
-   * message that names its conversation, the thread route,
-   * {@link MOBILE_THREAD_PATHNAME}.
-   */
-  pathname: string;
-  /** Route params, e.g. the conversation an agent message reopens. */
-  params?: Record<string, string>;
-}
-
-/**
- * The expo-router target a notification opens on mobile.
- *
- * The app's routes live under nested route groups, so a notification must
- * target the full grouped path the registry holds — `router.push('/coach')`
- * resolves to nothing.
- */
-export function mobileNotificationTarget(
-  data: Record<string, unknown> | null | undefined,
-): NotificationNavTarget | null {
-  const destination = resolveNotificationDestination(data);
-  const pathname = destination?.routes.mobile;
-  if (!pathname) return null;
-
-  // A conversation opens the thread route, which sits beside the tabs, not
-  // the chat tab's list.
-  const { conversationId, openInfo, dataAccessRequestId } = destination;
-  if (dataAccessRequestId) {
-    return { pathname, params: { [MOBILE_DATA_ACCESS_REQUEST_PARAM]: dataAccessRequestId } };
-  }
-  if (!conversationId) return { pathname };
-  return {
-    pathname: MOBILE_THREAD_PATHNAME,
-    params: openInfo
-      ? { conversationId, [MOBILE_THREAD_INFO_PARAM]: MOBILE_THREAD_INFO_GROUP }
-      : { conversationId },
-  };
 }

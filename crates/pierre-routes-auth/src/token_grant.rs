@@ -11,17 +11,16 @@ use axum::{
     Json,
 };
 use secrecy::{ExposeSecret, SecretString};
-use tracing::{debug, field, field::Empty, info, warn, Span};
+use tracing::{debug, field, field::Empty, warn, Span};
 
 use crate::token_errors::{grant_error_response, oauth2_error};
 use crate::AuthRoutesContext;
 use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
 use pierre_auth::oauth2_server::first_party::{
-    MOBILE_APP_ATTEST_APP_ID, MOBILE_CLIENT_ID, MOBILE_PLAY_PACKAGE_NAME, OFFLINE_ACCESS_SCOPE,
+    MOBILE_APP_ATTEST_APP_ID, MOBILE_CLIENT_ID, OFFLINE_ACCESS_SCOPE,
 };
 use pierre_auth::oauth2_server::mobile_attestation::{
-    record_evidence, verify_evidence, verify_play_integrity, AppAttestEvidence, MobileEvidence,
-    PlayIntegrityOutcome, VerifiedEvidence,
+    record_evidence, verify_evidence, AppAttestEvidence, VerifiedEvidence,
 };
 use pierre_auth::oauth2_server::models::OAuth2Error;
 use pierre_auth::security::cookies::{set_auth_cookie, set_csrf_cookie};
@@ -33,7 +32,7 @@ use pierre_auth::dto::auth::{
 };
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
-use pierre_services::auth::{AuthService, SessionOrigin};
+use pierre_services::auth::AuthService;
 
 /// Handle the first-party `OAuth2` token request.
 ///
@@ -52,9 +51,7 @@ use pierre_services::auth::{AuthService, SessionOrigin};
 /// The iOS app adds App Attest evidence to its code exchange (carnet#810):
 /// `app_attest_key_id` with `app_attest_attestation` on an install's first
 /// sign-in, or `app_attest_assertion` on every later one, both signed over
-/// the code. The Android app sends `play_integrity_token` instead: a Play
-/// Integrity token requested over the base64url (unpadded) SHA-256 of the
-/// code, which Google decodes. Evidence that is present must verify; see
+/// the code. Evidence that is present must verify; see
 /// [`check_device_evidence`].
 ///
 /// The password grant (RFC 6749 §4.3) is not served: RFC 9700 §2.4 forbids
@@ -130,13 +127,11 @@ pub(crate) async fn handle_oauth2_token(
                      code_verifier.",
                 ));
             };
-            let attested =
-                match check_device_evidence(&resources, &request, client_id, code, redirect_uri)
-                    .await
-                {
-                    Ok(attested) => attested,
-                    Err(refusal) => return Ok(refused_evidence(&refusal)),
-                };
+            let attested = match check_device_evidence(&resources, &request, client_id, code).await
+            {
+                Ok(attested) => attested,
+                Err(refusal) => return Ok(refused_evidence(&refusal)),
+            };
             let redeemed = match authorization_server(&resources)
                 .redeem_first_party_code(
                     client_id,
@@ -170,12 +165,7 @@ pub(crate) async fn handle_oauth2_token(
                 }
             }
             match auth_service
-                .sign_in_with_code(
-                    redeemed.user_id,
-                    &redeemed.tenant_id,
-                    &redeemed.client_id,
-                    SessionOrigin::AuthorizationCode,
-                )
+                .sign_in_with_code(redeemed.user_id, &redeemed.tenant_id, &redeemed.client_id)
                 .await
             {
                 Err(e) => Err(e),
@@ -302,15 +292,12 @@ pub(crate) fn authorization_server(resources: &AuthRoutesContext) -> OAuth2Autho
     )
 }
 
-/// Verify the device evidence a code exchange carried, before the code is
-/// redeemed (carnet#810): App Attest from the iOS app, Play Integrity from
-/// the Android app. A Play Integrity token is only sent to Google for a code
-/// that would redeem (live, this client and redirect, PKCE passing).
+/// Verify the App Attest evidence a code exchange carried, before the code
+/// is redeemed (carnet#810).
 ///
-/// Only Dravr's mobile app attests, so evidence from any other client is a
-/// malformed request. Verified App Attest evidence comes back to be recorded
-/// once the code is redeemed; a verified Play Integrity verdict leaves
-/// nothing to record. A refusal here leaves the code unspent, so the app can
+/// Only Dravr's iOS app attests, so evidence from any other client is a
+/// malformed request. Verified evidence comes back to be recorded once the
+/// code is redeemed. A refusal here leaves the code unspent, so the app can
 /// retry with fresh evidence. Recording the key once the code is redeemed
 /// never refuses the exchange: while attestation is observe-only, a record
 /// that fails is logged as `app_attest=unrecorded` and the session issued.
@@ -322,16 +309,11 @@ async fn check_device_evidence(
     request: &OAuth2TokenRequest,
     client_id: &str,
     code: &str,
-    redirect_uri: &str,
 ) -> Result<Option<VerifiedEvidence>, OAuth2Error> {
-    let evidence = MobileEvidence::from_request(
+    let evidence = AppAttestEvidence::from_request(
         request.app_attest_key_id.as_deref(),
         request.app_attest_attestation.as_deref(),
         request.app_attest_assertion.as_deref(),
-        request
-            .play_integrity_token
-            .as_ref()
-            .map(ExposeSecret::expose_secret),
     )
     .inspect_err(|_| {
         if client_id == MOBILE_CLIENT_ID {
@@ -351,34 +333,9 @@ async fn check_device_evidence(
             Span::current().record("app_attest", "absent");
             Ok(None)
         }
-        Some(MobileEvidence::AppAttest(evidence)) => {
-            check_app_attest_evidence(resources, &evidence, code)
-                .await
-                .map(Some)
-        }
-        Some(MobileEvidence::PlayIntegrity(token)) => {
-            // Each decode is a call to Google, metered against a daily quota:
-            // only a code the exchange could redeem is worth one. Any other
-            // code goes on to the redemption, which refuses it as it would
-            // without evidence.
-            let redeemable = authorization_server(resources)
-                .check_first_party_code(
-                    client_id,
-                    code,
-                    redirect_uri,
-                    request.code_verifier.as_deref(),
-                )
-                .await;
-            if let Err(refusal) = redeemable {
-                debug!(
-                    error = %refusal.error,
-                    "Play Integrity token not decoded: the code would not redeem"
-                );
-                return Ok(None);
-            }
-            check_play_integrity(resources, &token, code).await?;
-            Ok(None)
-        }
+        Some(evidence) => check_app_attest_evidence(resources, &evidence, code)
+            .await
+            .map(Some),
     }
 }
 
@@ -402,36 +359,6 @@ async fn check_app_attest_evidence(
     })?;
     Span::current().record("app_attest", verified.kind());
     Ok(verified)
-}
-
-/// Have Google decode the Android app's Play Integrity token and check the
-/// verdict against `code`, recording the outcome on the span. Google out of
-/// reach is `unavailable` and lets the exchange proceed, as absent evidence
-/// does while enforcement is off.
-async fn check_play_integrity(
-    resources: &AuthRoutesContext,
-    token: &str,
-    code: &str,
-) -> Result<(), OAuth2Error> {
-    let outcome = verify_play_integrity(
-        resources.play_integrity.as_ref(),
-        token,
-        code,
-        MOBILE_PLAY_PACKAGE_NAME,
-        Timestamp::now(),
-    )
-    .await
-    .inspect_err(|_| {
-        Span::current().record("app_attest", "refused");
-    })?;
-    Span::current().record("app_attest", outcome.kind());
-    if let PlayIntegrityOutcome::Verified(verdict) = outcome {
-        info!(
-            strong_integrity = verdict.strong_integrity,
-            "Play Integrity verdict verified"
-        );
-    }
-    Ok(())
 }
 
 /// The answer to device attestation evidence that was refused or malformed:

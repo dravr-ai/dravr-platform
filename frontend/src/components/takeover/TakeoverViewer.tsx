@@ -35,7 +35,7 @@ export interface TakeoverViewerProps {
    * with how to read it. Read here, in the viewer's own chunk, so the window
    * that opens it carries none of the takeover's code before first paint.
    */
-  onOutcome: (outcome: SciotteTakeoverOutcome, result: TakeoverResult) => void;
+  onOutcome: (result: TakeoverResult) => void;
   /** The takeover ended with no answer. */
   onEnded: () => void;
   /**
@@ -102,7 +102,7 @@ export default function TakeoverViewer({
   }, []);
 
   const readOutcome = useCallback(
-    (outcome: SciotteTakeoverOutcome) => onOutcome(outcome, takeoverResult(outcome)),
+    (outcome: SciotteTakeoverOutcome) => onOutcome(takeoverResult(outcome)),
     [onOutcome],
   );
   const { stage, viewport, notice, clearNotice, send } = useTakeoverSocket(token, {

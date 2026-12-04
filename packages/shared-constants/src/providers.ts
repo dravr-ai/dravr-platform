@@ -397,6 +397,12 @@ export interface ConnectConsent {
   linkKey?: string;
 }
 
+/**
+ * Garmin's two boxes (`offered_at_connect` in
+ * `crates/pierre-core/src/constants/oauth/providers/notices.rs`): AI use of
+ * its data and sending planned workouts to its calendar. Both start unticked
+ * and the connect goes through with neither (JF 2026-11-23).
+ */
 const GARMIN_CONNECT_CONSENTS: readonly ConnectConsent[] = [
   {
     key: GARMIN_AI_CONSENT,
@@ -425,28 +431,6 @@ const GARMIN_RELAY_CONNECT_CONSENTS: readonly ConnectConsent[] = [
     hintKey: GARMIN_RELAY_CONSENT_KEYS.aiHint,
   },
 ];
-
-/**
- * The boxes a connect offers without requiring them, by the card or backend
- * id (`offered_at_connect` in
- * `crates/pierre-core/src/constants/oauth/providers/notices.rs`). Garmin's
- * two: AI use of its data and sending planned workouts to its calendar. Both
- * start unticked and the connect goes through with neither (JF 2026-11-23).
- *
- * This is the phone app's list: dravr-pitoune reads `connectConsentsFor`
- * through the web-shared mirror, and the dravr-ios app replaces it
- * (carnet#1955). The web reads each card's served `connect_consents` instead
- * ({@link connectConsentBoxes}), so a relay's box is never listed here.
- */
-export const CONNECT_CONSENTS: Readonly<Record<string, readonly ConnectConsent[]>> = {
-  garmin: GARMIN_CONNECT_CONSENTS,
-  sciotte_garmin: GARMIN_CONNECT_CONSENTS,
-};
-
-/** The boxes a connect to `provider` offers, or none. */
-export function connectConsentsFor(provider: string): readonly ConnectConsent[] {
-  return CONNECT_CONSENTS[provider] ?? [];
-}
 
 /**
  * The boxes the web words for a card's served `connect_consents`, in the

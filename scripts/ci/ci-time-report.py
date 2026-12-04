@@ -26,7 +26,7 @@ re-measure after each phase is comparable with the baseline:
                the baseline also printed is shown beside it, not as the target.
   main         per commit pushed to main: from the first run the push created to
   verdict      the last updated_at of the verdict workflows (h.py; baseline 103,
-               goal 45), plus the variant that also waits for mobile E2E (119).
+               goal 45).
 
 Percentiles of run wall times use ``q`` (linear interpolation, common.py).
 Weighted percentiles of job waits use ``weighted_quantile`` (the first value whose
@@ -112,7 +112,6 @@ VERDICT_CI = frozenset(
         "CI: Messaging Eval",
     }
 )
-VERDICT_E2E = frozenset({"CI: Mobile E2E (iOS)", "CI: Mobile E2E (Android)"})
 # bw.py: the workflows whose wait the baseline reported one by one.
 WAIT_WORKFLOWS = (
     "CI: Backend (Rust)",
@@ -428,7 +427,6 @@ def branch_backend_walls(runs: list[dict], conclusions: tuple[str, ...]) -> list
 @dataclass(frozen=True)
 class Verdicts:
     ci: list[float]
-    with_e2e: list[float]
     unfinished: int  # main commits left out because a verdict run had not completed
 
 
@@ -439,20 +437,17 @@ def main_verdicts(runs: list[dict]) -> Verdicts:
         if run["event"] == "push" and run["head_branch"] == "main":
             by_sha[run["head_sha"]].append(run)
     ci: list[float] = []
-    with_e2e: list[float] = []
     unfinished = 0
     for pushed in by_sha.values():
         verdict = [r for r in pushed if r["name"] in VERDICT_CI]
         if not verdict:
             continue
-        everything = [r for r in pushed if r["name"] in VERDICT_CI | VERDICT_E2E]
-        if any(r["status"] != "completed" for r in everything):
+        if any(r["status"] != "completed" for r in verdict):
             unfinished += 1
             continue
         start = min(r["created_at"] for r in pushed)
         ci.append(minutes(start, max(r["updated_at"] for r in verdict)))
-        with_e2e.append(minutes(start, max(r["updated_at"] for r in everything)))
-    return Verdicts(ci, with_e2e, unfinished)
+    return Verdicts(ci, unfinished)
 
 
 # ---------------------------------------------------------------------------
@@ -542,7 +537,6 @@ def report(args: argparse.Namespace) -> list[str]:
         target_line(f'branch "{BACKEND}" (push to a non-main branch, success, attempt 1)', branch_backend_walls(listed, ("success",)), GOAL_BRANCH_BACKEND_P90),
         f"    success or failure (printed by the baseline too, not the target): {wall_summary(either) if either else 'n=0'}",
         target_line("main verdict (main push -> last verdict CI workflow)", verdicts.ci, GOAL_MAIN_VERDICT_P90),
-        f"    including mobile E2E (iOS, Android), no goal of its own: {wall_summary(verdicts.with_e2e) if verdicts.with_e2e else 'n=0'}",
     ]
     if verdicts.unfinished:
         lines.append(f"    {verdicts.unfinished} main commit(s) left out: a verdict run had not completed")

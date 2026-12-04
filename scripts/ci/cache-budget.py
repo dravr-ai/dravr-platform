@@ -8,7 +8,7 @@
 
 GitHub keeps 10 GB of Actions cache per repository and evicts the least
 recently used entries above it. On 2026-10-21 the repository held 10.85 GB:
-the two mobile-server caches took 65% of it, a Rust 1.98.1 pair dead since the
+the two thin-release caches took 65% of it, a Rust 1.98.1 pair dead since the
 toolchain bump held 2.47 GB, and the caches the push lanes restore —
 postgres-tests, test-dev, leaf-crate-tests, release — were absent. A miss costs
 minutes on every job that restores them, and nothing said so.
@@ -24,9 +24,9 @@ it never fails on what it finds, because the cache refills on its own schedule.
 A family is the cache's purpose, not one key:
 
 * ``rust:<shared-key>`` — Swatinem/rust-cache entries, ``v0-rust-<key>-<OS>-<arch>-...``
-* ``mobile-server:<OS>`` — the full target/ of ``cargo build --release`` that
-  server-e2e.yml's nightly run on main saves and its build-server job restores
-  (named for the mobile e2e lane, now in dravr-pitoune, that wrote it first)
+* ``thin-release:<OS>`` — the full target/ of ``cargo build --release`` that
+  server-e2e.yml's nightly run on main saves and its build-server job restores,
+  keyed ``<OS>-<runner image>-cargo-thin-release-<version>-...``
 * anything else is grouped by the key's text before its first hash.
 
 Exit status: 0 with a report, 1 when the entries could not be read, and 2 when
@@ -47,25 +47,26 @@ from pathlib import Path
 
 QUOTA_BYTES = 10 * 10**9
 
-# What the push lanes restore: the plan's ranking (Q15), with the Linux
-# mobile-server entry added before the macOS one. The plan listed it to fold or
-# drop; it is kept because server-e2e's build-server job restores it, and dropping it would build thin release cold on most
-# branch pushes (carnet#1114).
+# What the push lanes restore: the plan's ranking (Q15), with the thin-release
+# entry added. The plan listed it to fold or drop; it is kept because
+# server-e2e's build-server job restores it, and dropping it would build thin
+# release cold on most branch pushes (carnet#1114).
 PRIORITY_FAMILIES = (
     "rust:postgres-tests",
     "rust:test-dev",
     "rust:clippy",
     "rust:leaf-crate-tests",
     "rust:release",
-    "mobile-server:Linux",
-    "mobile-server:macOS",
+    "thin-release:Linux",
 )
 
 # rust-cache appends Node's os.type() and os.arch(): Linux, Darwin or
 # Windows_NT, then x64 or arm64 (its src/config.ts), never RUNNER_OS's spelling.
 RUST_CACHE_KEY = re.compile(r"^v0-rust-(?P<shared>.+?)-(?:Linux|Darwin|Windows_NT)-(?:x64|arm64)-")
-MOBILE_SERVER_KEY = re.compile(r"^(?P<os>[A-Za-z]+)-cargo-mobile-server-(?P<toolchain>\d+\.\d+\.\d+)-")
-# The toolchain a hand-keyed cargo cache names, e.g. Linux-cargo-mobile-server-1.99.1-<hash>.
+THIN_RELEASE_KEY = re.compile(
+    r"^(?P<os>[A-Za-z]+)-(?:[a-z]+-\d+(?:\.\d+)*-)?cargo-thin-release-(?P<toolchain>\d+\.\d+\.\d+)-"
+)
+# The toolchain a hand-keyed cargo cache names, e.g. Linux-ubuntu-24.04-cargo-thin-release-1.99.1-<hash>.
 TOOLCHAIN_IN_KEY = re.compile(r"(?:^|-)cargo-(?:[A-Za-z0-9]+-)*?(\d+\.\d+\.\d+)-")
 
 
@@ -86,8 +87,8 @@ def family_of(key: str) -> str:
     """The family a cache key belongs to."""
     if m := RUST_CACHE_KEY.match(key):
         return f"rust:{m.group('shared')}"
-    if m := MOBILE_SERVER_KEY.match(key):
-        return f"mobile-server:{m.group('os')}"
+    if m := THIN_RELEASE_KEY.match(key):
+        return f"thin-release:{m.group('os')}"
     # A key's variable tail is a hash (hex, or bun's base64): keep the
     # segments before the first one that looks like one.
     kept = []

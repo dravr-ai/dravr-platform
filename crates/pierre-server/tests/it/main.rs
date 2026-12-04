@@ -751,8 +751,6 @@ mod plan_fueling_test;
 mod plan_prompt_room_test;
 mod platform_contract_survives_agent_test;
 mod platform_post_test;
-mod play_integrity_decoder_test;
-mod play_integrity_sign_in_test;
 mod playbook_injection_latency_test;
 mod pluggable_tools_test;
 mod preapproved_email_registration_test;

@@ -497,9 +497,6 @@ pub struct OAuth2TokenRequest {
     pub app_attest_attestation: Option<String>,
     /// An assertion by the registered key, on every later sign-in
     pub app_attest_assertion: Option<String>,
-    /// The Android app's Play Integrity token, requested over the SHA-256 of
-    /// the code (carnet#810); never beside the App Attest fields
-    pub play_integrity_token: Option<SecretString>,
 }
 
 impl fmt::Debug for OAuth2TokenRequest {
@@ -518,7 +515,6 @@ impl fmt::Debug for OAuth2TokenRequest {
             .field("app_attest_key_id", &self.app_attest_key_id)
             .field("app_attest_attestation", &self.app_attest_attestation)
             .field("app_attest_assertion", &self.app_attest_assertion)
-            .field("play_integrity_token", &self.play_integrity_token)
             .finish()
     }
 }
