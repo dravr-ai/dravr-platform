@@ -640,10 +640,10 @@ impl McpTool<dyn ToolRuntime> for UpdateUserConfigurationTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "Profile template to apply, by the name get_configuration_profiles lists \
-                     ('Elite Athlete') or its profile name ('elite'): its values become the \
-                     base parameters, under the overrides. Omit to keep the saved template \
-                     (the default one when none was applied)."
+                    "Profile template to apply, by its display name ('Elite Athlete') or its \
+                     profile name ('elite'): its values become the base parameters, under the \
+                     overrides. When absent, the saved template is kept (the default one when \
+                     none was applied)."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -654,9 +654,9 @@ impl McpTool<dyn ToolRuntime> for UpdateUserConfigurationTool {
             PropertySchema {
                 property_type: "object".to_owned(),
                 description: Some(
-                    "Overrides by catalogue key (get_configuration_catalog), merged into the \
-                     saved ones: a key set to null is removed, a key not named keeps its saved \
-                     value. Physiological measurements (ftp, threshold_hr, max_hr, resting_hr, \
+                    "Overrides by configuration catalogue key, merged into the saved ones: a \
+                     key set to null is removed, a key not named keeps its saved value. \
+                     Physiological measurements (ftp, threshold_hr, max_hr, resting_hr, \
                      weight, vo2_max...) are refused: set_physiology saves them, and training \
                      load reads them from there."
                         .to_owned(),
@@ -756,7 +756,7 @@ impl McpTool<dyn ToolRuntime> for CalculatePersonalizedZonesTool {
             PropertySchema {
                 property_type: "number".to_owned(),
                 description: Some(
-                    "VDOT (20-90) for the pace zones; omitted, the athlete's (stated, best recent run or threshold pace).".to_owned(),
+                    "VDOT (20-90) for the pace zones. Omit to use the athlete's own: a VDOT stated in the last 12 weeks, else their best run of the last 6 weeks, else their saved threshold pace (named in `input_sources`). Pace zones are omitted when none exists; a VO2 max is never read as a VDOT.".to_owned(),
                 ),
                 ..Default::default()
             },
@@ -787,7 +787,7 @@ impl McpTool<dyn ToolRuntime> for CalculatePersonalizedZonesTool {
                 property_type: "number".to_owned(),
                 description: Some(format!(
                     "Lactate threshold as a share of VDOT (0.65-0.95), used for pace zones: \
-                     threshold pace runs at the speed whose oxygen cost is that share of VDOT. \
+                     threshold pace runs at the speed whose oxygen cost is that share of the VDOT. \
                      Omit to use the athlete's saved value, else Daniels' threshold intensity, \
                      {DEFAULT_LACTATE_THRESHOLD} (named in `input_sources`)."
                 )),

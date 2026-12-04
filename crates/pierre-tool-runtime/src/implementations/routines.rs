@@ -486,9 +486,8 @@ impl McpTool<dyn ToolRuntime> for ListRoutinesTool {
             "list_routines",
             "List this person's Dravr routines: what Dravr does on its own, on a schedule or \
              after an activity, with each one's state, schedule, instruction and last run. \
-             Routines are created and reworded only inside Dravr: `how_to_create` says how, so \
-             relay it when asked to add or change one. Pause or resume with \
-             `set_routine_state`; delete with `delete_routine`.",
+             Routines are created and reworded only inside Dravr; `how_to_create` says how. \
+             set_routine_state pauses or resumes one; delete_routine deletes one.",
             schema,
             annotations("List routines", Effect::ReadOnly, Reach::Internal),
         ))
@@ -729,9 +728,9 @@ impl McpTool<dyn ToolRuntime> for DeleteRoutineTool {
         let schema = object_schema(properties, Some(vec!["routine_id".to_owned()]));
         answers_with::<DeleteRoutineResult>(tool_definition(
             "delete_routine",
-            "Delete one routine the person built with Dravr, with its run history. This cannot \
-             be undone: ask the person first. A built-in routine (the check-in, a human coach's \
-             morning brief) is paused with `set_routine_state` instead.",
+            "Delete one routine the person built with Dravr, with its run history. A deletion \
+             cannot be undone. A built-in routine (the check-in, a human coach's morning \
+             brief) cannot be deleted, only paused (set_routine_state).",
             schema,
             annotations("Delete a routine", Effect::Destructive, Reach::Internal),
         ))

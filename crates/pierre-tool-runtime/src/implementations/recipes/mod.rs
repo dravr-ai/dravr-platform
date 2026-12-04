@@ -126,9 +126,10 @@ impl McpTool<dyn ToolRuntime> for GetRecipeConstraintsTool {
         let schema = object_schema(properties, None);
         answers_with::<NutritionAnswer<RecipeConstraintsResult>>(tool_definition(
             "get_recipe_constraints",
-            "Get macro targets and constraints for generating a recipe. Under a medical/PAR-Q \
-             flag, or from outside Dravr's apps, it returns qualitative `guidance` (meal \
-             purpose, restrictions, time limits) and `figures_withheld`, not kcal or grams.",
+            "Get macro targets and constraints for composing a new recipe. For an athlete \
+             with a medical/PAR-Q flag on file, and for every athlete outside Dravr's own \
+             apps, it returns qualitative `guidance` (meal purpose, restrictions, time limits) \
+             and `figures_withheld` saying why, instead of any kcal or gram target.",
             schema,
             annotations("Get recipe constraints", Effect::ReadOnly, Reach::Internal),
         ))
@@ -473,7 +474,7 @@ impl McpTool<dyn ToolRuntime> for ListRecipesTool {
         let schema = object_schema_with_format(properties, None);
         answers_with::<Formatted<ListRecipesResult>>(tool_definition(
             "list_recipes",
-            "List your saved recipes",
+            "List the athlete's own saved recipes, filterable by meal timing",
             schema,
             annotations("List recipes", Effect::ReadOnly, Reach::Internal),
         ))
@@ -627,7 +628,7 @@ impl McpTool<dyn ToolRuntime> for SearchRecipesTool {
         let schema = object_schema_with_format(properties, Some(vec!["query".to_owned()]));
         answers_with::<Formatted<SearchRecipesResult>>(tool_definition(
             "search_recipes",
-            "Search your recipes by name, tags, or description",
+            "Search the athlete's own saved recipes by name, tags, or description",
             schema,
             annotations("Search recipes", Effect::ReadOnly, Reach::Internal),
         ))

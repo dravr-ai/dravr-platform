@@ -979,7 +979,7 @@ impl SetPhysiologyTool {
             (
                 "sex",
                 "string",
-                "Physiological sex, only as the athlete states it: male or female. It selects sex-specific published equations (Keytel's energy estimate, the LT1 pace ratio); never infer it from a name. Omit it when the athlete has not said.",
+                "Physiological sex as the athlete states it: male or female. It selects sex-specific published equations (Keytel's energy estimate, the LT1 pace ratio).",
             ),
             (
                 "critical_power_watts",
@@ -1021,7 +1021,7 @@ impl SetPhysiologyTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(format!(
-                    "Who produced this call's CP, W′, CS or D′: a provider or app (vekta, intervals.icu), a test (lab, 3-min all-out test), or {ATHLETE_REPORTED_ORIGIN} when the athlete named none. An estimate is quoted with it."
+                    "Who produced this call's CP, W′, CS or D′: a provider or app (vekta, intervals.icu), a test (lab, 3-min all-out test), or {ATHLETE_REPORTED_ORIGIN} when the athlete named none; it is stored as the value's `origin`."
                 )),
                 ..Default::default()
             },
@@ -1035,7 +1035,7 @@ impl SetPhysiologyTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "Required with critical_power_watts, w_prime_joules, critical_speed_mps or d_prime_meters; applies to all of them in this call. measured only when the athlete names the test (lab, 3-min all-out, time trials fitted to the model); estimated when an app or provider modelled it, or the athlete gave a number without naming a test. One of: measured, estimated.".to_owned(),
+                    "Required with critical_power_watts, w_prime_joules, critical_speed_mps or d_prime_meters; applies to all of them in this call. measured: the athlete named the test (lab, 3-min all-out, time trials fitted to the model); estimated: an app or provider modelled it, or the number came without a named test. One of: measured, estimated.".to_owned(),
                 ),
                 ..Default::default()
             },
@@ -1057,7 +1057,7 @@ impl McpTool<dyn ToolRuntime> for SetPhysiologyTool {
         };
         answers_with::<SetPhysiologyResult>(tool_definition(
             "set_physiology",
-            "Save the athlete's physiological measurements — FTP, threshold pace, max, resting and threshold heart rate, lactate threshold, VO2 max, VDOT, weight, age, sex, and critical power, W′, critical speed and D′, and per-sport anchors — so load, zones, workout targets and every personalised calculation use their real numbers instead of generic estimates. Training load is scored against what is saved here and nowhere else (power against the FTP, heart rate against the threshold heart rate). Call this whenever the athlete states one of these values, e.g. 'my FTP is 285'. Pass only the fields they gave you; the rest keep their stored values. An estimated CP, W′, CS or D′ is quoted as an estimate with its source, never as a measurement. The result is the profile re-read after the write: report back only what it contains.",
+            "Save the athlete's physiological measurements: FTP, threshold pace, max, resting and threshold heart rate, lactate threshold, VO2 max, VDOT, weight, age, sex, critical power, W′, critical speed and D′, and per-sport anchors. A VDOT comes from a race and is saved with its day, never from a VO2 max. Training load is scored against what is saved here (power against the FTP, heart rate against the threshold heart rate). Fields left out keep their stored values. The result is the profile re-read after the write.",
             schema,
             annotations("Set physiology", Effect::AdditiveWrite, Reach::Internal),
         ))

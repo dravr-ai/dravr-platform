@@ -151,10 +151,10 @@ impl McpTool<dyn ToolRuntime> for NamePlaceTool {
         let schema = object_schema(properties, None);
         answers_with::<NamePlaceResult>(tool_definition(
             "name_place",
-            "Name where the athlete trains, as they asked: by a row's place.id or an \
-             activity id (a first visit too). clear=true restores the automatic name. \
-             home=here marks that place or start as home (never shown back); elsewhere: \
-             home is not where they train; forget.",
+            "Name a place where the athlete trains, by a row's place.id or an activity id (a \
+             first visit too). clear=true restores the automatic name. home=here marks that \
+             place or start as home (never shown back); elsewhere: home is not where they \
+             train; forget: back to the automatic guess.",
             schema,
             annotations("Name place", Effect::IdempotentWrite, Reach::Internal),
         ))

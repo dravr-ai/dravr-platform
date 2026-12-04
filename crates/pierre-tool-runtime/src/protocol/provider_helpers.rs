@@ -52,7 +52,7 @@ pub fn extract_provider(parameters: &serde_json::Map<String, JsonValue>) -> Opti
 }
 
 /// The `provider` argument of a tool that reads the athlete's activities.
-pub const PROVIDER_ARGUMENT: &str = "Provider or `upload`; default is their best source.";
+pub const PROVIDER_ARGUMENT: &str = "Provider or `upload`; defaults to their best source.";
 
 /// What the model is told when a tool needs a provider and the athlete has none.
 ///

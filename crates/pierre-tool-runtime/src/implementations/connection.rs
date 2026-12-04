@@ -406,7 +406,7 @@ impl McpTool<dyn ToolRuntime> for ConnectProviderTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "Provider to connect, as get_connection_status names it".to_owned(),
+                    "Provider to connect, by the name get_connection_status lists".to_owned(),
                 ),
                 ..Default::default()
             },
@@ -427,8 +427,9 @@ impl McpTool<dyn ToolRuntime> for ConnectProviderTool {
 
         answers_with::<ConnectProviderResult>(tool_definition(
             "connect_provider",
-            "Start the OAuth flow for the provider the athlete names, from those \
-             get_connection_status lists.",
+            "Start the OAuth flow to connect a fitness provider, named from the list \
+             get_connection_status gives. With none named it starts nothing and lists the \
+             choices.",
             schema,
             annotations(
                 "Connect fitness provider",
@@ -642,7 +643,7 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "A specific provider, by the name this tool lists; omit to check all supported providers."
+                    "A specific provider, by the name this tool lists; when omitted, all supported providers are checked."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -806,7 +807,7 @@ impl McpTool<dyn ToolRuntime> for DisconnectProviderTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "Provider to disconnect, as get_connection_status names it".to_owned(),
+                    "Provider to disconnect, by the name get_connection_status lists".to_owned(),
                 ),
                 ..Default::default()
             },

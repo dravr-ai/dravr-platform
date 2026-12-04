@@ -895,10 +895,11 @@ async fn three_irreversible_calls_commit_and_the_fourth_is_denied() {
     );
 }
 
-/// carnet#1492, then carnet#1841: a coach's publish and the push tool say the
-/// write puts the plan on the calendar and point at the reply's
-/// `calendar_push`; an athlete's own save says it never sends (Phil,
-/// 2026-11-26). None repeats a budget an admin can change.
+/// carnet#1492, then carnet#1841: a coach's publish says the write puts the
+/// plan on the calendar and points at the reply's `calendar_push`; the push
+/// tool says it puts the plan on the calendar; an athlete's own save says it
+/// does not send (Phil, 2026-11-26), as a fact rather than a rule for the
+/// model (carnet#1996). None repeats a budget an admin can change.
 #[tokio::test]
 async fn the_plan_writes_say_which_of_them_push_and_where_the_reply_says_so() {
     common::init_server_config();
@@ -913,11 +914,14 @@ async fn the_plan_writes_say_which_of_them_push_and_where_the_reply_says_so() {
         .definition()
         .description;
     assert!(
-        save.contains("never sends") && !save.contains("calendar_push"),
+        save.contains("does not send") && !save.contains("calendar_push"),
         "save_training_plan: {save}"
     );
     assert!(!save.contains("per turn"), "save_training_plan: {save}");
-    for tool in ["publish_training_plan", "push_training_plan"] {
+    for (tool, says_where) in [
+        ("publish_training_plan", "calendar_push"),
+        ("push_training_plan", "on their calendar provider"),
+    ] {
         let description = resources
             .mcp
             .tool_registry
@@ -925,10 +929,7 @@ async fn the_plan_writes_say_which_of_them_push_and_where_the_reply_says_so() {
             .expect("registered")
             .definition()
             .description;
-        assert!(
-            description.contains("calendar_push"),
-            "{tool}: {description}"
-        );
+        assert!(description.contains(says_where), "{tool}: {description}");
         assert!(
             !description.contains("separate step") && !description.contains("does not push"),
             "{tool}: {description}"

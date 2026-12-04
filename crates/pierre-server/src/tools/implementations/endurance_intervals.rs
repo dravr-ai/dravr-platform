@@ -318,14 +318,13 @@ impl McpTool<dyn ToolRuntime> for ExtractActivityStreamsTool {
         let schema = activity_id_schema();
         answers_with::<ActivityStreamsResult>(tool_definition(
             "extract_activity_streams",
-            "Return one activity's raw per-second streams — heart_rate (bpm), power \
-             (watts), cadence (rpm/spm), speed (m/s) and altitude (m), plus, when the Strava \
-             source serves them, grade_smooth (road grade %, + uphill) and moving (true \
-             while in motion). \
-             gps_coordinates (lat/lon pairs) is returned only inside the Dravr app, never over MCP or A2A. \
-             A stream the provider didn't record is omitted; a sample the sensor missed is \
-             null, never a reading of 0. Use it for a custom analysis beyond export_intervals \
-             / export_routes.",
+            "Return one activity's raw per-second streams — heart_rate (bpm), power (watts), \
+             cadence (rpm/spm), speed (m/s) and altitude (m), plus, when the Strava source \
+             serves them, grade_smooth (road grade %, + uphill) and moving (true while in \
+             motion). gps_coordinates (lat/lon pairs) is returned only inside the Dravr app, \
+             not over MCP or A2A. A stream the provider didn't record is omitted; a sample the \
+             sensor missed is null, not a reading of 0. export_intervals and export_routes \
+             give the same activity's interval and terrain summaries.",
             schema,
             annotations(
                 "Extract activity streams",

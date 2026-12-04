@@ -74,7 +74,7 @@ pub(super) fn athlete_property() -> PropertySchema {
         description: Some(
             "Roster display name of a consenting athlete whose calendar this writes. Only a \
              human coach of their group may set it, once the athlete allows calendar writes, \
-             from Dravr in a direct chat — never in a room. Defaults to the athlete of the \
+             from Dravr in a direct chat, not in a room. Defaults to the athlete of the \
              coach's one-athlete thread."
                 .to_owned(),
         ),

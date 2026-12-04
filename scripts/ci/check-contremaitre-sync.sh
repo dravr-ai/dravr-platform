@@ -425,7 +425,10 @@ else
                 printf '%s\n' "$PHANTOM_SERVED" | sed 's/^/   /'
                 TOOL_DRIFT=true
             fi
-            TS_TOOLS="$(grep -oE '"[a-z0-9_]+"' "$TS_FILE" | tr -d '"' | sort -u || true)"
+            # Names are the quoted literals outside comments: a description in a
+            # `/** ... */` line may quote a value ("unknown", "summary") that is
+            # no tool, and counting it reads as SDK drift.
+            TS_TOOLS="$(grep -vE '^[[:space:]]*(/\*\*|\*|//)' "$TS_FILE" | grep -oE '"[a-z0-9_]+"' | tr -d '"' | sort -u || true)"
             TS_HEADER="$(grep -oE '^// Tool count: [0-9]+' "$TS_FILE" | grep -oE '[0-9]+' || true)"
             SERVED_COUNT="$(printf '%s\n' "$SERVED_TOOLS" | grep -c . || true)"
             TS_DIFF="$(comm -3 <(printf '%s\n' "$SERVED_TOOLS") <(printf '%s\n' "$TS_TOOLS") || true)"

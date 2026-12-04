@@ -165,7 +165,7 @@ fn a_parameter_the_handler_defaults_is_not_required() {
         // uploads) when none is named, and the description says so.
         let provider = description(&tool, "provider");
         assert!(
-            provider.contains("default is their best source"),
+            provider.contains("defaults to their best source"),
             "{}: {provider}",
             tool.name
         );

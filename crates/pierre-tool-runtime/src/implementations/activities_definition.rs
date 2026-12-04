@@ -34,7 +34,8 @@ pub(crate) fn get_activities_definition() -> Tool {
         PropertySchema {
             property_type: "integer".to_owned(),
             description: Some(
-                "Maximum activities (1-400): 1 for 'last activity'; a window (this week/month) gets `after`/`before` and 50. Do NOT raise it to reach older activities (the feed is newest-first); use `after`/`before`. has_more flags a next page.".to_owned(),
+                "Maximum activities (1-400). The feed is newest-first; has_more flags a next page."
+                    .to_owned(),
             ),
             ..Default::default()
         },
@@ -44,7 +45,7 @@ pub(crate) fn get_activities_definition() -> Tool {
         "offset".to_owned(),
         PropertySchema {
             property_type: "integer".to_owned(),
-            description: Some("Activities to skip, for paging.".to_owned()),
+            description: Some("Number of activities to skip for pagination.".to_owned()),
             ..Default::default()
         },
     );
@@ -54,7 +55,7 @@ pub(crate) fn get_activities_definition() -> Tool {
         PropertySchema {
             property_type: "string".to_owned(),
             description: Some(
-                "Sport type, e.g. 'run', 'ride', 'swim'; case-insensitive.".to_owned(),
+                "Filter by sport type (e.g., 'run', 'ride', 'swim'). Case-insensitive.".to_owned(),
             ),
             ..Default::default()
         },
@@ -65,7 +66,8 @@ pub(crate) fn get_activities_definition() -> Tool {
         PropertySchema {
             property_type: "integer".to_owned(),
             description: Some(
-                "Upper bound, epoch seconds. Pair with `after` for a year or date range (all of 2022 = after 1640995200, before 1672531200).".to_owned(),
+                "Upper bound, epoch seconds (all of 2022 = after 1640995200, before 1672531200)."
+                    .to_owned(),
             ),
             ..Default::default()
         },
@@ -76,7 +78,7 @@ pub(crate) fn get_activities_definition() -> Tool {
         PropertySchema {
             property_type: "integer".to_owned(),
             description: Some(
-                "Lower bound, epoch seconds. REQUIRED for any year- or date-scoped question ('my 2022 races', 'runs last spring'): set it to the range start and `before` to its end; date bounds are the only way to query history. A deep historical window may first return a 'fetching, ask again shortly' status.".to_owned(),
+                "Lower bound, epoch seconds. A deep historical window may first return a 'fetching, ask again shortly' status.".to_owned(),
             ),
             ..Default::default()
         },
@@ -87,7 +89,7 @@ pub(crate) fn get_activities_definition() -> Tool {
         PropertySchema {
             property_type: "string".to_owned(),
             description: Some(
-                "'summary' (default; the last 14 days always carry detail) or 'detailed' (older rows too, 30 max)."
+                "'summary' (default) or 'detailed'. Activities from the last 14 days always carry full detail (description, device, gear, splits, laps); segment efforts come only where the source reads them. 'detailed' also reads the detail of older rows, up to 30 per call."
                     .to_owned(),
             ),
             ..Default::default()
@@ -112,7 +114,7 @@ pub(crate) fn get_activities_definition() -> Tool {
         PropertySchema {
             property_type: "string".to_owned(),
             description: Some(
-                "Applied BEFORE `limit`, so the truncated set keeps the right activities: 'date_desc' (default, newest first), 'date_asc' (oldest first), 'distance_desc' (longest first), 'distance_asc', 'duration_desc' (longest time first) or 'duration_asc'. 'longest to shortest' / 'de la plus longue à la plus courte' => distance_desc; 'oldest first' / 'du début' => date_asc.".to_owned(),
+                "Applied before `limit`: 'date_desc' (default, newest first), 'date_asc' (oldest first), 'distance_desc' (longest first), 'distance_asc', 'duration_desc' (longest time first) or 'duration_asc'.".to_owned(),
             ),
             ..Default::default()
         },
@@ -123,10 +125,9 @@ pub(crate) fn get_activities_definition() -> Tool {
 
     answers_with::<GetActivitiesResult>(task_capable(tool_definition(
         "get_activities",
-        "Retrieve the user's activities from connected providers. For a year or date range \
-         (e.g. '2022 races'), pass `after`/`before`; do NOT page recent activities with \
-         `limit` to reach old data. Use `sort_by` for an explicit ordering request (e.g. \
-         longest to shortest).",
+        "Retrieve the user's activities from connected providers and uploads, newest first \
+         unless `sort_by` says otherwise. `after` and `before` select a year or date range; \
+         `limit` counts from the start of the sorted window.",
         schema,
         annotations("Get activities", Effect::ReadOnly, Reach::AthleteAccount),
     )))

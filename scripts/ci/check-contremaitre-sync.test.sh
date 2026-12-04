@@ -133,6 +133,15 @@ run "$root"
 expect_output "SDK types naming an unserved tool fail Check 3" "SDK type drift"
 expect_absent "no clean tool list over SDK types naming an unserved tool" "MCP tool list: 2 tools match"
 
+# 1d. A description in the SDK types that quotes a value is not a tool name:
+#     only literals outside comments count, or a parameter whose description
+#     says a key "groups as \"unknown\"" reads as a tool the types name.
+root="$(tree quoted_description)"
+printf '// Tool count: 2\n/** Groups a missing key as "unknown". */\n/**\n * Reads "summary" or "detailed".\n */\nexport type ToolName = "alpha_tool" | "beta_tool";\n' \
+    > "$root/packages/mcp-types/src/tools.ts"
+run "$root"
+expect_output "a quoted value in an SDK description is not a tool name" "the SDK types match the 2 tools a human coach is offered"
+
 root="$(tree phantom_served)"
 served "$root" '{"tools":[{"name":"alpha_tool"},{"name":"beta_tool"},{"name":"ghost_tool"}]}'
 run "$root"
@@ -562,6 +571,51 @@ run_override "$root" "$CM"
 mv "$TMP/strings_saved_none"/*.json "$CM/strings/"
 expect_output "a strings directory with no catalogue fails Check 4 closed" "SCAN-INCOMPLETE: no string read from $CM/strings/*.json"
 expect_absent "no clean framing scan over an unread catalogue" "Contremaitre catalogues carry no retired ACWR/TSB framing"
+
+# 15. A property declared as a row of a tuple list, set_physiology's shape:
+#     `for (name, ..) in [("sex", ..)] { properties.insert(name.to_owned(), ..) }`.
+#     An overlay on that row is live, so Check 7 must see the row as declared
+#     (an overlay on set_physiology.sex once failed as dead). A loop whose body
+#     inserts some other binding declares nothing, and an overlay on its row
+#     still fails.
+tuple_tree() { # <name> <insert-binding> — catalogue_tree() whose alpha_tool declares `sex` in a tuple list
+    local root
+    root="$(catalogue_tree "$1")"
+    cat > "$root/crates/demo/src/tools.rs" <<RS
+impl McpTool for Alpha {
+    fn definition(&self) -> Tool {
+        let mut properties = HashMap::new();
+        properties.insert("days", PropertySchema::default());
+        for (name, property_type, description) in [
+            ("sex", "string", "Physiological sex: male or female."),
+        ] {
+            properties.insert(
+                $2.to_owned(),
+                PropertySchema {
+                    property_type: property_type.to_owned(),
+                    description: Some(description.to_owned()),
+                    ..Default::default()
+                },
+            );
+        }
+        tool_definition("alpha_tool", "Alpha", object_schema(properties, None))
+    }
+}
+
+impl McpTool for Beta {
+    fn definition(&self) -> Tool {
+        tool_definition("beta_tool", "Beta", object_schema(HashMap::new(), None))
+    }
+}
+RS
+    echo "$root"
+}
+printf 'description: Alpha\nparameters:\n  sex:\n    description: Sex.\n' > "$CM/tools/alpha_tool.yaml"
+run_override "$(tuple_tree tuple_row name)" "$CM"
+expect_output "an overlay on a tuple-list row passes Check 7" "Overlay parameters: every tools/*.yaml parameter names a declared property"
+run_override "$(tuple_tree tuple_other property_type)" "$CM"
+expect_output "a tuple list whose loop inserts another binding declares nothing" "alpha_tool.yaml: sex"
+printf 'description: Alpha\n' > "$CM/tools/alpha_tool.yaml"
 
 echo ""
 if [[ "$failures" -gt 0 ]]; then

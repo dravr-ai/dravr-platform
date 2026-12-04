@@ -824,7 +824,7 @@ impl McpTool<dyn ToolRuntime> for RecommendPlanFlavourTool {
         );
         answers_with::<PlanFlavourResult>(tool_definition(
             "recommend_plan_flavour",
-            "Choose the training flavour an athlete should run this season and lay the season out. Call it once /season and /calibrate have run, passing what the athlete answered — weekly hours and sessions at minimum; the profile and active plan fill in the rest. Returns the flavours they can run, ranked with reasons and evidence, the ones they cannot with the reason, the rule's confidence, and the season's phases laid backward from the goal. Present the verdict in your own voice, confirm the inputs it echoes, and save through save_training_plan with `verdict` and `inputs` exactly as returned, selected_by rule for the first-ranked flavour or coach/athlete plus the reason for any other. It writes nothing.",
+            "Rank the training flavours an athlete can run this season from their weekly hours and sessions; the profile and active plan fill in the rest. Returns the flavours they can run, with reasons and evidence, the ones they cannot with the reason, the rule's confidence, and the season's phases laid backward from the goal. save_training_plan accepts its `verdict` and `inputs` as returned. It writes nothing.",
             schema,
             annotations("Recommend training flavour", Effect::ReadOnly, Reach::Internal),
         ))

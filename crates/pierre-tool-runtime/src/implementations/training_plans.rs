@@ -281,8 +281,7 @@ impl McpTool<dyn ToolRuntime> for GetTrainingPlanTool {
                 property_type: "boolean".to_owned(),
                 description: Some(
                     "Return every stored week. By default only the current and next week come \
-                     back, with `weeks_omitted` counting the rest; ask for all only to reshape \
-                     the season beyond them."
+                     back, with `weeks_omitted` counting the rest."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -298,10 +297,8 @@ impl McpTool<dyn ToolRuntime> for GetTrainingPlanTool {
                      reason (purpose_closed: the level closes the day's purpose; \
                      template_above_level: the purpose is open but the session needs a higher \
                      level, with the bank's easier template or the phase purpose it falls back \
-                     to); each week against its phase; where the stored weeks stop covering the \
-                     outline. Ask for it before adjusting or \
-                     extending a plan; leave it off for 'what am I doing this week' (about a \
-                     dozen extra reads)."
+                     to); each week against its phase; where the stored weeks stop covering \
+                     the outline. It costs about a dozen extra reads."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -311,7 +308,7 @@ impl McpTool<dyn ToolRuntime> for GetTrainingPlanTool {
         let schema = object_schema(properties, None);
         answers_with::<GetTrainingPlanResult>(tool_definition(
             "get_training_plan",
-            "Fetch the athlete's active training plan: outline (goal race, flavour, phases and their targets) and day-by-day weeks. Use before answering any 'what's my plan / what am I doing this week' question — the stored plan, not the conversation, is the source of truth. It is the athlete's one season whichever agent laid it; `authors` names who laid it and wrote each week, and marks you. The calendar block lists what Dravr has on the athlete's calendar (its prescription_ids are what prescribe_workout's replaces and withdraw_prescribed_workout take) and whether push_training_plan would change it; offer that push only when calendar.pushed_by is absent — human_coach means their human coach updates it. A group's human coach reads a consenting athlete's plan with `athlete`; the athlete shares it into a room with `/plan share`. For a human coach, `plan` is what the athlete sees and `draft` their unpublished draft as publishing would leave it, with `draft.state`: weeks the athlete changed since and whether their season was re-laid, which publish_training_plan would refuse.",
+            "Fetch the athlete's active training plan: outline (goal race, flavour, phases and their targets) and day-by-day weeks. By default only the current and next week come back. `authors` names who laid it and wrote each week. The calendar block lists what Dravr has on the athlete's calendar and whether a push would change it; `calendar.pushed_by` says when a human coach maintains it, and `calendar.connected` false means no connection backs that calendar, so it is not an active calendar. `plan` is what the athlete sees and, for a human coach, `draft` is their unpublished draft with `draft.state`.",
             schema,
             annotations("Get training plan", Effect::ReadOnly, Reach::Internal),
         ))
@@ -592,7 +589,7 @@ impl McpTool<dyn ToolRuntime> for SaveTrainingPlanTool {
         let schema = object_schema(properties, None);
         answers_with::<SaveTrainingPlanResult>(tool_definition(
             "save_training_plan",
-            "Persist the plan you agreed with the athlete — the outline and/or day-by-day weeks — in the SAME turn you state it; an unsaved plan is forgotten. The plan is the athlete's one season, shared by every agent they use: weeks saved without an outline attach to it whoever laid it. Send an outline only for a season you laid, or with replace_season when the athlete asked you to re-lay one another agent laid; re-save a week another agent wrote only when the athlete asks. Adjustments re-save only the changed weeks and supersede prospectively; past weeks are immutable. A save the athlete asked for is live; one nobody asked for (no message of theirs) is proposed instead (draft: true), weeks only. A save never sends: never say it did; send with push_training_plan only on the athlete's yes. In Dravr's app or channels a group's human coach can save for a consenting athlete as a draft (draft: true), unseen until they publish it with publish_training_plan; elsewhere a save is the caller's own.",
+            "Persist a training plan: the outline and/or day-by-day weeks. The plan is the athlete's one season, shared by every agent they use: weeks saved without an outline attach to it whoever laid it. An outline for a season another agent laid needs replace_season. Adjustments re-save only the changed weeks and supersede prospectively; past weeks are immutable. A save the athlete asked for is live; one nobody asked for (no message of theirs) is proposed instead (draft: true), weeks only. Saving does not send the plan to the athlete's calendar: push_training_plan is what sends it, and its reply says what landed. A group's human coach saving for a consenting athlete writes a draft (the reply says draft: true), unseen by the athlete until the coach publishes it in Dravr; that save works only from Dravr's own app or channels, not over MCP, A2A or an API key.",
             schema,
             // A save overwrites the athlete's live weeks, or a coach's draft
             // of them; it sends nothing to a calendar (carnet#1841).

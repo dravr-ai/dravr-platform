@@ -316,9 +316,9 @@ impl McpTool<dyn ToolRuntime> for GetHeartRateSeriesTool {
         answers_with::<Formatted<HeartRateSeriesResult>>(tool_definition(
             "get_heart_rate_series",
             "Get the athlete's stored intraday heart rate or HRV samples over a time range, \
-             one series per connected source. A source with no intraday samples is left out; \
-             with none at all, say so rather than estimating values. For daily resting heart \
-             rate and overnight HRV use get_recovery_metrics.",
+             one series per connected source. A source with no intraday samples is left out. \
+             Daily resting heart rate and overnight HRV are in get_recovery_metrics, not in \
+             this series.",
             object_schema_with_format(input_properties(), None),
             annotations("Get heart rate series", Effect::ReadOnly, Reach::Internal),
         ))

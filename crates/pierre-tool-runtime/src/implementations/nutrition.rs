@@ -674,7 +674,7 @@ impl McpTool<dyn ToolRuntime> for SearchFoodTool {
             PropertySchema {
                 property_type: "integer".to_owned(),
                 description: Some(
-                    "Page number (1-indexed, default: 1). Only use if previous response had has_more=true"
+                    "Page number (1-indexed, default: 1); a further page exists when the previous response had has_more=true."
                         .to_owned(),
                 ),
                 ..Default::default()

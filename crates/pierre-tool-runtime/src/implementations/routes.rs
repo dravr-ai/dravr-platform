@@ -222,11 +222,11 @@ impl McpTool<dyn ToolRuntime> for DiscoverRoutesTool {
                 property_type: "string".to_owned(),
                 description: Some(
                     "Place to search around; latitude/longitude are ignored when it is set. \
-                     Give its own name, optionally followed by region and country to choose \
-                     among same-named places: 'Prévost, Quebec, Canada'. Write the region \
-                     out: an abbreviation such as 'QC' chooses nothing. Omit it and the \
-                     coordinates for the athlete's most frequent training place (Dravr's own \
-                     app and chats only)."
+                     Its own name, optionally followed by region and country to choose among \
+                     same-named places ('Prévost, Quebec, Canada'); an abbreviated region such \
+                     as 'QC' chooses nothing. With neither place nor coordinates the search \
+                     centres on the athlete's most frequent training place (Dravr's own app \
+                     and chats only)."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -318,23 +318,23 @@ impl McpTool<dyn ToolRuntime> for DiscoverRoutesTool {
         };
         answers_with::<DiscoverRoutesResult>(tool_definition(
             "discover_routes",
-            "Find routes around a `place` (preferred) or `latitude`/`longitude`: first the \
-             athlete's own loops (`source` `your_rides`, past rides that started and ended at a \
-             place they ride from), then named OpenStreetMap routes, nearest first. Call it \
-             whenever asked to propose or find a route, loop, trail or outdoor session. Pass the \
-             session's `effort`, and `target_distance_meters` when it has a distance; say \
-             plainly when `target_fit` is `out_and_back` or `repeats`. Never invent street or \
-             trail names or terrain not read here; quote `distance_from_center_meters`, never a \
-             distance from coordinates. `distance_source`: `mapped_geometry` is a lower bound, \
-             `osm_tag` the whole route's declared length. OpenStreetMap routes carry no \
-             elevation or surface: never call one flat or hilly. `osm_unavailable` means \
-             OpenStreetMap did not answer; an empty list means nothing in that radius: widen \
-             `radius_meters` or say so. To show a route, name its `route_ref` in a `dravr-viz` \
-             route block with `source_tool` \"discover_routes\" — never coordinates or an \
-             activity id. For an itinerary over several stretches, pass their refs in running \
-             order to `compose_route`, each meeting the next (as `connects_to` lists). For a \
-             planned session, also call `get_weather_forecast` for the place and hour, and give \
-             its conditions and sunset.",
+            "Find routes around a `place` or `latitude`/`longitude` (a place wins when both \
+             are given): first the athlete's own loops (`source` `your_rides`, past rides that \
+             started and ended at a place they ride from), then named OpenStreetMap routes, \
+             nearest first. `effort` orders the athlete's own loops; with \
+             `target_distance_meters`, routes covering it lead the list, each with \
+             `target_fit` (`out_and_back` and `repeats` mean the distance is reached by coming \
+             back or repeating the route). Route names and terrain tags come from \
+             OpenStreetMap and from the athlete's own rides. `distance_from_center_meters` is \
+             the measured distance from the search centre. `distance_source`: \
+             `mapped_geometry` is a lower bound, `osm_tag` the whole route's declared length. \
+             OpenStreetMap routes carry no elevation or surface data. `osm_unavailable` means \
+             OpenStreetMap did not answer; an empty list means nothing in that radius. A \
+             route's `route_ref`, not coordinates or an activity id, identifies it in a \
+             `dravr-viz` route block (`source_tool` \"discover_routes\") and in compose_route, \
+             which joins stretches in running order where each meets the next (as \
+             `connects_to` lists). No weather is included; get_weather_forecast has the \
+             forecast for a place and hour.",
             schema,
             annotations("Discover routes", Effect::ReadOnly, Reach::OpenWorld),
         ))

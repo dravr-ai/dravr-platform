@@ -142,14 +142,23 @@ fn input_schema() -> pierre_mcp_schema::JsonSchema {
     );
     properties.insert(
         "sport_type".to_owned(),
-        list_property("Sports, e.g. TrailRunning."),
+        list_property("Sport types, e.g. Run, TrailRun; an unknown one is refused."),
     );
     properties.insert(
         "sport_family".to_owned(),
-        list_property("running, cycling, swimming, other."),
+        list_property("running, cycling, swimming, other; every sub-type, for a discipline total."),
     );
-    properties.insert("place_id".to_owned(), list_property("Place ids."));
-    properties.insert("name_contains".to_owned(), property("string", "Name text."));
+    properties.insert(
+        "place_id".to_owned(),
+        list_property("Place ids, from an activity's `place.id`."),
+    );
+    properties.insert(
+        "name_contains".to_owned(),
+        property(
+            "string",
+            "Text in the activity name; case and accents ignored.",
+        ),
+    );
     properties.insert(
         "min_distance_km".to_owned(),
         property("number", "Least km."),
@@ -157,9 +166,9 @@ fn input_schema() -> pierre_mcp_schema::JsonSchema {
     properties.insert("max_distance_km".to_owned(), property("number", "Most km."));
     properties.insert(
         "has_segment".to_owned(),
-        property("string", "Segment id/name."),
+        property("string", "Segment id or part of its name."),
     );
-    properties.insert("gear".to_owned(), property("string", "Gear id/name."));
+    properties.insert("gear".to_owned(), property("string", "Gear id or part of its name, as the provider recorded it on the workout; pair mileage stays with the gear ledger."));
     properties.insert(
         "workout_type".to_owned(),
         list_property(&format!("{}.", askable_tag_names().join(", "))),
@@ -167,15 +176,18 @@ fn input_schema() -> pierre_mcp_schema::JsonSchema {
     properties.insert("trainer".to_owned(), property("boolean", "Indoor trainer."));
     properties.insert(
         "provider".to_owned(),
-        property("string", "One source only."),
+        property(
+            "string",
+            "Only this source's copies, e.g. strava or upload; omit for every source merged.",
+        ),
     );
     properties.insert(
         "group_by".to_owned(),
-        list_property("Up to 2 of year, month, week, sport_type, sport_family, place, gear."),
+        list_property("Up to 2 of year, month, week, sport_type, sport_family, place, gear (2 = cross-tab); 200 largest groups, a missing key groups as \"unknown\". A place group with no label is one the athlete has not named."),
     );
     properties.insert(
         "metrics".to_owned(),
-        list_property("count, distance_km, moving_time_s, elapsed_time_s, elevation_m, avg_hr."),
+        list_property("Default count, distance_km, elapsed_time_s, elevation_m; also moving_time_s, avg_hr (moving-time weighted), each with its session count."),
     );
     properties.insert("format".to_owned(), format_property());
     object_schema(properties, None)
@@ -191,9 +203,10 @@ impl McpTool<dyn ToolRuntime> for QueryActivitiesTool {
     fn definition(&self) -> Tool {
         answers_with::<Formatted<QueryAnswer>>(tool_definition(
             "query_activities",
-            "Count and sum workouts over any period, every source merged; for every count, \
-             total or breakdown. Read coverage before quoting; unknown is never a no. If a \
-             figure is disputed, call again and say which filter changed.",
+            "Count and sum workouts over any period, every source merged (two sources' copies \
+             count once), with optional filters and breakdowns. `coverage` states what each \
+             figure covers. `unknown.<field>` counts workouts lacking that field: they are \
+             unknown, not a no. Each reply's `applied` block lists the filters it used.",
             input_schema(),
             annotations("Query activities", Effect::ReadOnly, Reach::AthleteAccount),
         ))

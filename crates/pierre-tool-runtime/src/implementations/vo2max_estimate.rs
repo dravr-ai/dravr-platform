@@ -751,7 +751,7 @@ impl McpTool<dyn ToolRuntime> for EstimateVo2maxTool {
         };
         answers_with::<EstimateVo2maxResult>(tool_definition(
             "estimate_vo2max",
-            "Estimate VO2max (ml/kg/min) or VDOT from a field test, race or known VDOT the athlete reports (see `method`), e.g. 'I ran 2.8 km in 12 minutes'. Weight, age and heart rates default to stored data, named in the result. Estimates only: save with set_physiology once confirmed (`to_store`).",
+            "Estimate VO2max (ml/kg/min) or VDOT from a field test, race or known VDOT the athlete reports (see `method`), e.g. 'I ran 2.8 km in 12 minutes'. A race or a known VDOT gives a VDOT, never a VO2max; the Cooper test gives both. Weight, age and heart rates come from the athlete's stored data when not given, and the result names each one it defaulted and where it came from. It only estimates and saves nothing.",
             schema,
             annotations("Estimate VO2max", Effect::ReadOnly, Reach::Internal),
         ))

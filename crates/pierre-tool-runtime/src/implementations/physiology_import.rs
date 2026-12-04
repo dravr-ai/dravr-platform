@@ -461,15 +461,12 @@ impl McpTool<dyn ToolRuntime> for ImportProviderThresholdsTool {
             "import_provider_thresholds",
             "Import the athlete's FTP, lactate threshold heart rate, max heart rate and \
              threshold pace from their Intervals.icu sport settings, through their own \
-             connection or the human coach's link they confirmed. Call it when the athlete asks \
-             to bring their thresholds over from Intervals.icu. A threshold is filled only when \
-             the profile has none or holds Intervals.icu's earlier value; one the athlete set is \
-             never replaced (kept_yours, with both numbers — adopting Intervals.icu's is the \
-             athlete's call, via set_physiology). Out-of-range values are skipped with the \
-             reason; W′ is never imported (a different model). Quote an imported value as \
-             Intervals.icu's estimate ('intervals.icu has your FTP at 285 W'), never as a \
-             measurement. Sex is recorded only when Intervals.icu reports one and the profile \
-             holds none (sex_recorded). Report only what the result contains.",
+             connection or a human coach's link they confirmed. A threshold is filled only \
+             when the profile has none or holds Intervals.icu's earlier value; one the athlete \
+             set is kept (kept_yours, with both numbers; set_physiology replaces it). An \
+             imported value is Intervals.icu's estimate, not a measurement. Out-of-range \
+             values are skipped with the reason; W′ is not imported. Sex is recorded only when \
+             Intervals.icu reports one and the profile holds none (sex_recorded).",
             schema,
             // A second import of unchanged settings writes nothing.
             annotations(

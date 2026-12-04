@@ -622,7 +622,7 @@ impl McpTool<dyn ToolRuntime> for GetGroupMemberActivitiesTool {
             PropertySchema {
                 property_type: "integer".to_owned(),
                 description: Some(
-                    "Unix epoch-second lower bound; pair with `before` for a specific past \
+                    "Unix epoch-second lower bound; with `before`, bounds a specific past \
                      race or date range."
                         .to_owned(),
                 ),
@@ -650,12 +650,11 @@ impl McpTool<dyn ToolRuntime> for GetGroupMemberActivitiesTool {
 
         answers_with::<GroupMemberActivitiesResult>(task_capable(tool_definition(
             "get_group_member_activities",
-            "Fetch a CONSENTING group member's recent or past activities. In a group chat this is \
-             how you read a peer's data: `get_activities` there returns YOUR own data, never a \
-             peer's. Returns an error (not data), whose `reason` says why, if the member \
-             has not shared their data with you: with the group via `/group consent yes`, or \
-             with you as the group's coach (joining grants it, `/group consent coach no` \
-             revokes it).",
+            "Fetch a consenting group member's recent or past activities: a peer's data, \
+             where get_activities returns only the caller's own. Returns an error (not data), \
+             whose `reason` says why, if the member has not shared their data with you: with \
+             the group via `/group consent yes`, or with you as the group's coach (joining \
+             grants it, `/group consent coach no` revokes it).",
             schema,
             annotations(
                 "Get group member activities",

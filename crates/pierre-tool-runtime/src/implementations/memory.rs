@@ -365,7 +365,7 @@ impl McpTool<dyn ToolRuntime> for RecallUserMemoryTool {
         let schema = object_schema(properties, None);
         answers_with::<RecallUserMemoryResult>(tool_definition(
             "recall_user_memory",
-            "Retrieve the facts remembered about the user, most recently updated first. Use it to confirm what you already know before answering.",
+            "Retrieve the facts remembered about the user, most recently updated first. Medical answers are returned only inside Dravr's own app.",
             schema,
             annotations("Recall user memory", Effect::ReadOnly, Reach::Internal),
         ))

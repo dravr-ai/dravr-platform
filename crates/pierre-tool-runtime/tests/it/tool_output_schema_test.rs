@@ -4237,9 +4237,10 @@ fn the_forecast_takes_meteos_input_schema() {
         "bug: each of timestamps is an RFC 3339 instant"
     );
     assert!(
-        tool.description
-            .contains("one call with every session's hour"),
-        "bug: the description must ask for one call per plan: {}",
+        tool.description.contains(&format!(
+            "`timestamps` answers up to {MAX_TIMESTAMPS} instants at one location in a single call"
+        )),
+        "bug: the description states that one call answers a whole plan: {}",
         tool.description
     );
     assert!(schema.get("oneOf").is_none() && schema.get("anyOf").is_none());
@@ -4257,7 +4258,7 @@ fn the_forecast_takes_meteos_input_schema() {
     );
     assert_eq!(
         schema["properties"]["latitude"]["description"],
-        "Decimal degrees, north-positive. Give with longitude, or give place instead"
+        "Decimal degrees, north-positive; paired with longitude. When both coordinates are given, place is ignored."
     );
     assert!(
         tool.description

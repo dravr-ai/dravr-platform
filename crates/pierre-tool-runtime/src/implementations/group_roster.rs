@@ -550,14 +550,14 @@ impl McpTool<dyn ToolRuntime> for GetRosterOverviewTool {
 
         answers_with::<RosterOverviewResult>(task_capable(tool_definition(
             "get_roster_overview",
-            "Review the athletes you COACH across your groups in one call: who trained this week, \
-             who has gone quiet, weekly volume, fitness and form, recent sessions and broken \
-             sources. Only athletes whose `status` is `shared` carry `training`; \
+            "Review the athletes you coach across your groups in one call: who trained this \
+             week, who has gone quiet, weekly volume, fitness and form, recent sessions and \
+             broken sources. Only athletes whose `status` is `shared` carry `training`; \
              `no_coach_consent` means they stopped sharing with you (they can share again with \
-             `/group consent coach yes`) — never infer their numbers. In a group's room it \
-             covers that group only. Outside AI tools see opted-in members; `note` counts \
-             the rest. Use `get_group_member_activities` for one athlete's full session \
-             history, and `get_provider_roster` for your coaching platform's roster.",
+             `/group consent coach yes`) and carries no figures. In a group's room it covers \
+             that group only. Outside AI tools see opted-in members; `note` counts the rest. \
+             One athlete's full session history is not included; get_group_member_activities \
+             returns it.",
             schema,
             annotations(
                 "Get roster overview",

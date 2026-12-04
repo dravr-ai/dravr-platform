@@ -218,15 +218,13 @@ impl McpTool<dyn ToolRuntime> for ExportDossierTool {
         };
         answers_with::<DossierExport>(tool_definition(
             "export_dossier",
-            "Export the athlete's Endurance dossier — physiological profile (VO2max, FTP, \
-             threshold pace, fitness level, critical power, W′, critical speed, D′), HR + \
-             power zones, goals and nutrition slots; an empty slot is `null`. Critical \
-             power, W′, critical speed and D′ each carry `kind` (measured or estimated) and \
-             `origin`: quote an estimated value as an estimate attributed to its origin \
-             ('Vekta estimates your CP at 312 W'), never as a measurement. An FTP, threshold \
-             or max heart rate, or threshold pace named in `threshold_provenance` with its \
-             origin came from a provider: quote it as that provider's estimate ('intervals.icu \
-             has your FTP at 285 W'); one not named there is the athlete's own.",
+            "Export the athlete's Endurance dossier: physiological profile (VO2max, FTP, \
+             threshold pace, fitness level, critical power, W′, critical speed, D′), HR and \
+             power zones, goals and nutrition slots; an empty slot is `null`. Critical power, \
+             W′, critical speed and D′ each carry `kind` (measured or estimated) and `origin`. \
+             An FTP, threshold or max heart rate, or threshold pace named in \
+             `threshold_provenance` came from that provider; one not named there is the \
+             athlete's own.",
             schema,
             annotations("Export athlete dossier", Effect::ReadOnly, Reach::Internal),
         ))

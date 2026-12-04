@@ -134,7 +134,7 @@ impl McpTool<dyn ToolRuntime> for RefreshProviderDataTool {
                 property_type: "boolean".to_owned(),
                 description: Some(
                     "true waits for the sync to finish; false (default) starts it in the \
-                     background and returns at once. Use true when you need fresh data to answer."
+                     background and returns at once."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -144,8 +144,7 @@ impl McpTool<dyn ToolRuntime> for RefreshProviderDataTool {
         let schema = object_schema(properties, None);
         answers_with::<RefreshProviderDataResult>(tool_definition(
             "refresh_provider_data",
-            "Trigger a data refresh from a connected fitness provider when the user's data seems \
-             outdated, recent activities are missing, or they ask for a sync.",
+            "Trigger a data refresh from a connected fitness provider.",
             schema,
             annotations(
                 "Refresh provider data",
@@ -279,8 +278,8 @@ impl McpTool<dyn ToolRuntime> for GetDataFreshnessTool {
         };
         answers_with::<DataFreshnessResult>(tool_definition(
             "get_data_freshness",
-            "Check how fresh the user's data is per connected provider (last sync time, \
-             freshness level), to decide whether to refresh before a data-dependent answer.",
+            "Report how fresh the user's data is per connected provider: last sync time and \
+             freshness level.",
             schema,
             annotations("Get data freshness", Effect::ReadOnly, Reach::Internal),
         ))

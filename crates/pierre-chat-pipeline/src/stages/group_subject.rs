@@ -266,7 +266,9 @@ impl CoachSeat {
              numbers as an athlete's, and never coach them on their own training here. If \
              they ask about their own training, tell them to ask in their own conversation \
              with Dravr, or in a group where they train as an athlete. To read an athlete's \
-             data, call get_group_member_activities with that athlete's name. {roster}"
+             data, call get_group_member_activities with that athlete's name. For whether \
+             an athlete has a published plan, call get_group_member_plan_status and relay \
+             its where_to_read: never recite the plan's weeks here. {roster}"
         )
     }
 }

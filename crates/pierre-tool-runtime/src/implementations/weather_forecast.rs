@@ -217,7 +217,7 @@ impl McpTool<dyn ToolRuntime> for GetWeatherForecastTool {
             PropertySchema {
                 property_type: "number".to_owned(),
                 description: Some(
-                    "Decimal degrees, north-positive. Give with longitude, or give place instead"
+                    "Decimal degrees, north-positive; paired with longitude. When both coordinates are given, place is ignored."
                         .to_owned(),
                 ),
                 minimum: Some(-90.0),
@@ -230,7 +230,7 @@ impl McpTool<dyn ToolRuntime> for GetWeatherForecastTool {
             PropertySchema {
                 property_type: "number".to_owned(),
                 description: Some(
-                    "Decimal degrees, east-positive. Give with latitude, or give place instead"
+                    "Decimal degrees, east-positive; paired with latitude. When both coordinates are given, place is ignored."
                         .to_owned(),
                 ),
                 minimum: Some(-180.0),
@@ -252,8 +252,8 @@ impl McpTool<dyn ToolRuntime> for GetWeatherForecastTool {
             PropertySchema {
                 property_type: "array".to_owned(),
                 description: Some(
-                    "Several RFC 3339 instants at the same location, answered in one call — \
-                     every session of a plan. Give this or timestamp, not both"
+                    "Several RFC 3339 instants at the same location, answered in one call; \
+                     exclusive with timestamp."
                         .to_owned(),
                 ),
                 items: Some(Box::new(PropertySchema {
@@ -306,13 +306,12 @@ impl McpTool<dyn ToolRuntime> for GetWeatherForecastTool {
             "get_weather_forecast",
             &format!(
                 "Forecast weather (temperature, humidity, wind, conditions) for the hour of a \
-                 timestamp up to about 16 days ahead. Call it for every outdoor session you \
-                 plan, a route included, at the session's hour; for a plan, one call with every \
-                 session's hour in timestamps (up to {MAX_TIMESTAMPS}). Give the location as \
-                 latitude and longitude, or as a place name (optionally narrowed by \
+                 timestamp up to about 16 days ahead; `timestamps` answers up to \
+                 {MAX_TIMESTAMPS} instants at one location in a single call. The location is \
+                 latitude and longitude, or a place name (optionally narrowed by \
                  country_code). For a place, the output names the town used and says when an \
-                 ambiguous name took the top-ranked match. Omit the location for the athlete's \
-                 most frequent training place (Dravr's own app and chats only). The output \
+                 ambiguous name took the top-ranked match. With no location, it uses the \
+                 athlete's most frequent training place (Dravr's own app and chats only). The output \
                  carries that day's sunrise and sunset, on the athlete's clock, for each hour."
             ),
             schema,

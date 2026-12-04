@@ -52,6 +52,25 @@
 # instead of quietly shrinking its coverage. And it refuses a tool whose segment
 # builds a `PropertySchema {` yet yields no property name: a schema written in a
 # shape neither property regex knows would otherwise read as declaring nothing.
+#
+# THE TUPLE LIST
+#
+# A tool with many flat properties may declare them as rows of one array and
+# insert each in a loop, set_physiology's shape:
+#
+#     for (name, property_type, description) in [
+#         ("ftp_watts", "integer", "..."),
+#         ("sex", "string", "..."),
+#     ] {
+#         properties.insert(name.to_owned(), PropertySchema { ... });
+#     }
+#
+# Neither literal regex sees those names: the insert takes a binding, not a
+# literal. Before this was read, a tool written that way read as declaring only
+# its literal inserts, so an overlay on one of its rows (set_physiology.sex)
+# failed Check 7 as a dead parameter. `_tuple_list_properties` reads the first
+# string of every row, and only when the loop's body inserts the loop's first
+# binding, so an unrelated `for (a, b) in [...]` declares nothing.
 
 import glob
 import os
@@ -61,6 +80,8 @@ TOOL_DEF = re.compile(r'tool_definition\(\s*\n?\s*"([a-z0-9_]+)"')
 TOOL_DEF_ANY = re.compile(r"tool_definition\(")
 PROP_INSERT = re.compile(r'properties\.insert\(\s*\n?\s*"([a-z0-9_]+)"')
 PROP_TUPLE = re.compile(r'\(\s*"([a-z0-9_]+)"\.to_owned\(\)\s*,\s*PropertySchema')
+TUPLE_LOOP = re.compile(r"for\s*\(\s*([a-z_][a-z0-9_]*)\s*,[^)]*\)\s*in\s*\[")
+TUPLE_ROW = re.compile(r'\(\s*"([a-z0-9_]+)"\s*,')
 REQUIRED_VEC = re.compile(r"Some\(vec!\[(.*?)\]\)", re.S)
 STRING_LIT = re.compile(r'"([a-z0-9_]+)"')
 
@@ -105,6 +126,49 @@ def _module_of(path):
     if base in ("mod.rs", "inner.rs") or parent not in ("", "src"):
         return d
     return path
+
+
+def _closing_bracket(src, start):
+    """The offset of the `]` closing the `[` at `start`, skipping string literals."""
+    depth = 0
+    i = start
+    while i < len(src):
+        c = src[i]
+        if c == '"':
+            i += 1
+            while i < len(src) and src[i] != '"':
+                i += 2 if src[i] == "\\" else 1
+        elif c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _tuple_list_properties(segment):
+    """Property names declared as rows of a `for (name, ..) in [..]` loop.
+
+    A row counts only when the loop body inserts the loop's first binding as a
+    property name (`properties.insert(name.to_owned(), ..)`), which is what makes
+    the row's first string a declared property rather than any tuple's.
+    """
+    names = set()
+    for loop in TUPLE_LOOP.finditer(segment):
+        binding = loop.group(1)
+        close = _closing_bracket(segment, loop.end() - 1)
+        if close < 0:
+            continue
+        body = segment[close : close + 400]
+        inserts = re.search(
+            r"properties\.insert\(\s*" + re.escape(binding) + r"\.(?:to_owned|to_string|into)\(\)",
+            body,
+        )
+        if inserts:
+            names |= set(TUPLE_ROW.findall(segment[loop.end() : close]))
+    return names
 
 
 def _line_of(src, offset):
@@ -193,6 +257,7 @@ def scan(pattern="crates/**/*.rs", skip_tests=True):
             )
             entry["properties"] |= set(PROP_INSERT.findall(before))
             entry["properties"] |= set(PROP_TUPLE.findall(before))
+            entry["properties"] |= _tuple_list_properties(before)
             # The premise: a schema this tool builds is one the scan reads. A
             # PropertySchema built in a shape neither regex knows reads as a
             # tool declaring nothing, and every overlay parameter as dead.

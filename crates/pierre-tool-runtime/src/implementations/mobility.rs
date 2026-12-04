@@ -1037,7 +1037,7 @@ impl McpTool<dyn ToolRuntime> for SuggestYogaSequenceTool {
 
         answers_with::<SuggestYogaSequenceResult>(tool_definition(
             "suggest_yoga_sequence",
-            "Create a recovery yoga sequence for a `purpose`, fitted to the target duration.",
+            "Create a recovery yoga sequence for a `purpose`, filled to the target duration as far as its poses reach; `guidance` says when it runs short.",
             schema,
             annotations("Suggest yoga sequence", Effect::ReadOnly, Reach::Internal),
         ))

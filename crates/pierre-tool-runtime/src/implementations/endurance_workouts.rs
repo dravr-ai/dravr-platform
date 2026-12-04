@@ -491,7 +491,7 @@ impl McpTool<dyn ToolRuntime> for ListWorkoutTemplatesTool {
             "List the workout template bank by what a session is for. Each \
              template has a purpose ({}), the phases it fits, the readiness level \
              it needs, its sports, evidence tier, and parameter ranges with \
-             defaults you fill in for the athlete. The athlete's own saved \
+             their defaults. The athlete's own saved \
              sessions follow the bank. detail = full returns the steps and target \
              zones.",
             vocabulary(WorkoutPurpose::ALL, WorkoutPurpose::as_str)
@@ -591,7 +591,7 @@ fn session_schema() -> PropertySchema {
         "name".to_owned(),
         PropertySchema {
             property_type: "string".to_owned(),
-            description: Some("Session name as you state it to the athlete.".to_owned()),
+            description: Some("Session name, as the athlete's calendar entry shows it.".to_owned()),
             ..Default::default()
         },
     );
@@ -665,9 +665,9 @@ impl McpTool<dyn ToolRuntime> for PrescribeWorkoutTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "A stored template's slug: from the workout bank \
-                     (list_workout_templates) or a session you prescribed this athlete \
-                     before. Use `session` for anything new."
+                    "A stored template's slug: from the workout bank (list_workout_templates) \
+                     or a session prescribed to this athlete before; `session` carries \
+                     anything else."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -729,16 +729,11 @@ impl McpTool<dyn ToolRuntime> for PrescribeWorkoutTool {
         let schema = object_schema(properties, Some(vec!["date".to_owned()]));
         answers_with::<PrescribeWorkoutResult>(tool_definition(
             "prescribe_workout",
-            "Write one workout onto the athlete's calendar provider (Intervals.icu, \
-             Wahoo or Garmin) for a date and record it; needs a connected \
-             provider that writes a training calendar. Pass EITHER template_slug OR \
-             session. Every call \
-             adds a new calendar entry unless replaces names a prescription_id (from \
-             an earlier call or get_training_plan's calendar block), which changes \
-             that entry in place on its own provider; withdraw_prescribed_workout \
-             removes one. In Dravr's app or channels a group's human coach can prescribe for a \
-             consenting athlete through their Intervals.icu link once they allow calendar \
-             writes on it; elsewhere a prescription is the caller's own.",
+            "Write one workout onto the athlete's calendar provider (Intervals.icu, Wahoo or \
+             Garmin) for a date and record it; needs a connected provider that writes a \
+             training calendar. Takes either template_slug or session. A call adds a new \
+             calendar entry unless replaces names a prescription_id, which changes that entry \
+             in place on its own provider.",
             schema,
             annotations(
                 "Prescribe workout",
@@ -1026,12 +1021,9 @@ impl McpTool<dyn ToolRuntime> for WithdrawPrescribedWorkoutTool {
         let schema = object_schema(properties, Some(vec!["prescription_id".to_owned()]));
         answers_with::<WithdrawWorkoutResult>(tool_definition(
             "withdraw_prescribed_workout",
-            "Remove a workout prescribe_workout wrote to the athlete's calendar \
-             provider and mark the prescription withdrawn. Only for single \
-             prescriptions: an entry the training plan put there is removed by \
-             adjusting the plan — save_training_plan, or a coach's \
-             publish_training_plan, updates the calendar. A coach withdraws for an athlete where \
-             prescribe_workout lets them prescribe.",
+            "Remove a workout prescribe_workout wrote to the athlete's calendar provider and \
+             mark the prescription withdrawn. Single prescriptions only: an entry the training \
+             plan put there follows the plan.",
             schema,
             annotations(
                 "Withdraw prescribed workout",

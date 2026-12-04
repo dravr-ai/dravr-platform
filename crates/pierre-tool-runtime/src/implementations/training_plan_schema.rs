@@ -38,7 +38,7 @@ pub(super) fn string_prop(description: &str) -> PropertySchema {
 pub(super) fn athlete_prop() -> PropertySchema {
     string_prop(
         "Roster display name of a consenting athlete whose plan this is. Only a human coach of \
-         their group may set it, from a direct chat in Dravr — never in a room. Defaults to the \
+         their group may set it, from a direct chat in Dravr, not in a room. Defaults to the \
          athlete of the coach's one-athlete thread.",
     )
 }
@@ -49,8 +49,8 @@ pub(super) fn replace_season_prop() -> PropertySchema {
     PropertySchema {
         property_type: "boolean".to_owned(),
         description: Some(
-            "True only when the athlete asked you to re-lay or change the outline of a season \
-             another agent laid; read only with an outline."
+            "True re-lays or changes the outline of a season another agent laid; read only \
+             with an outline."
                 .to_owned(),
         ),
         ..Default::default()
@@ -146,7 +146,7 @@ fn tid_target_schema() -> PropertySchema {
     p.insert("z2".to_owned(), share_schema("Between LT1 and LT2."));
     p.insert("z3".to_owned(), share_schema("Above LT2."));
     object_prop(
-        "Shares of training time the phase aims for. Give it when the plan runs on a catalogue flavour; omit otherwise.",
+        "Shares of training time the phase aims for, on a plan that runs on a catalogue flavour.",
         p,
         vec!["z1".to_owned(), "z2".to_owned(), "z3".to_owned()],
     )
@@ -172,7 +172,7 @@ fn phase_schema() -> PropertySchema {
     );
     p.insert(
         "intent".to_owned(),
-        string_prop("What this phase is for THIS athlete, in coach voice."),
+        string_prop("What this phase is for, written for this athlete."),
     );
     p.insert(
         "target_hours".to_owned(),
@@ -246,7 +246,7 @@ fn flavour_schema() -> PropertySchema {
         "verdict".to_owned(),
         PropertySchema {
             property_type: "object".to_owned(),
-            description: Some("recommend_plan_flavour's `verdict`, verbatim, when it ran. A rule selection must be its first-ranked flavour.".to_owned()),
+            description: Some("recommend_plan_flavour's `verdict`, verbatim, when it ran. A rule selection that is not its first-ranked flavour is refused.".to_owned()),
             ..Default::default()
         },
     );
@@ -300,17 +300,18 @@ pub(super) fn template_params_schema() -> PropertySchema {
 
 /// Schema for a day's fuelling prescription.
 ///
-/// Sodium is optional: an agent with no sweat estimate should omit it rather
-/// than invent one, and the athlete reads it as an estimated loss. The whole
-/// object is refused for an athlete with a medical flag on file
-/// (`pierre_services::plan_fueling`), and the description says so, so the
-/// agent writes that athlete's fuelling in words the first time.
+/// Sodium is optional and described as what it is, an estimated loss from a
+/// sweat measurement. The whole object is refused for an athlete with a
+/// medical flag on file, and outside Dravr's own surfaces for every athlete
+/// (`pierre_services::plan_fueling`); the description states both refusals
+/// as facts. The rule to write that fuelling in words instead lives in the
+/// in-app prompts, not here (carnet#1996).
 fn fueling_schema() -> PropertySchema {
     let mut p = HashMap::new();
     p.insert(
         "carbs_g_per_h".to_owned(),
         number_prop(
-            "Carbohydrate in g per hour. Above 60 g/h needs multiple transportable carbohydrates: state carb_source.",
+            "Carbohydrate in g per hour. Above 60 g/h takes multiple transportable carbohydrates, which carb_source names.",
         ),
     );
     p.insert(
@@ -320,15 +321,17 @@ fn fueling_schema() -> PropertySchema {
     p.insert(
         "sodium_mg_per_h".to_owned(),
         number_prop(
-            "ESTIMATED sodium LOSS in mg per hour, not a required intake. Give it only when a sweat measurement backs it; never guess.",
+            "ESTIMATED sodium LOSS in mg per hour from a sweat measurement, not a required intake.",
         ),
     );
     p.insert(
         "carb_source".to_owned(),
-        string_prop("e.g. 'glucose:fructose 1:0.8'. Give it for any rate above 60 g/h."),
+        string_prop(
+            "The carbohydrate mix, e.g. 'glucose:fructose 1:0.8', for a rate above 60 g/h.",
+        ),
     );
     object_prop(
-        "In-session intake, for any session long enough to need fuelling. For an athlete with a medical/PAR-Q flag on file, omit it (a save carrying it is refused): their clinician sets amounts, so describe fuelling in the workout in words — what and when, no amounts.",
+        "In-session intake, for any session long enough to need fuelling. A save carrying it is refused for an athlete with a medical/PAR-Q flag on file, whose clinician sets the amounts, and for every athlete outside Dravr's own apps and channels.",
         p,
         vec!["carbs_g_per_h".to_owned(), "fluid_ml_per_h".to_owned()],
     )
@@ -343,7 +346,7 @@ fn day_schema() -> PropertySchema {
     );
     p.insert(
         "workout".to_owned(),
-        string_prop("What to do, in coach voice."),
+        string_prop("What the athlete does in the session."),
     );
     p.insert(
         "duration_min".to_owned(),
@@ -354,20 +357,22 @@ fn day_schema() -> PropertySchema {
     p.insert(
         "intensity".to_owned(),
         string_prop(
-            "Intensity RELATIVE to thresholds ('Z2', 'tempo', '88-93% FTP'), never absolute watts. With steps, the day's summary label.",
+            "Intensity RELATIVE to thresholds ('Z2', 'tempo', '88-93% FTP'), not absolute watts. With steps, the day's summary label.",
         ),
     );
     p.insert(
         "steps".to_owned(),
         array_prop(
-            "The session's steps in order, same shape as prescribe_workout's session.structure. Give them for any day with interval structure (warm-up, work, recovery, cool-down; repeat on the work and recovery steps): that puts workout-builder steps and a planned load on the athlete's calendar, where prose alone arrives as a timed entry. Omit for a steady day.",
+            "The session's steps in order, same shape as prescribe_workout's session.structure, for a day with interval structure (warm-up, work, recovery, cool-down; repeat on the work and recovery steps). Steps put workout-builder steps and a planned load on the athlete's calendar; a day without them arrives there as a timed entry.",
             step_schema(),
         ),
     );
     p.insert("fueling".to_owned(), fueling_schema());
     p.insert(
         "template_slug".to_owned(),
-        string_prop("The catalogue template this day instantiates (a list_workout_templates slug). Give it for every quality session built from the bank."),
+        string_prop(
+            "The catalogue template this day instantiates (a list_workout_templates slug).",
+        ),
     );
     p.insert(
         "template_preset".to_owned(),
@@ -439,7 +444,7 @@ pub(super) fn outline_schema() -> PropertySchema {
 /// Schema for the `weeks` half of the save payload.
 pub(super) fn weeks_schema() -> PropertySchema {
     array_prop(
-        "Day-by-day weeks: every week when the athlete asks to see the whole plan, only the changed week for an adjustment ('move Tuesday to Wednesday').",
+        "Day-by-day weeks; an adjustment ('move Tuesday to Wednesday') carries only the changed weeks.",
         week_schema(),
     )
 }

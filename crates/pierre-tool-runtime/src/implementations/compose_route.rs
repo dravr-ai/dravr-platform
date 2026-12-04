@@ -127,19 +127,13 @@ impl McpTool<dyn ToolRuntime> for ComposeRouteTool {
         answers_with::<ComposeRouteResult>(tool_definition(
             "compose_route",
             &format!(
-                "Join stretches found by discover_routes into one itinerary, measured along one \
-             line. Call it when the session you propose runs along more than one discovered \
-             route, or comes back the way it went. Stretches join only where they meet on the \
-             ground, within {JOIN_TOLERANCE_METERS:.0} m: each must meet the next, as a \
-             route's `connects_to` lists. A wider gap is refused, never bridged; the refusal \
-             names the two that do not meet: drop one, reorder, or insert a stretch joining \
-             them — never propose a refused itinerary anyway. Quote the returned \
-             `distance_meters`, never a sum of the stretches. To show the itinerary, name the \
-             returned `route_ref` in a `dravr-viz` route block with `source_tool` \
-             \"compose_route\" — never write coordinates. An unknown or expired route_ref \
-             (kept 24 hours) means calling discover_routes again. Elevation and surface are \
-             unknown: never describe the itinerary as flat or hilly on the strength of this \
-             tool."
+                "Join stretches found by discover_routes into one itinerary, measured along \
+                 one line, optionally back the way it went. Stretches join only where they \
+                 meet on the ground, within {JOIN_TOLERANCE_METERS:.0} m, as a route's \
+                 `connects_to` lists. A wider gap is refused and the refusal names the two \
+                 that do not meet. `distance_meters` is the itinerary's measured length, \
+                 `route_ref` names it. A route_ref is kept 24 hours. Elevation and surface \
+                 are not known to this tool."
             ),
             schema,
             annotations("Compose route", Effect::ReadOnly, Reach::Internal),

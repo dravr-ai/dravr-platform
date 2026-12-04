@@ -109,8 +109,8 @@ impl McpTool<dyn ToolRuntime> for AnalyzeSleepQualityTool {
         let schema = object_schema_with_format(properties, None);
         answers_with::<Formatted<SleepQualityResult>>(tool_definition(
             "analyze_sleep_quality",
-            "Analyze last night's sleep into quality scores and insights, from synced nights \
-             (WHOOP, Garmin, intervals.icu) or manual `sleep_data`.",
+            "Analyze last night's sleep into quality scores and insights, from the athlete's \
+             synced nights or manual `sleep_data`.",
             schema,
             annotations("Analyze sleep quality", Effect::ReadOnly, Reach::Internal),
         ))
@@ -387,8 +387,8 @@ impl McpTool<dyn ToolRuntime> for TrackSleepTrendsTool {
         let schema = object_schema_with_format(properties, None);
         answers_with::<Formatted<SleepTrendsResult>>(tool_definition(
             "track_sleep_trends",
-            "Analyze sleep trends over `days` from synced nights (WHOOP, Garmin, intervals.icu) \
-             or manual `sleep_history`. Needs at least 7 nights.",
+            "Analyze sleep trends over `days` from the athlete's synced nights or manual \
+             `sleep_history`. Needs at least 7 nights.",
             schema,
             annotations("Track sleep trends", Effect::ReadOnly, Reach::Internal),
         ))

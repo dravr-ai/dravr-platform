@@ -714,8 +714,8 @@ impl McpTool<dyn ToolRuntime> for GetRoutineFindingsTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "Read runs after this RFC 3339 instant, for example 2026-12-01T07:00:00Z. \
-                     Omit for the last 24 hours; at most 7 days back."
+                    "Runs after this RFC 3339 instant, for example 2026-12-01T07:00:00Z; \
+                     default the last 24 hours, at most 7 days back."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -724,12 +724,12 @@ impl McpTool<dyn ToolRuntime> for GetRoutineFindingsTool {
         let schema = object_schema(properties, None);
         answers_with::<RoutineFindingsResult>(tool_definition(
             "get_routine_findings",
-            "What this person's routines did since `since` (default the last 24 hours, at most \
-             7 days): each run and whether it posted in Dravr and, for a human coach, the \
-             athletes their morning brief listed and the reason. Dravr keeps no cursor: pass \
-             the `until` of your last call as the next `since`. A finding carries the reason, \
-             not the figures; read the athlete's training with the other tools. `left_out` \
-             counts athletes not covered: never infer who or why.",
+            "What this person's routines did since `since` (default the last 24 hours, at \
+             most 7 days): each run and whether it posted in Dravr and, for a human coach, the \
+             athletes their morning brief listed and the reason. Dravr keeps no cursor; a \
+             reply's `until` is the `since` value that continues from where that read ended. A \
+             finding carries the reason, not the figures. `left_out` counts athletes not \
+             covered, without naming them or the reason.",
             schema,
             annotations("Get routine findings", Effect::ReadOnly, Reach::Internal),
         ))

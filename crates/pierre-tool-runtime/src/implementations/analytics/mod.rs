@@ -285,10 +285,9 @@ impl McpTool<dyn ToolRuntime> for CalculateFitnessScoreTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "Window scored: 'month' (30 days, the default), 'quarter' (90), 'year' (365) \
-                     or 'all_time'. Set it to the period the athlete named; the default cannot \
-                     answer a question about three months or a season. The trend compares it \
-                     with the window of equal length before it; 'all_time' has none."
+                    "Window scored: 'month' (30 days, the default), 'quarter' (90), 'year' \
+                     (365) or 'all_time'. The trend compares it with the window of equal \
+                     length before it; 'all_time' has none."
                         .to_owned(),
                 ),
                 ..Default::default()
@@ -361,7 +360,7 @@ impl McpTool<dyn ToolRuntime> for AnalyzeActivityTool {
             PropertySchema {
                 property_type: "string".to_owned(),
                 description: Some(
-                    "ID of the activity to analyze; get IDs from get_activities.".to_owned(),
+                    "ID of the activity to analyze, as get_activities lists it.".to_owned(),
                 ),
                 ..Default::default()
             },
@@ -369,7 +368,7 @@ impl McpTool<dyn ToolRuntime> for AnalyzeActivityTool {
         let schema = object_schema_with_format(properties, Some(vec!["activity_id".to_owned()]));
         answers_with::<Formatted<ActivityIntelligenceResult>>(task_capable(tool_definition(
             "analyze_activity",
-            "Analyze a single activity: a short summary with insights and recommendations drawn from its distance, elevation gain, heart rate and calories, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`.",
+            "Analyze a single activity: a short summary with insights and recommendations drawn from its distance, elevation gain, heart rate and calories, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.",
             schema,
             annotations("Analyze activity", Effect::ReadOnly, Reach::AthleteAccount),
         )))
@@ -473,7 +472,9 @@ impl McpTool<dyn ToolRuntime> for GetActivityIntelligenceTool {
             "get_activity_intelligence",
             "Get insights and recommendations for one activity from its distance, elevation \
              gain, heart rate and calories, with its performance metrics. An ID that is not \
-             found analyzes the most recent activity instead and says so under `auto_selected`.",
+             found analyzes the most recent activity instead and says so under \
+             `auto_selected`. `provider_context`: the provider's zones and best efforts, not \
+             Dravr's.",
             schema,
             annotations(
                 "Get activity insights",

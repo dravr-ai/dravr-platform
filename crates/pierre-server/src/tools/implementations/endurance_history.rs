@@ -331,10 +331,9 @@ impl McpTool<dyn ToolRuntime> for ComputeTrainingHistoryTool {
         answers_with::<ComputeTrainingHistoryResult>(task_capable(tool_definition(
             "compute_training_history",
             "Compute and store the Endurance daily training-state rows that \
-             get_training_history reads — CTL, ATL, TSB (Coggan), acute:chronic load \
-             balance, monotony + strain (Foster), ramp rate and daily TSS load. Use it the \
-             first time, after a long gap in syncs, or when the user asks for a specific \
-             historical window.",
+             get_training_history reads: CTL, ATL, TSB (Coggan), acute:chronic load balance, \
+             monotony and strain (Foster), ramp rate and daily TSS load, over a window of up \
+             to the maximum backfill.",
             schema,
             annotations(
                 "Compute training history",
@@ -390,14 +389,14 @@ impl McpTool<dyn ToolRuntime> for GetTrainingHistoryTool {
         let schema = date_range_schema();
         answers_with::<TrainingHistoryResult>(tool_definition(
             "get_training_history",
-            "Fetch the stored Endurance daily training-state rows, chronological: \
-             CTL/ATL/TSB/ACWR/monotony/strain/ramp_rate/daily_load. Use this BEFORE \
-             prescribing new load, so every numeric claim cites these framework values \
-             (Coggan / Foster). Interpret TSB relative to CTL (form as % of fitness), and \
-             report `acwr` strictly as the magnitude of 7-day load against the 28-day \
-             baseline — a descriptive ratio, not a predictor of harm. Sessions are scored \
-             against the FTP and threshold heart rate saved with set_physiology; a save that \
-             changes either recomputes the rows.",
+            "Fetch the stored Endurance daily training-state rows, chronological: CTL, ATL, \
+             TSB, ACWR, monotony, strain, ramp_rate and daily_load (Coggan, Foster). Each row \
+             carries form as a percentage of the athlete's own CTL with its band. `acwr` is \
+             the magnitude of 7-day load against the 28-day baseline, a descriptive ratio and \
+             not a predictor of harm. Sessions are scored against the saved FTP and threshold \
+             heart rate. A window the stored history cannot warm has no rows: `coverage.note` \
+             says why and what may be cited, and `coverage.pending` holds the history walk \
+             still owed for the missing days.",
             schema,
             annotations(
                 "Get training history",

@@ -758,8 +758,8 @@ pub(super) fn step_schema() -> PropertySchema {
             property_type: "integer".to_owned(),
             description: Some(format!(
                 "Required. How long ONE repetition lasts, in whole seconds, at least 1 and at \
-                 most {MAX_STEP_DURATION_SECONDS}; a distance-based step gives its estimate. \
-                 Never 0."
+                 most {MAX_STEP_DURATION_SECONDS}; for a distance-based step, its estimated \
+                 duration."
             )),
             ..Default::default()
         },
@@ -769,8 +769,10 @@ pub(super) fn step_schema() -> PropertySchema {
         PropertySchema {
             property_type: "string".to_owned(),
             description: Some(format!(
-                "Intensity RELATIVE to the athlete's thresholds. Use {TARGET_VOCABULARY}; \
-                 any other text is rejected. Never absolute watts."
+                "Intensity RELATIVE to the athlete's thresholds, not absolute watts: \
+                 {TARGET_VOCABULARY}. save_training_plan refuses a step whose target is \
+                 outside this grammar; prescribe_workout takes any label, and one its \
+                 calendar cannot resolve arrives there as a timed step carrying the label."
             )),
             ..Default::default()
         },
@@ -814,9 +816,7 @@ pub(super) fn step_schema() -> PropertySchema {
         PropertySchema {
             property_type: "string".to_owned(),
             description: Some(
-                "Coaching cue for this step, in your own voice — it reaches the athlete's \
-                 calendar entry."
-                    .to_owned(),
+                "Coaching cue for this step; it reaches the athlete's calendar entry.".to_owned(),
             ),
             ..Default::default()
         },
@@ -873,7 +873,7 @@ mod tests {
 
         let target = step_field_description("target_zone");
         assert!(target.contains(TARGET_VOCABULARY), "{target}");
-        assert!(target.contains("Never absolute watts"), "{target}");
+        assert!(target.contains("not absolute watts"), "{target}");
 
         let repeat = step_field_description("repeat");
         assert!(repeat.contains(&MAX_STEP_REPEAT.to_string()), "{repeat}");

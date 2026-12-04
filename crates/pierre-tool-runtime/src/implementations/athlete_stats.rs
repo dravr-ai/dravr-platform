@@ -182,7 +182,10 @@ impl McpTool<dyn ToolRuntime> for GetAthleteTool {
         answers_with::<Formatted<GetAthleteResult>>(task_capable(tool_definition(
             "get_athlete",
             "Get the athlete profile a connected provider reports: the provider's athlete ID, \
-             username, first and last name where public, and profile picture.",
+             username, first and last name where public, and profile picture. \
+             `provider_context`: the provider's weight, records, bikes, and shoes when Dravr \
+             has none; `dravr_personal_bests`: Dravr's. Each value belongs to the source it is \
+             listed under.",
             schema,
             annotations(
                 "Get athlete profile",
@@ -423,7 +426,7 @@ impl McpTool<dyn ToolRuntime> for GetStatsTool {
             "provider".to_owned(),
             PropertySchema {
                 property_type: "string".to_owned(),
-                description: Some("One source only.".to_owned()),
+                description: Some("Only this source's copies, e.g. strava or upload; omit for every source merged.".to_owned()),
                 ..Default::default()
             },
         );
@@ -434,9 +437,13 @@ impl McpTool<dyn ToolRuntime> for GetStatsTool {
 
         answers_with::<Formatted<GetStatsResult>>(tool_definition(
             "get_stats",
-            "All-time totals over every source, merged; year_to_date is this calendar year. \
-             Read stats.coverage before quoting. For a period or breakdown, call \
-             query_activities.",
+            "All-time totals over every source the athlete holds, merged (a workout two \
+             sources recorded counts once); `year_to_date` is this calendar year. \
+             `stats.coverage` states what the totals cover; `coverage_by_source` says how far \
+             each source reaches. Over MCP or A2A, an `_unavailable_over_this_interface` note \
+             means workouts were left out and the total is partial. Totals cover all time and \
+             every sport and place; query_activities counts and sums by period, sport, place \
+             or breakdown.",
             schema,
             annotations(
                 "Get activity totals",

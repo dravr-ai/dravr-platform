@@ -584,8 +584,8 @@ pub struct SaveTrainingPlanResult {
     pub weeks: Vec<SavedWeek>,
     /// `true` when the save went into a draft rather than the live plan: a
     /// group's human coach's draft of a coached athlete's plan, which the
-    /// athlete does not see until the coach publishes it with
-    /// `publish_training_plan`, or the athlete's own overlay, where a change
+    /// athlete does not see until the coach publishes it in Dravr, or the
+    /// athlete's own overlay, where a change
     /// nobody asked for waits for them to accept it (carnet#1841). `plan_id`
     /// is then the draft's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

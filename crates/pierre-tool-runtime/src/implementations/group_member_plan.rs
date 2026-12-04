@@ -256,8 +256,9 @@ impl McpTool<dyn ToolRuntime> for GetGroupMemberPlanStatusTool {
 
         answers_with::<GroupMemberPlanStatus>(tool_definition(
             "get_group_member_plan_status",
-            "Whether an athlete you COACH has a published plan: goal race, season, phase, and \
-             `where_to_read`. Never the weeks: relay `where_to_read`.",
+            "Whether an athlete you coach has a published plan: goal race, season, phase, and \
+             `where_to_read`, which says where the plan's weeks can be read. The weeks \
+             themselves are not returned.",
             schema,
             annotations(
                 "Get group member plan status",

@@ -692,17 +692,13 @@ impl McpTool<dyn ToolRuntime> for PushTrainingPlanTool {
         let schema = object_schema(properties, None);
         answers_with::<PushReport>(task_capable(tool_definition(
             "push_training_plan",
-            "Put the athlete's active training plan on their calendar provider (Intervals.icu, \
-             Wahoo or Garmin): creates missing days, updates changed ones, removes dropped ones, \
-             leaves alone any the athlete edited there (Garmin reports no edits). Never touches \
-             dates before today. Call it only on the athlete's yes to sending, or a coach's ask: \
-             a save never sends, and publish_training_plan pushes a coach's publish itself \
-             (its calendar_push says what landed). Needs a saved plan and a connected \
-             calendar-writing provider. In Dravr's app or channels a group's human coach can push a \
-             consenting athlete's plan through their Intervals.icu link: they must allow \
-             calendar writes on it, and Intervals.icu must list the coach as their coach; \
-             elsewhere a push is the caller's own. Only the published plan is pushed, never a coach's \
-             unpublished draft (the reply's unpublished_draft flags one).",
+            "Put the athlete's active training plan on their calendar provider \
+             (Intervals.icu, Wahoo or Garmin), or update it: creates missing days, updates \
+             changed ones, removes dropped ones, leaves alone any the athlete edited there \
+             (Garmin reports no edits). Dates before today are not touched. Needs a saved plan \
+             and a connected calendar-writing provider. Only the published plan is pushed (the \
+             reply's unpublished_draft flags a draft); a plan a coach publishes is pushed as \
+             part of publishing.",
             schema,
             annotations(
                 "Push training plan to calendar",
