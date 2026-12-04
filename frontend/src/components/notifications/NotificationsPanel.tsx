@@ -56,8 +56,8 @@ export default function NotificationsPanel({ onNavigate, embedded = false }: Not
   // `data.route` key was never wired on the server side, so reading it left
   // every Recovery / activity notification stranded with no destination (web
   // QA 2026-05-09). Resolved from the server's own screen vocabulary against
-  // the shared surface registry, so this panel, the mobile centre and any
-  // future surface land in the same place. An agent message, and an insight
+  // the shared surface registry, so this panel and any future surface land
+  // in the same place. An agent message, and an insight
   // the agent computed while answering, carry their conversation on `data.id`
   // and resolve to `chat/<id>`, which opens that thread. A notification with
   // nowhere to go resolves to null and renders as information, not as a link.

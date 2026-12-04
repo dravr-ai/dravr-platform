@@ -22,7 +22,7 @@ const ROOTS = [
   path.join(__dirname, '../../components'),
   path.join(__dirname, '../../onboarding'),
   path.join(__dirname, '../../App.tsx'),
-  // The shared packages both clients read their label tables and chrome
+  // The shared packages the web app reads its label tables and chrome
   // constants from. `SLASH_HINT` and the onboarding stepper labels lived here
   // as English literals for a month while the gate reported zero, because no
   // root reached them.

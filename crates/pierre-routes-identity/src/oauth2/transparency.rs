@@ -1,5 +1,5 @@
 // ABOUTME: Dravr's checkpoint key as a did:web document, and the newest signed record_log checkpoint, for any verifier
-// ABOUTME: Public and uncached, like the JWKS: a witness or an athlete checks a checkpoint without an account
+// ABOUTME: Public and uncached, like the JWKS: anyone checks a checkpoint without an account
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,9 +11,11 @@
 //!   (`kty: OKP`, `crv: Ed25519`), and its C2SP key name. `404` while this
 //!   deployment signs no checkpoint.
 //! - `GET /.well-known/dravr-checkpoint`: the newest signed checkpoint note
-//!   that anchors the deletion receipt chain (C2SP signed-note text), for a
-//!   witness to co-sign or an athlete to compare with their export. `404`
-//!   before the first one.
+//!   that anchors the deletion receipt chain (C2SP signed-note text), for an
+//!   athlete to compare with their export. The note carries Dravr's own
+//!   signatures alone: a witness cosigns only the append-only
+//!   `dravr.ai/barrage-log/v2` log, and only once witnesses are registered for
+//!   it (carnet#1959 phase 4). `404` before the first one.
 
 use std::future::{ready, Ready};
 
