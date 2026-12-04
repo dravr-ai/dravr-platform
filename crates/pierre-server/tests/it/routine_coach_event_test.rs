@@ -194,10 +194,25 @@ impl Desk {
         let session = landing_of(&activity);
         let provider = activity.provider().to_owned();
         seed_activities(self.res(), athlete, &provider, &[activity]).await;
-        self.fx
-            .engine
-            .land(athlete.id, athlete.tenant, session, now)
-            .await
+        self.lands_session(athlete, session, now).await
+    }
+
+    /// Run the landing of `session` at `now` as the server runs one: the
+    /// athlete's side, whose report is returned, then the coaches' step.
+    async fn lands_session(
+        &self,
+        athlete: &Person,
+        session: LandedSession,
+        now: Timestamp,
+    ) -> LandingReport {
+        let engine = &self.fx.engine;
+        let report = engine
+            .land(athlete.id, athlete.tenant, session.clone(), now)
+            .await;
+        engine
+            .land_for_coaches(athlete.id, athlete.tenant, session, now)
+            .await;
+        report
     }
 
     /// A Strava ride `id` of `athlete`'s lands at `now`.
@@ -732,7 +747,7 @@ async fn a_withheld_relayed_or_missing_session_leaves_nothing_and_a_kept_one_fir
     .await;
 
     let missing = landing_of(&ride_from("strava", "never-cached", now));
-    d.fx.engine.land(alex.id, alex.tenant, missing, now).await;
+    d.lands_session(&alex, missing, now).await;
     d.assert_no_trace(&routine, &alex, &events, "the session is not in the cache")
         .await;
 
@@ -964,4 +979,276 @@ async fn a_roster_routine_fires_once_a_day_for_each_athlete() {
         2,
         "bug: the roster routine's runs are not one for each athlete's first ride"
     );
+}
+
+/// The coaches' step runs after the athlete's side of a landing is settled,
+/// driven here through the server's own landing router and ledger.
+#[cfg(feature = "client-notifications")]
+mod after_the_athletes_landing {
+    use std::future::Future;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    use async_trait::async_trait;
+    use pierre_core::models::{CoachingPersona, TenantId};
+    use pierre_mcp_server::services::platform_post::{
+        PlatformPost, PlatformPostRequest, PostedReply, Unposted,
+    };
+    use pierre_mcp_server::services::routine_engine::RoutineEngine;
+    use pierre_notifications::{NotificationEvent, NotificationService, PushTier};
+    use pierre_tool_runtime::runtime::SessionLandedSink;
+    use tokio::time::sleep;
+
+    use super::*;
+    use crate::messaging_fixtures::{CapturingChannel, FakeResolver};
+    use crate::notification_persona_digest_test::digest_tests::{
+        digests_of, hold, seed_user, POWER_P2_PER_SESSION,
+    };
+    use crate::routine_harness::QueuedWakes;
+
+    /// A post that records, each time a coach's turn starts, how many
+    /// per-session digests the athlete has been sent by then, and then
+    /// answers, or fails, as it was built to.
+    ///
+    /// Mocked for the reason `RecordingPost` gives; the record is what lets
+    /// the order of the digest and the coach's turn be asserted.
+    struct Probe {
+        answers: RecordingPost,
+        service: Arc<NotificationService>,
+        athlete: (Uuid, TenantId),
+        coach: Uuid,
+        /// The coach's turn panics once it has recorded.
+        fails: bool,
+        digests_at_each_coach_turn: Mutex<Vec<usize>>,
+    }
+
+    impl Probe {
+        fn coach_turns(&self) -> Vec<usize> {
+            self.digests_at_each_coach_turn.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl PlatformPost for Probe {
+        async fn post(&self, request: PlatformPostRequest<'_>) -> Result<PostedReply, Unposted> {
+            if request.user_id == self.coach {
+                let sent = sent_digests(&self.service, self.athlete).await;
+                self.digests_at_each_coach_turn.lock().unwrap().push(sent);
+                assert!(!self.fails, "the coach's turn fails, as this test asks");
+            }
+            self.answers.post(request).await
+        }
+    }
+
+    /// How many per-session digests `athlete` has been sent.
+    async fn sent_digests(service: &NotificationService, athlete: (Uuid, TenantId)) -> usize {
+        digests_of(
+            service,
+            athlete.0,
+            athlete.1,
+            NotificationEvent::PersonaSessionDigest,
+        )
+        .await
+        .len()
+    }
+
+    /// A coach's desk whose server runs landings through its own router,
+    /// with an athlete whose per-session digest has something to return.
+    struct Routed {
+        d: Desk,
+        probe: Arc<Probe>,
+        service: Arc<NotificationService>,
+        athlete: Person,
+    }
+
+    /// `coached` puts the athlete on the coach's roster with a routine about
+    /// them that follows a ride; `fails` makes the coach's turn panic.
+    async fn routed(tag: &str, coached: bool, fails: bool) -> Routed {
+        let d = desk(tag).await;
+        let res = d.res();
+        res.fitness
+            .persona_contract_registry
+            .apply_overlay(POWER_P2_PER_SESSION)
+            .unwrap();
+        let email = format!("alex@{tag}-routed.test");
+        let (id, tenant) = seed_user(res, &email, CoachingPersona::PowerAthlete, "en", true).await;
+        let athlete = Person {
+            id,
+            tenant,
+            auth: String::new(),
+        };
+        if coached {
+            join_at(
+                res,
+                d.group,
+                id,
+                d.coach.tenant,
+                true,
+                Timestamp::now() - Elapsed::days(30),
+            )
+            .await;
+            d.routine(About::Athlete(id)).await;
+        }
+        let service = res
+            .common
+            .notification_service
+            .clone()
+            .expect("the test server wires notifications");
+        hold(&service, id, tenant, "training_load_alert", PushTier::P3).await;
+        let probe = Arc::new(Probe {
+            answers: RecordingPost::posting(true),
+            service: Arc::clone(&service),
+            athlete: (id, tenant),
+            coach: d.coach.id,
+            fails,
+            digests_at_each_coach_turn: Mutex::new(Vec::new()),
+        });
+        let engine = RoutineEngine::new(
+            Arc::downgrade(res),
+            Arc::<Probe>::clone(&probe),
+            Arc::new(FakeResolver::new(Arc::<CapturingChannel>::clone(
+                &d.fx.channel,
+            ))),
+            Arc::<QueuedWakes>::clone(&d.fx.wakes),
+        );
+        assert!(
+            res.mcp.session_landed.install(Arc::new(engine)),
+            "test setup bug: the test server already runs landings on an engine"
+        );
+        Routed {
+            d,
+            probe,
+            service,
+            athlete,
+        }
+    }
+
+    impl Routed {
+        /// Cache a ride `id` for the athlete and its landing.
+        async fn ride(&self, id: &str) -> LandedSession {
+            let ride = ride_from("strava", id, Timestamp::now());
+            let session = landing_of(&ride);
+            seed_activities(self.d.res(), &self.athlete, "strava", &[ride]).await;
+            session
+        }
+
+        /// Record the landing of a ride `id` as a live write does, and wait
+        /// for its run, on the server's tracker, to send the athlete's digest.
+        async fn lands_recorded(&self, id: &str) {
+            let session = self.ride(id).await;
+            self.d
+                .res()
+                .mcp
+                .session_landed
+                .record_landing(self.athlete.id, self.athlete.tenant, session)
+                .await;
+            self.wait_until("the athlete's digest was sent", || async {
+                self.digests().await == 1
+            })
+            .await;
+        }
+
+        async fn digests(&self) -> usize {
+            sent_digests(&self.service, (self.athlete.id, self.athlete.tenant)).await
+        }
+
+        async fn wait_until<F, Fut>(&self, what: &str, reached: F)
+        where
+            F: Fn() -> Fut,
+            Fut: Future<Output = bool>,
+        {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !reached().await {
+                assert!(
+                    Instant::now() < deadline,
+                    "bug: the landing's run never got as far as: {what}"
+                );
+                sleep(Duration::from_millis(25)).await;
+            }
+        }
+    }
+
+    /// The athlete's digest is sent before any coach's turn starts: when the
+    /// coach's turn begins, the digest is already there.
+    #[tokio::test]
+    async fn the_athletes_digest_is_sent_before_a_coachs_turn_starts() {
+        let r = routed("order", true, false).await;
+
+        r.lands_recorded("r1").await;
+        r.wait_until("the coach's turn started", || async {
+            !r.probe.coach_turns().is_empty()
+        })
+        .await;
+
+        assert_eq!(
+            r.probe.coach_turns(),
+            [1],
+            "bug: a coach's turn started before the athlete's digest was sent, or ran more \
+             than once"
+        );
+    }
+
+    /// A coach's turn that fails changes nothing for the athlete: their
+    /// digest is sent once, as for an athlete nobody coaches.
+    #[tokio::test]
+    async fn a_coach_turn_that_fails_leaves_the_athletes_landing_as_without_a_coach() {
+        let coached = routed("fails", true, true).await;
+        let alone = routed("alone", false, false).await;
+
+        coached.lands_recorded("r1").await;
+        alone.lands_recorded("r1").await;
+        coached
+            .wait_until("the coach's turn started, and failed", || async {
+                !coached.probe.coach_turns().is_empty()
+            })
+            .await;
+        // Long enough for a failure to have reached anything it could reach.
+        sleep(Duration::from_millis(300)).await;
+
+        assert_eq!(
+            coached.probe.coach_turns(),
+            [1],
+            "bug: the coach's turn did not start after the athlete's digest, exactly once"
+        );
+        assert_eq!(
+            (coached.digests().await, alone.digests().await),
+            (1, 1),
+            "bug: a coach's failed turn changed what the athlete's digest sent"
+        );
+        assert!(
+            coached
+                .probe
+                .answers
+                .asked()
+                .iter()
+                .all(|asked| asked.user_id != coached.d.coach.id),
+            "test setup bug: the coach's turn was answered, so it did not fail"
+        );
+    }
+
+    /// A landing that runs again, as a swept one does, costs no second coach
+    /// turn: the routine's own claims are the guard once the row is finished.
+    #[tokio::test]
+    async fn a_landing_that_runs_again_costs_no_second_coach_turn() {
+        let r = routed("rerun", true, false).await;
+        let session = r.ride("r1").await;
+        let router = &r.d.res().mcp.session_landed;
+        let (id, tenant) = (r.athlete.id, r.athlete.tenant);
+
+        for _ in 0..2 {
+            router.land(id, tenant, &session).await;
+            router.land_for_coaches(id, tenant, &session).await;
+        }
+
+        assert_eq!(
+            r.probe.coach_turns().len(),
+            1,
+            "bug: a landing that ran twice ran the coach's turn twice"
+        );
+        assert_eq!(
+            r.digests().await,
+            1,
+            "test setup bug: the athlete's digest was not sent exactly once"
+        );
+    }
 }

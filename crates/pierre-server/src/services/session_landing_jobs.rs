@@ -19,6 +19,13 @@
 //! - **In-process runner** (local, tests): the run is spawned on the
 //!   drain-tracked turns tracker, which shutdown awaits.
 //!
+//! What the athlete's human coaches built to run after an activity
+//! (carnet#1906) is not part of the leased run. It starts once the row is
+//! finished, in the same request, and is guarded by its routines' own claims
+//! alone: a landing that runs twice costs no second coach turn, and a run
+//! that dies during that step is not run again, as a coach's firing a gate
+//! held is not.
+//!
 //! Either way the row is claimed under a lease, deleted once the reaction ran,
 //! and found again by [`sweep_landing_jobs`] when its run died: the sweep
 //! re-enqueues it under the next sequence (Cloud Tasks) or runs it
@@ -71,8 +78,13 @@ const SWEEP_INTERVAL: Duration = Duration::from_mins(5);
 /// Rows one sweep handles.
 const SWEEP_BATCH: i64 = 20;
 
-/// Slack added to the turn watchdog for a landing's lease: the reaction is
-/// one turn's worth of work, plus the digest.
+/// Slack added to the turn watchdog for a landing's lease: the athlete's
+/// reaction is one turn's worth of work, plus the digest.
+///
+/// The lease covers the athlete's side alone. What their coaches built to
+/// run after an activity is one turn for each routine it fires, so it runs
+/// once the row is finished, outside the lease
+/// ([`SessionLandedRouter::land_for_coaches`]).
 const LEASE_MARGIN: Duration = Duration::from_mins(1);
 
 /// The landing ledger and where its runs start.
@@ -314,13 +326,18 @@ pub async fn run_landing_job(
             return Ok(LandingRun::Gone);
         }
     };
-    router.land(row.user_id, tenant_id, session).await;
+    router.land(row.user_id, tenant_id, &session).await;
     if !jobs.repo.finish_landing(tenant_id, &lease).await? {
         warn!(
             landing_id = %id,
             "landed session: another run took the row while this one ran"
         );
     }
+    // The athlete's landing is finished and its row gone. What their coaches
+    // asked for runs now, in this request and outside the lease.
+    router
+        .land_for_coaches(row.user_id, tenant_id, &session)
+        .await;
     Ok(LandingRun::Ran)
 }
 

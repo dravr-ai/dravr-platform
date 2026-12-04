@@ -19,6 +19,10 @@
 //!   activity, then the reaction to the workout. A post either of them
 //!   stored replaces the athlete's per-session digest unless
 //!   `activity_landed.digest` says `keep_digest`;
+//! - once that and the digest are settled, and never before, what the
+//!   athlete's human coaches built to run after an activity of theirs
+//!   ([`SessionLandedRouter::land_for_coaches`], carnet#1906). It is a step
+//!   apart: nothing it does can change the athlete's landing;
 //! - otherwise — every test resource, a build without messaging, an athlete
 //!   with no coach thread, a landing the reaction skipped or withheld — the
 //!   per-session digest is sent as it always was, so the notifications the
@@ -169,7 +173,10 @@ impl SessionLandedRouter {
     /// Run the reaction to `session`, landed for the athlete: the routine
     /// engine's when one is installed, then the per-session digest unless a
     /// post replaced it. Awaited by the run that claimed the landing's row.
-    pub async fn land(&self, user_id: Uuid, tenant_id: TenantId, session: LandedSession) {
+    ///
+    /// This is the athlete's whole side of the landing. What their coaches
+    /// asked for runs after it, apart ([`Self::land_for_coaches`]).
+    pub async fn land(&self, user_id: Uuid, tenant_id: TenantId, session: &LandedSession) {
         debug!(
             user_id = %user_id,
             tenant_id = %tenant_id,
@@ -180,7 +187,7 @@ impl SessionLandedRouter {
         #[cfg(feature = "client-messaging")]
         if let Some(engine) = self.engine.get() {
             let report = engine
-                .activity_landed(PostAthlete { user_id, tenant_id }, session)
+                .activity_landed(PostAthlete { user_id, tenant_id }, session.clone())
                 .await;
             if !report.sends_digest() {
                 return;
@@ -189,6 +196,35 @@ impl SessionLandedRouter {
         // A build without notifications has no digest to send.
         #[cfg(feature = "client-notifications")]
         self.send_digest(user_id, tenant_id).await;
+    }
+
+    /// Run what the athlete's human coaches built to fire on `session`.
+    ///
+    /// Called after [`Self::land`] returned, so the athlete's reaction is
+    /// decided and their digest sent before any coach's turn starts, and
+    /// inside the same request, so nothing is left on a task nobody waits
+    /// for. A recorded landing's row is finished first: this step runs
+    /// outside its lease, and each routine's own claims are what keep a
+    /// landing that runs twice from costing a second turn. A build without
+    /// the routine engine has nothing to fire.
+    pub async fn land_for_coaches(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        session: &LandedSession,
+    ) {
+        debug!(
+            user_id = %user_id,
+            tenant_id = %tenant_id,
+            provider = %session.provider,
+            "a landed session reaches the athlete's coaches"
+        );
+        #[cfg(feature = "client-messaging")]
+        if let Some(engine) = self.engine.get() {
+            engine
+                .coaches_landed(PostAthlete { user_id, tenant_id }, session.clone())
+                .await;
+        }
     }
 
     /// Start the run of the recorded row `id`: a Cloud Tasks delivery, or a
@@ -215,14 +251,16 @@ impl SessionLandedRouter {
     /// run it again. Spawned on the tracker in-process, as a recorded one is.
     async fn land_unrecorded(&self, user_id: Uuid, tenant_id: TenantId, session: LandedSession) {
         if self.jobs.runner().cloud_tasks().is_some() {
-            self.land(user_id, tenant_id, session).await;
+            self.land(user_id, tenant_id, &session).await;
+            self.land_for_coaches(user_id, tenant_id, &session).await;
             return;
         }
         let Some(me) = self.me.upgrade() else {
             return;
         };
         self.jobs.turns().spawn(keep_scope(async move {
-            me.land(user_id, tenant_id, session).await;
+            me.land(user_id, tenant_id, &session).await;
+            me.land_for_coaches(user_id, tenant_id, &session).await;
         }));
     }
 }

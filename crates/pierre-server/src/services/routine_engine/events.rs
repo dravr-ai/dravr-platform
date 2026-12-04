@@ -30,11 +30,14 @@
 //!    sends the landing to the digest, a cadence of `off` holds it, quiet
 //!    hours and a conversation skip it, and the daily cap does not apply.
 //!
-//! 4. **What the athlete's human coaches asked to be told** (carnet#1906):
-//!    each routine a coach built about this athlete, or about their roster,
-//!    to run after an activity ([`RoutineEngine::fire_coach_routines`]). It
-//!    comes last and is no part of the landing's report: it can neither
-//!    replace the athlete's reaction nor their digest.
+//! What the athlete's human coaches asked to be told (carnet#1906) is no part
+//! of that landing. It is a step of its own
+//! ([`RoutineEngine::coaches_landed`]), which the landing's caller runs once
+//! the athlete's side is settled: their report is final and their digest is
+//! sent. Each routine a coach built about this athlete, or about their
+//! roster, to run after an activity fires there. Nothing it does, a failure
+//! included, can change the athlete's reaction, their digest or the landing's
+//! outcome.
 //!
 //! Nothing here defers. A scheduled firing has a slot to wait inside; a
 //! landing is its own moment, so no wake is ever queued for one, and the
@@ -169,9 +172,77 @@ impl RoutineEngine {
         }
     }
 
+    /// Run the coaches' step of `session`'s landing on the server's
+    /// in-flight turn tracker, so a shutdown drain awaits its posts.
+    ///
+    /// Called once the athlete's own landing is settled. It answers nothing:
+    /// a failure here, a panic in a coach's turn included, is logged and
+    /// leaves the athlete's landing as it was reported.
+    pub(crate) async fn coaches_landed(
+        self: &Arc<Self>,
+        athlete: PostAthlete,
+        session: LandedSession,
+    ) {
+        let Some(resources) = self.ctx.upgrade() else {
+            return;
+        };
+        let tracker = resources.common.turns.tracker();
+        drop(resources);
+        let engine = Arc::clone(self);
+        let handle = tracker.spawn(async move {
+            engine
+                .land_for_coaches(
+                    athlete.user_id,
+                    athlete.tenant_id,
+                    session,
+                    Timestamp::now(),
+                )
+                .await;
+        });
+        if let Err(e) = handle.await {
+            error!(error = %e, "Landing: the coaches' step did not finish; the athlete's landing stands");
+        }
+    }
+
+    /// Fire, at `now`, what the human coaches of `user_id` built to run
+    /// after an activity of theirs, for the landing of `session`.
+    ///
+    /// The landings that fire nothing for the athlete fire nothing here: their
+    /// first data, a workout older than [`LANDED_FRESH_FOR`], an account that
+    /// is not active.
+    ///
+    /// Exposed, beside [`Self::coaches_landed`], so integration tests drive
+    /// the step at the instant they choose.
+    pub async fn land_for_coaches(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        session: LandedSession,
+        now: Timestamp,
+    ) {
+        let athlete = PostAthlete { user_id, tenant_id };
+        let Some(resources) = self.ctx.upgrade() else {
+            return;
+        };
+        if session.first_in_store || now - session.start > LANDED_FRESH_FOR {
+            return;
+        }
+        let Some(zone) = active_zone(&resources, athlete).await else {
+            return;
+        };
+        let landing = Landing {
+            resources: &resources,
+            session: &session,
+            zone: &zone,
+            now,
+        };
+        // Boxed: a coach's firing reads their thread and runs a turn of its
+        // own.
+        Box::pin(self.fire_coach_routines(&resources, &landing, athlete)).await;
+    }
+
     /// Run one landing at `now`: the routines `session` fires for `user_id`,
-    /// then the built-in reaction, then what the athlete's human coaches
-    /// built to run after an activity of theirs.
+    /// then the built-in reaction.
     ///
     /// Exposed, beside [`Self::activity_landed`], so integration tests drive
     /// one landing at the instant they choose.
@@ -254,9 +325,6 @@ impl RoutineEngine {
         } else {
             None
         };
-        // Boxed: a coach's firing reads their thread and runs a turn of its
-        // own, which would otherwise size every landing's future.
-        Box::pin(self.fire_coach_routines(&resources, &landing, athlete)).await;
         LandingReport {
             reaction,
             routines: built.outcomes,

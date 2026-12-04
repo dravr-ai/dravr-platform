@@ -27,7 +27,7 @@
 #![allow(missing_docs)]
 
 #[cfg(feature = "client-notifications")]
-mod digest_tests {
+pub(crate) mod digest_tests {
     use std::collections::BTreeSet;
     use std::slice;
     use std::sync::{Arc, Mutex};
@@ -82,7 +82,7 @@ personas:
       digest: daily
 ";
 
-    const POWER_P2_PER_SESSION: &str = r"
+    pub(crate) const POWER_P2_PER_SESSION: &str = r"
 version: 1
 personas:
   power_athlete:
@@ -158,7 +158,7 @@ personas:
     }
 
     /// Seed one active user with `persona` in `locale`, armed or not.
-    async fn seed_user(
+    pub(crate) async fn seed_user(
         resources: &ServerContext,
         email: &str,
         persona: CoachingPersona,
@@ -197,7 +197,7 @@ personas:
 
     /// Dispatch one `tier` push the armed gate must hold; returns the id of
     /// the row it persisted instead.
-    async fn hold(
+    pub(crate) async fn hold(
         service: &NotificationService,
         user_id: Uuid,
         tenant: TenantId,
@@ -241,7 +241,7 @@ personas:
         rows
     }
 
-    async fn digests_of(
+    pub(crate) async fn digests_of(
         service: &NotificationService,
         user_id: Uuid,
         tenant: TenantId,
