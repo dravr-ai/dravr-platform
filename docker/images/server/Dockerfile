@@ -201,7 +201,11 @@ WORKDIR /app
 # 2026-11-25: libzstd1 1.5.7+dfsg-1 -> +deb13u1 (CVE-2026-124851, HIGH,
 # information disclosure in zstd): the dev deploy of f2568f8b2 was gated on
 # it with "apt security epoch: 2026-11-22" built.
-ARG APT_SECURITY_EPOCH=2026-11-25
+# 2026-12-04: openssl 3.5.9-1~deb13u1 -> 3.5.10-1~deb13u1 (CVE-2026-107494
+# and CVE-2026-124709, HIGH, QUIC denial of service; libssl3t64, libssl-dev,
+# openssl, openssl-provider-legacy): the dev deploy of c6f786c88 was gated on
+# them with "apt security epoch: 2026-11-25" built.
+ARG APT_SECURITY_EPOCH=2026-12-04
 
 # Upgrade all system packages to patch CVEs, then install runtime dependencies
 # nodejs + npm: needed for copilot CLI and claude-code CLI (LLM providers via embacle)
