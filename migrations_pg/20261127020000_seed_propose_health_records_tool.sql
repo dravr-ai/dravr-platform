@@ -11,10 +11,10 @@
 -- registry, so the row lands with the tool.
 --
 -- Same shape as get_health_records (tc-160): category `fitness`, enabled by
--- default, `starter`, requires_provider NULL. tc-162 is the next id after
--- tc-161, the highest any migration on main claims. ON CONFLICT DO NOTHING: a database
+-- default, `starter`, requires_provider NULL. tc-166 is the next id after
+-- tc-165, the highest any migration on main claims. ON CONFLICT DO NOTHING: a database
 -- that already booted holds a synthesised `tc-auto-` row under this name and
 -- keeps it, with any text an operator edited.
 
 INSERT INTO tool_catalog (id, tool_name, display_name, description, category, is_enabled_by_default, requires_provider, min_plan) VALUES
-('tc-162', 'propose_health_records', 'Propose Health Records', 'An app the athlete connected proposes health records; nothing is used until the athlete confirms it', 'fitness', TRUE, NULL, 'starter') ON CONFLICT (tool_name) DO NOTHING;
+('tc-166', 'propose_health_records', 'Propose Health Records', 'An app the athlete connected proposes health records; nothing is used until the athlete confirms it', 'fitness', TRUE, NULL, 'starter') ON CONFLICT (tool_name) DO NOTHING;
