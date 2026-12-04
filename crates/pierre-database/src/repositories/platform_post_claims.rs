@@ -407,7 +407,7 @@ macro_rules! impl_platform_post_claim_repository {
                     .bind($ids::bind(tenant_id.as_uuid()))
                     .bind($ids::bind(user_id))
                     .bind(since.epoch_millis())
-                    .bind(pierre_core::models::PostPurpose::RoutineAboutAthlete.as_str())
+                    .bind(PostPurpose::RoutineAboutAthlete.as_str())
                     .fetch_one(self.pool())
                     .await
                     .map_err(|e| {
