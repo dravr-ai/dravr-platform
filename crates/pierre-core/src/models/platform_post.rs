@@ -31,6 +31,11 @@ pub enum PostPurpose {
     /// A routine's post (ADR-036), claimed under the routine and the local
     /// day it fired for, so one slot never posts twice.
     Routine,
+    /// The post of a routine a coach built about their athletes, fired by one
+    /// of those athletes' activities (carnet#1906). It is held to once a day
+    /// for each athlete by its own claim, and the coach's daily cap leaves
+    /// it out of its count.
+    RoutineAboutAthlete,
 }
 
 impl PostPurpose {
@@ -49,6 +54,7 @@ impl PostPurpose {
             Self::ActivityLanded => "activity_landed",
             Self::ScienceNote => "science_note",
             Self::Routine => "routine",
+            Self::RoutineAboutAthlete => "routine_about_athlete",
         }
     }
 }

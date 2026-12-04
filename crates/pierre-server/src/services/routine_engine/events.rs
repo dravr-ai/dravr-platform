@@ -813,7 +813,7 @@ async fn coach_claims<'a>(
     about: &About<'_>,
 ) -> Option<(RoutineClaim<'a>, RoutineClaim<'a>)> {
     let Landing { session, now, .. } = *landing;
-    let claim = match RoutineClaim::activity(resources, routine, session, now).await {
+    let claim = match RoutineClaim::activity_about(resources, routine, session, now).await {
         Ok(claim) => claim,
         // The landing came twice: the first one answered it.
         Err(ClaimRefusal::AlreadyClaimed) => return None,

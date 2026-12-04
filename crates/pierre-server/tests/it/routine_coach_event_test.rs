@@ -895,6 +895,48 @@ async fn the_daily_cap_does_not_hold_the_firing() {
     );
 }
 
+/// The posts these firings land leave the coach's cap to their other
+/// routines: two athletes' rides, each answered, count as nothing toward the
+/// day, and a post of another routine still counts.
+#[tokio::test]
+async fn its_posts_do_not_count_toward_the_coachs_daily_cap() {
+    let d = desk("capcount").await;
+    let alex = d.athlete("Alex Tremblay", true).await;
+    let ben = d.athlete("Ben Bouchard", true).await;
+    let routine = d.routine(About::Roster).await;
+    let now = noon_today();
+    let landed_today = || async {
+        d.res()
+            .common
+            .repos
+            .platform_post_claims
+            .platform_posts_landed_since(d.coach.tenant, d.coach.id, now - Elapsed::hours(6))
+            .await
+            .unwrap()
+    };
+
+    d.rides(&alex, "a1", now).await;
+    d.rides(&ben, "b1", now + Elapsed::minutes(5)).await;
+
+    assert_eq!(
+        (
+            d.turns().len(),
+            d.last_outcome(&routine).await,
+            landed_today().await
+        ),
+        (2, Some(RunOutcome::Posted), 0),
+        "bug: a coach's routine fired by their athletes' rides used up the coach's daily cap"
+    );
+
+    d.already_posted(1, now + Elapsed::minutes(10)).await;
+
+    assert_eq!(
+        landed_today().await,
+        1,
+        "bug: a post of the coach's other routines no longer counts toward their day"
+    );
+}
+
 /// A routine about one athlete runs once a day on the coach's clock: a
 /// second ride that day fires nothing and records nothing, and the next
 /// day's ride fires again.
