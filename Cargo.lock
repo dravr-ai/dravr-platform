@@ -1492,8 +1492,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-barrage"
-version = "0.36.1"
-source = "git+https://github.com/dravr-ai/dravr-barrage.git?tag=v0.36.1#25c4925e815e90a5154a47b374cb0e6f2215972b"
+version = "0.37.0"
+source = "git+https://github.com/dravr-ai/dravr-barrage.git?tag=v0.37.0#e60318ff9c045176948d6276f6015f7a86e794c7"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -5312,7 +5312,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash 2.1.3",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5350,7 +5350,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "tracing",
  "windows-sys 0.61.2",
 ]
