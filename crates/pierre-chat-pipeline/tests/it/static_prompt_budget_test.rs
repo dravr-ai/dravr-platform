@@ -46,8 +46,12 @@ use pierre_contremaitre::PromptRegistry;
 /// `platform_contract` rule 11 (contremaitre 4991cdc, carnet#1793): the
 /// fenced `dravr-routine` block the agent writes so the platform can show a
 /// routine card, which is the one switch of routines built with the agent —
-/// 45,406 B.
-const ALWAYS_ON_CEILING: usize = 46_000;
+/// 45,406 B. Raised to 49,000 for the tool-use rules the public tool
+/// descriptions shed for the Claude directory policy (carnet#1996), now in
+/// `tool_discipline_shared` so every agent on web and messaging keeps them:
+/// which fields to read and quote, when to confirm, push or refresh, and how a
+/// plan's sessions and fuelling are written — 48,483 B.
+const ALWAYS_ON_CEILING: usize = 49_000;
 
 /// Ceiling for a messaging turn, which adds the plain-text channel contract.
 ///
@@ -58,7 +62,10 @@ const ALWAYS_ON_CEILING: usize = 46_000;
 /// rewrote in `tool_discipline_shared` (the athlete's own plan reaches their
 /// calendar only on their yes, and is never claimed pushed): 53,136 B.
 /// Raised to 55,000 for the same rule 11 (contremaitre 4991cdc): 54,168 B.
-const MESSAGING_CEILING: usize = 55_000;
+/// Raised to 58,000 for the same tool-use rules the public tool descriptions
+/// shed for the Claude directory policy (carnet#1996), carried by
+/// `tool_discipline_shared` on this surface too: 57,250 B.
+const MESSAGING_CEILING: usize = 58_000;
 
 /// The widest of the five turn-language directives.
 ///
