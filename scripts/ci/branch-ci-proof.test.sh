@@ -157,12 +157,16 @@ echo "  case 2c: a later covering job failed in a run whose first requirement pr
 reset_fixtures
 runs "$SHA" "112:completed:$TREE:push:frontend-tests.yml" "113:completed:$TREE:push:frontend-tests.yml"
 jobs 112 "Frontend Test Suite=success|Lint code=skipped|Type check=success|Run tests=success" \
-  "Playwright E2E Tests=failure|Run Playwright E2E tests=failure"
+  "Playwright E2E Tests (1/3)=success|Run Playwright E2E tests=success" \
+  "Playwright E2E Tests (2/3)=failure|Run Playwright E2E tests=failure" \
+  "Playwright E2E Tests (3/3)=success|Run Playwright E2E tests=success"
 jobs 113 "Frontend Test Suite=success|Lint code=success|Type check=success|Run tests=success" \
-  "Playwright E2E Tests=success|Run Playwright E2E tests=success"
+  "Playwright E2E Tests (1/3)=success|Run Playwright E2E tests=success" \
+  "Playwright E2E Tests (2/3)=success|Run Playwright E2E tests=success" \
+  "Playwright E2E Tests (3/3)=success|Run Playwright E2E tests=success"
 check "$dir" check 5
 expect "a failed covering job vetoes whatever order the requirements are judged in" 1 \
-  "run 112: job 'Playwright E2E Tests' concluded failure"
+  "run 112: job 'Playwright E2E Tests (2/3)' concluded failure"
 
 echo "  case 3: the covering job was skipped"
 reset_fixtures
@@ -346,12 +350,15 @@ CODE=0
 OUT="$(cd "$dir" && PATH="$ROOT/bin:$PATH" FIX="$FIX" BRANCH_CI_PROOF_REPO=o/r BRANCH_CI_PROOF_CLIENT=curl "$UNDER_TEST" check 6 2>&1)" || CODE=$?
 expect "curl's rate limit proves nothing" 1 "rate limit"
 
-echo "  case 7h: a tier with two jobs needs both"
+echo "  case 7h: a tier with several jobs needs every one"
 reset_fixtures
 runs "$SHA" "119:completed:$TREE:push:frontend-tests.yml"
-jobs 119 "Frontend Test Suite=success|Lint code=success|Type check=success|Run tests=success" "Playwright E2E Tests=cancelled"
+jobs 119 "Frontend Test Suite=success|Lint code=success|Type check=success|Run tests=success" \
+  "Playwright E2E Tests (1/3)=success|Run Playwright E2E tests=success" \
+  "Playwright E2E Tests (2/3)=success|Run Playwright E2E tests=success" \
+  "Playwright E2E Tests (3/3)=cancelled"
 check "$dir" check 5
-expect "Tier 5 is not proven while the Playwright job is not green" 1 "job 'Playwright E2E Tests' concluded cancelled"
+expect "Tier 5 is not proven while one Playwright shard is not green" 1 "job 'Playwright E2E Tests (3/3)' concluded cancelled"
 
 echo "  case 8: a tier no CI job covers"
 reset_fixtures
@@ -388,32 +395,43 @@ check "$dir" no-default-unit pierre-auth
 expect "a cargo failure covers nothing" 1 "not covered: cargo tree cannot read"
 rm -f "$ROOT/bin/cargo"
 
-echo "  case 10: every job and step the table names exists in its workflow"
+echo "  case 10: the table and the workflows name the same jobs and steps"
 # A parity check between two artefacts nothing at runtime joins: the requirement table and
 # the workflow files the API names its jobs from. A renamed step would make every lookup
-# fail closed, silently costing the local compile it exists to save.
+# fail closed, silently costing the local compile it exists to save. The other direction
+# fails open: a suite split across matrix entries that the table names some of and not all (a
+# fourth Playwright shard) would be proven with the unnamed entry red. So a matrix the table
+# names two or more entries of is named whole; one entry named alone is a choice (the
+# no-default-features profile of Feature Profile Check), not a split.
 if missing="$("$UNDER_TEST" requirements | WORKFLOWS="$WORKFLOWS" python3 -c '
 import os, sys, yaml
 missing = []
-for line in sys.stdin:
-    tier, wf, job, step = line.rstrip("\n").split("\t")
+rows = [line.rstrip("\n").split("\t") for line in sys.stdin]
+named = {(wf, job) for _, wf, job, _ in rows}
+def expanded_jobs(wf):
     doc = yaml.safe_load(open(os.path.join(os.environ["WORKFLOWS"], wf)))
-    found = False
     for spec in (doc.get("jobs") or {}).values():
-        names = []
-        template = spec.get("name", "")
         include = ((spec.get("strategy") or {}).get("matrix") or {}).get("include") or [{}]
+        entries = []
         for entry in include:
-            expand = lambda s: s.replace("${{ matrix.name }}", str(entry.get("name", "")))
-            if expand(template) == job and any(expand(s.get("name", "")) == step for s in spec.get("steps", [])):
-                found = True
-    if not found:
-        missing.append(f"tier {tier}: {wf} › {job} › {step}")
+            expand = lambda s, entry=entry: s.replace("${{ matrix.name }}", str(entry.get("name", "")))
+            entries.append((expand(spec.get("name", "")), [expand(s.get("name", "")) for s in spec.get("steps", [])]))
+        yield entries
+for tier, wf, job, step in rows:
+    if not any(name == job and step in steps for entries in expanded_jobs(wf) for name, steps in entries):
+        missing.append(f"tier {tier}: the table names {wf} › {job} › {step}, the workflow does not")
+for wf in sorted({wf for _, wf, _, _ in rows}):
+    for entries in expanded_jobs(wf):
+        names = [name for name, _ in entries]
+        if sum((wf, name) in named for name in names) >= 2:
+            for name in names:
+                if (wf, name) not in named:
+                    missing.append(f"{wf} › {name} is an entry of a matrix the table names others of, and the table leaves it out")
 print("\n".join(missing))
 ')" && [ -z "$missing" ]; then
   pass "the table matches the workflow definitions"
 else
-  fail "the table names jobs or steps the workflows do not: $missing"
+  fail "the table and the workflow definitions disagree: $missing"
 fi
 
 echo ""

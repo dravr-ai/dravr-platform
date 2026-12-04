@@ -50,7 +50,7 @@ The pre-push gate compiles in two places (Tier 1e, Tier 1f) and runs the client 
   | 1e changed server-test clippy | `ci-backend.yml` › Clippy Linting (full workspace) › Lint with Clippy | The step, not the job: the job concludes success having linted nothing on a push no Rust input touched, and on main it skips the step when a branch proved the tree. Either this or the cloud verdict skips the tier. |
   | 1f `--no-default-features` probe | `ci-backend.yml` › Feature Profile Check (no-default-features) › Check no-default-features | That job checks `pierre_mcp_server` with every feature off, so it compiles each crate of that graph exactly as the probe does. Per crate, `branch-ci-proof.sh no-default-unit <crate>` reads the graph offline (`cargo tree --offline`): a crate absent from it (`pierre-routes-agents`, an optional dependency) or one the graph turns a feature on for still runs locally. |
   | 4 shared packages | `frontend-tests.yml` › Shared Package Tests › type check, lint, test | |
-  | 5 frontend | `frontend-tests.yml` › Frontend Test Suite › lint, type check, tests; and Playwright E2E Tests | The local tier also runs the accessibility specs when browsers are installed, so the Playwright job is required too. |
+  | 5 frontend | `frontend-tests.yml` › Frontend Test Suite › lint, type check, tests; and Playwright E2E Tests (1/3), (2/3), (3/3) | The local tier also runs the accessibility specs when browsers are installed, so every shard of the Playwright job is required too. |
   | 6 SDK | `server-e2e.yml` › SDK Test Suite › build, unit tests | |
 
   Every other tier always runs: they are compile-free, cost seconds, and some judge the push itself (commit messages, Merge-Risk).
