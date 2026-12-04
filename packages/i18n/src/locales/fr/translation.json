@@ -3575,8 +3575,7 @@
       "activity_any": "séances",
       "met": "Tu avais dit {1} × {2}. C'est fait : {0}/{1}. 👏",
       "missed": "Tu avais dit {0} × {1} — rien d'enregistré. Qu'est-ce qui s'est mis en travers ?",
-      "partial": "Tu avais dit {1} × {2}. Tu en as fait {0}. On garde le rythme cette semaine ?",
-      "push_title": "Ton engagement de la semaine"
+      "partial": "Tu avais dit {1} × {2}. Tu en as fait {0}. On garde le rythme cette semaine ?"
     },
     "connect": {
       "button": "Connecter mon compte",
@@ -3962,6 +3961,10 @@
       "reply": "Répondre"
     },
     "channel_body": "🔔 {0}\n\n{1}",
+    "channel_link": {
+      "label": "Ouvrir dans Dravr",
+      "line": "Ouvrir dans Dravr : {0}"
+    },
     "collapsedSimilarN": "+{{count}} similaires",
     "collapsedSimilarOne": "+{{count}} similaire",
     "daysAgo": "il y a {{count}} j",
@@ -6348,7 +6351,9 @@
         "notSharing": "Ne partage pas avec toi",
         "loadMore": "Afficher plus",
         "empty": "Tu n'as pas encore d'athlète dans tes groupes.",
-        "loadFailed": "Tes athlètes n'ont pas pu être chargés."
+        "loadFailed": "Tes athlètes n'ont pas pu être chargés.",
+        "unread_one": "{{count}} athlète avec des messages non lus",
+        "unread_other": "{{count}} athlètes avec des messages non lus"
       },
       "room": {
         "privateNote": "Visible par toi seulement · {{name}} ne le voit pas",

@@ -3575,8 +3575,7 @@
       "activity_any": "sesiones",
       "met": "Dijiste {1} × {2}. Hecho: {0}/{1}. 👏",
       "missed": "Dijiste {0} × {1} y no quedó registrado ninguno. ¿Qué se cruzó?",
-      "partial": "Dijiste {1} × {2}. Hiciste {0}. ¿Retomamos el ritmo esta semana?",
-      "push_title": "Tu compromiso de la semana"
+      "partial": "Dijiste {1} × {2}. Hiciste {0}. ¿Retomamos el ritmo esta semana?"
     },
     "connect": {
       "button": "Conectar mi cuenta",
@@ -3962,6 +3961,10 @@
       "reply": "Responder"
     },
     "channel_body": "🔔 {0}\n\n{1}",
+    "channel_link": {
+      "label": "Abrir en Dravr",
+      "line": "Abrir en Dravr: {0}"
+    },
     "collapsedSimilarN": "+{{count}} similares",
     "collapsedSimilarOne": "+{{count}} similar",
     "daysAgo": "hace {{count}} d",
@@ -6348,7 +6351,9 @@
         "notSharing": "No comparte contigo",
         "loadMore": "Mostrar más",
         "empty": "Todavía no tienes atletas en tus grupos.",
-        "loadFailed": "No se pudieron cargar tus atletas."
+        "loadFailed": "No se pudieron cargar tus atletas.",
+        "unread_one": "{{count}} atleta con mensajes sin leer",
+        "unread_other": "{{count}} atletas con mensajes sin leer"
       },
       "room": {
         "privateNote": "Solo tú lo ves · {{name}} no lo ve",

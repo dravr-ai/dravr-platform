@@ -3575,8 +3575,7 @@
       "activity_any": "sessions",
       "met": "You said {1} × {2}. Done: {0}/{1}. 👏",
       "missed": "You said {0} × {1} — nothing landed. What got in the way?",
-      "partial": "You said {1} × {2}. You got {0} in. Want to pick the rhythm back up this week?",
-      "push_title": "Your commitment this week"
+      "partial": "You said {1} × {2}. You got {0} in. Want to pick the rhythm back up this week?"
     },
     "connect": {
       "button": "Connect your account",
@@ -3962,6 +3961,10 @@
       "reply": "Reply"
     },
     "channel_body": "🔔 {0}\n\n{1}",
+    "channel_link": {
+      "label": "Open in Dravr",
+      "line": "Open in Dravr: {0}"
+    },
     "collapsedSimilarN": "+{{count}} similar",
     "collapsedSimilarOne": "+{{count}} similar",
     "daysAgo": "{{count}}d ago",
@@ -6348,7 +6351,9 @@
         "notSharing": "Doesn't share with you",
         "loadMore": "Show more",
         "empty": "You don't have any athletes in your groups yet.",
-        "loadFailed": "Your athletes couldn't be loaded."
+        "loadFailed": "Your athletes couldn't be loaded.",
+        "unread_one": "{{count}} athlete with unread messages",
+        "unread_other": "{{count}} athletes with unread messages"
       },
       "room": {
         "privateNote": "Only you can see this · {{name}} can't",

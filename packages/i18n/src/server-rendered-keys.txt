@@ -587,7 +587,6 @@ messaging.commitment.activity_any
 messaging.commitment.met
 messaging.commitment.missed
 messaging.commitment.partial
-messaging.commitment.push_title
 messaging.connect.button
 messaging.connect.prompt
 messaging.connect.title
@@ -835,6 +834,8 @@ notifications.action.open_provider_app
 notifications.action.reconnect
 notifications.action.reply
 notifications.channel_body
+notifications.channel_link.label
+notifications.channel_link.line
 notifications.digest.athlete.body
 notifications.digest.athlete.title
 notifications.digest.body
