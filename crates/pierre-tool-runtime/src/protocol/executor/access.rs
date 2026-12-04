@@ -9,6 +9,7 @@ use dravr_tronc::mcp::tool::ToolCapabilities;
 use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_auth::oauth2_server::host_profile::{self, CurableCall};
 use pierre_contremaitre::consent_strings;
+use pierre_core::ai_policy::{self, ConsentPointer};
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope;
 use serde_json::Value;
@@ -17,6 +18,7 @@ use uuid::Uuid;
 
 use super::agent_write::offered_package;
 use super::{grant_ceiling_refusal, tier_gate, UniversalExecutor};
+use crate::ai_view;
 use crate::coach_seat;
 use crate::first_party_tools;
 use crate::protocol::types::UniversalResponse;
@@ -130,9 +132,28 @@ impl UniversalExecutor {
                 return Ok(Some(grant_ceiling_refusal::step_up(tool_name, &streams)));
             }
         }
-        answer
-            .map(|answer| render_withheld(tool_name, answer))
-            .transpose()
+        let Some(answer) = answer else {
+            return Ok(None);
+        };
+        let mut refusal = render_withheld(tool_name, answer)?;
+        if answer == Withheld::NeverExternal {
+            // Refused before the tier gate runs, so its tally is this one:
+            // the record counted once under the interface's ceiling, never
+            // as the athlete's choice, and noted as the executor notes the
+            // tier gate's own refusal (carnet#1966).
+            ai_view::withhold_from_caller(
+                self.resources.provider_registry().as_ref(),
+                &mut refusal,
+                ai_policy::Withheld {
+                    off_interface: 1,
+                    off_interface_tier: 1,
+                    ..ai_policy::Withheld::default()
+                },
+                ai_scope::result_exposure(transport, self.group_chat),
+                ConsentPointer::None,
+            );
+        }
+        Ok(Some(refusal))
     }
 
     /// Whether the calling client may be told to step up, by the rule

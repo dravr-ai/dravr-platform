@@ -369,7 +369,7 @@ impl McpTool<dyn ToolRuntime> for AnalyzeActivityTool {
         let schema = object_schema_with_format(properties, Some(vec!["activity_id".to_owned()]));
         answers_with::<Formatted<ActivityIntelligenceResult>>(task_capable(tool_definition(
             "analyze_activity",
-            "Analyze a single activity: a short summary with insights and recommendations drawn from its distance, elevation gain, heart rate and calories, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`.",
+            "Analyze a single activity: a short summary with insights and recommendations, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`.",
             schema,
             annotations("Analyze activity", Effect::ReadOnly, Reach::AthleteAccount),
         )))

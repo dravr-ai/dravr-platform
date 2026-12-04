@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "analyze_activity",
-      "description": "Analyze a single activity: a short summary with insights and recommendations drawn from its distance, elevation gain, heart rate and calories, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`.",
+      "description": "Analyze a single activity: a short summary with insights and recommendations, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`.",
       "inputSchema": {
         "properties": {
           "activity_id": {
@@ -525,7 +525,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:4b78a057cdf57c32addef6309a347c2994184eba45a93a57191183efebf2d871"
+          "def_hash": "sha256:222e00703efb24cf1f3760798cd3f09f234dea64fabd98465920a5ddffa2184b"
         }
       }
     },
@@ -11535,7 +11535,7 @@
     },
     {
       "name": "get_health_records",
-      "description": "The athlete's lab results, vital signs, reports, medications, conditions, allergies, immunizations, procedures, other clinical records, glucose or cycle tracking, as far as they let AI read them",
+      "description": "The athlete's lab results and other health records, as far as they let AI read them",
       "inputSchema": {
         "properties": {
           "athlete": {
@@ -11922,7 +11922,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:f5542b57c2cf2246f1928ea95855c05d828fdfe61cb0606fa1ac7d6c68abe4ba"
+          "def_hash": "sha256:3438d9614613be219a2ea397d7517cb9a6aa69b4da18a38405b796a24632ccd9"
         }
       }
     },

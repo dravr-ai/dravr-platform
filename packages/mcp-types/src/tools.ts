@@ -14,7 +14,7 @@
 
 
 /**
- * Analyze a single activity: a short summary with insights and recommendations drawn from its distance, elevation gain, heart rate and calories, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`.
+ * Analyze a single activity: a short summary with insights and recommendations, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`.
  */
 export interface AnalyzeActivityParams {
 
@@ -679,7 +679,7 @@ export interface GetGroupMemberPlanStatusParams {
 
 
 /**
- * The athlete's lab results, vital signs, reports, medications, conditions, allergies, immunizations, procedures, other clinical records, glucose or cycle tracking, as far as they let AI read them
+ * The athlete's lab results and other health records, as far as they let AI read them
  */
 export interface GetHealthRecordsParams {
 

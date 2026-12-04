@@ -130,9 +130,7 @@ impl McpTool<dyn ToolRuntime> for GetHealthRecordsTool {
         };
         answers_with::<Formatted<HealthRecordsResult>>(tool_definition(
             "get_health_records",
-            "The athlete's lab results, vital signs, reports, medications, conditions, allergies, \
-             immunizations, procedures, other clinical records, glucose or cycle tracking, as far \
-             as they let AI read them",
+            "The athlete's lab results and other health records, as far as they let AI read them",
             schema,
             annotations("Get health records", Effect::ReadOnly, Reach::Internal),
         ))

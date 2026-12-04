@@ -1026,6 +1026,10 @@ async fn a_turn_quoting_a_garmin_activity_learns_only_from_the_athletes_message(
         "no advice is captured from the Garmin reply"
     );
 
+    // The fact is the agent's memory (T3): Dravr's own agent reads it back
+    // only under the athlete's sensitive_t3 (JF 2026-11-25, "Gate on tier
+    // consent", carnet#1544), so the athlete gives it before the later turn.
+    allow_memory_to_ai(&fx.resources.common.repos, fx.tenant.as_uuid(), fx.user_id).await;
     let next = fx.model.calls_so_far();
     fx.turn(PLAIN_ASK).await;
     assert!(

@@ -148,7 +148,7 @@ fn test_analytics_tool_schemas() {
 
     assert_eq!(
         analyze_activity.description,
-        "Analyze a single activity: a short summary with insights and recommendations drawn from its distance, elevation gain, heart rate and calories, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`."
+        "Analyze a single activity: a short summary with insights and recommendations, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`."
     );
 
     // Check required parameters: the activity is required; the provider is not,
