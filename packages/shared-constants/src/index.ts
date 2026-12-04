@@ -238,8 +238,8 @@ export type {
 } from './providers';
 
 // What a provider card offers — its connect or reconnect, the sign-in its
-// history needs, where a refused grant goes, and the OAuth a failed sign-in
-// falls back to
+// history needs, where a refused grant goes, and what a failed sign-in moves
+// on to: the sign-in extension's step, then the OAuth
 export {
   OAUTH_NO_SEAT,
   SIGN_IN_UNAVAILABLE,
@@ -250,10 +250,11 @@ export {
   oauthFallbackTarget,
   refusalReloadsCards,
   refusalReturnsToCard,
+  signInExtensionStep,
   signInFallsBackToOAuth,
-  signInStartsWithExtension,
+  signinExtensionBrowser,
 } from './connect-plan';
-export type { CardStatus, ConnectPlanCard } from './connect-plan';
+export type { CardStatus, ConnectPlanCard, SignInExtensionStep, SigninExtensionBrowser } from './connect-plan';
 
 // React Query keys (for consistent cache key management)
 export { QUERY_KEYS } from './query-keys';

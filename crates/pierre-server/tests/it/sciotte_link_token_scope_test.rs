@@ -242,11 +242,17 @@ async fn a_copied_link_token_signs_in_to_nothing() {
     );
     // The page's script builds its URLs at runtime, where no rendered literal
     // shows them, so the served template is scanned for every use of its
-    // bearer: each one is an `Authorization` header, none a URL.
+    // session: an `Authorization` header, or the OAuth fallback's POSTed form
+    // body (carnet#1617), never a URL.
     assert_eq!(
         page.matches("CONFIG.token").count(),
-        page.matches("'Bearer ' + CONFIG.token").count(),
-        "the page's script sends its session only as a bearer header, never in a URL"
+        page.matches("'Bearer ' + CONFIG.token").count()
+            + page.matches("token: CONFIG.token").count(),
+        "the page's script sends its session only as a bearer or a form field, never in a URL"
+    );
+    assert!(
+        !page.contains("token: CONFIG.token") || page.contains("form.method = 'post';"),
+        "the form that carries the session is POSTed, so the session never reaches a URL"
     );
 
     let copied = login(link.clone()).send(routes()).await;

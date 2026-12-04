@@ -89,8 +89,15 @@ test.describe('Strava sign-in turned down in onboarding — real backend, script
     await expect(message).toContainText(ADVICE);
     await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible();
 
-    // The way on the athlete takes with a click: Strava's own OAuth, marked
-    // as the sign-in's fallback.
+    // The next way in comes first (carnet#1617): this desktop Chromium has no
+    // Dravr extension, so the window offers to add it from the Chrome Web Store.
+    await expect(dialog.getByTestId('sciotte-extension-install')).toHaveAttribute(
+      'href',
+      /^https:\/\/chromewebstore\.google\.com\/detail\//,
+    );
+
+    // Then the way on after it: Strava's own OAuth, marked as the sign-in's
+    // fallback.
     const offer = dialog.getByTestId('sciotte-oauth-fallback');
     await expect(offer).toHaveText('Continue with Strava');
     const tabOpened = page.context().waitForEvent('page');

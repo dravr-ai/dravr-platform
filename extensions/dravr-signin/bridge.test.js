@@ -20,20 +20,29 @@ function event() {
 let win;
 let posted;
 let ports;
+let globals;
 
-/** Run bridge.js as a browser loads a content script: with `window` and `chrome` as globals. */
-function load({ withBrowser = false } = {}) {
+/** A fresh page: its window, and the globals its content scripts share. */
+function page() {
   posted = [];
   ports = [];
-  const listeners = [];
+  const listeners = new Set();
   win = {
     location: { origin: ORIGIN },
-    addEventListener: (type, l) => type === 'message' && listeners.push(l),
+    addEventListener: (type, l) => type === 'message' && listeners.add(l),
+    removeEventListener: (type, l) => type === 'message' && listeners.delete(l),
     postMessage: (data, targetOrigin) => posted.push({ data, targetOrigin }),
     dispatch: (data, { origin = ORIGIN, source } = {}) =>
-      listeners.forEach((l) => l({ data, origin, source: source === undefined ? win : source })),
+      [...listeners].forEach((l) => l({ data, origin, source: source === undefined ? win : source })),
+    listeners: () => listeners.size,
   };
-  const runtime = {
+  globals = {};
+}
+
+/** An extension's runtime, whose ports land in `ports`; `id` is gone once its context is invalidated. */
+function runtime(id = 'dravr') {
+  return {
+    id,
     connect: ({ name }) => {
       const port = { name, sent: [], disconnected: false, onMessage: event(), onDisconnect: event() };
       port.postMessage = (message) => port.sent.push(message);
@@ -44,9 +53,20 @@ function load({ withBrowser = false } = {}) {
       return port;
     },
   };
-  const api = { runtime };
+}
+
+/** Run bridge.js in the current page as a browser runs a content script: with `window` and `chrome` as globals. */
+function inject(api, { withBrowser = false } = {}) {
+  globals.chrome = withBrowser ? undefined : api;
+  globals.browser = withBrowser ? api : undefined;
   const run = new Function('window', 'chrome', 'browser', 'globalThis', SOURCE);
-  run(win, withBrowser ? undefined : api, withBrowser ? api : undefined, { chrome: withBrowser ? undefined : api, browser: withBrowser ? api : undefined });
+  run(win, globals.chrome, globals.browser, globals);
+}
+
+/** A fresh page with bridge.js loaded once. */
+function load({ withBrowser = false } = {}) {
+  page();
+  inject({ runtime: runtime() }, { withBrowser });
 }
 
 const toExtension = (session, kind, payload) => ({ channel: 'dravr-signin', to: 'extension', session, kind, payload });
@@ -100,5 +120,47 @@ describe('bridge.js', () => {
     load({ withBrowser: true });
     win.dispatch(toExtension('s1', 'open'));
     expect(ports.length).toBe(1);
+  });
+
+  // The install injects it into the app.dravr.ai tabs already open, where
+  // the manifest's own injection may have run too (carnet#1617).
+  it('relays each exchange once when it is injected twice by the same extension', () => {
+    page();
+    const api = { runtime: runtime() };
+    inject(api);
+    inject(api);
+    expect(win.listeners()).toBe(1);
+
+    win.dispatch(toExtension('s1', 'open'));
+    expect(ports.length).toBe(1);
+    expect(posted.filter((message) => message.data.kind === 'opened')).toHaveLength(1);
+  });
+
+  it('takes over from a copy an update left behind, whose extension context is gone', () => {
+    page();
+    const stale = { runtime: runtime() };
+    inject(stale);
+    // The update invalidates the old context: its runtime loses its id.
+    stale.runtime.id = undefined;
+    const updated = { runtime: runtime('dravr-updated') };
+    inject(updated);
+    expect(win.listeners()).toBe(1);
+
+    win.dispatch(toExtension('s1', 'open'));
+    expect(ports.length).toBe(1);
+    expect(posted.filter((message) => message.data.kind === 'opened')).toHaveLength(1);
+  });
+
+  it('reads a context whose runtime throws on access as gone', () => {
+    page();
+    const stale = { runtime: runtime() };
+    inject(stale);
+    Object.defineProperty(stale.runtime, 'id', {
+      get: () => {
+        throw new Error('Extension context invalidated.');
+      },
+    });
+    inject({ runtime: runtime('dravr-updated') });
+    expect(win.listeners()).toBe(1);
   });
 });

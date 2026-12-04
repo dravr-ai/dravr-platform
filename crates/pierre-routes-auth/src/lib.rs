@@ -156,6 +156,9 @@ mod short_link;
 pub mod sign_in_follow_up;
 #[cfg(feature = "provider-sciotte")]
 mod sign_in_grant;
+/// The sign-in extension's store listings and the hosted pages' script for it
+#[cfg(feature = "provider-sciotte")]
+mod signin_extension;
 mod signup_code;
 mod signup_guards;
 
@@ -632,6 +635,13 @@ impl AuthRoutes {
             .route(
                 "/providers/signin/success",
                 get(sciotte_hosted::handle_sciotte_hosted_success_page),
+            )
+            // The hosted sign-in's OAuth fallback, once its sign-in and the
+            // sign-in extension failed: a form POST carrying the page's
+            // sign-in session (carnet#1617).
+            .route(
+                "/api/providers/signin/oauth-init",
+                post(sciotte_hosted::handle_signin_oauth_start),
             )
             // The login page at the path links were minted with before
             // carnet#1207: messages and short links already sent still carry

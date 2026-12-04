@@ -18,10 +18,12 @@
 //!    while a copy of the link opens nothing (carnet#1881).
 //! 2. Renders the provider cards, computed from the SAME
 //!    [`crate::oauth::compute_providers_status`] the web/mobile onboarding uses,
-//!    so Strava and Garmin are OAuth-first while their seats remain and fall
-//!    back to the credential flow once the cap is reached. A refused grant
-//!    goes back to the picker with a retry, Strava's with its credential
-//!    fallback.
+//!    so a card signs in with the account first by the admin's default order
+//!    and is OAuth-first only under the OAuth-first order while seats remain.
+//!    Any failed sign-in offers the Dravr sign-in extension where the browser
+//!    can run one, then the provider's OAuth while a seat is free, with a
+//!    retry kept (carnet#1617). A refused grant goes back to the picker with a
+//!    retry, Strava's with its credential fallback.
 //! 3. Routes the user's choice to the session sign-in credential state machine
 //!    (`/api/providers/sciotte/*`, with the session as its bearer), the
 //!    session-authed OAuth start (a form POST to
@@ -155,6 +157,11 @@ pub(crate) struct ConnectOAuthStartForm {
     /// The offered consents the athlete ticked, comma-separated.
     #[serde(default)]
     pub consents: Option<String>,
+    /// The athlete's sign-in for this provider failed on the picker, so this
+    /// start is its fallback: it authorizes even a dead grant instead of
+    /// turning it back into that sign-in (carnet#1667).
+    #[serde(default)]
+    pub sign_in_blocked: bool,
 }
 
 /// Query parameters for the connect success page.
@@ -237,10 +244,12 @@ struct ConnectProviderCard {
     /// `"email_or_username"` (Garmin) or `"email"`. Read by the page for
     /// session sign-in cards only.
     login_identifier: &'static str,
-    /// The card's account sign-in goes first while an OAuth seat is free (the
-    /// admin's extension-first or sign-in-first connect order): a sign-in that cannot complete
-    /// or meets a challenge starts the provider's OAuth for `target` instead
-    /// of showing the failure (carnet#1477). Wrong credentials never do.
+    /// The card's account sign-in, to connect or to reconnect, goes first
+    /// while an OAuth seat is free (the admin's sign-in-first connect order):
+    /// a failed sign-in offers the provider's OAuth for `target` after the
+    /// sign-in extension step, so no browser dead-ends (carnet#1477,
+    /// carnet#1617). Where no extension can run, a sign-in that cannot
+    /// complete or meets a challenge starts it at once.
     oauth_fallback: bool,
     /// The boxes a connect to this card still offers without requiring them,
     /// by key, as `/api/providers` serves its `connect_consents`: Garmin's AI
@@ -263,13 +272,14 @@ fn served_consents(p: &ProviderStatus) -> (Vec<String>, bool) {
         .map_or_default(|offer| (offer.keys.clone(), offer.as_relay))
 }
 
-/// Whether a not-yet-connected card's sign-in falls back to its provider's
-/// OAuth: it recommends the sign-in (`mirror`) with seats still free, which
-/// only a connect order putting the sign-in first produces (extension first
-/// or sign-in first: the hosted page has no extension, so both show the
-/// credentials).
-fn oauth_fallback(p: &ProviderStatus) -> bool {
-    !p.connected
+/// Whether a card's sign-in falls back to its provider's OAuth: a card that
+/// connects (not connected) or reconnects (connected, needing a reconnect)
+/// and recommends the sign-in (`mirror`) with seats still free, which a
+/// reconnect always does and a new connection does under the sign-in-first
+/// order. A connected card copying its history has nothing to fall back to.
+/// The hosted sign-in page reads the same rule.
+pub(crate) fn oauth_fallback(p: &ProviderStatus) -> bool {
+    (!p.connected || p.needs_reauth)
         && p.recommended_backend.as_deref() == Some("mirror")
         && p.seats_left.is_some_and(|left| left > 0)
 }
@@ -617,12 +627,18 @@ pub(crate) async fn handle_connect_oauth_init(
             return page;
         }
     };
-    let response = start_connect_oauth(
+    let claims = &opened.session.claims;
+    let response = start_hosted_oauth(
         &resources,
-        &opened.session.claims,
-        &provider,
-        query.tos_consent,
-        query.consents.as_deref(),
+        claims,
+        HostedOAuthStart {
+            provider: &provider,
+            tos_consent: query.tos_consent,
+            consents: query.consents.as_deref(),
+            sign_in_blocked: false,
+            return_url: picker_return_url(&resources, claims),
+            back_without_seat: true,
+        },
     )
     .await;
     with_session_cookie(response, opened.set_cookie)
@@ -644,30 +660,77 @@ pub(crate) async fn handle_connect_oauth_start(
             return e.into_response();
         }
     };
-    start_connect_oauth(
+    let claims = &session.claims;
+    start_hosted_oauth(
         &resources,
-        &session.claims,
-        &form.provider,
-        form.tos_consent,
-        form.consents.as_deref(),
+        claims,
+        HostedOAuthStart {
+            provider: &form.provider,
+            tos_consent: form.tos_consent,
+            consents: form.consents.as_deref(),
+            sign_in_blocked: form.sign_in_blocked,
+            return_url: picker_return_url(&resources, claims),
+            back_without_seat: true,
+        },
     )
     .await
 }
 
-/// Start `provider`'s OAuth for the athlete `claims` names.
+/// The picker a provider's consent returns to: THIS hosted picker rather
+/// than the SPA. On success the picker shows its success page or the history
+/// step, and on failure it offers the retry (Strava, its credential
+/// fallback) — so a channel user is never stranded on the SPA's "Connection
+/// Failed" page. The picker renders from the session cookie its page id
+/// names, so the URL carries no token (carnet#1881), and a cookie another
+/// site set beside it is never read; the callback validates it against the
+/// redirect allowlist (same origin as `base_url`) before honoring it.
+fn picker_return_url(resources: &AuthRoutesContext, claims: &ProviderLinkTokenClaims) -> String {
+    format!(
+        "{}/providers/connect?p={}",
+        resources.config.base_url.trim_end_matches('/'),
+        encode(&claims.jti)
+    )
+}
+
+/// One OAuth start from a hosted page: the picker's or the hosted sign-in's.
+pub(crate) struct HostedOAuthStart<'a> {
+    /// The provider whose authorization starts.
+    pub provider: &'a str,
+    /// The athlete ticked the provider's notice on the page.
+    pub tos_consent: bool,
+    /// The offered consents the athlete ticked, comma-separated.
+    pub consents: Option<&'a str>,
+    /// The athlete's sign-in failed on the page and this start is its
+    /// fallback ([`dead_grant_sign_in_url`]).
+    pub sign_in_blocked: bool,
+    /// Where the provider's consent returns.
+    pub return_url: String,
+    /// A Garmin client with no seat left sends the browser back to
+    /// `return_url` (the picker, which then offers the sign-in) rather than
+    /// to the start-failed page.
+    pub back_without_seat: bool,
+}
+
+/// Start `start.provider`'s OAuth for the athlete `claims` names.
 ///
 /// Recovers `user_id` + `tenant_id` from the claims (no app session cookie),
 /// applies the provider's notice precondition (`tos_consent` carries the
-/// acceptance the picker took), mints the authorize URL via the shared
+/// acceptance the page took), mints the authorize URL via the shared
 /// [`OAuthService`], and 302-redirects the browser to the provider's consent
 /// screen. The existing session-less callback completes the exchange.
-async fn start_connect_oauth(
+pub(crate) async fn start_hosted_oauth(
     resources: &AuthRoutesContext,
     claims: &ProviderLinkTokenClaims,
-    provider: &str,
-    tos_consent: bool,
-    consents: Option<&str>,
+    start: HostedOAuthStart<'_>,
 ) -> Response {
+    let HostedOAuthStart {
+        provider,
+        tos_consent,
+        consents,
+        sign_in_blocked,
+        return_url,
+        back_without_seat,
+    } = start;
     let (Ok(user_id), Ok(tenant_uuid)) =
         (Uuid::parse_str(&claims.sub), Uuid::parse_str(&claims.tid))
     else {
@@ -676,15 +739,16 @@ async fn start_connect_oauth(
     };
     let tenant_id = TenantId::from_uuid(tenant_uuid);
 
-    // A dead grant reconnects through its hosted sign-in, never its OAuth
-    // (carnet#1494), however the picker was reached.
+    // A dead grant reconnects through its hosted sign-in (carnet#1494),
+    // however the page was reached, unless that sign-in is what just failed
+    // (carnet#1667): then this start is its fallback.
     match dead_grant_sign_in_url(
         resources,
         user_id,
         tenant_id,
         provider,
         &claims.channel,
-        false,
+        sign_in_blocked,
     )
     .await
     {
@@ -714,26 +778,16 @@ async fn start_connect_oauth(
         return error_page(resources, &locale, KEY_HOSTED_ERROR_NOTICE_REQUIRED);
     }
 
-    // On return from the provider's consent screen, bounce back to THIS hosted
-    // picker rather than the SPA: on success the picker shows its success
-    // page or the history step, and on failure it offers the retry (Strava,
-    // its credential fallback) — so a channel user is never stranded on the
-    // SPA's "Connection Failed" page. The picker renders from the session
-    // cookie its page id names, so the URL carries no token (carnet#1881),
-    // and a cookie another site set beside it is never read; the callback
-    // validates it against the redirect allowlist (same origin as base_url)
-    // before honoring it.
-    let return_url = format!(
-        "{}/providers/connect?p={}",
-        resources.config.base_url.trim_end_matches('/'),
-        encode(&claims.jti)
-    );
-
     if let Some(back) =
         back_to_picker_without_garmin_seat(resources, user_id, tenant_id, provider, &return_url)
             .await
     {
-        return back;
+        if back_without_seat {
+            return back;
+        }
+        let locale =
+            locale_for_reader(resources, user_id, Some(tenant_uuid), &claims.channel).await;
+        return error_page(resources, &locale, KEY_HOSTED_ERROR_OAUTH_START_FAILED);
     }
 
     let oauth_service = OAuthService::new(resources.data.clone(), resources.config.clone());

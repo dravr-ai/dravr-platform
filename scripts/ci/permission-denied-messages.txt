@@ -69,9 +69,8 @@ crates/pierre-routes-admin/src/handlers/user_role.rs:Changing an account's role 
 crates/pierre-routes-admin/src/tool_selection.rs:Tool settings of this tenant are managed by its own admins
 crates/pierre-routes-agents/src/agents/user.rs:Only the agent's author can submit it to the Store
 crates/pierre-routes-auth/src/account_deletion.rs:An account can only be deleted from a signed-in session
-crates/pierre-routes-auth/src/browser_signin.rs:A sign-in from your browser needs you signed in to Dravr itself
 crates/pierre-routes-auth/src/data_export.rs:Your personal data can only be reached from your own signed-in session
-crates/pierre-routes-auth/src/sciotte.rs:This login link is for another provider; ask for a fresh link for this one
+crates/pierre-routes-auth/src/sciotte_caller.rs:This login link is for another provider; ask for a fresh link for this one
 crates/pierre-routes-auth/src/signup_guards.rs:We could not confirm you are not a bot. Complete the check again, then retry.
 crates/pierre-routes-dashboard/src/lib.rs:Admin role required for usage analytics
 crates/pierre-routes-groups/src/delegated_connections.rs:Only a member decides what their coach may do

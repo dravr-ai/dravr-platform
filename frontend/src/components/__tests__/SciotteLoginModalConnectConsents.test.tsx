@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: A sign-in asks the boxes its connect offers inside it, under any required notice, and carries the ticks (carnet#1157, carnet#1390, carnet#1953)
-// ABOUTME: Pins the credential login body, the extension hand-over, the own-Strava-app and fallback authorizations, a retry keeping the ticks and a reopening clearing them
+// ABOUTME: Pins the credential login body, the extension a failure offers, the own-Strava-app and fallback authorizations, a retry keeping the ticks and a reopening clearing them
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
@@ -195,18 +195,16 @@ describe('SciotteLoginModal — the boxes a Garmin connect offers', () => {
     expect(onFallBackToOAuth).toHaveBeenCalledWith(['garmin']);
   });
 
-  it('waits for the athlete before the extension while boxes are on offer, then sends the ticks with it', async () => {
-    detectSigninExtension.mockResolvedValue('0.1.0');
+  it('hands the boxes ticked to the extension a failed sign-in offers', async () => {
+    detectSigninExtension.mockResolvedValue('0.3.0');
     signInWithExtension.mockResolvedValue(COOKIES);
     browserSignin.mockResolvedValue({ status: 'connected', provider: 'sciotte_garmin' });
     const user = userEvent.setup();
     render(modal());
 
-    const start = await screen.findByTestId('sciotte-extension-signin');
-    // The card puts the extension first, but never before the boxes are seen.
-    expect(signInWithExtension).not.toHaveBeenCalled();
-    await user.click(screen.getByTestId('connect-consent-garmin_workout_transfer'));
-    await user.click(start);
+    await user.click(await screen.findByTestId('connect-consent-garmin_workout_transfer'));
+    await logIn(user);
+    await user.click(await screen.findByTestId('sciotte-extension-signin'));
 
     await vi.waitFor(() =>
       expect(browserSignin).toHaveBeenCalledWith('garmin', COOKIES, {

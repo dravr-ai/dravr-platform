@@ -35,7 +35,9 @@ use pierre_providers::sciotte_error::{
 use crate::connect_failure::{report_credential_failed, SignInFailure};
 #[cfg(feature = "health-sync")]
 use crate::connect_follow_up::queue_sign_in_follow_up;
-use crate::sciotte_caller::{authenticate, emit_provider_linked_webhook, LinkContext};
+use crate::sciotte_caller::{
+    authenticate, emit_provider_linked_webhook, require_link_target, LinkContext,
+};
 use crate::sciotte_cancel::{
     login_cancelled_refusal, refuse_cancelled_attempt, refuse_cancelled_outcome, StepAttempt,
 };
@@ -50,7 +52,6 @@ use crate::trainingpeaks_account::spawn_login_probe;
 use crate::AuthRoutesContext;
 use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::redaction::redact_url;
-use pierre_middleware::provider_link_token::CONNECT_PROVIDER;
 
 /// The parked remote-login state the platform remembers between the initial
 /// login call and its OTP/2FA continuations. The heavy state — parked browser +
@@ -939,14 +940,7 @@ pub(crate) async fn handle_sciotte_login(
     // session under it. The connect picker's token leaves the choice to the
     // page, so it carries no platform of its own.
     if let Some(link) = link_context.as_ref() {
-        let minted_for = SciotteTarget::from_target_param(&link.target).provider_name();
-        let requested = SciotteTarget::from_target_param(&request.target).provider_name();
-        if link.target != CONNECT_PROVIDER && minted_for != requested {
-            return Err(AppError::new(
-                ErrorCode::PermissionDenied,
-                "This login link is for another provider; ask for a fresh link for this one",
-            ));
-        }
+        require_link_target(link, SciotteTarget::from_target_param(&request.target))?;
     }
 
     if request.email.is_empty() || request.password.expose_secret().is_empty() {

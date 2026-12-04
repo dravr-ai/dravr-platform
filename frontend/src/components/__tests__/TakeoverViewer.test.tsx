@@ -232,8 +232,8 @@ describe('TakeoverViewer', () => {
   });
 
   it('offers the other way to connect when the window has one', async () => {
-    await streaming({ oauthOffered: true });
-    expect(screen.getByTestId('takeover-oauth-offer')).toHaveTextContent(
+    await streaming({ anotherWayOffered: true });
+    expect(screen.getByTestId('takeover-another-way')).toHaveTextContent(
       i18n.t('shell.sciotteTakeoverOAuthOffer', { provider: 'Garmin' }),
     );
   });

@@ -25,10 +25,11 @@ export interface TakeoverViewerProps {
   /** The provider's name as the athlete knows it (Garmin, Strava…). */
   providerLabel: string;
   /**
-   * Closing the window hands over to the provider's OAuth (carnet#1477): the
-   * view says so, under the prompt.
+   * Closing the window leads to another way in (carnet#1477): the sign-in
+   * extension's step or the card's OAuth, which the window's failure offers.
+   * The view says so, under the prompt.
    */
-  oauthOffered?: boolean;
+  anotherWayOffered?: boolean;
   /**
    * The takeover's answer: what the same login step would have answered,
    * with how to read it. Read here, in the viewer's own chunk, so the window
@@ -69,7 +70,7 @@ async function decodeFrame(frame: Blob): Promise<CanvasImageSource & { width: nu
 export default function TakeoverViewer({
   token,
   providerLabel,
-  oauthOffered = false,
+  anotherWayOffered = false,
   onOutcome,
   onEnded,
   viewClassName = 'h-[max(320px,min(calc(100dvh_-_19rem),640px))]',
@@ -318,8 +319,8 @@ export default function TakeoverViewer({
               {t(noticeKey, { provider: providerLabel })}
             </p>
           )}
-          {oauthOffered && stage !== 'ended' && (
-            <p className="text-xs text-on-surface-variant" data-testid="takeover-oauth-offer">
+          {anotherWayOffered && stage !== 'ended' && (
+            <p className="text-xs text-on-surface-variant" data-testid="takeover-another-way">
               {t('shell.sciotteTakeoverOAuthOffer', { provider: providerLabel })}
             </p>
           )}

@@ -18,16 +18,29 @@
 //   as `kind: 'closed'`.
 // Only messages from this window, on its own origin, are relayed: another
 // frame or a cross-origin window posting to it is ignored.
+//
+// The script can run twice in one page: the manifest injects it into every
+// page loaded after the install, and background.js injects it into the
+// app.dravr.ai tabs already open when the extension is installed or updated.
+// A second run while the first one's extension is alive does nothing, so
+// each exchange gets one port. A first run left behind by an update (its
+// extension context is gone, and it can no longer connect) is replaced: its
+// listener is removed, and this run's takes over.
 (() => {
   const CHANNEL = 'dravr-signin';
+  const GUARD = '__dravrSigninBridge';
   const api = globalThis.browser ?? globalThis.chrome;
   if (typeof window === 'undefined' || !api?.runtime?.connect) return;
+
+  const previous = globalThis[GUARD];
+  if (previous?.alive()) return;
+  previous?.stop();
 
   const ports = new Map();
   const toPage = (session, kind, payload) =>
     window.postMessage({ channel: CHANNEL, to: 'page', session, kind, payload }, window.location.origin);
 
-  window.addEventListener('message', (event) => {
+  const relay = (event) => {
     if (event.source !== window || event.origin !== window.location.origin) return;
     const data = event.data;
     if (!data || data.channel !== CHANNEL || data.to !== 'extension' || typeof data.session !== 'string') return;
@@ -48,5 +61,19 @@
       ports.delete(session);
       port?.disconnect();
     }
-  });
+  };
+  window.addEventListener('message', relay);
+
+  globalThis[GUARD] = {
+    // An extension context an update or a removal invalidated has no
+    // runtime id any more: reading it throws, or answers undefined.
+    alive: () => {
+      try {
+        return Boolean(api.runtime?.id);
+      } catch {
+        return false;
+      }
+    },
+    stop: () => window.removeEventListener('message', relay),
+  };
 })();

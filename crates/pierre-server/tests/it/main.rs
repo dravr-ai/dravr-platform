@@ -879,6 +879,7 @@ mod sciotte_first_reconnect_test;
 mod sciotte_first_sweep_test;
 mod sciotte_flow_binding_test;
 mod sciotte_freshness_honest_test;
+mod sciotte_hosted_fallback_test;
 mod sciotte_link_token_scope_test;
 mod sciotte_login_challenge_test;
 mod sciotte_login_error_handling_test;

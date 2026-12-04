@@ -29,14 +29,16 @@ use dravr_barrage::record_log::entry::{EntryKind, LogEntry};
 use dravr_barrage::{LiveSource, Scope, SourceKey};
 use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
-use helpers::hosted_signin::hosted_signin_session;
+use helpers::hosted_signin::{connect_session, hosted_signin_session};
 use helpers::impersonation::{assert_refusal_audited, assert_support_refused, impersonation_of};
 use pierre_cache::{CacheKey, CacheResource};
 use pierre_core::constants::oauth::providers::provider_terms_version;
 use pierre_core::constants::oauth_providers::SCIOTTE_GARMIN;
 use pierre_core::models::TenantId;
 use pierre_mcp_server::mcp::resources::ServerContext;
-use pierre_middleware::provider_link_token::MintProviderLinkTokenArgs;
+use pierre_middleware::provider_link_token::{
+    mint_connect_link_token, mint_link_token, MintProviderLinkTokenArgs,
+};
 use pierre_routes_auth::sign_in_follow_up::{self, FollowUp, FollowUpVerdict};
 use pierre_routes_auth::AuthRoutes;
 use serde_json::{json, Value};
@@ -305,6 +307,16 @@ async fn the_catalogue_is_sciottes_own() {
         body["providers"][0]["cookie_domain"], "garmin.com",
         "bug: the catalogue is not the service's: {body}"
     );
+    // Pinned as literals: the store listings every client opens (carnet#1617).
+    assert_eq!(
+        body["extension_store_urls"],
+        json!({
+            "chrome": "https://chromewebstore.google.com/detail/lojodaiaekobcgimklegldlgdijncofm",
+            "firefox": "https://addons.mozilla.org/firefox/addon/dravr-sign-in/",
+            "edge": "https://chromewebstore.google.com/detail/lojodaiaekobcgimklegldlgdijncofm",
+        }),
+        "bug: the catalogue does not say where the extension installs from: {body}"
+    );
 }
 
 #[tokio::test]
@@ -518,11 +530,129 @@ async fn a_provider_with_no_browser_sign_in_is_refused() {
     );
 }
 
+impl Athlete {
+    /// The same athlete, calling with `bearer`: a hosted page's session, or a
+    /// link-token.
+    fn calling_with(self, bearer: &str) -> Self {
+        Self {
+            bearer: format!("Bearer {bearer}"),
+            ..self
+        }
+    }
+
+    /// The hosted sign-in session a chat link for `target` opens with, for
+    /// this athlete.
+    fn signin_session(&self, target: &str) -> String {
+        hosted_signin_session(
+            &MintProviderLinkTokenArgs {
+                user_id: self.user_id,
+                tenant_id: self.tenant_id.as_uuid(),
+                provider: "sciotte",
+                target,
+                channel: "telegram",
+                channel_thread: None,
+            },
+            &self.resources.auth.admin_jwt_secret,
+        )
+    }
+}
+
+/// The hosted sign-in offers the extension after a failed sign-in
+/// (carnet#1617): its session reads the catalogue and hands over the session
+/// of the provider its link was minted for, stored under the athlete the
+/// session names.
+#[tokio::test]
+async fn a_hosted_sign_in_session_hands_over_its_providers_session() {
+    let athlete = Athlete::new().await;
+    let session = athlete.signin_session("garmin");
+    let hosted = athlete.calling_with(&session);
+
+    let (status, body) = hosted.catalogue().await;
+    assert_eq!(
+        status, 200,
+        "bug: the hosted sign-in cannot read the catalogue, answered {status}: {body}"
+    );
+    assert_eq!(
+        body["providers"][0]["provider"], "garmin",
+        "bug: the hosted sign-in reads another catalogue: {body}"
+    );
+    let (status, body) = hosted.hand_over("garmin", &garmin_cookies(SIGNED_IN)).await;
+    assert_eq!(
+        status, 200,
+        "bug: the hosted sign-in's hand-over was answered {status}: {body}"
+    );
+    assert_eq!(
+        body["status"], "connected",
+        "bug: the hosted sign-in's hand-over did not connect: {body}"
+    );
+    assert!(
+        hosted.holds_garmin_session().await,
+        "bug: the hosted sign-in's hand-over was not stored under its athlete"
+    );
+}
+
+/// A link minted for one provider signs in only to it: its session hands
+/// over no other provider's session, before anything reaches the service.
+#[tokio::test]
+async fn a_hosted_sign_in_session_hands_over_no_other_providers_session() {
+    let athlete = Athlete::new().await;
+    let session = athlete.signin_session("strava");
+    let hosted = athlete.calling_with(&session);
+    let marker = format!("other-provider-{}", Uuid::new_v4());
+
+    let (status, body) = hosted.hand_over("garmin", &garmin_cookies(&marker)).await;
+    assert_eq!(
+        status, 403,
+        "bug: a Strava link handed over a Garmin session, answered {status}: {body}"
+    );
+    assert!(
+        imports_holding(&marker).is_empty(),
+        "bug: another provider's hand-over reached the service"
+    );
+    assert!(
+        !hosted.holds_garmin_session().await,
+        "bug: another provider's hand-over was stored"
+    );
+}
+
+/// The connect picker leaves the provider to the athlete: its session hands
+/// over the one picked.
+#[tokio::test]
+async fn a_connect_session_hands_over_the_provider_the_picker_chose() {
+    let athlete = Athlete::new().await;
+    let secret = athlete.resources.auth.admin_jwt_secret.to_string();
+    let link = mint_connect_link_token(
+        athlete.user_id,
+        athlete.tenant_id.as_uuid(),
+        "telegram",
+        None,
+        &secret,
+    )
+    .unwrap();
+    let picker = athlete.calling_with(&connect_session(&link, &secret));
+
+    let (status, body) = picker.catalogue().await;
+    assert_eq!(
+        status, 200,
+        "bug: the picker cannot read the catalogue, answered {status}: {body}"
+    );
+    let (status, body) = picker.hand_over("garmin", &garmin_cookies(SIGNED_IN)).await;
+    assert_eq!(
+        status, 200,
+        "bug: the picker's hand-over was answered {status}: {body}"
+    );
+    assert!(
+        picker.holds_garmin_session().await,
+        "bug: the picker's hand-over was not stored"
+    );
+}
+
+/// A channel's link-token itself reaches neither route: its page burned it
+/// on load, and a copy of its URL must sign in to nothing (carnet#1874).
 #[tokio::test]
 async fn a_channels_link_token_reaches_neither_route() {
     let athlete = Athlete::new().await;
-    // The bearer the hosted sign-in page signs in with.
-    let token = hosted_signin_session(
+    let link = mint_link_token(
         &MintProviderLinkTokenArgs {
             user_id: athlete.user_id,
             tenant_id: athlete.tenant_id.as_uuid(),
@@ -532,21 +662,19 @@ async fn a_channels_link_token_reaches_neither_route() {
             channel_thread: None,
         },
         &athlete.resources.auth.admin_jwt_secret,
-    );
-    let hosted = Athlete {
-        bearer: format!("Bearer {token}"),
-        ..athlete
-    };
-    let marker = format!("hosted-{}", Uuid::new_v4());
+    )
+    .unwrap();
+    let copied = athlete.calling_with(&link);
+    let marker = format!("link-{}", Uuid::new_v4());
 
-    let (status, body) = hosted.catalogue().await;
+    let (status, body) = copied.catalogue().await;
     assert_eq!(
-        status, 403,
+        status, 401,
         "bug: a link-token read the catalogue, answered {status}: {body}"
     );
-    let (status, body) = hosted.hand_over("garmin", &garmin_cookies(&marker)).await;
+    let (status, body) = copied.hand_over("garmin", &garmin_cookies(&marker)).await;
     assert_eq!(
-        status, 403,
+        status, 401,
         "bug: a link-token handed over a session, answered {status}: {body}"
     );
     assert!(
@@ -554,7 +682,7 @@ async fn a_channels_link_token_reaches_neither_route() {
         "bug: a link-token's hand-over reached the service"
     );
     assert!(
-        !hosted.holds_garmin_session().await,
+        !copied.holds_garmin_session().await,
         "bug: a link-token's hand-over was stored"
     );
 }

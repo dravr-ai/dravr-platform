@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: A provider robot check opens its takeover inside the sign-in window, and the takeover's answer ends it as the login's would (ADR-034)
-// ABOUTME: Red if the token is not the link's, an outcome skips the login handling, a close leaks the attempt, or the OAuth fallback fires early
+// ABOUTME: Red if the token is not the link's, an outcome skips the login handling, a close leaks the attempt, or a close skips the failure's next steps
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -14,6 +14,8 @@ import { FakeTakeoverSocket, installFakeTakeoverSocket, lastSocket } from '../..
 
 const sciotteLogin = vi.fn();
 const sciotteCancel = vi.fn();
+const detectSigninExtension = vi.fn();
+const browserSigninCatalog = vi.fn();
 
 vi.mock('../../services/api', () => ({
   oauthApi: {
@@ -22,13 +24,25 @@ vi.mock('../../services/api', () => ({
     sciotteSubmitOTP: vi.fn(),
     sciotteCancel: (...args: unknown[]) => sciotteCancel(...args),
     authorizeUrl: vi.fn(),
+    browserSigninCatalog: (...args: unknown[]) => browserSigninCatalog(...args),
     sciotteTakeoverSocket: (token: string) => ({
       url: 'ws://app.dravr.test/ws/providers/sciotte/takeover',
       protocols: ['pierre-takeover', `pierre-takeover.${token}`],
     }),
   },
 }));
+vi.mock('../../utils/signinExtension', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils/signinExtension')>();
+  return { ...actual, detectSigninExtension: (...args: unknown[]) => detectSigninExtension(...args) };
+});
 vi.mock('../OAuthAppSetupModal', () => ({ default: () => null }));
+
+const GARMIN = {
+  provider: 'garmin',
+  login_url: 'https://sso.garmin.com/portal/sso/en-US/sign-in',
+  success_patterns: ['/app'],
+  cookie_domain: 'garmin.com',
+};
 
 const TOKEN = 'eyJ0.eyJ0Z3QiOiJzY2lvdHRlX2dhcm1pbiJ9.sig';
 const TAKEOVER = {
@@ -74,6 +88,8 @@ describe('SciotteLoginModal — the takeover of a provider robot check', () => {
     installFakeTakeoverSocket();
     sciotteLogin.mockResolvedValue(TAKEOVER);
     sciotteCancel.mockResolvedValue({ cancelled: true });
+    detectSigninExtension.mockResolvedValue(null);
+    browserSigninCatalog.mockResolvedValue({ providers: [GARMIN] });
   });
 
   afterEach(() => {
@@ -85,7 +101,7 @@ describe('SciotteLoginModal — the takeover of a provider robot check', () => {
     expect(socket.url).toBe('ws://app.dravr.test/ws/providers/sciotte/takeover');
     expect(socket.protocols).toEqual(['pierre-takeover', `pierre-takeover.${TOKEN}`]);
     expect(screen.getByTestId('takeover-viewer')).toBeInTheDocument();
-    expect(screen.queryByTestId('takeover-oauth-offer')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('takeover-another-way')).not.toBeInTheDocument();
   });
 
   it('ends on the success the login would show when the takeover connects', async () => {
@@ -165,16 +181,48 @@ describe('SciotteLoginModal — the takeover of a provider robot check', () => {
     expect(socket.closes).toEqual([1000]);
   });
 
-  it("offers the card's OAuth in the view, and hands a close without finishing to it", async () => {
+  // A closed check is a failed sign-in like any other (JF 2026-12-03): it
+  // lands on the failure, whose next steps the athlete picks, never straight
+  // on the OAuth.
+  it("says another way is offered, and lands a close without finishing on the failure, the card's OAuth offered", async () => {
     const onFallBackToOAuth = vi.fn();
-    const { handlers, user } = await intoTakeover({ onFallBackToOAuth });
-    expect(screen.getByTestId('takeover-oauth-offer')).toHaveTextContent(
+    const { handlers, user, socket, attemptId } = await intoTakeover({ onFallBackToOAuth });
+    expect(screen.getByTestId('takeover-another-way')).toHaveTextContent(
       i18n.t('shell.sciotteTakeoverOAuthOffer', { provider: 'Garmin' }),
     );
 
     await user.click(screen.getByRole('button', { name: i18n.t('shell.sciotteCloseModalAria') }));
 
-    expect(onFallBackToOAuth).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(i18n.t('shell.sciotteTakeoverEnded', { provider: 'Garmin' }))).toBeInTheDocument();
+    expect(screen.getByTestId('sciotte-oauth-fallback')).toHaveClass('btn-primary');
+    expect(onFallBackToOAuth).not.toHaveBeenCalled();
+    expect(handlers.onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(sciotteCancel).toHaveBeenCalledWith(attemptId));
+    expect(socket.closes).toEqual([1000]);
+  });
+
+  it('lands a close without finishing on the extension step, ahead of the OAuth, where the extension is installed', async () => {
+    detectSigninExtension.mockResolvedValue('0.3.0');
+    const onFallBackToOAuth = vi.fn();
+    const { handlers, user } = await intoTakeover({ onFallBackToOAuth });
+
+    await user.click(screen.getByRole('button', { name: i18n.t('shell.sciotteCloseModalAria') }));
+
+    expect(await screen.findByTestId('sciotte-extension-signin')).toHaveClass('btn-primary');
+    expect(screen.getByTestId('sciotte-oauth-fallback')).toHaveClass('btn-secondary');
+    expect(onFallBackToOAuth).not.toHaveBeenCalled();
+    expect(handlers.onClose).not.toHaveBeenCalled();
+  });
+
+  it('lands a close on the extension step on a card with no OAuth, and says so in the view', async () => {
+    detectSigninExtension.mockResolvedValue('0.3.0');
+    const { handlers, user } = await intoTakeover();
+    await waitFor(() => expect(screen.getByTestId('takeover-another-way')).toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: i18n.t('shell.sciotteCloseModalAria') }));
+
+    expect(await screen.findByTestId('sciotte-extension-signin')).toBeInTheDocument();
+    expect(screen.queryByTestId('sciotte-oauth-fallback')).not.toBeInTheDocument();
     expect(handlers.onClose).not.toHaveBeenCalled();
   });
 

@@ -211,7 +211,8 @@ async function until(condition: () => boolean, withinMs: number): Promise<boolea
  * `code`, its rejection when it is `rejected`) and the session export that
  * store the connection, the session import that precedes every session read,
  * the activity list and one
- * activity's detail. Like the service, it holds sessions in memory: a read
+ * activity's detail, and the browser sign-in catalog behind the extension
+ * step a failed sign-in offers. Like the service, it holds sessions in memory: a read
  * naming a session it does not hold is a `401 session_not_found`, and a
  * restart forgets every session. Anything else is a `404`.
  */
@@ -361,6 +362,19 @@ export async function startSciotteDouble(rides: SessionRide[]): Promise<SciotteD
       const request = sent as { provider: string; session: { session_id: string } };
       held.add(request.session.session_id);
       json(res, 200, { status: 'imported', session_id: request.session.session_id, provider: request.provider });
+    } else if (req.method === 'GET' && path === '/providers/browser-signin') {
+      // How Strava is signed in to from the athlete's own browser, as the
+      // service serves it: the platform adds the extension's store pages.
+      json(res, 200, {
+        providers: [
+          {
+            provider: 'strava',
+            login_url: 'https://www.strava.com/login',
+            success_patterns: ['/dashboard'],
+            cookie_domain: 'strava.com',
+          },
+        ],
+      });
     } else if (req.method === 'GET' && path === '/api/athlete') {
       if (holds) {
         json(res, 200, { display_name: 'Home Sync Athlete' });

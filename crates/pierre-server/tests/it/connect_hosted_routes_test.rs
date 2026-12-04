@@ -1580,9 +1580,10 @@ async fn hold_garmin_grant(resources: &Arc<ServerContext>, user_id: Uuid, tenant
 }
 
 /// A usr/pwd-only Garmin card is connected and asks nothing, though a seat is
-/// free; a dead Garmin grant's card is offered as its sign-in, with no OAuth
-/// to fall back to: a dead grant reconnects only through the hosted sign-in
-/// (carnet#1494).
+/// free; a dead Garmin grant's card is offered as its sign-in first
+/// (carnet#1494), and a failed sign-in falls back to Garmin's OAuth after the
+/// extension step while a seat is free, so the reconnect never dead-ends
+/// (carnet#1617).
 #[tokio::test]
 async fn picker_offers_a_dead_garmin_grant_its_sign_in_and_asks_a_session_nothing() {
     let (resources, user_id, tenant_id) = setup_with(common::test_server_config()).await;
@@ -1625,14 +1626,15 @@ async fn picker_offers_a_dead_garmin_grant_its_sign_in_and_asks_a_session_nothin
         "bug: a dead grant's card is not its sign-in: {card}"
     );
     assert_eq!(
-        card["oauth_fallback"], false,
-        "bug: a dead grant's sign-in falls back to its OAuth: {card}"
+        card["oauth_fallback"], true,
+        "bug: a dead grant's failed sign-in has no OAuth to fall back to: {card}"
     );
 }
 
 /// By default (the sign-in first) and with a seat free, the picker's Garmin
-/// card is the credential sign-in and carries `oauth_fallback`, so a sign-in
-/// that cannot complete starts Garmin's OAuth (carnet#1477). With the OAuth
+/// card is the credential sign-in and carries `oauth_fallback`, so a failed
+/// sign-in offers Garmin's OAuth after the extension step (carnet#1477,
+/// carnet#1617). With the OAuth
 /// first the card is the OAuth and needs no fallback, and with the pool full
 /// there is no OAuth to fall back to.
 #[tokio::test]

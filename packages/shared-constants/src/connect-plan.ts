@@ -29,7 +29,6 @@ export type ConnectPlanCard = Pick<
   | 'recommended_backend'
   | 'seats_left'
   | 'history'
-  | 'connect_order'
 >;
 
 /**
@@ -210,31 +209,79 @@ export function oauthFallbackTarget(
 }
 
 /**
- * Whether the account sign-in of `card` starts with the Dravr sign-in
- * extension where it is installed (JF, carnet#1617): the extension, then the
- * credentials, then the OAuth. Every order but `sign_in_first` puts it first,
- * and so does a card that names none (an older server, or no card at all),
- * since `extension_first` is the default.
+ * A browser the Dravr sign-in extension can be added to: desktop Chrome (and
+ * the Chromium browsers that install from the Chrome Web Store under Chrome's
+ * user agent), desktop Edge, desktop Firefox. Names a key of the browser
+ * sign-in catalog's `extension_store_urls`.
  */
-export function signInStartsWithExtension(card: Pick<ConnectPlanCard, 'connect_order'> | undefined): boolean {
-  return card?.connect_order !== 'sign_in_first';
+export type SigninExtensionBrowser = 'chrome' | 'edge' | 'firefox';
+
+/**
+ * The browser `userAgent` names, when the extension can be added to it, or
+ * `null`: a phone or a tablet (no extension store), Safari, Opera (no Chrome
+ * Web Store of its own), or a browser this does not recognise.
+ *
+ * The hosted sign-in pages the server renders cannot import this package, so
+ * their script repeats the rule (`browserKind` in
+ * `crates/pierre-routes-auth/templates/signin_extension.js`); keep the two
+ * alike.
+ */
+export function signinExtensionBrowser(userAgent: string): SigninExtensionBrowser | null {
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(userAgent)) return null;
+  if (/\bEdg\//.test(userAgent)) return 'edge';
+  if (/\bFirefox\//.test(userAgent)) return 'firefox';
+  if (/\b(?:OPR|Opera)\//.test(userAgent)) return null;
+  if (/\bChrome\//.test(userAgent)) return 'chrome';
+  return null;
 }
 
 /**
- * Whether a refused sign-in hands over to its provider's OAuth on its own,
- * when its card offers one ({@link oauthFallbackTarget}): the sign-in could
- * not complete ({@link SIGN_IN_UNAVAILABLE}) or the provider stopped it at a
- * challenge. The mobile window opens that OAuth at once; the web window
- * offers it as a button, since only a click may open the new tab it needs.
+ * The extension step a failed account sign-in offers, between the
+ * credentials and the card's OAuth (JF 2026-12-03, carnet#1617):
+ * - `run`: the extension is installed and not yet tried in this sign-in, so
+ *   the sign-in runs on the provider's own page, in this browser;
+ * - `install`: it is not installed, and this browser can add it from its
+ *   store;
+ * - `null`: no step. The extension was tried already (a failed run is never
+ *   offered again), or this browser cannot have it, and the card's OAuth (or
+ *   the retry) is the next step.
  *
- * Every other way a sign-in window fails — another refusal (a lapsed
- * sign-in), a sign-in the provider turns down (`status: failed`: an account
- * it does not know by that email, one opened with Google or Apple, has no
- * password there), a failed code step, the in-browser or extension sign-in —
- * shows the failure with a retry and, beside it, the card's OAuth, started by
- * the athlete's click. A sign-in window never dead-ends (carnet#1477); the
- * connect order (the extension, then the credentials, then the OAuth) only
- * decides what starts first.
+ * The mobile app's counterpart is its in-app WebView sign-in, which is
+ * always there: it asks with `installed: true` and no browser.
+ */
+export type SignInExtensionStep = 'run' | 'install' | null;
+
+/** The extension step a failed sign-in offers, from what the client knows. */
+export function signInExtensionStep(state: {
+  installed: boolean;
+  tried: boolean;
+  browser: SigninExtensionBrowser | null;
+}): SignInExtensionStep {
+  if (state.tried) return null;
+  if (state.installed) return 'run';
+  return state.browser ? 'install' : null;
+}
+
+/**
+ * Whether a refused sign-in moves on to its next step by itself rather than
+ * waiting on the athlete: the sign-in could not complete
+ * ({@link SIGN_IN_UNAVAILABLE}) or the provider stopped it at a challenge,
+ * which a retry would meet again. The order is the credentials, then the
+ * sign-in on the provider's own page (the extension on the web, the in-app
+ * WebView on mobile: {@link signInExtensionStep}), then the card's OAuth
+ * where it has one ({@link oauthFallbackTarget}). Despite the name, the next
+ * step is the OAuth only once the provider's page was tried, or cannot be.
+ *
+ * The mobile window starts that next step at once. The web window offers
+ * every failure's next step as a button, since only a click may open the tab
+ * the extension, its store page or the OAuth opens.
+ *
+ * Every other way a sign-in fails — another refusal (a lapsed sign-in), a
+ * sign-in the provider turns down (`status: failed`: an account it does not
+ * know by that email, one opened with Google or Apple, has no password
+ * there), a failed code step, a closed provider check — shows the failure
+ * with a retry and, beside it, the same next step, started by the athlete. A
+ * sign-in window never dead-ends (carnet#1477).
  */
 export function signInFallsBackToOAuth(reason: string | null | undefined): boolean {
   return reason === SIGN_IN_UNAVAILABLE || reason === SCIOTTE_LOGIN_CHALLENGE;

@@ -111,7 +111,6 @@ export interface ConnectStepActions {
 
 /** What `ProviderConnectDialogs` renders. */
 export interface ConnectDialogs {
-  cards: readonly ProviderStatus[];
   steps: ConnectSteps;
   actions: ConnectStepActions;
 }
@@ -495,6 +494,6 @@ export function useProviderConnect(options: ProviderConnectOptions): ProviderCon
     openHistorySignIn,
     openKeyForm,
     connectingProvider,
-    dialogs: { cards, steps, actions },
+    dialogs: { steps, actions },
   };
 }

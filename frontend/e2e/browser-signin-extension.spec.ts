@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: E2E for the Dravr sign-in extension (carnet#1617): the real extension, loaded in Chromium, connects Garmin from the athlete's browser
+// ABOUTME: E2E for the Dravr sign-in extension (carnet#1617): a turned-down sign-in offers it, and the real extension, loaded in Chromium, connects Garmin
 // ABOUTME: The app is served at https://app.dravr.ai (routed to the Vite server) so bridge.js injects; Garmin is a local server, the API mocked
 
 import { execFileSync } from 'node:child_process';
@@ -176,6 +176,11 @@ test.describe('Sign in to Garmin through the Dravr extension (carnet#1617)', () 
     );
     await page.route('**/api/imports/garmin_archive/current', (route) => json(route, { import: null }));
     await page.route('**/api/providers/browser-signin', (route) => json(route, { providers: [GARMIN_ENTRY] }));
+    // The credentials go first, and Garmin turns them down: the window then
+    // offers the extension (JF 2026-12-03).
+    await page.route('**/api/providers/sciotte/login', (route) =>
+      json(route, { status: 'failed', error: 'Invalid email or password' }),
+    );
     await page.route('**/api/providers/browser-signin/garmin', (route) => {
       handedOver = route.request().postDataJSON();
       return json(route, { status: 'connected', provider: 'sciotte_garmin' });
@@ -197,13 +202,25 @@ test.describe('Sign in to Garmin through the Dravr extension (carnet#1617)', () 
     return login;
   }
 
-  test('the athlete accepts the notice, signs in to Garmin in a tab, and Dravr receives that session', async () => {
-    const login = await openGarminSignIn();
+  /** The credentials, which Garmin turns down; the window then offers the extension. */
+  async function failCredentials(login: ReturnType<Page['getByRole']>) {
+    // The window opens on the credentials, never on the extension.
+    await expect(login.getByLabel(/email/i)).toBeVisible({ timeout: 10000 });
+    await expect(login.getByTestId('sciotte-extension-signin')).toHaveCount(0);
+    await login.getByLabel(/email/i).fill('athlete@example.com');
+    await login.getByLabel('Password', { exact: true }).fill('not-a-real-password');
+    await login.getByRole('button', { name: 'Log In' }).click();
+    const run = login.getByTestId('sciotte-extension-signin');
+    // Its own label, never « Continue with Garmin », the OAuth button's label.
+    await expect(run).toHaveText("Sign in on Garmin's page", { timeout: 10000 });
+    return run;
+  }
 
-    // The extension answered the page, and the card's order puts it first
-    // (extension_first, the default): the window starts the browser sign-in
-    // by itself. First use: the notice comes first, and accepting it starts
-    // the sign-in.
+  test('a turned-down sign-in offers the extension; the athlete accepts its notice, signs in in a tab, and Dravr receives that session', async () => {
+    const login = await openGarminSignIn();
+    await (await failCredentials(login)).click();
+
+    // First use: the notice comes first, and accepting it starts the sign-in.
     await expect(login.getByTestId('sciotte-browser-signin')).toBeVisible({ timeout: 10000 });
     const notice = await tabAt(context, /notice\.html$/);
     await expect(notice.getByRole('heading', { name: 'Before you use Dravr sign-in' })).toBeVisible();
@@ -223,8 +240,9 @@ test.describe('Sign in to Garmin through the Dravr extension (carnet#1617)', () 
       .toEqual([]);
   });
 
-  test('closing the notice returns to the Garmin credentials, the extension still offered beside them', async () => {
+  test('closing the notice lands on the failure, the extension not offered again and the retry left', async () => {
     const login = await openGarminSignIn();
+    await (await failCredentials(login)).click();
 
     const notice = await tabAt(context, /notice\.html$/);
     // "Not now" closes its own page, which can end before Playwright's click
@@ -239,10 +257,10 @@ test.describe('Sign in to Garmin through the Dravr extension (carnet#1617)', () 
       });
     await closed;
 
-    await expect(login.getByLabel(/email/i)).toBeVisible({ timeout: 10000 });
+    // A history copy has no OAuth: the retry is the last step.
+    await expect(login.getByRole('button', { name: /try again/i })).toBeVisible({ timeout: 10000 });
+    await expect(login.getByTestId('sciotte-extension-step')).toHaveCount(0);
+    await expect(login.getByTestId('sciotte-oauth-fallback')).toHaveCount(0);
     expect(handedOver).toBeUndefined();
-    // Its own label, never « Continue with Garmin », the OAuth buttons' label.
-    await expect(login.getByRole('button', { name: "Sign in on Garmin's page" })).toBeVisible();
-    await expect(login.getByRole('button', { name: 'Continue with Garmin' })).toHaveCount(0);
   });
 });
