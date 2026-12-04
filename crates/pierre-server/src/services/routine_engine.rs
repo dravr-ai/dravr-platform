@@ -30,7 +30,8 @@
 //!    `routine.held`.
 //! 4. **The daily cap.** An athlete receives at most [`ATHLETE_DAILY_CAP`]
 //!    unprompted posts a local day, counted across every sender that posts
-//!    through `PlatformPost`. Over it, the firing is held.
+//!    through `PlatformPost`, except a coach's routine an athlete's activity
+//!    fired. Over it, the firing is held.
 //!
 //! Two kinds read before gates 2 to 4: the unusual-break routine, which has
 //! nothing to say most mornings (the `nudge` child module), and the
@@ -145,7 +146,8 @@ pub const DEFER_STEP: Elapsed = Elapsed::minutes(30);
 pub const MAX_DEFERRALS: u32 = 3;
 
 /// The most unprompted posts an athlete receives in one local day, across
-/// every sender that posts through `PlatformPost`.
+/// every sender that posts through `PlatformPost`. The posts of a coach's
+/// routine an athlete's activity fired are not counted.
 pub const ATHLETE_DAILY_CAP: u32 = 2;
 
 /// Why a firing was held: nothing was posted for this slot.

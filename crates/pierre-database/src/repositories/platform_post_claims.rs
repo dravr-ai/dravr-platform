@@ -130,9 +130,9 @@ pub trait PlatformPostClaimRepository: Send + Sync {
 
     /// How many posts landed for the athlete at or after `since`, of every
     /// subject and of every purpose but
-    /// [`pierre_core::models::PostPurpose::RoutineAboutAthlete`] — the count the routine engine's
-    /// daily cap reads (ADR-036). A claim taken again on a later day counts once, for the day
-    /// it last landed.
+    /// [`pierre_core::models::PostPurpose::RoutineAboutAthlete`] — the count
+    /// the routine engine's daily cap reads (ADR-036). A claim taken again on
+    /// a later day counts once, for the day it last landed.
     async fn platform_posts_landed_since(
         &self,
         tenant_id: TenantId,
@@ -217,6 +217,7 @@ pub(crate) const UNPOSTED_PLATFORM_POSTS_SQL: &str = r"
             ORDER BY claimed_at_ms
             ";
 
+/// `$4` is the one purpose left out of the count.
 pub(crate) const PLATFORM_POSTS_LANDED_SINCE_SQL: &str = r"
             SELECT COUNT(*) FROM platform_post_claims
             WHERE tenant_id = $1 AND user_id = $2 AND posted_at_ms >= $3

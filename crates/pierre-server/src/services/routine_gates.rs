@@ -20,8 +20,10 @@
 //!    reaction's: an athlete writing to another agent is not in the
 //!    conversation the reaction would join.
 //! 3. **The daily cap.** At most [`ATHLETE_DAILY_CAP`] unprompted posts a
-//!    local day, counted across every sender that marks a claim posted. A
-//!    firing the cap catches is never deferred: tomorrow is another slot.
+//!    local day, counted across every sender that marks a claim posted,
+//!    except a coach's routine an athlete's activity fired
+//!    ([`pierre_core::models::PostPurpose::RoutineAboutAthlete`]). A firing
+//!    the cap catches is never deferred: tomorrow is another slot.
 //!
 //! The engine acts on the answer: it defers or drops a scheduled firing, and
 //! skips one an activity fired.

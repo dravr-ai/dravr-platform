@@ -196,7 +196,14 @@ impl<'a> RoutineClaim<'a> {
         now: Timestamp,
     ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
         let key = format!("{}:{}", session.provider, session.activity_id);
-        Self::owed_once(resources, routine, PostPurpose::RoutineAboutAthlete, &key, now).await
+        Self::owed_once(
+            resources,
+            routine,
+            PostPurpose::RoutineAboutAthlete,
+            &key,
+            now,
+        )
+        .await
     }
 
     /// Claim `routine`'s one firing for `key`, whatever it names: owed once,
