@@ -1063,6 +1063,7 @@ platform_post.baseline_nudge.rate_one
 platform_post.check_in.daily_prompt
 platform_post.check_in.three_per_week_prompt
 platform_post.check_in.weekly_prompt
+platform_post.check_in_answer.coached_decides_prompt
 platform_post.check_in_answer.coached_prompt
 platform_post.check_in_answer.prompt
 platform_post.first_sync.prompt
