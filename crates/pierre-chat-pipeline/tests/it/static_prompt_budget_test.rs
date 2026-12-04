@@ -50,8 +50,12 @@ use pierre_contremaitre::PromptRegistry;
 /// descriptions shed for the Claude directory policy (carnet#1996), now in
 /// `tool_discipline_shared` so every agent on web and messaging keeps them:
 /// which fields to read and quote, when to confirm, push or refresh, and how a
-/// plan's sessions and fuelling are written — 48,483 B.
-const ALWAYS_ON_CEILING: usize = 49_000;
+/// plan's sessions and fuelling are written — 48,483 B. Raised to 50,200 for
+/// the rules the public output schemas shed for the same policy, now in
+/// `tool_discipline_shared` (1,077 B): estimates and attributions, stale goals
+/// and flavour inputs, envelope findings, coverage, withheld figures and
+/// draft facts — 49,687 B.
+const ALWAYS_ON_CEILING: usize = 50_200;
 
 /// Ceiling for a messaging turn, which adds the plain-text channel contract.
 ///
@@ -64,8 +68,9 @@ const ALWAYS_ON_CEILING: usize = 49_000;
 /// Raised to 55,000 for the same rule 11 (contremaitre 4991cdc): 54,168 B.
 /// Raised to 58,000 for the same tool-use rules the public tool descriptions
 /// shed for the Claude directory policy (carnet#1996), carried by
-/// `tool_discipline_shared` on this surface too: 57,250 B.
-const MESSAGING_CEILING: usize = 58_000;
+/// `tool_discipline_shared` on this surface too: 57,250 B. Raised to 59,200
+/// for the same output-schema rules (1,077 B): 58,454 B.
+const MESSAGING_CEILING: usize = 59_200;
 
 /// The widest of the five turn-language directives.
 ///
