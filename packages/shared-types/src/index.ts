@@ -92,6 +92,7 @@ export type {
   SciotteTakeoverKey,
   SciotteTakeoverOutcome,
   SciotteTakeoverEvent,
+  SignInCheckAppMessage,
   AccountDeletionBlockerKind,
   AccountDeletionBlocker,
   AccountDeletionPreview,

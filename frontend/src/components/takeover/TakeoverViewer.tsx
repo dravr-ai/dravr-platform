@@ -32,10 +32,11 @@ export interface TakeoverViewerProps {
   anotherWayOffered?: boolean;
   /**
    * The takeover's answer: what the same login step would have answered,
-   * with how to read it. Read here, in the viewer's own chunk, so the window
-   * that opens it carries none of the takeover's code before first paint.
+   * with how to read it, then the answer as the takeover sent it. Read here,
+   * in the viewer's own chunk, so the window that opens it carries none of
+   * the takeover's code before first paint.
    */
-  onOutcome: (result: TakeoverResult) => void;
+  onOutcome: (result: TakeoverResult, outcome: SciotteTakeoverOutcome) => void;
   /** The takeover ended with no answer. */
   onEnded: () => void;
   /**
@@ -102,7 +103,7 @@ export default function TakeoverViewer({
   }, []);
 
   const readOutcome = useCallback(
-    (outcome: SciotteTakeoverOutcome) => onOutcome(takeoverResult(outcome)),
+    (outcome: SciotteTakeoverOutcome) => onOutcome(takeoverResult(outcome), outcome),
     [onOutcome],
   );
   const { stage, viewport, notice, clearNotice, send } = useTakeoverSocket(token, {

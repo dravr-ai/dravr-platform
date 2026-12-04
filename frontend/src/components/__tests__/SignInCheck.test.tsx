@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins the /sign-in-check page — the provider it names from its token, and how it shows the takeover ended
-// ABOUTME: Red if a connected takeover does not read as connected, or one that ends without connecting does not read as closed
+// ABOUTME: Pins the /sign-in-check page — the provider it names from its token, how it shows the takeover ended, what it tells the iOS app
+// ABOUTME: Red if a connected or closed takeover reads otherwise, or the iOS app's handler is not told the answer exactly
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -76,6 +76,83 @@ describe('SignInCheck', () => {
     expect(await screen.findByTestId('sign-in-check-closed')).toHaveTextContent(
       i18n.t('shell.sciotteTakeoverEnded', { provider: 'Garmin' }),
     );
+  });
+
+  describe('in the iOS app', () => {
+    let postMessage: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      postMessage = vi.fn();
+      vi.stubGlobal('webkit', { messageHandlers: { dravrSignInCheck: { postMessage } } });
+    });
+
+    const posted = () => postMessage.mock.calls.map(([message]) => JSON.parse(message as string));
+
+    it('tells it the sign-in connected', async () => {
+      const socket = await running();
+      act(() => socket.event({ type: 'outcome', status_code: 200, body: connectedNamingAGrant }));
+      await screen.findByTestId('sign-in-check-connected');
+      expect(posted()).toEqual([{ type: 'connected' }]);
+    });
+
+    it('tells it only once when the socket closes after the answer', async () => {
+      const socket = await running();
+      act(() => socket.event({ type: 'outcome', status_code: 200, body: connectedNamingAGrant }));
+      await screen.findByTestId('sign-in-check-connected');
+      act(() => socket.serverClose());
+      expect(posted()).toEqual([{ type: 'connected' }]);
+    });
+
+    it('tells it the check ended when its link carried no token', () => {
+      render(<SignInCheck token={null} />);
+      expect(screen.getByTestId('sign-in-check-closed')).toBeInTheDocument();
+      expect(posted()).toEqual([{ type: 'closed' }]);
+    });
+
+    it('hands it a code step, which continues the same sign-in', async () => {
+      const socket = await running();
+      const outcome = { type: 'outcome', status_code: 200, body: { status: 'otp_required', provider: 'sciotte_garmin' } };
+      act(() => socket.event(outcome));
+      await screen.findByTestId('sign-in-check-closed');
+      expect(posted()).toEqual([{ type: 'closed', outcome }]);
+    });
+
+    it('hands it a refusal as the server sent it', async () => {
+      const socket = await running();
+      const outcome = {
+        type: 'outcome',
+        status_code: 401,
+        body: { error: { code: 'auth_invalid', message: 'Invalid credentials' } },
+      };
+      act(() => socket.event(outcome));
+      await screen.findByTestId('sign-in-check-closed');
+      expect(posted()).toEqual([{ type: 'closed', outcome }]);
+    });
+
+    it('tells it the check ended with no answer when its socket drops', async () => {
+      const socket = await running();
+      act(() => socket.serverClose());
+      await screen.findByTestId('sign-in-check-closed');
+      expect(posted()).toEqual([{ type: 'closed' }]);
+    });
+  });
+
+  it('posts nothing and still shows the end outside the iOS app', async () => {
+    vi.stubGlobal('webkit', undefined);
+    const socket = await running();
+    expect(() =>
+      act(() => socket.event({ type: 'outcome', status_code: 200, body: { status: 'connected', provider: 'sciotte_garmin' } })),
+    ).not.toThrow();
+    expect(await screen.findByTestId('sign-in-check-connected')).toBeInTheDocument();
+  });
+
+  it('posts nothing and still shows the end in a web view with no handler of its own', async () => {
+    const otherHandler = vi.fn();
+    vi.stubGlobal('webkit', { messageHandlers: { someoneElse: { postMessage: otherHandler } } });
+    const socket = await running();
+    expect(() => act(() => socket.serverClose())).not.toThrow();
+    expect(await screen.findByTestId('sign-in-check-closed')).toBeInTheDocument();
+    expect(otherHandler).not.toHaveBeenCalled();
   });
 
   it('opens no socket for a link that carried no token', () => {

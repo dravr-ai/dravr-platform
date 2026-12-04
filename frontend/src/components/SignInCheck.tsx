@@ -2,14 +2,33 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The /sign-in-check page — a sign-in a provider's robot check parked, answered full-page from its takeover link
-// ABOUTME: Opened by the hosted sign-in pages and by the iOS app's web view; it says whether the sign-in connected or closed
+// ABOUTME: Opened by the hosted sign-in pages and by the iOS app's web view; it shows how the sign-in ended and tells the iOS app
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '@pierre/i18n';
 import { describeApiError, takeoverTarget, takeoverTokenProvider, type TakeoverResult } from '@pierre/ui-logic';
 import { SCIOTTE_LOGIN_PRESETS } from '@pierre/shared-constants';
+import type { SciotteTakeoverOutcome, SignInCheckAppMessage } from '@pierre/shared-types';
 import TakeoverViewer from './takeover/TakeoverViewer';
 import { ALERT_TONE } from './ui';
+
+/** A WKScriptMessageHandler the iOS app registers on the web view it loads this page in. */
+interface AppMessageHandler {
+  postMessage: (message: string) => void;
+}
+
+/** The handler the iOS app registers as `dravrSignInCheck`, when an iOS app loaded this page. */
+function appHandler(): AppMessageHandler | undefined {
+  const { webkit } = window as Window & {
+    webkit?: { messageHandlers?: { dravrSignInCheck?: AppMessageHandler } };
+  };
+  return webkit?.messageHandlers?.dravrSignInCheck;
+}
+
+/** Tell the iOS app that loaded this page, when one did, how the robot check ended. */
+function tellApp(message: SignInCheckAppMessage): void {
+  appHandler()?.postMessage(JSON.stringify(message));
+}
 
 /** Where the page stands: the takeover runs, it connected, or it is over without connecting. */
 type CheckState = { kind: 'running' } | { kind: 'connected' } | { kind: 'closed'; message: string };
@@ -33,15 +52,23 @@ export default function SignInCheck({ token }: SignInCheckProps) {
     token ? { kind: 'running' } : { kind: 'closed', message: endedMessage },
   );
 
+  // A link with no token ends before any check runs: the iOS app that loaded
+  // it hears the same end as a check whose connection closed with no answer.
+  useEffect(() => {
+    if (!token) tellApp({ type: 'closed' });
+  }, [token]);
+
   const onOutcome = useCallback(
-    (result: TakeoverResult) => {
+    (result: TakeoverResult, outcome: SciotteTakeoverOutcome) => {
       if (result.kind === 'answer' && result.data.status === 'connected') {
         // The connect is done: the page says so, and no authorization follows.
         setState({ kind: 'connected' });
+        tellApp({ type: 'connected' });
         return;
       }
       // Anything else ends the takeover here: a page has no code step or
-      // second try of its own, and the window that opened it words the answer.
+      // second try of its own. The iOS app gets the answer itself and words
+      // it, or follows it (`otp_required` continues the same sign-in).
       const message =
         result.kind === 'refusal'
           ? describeApiError(result.error, { t, fallbackKey: 'shell.sciotteLoginFailed' })
@@ -49,12 +76,14 @@ export default function SignInCheck({ token }: SignInCheckProps) {
             ? t('auth.loginFailed')
             : t('shell.sciotteTakeoverEnded', { provider: providerLabel });
       setState({ kind: 'closed', message });
+      tellApp({ type: 'closed', outcome });
     },
     [providerLabel, t],
   );
 
   const onEnded = useCallback(() => {
     setState({ kind: 'closed', message: t('shell.sciotteTakeoverEnded', { provider: providerLabel }) });
+    tellApp({ type: 'closed' });
   }, [providerLabel, t]);
 
   return (

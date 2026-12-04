@@ -691,6 +691,20 @@ export type SciotteTakeoverEvent =
   | SciotteTakeoverOutcome;
 
 /**
+ * What the `/sign-in-check` page posts, as JSON, to the iOS app that loaded it
+ * in a web view, through the `dravrSignInCheck` script message handler
+ * (`window.webkit.messageHandlers.dravrSignInCheck.postMessage`): the sign-in
+ * connected, or the robot check is over without connecting. `closed` carries
+ * the step answer the takeover ended with, when one arrived, so the app reads
+ * it as it reads the same answer to the credential step (`otp_required`
+ * continues the same sign-in). `connected` is the end of the connect: no
+ * authorization follows a sign-in. dravr-ios reads it as `TakeoverEnd`.
+ */
+export type SignInCheckAppMessage =
+  | { type: 'connected' }
+  | { type: 'closed'; outcome?: SciotteTakeoverOutcome };
+
+/**
  * Answer of `POST /api/providers/sciotte/cancel`: whether the cancel ended a
  * running step or released a parked flow. `false` also when there was
  * nothing to cancel, or the service could not be reached: a cancel is best

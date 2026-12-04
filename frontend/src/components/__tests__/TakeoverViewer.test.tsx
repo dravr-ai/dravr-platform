@@ -242,10 +242,10 @@ describe('TakeoverViewer', () => {
     const { socket, props } = await streaming();
     const outcome = { type: 'outcome', status_code: 200, body: { status: 'connected', provider: 'sciotte_garmin' } };
     act(() => socket.event(outcome));
-    expect(props.onOutcome).toHaveBeenCalledWith({
-      kind: 'answer',
-      data: { status: 'connected', provider: 'sciotte_garmin' },
-    });
+    expect(props.onOutcome).toHaveBeenCalledWith(
+      { kind: 'answer', data: { status: 'connected', provider: 'sciotte_garmin' } },
+      outcome,
+    );
     expect(screen.getByTestId('takeover-status')).toHaveTextContent(
       i18n.t('shell.sciotteTakeoverFinishing', { provider: 'Garmin' }),
     );
