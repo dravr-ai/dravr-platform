@@ -455,8 +455,9 @@ mod athlete_notices_tests {
         );
     }
 
-    /// A group in the athlete's tenant with `coach` as its human coach and the
-    /// athlete a member who shares (`shares`) their training with them.
+    /// A group in the athlete's tenant with `coach`, who holds coach access, as
+    /// its human coach and the athlete a member who shares (`shares`) their
+    /// training with them.
     async fn coached_group(
         resources: &ServerContext,
         athlete: &User,
@@ -465,6 +466,11 @@ mod athlete_notices_tests {
         shares: bool,
     ) {
         let repos = &resources.common.repos;
+        repos
+            .users
+            .set_manages_roster(coach.id, true)
+            .await
+            .unwrap();
         let agent = repos
             .agents
             .create_system_agent(

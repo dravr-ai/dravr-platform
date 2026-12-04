@@ -427,15 +427,10 @@ pub trait CoachingGroupRepository:
     /// Membership-based lookup — no tenant filter since members join cross-tenant.
     async fn list_groups_for_user(&self, user_id: Uuid) -> AppResult<Vec<GroupSummary>>;
 
-    /// List the active groups the user is a live member of under `tenant_id`
-    /// (the membership's tenant), each with the user's role: the read behind
-    /// `GET /api/groups/mine`. Unlike [`Self::list_groups_for_user`] it is
-    /// tenant-scoped.
-    async fn list_member_groups(
-        &self,
-        user_id: Uuid,
-        tenant_id: TenantId,
-    ) -> AppResult<Vec<MemberGroup>>;
+    /// List the active groups the user is a live member of, each with the
+    /// user's role: the read behind `GET /api/groups/mine`. Membership-keyed
+    /// like [`Self::list_groups_for_user`], and it hands back the group row.
+    async fn list_member_groups(&self, user_id: Uuid) -> AppResult<Vec<MemberGroup>>;
 
     /// List active groups where the given user is the attached human coach
     /// (`coach_user_id`). No tenant filter — groups span tenants and the
@@ -458,6 +453,18 @@ pub trait CoachingGroupRepository:
     /// tenant filter, for the same reason as [`Self::list_groups_coached_by`].
     /// Empty for a user who coaches no group.
     async fn list_athletes_coached_by(&self, coach_user_id: Uuid) -> AppResult<Vec<Uuid>>;
+
+    /// The active groups in which `athlete_user_id` shares their training
+    /// with the group's human coach: a live, consenting membership in a group
+    /// whose `coach_user_id` is someone else, most recently updated first.
+    ///
+    /// No tenant filter, as on [`Self::list_athletes_coached_by`]: the
+    /// athlete's own id is the key, and a membership is filed under its
+    /// group's tenant, where an athlete from another tenant holds no seat.
+    async fn list_groups_shared_with_coach(
+        &self,
+        athlete_user_id: Uuid,
+    ) -> AppResult<Vec<CoachingGroup>>;
 
     /// Every group `user_id` coaches, owns, or is a live member of, active or
     /// archived, across tenants: what an archive keeps, which switching the

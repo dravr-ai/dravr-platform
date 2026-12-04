@@ -30,9 +30,9 @@ pub(crate) use sql::{
     DEACTIVATE_GROUP_INVITES_SQL, FIND_GROUPS_FOR_USER_AND_AGENT_SQL, GET_GROUP_BY_CHANNEL_SQL,
     GET_GROUP_SQL, INSERT_GROUP_IF_ABSENT_SQL, INSERT_GROUP_SQL, LIST_ACTIVE_GROUPS_FOR_TENANT_SQL,
     LIST_ATHLETES_COACHED_BY_SQL, LIST_COACHLESS_GROUPS_OWNED_BY_SQL, LIST_GROUPS_COACHED_BY_SQL,
-    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, LIST_MEMBER_GROUPS_SQL, LOCK_GROUP_SQL,
-    MOVE_GROUP_CONVERSATIONS_SQL, RELEASE_GROUP_MEMBERS_SQL, SET_GROUP_COACH_USER_SQL,
-    UPDATE_GROUP_SQL,
+    LIST_GROUPS_FOR_USER_SQL, LIST_GROUPS_HELD_BY_SQL, LIST_GROUPS_SHARED_WITH_COACH_SQL,
+    LIST_MEMBER_GROUPS_SQL, LOCK_GROUP_SQL, MOVE_GROUP_CONVERSATIONS_SQL,
+    RELEASE_GROUP_MEMBERS_SQL, SET_GROUP_COACH_USER_SQL, UPDATE_GROUP_SQL,
 };
 pub(crate) use writes::impl_group_writes;
 
@@ -366,14 +366,9 @@ macro_rules! impl_coaching_group_repository {
                 rows.iter().map(row_to_summary).collect()
             }
 
-            async fn list_member_groups(
-                &self,
-                user_id: Uuid,
-                tenant_id: TenantId,
-            ) -> AppResult<Vec<MemberGroup>> {
+            async fn list_member_groups(&self, user_id: Uuid) -> AppResult<Vec<MemberGroup>> {
                 let rows = sqlx::query(LIST_MEMBER_GROUPS_SQL)
                     .bind($ids::bind(user_id))
-                    .bind(tenant_id.to_string())
                     .fetch_all(self.pool())
                     .await
                     .map_err(|e| {
@@ -419,6 +414,23 @@ macro_rules! impl_coaching_group_repository {
                     .map_err(|e| {
                         AppError::database(format!(
                             "Failed to list the coachless groups a user owns: {e}"
+                        ))
+                    })?;
+
+                rows.iter().map(row_to_group).collect()
+            }
+
+            async fn list_groups_shared_with_coach(
+                &self,
+                athlete_user_id: Uuid,
+            ) -> AppResult<Vec<CoachingGroup>> {
+                let rows = sqlx::query(LIST_GROUPS_SHARED_WITH_COACH_SQL)
+                    .bind($ids::bind(athlete_user_id))
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!(
+                            "Failed to list the groups an athlete shares with a coach in: {e}"
                         ))
                     })?;
 

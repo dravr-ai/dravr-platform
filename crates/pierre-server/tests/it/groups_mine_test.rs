@@ -1,12 +1,13 @@
 // ABOUTME: GET /api/groups/mine — the groups the caller is an active member of, with their role and their coach
-// ABOUTME: Pins membership gating: another user's, another tenant's and a left membership never appear (carnet#1890)
+// ABOUTME: Pins membership gating: another user's and a left membership never appear; the row's tenant does not decide (carnet#1890)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
 //! Member-groups read suite. The rows are seeded through the repositories the
 //! join paths write, and the route's JSON is read back: a read that listed by
-//! owner, ignored `left_at` or dropped the tenant scope fails on content.
+//! owner, ignored `left_at` or scoped by the membership row's tenant fails on
+//! content.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
@@ -18,6 +19,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use helpers::axum_test::AxumTestRequest;
+use pierre_core::models::groups::UpdateGroupRequest;
 use pierre_core::models::TenantId;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_groups::GroupRoutes;
@@ -142,32 +144,53 @@ async fn another_users_groups_never_appear() {
     assert_eq!(ids(&mine(&res, &owner.auth).await), Vec::<String>::new());
 }
 
+/// Every join path files the membership under the group's tenant, so a
+/// member whose own tenant is another one still reads the group: the caller's
+/// own membership is the key, whichever tenant its row names.
 #[tokio::test]
-async fn a_membership_under_another_tenant_never_appears() {
+async fn a_membership_filed_under_the_groups_tenant_appears() {
     let res = common::create_test_server_resources().await.unwrap();
     let repos = &res.common.repos;
     let owner = person(&res, "owner").await;
     let alice = person(&res, "alice").await;
-    let elsewhere = person(&res, "elsewhere").await;
-    assert_ne!(alice.tenant, elsewhere.tenant);
+    assert_ne!(alice.tenant, owner.tenant);
     let agent = create_group_agent(repos, owner.id, owner.tenant)
         .await
         .unwrap();
-    let here = create_coachless_group(repos, owner.id, owner.tenant, &agent, "Here")
+    let own = create_coachless_group(repos, owner.id, owner.tenant, &agent, "Own tenant")
         .await
         .unwrap();
-    let there = create_coachless_group(repos, owner.id, owner.tenant, &agent, "There")
+    let coached = create_coached_group(repos, owner.id, owner.tenant, &agent, "Theirs", owner.id)
         .await
         .unwrap();
-    add_group_member(repos, here, alice.id, alice.tenant)
+    add_group_member(repos, own, alice.id, alice.tenant)
         .await
         .unwrap();
-    // The same account joined this one from another tenant.
-    add_group_member(repos, there, alice.id, elsewhere.tenant)
+    // As `/group join`, a signup code, a held invite and a bound chat file it.
+    add_group_member(repos, coached, alice.id, owner.tenant)
         .await
         .unwrap();
 
-    assert_eq!(ids(&mine(&res, &alice.auth).await), [here.to_string()]);
+    let groups = mine(&res, &alice.auth).await;
+
+    assert_eq!(
+        ids(&groups),
+        {
+            let mut want = vec![own.to_string(), coached.to_string()];
+            want.sort();
+            want
+        },
+        "bug: a member from another tenant does not read the group they joined"
+    );
+    let theirs = groups
+        .iter()
+        .find(|g| g["id"] == coached.to_string())
+        .unwrap();
+    assert_eq!(
+        theirs["coach_user_id"],
+        owner.id.to_string(),
+        "bug: the group's coach is not named to a member from another tenant"
+    );
 }
 
 #[tokio::test]
@@ -194,6 +217,66 @@ async fn a_removed_member_sees_nothing() {
         .unwrap());
 
     assert_eq!(ids(&mine(&res, &alice.auth).await), Vec::<String>::new());
+}
+
+/// With no tenant scoping the read, the group's own state is what keeps an
+/// archived group out: switched off by its flag alone, the membership stays
+/// live and the group still never appears.
+#[tokio::test]
+async fn an_archived_group_never_appears() {
+    let res = common::create_test_server_resources().await.unwrap();
+    let repos = &res.common.repos;
+    let owner = person(&res, "owner").await;
+    let alice = person(&res, "alice").await;
+    let agent = create_group_agent(repos, owner.id, owner.tenant)
+        .await
+        .unwrap();
+    let group = create_coachless_group(repos, owner.id, owner.tenant, &agent, "Archived")
+        .await
+        .unwrap();
+    add_group_member(repos, group, alice.id, owner.tenant)
+        .await
+        .unwrap();
+    assert_eq!(ids(&mine(&res, &alice.auth).await), [group.to_string()]);
+
+    let switched_off = repos
+        .groups
+        .update_group(
+            &group.to_string(),
+            owner.tenant,
+            &UpdateGroupRequest {
+                name: None,
+                description: None,
+                agent_id: None,
+                peer_data_sharing: None,
+                respond_mode: None,
+                digest_mode: None,
+                is_active: Some(false),
+            },
+            Some(owner.id),
+        )
+        .await
+        .unwrap()
+        .expect("test setup bug: the owner's tenant does not hold the group");
+    assert!(
+        !switched_off.is_active,
+        "test setup bug: the group is still active"
+    );
+    assert!(
+        repos
+            .groups
+            .get_member(&group.to_string(), alice.id)
+            .await
+            .unwrap()
+            .is_some(),
+        "test setup bug: switching the group off released its member"
+    );
+
+    assert_eq!(
+        ids(&mine(&res, &alice.auth).await),
+        Vec::<String>::new(),
+        "bug: an archived group is listed to its member"
+    );
 }
 
 #[tokio::test]

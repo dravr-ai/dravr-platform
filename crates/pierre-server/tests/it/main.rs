@@ -270,6 +270,7 @@ mod coach_seat_tool_surface_test;
 mod coach_session_editor_route_test;
 mod coach_setup_test;
 mod coach_setup_timing_test;
+mod coach_sharing_test;
 mod coach_thread_route_map_test;
 mod coach_tools_chat_surfaces_test;
 mod coach_tools_external_surface_test;
