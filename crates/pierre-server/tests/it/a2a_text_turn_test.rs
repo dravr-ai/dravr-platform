@@ -943,9 +943,24 @@ async fn the_coach_family_stays_off_a_text_turn() {
     )
     .await;
     let requests = fx.model.requests_since(0);
+    // The index alone: the shared tool-discipline rules describe the coach
+    // tools by name on every turn (contremaitre 75128d39), which offers none.
+    // Its heading, its sentence, then the one line of names.
+    let system = &requests[0].system;
+    let index_lines: Vec<&str> = system
+        .find("## Your tools")
+        .map(|start| {
+            system[start..]
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .take(3)
+                .collect()
+        })
+        .expect("a text turn's prompt carries its tool index");
+    let index = index_lines.join("\n");
     assert!(
-        !requests[0].system.contains("get_roster_overview"),
-        "a text turn's tool index names no coach tool (carnet#1511)"
+        !index.contains("get_roster_overview"),
+        "a text turn's tool index names no coach tool (carnet#1511): {index}"
     );
     assert!(
         requests[1]
