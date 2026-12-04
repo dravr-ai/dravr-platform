@@ -35,7 +35,10 @@
 //! activity of an athlete's in place of a schedule ([`landed`],
 //! carnet#1906). The firing is about that one athlete, whichever scope the
 //! routine has, and runs as a routine about one athlete does: in the coach's
-//! thread about them, read-only, under the same gates.
+//! thread about them, read-only, under the same gates. An activity of an
+//! athlete the coach cannot read now, or one the coach may not be shown,
+//! leaves no trace at all: the engine asks before anything is claimed or
+//! recorded, so the section below is about a scheduled firing alone.
 //!
 //! ## An athlete who cannot be read
 //!

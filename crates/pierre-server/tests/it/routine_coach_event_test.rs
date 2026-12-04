@@ -618,14 +618,16 @@ async fn a_ride_of_an_athlete_who_does_not_share_or_left_leaves_nothing() {
     let quiet = d.athlete("Alex Tremblay", false).await;
     let gone = d.athlete("Ben Bouchard", true).await;
     let roster = d.routine(About::Roster).await;
-    assert!(d
-        .res()
-        .common
-        .repos
-        .groups
-        .remove_member(&d.group.to_string(), gone.id)
-        .await
-        .unwrap());
+    assert!(
+        d.res()
+            .common
+            .repos
+            .groups
+            .remove_member(&d.group.to_string(), gone.id)
+            .await
+            .unwrap(),
+        "test setup bug: the athlete who left was not a member to remove"
+    );
     let now = noon_today();
     let (events, _guard) = capture_notify();
 
@@ -644,20 +646,49 @@ async fn a_ride_after_the_athlete_stopped_sharing_leaves_nothing() {
     let d = desk("stopped").await;
     let alex = d.athlete("Alex Tremblay", true).await;
     let routine = d.routine(About::Athlete(alex.id)).await;
-    assert!(d
-        .res()
-        .common
-        .repos
-        .groups
-        .update_coach_sharing_consent(&d.group.to_string(), alex.id, false)
-        .await
-        .unwrap());
+    assert!(
+        d.res()
+            .common
+            .repos
+            .groups
+            .update_coach_sharing_consent(&d.group.to_string(), alex.id, false)
+            .await
+            .unwrap(),
+        "test setup bug: the athlete's sharing was not on file to withdraw"
+    );
     let (events, _guard) = capture_notify();
 
     d.rides(&alex, "a1", noon_today()).await;
 
     d.assert_no_trace(&routine, &alex, &events, "the athlete stopped sharing")
         .await;
+}
+
+/// A coach whose coach access was withdrawn after the routine was built is
+/// left nothing by a ride of an athlete who still shares with them.
+#[tokio::test]
+async fn a_ride_after_the_coach_lost_coach_access_leaves_nothing() {
+    let d = desk("no-access").await;
+    let alex = d.athlete("Alex Tremblay", true).await;
+    let routine = d.routine(About::Athlete(alex.id)).await;
+    d.res()
+        .common
+        .repos
+        .users
+        .set_manages_roster(d.coach.id, false)
+        .await
+        .unwrap();
+    let (events, _guard) = capture_notify();
+
+    d.rides(&alex, "a1", noon_today()).await;
+
+    d.assert_no_trace(
+        &routine,
+        &alex,
+        &events,
+        "the coach no longer holds coach access",
+    )
+    .await;
 }
 
 /// A session from a service whose AI use the athlete withheld, read from it

@@ -170,7 +170,8 @@ impl RoutineEngine {
     }
 
     /// Run one landing at `now`: the routines `session` fires for `user_id`,
-    /// then the built-in reaction.
+    /// then the built-in reaction, then what the athlete's human coaches
+    /// built to run after an activity of theirs.
     ///
     /// Exposed, beside [`Self::activity_landed`], so integration tests drive
     /// one landing at the instant they choose.
