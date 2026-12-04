@@ -253,6 +253,57 @@ pub(crate) fn list_room_transcript_sql(viewer_keys: usize) -> String {
     )
 }
 
+/// The rooms among `rooms` one-athlete rooms whose athlete's own words are
+/// unread by coach `$1`, the room with the newest such words first
+/// (carnet#1988). Room `i` binds its group as
+/// `$(2 + 2i)` and its athlete as `$(3 + 2i)`; the coach's readable keys bind
+/// from `$(2 + 2 * rooms)` on ([`transcript_entry_visible`]).
+///
+/// An entry counts when its athlete wrote it (`member`; an agent reply is
+/// `coach` and never counts), the coach may read it by the room's one
+/// consent rule, and no copy of the room the coach owns carries a read marker
+/// that covers it ([`row_unread`](super::chat::row_unread), the one
+/// definition of unread): a room the coach never opened is unread whole.
+///
+/// No tenant filter on the transcript: membership is cross-tenant and the
+/// caller verified the coach's standing in every group it names, as for
+/// [`list_room_transcript_sql`]. The coach's own copy is a group row, which
+/// the participant row authorizes whatever tenant it sits in
+/// (`participant_scope!`): a channel room's conversation lives under the
+/// channel's tenant on purpose. The count is all that is formatted.
+pub(crate) fn unread_room_athletes_sql(rooms: usize, viewer_keys: usize) -> String {
+    let pairs = (0..rooms)
+        .map(|i| {
+            format!(
+                "(e.group_id = ${} AND e.author_user_id = ${})",
+                2 + 2 * i,
+                3 + 2 * i
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    format!(
+        r"SELECT e.group_id AS group_id, e.author_user_id AS athlete
+              FROM group_transcript_entries e
+              WHERE e.speaker = 'member'
+                AND ({pairs})
+                AND {visible}
+                AND NOT EXISTS (
+                  SELECT 1 FROM chat_conversations c
+                  JOIN conversation_participants p
+                    ON p.conversation_id = c.id AND p.user_id = $1
+                   AND p.tenant_id = c.tenant_id
+                  WHERE c.user_id = $1 AND c.group_id = e.group_id
+                    AND c.archived_at IS NULL
+                    AND NOT {unread}
+                )
+              GROUP BY e.group_id, e.author_user_id
+              ORDER BY MAX(e.created_at) DESC",
+        visible = transcript_entry_visible("$1", 2 + 2 * rooms, viewer_keys),
+        unread = super::chat::row_unread!("e"),
+    )
+}
+
 /// One entry of group `$1`, by id (`$3`), as viewer `$2` reads it: the same
 /// columns and the same nulling as a row of [`list_room_transcript_sql`], so
 /// an entry the viewer may not read never leaves the database with its words
@@ -303,4 +354,54 @@ fn room_entries_sql(visible: &str, filter: &str, tail: &str) -> String {
         author_name = person_name_column!(),
         corrector_name = person_name_column!("cu"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each room binds its group then its athlete, and the coach's keys bind
+    /// after the last room, so no placeholder is shared or skipped.
+    #[test]
+    fn unread_room_athletes_binds_rooms_then_keys_in_order() {
+        let sql = unread_room_athletes_sql(2, 2);
+        assert!(
+            sql.contains("(e.group_id = $2 AND e.author_user_id = $3)"),
+            "bug: the first room must bind its group at $2 and its athlete at $3"
+        );
+        assert!(
+            sql.contains("(e.group_id = $4 AND e.author_user_id = $5)"),
+            "bug: the second room must bind right after the first"
+        );
+        assert!(
+            sql.contains("IN ($6, $7)"),
+            "bug: the coach's readable keys must bind after the last room"
+        );
+        assert!(!sql.contains("$8"), "bug: no placeholder past the last key");
+        assert!(!sql.contains("tenant_id = $"), "no tenant is bound");
+    }
+
+    /// Only the athlete's own words count, against the coach's own copy, by
+    /// the one definition of unread.
+    #[test]
+    fn unread_room_athletes_counts_member_words_past_the_coachs_marker() {
+        let sql = unread_room_athletes_sql(1, 0);
+        assert!(
+            sql.contains("e.speaker = 'member'"),
+            "bug: only the athlete's own words may count"
+        );
+        assert!(
+            sql.contains("c.user_id = $1 AND c.group_id = e.group_id"),
+            "bug: the marker read must be the coach's own copy of the room"
+        );
+        assert!(
+            sql.contains("NOT (p.last_read_at IS NULL OR e.created_at > p.last_read_at)"),
+            "bug: unread must be row_unread's one definition"
+        );
+        // No readable key bound: the consent rule's key tests read FALSE.
+        assert!(
+            !sql.contains("$4"),
+            "bug: no key placeholder when none is bound"
+        );
+    }
 }

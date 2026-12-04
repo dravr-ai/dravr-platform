@@ -791,6 +791,8 @@ export type {
   CoachAttentionDismissResponse,
   CoachAttentionRestoreRequest,
   CoachAttentionRestoreResponse,
+  CoachUnreadAthlete,
+  CoachUnreadResponse,
 } from './coach-roster';
 // The coach's morning brief of their To handle queue (carnet#1791)
 export type {

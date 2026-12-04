@@ -475,7 +475,8 @@ export function useChatThread({
     () => latestPersistedMessageId(messagesData?.messages),
     [messagesData],
   );
-  useMarkConversationRead(selectedConversation, latestMessageId);
+  // Marked below, once the room is read: a room thread is also read as far
+  // as its newest room entry.
 
   // A lost turn's note belongs to its own thread, and only for as long as the
   // reply has not landed: any read of the conversation that holds it — the
@@ -573,6 +574,11 @@ export function useChatThread({
     enabled: !!roomGroupId && !!messagesData,
     refetchOnWindowFocus: true,
   });
+  // The room's words never land in the reader's own conversation, so the
+  // thread is read as far as the newest room entry it shows (oldest first)
+  // too: what clears an athlete from the coach's badge (carnet#1988).
+  const latestRoomEntryId = roomGroupId ? (roomEntries?.[roomEntries.length - 1]?.id ?? null) : null;
+  useMarkConversationRead(selectedConversation, latestMessageId, latestRoomEntryId);
 
   // The reply the server was writing, with nothing streaming here, has
   // landed — or the server stopped waiting without one. Whatever the reply

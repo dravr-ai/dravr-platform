@@ -90,6 +90,10 @@ export async function mockCoach(
     posted.opened.push(route.request().postDataJSON());
     await route.fulfill({ status: 204, body: '' });
   });
+  // The « Mes athlètes » badge: nobody wrote since the coach last read.
+  await page.route('**/api/coach/unread', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ unread_athletes: 0, athletes: [] }) }),
+  );
   await page.route('**/api/coach/replies**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ groups: [], athletes: [], replies: [], next_before: null }) }),
   );

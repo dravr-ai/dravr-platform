@@ -102,6 +102,7 @@ crates/pierre-server/src/routes/coach_brief.rs:The morning digest is read in Dra
 crates/pierre-server/src/routes/coach_brief.rs:You do not coach this athlete, or they do not share their training with you
 crates/pierre-server/src/routes/coach_roster.rs:Only a coach attached to a group can read a roster
 crates/pierre-server/src/routes/coach_roster.rs:Your coach access is off, so you cannot read a roster
+crates/pierre-server/src/routes/coach_unread.rs:Who wrote to you is read in Dravr's own app or channels, not over this interface.
 crates/pierre-server/src/routes/device_health.rs:A phone's health data is synced and deleted only from Dravr's own app
 crates/pierre-server/src/routes/health_records.rs:Health records are not served to outside apps. The athlete sees them in Dravr.
 crates/pierre-server/src/routes/imports.rs:Imports are started and managed only from Dravr's own apps

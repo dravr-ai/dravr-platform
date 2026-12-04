@@ -41,6 +41,8 @@ use crate::routes::coach_attention::CoachAttentionRoutes;
 use crate::routes::coach_brief::CoachBriefRoutes;
 #[cfg(feature = "tools-groups")]
 use crate::routes::coach_roster::CoachRosterRoutes;
+#[cfg(feature = "tools-groups")]
+use crate::routes::coach_unread::CoachUnreadRoutes;
 use crate::routes::contremaitre_webhook::routes as contremaitre_webhook_routes;
 use crate::routes::oauth_grants::OAuthGrantsRoutes;
 use crate::routes::request_support::declare_support_session;
@@ -745,6 +747,9 @@ impl ProviderToolRouter {
         // The coach's roster for Coach Home, read through the agent's roster.
         #[cfg(feature = "tools-groups")]
         let app = app.merge(CoachRosterRoutes::routes(Arc::clone(resources)));
+        // The « Mes athlètes » badge: athletes who wrote in their room since the coach read it.
+        #[cfg(feature = "tools-groups")]
+        let app = app.merge(CoachUnreadRoutes::routes(Arc::clone(resources)));
         // The coach's "Traité" on one of Coach Home's attention reasons.
         #[cfg(feature = "tools-groups")]
         let app = app.merge(CoachAttentionRoutes::routes(Arc::clone(resources)));

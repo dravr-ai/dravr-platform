@@ -16,6 +16,7 @@ macro_rules! impl_chat_repository {
         $crate::repositories::chat_participants::impl_chat_participants!($ty, $ids);
         $crate::repositories::chat_archive::impl_chat_archive!($ty, $ids);
         $crate::repositories::chat_owner_threads::impl_chat_owner_threads!($ty, $ids);
+        $crate::repositories::chat_read_marker::impl_chat_read_marker!($ty, $row, $ids);
         $crate::repositories::chat_delete::impl_chat_delete!($ty, $row, $ids, $begin, $row_lock);
         $crate::repositories::chat_conversation_slot::impl_chat_conversation_slot!(
             $ty, $row, $ids, $lock, $begin
@@ -206,43 +207,28 @@ macro_rules! impl_chat_repository {
                 tenant_id: TenantId,
                 up_to_message_id: Option<&str>,
             ) -> AppResult<bool> {
-                let user = $ids::bind_text(user_id)?;
-                let tenant = tenant_id.to_string();
-                let row = sqlx::query(READ_TARGET_SQL)
-                    .bind(conversation_id)
-                    .bind(&user)
-                    .bind(&tenant)
-                    .bind(up_to_message_id)
-                    .fetch_optional(self.pool())
+                self.read_up_to_message(conversation_id, user_id, tenant_id, up_to_message_id)
                     .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to resolve read marker: {e}"))
-                    })?;
+            }
 
-                // No row: not a participant. A row with no target: either a
-                // named message that is not in this conversation (refused), or
-                // nothing written yet (nothing to mark, and nothing wrong).
-                let Some(row) = row else {
-                    return Ok(false);
-                };
-                let target: Option<Timestamp> = row
-                    .try_get("target")
-                    .map_err(|e| chat_column_error("target", &e))?;
-                let Some(target) = target else {
-                    return Ok(up_to_message_id.is_none());
-                };
-
-                sqlx::query(ADVANCE_READ_MARKER_SQL)
-                    .bind(conversation_id)
-                    .bind(&user)
-                    .bind(&tenant)
-                    .bind(target)
-                    .execute(self.pool())
+            async fn mark_conversation_read_to_entry(
+                &self,
+                conversation_id: &str,
+                user_id: &str,
+                tenant_id: TenantId,
+                entry_id: Uuid,
+            ) -> AppResult<bool> {
+                self.read_up_to_entry(conversation_id, user_id, tenant_id, entry_id)
                     .await
-                    .map_err(|e| {
-                        AppError::database(format!("Failed to advance read marker: {e}"))
-                    })?;
-                Ok(true)
+            }
+
+            async fn list_unread_athlete_rooms(
+                &self,
+                coach: Uuid,
+                rooms: &[$crate::repositories::chat::AthleteRoom],
+                readable: &[String],
+            ) -> AppResult<Vec<$crate::repositories::chat::AthleteRoom>> {
+                self.unread_athlete_rooms(coach, rooms, readable).await
             }
 
             async fn has_read_message(

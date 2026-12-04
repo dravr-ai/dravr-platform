@@ -783,14 +783,22 @@ export function createChatApi(axios: AxiosInstance, adapter: PlatformAdapter) {
     /**
      * Advance the caller's read marker on a conversation — up to
      * `upToMessageId`, or to the newest `user`/`assistant` row when omitted.
+     * A room thread names `upToEntryId` instead: the newest room entry it
+     * shows, which never lands in the caller's own conversation (carnet#1988);
+     * naming it wins over a message id, since the server refuses both.
      * Monotonic server-side: re-marking an older row than the marker already
      * covers changes nothing, so two tabs racing cannot resurrect unread rows.
-     * A caller who is not a participant gets 404.
+     * A caller who is not a participant, and an entry of another room, get 404.
      */
-    async markConversationRead(conversationId: string, upToMessageId?: string): Promise<void> {
-      await axios.post(ENDPOINTS.CHAT.READ(conversationId), {
-        up_to_message_id: upToMessageId,
-      });
+    async markConversationRead(
+      conversationId: string,
+      upToMessageId?: string,
+      upToEntryId?: string
+    ): Promise<void> {
+      await axios.post(
+        ENDPOINTS.CHAT.READ(conversationId),
+        upToEntryId ? { up_to_entry_id: upToEntryId } : { up_to_message_id: upToMessageId }
+      );
     },
 
     /**

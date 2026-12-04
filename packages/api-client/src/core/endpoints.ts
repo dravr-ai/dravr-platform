@@ -135,6 +135,8 @@ export const ENDPOINTS = {
     BRIEF: '/api/coach/brief',
     /** The coach opened one athlete's detail */
     BRIEF_OPENED: '/api/coach/brief/opened',
+    /** The athletes whose words in their room the coach has not read: the « Mes athlètes » badge */
+    UNREAD: '/api/coach/unread',
   },
 
   // ==================== ROUTINES ====================

@@ -112,6 +112,15 @@ pub enum GroupRoomClaim {
     },
 }
 
+/// One coach's one-athlete room, as the unread count reads it (carnet#1988).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AthleteRoom {
+    /// The room's coaching group.
+    pub group_id: Uuid,
+    /// The room's one athlete, whose own words are counted.
+    pub athlete_id: Uuid,
+}
+
 /// Chat conversation and message management repository.
 ///
 /// Access is a membership question, not an ownership one. Every method that
@@ -259,6 +268,31 @@ pub trait ChatRepository: Send + Sync {
         tenant_id: TenantId,
         up_to_message_id: Option<&str>,
     ) -> AppResult<bool>;
+    /// Advance `user_id`'s read marker on a room conversation to room entry
+    /// `entry_id`: a room thread shows the room's transcript, whose entries
+    /// never land in the reader's own conversation (carnet#1988). Monotonic,
+    /// as [`Self::mark_conversation_read`] is. `false` when the caller is not
+    /// a participant, or the entry is not one of the conversation's own
+    /// group (a conversation tied to no group included).
+    async fn mark_conversation_read_to_entry(
+        &self,
+        conversation_id: &str,
+        user_id: &str,
+        tenant_id: TenantId,
+        entry_id: Uuid,
+    ) -> AppResult<bool>;
+    /// The rooms of `rooms` holding words of their athlete unread by `coach`,
+    /// the newest first (carnet#1988): an entry the athlete wrote (`member`),
+    /// that `coach` may read with `readable` by the room's one consent rule,
+    /// newer than `coach`'s read marker on their own copy of the room. A room
+    /// `coach` never opened has no marker, so all of it is unread. The
+    /// agent's replies are not counted.
+    async fn list_unread_athlete_rooms(
+        &self,
+        coach: Uuid,
+        rooms: &[AthleteRoom],
+        readable: &[String],
+    ) -> AppResult<Vec<AthleteRoom>>;
     /// Whether `user_id`'s read marker on the conversation covers message
     /// `message_id` — the same rule the list's unread badge counts by.
     /// `false` when the caller is not a participant or the message is not in
@@ -924,15 +958,20 @@ macro_rules! message_columns {
 }
 pub(crate) use message_columns;
 
-/// Whether message `m` is unread for participant `p`: written after their read
-/// marker, or they have never read the thread. The one definition of unread,
-/// shared by the list's badge and the single-message check.
-macro_rules! message_unread {
-    () => {
-        "(p.last_read_at IS NULL OR m.created_at > p.last_read_at)"
+/// Whether row `$row` is unread for participant `p`: written after their
+/// read marker, or they have never read the thread. The one definition of
+/// unread, shared by the list's badge, the single-message check and a room
+/// entry against the coach's own copy of the room (carnet#1988).
+macro_rules! row_unread {
+    ($row:literal) => {
+        concat!(
+            "(p.last_read_at IS NULL OR ",
+            $row,
+            ".created_at > p.last_read_at)"
+        )
     };
 }
-pub(crate) use message_unread;
+pub(crate) use row_unread;
 
 /// The membership predicate every participant-scoped read shares: the
 /// caller has a participant row on the conversation in the conversation's
@@ -992,39 +1031,6 @@ pub(crate) const GET_CONVERSATION_SQL: &str = concat!(
          WHERE p.conversation_id = c.id AND p.user_id = $2 \
            AND p.tenant_id = c.tenant_id \
        )"
-);
-
-/// The instant a read marker should advance to, gated on membership.
-///
-/// Answers for a participant only — a stranger gets no row at all, which the
-/// caller reports as `false`. `$4` is the message the athlete has seen; when
-/// it is absent the newest `user`/`assistant` row is the target, and an empty
-/// conversation yields a `NULL` target with the membership row still present.
-pub(crate) const READ_TARGET_SQL: &str = concat!(
-    "SELECT ( \
-        SELECT MAX(m.created_at) FROM chat_messages m \
-        WHERE m.conversation_id = p.conversation_id \
-          AND (($4 IS NULL AND m.role IN ('user', 'assistant')) OR m.id = $4) \
-     ) AS target \
-     FROM conversation_participants p \
-     JOIN chat_conversations c ON c.id = p.conversation_id \
-     WHERE p.conversation_id = $1 AND ",
-    participant_scope!()
-);
-
-/// Whether participant `$2` has read message `$4` of conversation `$1`.
-///
-/// No row when the caller is not a participant or the message is not in this
-/// conversation; the caller reads either as unread.
-pub(crate) const MESSAGE_READ_SQL: &str = concat!(
-    "SELECT NOT ",
-    message_unread!(),
-    " AS is_read \
-     FROM conversation_participants p \
-     JOIN chat_conversations c ON c.id = p.conversation_id \
-     JOIN chat_messages m ON m.conversation_id = p.conversation_id AND m.id = $4 \
-     WHERE p.conversation_id = $1 AND ",
-    participant_scope!()
 );
 
 /// Rename a conversation, for a participant in the caller's tenant.
@@ -1190,6 +1196,9 @@ pub(crate) use agent_thread_sql::{
     SET_AGENT_ID_SQL, USER_WROTE_BETWEEN_SQL, USER_WROTE_SINCE_SQL,
 };
 
-/// The read-marker statements: advance it and clear it.
+/// The read-marker statements: where it may move, whether it covers a row,
+/// advance it and clear it.
 pub(crate) mod read_marker_sql;
-pub(crate) use read_marker_sql::{ADVANCE_READ_MARKER_SQL, CLEAR_READ_MARKER_SQL};
+pub(crate) use read_marker_sql::{
+    ADVANCE_READ_MARKER_SQL, CLEAR_READ_MARKER_SQL, MESSAGE_READ_SQL, READ_TARGET_SQL,
+};

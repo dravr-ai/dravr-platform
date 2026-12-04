@@ -273,6 +273,7 @@ mod coach_setup_timing_test;
 mod coach_thread_route_map_test;
 mod coach_tools_chat_surfaces_test;
 mod coach_tools_external_surface_test;
+mod coach_unread_test;
 mod coaching_persona_endpoint_test;
 mod coaching_persona_test;
 mod coaching_playbooks_test;

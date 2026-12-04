@@ -15,7 +15,6 @@ use axum::{
 use serde::Deserialize;
 #[cfg(feature = "client-notifications")]
 use tracing::warn;
-#[cfg(feature = "client-notifications")]
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
@@ -33,15 +32,52 @@ pub struct MarkReadRequest {
     /// `user`/`assistant` row of the conversation.
     #[serde(default)]
     pub up_to_message_id: Option<String>,
+    /// The newest room entry the caller has seen, on a conversation tied to a
+    /// group: a room thread shows the room's transcript, whose entries never
+    /// land in the caller's own conversation (carnet#1988). Exclusive with
+    /// `up_to_message_id`.
+    #[serde(default)]
+    pub up_to_entry_id: Option<String>,
 }
 
-/// Advance the caller's read marker.
+/// What one `POST …/read` advances the marker to.
+enum ReadUpTo<'body> {
+    /// A message of the conversation, or its newest row when `None`.
+    Message(Option<&'body str>),
+    /// An entry of the conversation's own room.
+    Entry(&'body str),
+}
+
+impl MarkReadRequest {
+    /// The one target the body names. Naming both a message and a room entry
+    /// is refused: the client means one row it has on screen.
+    fn up_to(&self) -> Result<ReadUpTo<'_>, AppError> {
+        let message = named(self.up_to_message_id.as_deref());
+        let entry = named(self.up_to_entry_id.as_deref());
+        match (message, entry) {
+            (Some(_), Some(_)) => Err(AppError::invalid_input(
+                "Name either up_to_message_id or up_to_entry_id, not both",
+            )),
+            (None, Some(entry)) => Ok(ReadUpTo::Entry(entry)),
+            (message, None) => Ok(ReadUpTo::Message(message)),
+        }
+    }
+}
+
+/// An id the body names, trimmed; blank reads as absent.
+fn named(id: Option<&str>) -> Option<&str> {
+    id.map(str::trim).filter(|id| !id.is_empty())
+}
+
+/// Advance the caller's read marker, up to a message or a room entry.
 ///
-/// Monotonic: a client re-marking an older row than the marker already
-/// covers changes nothing, so two tabs racing cannot resurrect unread rows.
-/// A stranger, and a message id that is not in this conversation, both get
-/// 404 — the existence of a thread is never disclosed to someone outside it.
-/// An outside client marks only a thread it opened (carnet#1966).
+/// Naming both is a 400. Monotonic: a client re-marking an older row than
+/// the marker already covers changes nothing, so two tabs racing cannot
+/// resurrect unread rows. A stranger, a message id that is not in this
+/// conversation, and an entry id that is not of its own room (or a
+/// conversation tied to no room) all get 404 — the existence of a thread is
+/// never disclosed to someone outside it. An outside client marks only a
+/// thread it opened (carnet#1966).
 pub(super) async fn mark_read(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -52,23 +88,22 @@ pub(super) async fn mark_read(
     let tenant_id = get_tenant_id(&auth, &resources).await?;
     refuse_unserved_thread_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
     let request = body.map_or_default(|Json(request)| request);
-    let up_to = request
-        .up_to_message_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty());
-
-    let marked = resources
-        .common
-        .repos
-        .chat
-        .mark_conversation_read(
-            &conversation_id,
-            &auth.user_id.to_string(),
-            tenant_id,
-            up_to,
-        )
-        .await?;
+    let chat = &resources.common.repos.chat;
+    let user_id = auth.user_id.to_string();
+    let marked = match request.up_to()? {
+        ReadUpTo::Message(up_to) => {
+            chat.mark_conversation_read(&conversation_id, &user_id, tenant_id, up_to)
+                .await?
+        }
+        // An id that is no entry at all is refused as a foreign one is.
+        ReadUpTo::Entry(entry) => match Uuid::parse_str(entry) {
+            Ok(entry) => {
+                chat.mark_conversation_read_to_entry(&conversation_id, &user_id, tenant_id, entry)
+                    .await?
+            }
+            Err(_) => false,
+        },
+    };
     if !marked {
         return Err(AppError::not_found("Conversation not found"));
     }

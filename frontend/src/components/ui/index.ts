@@ -24,7 +24,7 @@ export type { SwitchProps } from './Switch';
 export { StatusIndicator } from './StatusIndicator';
 export { StatusFilter } from './StatusFilter';
 export type { StatusFilterProps, StatusFilterValue } from './StatusFilter';
-export { SegmentedControl } from './SegmentedControl';
+export { CountBadge, SegmentedControl } from './SegmentedControl';
 export type { SegmentedControlProps, SegmentedOption } from './SegmentedControl';
 export { Chip } from './Chip';
 export type { ChipProps } from './Chip';

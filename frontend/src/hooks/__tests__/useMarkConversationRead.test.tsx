@@ -214,4 +214,60 @@ describe('useMarkConversationRead', () => {
     await waitFor(() => expect(markConversationRead).toHaveBeenCalledWith('conv-2'));
     expect(markConversationRead).toHaveBeenCalledTimes(1);
   });
+
+  it('marks a room thread read up to its newest room entry, once per entry, and refetches the coach badge', async () => {
+    const client = newClient();
+    // The coach's own copy of the room has nothing unread of its own: the
+    // athlete's words live in the room, never in it (carnet#1988).
+    await primeList(client, [conversation({ id: 'conv-1', unread_count: 0 })]);
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    const { rerender } = renderHook(
+      ({ entry }: { entry: string | null }) => useMarkConversationRead('conv-1', 'm2', entry),
+      { wrapper: wrapperFor(client), initialProps: { entry: 'e-1' as string | null } },
+    );
+
+    await waitFor(() => expect(markConversationRead).toHaveBeenCalledWith('conv-1', undefined, 'e-1'));
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: QUERY_KEYS.coachRoster.unread() }),
+    );
+    // The own rows had nothing unread: no whole-thread mark.
+    expect(markConversationRead).not.toHaveBeenCalledWith('conv-1');
+
+    rerender({ entry: 'e-1' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(markConversationRead).toHaveBeenCalledTimes(1);
+
+    // The athlete writes again: the newer entry marks.
+    rerender({ entry: 'e-2' });
+    await waitFor(() => expect(markConversationRead).toHaveBeenCalledWith('conv-1', undefined, 'e-2'));
+  });
+
+  it('retries a room entry whose mark failed on the next look at the room', async () => {
+    const client = newClient();
+    await primeList(client, [conversation({ id: 'conv-1', unread_count: 0 })]);
+    markConversationRead.mockRejectedValueOnce(new Error('offline'));
+
+    renderHook(() => useMarkConversationRead('conv-1', 'm2', 'e-1'), { wrapper: wrapperFor(client) });
+    await waitFor(() => expect(markConversationRead).toHaveBeenCalledTimes(1));
+
+    // The coach looks away and back: the same entry marks again.
+    act(() => setVisibility('hidden'));
+    act(() => setVisibility('visible'));
+    await waitFor(() => expect(markConversationRead).toHaveBeenCalledTimes(2));
+    expect(markConversationRead).toHaveBeenLastCalledWith('conv-1', undefined, 'e-1');
+  });
+
+  it('waits for the tab to become visible before marking a room entry', async () => {
+    const client = newClient();
+    await primeList(client, [conversation({ id: 'conv-1', unread_count: 0 })]);
+    act(() => setVisibility('hidden'));
+
+    renderHook(() => useMarkConversationRead('conv-1', 'm2', 'e-1'), { wrapper: wrapperFor(client) });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(markConversationRead).not.toHaveBeenCalled();
+
+    act(() => setVisibility('visible'));
+    await waitFor(() => expect(markConversationRead).toHaveBeenCalledWith('conv-1', undefined, 'e-1'));
+  });
 });

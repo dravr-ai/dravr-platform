@@ -14,11 +14,13 @@ use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_core::transport::TransportPolicy;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::http::StatusCode;
 use futures_util::stream;
 use serde_json::json;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use common::{
@@ -28,6 +30,7 @@ use common::{
 use dravr_tronc::dates::Timestamp;
 use helpers::agent_fixtures::{install_catalogue_agent, publish_catalogue_agent};
 use helpers::axum_test::AxumTestRequest;
+use helpers::room_reads::room_page;
 use pierre_chat_pipeline::stages::persistence::get_conversation_history;
 use pierre_chat_pipeline::stages::prompt_builder::build_llm_messages;
 use pierre_chat_pipeline::{
@@ -40,8 +43,12 @@ use pierre_core::llm::{
 };
 use pierre_core::models::groups::{
     CoachConsents, CoachingGroup, GroupDigestMode, GroupMember, GroupRespondMode, GroupRole,
+    NewGroupTranscriptEntry, TranscriptSpeaker,
 };
-use pierre_core::models::{AddMessageParams, ConversationTurnId, TenantId, COMMAND_FINISH_REASON};
+use pierre_core::models::{
+    AddMessageParams, AgentCategory, ConversationTurnId, CreateAgentRequest, TenantId,
+    COMMAND_FINISH_REASON,
+};
 use pierre_database::repositories::MemberReplay;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::chat::{
@@ -853,5 +860,252 @@ fn a_list_preview_keeps_prose_the_athlete_typed() {
         preview_text("⟦viz:0⟧ 5 x 400m* at threshold"),
         "5 x 400m* at threshold",
         "an unclosed marker is the athlete's own text and survives; the viz marker does not"
+    );
+}
+
+/// A coaching group whose room the owner is a member of, and the owner's own
+/// copy of it, opened through the conversation route.
+async fn owner_room(fx: &Fixture, name: &str) -> (Uuid, ConversationResponse) {
+    let repos = &fx.resources.common.repos;
+    let agent_id = repos
+        .agents
+        .create(
+            fx.owner_id,
+            fx.tenant_id,
+            &CreateAgentRequest {
+                title: "Room Agent".to_owned(),
+                description: None,
+                system_prompt: "You are helpful".to_owned(),
+                category: AgentCategory::Custom,
+                tags: vec![],
+                sample_prompts: vec![],
+                startup_query: None,
+                data_requirements: None,
+                purpose: None,
+                when_to_use: None,
+                instructions: None,
+                example_inputs: None,
+                example_outputs: None,
+                success_criteria: None,
+                max_tool_iterations: None,
+            },
+        )
+        .await
+        .unwrap()
+        .id
+        .to_string();
+    let now = Timestamp::now();
+    let group_id = Uuid::new_v4();
+    repos
+        .groups
+        .create_group(
+            fx.tenant_id,
+            &CoachingGroup {
+                id: group_id,
+                tenant_id: fx.tenant_id.to_string(),
+                name: name.to_owned(),
+                description: None,
+                agent_id,
+                owner_id: fx.owner_id,
+                coach_user_id: None,
+                peer_data_sharing: false,
+                respond_mode: GroupRespondMode::default(),
+                digest_mode: GroupDigestMode::Off,
+                max_members: 20,
+                is_active: true,
+                channel_type: None,
+                channel_chat_id: None,
+                chat_connection: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await
+        .unwrap();
+    repos
+        .groups
+        .add_member(&GroupMember {
+            id: Uuid::new_v4(),
+            group_id,
+            user_id: fx.owner_id,
+            tenant_id: fx.tenant_id.to_string(),
+            role: GroupRole::Owner,
+            peer_sharing_consent: false,
+            coach_sharing_consent: false,
+            coach_sharing_consent_at: None,
+            coach_consents: CoachConsents::default(),
+            consent_given_at: now,
+            joined_at: now,
+            left_at: None,
+            display_name: None,
+        })
+        .await
+        .unwrap();
+    let room = create_conversation(
+        fx,
+        json!({ "title": name, "group_id": group_id.to_string() }),
+    )
+    .await;
+    (group_id, room)
+}
+
+/// One entry of `group`'s room in the owner's words, and its id.
+async fn room_entry(fx: &Fixture, group_id: Uuid, content: &str) -> Uuid {
+    let repos = &fx.resources.common.repos;
+    let group = group_id.to_string();
+    repos
+        .groups
+        .append_transcript_entry(&NewGroupTranscriptEntry {
+            group_id: &group,
+            tenant_id: &fx.tenant_id.to_string(),
+            author_user_id: fx.owner_id,
+            speaker: TranscriptSpeaker::Member,
+            content,
+            source_conversation_id: None,
+            source_message_id: None,
+            origin: None,
+            transport_policy: TransportPolicy::AnyTransport,
+            carried: &[],
+        })
+        .await
+        .unwrap();
+    // The newest entry, read as its author reads it: their own words.
+    room_page(repos, &group, fx.owner_id, None, 1)
+        .await
+        .unwrap()
+        .first()
+        .expect("the entry just written")
+        .id
+}
+
+/// Rows written one after another land at distinct instants.
+async fn next_instant() {
+    sleep(Duration::from_millis(5)).await;
+}
+
+/// A room thread shows the room's transcript, so its reader marks read up to
+/// a room entry (carnet#1988): the marker moves to that entry's instant,
+/// covering the reader's own rows before it, and never moves back.
+#[tokio::test]
+async fn a_room_thread_marks_read_up_to_a_room_entry() {
+    let fx = setup().await;
+    let (group_id, room) = owner_room(&fx, "Lea's room").await;
+
+    add_row(&fx, &room.id, fx.owner_id, "user", "before the entry").await;
+    next_instant().await;
+    let entry = room_entry(&fx, group_id, "Léa: séance faite").await;
+    next_instant().await;
+    let after = add_row(&fx, &room.id, fx.owner_id, "assistant", "after the entry").await;
+    assert_eq!(
+        row(&fx, &fx.owner_auth, &room.id).await.unread_count,
+        2,
+        "both own rows start unread"
+    );
+
+    assert_eq!(
+        mark_read(
+            &fx,
+            &fx.owner_auth,
+            &room.id,
+            Some(json!({ "up_to_entry_id": entry.to_string() }))
+        )
+        .await,
+        StatusCode::NO_CONTENT,
+        "an entry of the conversation's own room marks"
+    );
+    assert_eq!(
+        row(&fx, &fx.owner_auth, &room.id).await.unread_count,
+        1,
+        "the row before the entry is read, the one after it is not"
+    );
+
+    // Past the entry, then the entry again: the marker stays where it is.
+    assert_eq!(
+        mark_read(
+            &fx,
+            &fx.owner_auth,
+            &room.id,
+            Some(json!({ "up_to_message_id": after }))
+        )
+        .await,
+        StatusCode::NO_CONTENT,
+        "a message past the entry marks"
+    );
+    assert_eq!(
+        mark_read(
+            &fx,
+            &fx.owner_auth,
+            &room.id,
+            Some(json!({ "up_to_entry_id": entry.to_string() }))
+        )
+        .await,
+        StatusCode::NO_CONTENT,
+        "re-marking an older entry is accepted"
+    );
+    assert_eq!(
+        row(&fx, &fx.owner_auth, &room.id).await.unread_count,
+        0,
+        "an older entry never moves the marker back"
+    );
+}
+
+/// Naming both a message and an entry is a 400; an entry of another room,
+/// an id that is no entry, a thread tied to no room and a stranger are all
+/// 404, and none of them moves the marker.
+#[tokio::test]
+async fn a_room_entry_mark_read_refuses_what_is_not_this_rooms() {
+    let fx = setup().await;
+    let (group_id, room) = owner_room(&fx, "Room A").await;
+    let (other_group, _) = owner_room(&fx, "Room B").await;
+    let message = add_row(&fx, &room.id, fx.owner_id, "user", "hello").await;
+    next_instant().await;
+    let entry = room_entry(&fx, group_id, "mine").await;
+    let foreign = room_entry(&fx, other_group, "another room's").await;
+    let solo = create_conversation(&fx, json!({ "title": "Not a room" })).await;
+
+    assert_eq!(
+        mark_read(
+            &fx,
+            &fx.owner_auth,
+            &room.id,
+            Some(json!({ "up_to_message_id": message, "up_to_entry_id": entry.to_string() }))
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+        "naming both a message and an entry is refused"
+    );
+    for (conversation, id) in [
+        (&room.id, foreign.to_string()),
+        (&room.id, Uuid::new_v4().to_string()),
+        (&room.id, "not-an-entry".to_owned()),
+        (&solo.id, entry.to_string()),
+    ] {
+        assert_eq!(
+            mark_read(
+                &fx,
+                &fx.owner_auth,
+                conversation,
+                Some(json!({ "up_to_entry_id": id }))
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "{id} on {conversation}"
+        );
+    }
+    assert_eq!(
+        mark_read(
+            &fx,
+            &fx.stranger_auth,
+            &room.id,
+            Some(json!({ "up_to_entry_id": entry.to_string() }))
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "a stranger never learns the thread exists"
+    );
+    assert_eq!(
+        row(&fx, &fx.owner_auth, &room.id).await.unread_count,
+        1,
+        "nothing above moved the marker"
     );
 }
