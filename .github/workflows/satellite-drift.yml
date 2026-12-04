@@ -1,5 +1,5 @@
 # ABOUTME: Fails when a dravr-* satellite pin trails a release nobody moves it onto
-# ABOUTME: Scheduled + dispatch while cageux is behind; promotes to a push gate once it is current
+# ABOUTME: Daily + dispatch release scan; its offline half gates every push (Tier 1j, ci-backend fast-gate)
 
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
