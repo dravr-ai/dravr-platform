@@ -40,8 +40,9 @@
 //!
 //! Its owner, here. A routine a human coach built about one athlete or about
 //! their roster is run by [`crate::services::coach_routine`], which reads
-//! those athletes under what each shares at that moment; it fires on a
-//! schedule only, so one that an activity would fire reads nobody.
+//! those athletes under what each shares at that moment, on its schedule or
+//! when an activity of an athlete's fires it. One that reached here would
+//! read its owner's own data in place of an athlete's, so it reads nobody.
 //!
 //! ## Once a day, or once per activity
 //!
@@ -125,9 +126,9 @@ pub(crate) async fn run_custom_routine<'a>(
     closing: Option<&ClosingCard>,
 ) -> CustomRun {
     let (Some(custom), RoutineScope::Me) = (routine.custom.as_ref(), routine.scope) else {
-        // A routine about someone else is fired by its schedule, through
-        // `coach_routine`. Reaching here it would read its owner's own data
-        // in place of an athlete's, so it reads nobody.
+        // A routine about someone else is fired through `coach_routine`.
+        // Reaching here it would read its owner's own data in place of an
+        // athlete's, so it reads nobody.
         warn!(
             routine_id = %routine.id,
             scope = routine.scope.as_str(),

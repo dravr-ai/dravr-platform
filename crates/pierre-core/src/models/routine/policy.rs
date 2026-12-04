@@ -85,6 +85,22 @@ pub enum TriggerKind {
     ActivityLanded,
 }
 
+impl GatePolicy {
+    /// This policy for a firing the day's cap never holds.
+    ///
+    /// A routine a coach built about their athletes, fired by an athlete's
+    /// activity, is held to once a day by its own claim, for each athlete:
+    /// the cap that keeps a person's own routines to a few posts a day would
+    /// let the first athletes to train silence the rest.
+    #[must_use]
+    pub const fn uncapped(self) -> Self {
+        Self {
+            cap: DailyCap::Exempt,
+            ..self
+        }
+    }
+}
+
 impl TriggerKind {
     /// Every trigger kind.
     pub const ALL: [Self; 2] = [Self::Schedule, Self::ActivityLanded];
@@ -160,6 +176,31 @@ impl RoutineKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uncapped_policy_keeps_its_other_gates() {
+        let own = RoutineKind::Custom.gates(TriggerKind::ActivityLanded);
+        assert_eq!(
+            own.cap,
+            DailyCap::Held,
+            "bug: a person's own event routine no longer shares the day's cap"
+        );
+        let about_athletes = own.uncapped();
+        assert_eq!(
+            about_athletes.cap,
+            DailyCap::Exempt,
+            "bug: an uncapped policy is still held by the cap"
+        );
+        assert_eq!(
+            (
+                about_athletes.quiet_hours,
+                about_athletes.conversation,
+                about_athletes.reach
+            ),
+            (own.quiet_hours, own.conversation, own.reach),
+            "bug: lifting the cap changed quiet hours or the conversation rule"
+        );
+    }
 
     #[test]
     fn an_event_routine_skips_where_a_scheduled_one_waits() {

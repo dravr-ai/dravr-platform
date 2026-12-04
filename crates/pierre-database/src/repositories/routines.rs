@@ -173,9 +173,16 @@ pub trait RoutineRepository: Send + Sync {
         at: Timestamp,
     ) -> AppResult<bool>;
 
-    /// Every active routine `owner` has in `tenant_id` that fires when an
-    /// activity lands and that this binary knows, oldest first.
-    async fn event_routines(&self, tenant_id: TenantId, owner: Uuid) -> AppResult<Vec<Routine>>;
+    /// Every active routine `owner` has in `tenant_id` that an activity of
+    /// `whose` fires and that this binary knows, oldest first: the ones
+    /// about its owner for their own activity, the ones about that athlete
+    /// or about the roster for an athlete's ([`WhoseActivity`]).
+    async fn event_routines(
+        &self,
+        tenant_id: TenantId,
+        owner: Uuid,
+        whose: WhoseActivity,
+    ) -> AppResult<Vec<Routine>>;
 
     /// Set the routine's state, hour and brief settings. A changed state or
     /// hour leaves it unscheduled, so a wake queued for the old schedule finds
@@ -376,6 +383,11 @@ macro_rules! routine_columns {
     };
 }
 
+/// The routines an activity fires: whose activity, and the read for it.
+mod landed;
+pub use landed::WhoseActivity;
+pub(crate) use landed::EVENT_ROUTINES_SQL;
+
 pub(crate) const ACTIVE_ROUTINES_SQL: &str = concat!(
     "SELECT ",
     routine_columns!(),
@@ -529,14 +541,6 @@ const SLEEPING_PAST_MS: i64 = 24 * 60 * 60 * 1000;
 pub(crate) fn sleeping_past(window_end: Timestamp) -> i64 {
     window_end.epoch_millis().saturating_add(SLEEPING_PAST_MS)
 }
-
-/// The owner's active routines an activity fires.
-pub(crate) const EVENT_ROUTINES_SQL: &str = concat!(
-    "SELECT ",
-    routine_columns!(),
-    " FROM routines WHERE tenant_id = $1 AND owner_user_id = $2 AND state = 'active' \
-     AND trigger_kind = 'activity_landed' ORDER BY created_at_ms, id"
-);
 
 /// `$3` state, `$4` local hour, `$5` settings. The SET expressions read the
 /// row as it was, so a changed state or hour unschedules it and an unchanged
@@ -944,10 +948,12 @@ macro_rules! impl_routine_repository {
                 &self,
                 tenant_id: TenantId,
                 owner: Uuid,
+                whose: $crate::repositories::routines::WhoseActivity,
             ) -> AppResult<Vec<Routine>> {
                 let rows = sqlx::query(EVENT_ROUTINES_SQL)
                     .bind($ids::bind(tenant_id.as_uuid()))
                     .bind($ids::bind(owner))
+                    .bind(whose.scope_ref())
                     .fetch_all(self.pool())
                     .await
                     .map_err(|e| {

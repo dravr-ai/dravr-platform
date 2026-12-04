@@ -21,8 +21,8 @@ use pierre_core::models::{PostPurpose, BREAK_BASELINE_PURPOSE};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::repositories::{
     Activation, BaselineWithdrawal, ConsentEventKind, CustomChange, Granted, NewBaselineGrant,
-    NewBuiltinRoutine, NewCustomRoutine, NewRoutineRun, NextFiring, Withdrawal, Withdrawn,
-    CONSENT_SOURCE_ACCOUNT_RESET, CONSENT_SOURCE_CARD, CONSENT_SOURCE_RECONCILE,
+    NewBuiltinRoutine, NewCustomRoutine, NewRoutineRun, NextFiring, WhoseActivity, Withdrawal,
+    Withdrawn, CONSENT_SOURCE_ACCOUNT_RESET, CONSENT_SOURCE_CARD, CONSENT_SOURCE_RECONCILE,
     CONSENT_SOURCE_SETTINGS, RESET_KEEP, USER_EXPORT_TABLES,
 };
 use pierre_database::RepositoryRegistry;
@@ -576,7 +576,11 @@ async fn an_event_routine_is_stored_with_its_filter_and_read_only_while_active()
     built(repos, tenant_id, owner).await;
 
     let fired_by_an_activity = |who: Uuid| async move {
-        let routines = repos.routines.event_routines(tenant_id, who).await.unwrap();
+        let routines = repos
+            .routines
+            .event_routines(tenant_id, who, WhoseActivity::Own)
+            .await
+            .unwrap();
         routines
             .into_iter()
             .map(|routine| routine.id)

@@ -719,6 +719,44 @@ impl Hidden<'_> {
     }
 }
 
+/// Whether a human coach may be shown one cached session of `athlete`'s.
+///
+/// The session is `activity_id` from `provider`, cached in `landed_in`. It is
+/// shown when it is in the cache and neither the service it was read from
+/// nor the one that relayed it is one whose AI use the athlete withheld
+/// ([`Hidden`], the rule the roster's order follows).
+///
+/// `home` is the athlete's home tenant, where their consents are kept. A
+/// session that is not in the cache is not shown: nothing says what relayed
+/// it. Terms that keep a source inside Dravr do not hide it from a coach,
+/// who reads it in Dravr.
+///
+/// # Errors
+///
+/// Returns the repository error from the activity-cache lookup.
+pub async fn session_shown_to_coach(
+    repos: &RepositoryRegistry,
+    athlete: Uuid,
+    home: TenantId,
+    landed_in: &TenantId,
+    (provider, activity_id): (&str, &str),
+) -> AppResult<bool> {
+    let cached = repos
+        .activity_cache
+        .get_cached_activity(athlete, landed_in, provider, activity_id)
+        .await?;
+    let Some(activity) = cached else {
+        return Ok(false);
+    };
+    let mut withheld = ai_consent_withheld(repos, home.as_uuid(), athlete).await;
+    withheld.retain(|key| !is_consent_class(key));
+    let hidden = Hidden {
+        withheld: &withheld,
+        outside: None,
+    };
+    Ok(!hidden.hides(&activity))
+}
+
 /// What a walk back through a user's cached sessions found.
 enum Scan {
     /// The start of the newest session wanted.

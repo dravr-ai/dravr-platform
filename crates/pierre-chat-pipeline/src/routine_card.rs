@@ -839,8 +839,8 @@ fn report_lapsed(drafter: &Drafter<'_>, action: &PendingAgentDraft) {
 #[cfg(test)]
 mod tests {
     use pierre_contremaitre::messaging_strings::{
-        KEY_ROUTINES_CARD_REFUSED_COACH_ASK, KEY_ROUTINES_CARD_REFUSED_COACH_EVENT,
-        KEY_ROUTINES_CARD_REFUSED_EVENT, KEY_ROUTINES_CARD_REFUSED_MIXED,
+        KEY_ROUTINES_CARD_REFUSED_COACH_ASK, KEY_ROUTINES_CARD_REFUSED_EVENT,
+        KEY_ROUTINES_CARD_REFUSED_MIXED,
     };
     use pierre_contremaitre::use_case_catalogue::MAX_POSTBACK_BYTES;
     use pierre_core::models::{SportFamily, TriggerKind};
@@ -1022,14 +1022,10 @@ mod tests {
     }
 
     #[test]
-    fn a_routine_about_athletes_that_asks_or_follows_an_activity_is_refused_in_its_own_words() {
+    fn a_routine_about_athletes_that_asks_is_refused_and_one_after_an_activity_is_drafted() {
         let strings = MessagingStringsRegistry::new();
-        for key in [
-            KEY_ROUTINES_CARD_REFUSED_COACH_ASK,
-            KEY_ROUTINES_CARD_REFUSED_COACH_EVENT,
-        ] {
-            strings.update(key, "en", key.to_owned(), String::new());
-        }
+        let key = KEY_ROUTINES_CARD_REFUSED_COACH_ASK;
+        strings.update(key, "en", key.to_owned(), String::new());
         let asks = completed(
             block("days: mon\nhour: 7\nask: yes\ndo: Ask me how Alex slept last night."),
             Base::default(),
@@ -1048,9 +1044,23 @@ mod tests {
             &strings,
             "en",
         );
+        assert_eq!(
+            event
+                .ok()
+                .map(|draft| (draft.scope(), draft.trigger().kind())),
+            Some((RoutineScope::Roster, TriggerKind::ActivityLanded)),
+            "bug: a routine about the roster that follows an activity was refused"
+        );
+        let event_asks = completed(
+            block("on: activity\nsport: ride\nask: yes\ndo: Ask me how Alex's ride went."),
+            Base::default(),
+            RoutineScope::Athlete,
+            &strings,
+            "en",
+        );
         assert!(
-            matches!(event, Err(Proposal::Refused(line)) if line == "routines.card.refused_coach_event"),
-            "bug: a routine about the roster that follows an activity is not refused in its own words"
+            matches!(event_asks, Err(Proposal::Refused(line)) if line == "routines.card.refused_coach_ask"),
+            "bug: a routine about an athlete that follows an activity may ask a question"
         );
         let reports = completed(
             block("days: mon\nhour: 7\ndo: Tell me who trained less than usual."),

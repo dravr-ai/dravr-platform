@@ -12,8 +12,10 @@
 //! the agent are the same object, so one engine decides *when* every one of
 //! them fires and `PlatformPost` keeps deciding *how*.
 //!
-//! A routine fires on a schedule or when an activity lands for its owner
-//! ([`RoutineTrigger`]); which gates hold a firing, and how, depends on both
+//! A routine fires on a schedule or when an activity lands
+//! ([`RoutineTrigger`]): its owner's own for a routine about them, an
+//! athlete's for one a coach built about that athlete or about their roster.
+//! Which gates hold a firing, and how, depends on both
 //! its kind and its trigger ([`RoutineKind::gates`]).
 //!
 //! A scheduled routine fires on chosen weekdays at one hour of the

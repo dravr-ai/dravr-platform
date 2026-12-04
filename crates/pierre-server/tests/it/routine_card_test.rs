@@ -38,6 +38,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_CARD_ASKS, KEY_ROUTINES_CARD_CHANGED, KEY_ROUTINES_CARD_CHANGED_EVENT,
     KEY_ROUTINES_CARD_CONFIRM, KEY_ROUTINES_CARD_CONFIRMED, KEY_ROUTINES_CARD_CONFIRMED_EVENT,
     KEY_ROUTINES_CARD_DECLINED, KEY_ROUTINES_CARD_ELSEWHERE, KEY_ROUTINES_CARD_EVENT_NOTE,
+    KEY_ROUTINES_CARD_EVENT_NOTE_ATHLETE, KEY_ROUTINES_CARD_EVENT_NOTE_ROSTER,
     KEY_ROUTINES_CARD_EXPIRED, KEY_ROUTINES_CARD_GONE, KEY_ROUTINES_CARD_HEADING_CHANGE,
     KEY_ROUTINES_CARD_HEADING_CREATE, KEY_ROUTINES_CARD_LIMIT, KEY_ROUTINES_CARD_NOT_NOW,
     KEY_ROUTINES_CARD_NO_BUTTONS, KEY_ROUTINES_CARD_PENDING, KEY_ROUTINES_CARD_REFUSED_DAYS,
@@ -46,21 +47,23 @@ use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_REFUSED_TITLE,
     KEY_ROUTINES_CARD_REFUSED_UNREADABLE, KEY_ROUTINES_CARD_ROUTINE_MISSING,
     KEY_ROUTINES_CARD_WHAT, KEY_ROUTINES_CARD_WHEN, KEY_ROUTINES_CARD_WHEN_EVENT,
-    KEY_ROUTINES_CARD_WHERE, KEY_ROUTINES_CARD_WHO_ME, KEY_ROUTINES_DAYS_EVERY_DAY,
-    KEY_ROUTINES_DAYS_FRI, KEY_ROUTINES_DAYS_MON, KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN,
-    KEY_ROUTINES_DAYS_THU, KEY_ROUTINES_DAYS_TUE, KEY_ROUTINES_DAYS_WED,
-    KEY_ROUTINES_DAYS_WEEKDAYS, KEY_ROUTINES_DAYS_WEEKENDS, KEY_ROUTINES_EVENT_ANY,
-    KEY_ROUTINES_EVENT_ANY_MIN, KEY_ROUTINES_EVENT_CYCLING, KEY_ROUTINES_EVENT_CYCLING_MIN,
-    KEY_ROUTINES_EVENT_RUNNING, KEY_ROUTINES_EVENT_RUNNING_MIN, KEY_ROUTINES_EVENT_SWIMMING,
-    KEY_ROUTINES_EVENT_SWIMMING_MIN,
+    KEY_ROUTINES_CARD_WHERE, KEY_ROUTINES_CARD_WHERE_ROSTER_EVENT, KEY_ROUTINES_CARD_WHO_ME,
+    KEY_ROUTINES_CARD_WHO_ROSTER_EVENT, KEY_ROUTINES_DAYS_EVERY_DAY, KEY_ROUTINES_DAYS_FRI,
+    KEY_ROUTINES_DAYS_MON, KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN, KEY_ROUTINES_DAYS_THU,
+    KEY_ROUTINES_DAYS_TUE, KEY_ROUTINES_DAYS_WED, KEY_ROUTINES_DAYS_WEEKDAYS,
+    KEY_ROUTINES_DAYS_WEEKENDS, KEY_ROUTINES_EVENT_ANY, KEY_ROUTINES_EVENT_ANY_ATHLETE,
+    KEY_ROUTINES_EVENT_ANY_MIN, KEY_ROUTINES_EVENT_CYCLING, KEY_ROUTINES_EVENT_CYCLING_ATHLETE,
+    KEY_ROUTINES_EVENT_CYCLING_MIN, KEY_ROUTINES_EVENT_RUNNING, KEY_ROUTINES_EVENT_RUNNING_ATHLETE,
+    KEY_ROUTINES_EVENT_RUNNING_MIN, KEY_ROUTINES_EVENT_SWIMMING,
+    KEY_ROUTINES_EVENT_SWIMMING_ATHLETE, KEY_ROUTINES_EVENT_SWIMMING_MIN,
 };
 use pierre_contremaitre::messaging_strings::{
     KEY_ROUTINES_CARD_ATHLETE_GONE, KEY_ROUTINES_CARD_READS_NOTE,
     KEY_ROUTINES_CARD_REFUSED_ATHLETE_AMBIGUOUS, KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING,
     KEY_ROUTINES_CARD_REFUSED_ATHLETE_SELF, KEY_ROUTINES_CARD_REFUSED_ATHLETE_UNKNOWN,
-    KEY_ROUTINES_CARD_REFUSED_COACH_ASK, KEY_ROUTINES_CARD_REFUSED_COACH_EVENT,
-    KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED, KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE,
-    KEY_ROUTINES_CARD_WHERE_ATHLETE, KEY_ROUTINES_CARD_WHO_ATHLETE, KEY_ROUTINES_CARD_WHO_ROSTER,
+    KEY_ROUTINES_CARD_REFUSED_COACH_ASK, KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED,
+    KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE, KEY_ROUTINES_CARD_WHERE_ATHLETE,
+    KEY_ROUTINES_CARD_WHO_ATHLETE, KEY_ROUTINES_CARD_WHO_ROSTER,
 };
 use pierre_core::models::messaging::{ChannelType, MessageContent};
 use pierre_core::models::{
@@ -123,7 +126,7 @@ pub(crate) fn block(body: &str) -> String {
 }
 
 /// Every string a card renders, with how many placeholders it takes.
-const CARD_STRINGS: [(&str, usize); 62] = [
+const CARD_STRINGS: [(&str, usize); 69] = [
     (KEY_ROUTINES_CARD_HEADING_CREATE, 1),
     (KEY_ROUTINES_CARD_HEADING_CHANGE, 1),
     (KEY_ROUTINES_CARD_WHEN, 3),
@@ -183,7 +186,14 @@ const CARD_STRINGS: [(&str, usize); 62] = [
     (KEY_ROUTINES_CARD_REFUSED_ATHLETE_MISSING, 0),
     (KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE, 1),
     (KEY_ROUTINES_CARD_REFUSED_COACH_ASK, 0),
-    (KEY_ROUTINES_CARD_REFUSED_COACH_EVENT, 0),
+    (KEY_ROUTINES_CARD_EVENT_NOTE_ATHLETE, 0),
+    (KEY_ROUTINES_CARD_EVENT_NOTE_ROSTER, 0),
+    (KEY_ROUTINES_CARD_WHO_ROSTER_EVENT, 0),
+    (KEY_ROUTINES_CARD_WHERE_ROSTER_EVENT, 0),
+    (KEY_ROUTINES_EVENT_ANY_ATHLETE, 0),
+    (KEY_ROUTINES_EVENT_RUNNING_ATHLETE, 0),
+    (KEY_ROUTINES_EVENT_CYCLING_ATHLETE, 0),
+    (KEY_ROUTINES_EVENT_SWIMMING_ATHLETE, 0),
     (KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED, 0),
     (KEY_ROUTINES_CARD_ATHLETE_GONE, 0),
 ];
@@ -2403,32 +2413,49 @@ async fn someone_who_coaches_nobody_gets_no_card_about_others() {
     );
 }
 
-/// A roster card, and the two things a routine about athletes cannot be.
+/// A roster card, the one thing a routine about athletes cannot be, and a
+/// roster card an activity fires.
 #[tokio::test]
-async fn a_roster_card_says_how_many_it_reads_and_one_that_asks_or_follows_an_activity_is_refused()
+async fn a_roster_card_says_how_many_it_reads_one_that_asks_is_refused_and_one_follows_an_activity()
 {
     let desk = desk().await;
     let coach = desk.owner.clone();
     let squad = squad(&desk).await;
     member(&desk, &squad, "Alex Tremblay", true).await;
 
-    for (body, refusal) in [
-        (
-            format!("scope: roster\ndays: mon\nhour: 7\nask: yes\ndo: {ALEX_INSTRUCTION}"),
-            KEY_ROUTINES_CARD_REFUSED_COACH_ASK,
+    let asks = format!("scope: roster\ndays: mon\nhour: 7\nask: yes\ndo: {ALEX_INSTRUCTION}");
+    let reply = say(&desk, Sent::by(&coach, ASK_ABOUT_ALEX), &block(&asks)).await;
+    assert_eq!(
+        reply.content,
+        format!(
+            "{PROSE}\n\n{}",
+            rendered(KEY_ROUTINES_CARD_REFUSED_COACH_ASK, &[])
         ),
-        (
-            format!("scope: tous\non: activity\nsport: ride\ndo: {ALEX_INSTRUCTION}"),
-            KEY_ROUTINES_CARD_REFUSED_COACH_EVENT,
-        ),
+        "bug: a roster routine that asks a question was not refused in its own line"
+    );
+    let event = format!("scope: tous\non: activity\nsport: ride\ndo: {ALEX_INSTRUCTION}");
+    let reply = say(&desk, Sent::by(&coach, ASK_ABOUT_ALEX), &block(&event)).await;
+    let after = rendered(KEY_ROUTINES_EVENT_CYCLING_ATHLETE, &[]);
+    for line in [
+        rendered(KEY_ROUTINES_CARD_WHEN_EVENT, &[&after]),
+        rendered(KEY_ROUTINES_CARD_WHO_ROSTER_EVENT, &[]),
+        rendered(KEY_ROUTINES_CARD_WHERE_ROSTER_EVENT, &[]),
+        rendered(KEY_ROUTINES_CARD_READS_NOTE, &[]),
+        rendered(KEY_ROUTINES_CARD_EVENT_NOTE_ROSTER, &[]),
     ] {
-        let reply = say(&desk, Sent::by(&coach, ASK_ABOUT_ALEX), &block(&body)).await;
-        assert_eq!(
-            reply.content,
-            format!("{PROSE}\n\n{}", rendered(refusal, &[])),
-            "bug: {body:?} was not refused in its own line"
+        assert!(
+            reply.content.contains(&line),
+            "bug: a roster card an activity fires does not carry {line}: {}",
+            reply.content
         );
     }
+    assert!(
+        !reply
+            .content
+            .contains(&rendered(KEY_ROUTINES_EVENT_CYCLING, &[])),
+        "bug: a roster card says the activity is its owner's own: {}",
+        reply.content
+    );
     let reply = say(
         &desk,
         Sent::by(&coach, ASK_ABOUT_ALEX),

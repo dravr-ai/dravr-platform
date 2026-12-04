@@ -8,7 +8,8 @@
 //!
 //! Every post nobody asked for goes through here: the engine decides *when*,
 //! and `PlatformPost` keeps deciding *how*. A routine fires on a schedule or
-//! when an activity lands for its owner.
+//! when an activity lands: its owner's own, or an athlete's for a routine
+//! their coach built about them.
 //!
 //! ## A scheduled routine
 //!

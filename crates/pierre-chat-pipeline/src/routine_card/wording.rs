@@ -7,20 +7,24 @@
 use dravr_tronc::dates::{Weekday, Zone};
 use pierre_contremaitre::messaging_strings::{
     MessagingStringsRegistry, KEY_ROUTINES_CARD_ASKS, KEY_ROUTINES_CARD_EVENT_NOTE,
+    KEY_ROUTINES_CARD_EVENT_NOTE_ATHLETE, KEY_ROUTINES_CARD_EVENT_NOTE_ROSTER,
     KEY_ROUTINES_CARD_HEADING_CHANGE, KEY_ROUTINES_CARD_HEADING_CREATE, KEY_ROUTINES_CARD_PENDING,
     KEY_ROUTINES_CARD_READS_NOTE, KEY_ROUTINES_CARD_REFUSED_COACH_ASK,
-    KEY_ROUTINES_CARD_REFUSED_COACH_EVENT, KEY_ROUTINES_CARD_REFUSED_DAYS,
-    KEY_ROUTINES_CARD_REFUSED_EVENT, KEY_ROUTINES_CARD_REFUSED_HOUR,
-    KEY_ROUTINES_CARD_REFUSED_INSTRUCTION, KEY_ROUTINES_CARD_REFUSED_MIXED,
-    KEY_ROUTINES_CARD_REFUSED_SCOPE, KEY_ROUTINES_CARD_REFUSED_TITLE, KEY_ROUTINES_CARD_WHAT,
-    KEY_ROUTINES_CARD_WHEN, KEY_ROUTINES_CARD_WHEN_EVENT, KEY_ROUTINES_CARD_WHERE,
-    KEY_ROUTINES_CARD_WHERE_ATHLETE, KEY_ROUTINES_CARD_WHO_ATHLETE, KEY_ROUTINES_CARD_WHO_ME,
-    KEY_ROUTINES_CARD_WHO_ROSTER, KEY_ROUTINES_DAYS_EVERY_DAY, KEY_ROUTINES_DAYS_FRI,
-    KEY_ROUTINES_DAYS_MON, KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN, KEY_ROUTINES_DAYS_THU,
-    KEY_ROUTINES_DAYS_TUE, KEY_ROUTINES_DAYS_WED, KEY_ROUTINES_DAYS_WEEKDAYS,
-    KEY_ROUTINES_DAYS_WEEKENDS, KEY_ROUTINES_EVENT_ANY, KEY_ROUTINES_EVENT_ANY_MIN,
-    KEY_ROUTINES_EVENT_CYCLING, KEY_ROUTINES_EVENT_CYCLING_MIN, KEY_ROUTINES_EVENT_RUNNING,
-    KEY_ROUTINES_EVENT_RUNNING_MIN, KEY_ROUTINES_EVENT_SWIMMING, KEY_ROUTINES_EVENT_SWIMMING_MIN,
+    KEY_ROUTINES_CARD_REFUSED_DAYS, KEY_ROUTINES_CARD_REFUSED_EVENT,
+    KEY_ROUTINES_CARD_REFUSED_HOUR, KEY_ROUTINES_CARD_REFUSED_INSTRUCTION,
+    KEY_ROUTINES_CARD_REFUSED_MIXED, KEY_ROUTINES_CARD_REFUSED_SCOPE,
+    KEY_ROUTINES_CARD_REFUSED_TITLE, KEY_ROUTINES_CARD_WHAT, KEY_ROUTINES_CARD_WHEN,
+    KEY_ROUTINES_CARD_WHEN_EVENT, KEY_ROUTINES_CARD_WHERE, KEY_ROUTINES_CARD_WHERE_ATHLETE,
+    KEY_ROUTINES_CARD_WHERE_ROSTER_EVENT, KEY_ROUTINES_CARD_WHO_ATHLETE, KEY_ROUTINES_CARD_WHO_ME,
+    KEY_ROUTINES_CARD_WHO_ROSTER, KEY_ROUTINES_CARD_WHO_ROSTER_EVENT, KEY_ROUTINES_DAYS_EVERY_DAY,
+    KEY_ROUTINES_DAYS_FRI, KEY_ROUTINES_DAYS_MON, KEY_ROUTINES_DAYS_SAT, KEY_ROUTINES_DAYS_SUN,
+    KEY_ROUTINES_DAYS_THU, KEY_ROUTINES_DAYS_TUE, KEY_ROUTINES_DAYS_WED,
+    KEY_ROUTINES_DAYS_WEEKDAYS, KEY_ROUTINES_DAYS_WEEKENDS, KEY_ROUTINES_EVENT_ANY,
+    KEY_ROUTINES_EVENT_ANY_ATHLETE, KEY_ROUTINES_EVENT_ANY_MIN, KEY_ROUTINES_EVENT_CYCLING,
+    KEY_ROUTINES_EVENT_CYCLING_ATHLETE, KEY_ROUTINES_EVENT_CYCLING_MIN, KEY_ROUTINES_EVENT_RUNNING,
+    KEY_ROUTINES_EVENT_RUNNING_ATHLETE, KEY_ROUTINES_EVENT_RUNNING_MIN,
+    KEY_ROUTINES_EVENT_SWIMMING, KEY_ROUTINES_EVENT_SWIMMING_ATHLETE,
+    KEY_ROUTINES_EVENT_SWIMMING_MIN,
 };
 use pierre_core::models::{
     ActivityFilter, DraftRefusal, RoutineScope, SportFamily, Weekdays, EVENT_MIN_MINUTES,
@@ -67,28 +71,52 @@ pub(super) fn refusal_line(
         ),
         DraftRefusal::TriggerMixed => strings.get(KEY_ROUTINES_CARD_REFUSED_MIXED, locale),
         DraftRefusal::AsksAboutOthers => strings.get(KEY_ROUTINES_CARD_REFUSED_COACH_ASK, locale),
-        DraftRefusal::EventAboutOthers => {
-            strings.get(KEY_ROUTINES_CARD_REFUSED_COACH_EVENT, locale)
-        }
     }
 }
 
 /// How `filter` reads in a sentence: "after every ride of 90 minutes or
 /// more". One whole string per sport, with or without a shortest time, so no
 /// language has to agree an article with a sport's name.
+///
+/// A phrase without a shortest time says whose activity it is: "you sync"
+/// for a routine about its owner, "they sync" for one about someone else
+/// (`scope`).
 pub(super) fn event_phrase(
     strings: &MessagingStringsRegistry,
     locale: &str,
     filter: ActivityFilter,
+    scope: RoutineScope,
 ) -> String {
+    let own = scope == RoutineScope::Me;
     let (plain, timed) = match filter.sport() {
-        Some(SportFamily::Running) => (KEY_ROUTINES_EVENT_RUNNING, KEY_ROUTINES_EVENT_RUNNING_MIN),
-        Some(SportFamily::Cycling) => (KEY_ROUTINES_EVENT_CYCLING, KEY_ROUTINES_EVENT_CYCLING_MIN),
-        Some(SportFamily::Swimming) => {
+        Some(SportFamily::Running) if own => {
+            (KEY_ROUTINES_EVENT_RUNNING, KEY_ROUTINES_EVENT_RUNNING_MIN)
+        }
+        Some(SportFamily::Running) => (
+            KEY_ROUTINES_EVENT_RUNNING_ATHLETE,
+            KEY_ROUTINES_EVENT_RUNNING_MIN,
+        ),
+        Some(SportFamily::Cycling) if own => {
+            (KEY_ROUTINES_EVENT_CYCLING, KEY_ROUTINES_EVENT_CYCLING_MIN)
+        }
+        Some(SportFamily::Cycling) => (
+            KEY_ROUTINES_EVENT_CYCLING_ATHLETE,
+            KEY_ROUTINES_EVENT_CYCLING_MIN,
+        ),
+        Some(SportFamily::Swimming) if own => {
             (KEY_ROUTINES_EVENT_SWIMMING, KEY_ROUTINES_EVENT_SWIMMING_MIN)
         }
+        Some(SportFamily::Swimming) => (
+            KEY_ROUTINES_EVENT_SWIMMING_ATHLETE,
+            KEY_ROUTINES_EVENT_SWIMMING_MIN,
+        ),
         // A filter never holds the family of sports with none of their own.
-        Some(SportFamily::Other) | None => (KEY_ROUTINES_EVENT_ANY, KEY_ROUTINES_EVENT_ANY_MIN),
+        Some(SportFamily::Other) | None if own => {
+            (KEY_ROUTINES_EVENT_ANY, KEY_ROUTINES_EVENT_ANY_MIN)
+        }
+        Some(SportFamily::Other) | None => {
+            (KEY_ROUTINES_EVENT_ANY_ATHLETE, KEY_ROUTINES_EVENT_ANY_MIN)
+        }
     };
     filter.min_minutes().map_or_else(
         || strings.get(plain, locale),
@@ -145,7 +173,9 @@ pub(super) fn clock(hour: u32) -> String {
 /// A routine about someone else names them (`athlete`, the roster name of
 /// the athlete it is about), says where it posts, and that it reads only
 /// what each athlete shares when it runs. It says nothing of what anyone
-/// shares now.
+/// shares now. One an activity fires is about one athlete at each firing,
+/// the roster's included, posts in its owner's thread about them, and runs
+/// at most once a day for each.
 pub(super) fn summary(
     strings: &MessagingStringsRegistry,
     locale: &str,
@@ -163,6 +193,10 @@ pub(super) fn summary(
         RoutineScope::Athlete => (
             strings.render(KEY_ROUTINES_CARD_WHO_ATHLETE, locale, &[&athlete]),
             strings.render(KEY_ROUTINES_CARD_WHERE_ATHLETE, locale, &[&athlete]),
+        ),
+        RoutineScope::Roster if draft.event.is_some() => (
+            strings.get(KEY_ROUTINES_CARD_WHO_ROSTER_EVENT, locale),
+            strings.get(KEY_ROUTINES_CARD_WHERE_ROSTER_EVENT, locale),
         ),
         RoutineScope::Roster => (
             strings.render(
@@ -193,7 +227,7 @@ pub(super) fn summary(
             strings.render(
                 KEY_ROUTINES_CARD_WHEN_EVENT,
                 locale,
-                &[&event_phrase(strings, locale, filter)],
+                &[&event_phrase(strings, locale, filter, draft.scope)],
             )
         },
     );
@@ -211,7 +245,12 @@ pub(super) fn summary(
         lines.push(strings.get(KEY_ROUTINES_CARD_ASKS, locale));
     }
     if draft.event.is_some() {
-        lines.push(strings.get(KEY_ROUTINES_CARD_EVENT_NOTE, locale));
+        let note = match draft.scope {
+            RoutineScope::Me | RoutineScope::Group => KEY_ROUTINES_CARD_EVENT_NOTE,
+            RoutineScope::Athlete => KEY_ROUTINES_CARD_EVENT_NOTE_ATHLETE,
+            RoutineScope::Roster => KEY_ROUTINES_CARD_EVENT_NOTE_ROSTER,
+        };
+        lines.push(strings.get(note, locale));
     }
     lines.push(strings.get(KEY_ROUTINES_CARD_PENDING, locale));
     lines.retain(|line| !line.trim().is_empty());
@@ -264,6 +303,20 @@ mod tests {
             (KEY_ROUTINES_EVENT_CYCLING_MIN, "after a ride of {0}"),
             (KEY_ROUTINES_EVENT_SWIMMING, "after a swim"),
             (KEY_ROUTINES_EVENT_SWIMMING_MIN, "after a swim of {0}"),
+            (KEY_ROUTINES_EVENT_ANY_ATHLETE, "after any of theirs"),
+            (KEY_ROUTINES_EVENT_RUNNING_ATHLETE, "after a run of theirs"),
+            (KEY_ROUTINES_EVENT_CYCLING_ATHLETE, "after a ride of theirs"),
+            (
+                KEY_ROUTINES_EVENT_SWIMMING_ATHLETE,
+                "after a swim of theirs",
+            ),
+            (KEY_ROUTINES_CARD_EVENT_NOTE_ATHLETE, "once a day"),
+            (KEY_ROUTINES_CARD_EVENT_NOTE_ROSTER, "once a day each"),
+            (KEY_ROUTINES_CARD_WHO_ROSTER_EVENT, "who any athlete"),
+            (
+                KEY_ROUTINES_CARD_WHERE_ROSTER_EVENT,
+                "where thread of that athlete",
+            ),
         ];
         for locale in SUPPORTED_LOCALES {
             for (key, words) in keyed {
@@ -395,11 +448,71 @@ mod tests {
         ];
         for (sport, minutes, phrase) in cases {
             assert_eq!(
-                event_phrase(&strings, "en", filter(sport, minutes)),
+                event_phrase(&strings, "en", filter(sport, minutes), RoutineScope::Me),
                 phrase,
                 "bug: a filter on {sport:?} of {minutes:?} minutes reads as another one"
             );
         }
+    }
+
+    #[test]
+    fn a_phrase_about_someone_else_never_says_you_sync() {
+        let strings = strings();
+        let cases = [
+            (None, None, "after any of theirs"),
+            (None, Some(45), "after any of 45"),
+            (Some(SportFamily::Running), None, "after a run of theirs"),
+            (Some(SportFamily::Cycling), None, "after a ride of theirs"),
+            (Some(SportFamily::Cycling), Some(90), "after a ride of 90"),
+            (Some(SportFamily::Swimming), None, "after a swim of theirs"),
+        ];
+        for scope in [RoutineScope::Athlete, RoutineScope::Roster] {
+            for (sport, minutes, phrase) in cases {
+                assert_eq!(
+                    event_phrase(&strings, "en", filter(sport, minutes), scope),
+                    phrase,
+                    "bug: a routine about {scope:?} on {sport:?} of {minutes:?} minutes is \
+                     worded as its owner's own activity"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_event_card_about_athletes_says_whose_activity_where_and_once_a_day() {
+        let strings = strings();
+        let zone = Zone::from_name("America/Toronto").expect("bug: a real zone was refused");
+        let event = Some(filter(Some(SportFamily::Cycling), None));
+        let about_alex = ParkedDraft {
+            days: 0,
+            hour: 0,
+            event,
+            scope: RoutineScope::Athlete,
+            subject: Some(Uuid::from_u128(7)),
+            ..draft(Weekdays::NONE, None, false)
+        };
+        assert_eq!(
+            summary(&strings, "en", &about_alex, Some("Alex"), &zone),
+            "create Legs check\nwhen after a ride of theirs\nwho Alex\n\
+             what Ask me how my legs feel.\nwhere thread Alex\nreads note\nonce a day\npending",
+            "bug: a card about one athlete that their activity fires does not say whose \
+             activity, where it posts, or that it runs at most once a day"
+        );
+        let about_roster = ParkedDraft {
+            days: 0,
+            hour: 0,
+            event,
+            scope: RoutineScope::Roster,
+            ..draft(Weekdays::NONE, None, false)
+        };
+        assert_eq!(
+            summary(&strings, "en", &about_roster, None, &zone),
+            "create Legs check\nwhen after a ride of theirs\nwho any athlete\n\
+             what Ask me how my legs feel.\nwhere thread of that athlete\nreads note\n\
+             once a day each\npending",
+            "bug: a card about the roster that an activity fires reads as a scheduled roster \
+             routine, or does not say it runs once a day for each athlete"
+        );
     }
 
     #[test]

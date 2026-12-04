@@ -191,9 +191,6 @@ pub enum DraftRefusal {
     /// It is about someone else and is built to ask a question: only a
     /// routine about its owner may post ungrounded.
     AsksAboutOthers,
-    /// It is about someone else and an activity fires it: a routine about
-    /// an athlete or the roster runs on a schedule.
-    EventAboutOthers,
     /// Its activity filter names a sport with no family of its own, or a
     /// shortest activity outside [`EVENT_MIN_MINUTES`].
     FilterOutOfRange,
@@ -255,8 +252,9 @@ impl CustomDraft {
     /// # Errors
     ///
     /// The first rule the request breaks, as [`Self::try_new`] names them for
-    /// the instruction and the title; a routine about someone else is
-    /// refused, since an activity fires only a routine about its owner.
+    /// the instruction and the title, and a routine about someone else that
+    /// asks a question. An activity fires a routine about its owner, about
+    /// one athlete or about the roster alike.
     pub fn try_after_activity(
         filter: ActivityFilter,
         instruction: &str,
@@ -296,13 +294,8 @@ impl CustomDraft {
         if title.chars().count() > TITLE_MAX_CHARS {
             return Err(DraftRefusal::TitleTooLong);
         }
-        if scope != RoutineScope::Me {
-            if matches!(trigger, RoutineTrigger::ActivityLanded(_)) {
-                return Err(DraftRefusal::EventAboutOthers);
-            }
-            if asks {
-                return Err(DraftRefusal::AsksAboutOthers);
-            }
+        if scope != RoutineScope::Me && asks {
+            return Err(DraftRefusal::AsksAboutOthers);
         }
         Ok(Self {
             trigger,
@@ -525,14 +518,22 @@ mod tests {
     }
 
     #[test]
-    fn a_routine_about_the_roster_cannot_fire_on_an_activity() {
+    fn an_activity_fires_a_routine_about_an_athlete_or_the_roster_that_reports() {
         let filter = ActivityFilter::try_new(Some(SportFamily::Cycling), Some(90))
             .expect("bug: a ride of 90 minutes or more was refused as a filter");
         for scope in [RoutineScope::Athlete, RoutineScope::Roster] {
+            let reports = CustomDraft::try_after_activity(filter, INSTRUCTION, None, scope, false);
             assert_eq!(
-                CustomDraft::try_after_activity(filter, INSTRUCTION, None, scope, false),
-                Err(DraftRefusal::EventAboutOthers),
-                "bug: an activity fires a routine about someone else: {scope:?}"
+                reports.map(|draft| (draft.scope(), draft.trigger())),
+                Ok((scope, RoutineTrigger::ActivityLanded(filter))),
+                "bug: a routine about someone else that follows an activity was refused, or \
+                 lost its scope or its filter: {scope:?}"
+            );
+            assert_eq!(
+                CustomDraft::try_after_activity(filter, INSTRUCTION, None, scope, true),
+                Err(DraftRefusal::AsksAboutOthers),
+                "bug: a routine about someone else that follows an activity may ask a \
+                 question: {scope:?}"
             );
         }
     }

@@ -20,6 +20,12 @@
 //!   posted is never retaken, and one that never posted is retaken only by
 //!   a landing of the same activity after [`POST_CLAIM_LEASE`], when the
 //!   firing holding it is presumed gone;
+//! - a routine a coach built about their athletes, which an athlete's
+//!   activity fires, claims that activity and then its day about that
+//!   athlete ([`RoutineClaim::day_about`]), keyed by
+//!   `<routine id>:about:<athlete>`: it runs once a day for each athlete.
+//!   The day is claimed only once the gates let the firing through, so a
+//!   firing they held does not use it up;
 //! - the unusual-break routine claims the break it tells
 //!   ([`RoutineClaim::once`]), keyed by
 //!   `<routine id>:break:<last training day>`, owed once in the same way: a
@@ -77,12 +83,45 @@ impl<'a> RoutineClaim<'a> {
         zone: &Zone,
         now: Timestamp,
     ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
+        Self::since_midnight(resources, routine, routine.id.to_string(), zone, now).await
+    }
+
+    /// Claim `routine`'s day about `athlete`, on its owner's clock `zone`.
+    ///
+    /// A routine a coach built that an athlete's activity fires runs once a
+    /// day for each athlete it is about.
+    ///
+    /// The claim is filed under `<routine id>:about:<athlete>`, which no
+    /// activity's claim can spell: no provider is named `about`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::day`].
+    pub(crate) async fn day_about(
+        resources: &'a ServerContext,
+        routine: &Routine,
+        athlete: Uuid,
+        zone: &Zone,
+        now: Timestamp,
+    ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
+        let subject = format!("{}:about:{athlete}", routine.id);
+        Self::since_midnight(resources, routine, subject, zone, now).await
+    }
+
+    /// Claim `subject` for `routine`'s owner, retaken only once the last
+    /// claim on it predates their local midnight on `zone`.
+    async fn since_midnight(
+        resources: &'a ServerContext,
+        routine: &Routine,
+        subject: String,
+        zone: &Zone,
+        now: Timestamp,
+    ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
         // The owner's local midnight: a claim taken before it was an earlier day's.
         let Ok(since) = zone.start_of_day(zone.date_at(now)) else {
             warn!(routine_id = %routine.id, "Routine: its owner's local midnight is out of range");
             return Err(ClaimRefusal::Failed);
         };
-        let subject = routine.id.to_string();
         let claimed = resources
             .common
             .repos
