@@ -184,7 +184,6 @@ fn a_first_party_token_request_never_prints_its_code_or_verifier() {
         app_attest_key_id: None,
         app_attest_attestation: None,
         app_attest_assertion: None,
-        play_integrity_token: Some(SecretString::from("sentinel-integrity-7f3a")),
     };
     let printed = printed_without(
         &request,
@@ -192,7 +191,6 @@ fn a_first_party_token_request_never_prints_its_code_or_verifier() {
             "sentinel-code-7f3a",
             "sentinel-verifier-7f3a",
             "sentinel-refresh-7f3a",
-            "sentinel-integrity-7f3a",
         ],
     );
     assert!(printed.contains("OAuth2TokenRequest"), "{printed}");

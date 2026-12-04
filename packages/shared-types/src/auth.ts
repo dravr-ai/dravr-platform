@@ -389,9 +389,6 @@ export interface ResetPasswordResponse {
 
 // ========== OAUTH TYPES ==========
 
-/** Which way a provider with an account sign-in connects first (the card's `connect_order`). */
-export type ConnectOrder = 'extension_first' | 'sign_in_first' | 'oauth_first';
-
 /** Extended provider status from /api/providers endpoint */
 export interface ExtendedProviderStatus {
   provider: string;
@@ -442,16 +439,6 @@ export interface ExtendedProviderStatus {
    * without a seat cap.
    */
   seats_left?: number;
-  /**
-   * The admin's connect order for a provider with an account sign-in
-   * (Strava, Garmin, COROS, TrainingPeaks — their `sciotte*` cards):
-   * `extension_first` (the default) starts the Dravr sign-in extension where
-   * it is installed, then the credentials, then the OAuth; `sign_in_first`
-   * shows the credentials first, the extension beside them; `oauth_first`
-   * sends a new connection to the OAuth while a seat is free. Absent on every
-   * other card.
-   */
-  connect_order?: ConnectOrder;
   /**
    * Connecting this provider first needs the account to accept its notice —
    * TrainingPeaks' and COROS' exposure notice, WHOOP's owner authorization —
@@ -704,18 +691,6 @@ export type SciotteTakeoverEvent =
   | SciotteTakeoverOutcome;
 
 /**
- * What the `/sign-in-check` page posts to the React Native app that loaded it
- * in a WebView (`window.ReactNativeWebView.postMessage`, as JSON): the
- * sign-in connected, or the takeover is over without connecting. `closed`
- * carries the step answer the takeover ended with, when one arrived, so the
- * app words it as it words the same answer to an HTTP step. `connected` is
- * the end of the connect: no authorization follows a sign-in.
- */
-export type SciotteTakeoverBridgeMessage =
-  | { type: 'connected' }
-  | { type: 'closed'; outcome?: SciotteTakeoverOutcome };
-
-/**
  * Answer of `POST /api/providers/sciotte/cancel`: whether the cancel ended a
  * running step or released a parked flow. `false` also when there was
  * nothing to cancel, or the service could not be reached: a cancel is best
@@ -740,9 +715,27 @@ export interface BrowserSignin {
   cookie_domain: string;
 }
 
+/**
+ * Where each browser adds the Dravr sign-in extension, as the server serves
+ * them (its one constant): Chrome's Web Store listing, Firefox's
+ * addons.mozilla.org listing, and Edge's, which is the Chrome Web Store
+ * listing until an Edge Add-ons listing exists (Edge installs from it).
+ */
+export interface ExtensionStoreUrls {
+  chrome: string;
+  firefox: string;
+  edge: string;
+}
+
 /** Answer of `GET /api/providers/browser-signin`. */
 export interface BrowserSigninCatalog {
   providers: BrowserSignin[];
+  /**
+   * The extension's store pages, which a failed sign-in links to where the
+   * extension is not installed. Absent from a server older than that step,
+   * which then offers no store link.
+   */
+  extension_store_urls?: ExtensionStoreUrls;
 }
 
 /**

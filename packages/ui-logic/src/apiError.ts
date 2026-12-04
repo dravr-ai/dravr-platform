@@ -130,8 +130,7 @@ export function apiErrorStatus(err: unknown): number | undefined {
  * Classify a thrown API error.
  *
  * `online` is threaded in rather than read from `navigator` here so the
- * function stays pure and testable, and so React Native — which has no
- * `navigator.onLine` — can pass NetInfo's answer instead.
+ * function stays pure and testable.
  *
  * Classification is by status code and transport state. The previous login
  * path matched on server prose (`errorMsg.includes('Invalid')`), which broke

@@ -861,7 +861,7 @@ test.describe('Settings Page - User Mode', () => {
     });
   });
 
-  test('a Garmin reconnect stopped at a provider challenge offers the OAuth, opened in a new tab by the click (carnet#1667)', async ({ page }) => {
+  test('a Garmin reconnect stopped at a provider challenge offers the extension, then the OAuth, opened in a new tab by the click (carnet#1667)', async ({ page }) => {
     // A dead grant reconnects through its sign-in first, a seat still free.
     const testProviders = [
       {
@@ -886,6 +886,29 @@ test.describe('Settings Page - User Mode', () => {
         body: JSON.stringify({ code: 'InvalidInput', message: 'Garmin asked for a check', details: { reason: 'login_challenge' } }),
       }),
     );
+    // The browser sign-in catalog, with the extension's store pages: this
+    // desktop Chrome has no extension, so the failure links its store page.
+    await page.route('**/api/providers/browser-signin', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          providers: [
+            {
+              provider: 'garmin',
+              login_url: 'https://sso.garmin.com/portal/sso/en-US/sign-in',
+              success_patterns: ['connect.garmin.com/app'],
+              cookie_domain: 'garmin.com',
+            },
+          ],
+          extension_store_urls: {
+            chrome: 'https://store.test/chrome/dravr-sign-in',
+            firefox: 'https://store.test/firefox/dravr-sign-in',
+            edge: 'https://store.test/edge/dravr-sign-in',
+          },
+        }),
+      }),
+    );
     // The new tab's launch route, answered for every page of the context.
     await page.context().route('**/api/oauth/authorize/**', (route) =>
       route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Garmin consent</title>' }),
@@ -901,9 +924,15 @@ test.describe('Settings Page - User Mode', () => {
     await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
     await dialog.getByRole('button', { name: 'Log In' }).click();
 
-    // The refusal is shown with its way out; nothing opens until the click.
+    // The refusal is shown with its ways out, the extension's store page
+    // first and the OAuth beside it; nothing opens until a click.
+    await expect(dialog.getByTestId('sciotte-extension-install')).toHaveAttribute(
+      'href',
+      'https://store.test/chrome/dravr-sign-in',
+    );
     const offer = dialog.getByTestId('sciotte-oauth-fallback');
     await expect(offer).toHaveText('Continue with Garmin');
+    await expect(offer).toHaveClass(/btn-secondary/);
     const tabOpened = page.context().waitForEvent('page');
     await offer.click();
     const tab = await tabOpened;

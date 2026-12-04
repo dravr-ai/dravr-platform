@@ -26,8 +26,8 @@
 //!
 //! `client_data` is whatever the app and the server agreed the evidence
 //! binds to. The app hashes it with SHA-256 before handing it to the Secure
-//! Enclave (`@expo/app-integrity` passes the UTF-8 bytes of its challenge
-//! string), so the server hashes the same bytes.
+//! Enclave (the iOS app hashes the UTF-8 bytes of its challenge string,
+//! `DeviceEvidence.swift`), so the server hashes the same bytes.
 
 use std::error::Error;
 use std::fmt;

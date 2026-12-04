@@ -95,6 +95,9 @@ pub mod coach_replies;
 pub mod coach_roster;
 /// A coach's « Préparer ton coaching » checklist while coach access is pending (carnet#1529)
 pub mod coach_setup;
+/// The coach's athletes with words unread in their room, for the « Mes athlètes » badge (carnet#1988)
+#[cfg(feature = "tools-groups")]
+pub mod coach_unread;
 /// The athlete's in-app feedback thread with the Dravr team (carnet#1235)
 #[cfg(feature = "client-chat")]
 pub mod feedback;

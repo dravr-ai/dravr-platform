@@ -8,8 +8,8 @@
 - `crates/pierre-server/tests/` — server integration tests (~1020 files). Doc tests compile per-crate.
 - **Test placement (ADR-027):** unit tests live in a trailing inline `#[cfg(test)] mod tests { … }` in the module they test; integration tests live in `tests/` and use the crate's public surface only; test fixtures (`create_test_db`, user fixtures) live only in `crates/pierre-test-support`, a `[dev-dependencies]`-only crate. A module or item is `pub` only because a production caller needs it — when a test is its only outside user, move the test in and narrow it to `pub(crate)`.
 - `frontend/` — web SPA (Vite, React, TailwindCSS, port 3000).
-- The React Native app lives in the private `dravr-ai/dravr-pitoune`.
-- `packages/` — TS shared by web and mobile; its one source, mirrored to `dravr-ai/dravr-web-shared` for the app by `web-shared-mirror.yml`.
+- The phone client is the native iOS app, in `dravr-ai/dravr-ios`.
+- `packages/` — TS packages the web app (and the SDK) build on.
 - `.build/` — git submodule of `dravr-ai/dravr-build-config` (canonical hooks + validation).
 
 This is the public floor. The rules, standards, skills and subagents live in the private
@@ -40,7 +40,7 @@ clones the attached `../dravr-savoir`. If that fails, tell the user and work und
   commits and drops their signatures. Tell the user it fired.
 - `bun` only for project dependencies, never `npm`/`yarn`/`pnpm` (conflicting lockfiles corrupt
   the project); `npm install -g` for global CLIs is fine.
-- Port 8081 is reserved for the Pierre server; Expo runs on 8082.
+- Port 8081 is reserved for the Pierre server.
 - Never commit a secret, token or credential: they live in the git-ignored `.envrc`.
 - One test binary per crate: integration tests are modules of `tests/it/main.rs`. A new top-level
   `tests/*.rs` is only for a suite that writes the process environment.

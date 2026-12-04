@@ -1,18 +1,17 @@
-// ABOUTME: Route handlers for push notification REST API (device tokens, preferences, feed)
+// ABOUTME: Route handlers for the notification REST API (preferences, feed)
 // ABOUTME: Generic over GroupsCtx + MiddlewareCtx; mounted by the composition root
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Push notification routes
+//! Notification routes
 //!
-//! This module handles notification endpoints for device registration,
-//! preference management, and notification feed. All endpoints require
-//! JWT authentication and enforce tenant-scoped data access.
+//! This module handles notification endpoints for preference management and
+//! the notification feed. All endpoints require JWT authentication and
+//! enforce tenant-scoped data access.
 
 use pierre_providers::ai_scope;
 use pierre_runtime_context::require_tenant;
-use secrecy::SecretString;
 use std::sync::Arc;
 
 use axum::{
@@ -29,13 +28,11 @@ use uuid::Uuid;
 use pierre_auth::auth::AuthResult;
 use pierre_core::errors::AppError;
 use pierre_core::models::default_locale;
-use pierre_core::transport::Transport;
 use pierre_middleware::AuthenticatedUser;
 use pierre_notifications::events::event_params;
 use pierre_notifications::models::{
-    collapse_notifications, DeviceRegistrar, ListNotificationsQuery, NotificationCategory,
-    NotificationFeedResponse, NotificationItem, NotificationPreferenceItem,
-    NotificationPreferencesResponse, RegisterDeviceTokenRequest, TenantId,
+    collapse_notifications, ListNotificationsQuery, NotificationCategory, NotificationFeedResponse,
+    NotificationItem, NotificationPreferenceItem, NotificationPreferencesResponse, TenantId,
     UpdateNotificationPreferenceRequest, UpsertNotificationPreferenceParams,
 };
 use pierre_notifications::{to_app_error, NotificationEvent, NotificationService};
@@ -82,19 +79,6 @@ fn localize_item(item: &mut NotificationItem, renderer: NotificationTextRenderer
     item.body = renderer.body(event, params);
 }
 
-/// The surface registering a push device on the calling request.
-///
-/// Dravr's own app only when the request was declared as served to one of
-/// Dravr's own surfaces; a request served over an external transport, or
-/// declared over none, is not vouched for and registers an external device.
-fn device_registrar() -> DeviceRegistrar {
-    if ai_scope::declared_transport().is_some_and(Transport::is_first_party) {
-        DeviceRegistrar::FirstParty
-    } else {
-        DeviceRegistrar::External
-    }
-}
-
 /// Convert `CommereResult<T>` to `AppResult<T>` using structured error mapping
 fn notif<T>(result: pierre_notifications::CommereResult<T>) -> Result<T, AppError> {
     result.map_err(to_app_error)
@@ -103,20 +87,6 @@ fn notif<T>(result: pierre_notifications::CommereResult<T>) -> Result<T, AppErro
 /// Notification routes configuration
 #[derive(Debug)]
 pub struct NotificationRoutes;
-
-/// Response for device token registration
-#[derive(Debug, Serialize)]
-struct DeviceTokenResponse {
-    id: Uuid,
-    user_id: Uuid,
-    tenant_id: TenantId,
-    #[serde(serialize_with = "pierre_core::secret::serialize_exposed")]
-    expo_push_token: SecretString,
-    platform: String,
-    device_name: Option<String>,
-    active: bool,
-    created_at: String,
-}
 
 /// Response for mark-all-read operation
 #[derive(Debug, Serialize)]
@@ -129,9 +99,6 @@ impl NotificationRoutes {
     ///
     /// # Endpoints
     ///
-    /// - `POST /api/notifications/device` - Register device token
-    /// - `GET /api/notifications/device` - List device tokens
-    /// - `DELETE /api/notifications/device/:id` - Deactivate device token
     /// - `GET /api/notifications/preferences` - Get notification preferences
     /// - `PUT /api/notifications/preferences` - Update notification preferences
     /// - `GET /api/notifications` - List notifications (feed)
@@ -141,15 +108,6 @@ impl NotificationRoutes {
     /// - `DELETE /api/notifications/:id` - Delete notification
     pub fn routes<C: GroupsCtx + MiddlewareCtx>(resources: Arc<C>) -> Router {
         Router::new()
-            // Device token management
-            .route(
-                "/api/notifications/device",
-                post(Self::handle_register_device::<C>).get(Self::handle_list_devices::<C>),
-            )
-            .route(
-                "/api/notifications/device/{id}",
-                delete(Self::handle_deactivate_device::<C>),
-            )
             // Preferences management
             .route(
                 "/api/notifications/preferences",
@@ -195,154 +153,6 @@ impl NotificationRoutes {
             .notification_service()
             .map(Arc::as_ref)
             .ok_or_else(|| AppError::internal("Notification service not initialized"))
-    }
-
-    /// Handle POST /api/notifications/device - Register a device token
-    ///
-    /// Any transport may register a device. The row records whether Dravr's
-    /// own app registered it, and a notification stamped first-party-only
-    /// (carnet#769) is pushed only to such devices (carnet#789).
-    async fn handle_register_device<C: GroupsCtx + MiddlewareCtx>(
-        State(resources): State<Arc<C>>,
-        auth: AuthenticatedUser,
-        Json(request): Json<RegisterDeviceTokenRequest>,
-    ) -> Result<Response, AppError> {
-        let auth = auth.into_inner();
-        // A registered device keeps receiving the athlete's notifications.
-        auth.refuse_impersonation(
-            resources.repos().admin_audit.as_ref(),
-            "register a push device",
-        )
-        .await?;
-        let tenant_id = Self::tenant_of(&resources, &auth).await?;
-
-        let service = Self::get_service(&resources)?;
-        let token = notif(match device_registrar() {
-            // An external caller's device is registered under commere's rules,
-            // its token shape included.
-            DeviceRegistrar::External => {
-                service
-                    .register_external_device(
-                        auth.user_id,
-                        tenant_id,
-                        &request.expo_push_token,
-                        request.platform.as_str(),
-                        request.device_name.as_deref(),
-                    )
-                    .await
-            }
-            DeviceRegistrar::FirstParty => {
-                if !request.expo_push_token.starts_with("ExponentPushToken[")
-                    && !request.expo_push_token.starts_with("ExpoPushToken[")
-                {
-                    return Err(AppError::invalid_input(
-                        "Invalid Expo push token format. Expected ExponentPushToken[...] or ExpoPushToken[...]",
-                    ));
-                }
-                service
-                    .upsert_device_token(
-                        auth.user_id,
-                        tenant_id,
-                        &request.expo_push_token,
-                        request.platform.as_str(),
-                        request.device_name.as_deref(),
-                        DeviceRegistrar::FirstParty,
-                    )
-                    .await
-            }
-        })?;
-
-        info!(
-            user_id = %auth.user_id,
-            tenant_id = %tenant_id.as_uuid(),
-            platform = %token.platform,
-            registrar = ?token.registrar,
-            "Device token registered"
-        );
-
-        let response = DeviceTokenResponse {
-            id: token.id,
-            user_id: token.user_id,
-            tenant_id: token.tenant_id,
-            expo_push_token: SecretString::from(token.expo_push_token),
-            platform: token.platform.to_string(),
-            device_name: token.device_name,
-            active: token.active,
-            created_at: token.created_at.to_rfc3339(),
-        };
-
-        Ok((StatusCode::CREATED, Json(response)).into_response())
-    }
-
-    /// Handle GET /api/notifications/device - List active device tokens.
-    ///
-    /// An external caller (an API key, MCP, A2A) sees only the devices external
-    /// callers registered. A token is all it takes to push to a phone through
-    /// Expo's public API, so the Dravr app's own tokens stay off this answer.
-    async fn handle_list_devices<C: GroupsCtx + MiddlewareCtx>(
-        State(resources): State<Arc<C>>,
-        auth: AuthenticatedUser,
-    ) -> Result<Response, AppError> {
-        let auth = auth.into_inner();
-        let tenant_id = Self::tenant_of(&resources, &auth).await?;
-
-        let service = Self::get_service(&resources)?;
-        let tokens = notif(match device_registrar() {
-            DeviceRegistrar::FirstParty => service.get_device_tokens(auth.user_id, tenant_id).await,
-            DeviceRegistrar::External => {
-                service.list_external_devices(auth.user_id, tenant_id).await
-            }
-        })?;
-
-        let response: Vec<DeviceTokenResponse> = tokens
-            .into_iter()
-            .map(|t| DeviceTokenResponse {
-                id: t.id,
-                user_id: t.user_id,
-                tenant_id: t.tenant_id,
-                expo_push_token: SecretString::from(t.expo_push_token),
-                platform: t.platform.to_string(),
-                device_name: t.device_name,
-                active: t.active,
-                created_at: t.created_at.to_rfc3339(),
-            })
-            .collect();
-
-        Ok((StatusCode::OK, Json(response)).into_response())
-    }
-
-    /// Handle DELETE /api/notifications/device/:id - Deactivate device token.
-    ///
-    /// An external caller deactivates only an active device external callers
-    /// registered. The Dravr app's own device answers as not found, as it is
-    /// absent from the list, so an API key cannot silence the phone's pushes.
-    async fn handle_deactivate_device<C: GroupsCtx + MiddlewareCtx>(
-        State(resources): State<Arc<C>>,
-        auth: AuthenticatedUser,
-        Path(id): Path<Uuid>,
-    ) -> Result<Response, AppError> {
-        let auth = auth.into_inner();
-        let tenant_id = Self::tenant_of(&resources, &auth).await?;
-
-        let service = Self::get_service(&resources)?;
-        let deactivated = notif(match device_registrar() {
-            DeviceRegistrar::FirstParty => {
-                service
-                    .deactivate_device_token(auth.user_id, tenant_id, id)
-                    .await
-            }
-            DeviceRegistrar::External => {
-                service
-                    .deactivate_external_device(auth.user_id, tenant_id, id)
-                    .await
-            }
-        })?;
-
-        if !deactivated {
-            return Err(AppError::not_found("Device token"));
-        }
-
-        Ok((StatusCode::OK, Json(serde_json::json!({"success": true}))).into_response())
     }
 
     /// Handle GET /api/notifications/preferences - Get all preferences
@@ -627,41 +437,5 @@ impl NotificationRoutes {
         }
 
         Ok((StatusCode::OK, Json(serde_json::json!({"success": true}))).into_response())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn only_dravrs_own_surfaces_register_a_first_party_device() {
-        for (transport, expected) in [
-            (Transport::MobileApp, DeviceRegistrar::FirstParty),
-            (Transport::WebApp, DeviceRegistrar::FirstParty),
-            (Transport::ApiKey, DeviceRegistrar::External),
-            (Transport::McpHttp, DeviceRegistrar::External),
-            (Transport::A2a, DeviceRegistrar::External),
-        ] {
-            assert_eq!(
-                ai_scope::serve_over(transport, async { device_registrar() }).await,
-                expected,
-                "{transport:?}"
-            );
-        }
-        assert_eq!(
-            ai_scope::serve_over(
-                Transport::ApiKey,
-                ai_scope::serve_over(Transport::MobileApp, async { device_registrar() })
-            )
-            .await,
-            DeviceRegistrar::External,
-            "an external call stays external whatever it declares inside"
-        );
-        assert_eq!(
-            device_registrar(),
-            DeviceRegistrar::External,
-            "a request declared over no transport is not vouched for"
-        );
     }
 }

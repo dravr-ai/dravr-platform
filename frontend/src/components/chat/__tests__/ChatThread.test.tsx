@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The thread every web chat surface shares, driven through its own hook with no host chrome around it
-// ABOUTME: Pins a typed send, a stop reaching the running turn, a send with no thread opening one the host's way, the composer's focus rule, and that only an admin reads which model wrote a reply
+// ABOUTME: Pins a typed send, an outside app's thread read-only, a stop reaching the running turn, a send with no thread opening one the host's way, the composer's focus rule, and that only an admin reads which model wrote a reply
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -197,6 +197,20 @@ describe('ChatThread', () => {
     });
     expect(await screen.findByText('Your week: 42 km, all easy.')).toBeInTheDocument();
     expect(openThread).not.toHaveBeenCalled();
+  });
+
+  it("disables the composer on an outside app's thread, and says where to reply", async () => {
+    getConversations.mockResolvedValue({
+      conversations: [{ id: CONVERSATION_ID, title: 'Script thread', agent_id: null, channel_type: 'api' }],
+      total: 1,
+    });
+    renderThread({ initial: CONVERSATION_ID, openThread });
+
+    await screen.findByText('Hi, ready when you are.');
+    const notice = i18n.t('chat.outsideAppThreadReadOnly');
+    expect(notice, 'the notice has its words in the catalogue').not.toBe('chat.outsideAppThreadReadOnly');
+    await waitFor(() => expect(composer()).toBeDisabled());
+    expect(composer(), 'the composer says where to reply').toHaveAttribute('placeholder', notice);
   });
 
   it('never shows an athlete which model wrote a reply, live or reloaded', async () => {

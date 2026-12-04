@@ -23,15 +23,15 @@
 //! the throttled retry of the capture sweep and Home
 //! ([`crate::reauth_retry`]); a refused retry changes no flag and sends
 //! nothing unless one of those is due. A claim whose notice reached nobody —
-//! no device was pushed, no chat accepted or queued it — is given back, so the
+//! no chat accepted or queued it — is given back, so the
 //! notice stays owed and the next observation sends it. The stored row of the
 //! unreached attempt stands: it is not stored twice, and the athlete reading
 //! it in the app settles the notice.
 //!
 //! The notice goes to two places:
 //!
-//! - the app: a P1 push and the stored notification row both clients list,
-//!   routed to the connections screen;
+//! - the app: the stored notification row the clients list, at P1, routed to
+//!   the connections screen;
 //! - one chat, through the runtime's [`crate::runtime::BackfillNotifier`]:
 //!   the one a notification's relay takes, the open DM the athlete last wrote
 //!   from (carnet#1948), with the reconnect sentence and a one-time sign-in
@@ -48,7 +48,7 @@
 //! chat as well, as the relay would have been. A preference that turns the
 //! category off settles it; quiet hours and the daily cap only delay it.
 //!
-//! The push is worded from the catalogue in the athlete's locale. Every
+//! The row is worded from the catalogue in the athlete's locale. Every
 //! reconnect goes through the provider's hosted sign-in, a dead OAuth grant's
 //! included (`backend_resolver::reconnect_target`, carnet#1494). A session
 //! that dies while its live grant keeps the provider syncing is told so, in
@@ -91,7 +91,7 @@ use pierre_notifications::models::{
 #[cfg(feature = "client-notifications")]
 use pierre_notifications::{
     DispatchOutcome, DispatchRequest, NotificationService, PushTier, SuppressionReason,
-    TenantId as CommTenantId, PERSONA_GATED_DATA_KEY,
+    TenantId as CommTenantId,
 };
 #[cfg(feature = "client-notifications")]
 use pierre_providers::backend_resolver::brand_name;
@@ -160,7 +160,7 @@ fn notice_due(state: &ReauthNoticeState, now: Timestamp) -> Option<Timestamp> {
 ///
 /// Claims the connection's notice marker first and sends nothing without it:
 /// a connection that is not `needs_reauth`, or that is owed none now, is left
-/// alone. With the claim, the notice goes to the app (push and stored row) and
+/// alone. With the claim, the notice goes to the app (the stored row) and
 /// to the chat the athlete last wrote from, as the module doc describes; one that
 /// reached nobody is given back. Best-effort: every failure is logged and the
 /// flag stands either way.
@@ -379,10 +379,10 @@ fn send_withdrawal_notice<'a>(
 /// Whom a sent notice reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reach {
-    /// A device was pushed, a chat accepted it, or the athlete turned the
-    /// category off: nothing is owed any more.
+    /// A chat accepted it, the athlete read the stored row, or the athlete
+    /// turned the category off: nothing is owed any more.
     Settled,
-    /// No device and no chat, or the pipeline put it off: it stays owed.
+    /// No chat, or the pipeline put it off: it stays owed.
     Nobody,
 }
 
@@ -401,7 +401,6 @@ async fn send_both_halves(
     // suppress the chat half.
     #[cfg(feature = "client-notifications")]
     let reach = match send_app_half(runtime, user_id, tenant_id, provider, copy, standing).await {
-        AppHalf::Reached => Reach::Settled,
         AppHalf::NotReached => Reach::Nobody,
         AppHalf::Suppressed(reach) => {
             info!(
@@ -430,9 +429,8 @@ async fn send_both_halves(
 #[cfg(feature = "client-notifications")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppHalf {
-    /// A device was pushed.
-    Reached,
-    /// The row is stored and no device was pushed, or nothing was dispatched.
+    /// The row is stored and waits for the athlete to open the app, or
+    /// nothing was dispatched.
     NotReached,
     /// The athlete read the row an earlier attempt stored.
     Read,
@@ -739,41 +737,27 @@ fn data_field<'row>(row: &'row Notification, field: &str) -> Option<&'row JsonVa
     row.data.as_ref().and_then(|data| data.get(field))
 }
 
-/// What the row an earlier attempt stored makes of this one, or `None` when
-/// the notice must be dispatched: a device registered since can be pushed.
-///
-/// A row the athlete read, opened or dismissed told them. A row their persona
-/// withheld from push would be withheld again.
+/// What the row an earlier attempt stored makes of this one: a row the
+/// athlete read, opened or dismissed told them; one still unread stands in
+/// their list, and storing it again would tell them nothing new.
 #[cfg(feature = "client-notifications")]
-async fn answered_by_standing(
-    service: &NotificationService,
-    user_id: Uuid,
-    tenant_id: TenantId,
-    row: &Notification,
-) -> Option<AppHalf> {
+const fn answered_by_standing(row: &Notification) -> AppHalf {
     if row.read_at.is_some() || row.opened_at.is_some() || row.dismissed_at.is_some() {
-        return Some(AppHalf::Read);
+        AppHalf::Read
+    } else {
+        AppHalf::NotReached
     }
-    if data_field(row, PERSONA_GATED_DATA_KEY).is_some() {
-        return Some(AppHalf::NotReached);
-    }
-    let pushable = service
-        .get_device_tokens(user_id, CommTenantId(tenant_id.as_uuid()))
-        .await
-        .inspect_err(|e| warn!(user_id = %user_id, error = %e, "Reconnect notice: the athlete's devices could not be read"))
-        .is_ok_and(|devices| devices.iter().any(|device| device.updated_at > row.created_at));
-    (!pushable).then_some(AppHalf::NotReached)
 }
 
-/// Dispatch the app half of the notice — a P1 push and the stored row on the
-/// connections screen — and report what it came to.
+/// Dispatch the app half of the notice — the stored row on the connections
+/// screen, at P1 — and report what it came to.
 ///
 /// P1: an expired connection blocks every downstream feature, so it outranks
 /// advisories, but it is recoverable, not break-glass P0. A failed dispatch is
 /// logged and reads as not suppressed: the pipeline did not decide against
 /// the notice, so the chat half still goes out. With `owed_since`, a row an
-/// earlier attempt stored since then is not stored again unless a device can
-/// now be pushed ([`answered_by_standing`]).
+/// earlier attempt stored since then is not stored again
+/// ([`answered_by_standing`]).
 #[cfg(feature = "client-notifications")]
 async fn send_app_half(
     runtime: &Arc<dyn ToolRuntime>,
@@ -788,9 +772,7 @@ async fn send_app_half(
     };
     if let Some(owed_since) = owed_since {
         if let Some(row) = standing_row(service, user_id, tenant_id, provider, owed_since).await {
-            if let Some(answered) = answered_by_standing(service, user_id, tenant_id, &row).await {
-                return answered;
-            }
+            return answered_by_standing(&row);
         }
     }
     let data = [
@@ -837,10 +819,7 @@ async fn send_app_half(
         .dispatch_in_app_with_tier(&request, PushTier::P1)
         .await
     {
-        Ok(DispatchOutcome::Delivered { devices, .. }) if devices > 0 => AppHalf::Reached,
-        Ok(DispatchOutcome::Delivered { .. } | DispatchOutcome::PersistedNoDevices { .. }) => {
-            AppHalf::NotReached
-        }
+        Ok(DispatchOutcome::PersistedNoDevices { .. }) => AppHalf::NotReached,
         Ok(DispatchOutcome::Suppressed(SuppressionReason::CategoryDisabled)) => {
             AppHalf::Suppressed(Reach::Settled)
         }
@@ -848,7 +827,7 @@ async fn send_app_half(
             SuppressionReason::QuietHours | SuppressionReason::FrequencyCapExceeded,
         )) => AppHalf::Suppressed(Reach::Nobody),
         Err(e) => {
-            warn!("Failed to dispatch reauth push for user {user_id} provider {provider}: {e}");
+            warn!("Failed to dispatch reauth notice for user {user_id} provider {provider}: {e}");
             AppHalf::NotReached
         }
     }

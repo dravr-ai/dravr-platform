@@ -38,7 +38,7 @@ function agent(overrides: Partial<Agent> = {}): Agent {
 }
 
 describe('PALETTE_KEYS', () => {
-  it('spells the keys as a DOM KeyboardEvent and a React Native key press both report them', () => {
+  it('spells the keys as a DOM KeyboardEvent reports them', () => {
     expect(PALETTE_KEYS).toEqual({
       down: 'ArrowDown',
       up: 'ArrowUp',

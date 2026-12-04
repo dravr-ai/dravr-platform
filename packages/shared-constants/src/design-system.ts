@@ -5,10 +5,9 @@
 
 /**
  * Canonical MD3 light token set, first vendored from the dravr-website
- * global.css. The `--color-*` blocks of `frontend/src/index.css` and
- * `frontend-mobile/global.css` are generated from it
- * (`scripts/generate-client-css.ts`); mobile's inline styles read it through
- * its theme context when the resolved scheme is light.
+ * global.css. The `--color-*` block of `frontend/src/index.css` is generated
+ * from it (`scripts/generate-client-css.ts`), and the native app's asset
+ * catalog from its export (`scripts/generate-native-tokens.ts`).
  */
 export const BOREAL_LIGHT = {
   /**
@@ -591,9 +590,10 @@ export const GRADIENT_COLORS = {
 
 /**
  * Product Tier elevation — replaces the marketing-tier 24px-blur ambient with a
- * crisp two-layer recipe. React Native takes only one shadow per view, so we
- * collapse the two-layer recipe to its stronger spread + tune opacity to read
- * on the lighter mobile canvas. See DESIGN.md "Shadow Vocabulary".
+ * crisp two-layer recipe. A native view takes only one shadow, so the iOS app
+ * (through boreal-tokens.json) gets the two-layer recipe collapsed to its
+ * stronger spread, with opacity tuned to read on the lighter mobile canvas.
+ * See DESIGN.md "Shadow Vocabulary".
  */
 export const AMBIENT_SHADOW = {
   /** Resting card elevation. */

@@ -24,9 +24,10 @@
 //! 3. **The agent's proposal.** One read-only turn
 //!    ([`PostAccess::SuggestOnly`]) in the same thread proposes what the day
 //!    becomes. For an athlete with a human coach the proposal says the coach
-//!    decides and their plan stands until they answer. The caller runs it
-//!    after answering the athlete ([`propose_for_answer`]): a model turn takes
-//!    seconds and the card is already there.
+//!    decides and their plan stands until they answer, and that the coach
+//!    was told of a pain, an illness or a pause ([`Answered::coached`]). The
+//!    caller runs it after answering the athlete ([`propose_for_answer`]): a
+//!    model turn takes seconds and the card is already there.
 //!
 //! Sleep is never asked: a provider measures it ([`last_night`]).
 
@@ -79,8 +80,12 @@ const LAST_NIGHT_WITHIN: Elapsed = Elapsed::hours(18);
 pub(crate) struct Answered {
     /// The stored answer, with its card.
     pub stored: StoredCheckInAnswer,
-    /// Whether the athlete has a human coach they share with: the proposal
-    /// is then theirs to decide.
+    /// Whether the athlete has a human coach they share their training
+    /// with ([`sharing_coaches`]), who was told of this answer when it
+    /// reports pain, illness or a pause: the proposal is then theirs to
+    /// decide, and its prompt says the coach was told. An athlete whose
+    /// alert could not be sent is proposed to as one without a coach, so
+    /// nothing tells them of an alert that was not sent.
     pub coached: bool,
     /// Whether the answer changed what it said: an edit that changed
     /// nothing asks for no new proposal.
@@ -120,8 +125,8 @@ pub(crate) async fn answer_check_in(
     let coaches = sharing_coaches(resources, athlete).await;
     let stored = alert_coaches(resources, athlete, stored, &coaches, false, now).await;
     Ok(Answered {
+        coached: coach_decides(&coaches, &stored),
         stored,
-        coached: !coaches.is_empty(),
         changed: true,
     })
 }
@@ -181,10 +186,18 @@ pub(crate) async fn edit_check_in_answer(
     let changed = stored.answer != before.answer;
     let stored = alert_coaches(resources, athlete, stored, &coaches, true, now).await;
     Ok(Answered {
+        coached: coach_decides(&coaches, &stored),
         stored,
-        coached: !coaches.is_empty(),
         changed,
     })
+}
+
+/// [`Answered::coached`] for `stored` once `coaches` were told of it: a
+/// coach the athlete shares their training with, and for an answer that
+/// alerts, an alert stamped on it, today's or an earlier version's.
+fn coach_decides(coaches: &[SharingCoach], stored: &StoredCheckInAnswer) -> bool {
+    !coaches.is_empty()
+        && (!stored.answer.alerts_human_coach() || stored.coach_alerted_at.is_some())
 }
 
 /// Run the agent's proposal for `answered` through `post`: one read-only turn
@@ -400,12 +413,10 @@ fn card_words(registry: &MessagingStringsRegistry, locale: &str, answer: &CheckI
 }
 
 /// The human coaches `athlete` shares their training with, as
-/// [`read_sharing_coaches`] reads them.
-pub(crate) async fn sharing_coaches(
-    resources: &ServerContext,
-    athlete: PostAthlete,
-) -> Vec<SharingCoach> {
-    read_sharing_coaches(&resources.common.repos, athlete.user_id, athlete.tenant_id).await
+/// [`read_sharing_coaches`] reads them: each is told of an answer that
+/// reports pain, illness or a pause.
+async fn sharing_coaches(resources: &ServerContext, athlete: PostAthlete) -> Vec<SharingCoach> {
+    read_sharing_coaches(&resources.common.repos, athlete.user_id).await
 }
 
 /// Tell `coaches` about `stored` when it reports pain, illness or a pause and

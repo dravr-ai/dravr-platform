@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Two or three pressed-state buttons in one pill — a view or a mode picked, exactly one pressed at a time
+// ABOUTME: Two or three pressed-state buttons in one pill — a view or a mode picked, exactly one pressed at a time — and the count badge an option carries
 // ABOUTME: Coach Home's "Mes athlètes / Mon entraînement" and the day editor's "This session / From a family" (DESIGN.md "Segmented controls and radio groups")
 
 import { clsx } from 'clsx';
+import { badgeLabel } from '@pierre/shared-constants';
 
 export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
+  /**
+   * A count beside the label (« Mes athlètes 3 »), shown when above zero;
+   * `label` is what a screen reader hears in its place.
+   */
+  badge?: { count: number; label: string };
   'data-testid'?: string;
 }
 
@@ -65,8 +71,22 @@ export function SegmentedControl<T extends string>({
           )}
         >
           {option.label}
+          {option.badge !== undefined && option.badge.count > 0 && <CountBadge {...option.badge} />}
         </button>
       ))}
     </div>
+  );
+}
+
+/** A count beside a label: the digits shown, the label heard. */
+export function CountBadge({ count, label }: { count: number; label: string }) {
+  return (
+    <span
+      data-testid="count-badge"
+      className="ml-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 align-middle text-xs font-semibold text-on-primary"
+    >
+      <span aria-hidden="true">{badgeLabel(count)}</span>
+      <span className="sr-only">{label}</span>
+    </span>
   );
 }

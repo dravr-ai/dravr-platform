@@ -22,7 +22,7 @@ const ROOTS = [
   path.join(__dirname, '../../components'),
   path.join(__dirname, '../../onboarding'),
   path.join(__dirname, '../../App.tsx'),
-  // The shared packages both clients read their label tables and chrome
+  // The shared packages the web app reads its label tables and chrome
   // constants from. `SLASH_HINT` and the onboarding stepper labels lived here
   // as English literals for a month while the gate reported zero, because no
   // root reached them.
@@ -34,8 +34,8 @@ const ROOTS = [
 /**
  * The number of distinct hardcoded strings on ATHLETE-facing surfaces.
  *
- * Zero, and this time it is measured over the whole athlete surface: both
- * apps, every screen, `accessibilityLabel` included. The previous zero was
+ * Zero, and this time it is measured over the whole athlete surface: every
+ * screen and the shared packages it reads. The previous zero was
  * true of two directories — frontend/src/components and frontend/src/onboarding
  * — while 575 strings sat outside the scan, most of the mobile app among them.
  *

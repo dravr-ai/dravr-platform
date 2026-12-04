@@ -24,6 +24,7 @@ const restoreAttention = vi.fn();
 const getBrief = vi.fn();
 const updateBrief = vi.fn();
 const markBriefOpened = vi.fn();
+const getUnread = vi.fn();
 const listReplies = vi.fn();
 const getConversations = vi.fn();
 const openAthleteThread = vi.fn();
@@ -38,6 +39,7 @@ vi.mock('../../../services/api', () => ({
     getBrief: (...a: unknown[]) => getBrief(...a),
     updateBrief: (...a: unknown[]) => updateBrief(...a),
     markBriefOpened: (...a: unknown[]) => markBriefOpened(...a),
+    getUnread: (...a: unknown[]) => getUnread(...a),
   },
   coachRepliesApi: { list: (...a: unknown[]) => listReplies(...a) },
   chatApi: {
@@ -111,6 +113,7 @@ beforeEach(() => {
     return storedBrief;
   });
   markBriefOpened.mockResolvedValue(undefined);
+  getUnread.mockResolvedValue({ unread_athletes: 0, athletes: [] });
   listReplies.mockResolvedValue({ groups: [], athletes: [], replies: [], next_before: null });
   getConversations.mockResolvedValue({
     conversations: [{ id: 'room-tri', title: 'Tri', group_id: 'g-tri', created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-29T00:00:00Z', message_count: 3 }],
@@ -667,6 +670,37 @@ describe('the switch and the routes', () => {
     expect(parseCoachHomeRoute('athlete/u-lea/history')).toBeNull();
     expect(parseCoachHomeRoute('athlete//plan')).toBeNull();
     expect(parseCoachHomeRoute('athlete/u-lea/plan/more')).toBeNull();
+  });
+
+  it('badges « Mes athlètes » with the count the server serves, and shows none at zero (carnet#1988)', async () => {
+    getUnread.mockResolvedValue({
+      unread_athletes: 2,
+      athletes: [
+        { user_id: 'u-lea', group_id: 'g-lea' },
+        { user_id: 'u-julien', group_id: 'g-julien' },
+      ],
+    });
+    renderHome();
+    const athletes = await screen.findByTestId('coach-home-switch-athletes');
+    const badge = await within(athletes).findByTestId('count-badge');
+    // The served number, never a sum the client made of the roster's rows.
+    expect(badge).toHaveTextContent('2');
+    expect(within(badge).getByText('2 unread')).toHaveClass('sr-only');
+    expect(within(screen.getByTestId('coach-home-switch-me')).queryByTestId('count-badge')).toBeNull();
+  });
+
+  it('badges the page’s name for a coach who does not train', async () => {
+    getUnread.mockResolvedValue({ unread_athletes: 1, athletes: [{ user_id: 'u-lea', group_id: 'g-lea' }] });
+    renderHome({ view: 'queue', athleteId: null }, false);
+    const title = await screen.findByTestId('coach-home-title');
+    expect(await within(title).findByTestId('count-badge')).toHaveTextContent('1');
+  });
+
+  it('shows no badge while nothing is unread', async () => {
+    renderHome();
+    await screen.findByTestId('coach-home');
+    await waitFor(() => expect(getUnread).toHaveBeenCalled());
+    expect(screen.queryByTestId('count-badge')).toBeNull();
   });
 
   it('the switch alone presses the scope it is given', async () => {

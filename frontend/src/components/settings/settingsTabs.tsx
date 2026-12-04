@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Web's settings sections — the shared pane declaration plus the icon each one carries
-// ABOUTME: The order, names and hints come from @pierre/shared-constants so mobile lists the same panes
+// ABOUTME: The order, names and hints come from @pierre/shared-constants, the one pane declaration
 
 import type { ReactNode } from 'react';
 import { Activity, Footprints } from 'lucide-react';
@@ -25,10 +25,9 @@ export interface SettingsTabDef {
  * The icon each pane carries in the web menu.
  *
  * Icons are the one thing that cannot live in the shared declaration —
- * `@pierre/shared-constants` is plain TypeScript and mobile draws Feather
- * glyphs rather than inline SVG — so the artwork stays here and everything
- * else (which panes exist, their order, their names and hints) comes from the
- * one declaration both clients read.
+ * `@pierre/shared-constants` is plain TypeScript with no JSX — so the artwork
+ * stays here and everything else (which panes exist, their order, their names
+ * and hints) comes from that one declaration.
  */
 const PANE_ICONS: Record<SettingsPaneId, ReactNode> = {
   profile: (
@@ -89,23 +88,16 @@ const PANE_ICONS: Record<SettingsPaneId, ReactNode> = {
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
     </svg>
   ),
-  billing: (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-    </svg>
-  ),
 };
 
 /**
  * Every settings section web serves, in menu order.
  *
  * Read by the athlete menu and the admin strip alike, and derived from
- * `SETTINGS_PANES` so the phone's settings list cannot offer a different set
- * of destinations under different names.
+ * `SETTINGS_PANES` so the menu cannot offer a different set of destinations
+ * from the one every link into settings resolves against.
  */
-export const SETTINGS_TABS: SettingsTabDef[] = SETTINGS_PANES.filter(
-  (pane) => pane.web !== null,
-).map((pane) => ({
+export const SETTINGS_TABS: SettingsTabDef[] = SETTINGS_PANES.map((pane) => ({
   id: pane.id,
   nameKey: pane.nameKey,
   hintKey: pane.hintKey,

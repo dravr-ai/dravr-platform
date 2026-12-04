@@ -207,44 +207,31 @@ async fn test_pg_notification_service_round_trips_every_table() {
     let user_id = Uuid::new_v4();
     let tenant_id = TenantId(Uuid::new_v4());
 
-    // device_tokens
-    let token = service
-        .upsert_device_token(
-            user_id,
-            tenant_id,
-            "ExponentPushToken[pg-lane]",
-            "ios",
-            Some("Phone"),
-            DeviceRegistrar::FirstParty,
-        )
-        .await
-        .unwrap();
+    // device_tokens: no route registers a device, so the row is written
+    // directly, with every column a registration filled, then read and
+    // revoked through the service.
+    let device_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO device_tokens \
+         (id, user_id, tenant_id, expo_push_token, platform, device_name, first_party) \
+         VALUES ($1, $2, $3, $4, 'ios', 'Phone', TRUE)",
+    )
+    .bind(device_id.to_string())
+    .bind(user_id.to_string())
+    .bind(tenant_id.to_string())
+    .bind("ExponentPushToken[pg-lane]")
+    .execute(pool)
+    .await
+    .unwrap();
     let tokens = service.get_device_tokens(user_id, tenant_id).await.unwrap();
     assert_eq!(tokens.len(), 1);
-    assert_eq!(tokens[0].id, token.id);
+    assert_eq!(tokens[0].id, device_id);
     assert_eq!(tokens[0].expo_push_token, "ExponentPushToken[pg-lane]");
     assert_eq!(tokens[0].platform, DevicePlatform::Ios);
     assert_eq!(tokens[0].device_name.as_deref(), Some("Phone"));
     assert_eq!(tokens[0].registrar, DeviceRegistrar::FirstParty);
-    let again = service
-        .upsert_device_token(
-            user_id,
-            tenant_id,
-            "ExponentPushToken[pg-lane]",
-            "ios",
-            Some("Phone"),
-            DeviceRegistrar::External,
-        )
-        .await
-        .unwrap();
-    assert_eq!(again.id, token.id);
-    assert_eq!(
-        again.registrar,
-        DeviceRegistrar::External,
-        "a re-registration records the surface that made it"
-    );
     assert!(service
-        .deactivate_device_token(user_id, tenant_id, token.id)
+        .deactivate_device_token(user_id, tenant_id, device_id)
         .await
         .unwrap());
     assert!(service
@@ -354,7 +341,7 @@ async fn test_pg_notification_service_round_trips_every_table() {
 
 // A device row written without naming `first_party` — every row from before
 // 20261012153700, and any writer that predates it — reads as externally
-// registered, so it never receives a first-party-only push (carnet#789).
+// registered (carnet#789).
 #[tokio::test]
 async fn test_pg_a_device_registered_without_a_registrar_reads_as_external() {
     let db = create_test_db().await.unwrap();

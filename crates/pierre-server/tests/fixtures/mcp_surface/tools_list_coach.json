@@ -4929,7 +4929,7 @@
             "type": "string"
           },
           "redirect_url": {
-            "description": "Redirect URL for mobile-app OAuth flows (dravr://, exp://, http://localhost or https://)",
+            "description": "Redirect URL for mobile-app OAuth flows (dravr://, http://localhost or https://)",
             "type": "string"
           }
         },
@@ -4989,7 +4989,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:1c6fe719e2e1dcec3842a757c50bad89ab659fd072ffd7b6740e76ba579cdf72"
+          "def_hash": "sha256:0d769089c087f2a398d5c4491c977673d5af98440aae7eee8b71f0dc84939d3f"
         }
       }
     },
@@ -20530,7 +20530,7 @@
             "description": "Present when fuelling amounts are withheld (`figures_withheld` says\nwhy): no day in `weeks` carries `fueling` rates, `dates` names the days\nwhose stored rates were withheld, and a save carrying `fueling` is\nrefused. Describe fuelling in words."
           },
           "goal_stale": {
-            "description": "Whether the goal the plan snapshotted has since expired, so the agent\nre-confirms it rather than planning toward a race that moved. Absent\nwhen there is no plan.",
+            "description": "Whether the goal the plan snapshotted has since expired, so the agent\nre-confirms it rather than planning toward a race that moved. Absent\nwhen there is no plan, and to an outside AI app.",
             "type": [
               "boolean",
               "null"
@@ -20602,7 +20602,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:a2fb8f1ff1dd42c7aa6add05d3bf83e1f09042ec4bbca998d76849124b3da26c"
+          "def_hash": "sha256:b171451ab6871578458e474267aaf5316ed2c7268545c844a5365f73469afeaa"
         }
       }
     },

@@ -19,28 +19,17 @@ import { ENDPOINTS } from '../core/endpoints';
 import { createPkcePair, type PkceCrypto } from '../core/pkce';
 
 /**
- * The scope a login sends to receive a refresh token alongside its JWT.
- *
- * OpenID Connect's name for "I will need to act while the user is away".
- * Only the mobile app asks: it keeps the token in the device keychain and
- * exchanges it when the JWT lapses. The web app's session is the httpOnly
- * cookie, and a token it would discard is a live credential in a table.
- */
-const OFFLINE_ACCESS_SCOPE = 'offline_access';
-
-/**
  * The `client_id` each first-party app signs in as.
  *
  * Dravr's apps sign in like any OAuth client (carnet#787): the athlete types
  * the password on the server's hosted login page, never into the app, and
  * the app redeems the authorization code it is sent back with, proving with
  * its PKCE verifier that it started the sign-in. The identifiers are public,
- * as every browser and native app's is. Mirrors `WEB_CLIENT_ID` and
- * `MOBILE_CLIENT_ID` in `crates/pierre-auth/src/oauth2_server/first_party.rs`.
+ * as every browser and native app's is. Mirrors `WEB_CLIENT_ID` in
+ * `crates/pierre-auth/src/oauth2_server/first_party.rs`.
  */
 const FIRST_PARTY_CLIENT_IDS = {
   web: 'dravr-web',
-  mobile: 'dravr-mobile',
 } as const satisfies Record<PlatformAdapter['platform'], string>;
 
 /** A sign-in the app has started: where to send the athlete, and what to keep until they return. */
@@ -81,25 +70,10 @@ export function readSignInCallback(params: URLSearchParams, expectedState: strin
   return { kind: 'code', code };
 }
 
-/**
- * The mobile app's integrity evidence for a code exchange (carnet#810), bound
- * to the authorization code it redeems.
- *
- * On iOS, App Attest: the key's attestation on an install's first sign-in, an
- * assertion by it on every later one, both signed over the code. On Android,
- * the Play Integrity token Google minted for a request hash of the code: the
- * unpadded base64url SHA-256 of its UTF-8 bytes.
- */
-export type DeviceEvidence =
-  | { keyId: string; attestation: string }
-  | { keyId: string; assertion: string }
-  | { playIntegrityToken: string };
-
 export interface CompleteSignIn {
   code: string;
   codeVerifier: string;
   redirectUri: string;
-  deviceEvidence?: DeviceEvidence;
 }
 
 /**
@@ -174,8 +148,7 @@ export interface FirebaseLoginData {
 /**
  * Creates the auth API methods bound to an axios instance.
  *
- * `platform` decides whether a login asks for a refresh token: the phone
- * can hold one, the browser has its cookie.
+ * `platform` names the first-party client a sign-in redeems its code as.
  */
 export function createAuthApi(
   axios: AxiosInstance,
@@ -247,22 +220,6 @@ export function createAuthApi(
       formData.append('code', request.code);
       formData.append('redirect_uri', request.redirectUri);
       formData.append('code_verifier', request.codeVerifier);
-      if (platform === 'mobile') {
-        formData.append('scope', OFFLINE_ACCESS_SCOPE);
-      }
-      const evidence = request.deviceEvidence;
-      if (evidence) {
-        if ('playIntegrityToken' in evidence) {
-          formData.append('play_integrity_token', evidence.playIntegrityToken);
-        } else {
-          formData.append('app_attest_key_id', evidence.keyId);
-          if ('attestation' in evidence) {
-            formData.append('app_attest_attestation', evidence.attestation);
-          } else {
-            formData.append('app_attest_assertion', evidence.assertion);
-          }
-        }
-      }
 
       const response = await axios.post<LoginResponse>(ENDPOINTS.AUTH.TOKEN, formData.toString(), {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -273,9 +230,6 @@ export function createAuthApi(
       // Store tokens
       if (data.access_token) {
         await authStorage.setToken(data.access_token);
-      }
-      if (data.refresh_token) {
-        await authStorage.setRefreshToken(data.refresh_token);
       }
       if (data.user) {
         await authStorage.setUser(data.user);
@@ -311,15 +265,10 @@ export function createAuthApi(
 
     /**
      * Logout the current user.
-     *
-     * A device holding a refresh token hands it back so the server revokes
-     * it; otherwise the token would stay exchangeable for a month after the
-     * phone forgot it. The web app has none and sends an empty body.
      */
     async logout(): Promise<void> {
       try {
-        const refreshToken = await authStorage.getRefreshToken();
-        await axios.post(ENDPOINTS.AUTH.LOGOUT, refreshToken ? { refresh_token: refreshToken } : undefined);
+        await axios.post(ENDPOINTS.AUTH.LOGOUT);
       } finally {
         // Always clear local auth data
         await authStorage.clear();
@@ -369,7 +318,6 @@ export function createAuthApi(
 
     /**
      * Store all auth data (token, CSRF token, and user).
-     * Mobile-compatible convenience method.
      */
     async storeAuth(token: string, csrfToken: string, user: User): Promise<void> {
       await authStorage.setToken(token);

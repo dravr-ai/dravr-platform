@@ -62,7 +62,7 @@ echo "check-hosted-css.sh"
 # 1. Clean: the tree as committed passes every check.
 scaffold
 OUT="$(run_check)"; STATUS=$?
-if [ "$STATUS" -eq 0 ] && echo "$OUT" | grep -q "both committed blocks are the generator's output" \
+if [ "$STATUS" -eq 0 ] && echo "$OUT" | grep -q "the committed web block is the generator's output" \
     && echo "$OUT" | grep -q "Native tokens: the committed export is the generator's output"; then
     pass "passes on the committed sheets"
 else

@@ -213,11 +213,27 @@ jobs:
           retention-days: 1
 
   e2e-tests:
-    name: Playwright E2E Tests
+    # Three shards of one suite. As one job it took 33 minutes on a fast
+    # runner and 44 to 45 on a slow one, and the 45-minute bound cancelled it
+    # on slow runners, main included (2026-12-01 to 12-03). Playwright splits
+    # the tests evenly (`fullyParallel`), so each shard runs a third of them.
+    # scripts/ci/branch-ci-proof.sh names every shard's job: change the count
+    # in both places (branch-ci-proof.test.sh case 10 fails when they differ).
+    name: Playwright E2E Tests (${{ matrix.name }})
     # Playwright ships no chromium for ubuntu-latest's 26.04 image
     # ("Playwright does not support chromium on ubuntu26.04-x64", 2026-11-10).
     runs-on: ubuntu-24.04
-    timeout-minutes: 45  # Playwright, ~20 min
+    timeout-minutes: 30  # a third of the suite: ~11 min fast, ~15 slow, plus ~3 of setup
+    strategy:
+      # A red shard must not cancel the others: their failures are wanted too.
+      fail-fast: false
+      # `name` is the shard as Playwright takes it and as the job is named;
+      # `id` is the same shard for an artifact name, which cannot hold a slash.
+      matrix:
+        include:
+          - { name: 1/3, id: 1 }
+          - { name: 2/3, id: 2 }
+          - { name: 3/3, id: 3 }
 
     steps:
       - name: Checkout code
@@ -244,13 +260,27 @@ jobs:
 
       - name: Run Playwright E2E tests
         working-directory: frontend
-        run: bun run test:e2e
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/playwright-shard.json
+        run: |
+          bun run test:e2e --shard=${{ matrix.name }} --reporter=github,json
+          # With --shard, Playwright exits 0 on a shard that selected no test
+          # (unsharded, it fails with "No tests found"), so a suite that
+          # matched nothing would be three green jobs. The count of tests
+          # that ran and passed is read from the JSON report; a report that
+          # is missing or does not parse fails the step too.
+          ran="$(jq '.stats.expected + .stats.flaky' "$PLAYWRIGHT_JSON_OUTPUT_FILE")"
+          if ! [ "$ran" -gt 0 ]; then
+            echo "::error::Shard ${{ matrix.name }} passed no test (counted '${ran}'): an empty shard proves nothing."
+            exit 1
+          fi
+          echo "Shard ${{ matrix.name }}: ${ran} tests passed"
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.id }}
           path: frontend/playwright-report/
           retention-days: 1
 
@@ -258,7 +288,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-screenshots
+          name: playwright-screenshots-${{ matrix.id }}
           path: frontend/test-results/
           retention-days: 1
 

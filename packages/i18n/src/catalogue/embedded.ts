@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: All five locale catalogues compiled in — the phone's catalogue, and the one tests read
-// ABOUTME: The phone has no network on first launch to fetch a language from, so it carries every one
+// ABOUTME: All five locale catalogues compiled in — the catalogue tests read
+// ABOUTME: Nothing left to load, so a test sees every language at once with no network
 
 import deTranslation from '../locales/de/translation.json';
 import enTranslation from '../locales/en/translation.json';

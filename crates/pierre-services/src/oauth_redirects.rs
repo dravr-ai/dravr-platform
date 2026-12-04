@@ -15,15 +15,14 @@ use urlencoding::encode;
 use crate::import_tombstones::{refused_tombstone_deleted_at, refused_tombstone_id};
 use crate::oauth_flow::categorize_oauth_error;
 
-/// App deep-link schemes that are always allowed for mobile OAuth redirects.
-/// A website cannot claim them, so a redirect there reaches the app.
-const APP_SCHEMES: &[&str] = &["dravr", "exp"];
+/// The app deep-link scheme always allowed for mobile OAuth redirects.
+/// A website cannot claim it, so a redirect there reaches the app.
+const APP_SCHEME: &str = "dravr";
 
 /// Validate a mobile OAuth redirect URL against the allowlist.
 ///
 /// Allowed redirect targets:
 /// - `dravr://` deep links (mobile app)
-/// - `exp://` deep links (Expo development)
 /// - `http://localhost` or `http://127.0.0.1`, any port (local development)
 /// - `https://` URLs whose origin — scheme, host and port — equals `base_url`
 ///   or an entry in `allowed_redirect_origins`
@@ -49,7 +48,7 @@ pub fn is_allowed_redirect_url(url: &str, base_url: &str, extra_origins: &[Strin
     }
 
     match parsed.scheme() {
-        scheme if APP_SCHEMES.contains(&scheme) => true,
+        APP_SCHEME => true,
         "http" => is_loopback_host(&parsed),
         "https" => is_origin_allowed(&parsed, base_url, extra_origins),
         _ => false,
@@ -195,7 +194,7 @@ mod tests {
             parsed.username().is_empty()
                 && parsed.password().is_none()
                 && match parsed.scheme() {
-                    "dravr" | "exp" => true,
+                    "dravr" => true,
                     "http" => matches!(parsed.host_str(), Some("localhost" | "127.0.0.1")),
                     "https" => origin == BASE_URL || origin == EXTRA,
                     _ => false,
@@ -211,6 +210,7 @@ mod tests {
                 Just("http://localhost"),
                 Just("http://127.0.0.1"),
                 Just("dravr://"),
+                Just("exp://"),
                 Just("https://"),
                 Just("http://"),
                 Just("//"),

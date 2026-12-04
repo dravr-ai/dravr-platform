@@ -1,5 +1,5 @@
 // ABOUTME: A sign-in that cannot complete offers the provider's OAuth, started by the athlete's click (carnet#1477, carnet#1667)
-// ABOUTME: Pins that every failure offers it beside the retry, on Garmin and Strava cards, and a window offered no fallback
+// ABOUTME: Pins that every failure offers it beside the retry, leading where no extension step can be offered, and a window offered no fallback
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -64,9 +64,14 @@ describe('SciotteLoginModal — the OAuth a failed sign-in falls back to', () =>
       await signIn();
 
       // A click, never on its own: the OAuth opens in a new tab, which a
-      // browser only lets a click open.
+      // browser only lets a click open. The test browser's agent names none
+      // the sign-in extension can be added to, so no extension step comes
+      // first and the OAuth leads (the step itself:
+      // SciotteLoginModalBrowserSignin.test.tsx).
       const offer = await screen.findByTestId('sciotte-oauth-fallback');
       expect(offer).toHaveTextContent('Continue with Garmin');
+      expect(offer).toHaveClass('btn-primary');
+      expect(screen.queryByTestId('sciotte-extension-step')).not.toBeInTheDocument();
       expect(onFallBackToOAuth).not.toHaveBeenCalled();
       await userEvent.setup().click(offer);
       expect(onFallBackToOAuth).toHaveBeenCalledTimes(1);

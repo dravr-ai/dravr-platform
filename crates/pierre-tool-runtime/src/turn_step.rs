@@ -10,8 +10,8 @@
 //! trail says what the step does for the athlete ("Reading a member's
 //! activities"). The server decides it here, once, and sends the catalogue
 //! key on every tool `progress` frame (`step`) and in a finished turn's
-//! telemetry (`tool_steps`); the web, the React Native app and the native app
-//! translate the key and never map a tool name themselves (carnet#1887).
+//! telemetry (`tool_steps`); the web and the native iOS app translate the
+//! key and never map a tool name themselves (carnet#1887).
 //!
 //! The table covers every tool a chat turn can call
 //! ([`ToolRegistry::chat_callable_schemas`]) and nothing else, which

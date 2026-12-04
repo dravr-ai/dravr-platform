@@ -103,7 +103,7 @@ pub use turn_id::ConversationTurnId;
 /// INSERT never named the column reads back as this.
 pub const CHANNEL_TYPE_WEB: &str = "web";
 
-/// `channel_type` of a conversation opened from the React Native app.
+/// `channel_type` of a conversation opened from the native iOS app.
 pub const CHANNEL_TYPE_MOBILE: &str = "mobile";
 
 /// `channel_type` of a conversation an outside credential (an API key) opened

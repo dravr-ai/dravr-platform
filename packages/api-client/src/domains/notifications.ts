@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Notifications domain API - device tokens, preferences, feed
-// ABOUTME: Handles push notification management including device registration and notification feed
+// ABOUTME: Notifications domain API - preferences and feed
+// ABOUTME: Reads and updates notification preferences and the in-app notification feed
 
 import type { AxiosInstance } from 'axios';
 import type {
-  DeviceToken,
-  RegisterDeviceTokenRequest,
   NotificationPreferencesResponse,
   UpdateNotificationPreferenceRequest,
   NotificationPreferenceItem,
@@ -20,8 +18,6 @@ import { ENDPOINTS } from '../core/endpoints';
 
 // Re-export types for consumers
 export type {
-  DeviceToken,
-  RegisterDeviceTokenRequest,
   NotificationPreferencesResponse,
   UpdateNotificationPreferenceRequest,
   NotificationPreferenceItem,
@@ -36,25 +32,6 @@ export type {
  */
 export function createNotificationsApi(axios: AxiosInstance) {
   return {
-    // ==================== DEVICE TOKENS ====================
-
-    /**
-     * Register a device token for push notifications. The mobile app calls this
-     * on entering the signed-in app and again whenever the device's push token
-     * rotates; the server upserts on (user, tenant, token).
-     */
-    async registerDevice(request: RegisterDeviceTokenRequest): Promise<DeviceToken> {
-      const response = await axios.post<DeviceToken>(ENDPOINTS.NOTIFICATIONS.DEVICES, request);
-      return response.data;
-    },
-
-    /**
-     * Deactivate a device token. The mobile app calls this on sign-out.
-     */
-    async deactivateDevice(deviceId: string): Promise<void> {
-      await axios.delete(ENDPOINTS.NOTIFICATIONS.DEVICE(deviceId));
-    },
-
     // ==================== PREFERENCES ====================
 
     /**

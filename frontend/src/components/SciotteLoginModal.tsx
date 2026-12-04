@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Login modal for a session-read provider — collects credentials, Pierre runs Chrome in-process
-// ABOUTME: Supports Google/Apple/email login methods with 2FA (OTP and phone tap) and a provider robot check's takeover
+// ABOUTME: Google/Apple/email login with 2FA and a robot check's takeover; a failure offers the sign-in extension, then the card's OAuth
 
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -10,8 +10,10 @@ import { oauthApi } from '../services/api';
 import { offeredConsents, startOAuthInThisTab } from '../utils/oauthReturn';
 import type { ConnectConsentOffer } from '../utils/pendingConnectConsents';
 import ConnectConsentFields from './ConnectConsentFields';
-import { detectSigninExtension, ExtensionSignInError, signInWithExtension } from '../utils/signinExtension';
+import { ExtensionSignInError, signInWithExtension } from '../utils/signinExtension';
+import { useSigninExtension } from '../hooks/useSigninExtension';
 import OAuthAppSetupModal from './OAuthAppSetupModal';
+import SigninExtensionStep from './SigninExtensionStep';
 import { useTranslation } from '@pierre/i18n';
 import { ProviderIcon } from './ProviderConnectionCards';
 import {
@@ -37,8 +39,10 @@ import {
   SCIOTTE_ANOTHER_WAY_OPTION,
   loginIdentifierField,
   providerGlyphInk,
+  signInExtensionStep,
+  signinExtensionBrowser,
 } from '@pierre/shared-constants';
-import type { SciotteLoginResponse, SciotteTakeoverOutcome, SciotteTarget } from '@pierre/shared-types';
+import type { BrowserSigninCatalog, SciotteLoginResponse, SciotteTarget } from '@pierre/shared-types';
 import { parseLinkToken } from '../utils/tokenLink';
 
 /** The takeover's viewer (ADR-034): loaded only when a robot check parks a sign-in. */
@@ -82,12 +86,11 @@ interface SciotteLoginModalProps {
    */
   historyMode?: boolean;
   /**
-   * The card's account sign-in goes first with an OAuth seat free
-   * (`oauthFallbackTarget`): a sign-in that cannot complete, or that the
-   * provider stops at a challenge, hands over to the provider's OAuth through
-   * this instead of showing the failure (carnet#1477). Wrong credentials still
-   * show theirs, for the athlete to type again. It receives the offered
-   * boxes ticked here, for the authorization to carry.
+   * The card's OAuth, while a seat is free (`oauthFallbackTarget`): the last
+   * step a failed sign-in offers, after the sign-in extension's step
+   * (carnet#1477, JF 2026-12-03). Secondary beside that step, so no browser
+   * dead-ends; primary once the extension was tried or cannot be. It
+   * receives the offered boxes ticked here, for the authorization to carry.
    */
   onFallBackToOAuth?: (consents: readonly string[]) => void;
   /**
@@ -100,14 +103,6 @@ interface SciotteLoginModalProps {
    * carnet#1953).
    */
   offer?: ConnectConsentOffer | null;
-  /**
-   * The card's connect order puts the sign-in extension first (its
-   * `connect_order` is not `sign_in_first`): with the extension installed,
-   * the window starts it as it opens, and the credentials form is the way
-   * in only when the athlete closes its tab or it fails (JF, carnet#1617).
-   * The extension stays offered beside the form either way.
-   */
-  extensionFirst?: boolean;
 }
 
 // AppError serialises as { code, message, ... }; legacy/in-band errors sometimes
@@ -131,7 +126,6 @@ export default function SciotteLoginModal({
   historyMode = false,
   onFallBackToOAuth,
   offer = null,
-  extensionFirst = true,
 }: SciotteLoginModalProps) {
   const { t } = useTranslation();
   const { scheme } = useTheme();
@@ -158,11 +152,6 @@ export default function SciotteLoginModal({
       return next;
     });
   const fallBackToOAuth = onFallBackToOAuth ? () => onFallBackToOAuth(consents) : undefined;
-  // The mirror goes first (ADR-034, decision 5): an athlete who closes a
-  // takeover without finishing it, on a card that offers its OAuth, is handed
-  // to that OAuth rather than left with nothing.
-  const requestClose = phase === 'takeover' && fallBackToOAuth ? fallBackToOAuth : onClose;
-  const { containerRef } = useDialog({ open: isOpen, onClose: requestClose });
   // Closing the window ends the sign-in it started, on the server too.
   const beginRequest = useAbortOnClose(isOpen);
   // Each opening of the window is one sign-in attempt, named on every step.
@@ -200,24 +189,52 @@ export default function SciotteLoginModal({
   // and closes this whole stack via `onConnected`. Only meaningful when
   // `target === 'strava'` — Garmin and others don't expose an OAuth backend.
   const [showOAuthSetup, setShowOAuthSetup] = useState(false);
-  // The Dravr sign-in extension, when this browser has it: the provider's
-  // sign-in then runs in a real tab of the athlete's own browser, where the
-  // provider sees a person, and hands its cookies over (carnet#1617).
-  const [extensionReady, setExtensionReady] = useState(false);
+  // The Dravr sign-in extension: the step a failed sign-in offers before the
+  // card's OAuth (JF 2026-12-03, carnet#1617). The provider's sign-in then
+  // runs in a real tab of the athlete's own browser, where the provider sees
+  // a person, and hands its cookies over. Where it is absent and this browser
+  // can add it, the step links its store page. It is offered once per
+  // opening: a failed or abandoned run is not offered again.
+  const browser = useMemo(() => signinExtensionBrowser(navigator.userAgent), []);
+  const [extensionTried, setExtensionTried] = useState(false);
+  // The browser sign-in catalog (each provider's page, and the extension's
+  // store pages), read once per opening when a failure needs it: `undefined`
+  // until it answers, `null` when it could not be read. An answer with no
+  // provider list reads as unread: the failure panel it feeds must never be
+  // the thing that breaks.
+  const [catalog, setCatalog] = useState<BrowserSigninCatalog | null | undefined>(undefined);
+  const catalogRequest = useRef<Promise<BrowserSigninCatalog | null> | null>(null);
+  const loadCatalog = useCallback(() => {
+    catalogRequest.current ??= Promise.resolve()
+      .then(() => oauthApi.browserSigninCatalog())
+      .then(
+        (answer) => {
+          const read = Array.isArray(answer?.providers) ? answer : null;
+          setCatalog(read);
+          return read;
+        },
+        () => {
+          setCatalog(null);
+          return null;
+        }
+      );
+    return catalogRequest.current;
+  }, []);
+  // What the extension step can be, before the catalog says whether this
+  // provider has a page to sign in on and the browser a store page.
+  const extensionCandidate = (installed: boolean) => signInExtensionStep({ installed, tried: extensionTried, browser });
+  const catalogEntry = catalog?.providers.find((provider) => provider.provider === target);
+  const storeUrl = browser ? catalog?.extension_store_urls?.[browser] : undefined;
+  const offersStorePage = phase === 'error' && extensionCandidate(false) === 'install' && !!catalogEntry && !!storeUrl;
+  const { installed: extensionReady, recheck: recheckExtension } = useSigninExtension(isOpen, offersStorePage);
+  const candidate = extensionCandidate(extensionReady);
+  const extensionStep = !catalogEntry || (candidate === 'install' && !storeUrl) ? null : candidate;
+  // Until the catalog answers, the OAuth does not take the primary place the
+  // extension step may still claim.
+  const extensionStepPending = candidate !== null && catalog === undefined;
   useEffect(() => {
-    if (!isOpen) return undefined;
-    // Closing or unmounting the window stops the detection, timers included.
-    const detection = new AbortController();
-    void detectSigninExtension(detection.signal).then((version) => {
-      if (!detection.signal.aborted) setExtensionReady(version !== null);
-    });
-    // Each opening asks again, so the extension never starts on what a
-    // previous opening found, before this one's state is in place.
-    return () => {
-      detection.abort();
-      setExtensionReady(false);
-    };
-  }, [isOpen]);
+    if (isOpen && phase === 'error' && candidate !== null) void loadCatalog();
+  }, [candidate, isOpen, loadCatalog, phase]);
 
   useEffect(() => {
     if (isOpen) {
@@ -236,6 +253,9 @@ export default function SciotteLoginModal({
       setCodeRejected(false);
       setIsLoading(false);
       setTakeover(null);
+      setExtensionTried(false);
+      setCatalog(undefined);
+      catalogRequest.current = null;
     }
   }, [isOpen, target]);
 
@@ -308,7 +328,8 @@ export default function SciotteLoginModal({
         // The provider turned the sign-in down: wrong credentials, or an
         // account it does not know by that email (one signed in to it with
         // Google or Apple has no password there). The athlete retypes, or
-        // takes the card's OAuth where it has one (the failure's own button).
+        // takes the failure's next step: the sign-in extension, then the
+        // card's OAuth where it has one.
         setError(signInTurnedDown(t, providerLabel, data.error, method === 'email' && !preset.directCredentials));
         setPhase('error');
       }
@@ -321,13 +342,14 @@ export default function SciotteLoginModal({
   // and the provider's cookies come back to be stored as any sign-in's.
   const handleBrowserSignin = useCallback(async () => {
     setError(null);
+    setExtensionTried(true);
     setPhase('browser');
     // Closing the window abandons the sign-in: the exchange with the
     // extension stops, and nothing below touches the closed window's state.
     const signal = beginRequest();
     try {
-      const catalog = await oauthApi.browserSigninCatalog();
-      const entry = catalog.providers.find((provider) => provider.provider === target);
+      const read = await loadCatalog();
+      const entry = read?.providers.find((provider) => provider.provider === target);
       if (!entry) throw new ExtensionSignInError('unavailable');
       const cookies = await signInWithExtension(entry, signal);
       if (signal.aborted) return;
@@ -341,37 +363,24 @@ export default function SciotteLoginModal({
       applyLoginAnswer(data);
     } catch (err) {
       if (signal.aborted) return;
-      // Closing the sign-in tab, or the extension's notice unaccepted, leaves
-      // the athlete where they were: the credentials, nothing lost.
-      if (err instanceof ExtensionSignInError && (err.reason === 'closed' || err.reason === 'declined')) {
-        setPhase('credentials');
-        return;
-      }
+      // Every way it ends without a session lands on the failure, the sign-in
+      // tab closed or the extension's notice unaccepted included: the
+      // extension is not offered again, and the card's OAuth leads.
       setError(refusalMessage(err, 'auth.loginFailed'));
       setPhase('error');
     }
-  }, [applyLoginAnswer, beginRequest, consentAccepted, consents, refusalMessage, target]);
+  }, [applyLoginAnswer, beginRequest, consentAccepted, consents, loadCatalog, refusalMessage, target]);
 
-  // The extension goes first (JF, carnet#1617): once it answers, an opening
-  // whose card puts it first starts it at once, unless a notice is still the
-  // athlete's to accept or boxes are on offer: the sign-in carries the boxes'
-  // answer, so the athlete sees them before it starts, and starts it from
-  // the button under them. Once per opening: closing its tab, or a failure,
-  // leaves the credentials form, and the extension is a button beside it.
+  // The athlete says they added the extension from its store: ask it again,
+  // and run it when it answers. A page loaded before the install, in a
+  // browser that did not inject the extension's bridge into it, cannot see
+  // it until it reloads.
+  const confirmExtensionInstalled = useCallback(async () => {
+    if (await recheckExtension()) void handleBrowserSignin();
+    else window.location.reload();
+  }, [handleBrowserSignin, recheckExtension]);
+
   const offersBoxes = (offer?.consents.length ?? 0) > 0;
-  const extensionStarted = useRef(false);
-  useEffect(() => {
-    if (!isOpen) {
-      extensionStarted.current = false;
-      return;
-    }
-    if (!extensionFirst || !extensionReady || extensionStarted.current) return;
-    if (phase !== 'choose' && phase !== 'credentials') return;
-    if (notice && !consentAccepted) return;
-    if (offersBoxes) return;
-    extensionStarted.current = true;
-    void handleBrowserSignin();
-  }, [consentAccepted, extensionFirst, extensionReady, handleBrowserSignin, isOpen, notice, offersBoxes, phase]);
 
   // A refused credential login — or the same refusal a takeover ends with.
   const applyLoginRefusal = useCallback(
@@ -422,7 +431,7 @@ export default function SciotteLoginModal({
   // try is a new attempt: the server may have ended this one with the
   // takeover, and refuses every later step that names it.
   const handleTakeoverOutcome = useCallback(
-    (_outcome: SciotteTakeoverOutcome, result: TakeoverResult) => {
+    (result: TakeoverResult) => {
       setTakeover(null);
       if (result.kind !== 'answer' || result.data.status === 'failed') attemptId.renew();
       if (result.kind === 'answer') {
@@ -445,6 +454,20 @@ export default function SciotteLoginModal({
     setError(t('shell.sciotteTakeoverEnded', { provider: providerLabel }));
     setPhase('error');
   }, [attemptId, providerLabel, t]);
+
+  // A takeover closed without finishing it is a failed sign-in like any
+  // other (ADR-034, JF 2026-12-03): where the window has another way in, the
+  // extension's step or the card's OAuth, it ends the attempt on the server
+  // and lands on the failure, which offers it. With neither, the window
+  // closes, which ends the attempt too.
+  const anotherWayOffered = fallBackToOAuth !== undefined || candidate !== null;
+  const closeTakeover = useCallback(() => {
+    const id = attemptId();
+    if (id) void Promise.resolve().then(() => oauthApi.sciotteCancel(id)).catch(() => undefined);
+    handleTakeoverEnded();
+  }, [attemptId, handleTakeoverEnded]);
+  const requestClose = phase === 'takeover' && anotherWayOffered ? closeTakeover : onClose;
+  const { containerRef } = useDialog({ open: isOpen, onClose: requestClose });
 
   // What a refused continuation tells the user.
   const continuationError = useCallback(
@@ -715,19 +738,6 @@ export default function SciotteLoginModal({
           {phase === 'choose' && (
             <div className="space-y-3">
               {offeredBoxes}
-              {/* With the extension, the provider's own page opens in a tab of
-                  this browser, from this button as from the credentials step. */}
-              {extensionReady && (
-                <Button
-                  variant="primary"
-                  size="lg"
-                  className="w-full"
-                  onClick={() => void handleBrowserSignin()}
-                  data-testid="sciotte-extension-signin"
-                >
-                  {t('app.signInOnProviderPage', { provider: providerLabel })}
-                </Button>
-              )}
               <Button
                 variant="secondary"
                 size="lg"
@@ -811,29 +821,6 @@ export default function SciotteLoginModal({
                 />
               )}
               {preset.directCredentials && offeredBoxes}
-              {extensionReady && (
-                <div className="mb-4">
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    className="w-full"
-                    disabled={!!notice && !consentAccepted}
-                    onClick={() => void handleBrowserSignin()}
-                    data-testid="sciotte-extension-signin"
-                  >
-                    {t('app.signInOnProviderPage', { provider: providerLabel })}
-                  </Button>
-                  <p className="text-xs text-on-surface/50 text-center mt-2">
-                    {t('app.signInOnProviderPageHint', { provider: providerLabel })}
-                  </p>
-                  <div className="relative my-4">
-                    <div className="absolute inset-0 flex items-center"><div className="w-full border-t ghost-border" /></div>
-                    <div className="relative flex justify-center text-xs">
-                      <span className="px-3 bg-surface-container-highest text-on-surface/50">{t('auth.orDivider')}</span>
-                    </div>
-                  </div>
-                </div>
-              )}
               <form onSubmit={handleEmailLogin} className="space-y-4">
                 <div>
                   <label htmlFor="sciotte-email" className="block text-sm text-on-surface/60 mb-1.5">
@@ -1041,7 +1028,7 @@ export default function SciotteLoginModal({
                 key={takeover}
                 token={takeover}
                 providerLabel={providerLabel}
-                oauthOffered={onFallBackToOAuth !== undefined}
+                anotherWayOffered={anotherWayOffered}
                 onOutcome={handleTakeoverOutcome}
                 onEnded={handleTakeoverEnded}
               />
@@ -1074,13 +1061,29 @@ export default function SciotteLoginModal({
                 </div>
                 <p className="text-error text-lg font-medium mb-2">{t('shell.sciotteLoginFailed')}</p>
                 <p className="text-on-surface/50 text-sm max-w-sm mb-4">{error}</p>
-                {/* A sign-in window never dead-ends (carnet#1477): whatever
-                    failed, the card's OAuth, where it has one, sits beside the
-                    retry. The athlete's click starts it, so the new tab it
-                    opens is never a popup the browser blocks. */}
+                {/* Whatever failed, the next steps (JF 2026-12-03): the sign-in
+                    extension's step, then the card's OAuth where it has one,
+                    then the retry. The OAuth stays beside the extension step,
+                    so a browser that cannot add the extension never dead-ends
+                    (carnet#1477), and leads once the extension was tried or
+                    cannot be. Each starts from the athlete's click, so the tab
+                    it opens is never a popup the browser blocks. */}
                 <div className="flex flex-col items-center gap-2">
+                  {extensionStep && (
+                    <SigninExtensionStep
+                      step={extensionStep}
+                      providerLabel={providerLabel}
+                      storeUrl={storeUrl}
+                      onRun={() => void handleBrowserSignin()}
+                      onInstalled={() => void confirmExtensionInstalled()}
+                    />
+                  )}
                   {fallBackToOAuth && (
-                    <Button variant="primary" onClick={fallBackToOAuth} data-testid="sciotte-oauth-fallback">
+                    <Button
+                      variant={extensionStep || extensionStepPending ? 'secondary' : 'primary'}
+                      onClick={fallBackToOAuth}
+                      data-testid="sciotte-oauth-fallback"
+                    >
                       {t('app.continueWithProvider', { provider: providerLabel })}
                     </Button>
                   )}

@@ -573,39 +573,6 @@ async fn a_redirect_outside_the_policy_is_refused_and_gets_no_code() {
     }
 }
 
-/// A development build in Expo Go may sign in only on a server that opted
-/// in: there the `exp://` callback receives its code.
-#[tokio::test]
-async fn an_expo_go_callback_is_accepted_when_the_server_opts_in() {
-    let mut config = test_server_config();
-    config.oauth2_server.first_party_redirects.allow_expo_go = true;
-    let resources = create_test_server_resources_with_config(config)
-        .await
-        .unwrap();
-    let email = athlete(&resources).await;
-
-    let body = SignIn::new(&email, PASSWORD)
-        .client(FirstPartyClient::Mobile)
-        .redirect_uri("exp://192.168.1.20:8082/--/auth/callback")
-        .run(&resources)
-        .await
-        .signed_in();
-    assert_eq!(body["user"]["email"], email.as_str(), "{body}");
-
-    // The opt-in admits Expo Go's callback shape only.
-    let smuggled = authorize_signed_out(
-        &resources,
-        MOBILE_CLIENT_ID,
-        "exp://evil.example/x/--/auth/callback",
-    )
-    .await;
-    assert_no_code_sent(
-        &smuggled,
-        "exp://evil.example/x/--/auth/callback",
-        "Invalid redirect_uri",
-    );
-}
-
 /// The consent skip is the apps' alone: a registered integration signed in
 /// on the same hosted page still gets the consent screen, and no code.
 #[tokio::test]

@@ -49,7 +49,8 @@ pub(crate) struct ProposalDelivery {
     /// milliseconds: the delivery proposes only while the answer still
     /// carries it.
     pub updated_at_ms: i64,
-    /// Whether the athlete had a human coach when they answered.
+    /// Whether the proposal speaks to an athlete whose human coach decides
+    /// it, as it stood when they answered ([`Answered::coached`]).
     pub coached: bool,
 }
 

@@ -1186,6 +1186,27 @@ async function sweepSciotteModal(page: Page, theme: (typeof THEMES)[number]) {
   await page.route('**/api/providers/sciotte/login', (route) =>
     route.fulfill(json({ status: 'error', error: 'TrainingPeaks did not accept that username and password.' })),
   );
+  // The failed sign-in offers the Dravr extension next (carnet#1617): this
+  // browser has none, so the panel links the store page the catalog serves.
+  await page.route('**/api/providers/browser-signin', (route) =>
+    route.fulfill(
+      json({
+        providers: [
+          {
+            provider: 'trainingpeaks',
+            login_url: 'https://home.trainingpeaks.com/login',
+            success_patterns: ['/app'],
+            cookie_domain: 'trainingpeaks.com',
+          },
+        ],
+        extension_store_urls: {
+          chrome: 'https://store.test/chrome/dravr-sign-in',
+          firefox: 'https://store.test/firefox/dravr-sign-in',
+          edge: 'https://store.test/chrome/dravr-sign-in',
+        },
+      }),
+    ),
+  );
   await loginToDashboard(page);
   page.setDefaultTimeout(5_000);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -1210,6 +1231,7 @@ async function sweepSciotteModal(page: Page, theme: (typeof THEMES)[number]) {
   await dialog.getByLabel('I understand that TrainingPeaks could suspend my account, and I accept that risk.').check();
   await dialog.getByRole('button', { name: 'Log In' }).click();
   await expect(dialog.getByText('TrainingPeaks did not accept that username and password.')).toBeVisible();
+  await expect(dialog.getByTestId('sciotte-extension-install')).toBeVisible();
   await captureTone(page, theme, 'sciotte-modal-error');
 }
 

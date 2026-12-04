@@ -1,4 +1,4 @@
-// ABOUTME: An admin's support session leaves no credential behind: MCP tokens, API keys, A2A clients, OAuth apps, passwords, links, devices
+// ABOUTME: An admin's support session leaves no credential behind: MCP tokens, API keys, A2A clients, OAuth apps, passwords, links
 // ABOUTME: Each route refuses the impersonation token and serves the same request on the athlete's own session
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -10,7 +10,7 @@
 //! An admin may act as an athlete to debug their account, for an hour at
 //! most, through a session that ends. A credential minted under it would not
 //! end with it: a personal MCP token, an API key, an A2A client, an OAuth app,
-//! a new password, a linked chat or a push device keeps authenticating as the
+//! a new password or a linked chat keeps authenticating as the
 //! athlete, or reaching their data, with no admin recorded (carnet#1634).
 //!
 //! Every test sends one request twice on the same athlete: under an
@@ -346,64 +346,5 @@ async fn a_support_session_starts_no_channel_link() {
     assert!(
         body["code"].is_string(),
         "the athlete's own link has a code: {body}"
-    );
-}
-
-#[cfg(feature = "client-notifications")]
-#[tokio::test]
-async fn a_support_session_registers_no_push_device() {
-    use pierre_routes_groups::NotificationRoutes;
-
-    let a = athlete("imp-push-device").await;
-    let routes = || NotificationRoutes::routes(Arc::clone(&a.resources));
-    let request = json!({
-        "expo_push_token": "ExponentPushToken[support-phone]",
-        "platform": "ios",
-        "device_name": "Support phone",
-    });
-    let devices = |bearer: String| {
-        let notifications = routes();
-        async move {
-            let response = AxumTestRequest::get("/api/notifications/device")
-                .header("authorization", &bearer)
-                .send(notifications)
-                .await;
-            assert_eq!(
-                response.status_code(),
-                StatusCode::OK,
-                "{}",
-                response.body_text()
-            );
-            response.json::<Vec<serde_json::Value>>().len()
-        }
-    };
-
-    let response = AxumTestRequest::post("/api/notifications/device")
-        .header("authorization", &a.support)
-        .json(&request)
-        .send(routes())
-        .await;
-    assert_refused(&response, "register a push device");
-    assert_eq!(
-        devices(a.session.clone()).await,
-        0,
-        "no device was registered"
-    );
-
-    let response = AxumTestRequest::post("/api/notifications/device")
-        .header("authorization", &a.session)
-        .json(&request)
-        .send(routes())
-        .await;
-    assert_eq!(
-        response.status_code(),
-        StatusCode::CREATED,
-        "{}",
-        response.body_text()
-    );
-    assert_eq!(
-        devices(a.session.clone()).await,
-        1,
-        "the athlete's own session registers one push device"
     );
 }

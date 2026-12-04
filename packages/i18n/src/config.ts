@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: i18next configuration for unified web and mobile internationalization
+// ABOUTME: i18next configuration for the web client's internationalization
 // ABOUTME: Declares the five locales the backend answers in and makes French the default
 
 import i18n, { type BackendModule } from 'i18next';
@@ -49,9 +49,9 @@ export function isSupportedLanguage(value: unknown): value is SupportedLanguage 
 }
 
 /**
- * The i18next options both clients share. The resources are not here: each
- * client hands `initI18n` its own [`Catalogue`], so the web bundle never
- * carries the locales the phone embeds.
+ * The i18next options every caller shares. The resources are not here: each
+ * caller hands `initI18n` its own [`Catalogue`], so the web bundle never
+ * carries the locales the tests embed.
  */
 export const defaultI18nConfig = {
   lng: DEFAULT_LANGUAGE,
@@ -87,8 +87,8 @@ export interface I18nInitOptions {
    */
   persistLocale: LocalePersister;
   /**
-   * The strings compiled into this client: `embeddedCatalogue` on the phone,
-   * `lazyCatalogue` on the web. Required, so no app starts with none.
+   * The strings compiled into this client: `lazyCatalogue` on the web,
+   * `embeddedCatalogue` in the tests. Required, so no caller starts with none.
    */
   catalogue: Catalogue;
   /**

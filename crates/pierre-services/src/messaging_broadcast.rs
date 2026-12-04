@@ -218,6 +218,9 @@ pub struct DmWindows {
     pub open: Vec<LinkedDm>,
     /// The channels whose DM window has closed.
     pub held: Vec<ChannelType>,
+    /// The `WhatsApp` and Messenger links the person never wrote on: no DM,
+    /// and no window until they write there.
+    pub unwritten: Vec<ChannelType>,
 }
 
 /// `user_id`'s linked DMs at `now`, split by Meta's window (carnet#1948).
@@ -233,8 +236,8 @@ pub struct DmWindows {
 ///
 /// A link with no DM session is open only on a channel with no window, after
 /// every DM the person wrote on. On `WhatsApp` or Messenger the person never
-/// wrote there, so it is neither open nor held. A session that cannot be read
-/// skips its link (logged).
+/// wrote there, so it is neither open nor held, only [`DmWindows::unwritten`].
+/// A session that cannot be read skips its link (logged).
 pub async fn linked_dm_windows(
     messaging: &dyn MessagingRepository,
     user_id: Uuid,
@@ -263,6 +266,8 @@ pub async fn linked_dm_windows(
             });
         } else if session.is_some() {
             windows.held.push(target.channel_type);
+        } else {
+            windows.unwritten.push(target.channel_type);
         }
     }
     // Newest inbound first; a DM never written on (`None`) sorts last.

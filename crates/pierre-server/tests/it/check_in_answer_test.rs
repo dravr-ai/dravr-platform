@@ -501,6 +501,91 @@ async fn pain_or_illness_tells_the_sharing_human_coach_once() {
         1,
         "the coach is told once a day"
     );
+    // Told once already today, so the change's proposal still says the coach
+    // was told and decides.
+    let asked = proposals(&fx, who.user.id, 2).await;
+    assert!(
+        asked[1].prompt.starts_with("COACHED answered: "),
+        "bug: a change of an answer the coach was told of today is proposed to as one without a coach: {}",
+        asked[1].prompt
+    );
+}
+
+/// The alert asks for the athlete's sharing of their training and nothing
+/// more: a coach the athlete does not let read their wellness, as every
+/// membership starts, is told of pain or illness.
+#[tokio::test]
+async fn a_coach_who_reads_training_only_is_told_of_pain_or_illness() {
+    let fx = fixture().await;
+    let who = athlete(&fx, "training-only-answer@example.com").await;
+    let coach = athlete(&fx, "training-only-coach@example.com").await;
+    let room = coached_group(&fx, &who, &coach, true).await;
+    let member = fx
+        .resources
+        .common
+        .repos
+        .groups
+        .list_members(&group_of(&fx, &coach, &room).await)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|member| member.user_id == who.user.id)
+        .expect("test setup bug: the athlete is not a member of the coach's group");
+    assert!(
+        member.coach_sharing_consent && !member.coach_consents.wellness_read,
+        "test setup bug: the athlete does not share their training only"
+    );
+
+    let (status, body) = answer(&fx, &who, json!({ "answer": "pain_or_ill" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["coach_alerted"], true,
+        "bug: a coach who reads the athlete's training only was not alerted"
+    );
+    assert_eq!(
+        coach_notices(&fx, &coach, &room).await.len(),
+        1,
+        "bug: a coach without the wellness grant was not told of pain or illness"
+    );
+    let asked = proposals(&fx, who.user.id, 1).await;
+    assert_eq!(
+        asked[0].prompt, "COACHED answered: Pain or ill",
+        "bug: an athlete whose coach was told is proposed to as one without a coach"
+    );
+}
+
+/// A coach whose coach access was withdrawn reads nothing of the athlete, so
+/// they are not told, and the athlete is not told that a coach was.
+#[tokio::test]
+async fn a_coach_without_coach_access_is_not_told_of_pain_or_illness() {
+    let fx = fixture().await;
+    let who = athlete(&fx, "no-access-answer@example.com").await;
+    let coach = athlete(&fx, "no-access-coach@example.com").await;
+    let room = coached_group(&fx, &who, &coach, true).await;
+    fx.resources
+        .common
+        .repos
+        .users
+        .set_manages_roster(coach.user.id, false)
+        .await
+        .unwrap();
+
+    let (status, body) = answer(&fx, &who, json!({ "answer": "pain_or_ill" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["coach_alerted"], false,
+        "bug: the athlete is told a coach without coach access was alerted"
+    );
+    assert_eq!(
+        coach_notices(&fx, &coach, &room).await,
+        Vec::<(String, bool)>::new(),
+        "bug: a coach without coach access was told of pain or illness"
+    );
+    let asked = proposals(&fx, who.user.id, 1).await;
+    assert_eq!(
+        asked[0].prompt, "SELF answered: Pain or ill",
+        "bug: the proposal says a coach was told when none was"
+    );
 }
 
 /// An answer that reports nothing worrying tells nobody.
@@ -587,11 +672,17 @@ async fn the_athlete_picks_the_check_in_hour() {
     );
 }
 
-/// A group in the athlete's tenant with `coach` as its human coach, the
-/// athlete a member who shares (`shares`) their training with the coach, and
-/// the coach's own copy of its chat. That copy's id.
+/// A group in the athlete's tenant with `coach`, who holds coach access, as
+/// its human coach, the athlete a member who shares (`shares`) their training
+/// with the coach and nothing more, and the coach's own copy of its chat.
+/// That copy's id.
 async fn coached_group(fx: &Fixture, who: &Athlete, coach: &Athlete, shares: bool) -> String {
     let repos = &fx.resources.common.repos;
+    repos
+        .users
+        .set_manages_roster(coach.user.id, true)
+        .await
+        .unwrap();
     let agent = repos
         .agents
         .create_system_agent(
@@ -669,6 +760,19 @@ async fn coached_group(fx: &Fixture, who: &Athlete, coach: &Athlete, shares: boo
         .await
         .unwrap()
         .id
+}
+
+/// The group whose chat `room`, the coach's copy, belongs to.
+async fn group_of(fx: &Fixture, coach: &Athlete, room: &str) -> String {
+    fx.resources
+        .common
+        .repos
+        .chat
+        .get_conversation(room, &coach.user.id.to_string(), coach.tenant_id)
+        .await
+        .unwrap()
+        .and_then(|conversation| conversation.group_id)
+        .expect("test setup bug: the coach's room belongs to no group")
 }
 
 /// The platform's notices in the coach's copy of the group's chat: their

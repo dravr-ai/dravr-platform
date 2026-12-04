@@ -13,8 +13,10 @@
   server imports here, "Have an export? Import it" opens the hosted import
   page from the same cookie. A grant whose history is not in (Garmin)
   goes straight into the one-time credential sign-in that copies it
-  (carnet#1472). The connect session the server exchanged for the burned
-  link-token is embedded and sent as `Authorization: Bearer` on every API
+  (carnet#1472). A failed sign-in offers the Dravr sign-in extension where
+  the browser can run one, then the provider's OAuth while the card may fall
+  back to it, the retry kept (carnet#1617). The connect session the server
+  exchanged for the burned link-token is embedded and sent as `Authorization: Bearer` on every API
   call; no URL this page builds carries it (carnet#1881). Passwords never leave
   this TLS page — they are not typed into the chat transcript.
 -->
@@ -156,17 +158,39 @@
             </div>
         </section>
 
+        <!-- Phase: the sign-in extension, after a failed sign-in on a
+             browser that can run it: run it when it answers, its store page
+             when it does not; the card's OAuth beside it when the card may
+             fall back to it, and the retry (carnet#1617) -->
+        <section id="phase-extension" hidden>
+            <div class="status">
+                <div class="status-icon status-icon-error" aria-hidden="true">!</div>
+                <div><strong>{{t:hosted.picker.errorTitle}}</strong></div>
+                <p id="extension-failure"></p>
+                <p id="extension-body"></p>
+            </div>
+            <div class="actions">
+                <button type="button" class="btn btn-primary btn-block" id="extension-run" hidden></button>
+                <a class="btn btn-primary btn-block" id="extension-install" target="_blank" rel="noopener noreferrer" hidden>{{t:hosted.common.installExtension}}</a>
+                <button type="button" class="btn btn-secondary btn-block" id="extension-installed" hidden>{{t:hosted.common.extensionInstalled}}</button>
+                <button type="button" class="btn btn-secondary btn-block" id="extension-oauth" hidden></button>
+                <button type="button" class="btn btn-tertiary btn-block" id="extension-retry">{{t:hosted.common.tryAgain}}</button>
+            </div>
+        </section>
+
         <!-- Phase: error -->
         <section id="phase-error" hidden>
             <div class="status">
                 <div class="status-icon status-icon-error" aria-hidden="true">!</div>
                 <div><strong>{{t:hosted.picker.errorTitle}}</strong></div>
                 <p id="error-message"></p>
+                <button type="button" class="btn btn-primary" id="error-oauth" hidden></button>
                 <button type="button" class="btn btn-secondary" id="retry-btn">{{t:hosted.picker.backToProviders}}</button>
             </div>
         </section>
     </main>
 
+    <script>{{SIGNIN_EXTENSION_SCRIPT}}</script>
     <script>
         (function () {
             'use strict';
@@ -199,6 +223,8 @@
                 // `details.reason` of a sign-in that could not complete for a
                 // reason that is not the athlete's credentials.
                 signInUnavailableReason: "{{SIGN_IN_UNAVAILABLE_REASON}}",
+                // Where the Dravr sign-in extension installs from, by browser.
+                extensionStoreUrls: {{EXTENSION_STORE_URLS}},
                 // The strings the script sets, in the athlete's locale. A
                 // `{0}` in one is the slot `fmt` fills.
                 strings: {{STRINGS_JSON}},
@@ -206,6 +232,14 @@
             };
 
             const S = CONFIG.strings;
+
+            // The sign-in extension, where this browser can run it (desktop
+            // Chrome, Edge or Firefox): its store, else null.
+            const EXT = window.DravrSigninExtension;
+            const extensionBrowser = EXT ? EXT.browserKind(navigator.userAgent) : null;
+            // The extension ran and failed for the card picked: it is not
+            // offered again, and the OAuth becomes the next step.
+            let extensionTried = false;
 
             // Each page load is one sign-in attempt, named on every step as
             // `attempt_id`. Leaving the page while the server holds it (a
@@ -250,8 +284,7 @@
             window.addEventListener('pageshow', (event) => {
                 if (!event.persisted || currentPhase !== 'takeover') return;
                 attemptId = mintAttemptId();
-                document.getElementById('error-message').textContent = failureText({ reason: CONFIG.loginChallengeReason });
-                showPhase('error');
+                showFailure({ reason: CONFIG.loginChallengeReason });
             });
             // Fill a catalogue string's `{0}` slot.
             function fmt(template, value) {
@@ -306,7 +339,7 @@
                 return S.tagEmailPassword;
             }
 
-            const phases = ['picker', 'credentials', 'connect-consents', 'oauth-consent', 'logging-in', 'two-factor', 'waiting-approval', 'number-match', 'otp', 'success', 'error'];
+            const phases = ['picker', 'credentials', 'connect-consents', 'oauth-consent', 'logging-in', 'two-factor', 'waiting-approval', 'number-match', 'otp', 'extension', 'success', 'error'];
             function showPhase(name) {
                 currentPhase = name;
                 phases.forEach((p) => {
@@ -395,9 +428,10 @@
 
             // Whether the credential sign-in under way copies a history.
             let historyMode = false;
-            // The provider whose OAuth the sign-in under way falls back to when
-            // it cannot complete or meets a challenge (a card whose sign-in goes
-            // first with an OAuth seat free, carnet#1477), else null.
+            // The provider whose OAuth the sign-in under way falls back to,
+            // after the extension step (a card that connects or reconnects
+            // with its sign-in first and an OAuth seat free, carnet#1477,
+            // carnet#1617), else null.
             let credFallback = null;
 
             function goToSuccess(target) {
@@ -416,12 +450,16 @@
             // or its credentials, whichever the card goes on to.
             let connectConsents = [];
 
-            function startOAuth(provider, accepted) {
+            // `signInBlocked`: the start is a failed sign-in's fallback, so it
+            // authorizes even a dead grant instead of sending it back to the
+            // sign-in that failed (carnet#1667).
+            function startOAuth(provider, accepted, signInBlocked) {
                 const form = document.createElement('form');
                 form.method = 'post';
                 form.action = '/api/providers/connect/oauth-init';
                 const fields = { token: CONFIG.token, provider: provider };
                 if (accepted) fields.tos_consent = 'true';
+                if (signInBlocked) fields.sign_in_blocked = 'true';
                 if (connectConsents.length) fields.consents = connectConsents.join(',');
                 Object.keys(fields).forEach((name) => {
                     const input = document.createElement('input');
@@ -556,7 +594,7 @@
                         openOAuthConsent(p);
                         return;
                     }
-                    startOAuth(p.provider, false);
+                    startOAuth(p.provider, false, false);
                     return;
                 }
                 pickCredentials(p);
@@ -566,6 +604,8 @@
             // when the account has not accepted it.
             function pickCredentials(p, forHistory) {
                 historyMode = Boolean(forHistory);
+                // A card picked afresh offers the extension again.
+                extensionTried = false;
                 // A history copy is beside a grant already: nothing to fall back to.
                 credFallback = !historyMode && p.oauth_fallback ? p.target : null;
                 credTarget = p.target || 'strava';
@@ -604,20 +644,123 @@
                 }
                 return fmt(S.signInUnavailable, credLabel);
             }
+            // Every failed sign-in goes on to the next way in (carnet#1617):
+            // the sign-in extension where this browser can run it and it has
+            // not failed already, then the card's OAuth where it may fall
+            // back to it, the retry always kept. Where no extension can run, a
+            // sign-in that could not complete or met a challenge starts the
+            // OAuth at once. A dead link signs in to nothing, so it
+            // only says so.
             function showFailure(failure) {
-                // A sign-in that could not complete, on a card whose sign-in goes
-                // first, hands over to the provider's OAuth instead. Wrong
-                // credentials (`rejected`) keep the error, for another try.
-                const reason = failure && failure.reason;
-                if (credFallback && (reason === CONFIG.signInUnavailableReason
-                    || reason === CONFIG.loginChallengeReason)) {
-                    const provider = credFallback;
-                    credFallback = null;
-                    startOAuth(provider, false);
+                const f = failure || {};
+                const text = failureText(f);
+                if (f.status === 401) {
+                    showErrorPhase(text, false);
                     return;
                 }
-                document.getElementById('error-message').textContent = failureText(failure || {});
+                if (extensionBrowser && !extensionTried) {
+                    openExtensionStep(text);
+                    return;
+                }
+                if (credFallback && !extensionBrowser
+                    && (f.reason === CONFIG.signInUnavailableReason || f.reason === CONFIG.loginChallengeReason)) {
+                    startOAuthFallback();
+                    return;
+                }
+                showErrorPhase(text, Boolean(credFallback));
+            }
+            function showErrorPhase(text, offerOAuth) {
+                document.getElementById('error-message').textContent = text;
+                const oauth = document.getElementById('error-oauth');
+                oauth.textContent = fmt(S.continueWithProvider, credLabel);
+                oauth.hidden = !offerOAuth;
                 showPhase('error');
+            }
+
+            // The card's OAuth, as its sign-in's fallback.
+            function startOAuthFallback() {
+                if (!credFallback) return;
+                const provider = credFallback;
+                credFallback = null;
+                startOAuth(provider, false, true);
+            }
+
+            // The extension step: the failure, what the extension does, and
+            // its action once the page knows whether it is installed.
+            async function openExtensionStep(text) {
+                document.getElementById('extension-failure').textContent = text;
+                document.getElementById('extension-body').textContent = fmt(S.extensionStepBody, credLabel);
+                document.getElementById('extension-run').textContent = fmt(S.signInOnProviderPage, credLabel);
+                const oauth = document.getElementById('extension-oauth');
+                oauth.textContent = fmt(S.continueWithProvider, credLabel);
+                oauth.hidden = !credFallback;
+                setExtensionAction(null);
+                showPhase('extension');
+                const version = await EXT.detect();
+                if (currentPhase === 'extension') setExtensionAction(version !== null);
+            }
+            // `installed`: run it; not installed: its store page and "I've
+            // added it"; null: neither yet, while the page asks.
+            function setExtensionAction(installed) {
+                const install = document.getElementById('extension-install');
+                install.href = CONFIG.extensionStoreUrls[extensionBrowser] || CONFIG.extensionStoreUrls.chrome;
+                document.getElementById('extension-run').hidden = installed !== true;
+                install.hidden = installed !== false;
+                document.getElementById('extension-installed').hidden = installed !== false;
+            }
+            // Asked again once the athlete added it. An extension that still
+            // does not answer reaches the page once it loads again, and the
+            // picker reloads from its session cookie.
+            async function recheckExtension() {
+                const version = await EXT.detect();
+                if (currentPhase !== 'extension') return;
+                if (version !== null) {
+                    setExtensionAction(true);
+                } else {
+                    window.location.reload();
+                }
+            }
+
+            // The provider's sign-in run in a tab of this browser by the
+            // extension; the session it hands over is stored as a credential
+            // sign-in's, with the notice and the boxes the form took.
+            async function runExtension() {
+                clearError();
+                showPhase('logging-in');
+                setLoggingInStatus(fmt(S.connectingTo, credLabel));
+                try {
+                    const resp = await fetch('/api/providers/browser-signin', {
+                        headers: { 'Authorization': 'Bearer ' + CONFIG.token },
+                    });
+                    if (!resp.ok) {
+                        const err = new Error('browser sign-in catalogue refused');
+                        err.failure = { status: resp.status };
+                        throw err;
+                    }
+                    const catalogue = await resp.json();
+                    const entry = (catalogue.providers || []).find((e) => e.provider === credTarget);
+                    if (!entry) throw new Error('no browser sign-in for ' + credTarget);
+                    const cookies = await EXT.signIn(entry);
+                    const consent = document.getElementById('tos-consent');
+                    const data = await callApi('/api/providers/browser-signin/' + encodeURIComponent(credTarget), {
+                        cookies: cookies,
+                        tos_consent: consentRequired && consent.checked,
+                        consents: connectConsents,
+                    });
+                    handleLoginResponse(data);
+                } catch (err) {
+                    extensionTried = true;
+                    showFailure(err.failure);
+                }
+            }
+
+            // Back to the credentials of the card picked, for another try.
+            function retryCredentials() {
+                clearError();
+                const pw = document.getElementById('password');
+                if (pw) pw.value = '';
+                showPhase('credentials');
+                document.getElementById('email').focus();
             }
 
             async function callApi(path, body) {
@@ -890,6 +1033,11 @@
             document.getElementById('retry-btn').addEventListener('click', backToPicker);
             document.getElementById('cred-back').addEventListener('click', backToPicker);
             document.getElementById('tf-back').addEventListener('click', backToPicker);
+            document.getElementById('extension-retry').addEventListener('click', retryCredentials);
+            document.getElementById('extension-run').addEventListener('click', runExtension);
+            document.getElementById('extension-installed').addEventListener('click', recheckExtension);
+            document.getElementById('extension-oauth').addEventListener('click', startOAuthFallback);
+            document.getElementById('error-oauth').addEventListener('click', startOAuthFallback);
             document.getElementById('consents-back').addEventListener('click', () => {
                 consentsPending = null;
                 backToPicker();
@@ -911,7 +1059,7 @@
             document.getElementById('oauth-continue').addEventListener('click', () => {
                 if (!oauthPending || !document.getElementById('oauth-tos-consent').checked) return;
                 connectConsents = consentsFor('oauth-consent');
-                startOAuth(oauthPending.provider, true);
+                startOAuth(oauthPending.provider, true, false);
             });
 
             renderPicker();

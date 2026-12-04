@@ -9,9 +9,10 @@
 //! Three pages share the Boreal stylesheet every hosted page embeds
 //! ([`pierre_core::html::with_hosted_page_css`]):
 //!
-//! - Login page: embeds a signed link-token and a `target` (strava / garmin /
-//!   trainingpeaks / coros) and runs the full session sign-in state machine in
-//!   vanilla JS.
+//! - Login page: embeds the page's sign-in session and a `target` (strava /
+//!   garmin / trainingpeaks / coros) and runs the full session sign-in state
+//!   machine in vanilla JS; a failure offers the sign-in extension, then the
+//!   provider's OAuth when the page may fall back to it (carnet#1617).
 //! - Success page: shown after a successful connection.
 //! - Error page: shown when the link-token is missing/invalid, or when the user
 //!   clicks an explicit error link.
@@ -21,17 +22,18 @@ use std::iter;
 use pierre_contremaitre::hosted_strings::{
     KEY_GARMIN_RELAY_CONSENT_INTRO, KEY_GARMIN_RELAY_CONSENT_TITLE,
     KEY_HOSTED_COMMON_ACCOUNT_TITLE, KEY_HOSTED_COMMON_CONNECTING_TO,
-    KEY_HOSTED_COMMON_CREDENTIALS_NOTE, KEY_HOSTED_COMMON_EMAIL_LABEL,
-    KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL, KEY_HOSTED_COMMON_LINKED_FROM,
+    KEY_HOSTED_COMMON_CONTINUE_WITH_PROVIDER, KEY_HOSTED_COMMON_CREDENTIALS_NOTE,
+    KEY_HOSTED_COMMON_EMAIL_LABEL, KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL,
+    KEY_HOSTED_COMMON_EXTENSION_STEP_BODY, KEY_HOSTED_COMMON_LINKED_FROM,
     KEY_HOSTED_COMMON_LOADING, KEY_HOSTED_COMMON_OTP_LABEL_NAMED,
     KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED, KEY_HOSTED_COMMON_SIGN_IN_EXPIRED,
-    KEY_HOSTED_COMMON_SIGN_IN_REJECTED, KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE,
-    KEY_HOSTED_COMMON_SUBTITLE_NAMED, KEY_HOSTED_COMMON_USERNAME_LABEL,
-    KEY_HOSTED_COMMON_VERIFYING_CODE, KEY_HOSTED_ERROR_INVALID_LINK,
-    KEY_HOSTED_LOGIN_DATA_AVAILABLE, KEY_HOSTED_SUCCESS_DATA_AVAILABLE,
-    KEY_HOSTED_SUCCESS_DATA_AVAILABLE_GENERIC, KEY_HOSTED_SUCCESS_HEADING,
-    KEY_HOSTED_SUCCESS_HEADING_GENERIC, KEY_HOSTED_SUCCESS_RETURN_TO_CHAT,
-    KEY_SCIOTTE_CODE_REJECTED,
+    KEY_HOSTED_COMMON_SIGN_IN_ON_PROVIDER_PAGE, KEY_HOSTED_COMMON_SIGN_IN_REJECTED,
+    KEY_HOSTED_COMMON_SIGN_IN_UNAVAILABLE, KEY_HOSTED_COMMON_SUBTITLE_NAMED,
+    KEY_HOSTED_COMMON_USERNAME_LABEL, KEY_HOSTED_COMMON_VERIFYING_CODE,
+    KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_LOGIN_DATA_AVAILABLE,
+    KEY_HOSTED_SUCCESS_DATA_AVAILABLE, KEY_HOSTED_SUCCESS_DATA_AVAILABLE_GENERIC,
+    KEY_HOSTED_SUCCESS_HEADING, KEY_HOSTED_SUCCESS_HEADING_GENERIC,
+    KEY_HOSTED_SUCCESS_RETURN_TO_CHAT, KEY_SCIOTTE_CODE_REJECTED,
 };
 use pierre_core::constants::oauth_providers::{self, NoticeKind};
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
@@ -43,7 +45,11 @@ use serde_json::json;
 use tracing::error;
 
 use crate::hosted_page::{script_json, PageStrings};
-use crate::sciotte::{CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON};
+use crate::sciotte::{
+    CODE_REJECTED_REASON, LOGIN_CHALLENGE_REASON, LOGIN_FLOW_EXPIRED_REASON,
+    SIGN_IN_UNAVAILABLE_REASON,
+};
+use crate::signin_extension::with_signin_extension;
 
 const LOGIN_TEMPLATE: &str = include_str!("../templates/sciotte_link_login.html");
 const SUCCESS_TEMPLATE: &str = include_str!("../templates/sciotte_link_success.html");
@@ -287,22 +293,38 @@ pub(crate) fn fill_consent(
         .replace("{{CONSENT_LABEL}}", &escape_html_attribute(&notice.consent))
 }
 
+/// What the hosted sign-in page embeds.
+pub(crate) struct LoginPage<'a> {
+    /// The sign-in session the page signs in with.
+    pub link_token: &'a str,
+    /// The provider signed in to (strava / garmin / trainingpeaks / coros).
+    pub target: &'a str,
+    /// The channel the link came from.
+    pub channel: &'a str,
+    /// Show the provider's exposure notice with a required checkbox above the
+    /// credentials, and send the acceptance.
+    pub consent_required: bool,
+    /// The keys of the boxes this connect still offers the athlete; with
+    /// none, the page shows no block of boxes.
+    pub consents: &'a [String],
+    /// A failed sign-in may fall back to the provider's OAuth, after the
+    /// sign-in extension step ([`crate::connect_hosted::oauth_fallback`]).
+    pub oauth_fallback: bool,
+}
+
 /// Render the hosted session sign-in page in the athlete's locale, embedding
-/// the signed link-token and the target platform into the page's JS config.
-///
-/// `consent_required` shows the provider's exposure notice with a required
-/// checkbox above the credentials, and makes the page send the acceptance.
-/// `consents` are the keys of the boxes this connect still offers the
-/// athlete; with none, the page shows no block of boxes.
+/// the page's sign-in session and the target platform into the page's JS
+/// config.
 #[must_use]
-pub(crate) fn render_login_page(
-    strings: &PageStrings<'_>,
-    link_token: &str,
-    target: &str,
-    channel: &str,
-    consent_required: bool,
-    consents: &[String],
-) -> String {
+pub(crate) fn render_login_page(strings: &PageStrings<'_>, page: &LoginPage<'_>) -> String {
+    let LoginPage {
+        link_token,
+        target,
+        channel,
+        consent_required,
+        consents,
+        oauth_fallback,
+    } = *page;
     // The target is clamped to a hosted-login target before this renders, so
     // the registry always names it; the Strava label is the page's historical
     // default target.
@@ -332,6 +354,9 @@ pub(crate) fn render_login_page(
         "signInChallenged": strings.render(KEY_HOSTED_COMMON_SIGN_IN_CHALLENGED, &[target_label]),
         "signInExpired": strings.get(KEY_HOSTED_COMMON_SIGN_IN_EXPIRED),
         "linkExpired": strings.get(KEY_HOSTED_ERROR_INVALID_LINK),
+        "extensionStepBody": strings.render(KEY_HOSTED_COMMON_EXTENSION_STEP_BODY, &[target_label]),
+        "signInOnProviderPage": strings.render(KEY_HOSTED_COMMON_SIGN_IN_ON_PROVIDER_PAGE, &[target_label]),
+        "continueWithProvider": strings.render(KEY_HOSTED_COMMON_CONTINUE_WITH_PROVIDER, &[target_label]),
     });
 
     let notice = exposure_notice(strings, target);
@@ -342,7 +367,9 @@ pub(crate) fn render_login_page(
     let block = ConsentBlock::offered_at(SciotteTarget::from_target_param(target).provider_name())
         .filter(|_| !consents.is_empty());
     let page = with_connect_consents(
-        &strings.fill(&with_hosted_page_css(LOGIN_TEMPLATE)),
+        &strings.fill(&with_signin_extension(&with_hosted_page_css(
+            LOGIN_TEMPLATE,
+        ))),
         strings,
         block,
         true,
@@ -390,6 +417,11 @@ pub(crate) fn render_login_page(
         .replace("{{FLOW_EXPIRED_REASON}}", LOGIN_FLOW_EXPIRED_REASON)
         .replace("{{LOGIN_CHALLENGE_REASON}}", LOGIN_CHALLENGE_REASON)
         .replace("{{CODE_REJECTED_REASON}}", CODE_REJECTED_REASON)
+        .replace("{{SIGN_IN_UNAVAILABLE_REASON}}", SIGN_IN_UNAVAILABLE_REASON)
+        .replace(
+            "{{OAUTH_FALLBACK}}",
+            if oauth_fallback { "true" } else { "false" },
+        )
         // The script's strings go in last, so an escaped token or channel can
         // never close the script context before them.
         .replace("{{STRINGS_JSON}}", &script_json(&script_strings))

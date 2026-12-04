@@ -17,8 +17,8 @@
 //! - **Each person picks one door per room** ([`NotificationDoor`]): the app,
 //!   the room's chat app, or both.
 //! - **With both, activity on the chat quiets the app.** A message or a button
-//!   tap from the person on the chat keeps the app's pushes for that room
-//!   quiet for [`CHAT_ACTIVITY_QUIETS_APP`]: they are reading there.
+//!   tap from the person on the chat keeps the app door for that room closed
+//!   for [`CHAT_ACTIVITY_QUIETS_APP`]: they are reading there.
 //! - **A check-in answered on the chat does not come back in the app that
 //!   day**, whatever the door ([`DoorTopic::CheckIn`]).
 //!
@@ -48,8 +48,8 @@ pub const CHAT_ACTIVITY_QUIETS_APP: Elapsed = Elapsed::minutes(30);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotificationDoor {
-    /// Dravr's own app: a push to the devices it registered, and the
-    /// notification list. Never the chat app.
+    /// Dravr's own app. The notification list holds the row whatever the
+    /// door. Never the chat app.
     App,
     /// The room's chat app (Telegram): the room's chat itself, or a direct
     /// message from the bot. The app's notification list still holds the
@@ -158,8 +158,7 @@ pub struct DoorRecord {
 /// Where one notification reaches one person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DoorReach {
-    /// Push the devices the app registered. The notification list holds the
-    /// row either way.
+    /// The app door is open. The notification list holds the row either way.
     pub app: bool,
     /// Tell them on the room's chat app.
     pub chat: bool,
@@ -215,7 +214,7 @@ impl DoorFacts {
     /// Until when the app stays quiet for this room because the person is
     /// active on the chat; `None` when it is not quiet at `now`. Only the
     /// door [`NotificationDoor::Both`] is ever quieted: the door
-    /// [`NotificationDoor::Chat`] never pushes the app, and the door
+    /// [`NotificationDoor::Chat`] never opens the app door, and the door
     /// [`NotificationDoor::App`] always does.
     #[must_use]
     pub fn app_quiet_until(&self, now: Timestamp) -> Option<Timestamp> {

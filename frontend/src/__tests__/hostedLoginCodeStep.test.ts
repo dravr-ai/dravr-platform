@@ -4,7 +4,7 @@
 
 // ABOUTME: Runs both hosted sign-in pages' own scripts: a refused code keeps the page on its code step, empty and focused
 // ABOUTME: Pins the inline refusal, a lapsed or challenged sign-in, the pagehide cancel, a Garmin grant's history sign-in, the OAuth fallback, a Garmin sign-in that ends connected,
-// ABOUTME: and a number match left for another method once the poll in flight answers
+// ABOUTME: a number match left for another method once the poll in flight answers, the sign-in extension step every failure leads to, and its browser rule matching the web app's (carnet#1617)
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -13,6 +13,7 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 // where the page's script sends the browser.
 import { implForWrapper } from 'jsdom/lib/jsdom/living/generated/utils.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { signinExtensionBrowser } from '@pierre/shared-constants';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const TEMPLATES = path.join(ROOT, 'crates/pierre-routes-auth/templates');
@@ -52,6 +53,9 @@ function scriptStrings(page: Page): Record<string, string> {
   if (page === 'sciotte_link_login') {
     return {
       ...shared,
+      extensionStepBody: fill(text('hosted.common.extensionStepBody'), PROVIDER),
+      signInOnProviderPage: fill(text('hosted.common.signInOnProviderPage'), PROVIDER),
+      continueWithProvider: fill(text('hosted.common.continueWithProvider'), PROVIDER),
       connectingTo: fill(text('hosted.common.connectingTo'), PROVIDER),
       signInRejected: fill(text('hosted.common.signInRejected'), PROVIDER),
       signInUnavailable: fill(text('hosted.common.signInUnavailable'), PROVIDER),
@@ -81,8 +85,45 @@ function scriptStrings(page: Page): Record<string, string> {
     historySignInNote: text('hosted.picker.historySignInNote'),
     historyCopying: text('hosted.picker.historyCopying'),
     oauthRetry: text('hosted.picker.oauthRetry'),
+    extensionStepBody: text('hosted.common.extensionStepBody'),
+    signInOnProviderPage: text('hosted.common.signInOnProviderPage'),
+    continueWithProvider: text('hosted.common.continueWithProvider'),
   };
 }
+
+/** The Dravr sign-in extension's store listings, as the server embeds them. */
+const STORE_URLS = {
+  chrome: 'https://chromewebstore.google.com/detail/lojodaiaekobcgimklegldlgdijncofm',
+  firefox: 'https://addons.mozilla.org/firefox/addon/dravr-sign-in/',
+  edge: 'https://chromewebstore.google.com/detail/lojodaiaekobcgimklegldlgdijncofm',
+};
+
+/** A desktop browser that runs the extension, and one that cannot. */
+const DESKTOP_CHROME =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const DESKTOP_FIREFOX = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0';
+const DESKTOP_SAFARI =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15';
+const IPHONE_CHROME =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1';
+/** Opera installs from no Chrome Web Store of its own: no extension step. */
+const DESKTOP_OPERA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/115.0.0.0';
+
+/**
+ * A stand-in for the extension's content script (`extensions/dravr-signin/bridge.js`):
+ * it answers the page's bridge messages as the extension would. `installed`
+ * can flip mid-test, as an athlete adding it does; `answer` is what a sign-in
+ * run posts back; `signins` records each run's request.
+ */
+type FakeExtension = {
+  installed: boolean;
+  answer: { type: 'signed_in'; provider: string; cookies: unknown[] } | { type: 'failed'; reason: string };
+  signins: unknown[];
+};
+
+/** What the browser the page opens in brings: its user agent, the extension, the card's fallback. */
+type Env = { userAgent?: string; extension?: FakeExtension; oauthFallback?: boolean };
 
 /** The one COROS card the code-step tests pick. */
 const COROS_CARDS = [
@@ -99,8 +140,12 @@ const COROS_CARDS = [
 ];
 
 /** The page as its renderer serves it, with English strings and `cards` (one COROS card by default). */
-function renderPage(page: Page, cards: unknown[] = COROS_CARDS): string {
+function renderPage(page: Page, cards: unknown[] = COROS_CARDS, env: Env = {}): string {
   const values: Record<string, string> = {
+    LANG: 'en',
+    SIGNIN_EXTENSION_SCRIPT: readFileSync(path.join(TEMPLATES, 'signin_extension.js'), 'utf8'),
+    EXTENSION_STORE_URLS: JSON.stringify(STORE_URLS),
+    OAUTH_FALLBACK: env.oauthFallback ? 'true' : 'false',
     STRINGS_JSON: JSON.stringify(scriptStrings(page)),
     FLOW_EXPIRED_REASON: 'login_flow_expired',
     LOGIN_CHALLENGE_REASON: 'login_challenge',
@@ -144,15 +189,53 @@ function open(
   answers: Record<string, Answer[] | ((body: unknown) => Answer | Promise<Answer>)>,
   cards?: unknown[],
   search = '',
+  env: Env = {},
 ) {
   const calls: Array<{ path: string; body: unknown; keepalive?: boolean; authorization?: string }> = [];
   const navigations: string[] = [];
   const virtualConsole = new VirtualConsole();
-  dom = new JSDOM(renderPage(page, cards), {
+  const reloads: number[] = [];
+  dom = new JSDOM(renderPage(page, cards, env), {
     runScripts: 'dangerously',
     url: `https://hosted.test/providers/${page}?token=link-token${search}`,
     virtualConsole,
     beforeParse(window) {
+      if (env.userAgent) {
+        Object.defineProperty(window.navigator, 'userAgent', { value: env.userAgent, configurable: true });
+      }
+      (implForWrapper(window.location) as { reload: () => void }).reload = () => {
+        reloads.push(1);
+      };
+      // jsdom's postMessage carries no source or origin, so the extension's
+      // content script is stood in for here: it answers the page's bridge
+      // messages, from this window on its origin, as bridge.js relays them.
+      const extension = env.extension;
+      window.postMessage = (message: {
+        channel?: string;
+        to?: string;
+        session?: string;
+        kind?: string;
+        payload?: { type: string };
+      }) => {
+        if (!extension?.installed || message?.channel !== 'dravr-signin' || message.to !== 'extension') return;
+        const reply = (kind: string, payload?: unknown) =>
+          setTimeout(() => {
+            window.dispatchEvent(
+              new window.MessageEvent('message', {
+                data: { channel: 'dravr-signin', to: 'page', session: message.session, kind, payload },
+                source: window,
+                origin: window.location.origin,
+              }),
+            );
+          }, 0);
+        if (message.kind === 'open') reply('opened');
+        if (message.kind !== 'message' || !message.payload) return;
+        if (message.payload.type === 'ping') reply('message', { type: 'pong', version: '0.3.0' });
+        if (message.payload.type === 'signin') {
+          extension.signins.push(message.payload);
+          reply('message', extension.answer);
+        }
+      };
       (implForWrapper(window.location) as { assign: (url: string) => void }).assign = (url) => {
         navigations.push(url);
       };
@@ -172,7 +255,7 @@ function open(
           init: { body: string; keepalive?: boolean; headers?: Record<string, string> },
         ) => {
           const queue = answers[url];
-          const body: unknown = JSON.parse(init.body);
+          const body: unknown = init.body === undefined ? undefined : JSON.parse(init.body);
           if (!queue || (Array.isArray(queue) && queue.length === 0)) {
             throw new Error(`no answer scripted for ${url}`);
           }
@@ -187,6 +270,7 @@ function open(
             ok: answer.status >= 200 && answer.status < 300,
             status: answer.status,
             text: async () => JSON.stringify(answer.body),
+            json: async () => answer.body,
           };
         },
       });
@@ -198,7 +282,7 @@ function open(
     byId(formId).dispatchEvent(new dom!.window.Event('submit', { bubbles: true, cancelable: true }));
   const visible = (id: string) => !byId(id).hidden;
   const hide = () => dom!.window.dispatchEvent(new dom!.window.Event('pagehide'));
-  return { document, byId, submit, visible, calls, hide, navigations };
+  return { document, byId, submit, visible, calls, hide, navigations, reloads };
 }
 
 const LOGIN = '/api/providers/sciotte/login';
@@ -482,8 +566,12 @@ describe('connect_hosted — a sign-in-first card falls back to its OAuth (carne
       oauth_fallback: fallback,
     },
   ];
-  /** The picker's OAuth start: a form POST carrying its session, no URL token (carnet#1881). */
-  const OAUTH_INIT = 'POST /api/providers/connect/oauth-init token=link-token&provider=strava';
+  /**
+   * The picker's OAuth start: a form POST carrying its session, no URL token
+   * (carnet#1881), saying the sign-in failed so a dead grant is authorized
+   * rather than sent back to it (carnet#1667).
+   */
+  const OAUTH_INIT = 'POST /api/providers/connect/oauth-init token=link-token&provider=strava&sign_in_blocked=true';
 
   async function signIn(cards: unknown[], answer: Answer) {
     const view = open('connect_hosted', { [LOGIN]: [answer] }, cards);
@@ -506,12 +594,18 @@ describe('connect_hosted — a sign-in-first card falls back to its OAuth (carne
     expect(view.visible('phase-error')).toBe(false);
   });
 
-  it('keeps wrong credentials on the page, for another try', async () => {
+  it('keeps wrong credentials on the page, for another try, with the OAuth as the next way in', async () => {
     const view = await signIn(stravaSignInFirst(true), { status: 200, body: { status: 'failed', error: 'bad' } });
 
     await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
     expect(view.byId('error-message').textContent).toBe(fill(text('hosted.common.signInRejected'), 'Strava'));
     expect(view.navigations).toEqual([]);
+    expect(view.visible('error-oauth')).toBe(true);
+    expect(view.byId('error-oauth').textContent).toBe(fill(text('hosted.common.continueWithProvider'), 'Strava'));
+    expect(view.visible('retry-btn')).toBe(true);
+
+    view.byId('error-oauth').click();
+    expect(view.navigations).toEqual([OAUTH_INIT]);
   });
 
   it('shows the failure on a card the server offers no fallback for', async () => {
@@ -523,6 +617,7 @@ describe('connect_hosted — a sign-in-first card falls back to its OAuth (carne
     await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
     expect(view.byId('error-message').textContent).toBe(fill(text('hosted.common.signInUnavailable'), 'Strava'));
     expect(view.navigations).toEqual([]);
+    expect(view.visible('error-oauth')).toBe(false);
   });
 
   it('never falls back from the sign-in a refused Strava grant opened', async () => {
@@ -601,3 +696,279 @@ describe('a Garmin sign-in ends connected, never on Garmin\'s own sign-in page',
   });
 });
 
+
+describe.each<Page>(['sciotte_link_login', 'connect_hosted'])('%s — the sign-in extension after a failed sign-in (carnet#1617)', (page) => {
+  const CATALOGUE = '/api/providers/browser-signin';
+  const HAND_OVER = '/api/providers/browser-signin/coros';
+  const COROS_ENTRY = {
+    provider: 'coros',
+    login_url: 'https://www.coros.com/login',
+    success_patterns: ['/admin'],
+    cookie_domain: 'coros.com',
+  };
+  /** The page's provider as its strings name it: filled server-side on the sign-in page, by the script on the picker. */
+  const named = (key: string) => fill(text(key), PROVIDER);
+  /** The COROS card, with or without an OAuth to fall back to. */
+  const corosCard = (fallback: boolean) => [{ ...COROS_CARDS[0], oauth_fallback: fallback }];
+  const extension = (installed: boolean, answer?: FakeExtension['answer']): FakeExtension => ({
+    installed,
+    answer: answer ?? { type: 'signed_in', provider: 'coros', cookies: [{ name: 'CPL-coros-token', value: 'v' }] },
+    signins: [],
+  });
+  /** The OAuth start each page falls back to, saying the sign-in failed where it names a provider. */
+  const fallbackStart =
+    page === 'sciotte_link_login'
+      ? 'POST /api/providers/signin/oauth-init token=link-token&locale=en'
+      : 'POST /api/providers/connect/oauth-init token=link-token&provider=coros&sign_in_blocked=true';
+
+  function failedSignIn(answer: Answer, env: Env, more: Record<string, Answer[]> = {}) {
+    const view = open(page, { [LOGIN]: [answer], ...more }, corosCard(Boolean(env.oauthFallback)), '', env);
+    if (page === 'connect_hosted') {
+      (view.document.querySelector('.provider-card') as HTMLButtonElement).click();
+    }
+    (view.byId('email') as HTMLInputElement).value = 'athlete@example.com';
+    (view.byId('password') as HTMLInputElement).value = 'not-a-real-password';
+    view.submit('login-form');
+    return view;
+  }
+
+  const FAILURES: Array<[string, Answer, string]> = [
+    ['turned down', { status: 200, body: { status: 'failed' } }, 'hosted.common.signInRejected'],
+    ['unavailable', { status: 400, body: { details: { reason: 'sign_in_unavailable' } } }, 'hosted.common.signInUnavailable'],
+    ['challenged', { status: 400, body: { details: { reason: 'login_challenge' } } }, 'hosted.common.signInChallenged'],
+    ['lapsed', { status: 400, body: { details: { reason: 'login_flow_expired' } } }, 'hosted.common.signInExpired'],
+  ];
+
+  it.each(FAILURES)('a %s sign-in shows the extension step, never an OAuth start first', async (_kind, answer, key) => {
+    const view = failedSignIn(answer, { userAgent: DESKTOP_CHROME, extension: extension(true), oauthFallback: true });
+
+    await vi.waitFor(() => expect(view.visible('phase-extension')).toBe(true));
+    expect(view.byId('extension-failure').textContent).toBe(key === 'hosted.common.signInExpired' ? text(key) : named(key));
+    expect(view.byId('extension-body').textContent).toBe(named('hosted.common.extensionStepBody'));
+    expect(view.navigations).toEqual([]);
+    expect(view.visible('extension-oauth')).toBe(true);
+    expect(view.byId('extension-oauth').textContent).toBe(named('hosted.common.continueWithProvider'));
+    expect(view.visible('extension-retry')).toBe(true);
+  });
+
+  it('runs an installed extension, hands its session over and connects', async () => {
+    const ext = extension(true);
+    const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent: DESKTOP_CHROME, extension: ext }, {
+      [CATALOGUE]: [{ status: 200, body: { providers: [COROS_ENTRY], extension_store_urls: STORE_URLS } }],
+      [HAND_OVER]: [{ status: 200, body: { status: 'connected', provider: 'sciotte_coros' } }],
+    });
+
+    await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+    expect(view.byId('extension-run').textContent).toBe(named('hosted.common.signInOnProviderPage'));
+    expect(view.visible('extension-install')).toBe(false);
+
+    view.byId('extension-run').click();
+    await vi.waitFor(() => expect(view.visible('phase-success')).toBe(true));
+    expect(ext.signins).toEqual([
+      {
+        type: 'signin',
+        provider: 'coros',
+        loginUrl: COROS_ENTRY.login_url,
+        successPatterns: COROS_ENTRY.success_patterns,
+        cookieDomain: 'coros.com',
+      },
+    ]);
+    const handOver = view.calls.find((c) => c.path === HAND_OVER)!;
+    expect(handOver.authorization).toBe('Bearer link-token');
+    expect(handOver.body).toMatchObject({
+      cookies: [{ name: 'CPL-coros-token', value: 'v' }],
+      tos_consent: false,
+      consents: [],
+    });
+    expect(view.calls.find((c) => c.path === CATALOGUE)!.authorization).toBe('Bearer link-token');
+  });
+
+  it('offers the store when the extension is absent, and its run once it is added', async () => {
+    const ext = extension(false);
+    const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent: DESKTOP_FIREFOX, extension: ext });
+
+    await vi.waitFor(() => expect(view.visible('extension-install')).toBe(true));
+    const install = view.byId('extension-install') as HTMLAnchorElement;
+    expect(install.href).toBe(STORE_URLS.firefox);
+    expect(install.target).toBe('_blank');
+    expect(install.textContent).toBe(text('hosted.common.installExtension'));
+    expect(view.visible('extension-installed')).toBe(true);
+    expect(view.visible('extension-run')).toBe(false);
+    // No OAuth on a card with none to fall back to: the retry stays.
+    expect(view.visible('extension-oauth')).toBe(false);
+    expect(view.visible('extension-retry')).toBe(true);
+
+    ext.installed = true;
+    view.byId('extension-installed').click();
+    await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+    expect(view.visible('extension-install')).toBe(false);
+    expect(view.reloads).toEqual([]);
+  });
+
+  it('reloads the picker, never the burned sign-in link, when an added extension still does not answer', async () => {
+    const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent: DESKTOP_CHROME, extension: extension(false) });
+    await vi.waitFor(() => expect(view.visible('extension-installed')).toBe(true));
+
+    view.byId('extension-installed').click();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(view.reloads).toEqual(page === 'connect_hosted' ? [1] : []);
+  });
+
+  it.each([
+    ['Safari', DESKTOP_SAFARI],
+    ['Opera', DESKTOP_OPERA],
+    ['a phone', IPHONE_CHROME],
+  ])('skips the step on %s: the failure, the OAuth beside the retry', async (_name, userAgent) => {
+    const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent, extension: extension(true), oauthFallback: true });
+
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
+    expect(view.visible('phase-extension')).toBe(false);
+    expect(view.visible('error-oauth')).toBe(true);
+    view.byId('error-oauth').click();
+    expect(view.navigations).toEqual([fallbackStart]);
+  });
+
+  it('starts the OAuth at once where no extension can run and the sign-in could not complete', async () => {
+    const view = failedSignIn(
+      { status: 400, body: { details: { reason: 'sign_in_unavailable' } } },
+      { userAgent: DESKTOP_SAFARI, oauthFallback: true },
+    );
+
+    await vi.waitFor(() => expect(view.navigations).toEqual([fallbackStart]));
+  });
+
+  it('goes on to the OAuth once the extension failed, and never offers it again', async () => {
+    const ext = extension(true, { type: 'failed', reason: 'closed' });
+    const view = failedSignIn(
+      { status: 200, body: { status: 'failed' } },
+      { userAgent: DESKTOP_CHROME, extension: ext, oauthFallback: true },
+      {
+        [CATALOGUE]: [{ status: 200, body: { providers: [COROS_ENTRY] } }],
+        [LOGIN]: [{ status: 200, body: { status: 'failed' } }],
+      },
+    );
+    await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+
+    view.byId('extension-run').click();
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
+    expect(ext.signins).toHaveLength(1);
+    expect(view.calls.some((c) => c.path === HAND_OVER)).toBe(false);
+    expect(view.visible('error-oauth')).toBe(true);
+    expect(view.navigations).toEqual([]);
+
+    view.byId('error-oauth').click();
+    expect(view.navigations).toEqual([fallbackStart]);
+  });
+
+  it('keeps only the retry when the extension failed on a card with no OAuth', async () => {
+    const ext = extension(true, { type: 'failed', reason: 'timeout' });
+    const view = failedSignIn(
+      { status: 200, body: { status: 'failed' } },
+      { userAgent: DESKTOP_CHROME, extension: ext },
+      { [CATALOGUE]: [{ status: 200, body: { providers: [COROS_ENTRY] } }] },
+    );
+    await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+
+    view.byId('extension-run').click();
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
+    expect(view.visible('error-oauth')).toBe(false);
+    expect(view.visible('retry-btn')).toBe(true);
+    expect(view.navigations).toEqual([]);
+  });
+
+  it('retries the credentials from the step', async () => {
+    const view = failedSignIn({ status: 200, body: { status: 'failed' } }, { userAgent: DESKTOP_CHROME, extension: extension(true) });
+    await vi.waitFor(() => expect(view.visible('phase-extension')).toBe(true));
+
+    view.byId('extension-retry').click();
+    expect(view.visible('phase-credentials')).toBe(true);
+    expect((view.byId('password') as HTMLInputElement).value).toBe('');
+  });
+
+  it('says only that a dead link is dead', async () => {
+    const view = failedSignIn(
+      { status: 401, body: {} },
+      { userAgent: DESKTOP_CHROME, extension: extension(true), oauthFallback: true },
+    );
+
+    await vi.waitFor(() => expect(view.visible('phase-error')).toBe(true));
+    expect(view.byId('error-message').textContent).toBe(text('hosted.error.invalidLink'));
+    expect(view.visible('error-oauth')).toBe(false);
+  });
+});
+
+describe('connect_hosted — a history sign-in offers the extension, never an OAuth (carnet#1617)', () => {
+  const garminHistory = [
+    {
+      provider: 'garmin',
+      display_name: 'Garmin',
+      description: '',
+      connected: true,
+      history_state: 'needed',
+      history_sign_in: true,
+      kind: 'oauth',
+      target: 'garmin',
+      consent_required: false,
+      login_identifier: 'email_or_username',
+      oauth_fallback: true,
+    },
+  ];
+
+  it('shows the extension step with the retry and no OAuth', async () => {
+    const ext: FakeExtension = { installed: true, answer: { type: 'failed', reason: 'closed' }, signins: [] };
+    const view = open('connect_hosted', { [LOGIN]: [{ status: 200, body: { status: 'failed' } }] }, garminHistory, '', {
+      userAgent: DESKTOP_CHROME,
+      extension: ext,
+    });
+    (view.document.querySelector('.provider-card') as HTMLButtonElement).click();
+    expect(view.visible('phase-credentials')).toBe(true);
+    (view.byId('email') as HTMLInputElement).value = 'athlete@example.com';
+    (view.byId('password') as HTMLInputElement).value = 'not-a-real-password';
+    view.submit('login-form');
+
+    await vi.waitFor(() => expect(view.visible('extension-run')).toBe(true));
+    expect(view.visible('extension-oauth')).toBe(false);
+    expect(view.visible('extension-retry')).toBe(true);
+  });
+});
+
+// The hosted pages' script cannot import the web app's package, so it repeats
+// its rule for the browsers the extension can be added to: two artefacts
+// nothing at runtime joins, compared here on the same user agents.
+describe('the hosted script names the same extension browsers as the web app (carnet#1617)', () => {
+  const AGENTS = [
+    DESKTOP_CHROME,
+    DESKTOP_FIREFOX,
+    DESKTOP_SAFARI,
+    DESKTOP_OPERA,
+    IPHONE_CHROME,
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.70',
+    'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    'Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0',
+    'Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+    '',
+  ];
+
+  it('agrees with signinExtensionBrowser on every agent', () => {
+    // The script under test is the template file the server embeds.
+    const page = new JSDOM(
+      `<script>${readFileSync(path.join(TEMPLATES, 'signin_extension.js'), 'utf8')}</script>`,
+      { runScripts: 'dangerously' },
+    );
+    const hosted = (page.window as unknown as { DravrSigninExtension: { browserKind: (ua: string) => string | null } })
+      .DravrSigninExtension;
+    for (const agent of AGENTS) {
+      expect(hosted.browserKind(agent), `the hosted script reads ${agent || 'an empty agent'} differently`).toBe(
+        signinExtensionBrowser(agent),
+      );
+    }
+    expect(AGENTS.map((agent) => hosted.browserKind(agent)).filter(Boolean), 'bug: the agents name no browser').toEqual([
+      'chrome',
+      'firefox',
+      'edge',
+      'firefox',
+    ]);
+    page.window.close();
+  });
+});

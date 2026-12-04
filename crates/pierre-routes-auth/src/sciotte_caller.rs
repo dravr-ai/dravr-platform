@@ -5,11 +5,12 @@
 // Copyright (c) 2026 dravr.ai
 
 use axum::http::HeaderMap;
-use pierre_core::errors::AppError;
+use pierre_core::errors::{AppError, ErrorCode};
 use pierre_middleware::provider_link_token::{
     extract_bearer_link_token, verify_connect_session_token, verify_link_token,
-    verify_signin_session_token, ProviderLinkTokenClaims,
+    verify_signin_session_token, ProviderLinkTokenClaims, CONNECT_PROVIDER,
 };
+use pierre_providers::sciotte_provider::SciotteTarget;
 use pierre_runtime_context::require_tenant_in;
 use tracing::warn;
 use uuid::Uuid;
@@ -47,6 +48,30 @@ pub(crate) struct LinkContext {
     pub channel_thread: Option<String>,
     /// Target platform (strava / garmin / trainingpeaks / coros) from the claims
     pub target: String,
+}
+
+/// Refuse a hosted page's sign-in of `requested` when its session was minted
+/// for another provider.
+///
+/// A provider-specific link signs in only to the provider it was minted for:
+/// it must not accept another provider's notice or store a session under it.
+/// The connect picker's session leaves the choice to the page, so it carries
+/// no provider of its own and passes.
+///
+/// # Errors
+/// A permission-denied error when the session names another provider.
+pub(crate) fn require_link_target(
+    link: &LinkContext,
+    requested: SciotteTarget,
+) -> Result<(), AppError> {
+    let minted_for = SciotteTarget::from_target_param(&link.target).provider_name();
+    if link.target != CONNECT_PROVIDER && minted_for != requested.provider_name() {
+        return Err(AppError::new(
+            ErrorCode::PermissionDenied,
+            "This login link is for another provider; ask for a fresh link for this one",
+        ));
+    }
+    Ok(())
 }
 
 /// Extract authenticated `user_id` and `tenant_id` from request headers.

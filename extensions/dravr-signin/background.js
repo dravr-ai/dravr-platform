@@ -29,10 +29,35 @@ const CHANNEL = 'dravr-signin';
 const NOTICE_URL = api.runtime.getURL('notice.html');
 
 // A new install opens the notice at once, so the athlete reads what the
-// extension does before Dravr ever asks it for a sign-in.
+// extension does before Dravr ever asks it for a sign-in. An install or an
+// update also brings bridge.js into the app.dravr.ai tabs already open: a
+// browser runs a manifest's content script only in pages loaded after it, and
+// the athlete who adds the extension from a failed sign-in comes back to a
+// page that asks for it again without reloading (carnet#1617).
 api.runtime.onInstalled.addListener(({ reason }) => {
   if (reason === 'install') api.tabs.create({ url: NOTICE_URL, active: true }).catch(() => {});
+  if (reason === 'install' || reason === 'update') void injectBridge();
 });
+
+/**
+ * Run bridge.js in every open tab of Dravr's app. A tab that refuses (still
+ * loading, or closed meanwhile) gets it from the manifest when it loads; a
+ * tab that already runs it keeps its one copy (bridge.js guards against a
+ * second run).
+ */
+async function injectBridge() {
+  let tabs;
+  try {
+    tabs = await api.tabs.query({ url: `${DRAVR_ORIGIN}/*` });
+  } catch {
+    return;
+  }
+  await Promise.all(
+    tabs.map((tab) =>
+      api.scripting.executeScript({ target: { tabId: tab.id }, files: ['bridge.js'] }).catch(() => {}),
+    ),
+  );
+}
 
 /**
  * bridge.js, the content script on app.dravr.ai, opens a port for the page

@@ -59,6 +59,24 @@ function fakeChrome({ stored = ACCEPTED } = {}) {
       remove: async (id) => {
         chrome.tabs.removed.push(id);
       },
+      /** The tabs open now, which `query` filters by its URL pattern's origin. */
+      open: [],
+      queried: [],
+      query: async (filter) => {
+        chrome.tabs.queried.push(filter);
+        const origin = new URL(filter.url.replace(/\*$/, '')).origin;
+        return chrome.tabs.open.filter((tab) => new URL(tab.url).origin === origin);
+      },
+    },
+    scripting: {
+      injected: [],
+      /** Tab ids whose injection the browser refuses (a tab still loading, or closed). */
+      refuse: new Set(),
+      executeScript: async (injection) => {
+        chrome.scripting.injected.push(injection);
+        if (chrome.scripting.refuse.has(injection.target.tabId)) throw new Error('Cannot access contents of the page');
+        return [];
+      },
     },
     cookies: {
       jar: [],
@@ -211,6 +229,51 @@ describe('the service worker', () => {
     expect(chrome.tabs.created).toEqual([]);
     chrome.runtime.onInstalled.fire({ reason: 'install' });
     expect(chrome.tabs.created).toEqual([NOTICE_URL]);
+  });
+
+  // The athlete who adds it from a failed sign-in comes back to a Dravr tab
+  // that was open before the install: bridge.js must reach it there.
+  for (const reason of ['install', 'update']) {
+    it(`brings bridge.js into every open app.dravr.ai tab on ${reason}`, async () => {
+      chrome.tabs.open = [
+        { id: 3, url: 'https://app.dravr.ai/settings' },
+        { id: 4, url: 'https://app.dravr.ai/' },
+      ];
+      chrome.runtime.onInstalled.fire({ reason });
+      await flush();
+
+      expect(chrome.tabs.queried).toEqual([{ url: 'https://app.dravr.ai/*' }]);
+      expect(chrome.scripting.injected).toEqual([
+        { target: { tabId: 3 }, files: ['bridge.js'] },
+        { target: { tabId: 4 }, files: ['bridge.js'] },
+      ]);
+    });
+  }
+
+  it('injects nothing when the browser starts or updates itself', async () => {
+    chrome.tabs.open = [{ id: 3, url: 'https://app.dravr.ai/settings' }];
+    chrome.runtime.onInstalled.fire({ reason: 'chrome_update' });
+    await flush();
+    expect(chrome.scripting.injected).toEqual([]);
+  });
+
+  it('carries on to the other tabs when one refuses the script, and survives a failed tab query', async () => {
+    chrome.tabs.open = [
+      { id: 3, url: 'https://app.dravr.ai/settings' },
+      { id: 4, url: 'https://app.dravr.ai/' },
+    ];
+    chrome.scripting.refuse = new Set([3]);
+    chrome.runtime.onInstalled.fire({ reason: 'update' });
+    await flush();
+    expect(chrome.scripting.injected.map((call) => call.target.tabId)).toEqual([3, 4]);
+
+    chrome.scripting.injected = [];
+    chrome.tabs.query = async () => {
+      throw new Error('no tabs');
+    };
+    chrome.runtime.onInstalled.fire({ reason: 'update' });
+    await flush();
+    expect(chrome.scripting.injected).toEqual([]);
   });
 
   it('stops watching the tab when the page goes away', async () => {

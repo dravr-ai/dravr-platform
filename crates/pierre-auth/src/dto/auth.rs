@@ -9,7 +9,6 @@
 //! This module contains all DTOs (Data Transfer Objects) used by the authentication
 //! routes for serialization and deserialization of API requests and responses.
 
-use crate::connect_order::ConnectOrder;
 use pierre_core::models::{DelegationStatus, ProviderAccountRole, TenantId, UserStatus};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -498,9 +497,6 @@ pub struct OAuth2TokenRequest {
     pub app_attest_attestation: Option<String>,
     /// An assertion by the registered key, on every later sign-in
     pub app_attest_assertion: Option<String>,
-    /// The Android app's Play Integrity token, requested over the SHA-256 of
-    /// the code (carnet#810); never beside the App Attest fields
-    pub play_integrity_token: Option<SecretString>,
 }
 
 impl fmt::Debug for OAuth2TokenRequest {
@@ -519,7 +515,6 @@ impl fmt::Debug for OAuth2TokenRequest {
             .field("app_attest_key_id", &self.app_attest_key_id)
             .field("app_attest_attestation", &self.app_attest_attestation)
             .field("app_attest_assertion", &self.app_attest_assertion)
-            .field("play_integrity_token", &self.play_integrity_token)
             .finish()
     }
 }
@@ -679,8 +674,9 @@ pub struct ProviderStatus {
     pub capabilities: Vec<String>,
     /// For a user-facing provider with more than one auth backend (Strava and
     /// Garmin can each be served by their OAuth API or by the mirror), the
-    /// backend a NEW connection should use: `"oauth"` while seats remain,
-    /// otherwise `"mirror"`. `None` for single-backend providers.
+    /// backend a NEW connection should use: `"oauth"` only under the admin's
+    /// `oauth_first` order while a seat remains, otherwise `"mirror"`; a
+    /// reconnect is always `"mirror"`. `None` for single-backend providers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recommended_backend: Option<String>,
     /// Remaining OAuth seats for this provider when it is seat-limited
@@ -688,18 +684,6 @@ pub struct ProviderStatus {
     /// providers without a seat cap.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seats_left: Option<u32>,
-    /// The admin's connect order of this card's provider.
-    ///
-    /// Carried by a card that signs in with the provider account (`sciotte`,
-    /// `sciotte_garmin`, `sciotte_trainingpeaks`, `sciotte_coros`), on
-    /// connect, reconnect and history import alike: `"extension_first"`
-    /// (the default — a web client
-    /// with the Dravr sign-in extension installed starts it before the
-    /// credentials form), `"sign_in_first"` (the credentials form first, the
-    /// extension offered beside it) or `"oauth_first"`. `None` for every
-    /// other card.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub connect_order: Option<ConnectOrder>,
     /// Whether connecting this provider first needs the account to accept its
     /// exposure notice — TrainingPeaks, until the current notice version is
     /// accepted. The client shows the notice with a required checkbox before

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Advances the caller's read marker on the open thread and zeroes its row's unread count optimistically
-// ABOUTME: Fires when a thread with unread rows opens and whenever its newest message changes while the tab is visible
+// ABOUTME: Fires when a thread with unread rows opens and whenever its newest message, or a room thread's newest room entry, changes while visible
 
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -35,10 +35,18 @@ function documentVisible(): boolean {
  * `latestMessageId` is the newest persisted row of the thread — the caller
  * leaves the optimistic user row it appends during a turn out of it, since
  * that row has no server id to mark up to.
+ *
+ * A room thread also shows the room's entries, which never land in the
+ * reader's own conversation: `latestRoomEntryId`, the newest one on screen,
+ * marks the thread read up to it each time it changes (carnet#1988), so a
+ * coach who read an athlete's words clears that athlete from the
+ * « Mes athlètes » badge. The server keeps whichever of the two marks is
+ * newer, so they never race.
  */
 export function useMarkConversationRead(
   conversationId: string | null,
   latestMessageId: string | null,
+  latestRoomEntryId: string | null = null,
 ): void {
   const queryClient = useQueryClient();
   const [visible, setVisible] = useState(documentVisible);
@@ -53,6 +61,9 @@ export function useMarkConversationRead(
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, []);
 
+  // The last `conversation:entry` pair marked from the room.
+  const lastMarkedEntry = useRef<string | null>(null);
+
   const { mutate } = useMutation({
     mutationFn: (id: string) => chatApi.markConversationRead(id),
     onMutate: (id) => {
@@ -64,6 +75,28 @@ export function useMarkConversationRead(
       void invalidateNotificationReads(queryClient);
     },
   });
+
+  const { mutate: markEntry } = useMutation({
+    mutationFn: ({ id, entryId }: { id: string; entryId: string }) =>
+      chatApi.markConversationRead(id, undefined, entryId),
+    onError: (_error, { id, entryId }) => {
+      // A failed mark retries on the next look at the room, not only on newer words.
+      if (lastMarkedEntry.current === `${id}:${entryId}`) lastMarkedEntry.current = null;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.chat.conversations() });
+      // The coach's badge counts room words past this very marker.
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.coachRoster.unread() });
+    },
+  });
+
+  useEffect(() => {
+    if (!conversationId || !latestRoomEntryId || !visible) return;
+    const key = `${conversationId}:${latestRoomEntryId}`;
+    if (lastMarkedEntry.current === key) return;
+    lastMarkedEntry.current = key;
+    markEntry({ id: conversationId, entryId: latestRoomEntryId });
+  }, [conversationId, latestRoomEntryId, visible, markEntry]);
 
   useEffect(() => {
     if (!conversationId) return;

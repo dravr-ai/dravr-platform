@@ -19,8 +19,8 @@
 //! it twice. A due date the athlete moves (a corrected sending date, a GDPR
 //! extension) clears both stamps, so the new date is reminded once again.
 //!
-//! The reminder goes to the app alone — the stored row and the device push —
-//! never to the athlete's linked chat channels, at `REMINDER_TIER`.
+//! The reminder goes to the app alone — the stored row — never to the
+//! athlete's linked chat channels, at `REMINDER_TIER`.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -203,7 +203,6 @@
     "backToSignIn": "Volver a iniciar sesión",
     "backToSignInTitle": "Volver a iniciar sesión",
     "backUpClaim": "¿Puedes respaldar esta afirmación con pruebas? «{{claim}}»",
-    "billing": "Facturación",
     "blockSaved": "Guardado",
     "blockSend": "Enviar",
     "brandApple": "Apple",
@@ -553,7 +552,6 @@
     "peerDataSharing": "Compartir datos entre pares",
     "pendingApprovalTitle": "Cuenta pendiente de aprobación",
     "personalRecord": "Récord personal",
-    "planAndUsage": "Plan y uso",
     "planCancelScheduled": "Tu plan está programado para cancelarse al final del periodo actual. Usa Gestionar suscripción para reanudarlo.",
     "planCompareBlurb": "Compara lo que incluye cada plan. Los límites mostrados son los que aplica la app.",
     "planInfoUnavailable": "Información del plan no disponible.",
@@ -1248,7 +1246,8 @@
       "fitness_score": "Una nota sobre tu puntuación de forma: el 26 de noviembre cambié la forma de calcularla. Ahora lee tus sesiones según tus propias zonas de frecuencia cardíaca (trabajo aeróbico 40 %, trabajo intenso 30 %) y cuántas sesiones haces en una semana (30 %), y compara el periodo con el anterior en lugar de darte un nivel. Necesita tu frecuencia cardíaca en reposo y tu frecuencia cardíaca máxima. Tu entrenamiento no cambió, solo la forma de puntuarlo.",
       "pace_zones": "Una nota sobre tus zonas de ritmo: desde el 23 de noviembre trazo cada límite de zona a partir de la curva de coste de oxígeno de Daniels. Tu rango fácil aparece ahora entre 15 y 50 segundos por kilómetro más rápido que antes, y tu rango de maratón se sitúa en torno a tu ritmo de maratón previsto. Tu forma de correr no cambió, solo la forma de trazar las zonas.",
       "training_load": "Una nota sobre tus cifras: el 21 de noviembre cambié la forma de calcular la carga de entrenamiento. Las salidas en bici cuentan ahora según la potencia normalizada, las sesiones con pulsómetro según tu reserva de frecuencia cardíaca y las carreras frente a tu ritmo umbral. Tu forma de fondo (CTL) puede haber subido o bajado de golpe en esa fecha. Tu entrenamiento no cambió, solo la forma de contarlo."
-    }
+    },
+    "outsideAppThreadReadOnly": "Este hilo pertenece a una app externa. Léelo aquí; responde desde esa app."
   },
   "coachHome": {
     "switch": {
@@ -2218,7 +2217,7 @@
     "unlinked": "Vínculo de {{platform}} terminado",
     "waitingFor": "Esperando la confirmación de {{member}}",
     "wellnessAppsGranted": "Comparte sueño, VFC, frecuencia cardiaca en reposo, peso, estado de forma y notas diarias",
-    "wellnessAppsHint": "{{coach}} los ve a través de Dravr y de las herramientas de IA que {{coach}} conecta a Dravr, venga de la app que venga. Al desactivarlo se termina ese acceso y solo se borra lo que Dravr sincronizó a través de la cuenta de {{platform}} de {{coach}}; lo que sincronizan tus propias apps se queda en tu cuenta. Tus notas diarias llegan a esas herramientas de IA solo mientras permitas los registros de salud íntima en Privacidad y datos.",
+    "wellnessAppsHint": "{{coach}} los ve a través de Dravr y de las herramientas de IA que {{coach}} conecta a Dravr, venga de la app que venga. Al desactivarlo se termina ese acceso y solo se borra lo que Dravr sincronizó a través de la cuenta de {{platform}} de {{coach}}; lo que sincronizan tus propias apps se queda en tu cuenta. Tus notas diarias nunca llegan a esas herramientas de IA.",
     "wellnessAppsLabel": "Dejar que {{coach}} vea tu sueño, VFC, frecuencia cardiaca en reposo, peso, estado de forma y notas diarias de tus apps conectadas",
     "wellnessAppsRevokeBody": "{{coach}} deja de ver tu sueño, VFC, frecuencia cardiaca en reposo, peso, estado de forma y notas diarias. Dravr borra lo que sincronizó a través de la cuenta de {{platform}} de {{coach}}; lo que sincronizan tus propias apps se queda en tu cuenta.",
     "wellnessReadOwnSource": "Los datos de bienestar llegan de su propia conexión con Garmin o WHOOP",
@@ -3574,8 +3573,7 @@
       "activity_any": "sesiones",
       "met": "Dijiste {1} × {2}. Hecho: {0}/{1}. 👏",
       "missed": "Dijiste {0} × {1} y no quedó registrado ninguno. ¿Qué se cruzó?",
-      "partial": "Dijiste {1} × {2}. Hiciste {0}. ¿Retomamos el ritmo esta semana?",
-      "push_title": "Tu compromiso de la semana"
+      "partial": "Dijiste {1} × {2}. Hiciste {0}. ¿Retomamos el ritmo esta semana?"
     },
     "connect": {
       "button": "Conectar mi cuenta",
@@ -3961,6 +3959,10 @@
       "reply": "Responder"
     },
     "channel_body": "🔔 {0}\n\n{1}",
+    "channel_link": {
+      "label": "Abrir en Dravr",
+      "line": "Abrir en Dravr: {0}"
+    },
     "collapsedSimilarN": "+{{count}} similares",
     "collapsedSimilarOne": "+{{count}} similar",
     "daysAgo": "hace {{count}} d",
@@ -5053,7 +5055,7 @@
         "t3Label": "Permitir que la IA lea mis registros de salud íntima (seguimiento del ciclo, salud mental y reproductiva)",
         "allowed": "Permitido. Tu agente lee estos registros desde ahora.",
         "withdrawn": "Retirado. Tu agente ya no lee estos registros.",
-        "t3Hint": "También permite que las apps de IA que conectas a Dravr, como Claude o ChatGPT, lean tus notas y la memoria de tu agente. Tu agente de Dravr y tu coach humano las leen en cualquier caso.",
+        "t3Hint": "Las apps de IA que conectas a Dravr, como Claude o ChatGPT, nunca leen tus notas, la memoria de tu agente ni tus registros de salud íntima, elijas lo que elijas aquí. Tu agente de Dravr y tu coach humano leen tus notas y la memoria de tu agente en cualquier caso.",
         "agentBlurb": "Tus registros de salud (tus respuestas al cuestionario médico, lesiones, resultados de laboratorio, historias clínicas, glucosa), tus registros de salud íntima (seguimiento del ciclo, salud mental y reproductiva), tus notas y la memoria de tu agente quedan cerrados para la IA, incluido tu agente de Dravr, hasta que los permitas aquí. Tu coach humano lee tus registros de salud solo si también los compartes en tu grupo, y nunca tus registros de salud íntima. Sigues viendo todo en la app. Retirar el permiso detiene el uso por la IA de inmediato.",
         "agentT2Label": "Permitir que mi agente de IA lea mis registros de salud (respuestas al cuestionario médico, lesiones, resultados de laboratorio, historias clínicas, glucosa)",
         "agentT3Label": "Permitir que la IA lea mis notas, la memoria de mi agente y mis registros de salud íntima (seguimiento del ciclo, salud mental y reproductiva)",
@@ -6323,7 +6325,6 @@
         "athletes_one": "{{count}} atleta",
         "athletes_other": "{{count}} atletas",
         "now": "Ahora",
-        "alerted": "Dolor, enfermedad o pausa · se te avisó al momento",
         "decisionsBy": "Tu decisión antes de las {{time}} · {{count}}",
         "decisions": "Tu decisión · {{count}}",
         "proposal": "Propuesta: {{proposed}} en lugar de {{planned}}",
@@ -6348,7 +6349,9 @@
         "notSharing": "No comparte contigo",
         "loadMore": "Mostrar más",
         "empty": "Todavía no tienes atletas en tus grupos.",
-        "loadFailed": "No se pudieron cargar tus atletas."
+        "loadFailed": "No se pudieron cargar tus atletas.",
+        "unread_one": "{{count}} atleta con mensajes sin leer",
+        "unread_other": "{{count}} atletas con mensajes sin leer"
       },
       "room": {
         "privateNote": "Solo tú lo ves · {{name}} no lo ve",

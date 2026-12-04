@@ -6,11 +6,11 @@
 
 //! Notification localization at dispatch time.
 //!
-//! An Expo push and a message on a linked chat channel are read once and
-//! cannot be re-rendered later, so the sentence they carry has to be right the
-//! first time. This gate resolves the recipient's stored locale and unit
-//! system and renders the event through [`NotificationTextRenderer`] before
-//! the pipeline persists and pushes.
+//! A message on a linked chat channel is read once and cannot be re-rendered
+//! later, so the sentence it carries has to be right the first time. This gate
+//! resolves the recipient's stored locale and unit system and renders the
+//! event through [`NotificationTextRenderer`] before the pipeline persists the
+//! row and the channel sink sends it.
 //!
 //! It hangs off the [`NotificationLocalizer`] SPI — like
 //! [`crate::notification_channel_sink::MessagingChannelSink`] hangs off the

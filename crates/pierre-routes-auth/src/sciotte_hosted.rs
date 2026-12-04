@@ -16,7 +16,18 @@
 //!   can call the existing `/api/providers/sciotte/*` API with
 //!   `Authorization: Bearer <session>` while the burned link signs in to nothing.
 //! - `GET /providers/signin/success` — confirmation page, auto-closes and can
-//!   deep-link back to the originating channel.
+//!   deep-link back to the originating channel. An OAuth the page fell back
+//!   to returns here, and one that did not connect shows the error page.
+//! - `POST /api/providers/signin/oauth-init` — the page's OAuth fallback: a
+//!   form POST carrying the page's sign-in session, never in a URL.
+//!
+//! A failed sign-in on the page offers the Dravr sign-in extension where the
+//! browser can run one (run it, or add it from its store), then the
+//! provider's OAuth where the provider has one and a seat is free, with the
+//! retry kept (carnet#1617). That OAuth start says the sign-in failed
+//! (`sign_in_blocked`), so a dead grant is authorized instead of being sent
+//! back here. This page is where every chat reconnect link and every dead
+//! grant's OAuth start lands, so none of them dead-ends on a failed sign-in.
 //!
 //! The paths name no backend, since the athlete reads them in the address bar
 //! (see [`pierre_middleware::provider_link_token::HOSTED_SIGNIN_PATH`]). The
@@ -27,15 +38,20 @@
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
+use axum::Form;
 use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_ERROR_INVALID_LINK, KEY_HOSTED_ERROR_LINK_ALREADY_OPENED,
-    KEY_HOSTED_ERROR_MISSING_TOKEN,
+    KEY_HOSTED_ERROR_MISSING_TOKEN, KEY_HOSTED_PICKER_OAUTH_RETRY,
 };
+use pierre_core::constants::oauth::providers as oauth_providers;
+use pierre_core::errors::AppError;
+use pierre_providers::registry::global_registry;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::connect_hosted::{oauth_fallback, start_hosted_oauth, HostedOAuthStart};
 use crate::hosted_page::{locale_for_claims, success_page_locale, PageStrings};
 use crate::oauth::compute_providers_status;
 use crate::sciotte_hosted_templates;
@@ -43,7 +59,8 @@ use crate::short_link::preferred_locale;
 use crate::AuthRoutesContext;
 use pierre_core::constants::oauth_providers::offered_at_connect;
 use pierre_middleware::provider_link_token::{
-    mint_signin_session_token, verify_link_token, ProviderLinkTokenClaims,
+    mint_signin_session_token, verify_link_token, verify_signin_session_token,
+    ProviderLinkTokenClaims,
 };
 use pierre_providers::backend_resolver;
 use pierre_providers::sciotte_provider::SciotteTarget;
@@ -74,6 +91,29 @@ pub(crate) struct HostedSuccessQuery {
     /// The locale the login page was written in, so this page reads in it too.
     ///
     /// Absent or unsupported, the page follows the browser's `Accept-Language`.
+    pub locale: Option<String>,
+    /// `"false"` when the OAuth the page fell back to returns here without
+    /// connecting; absent after a sign-in, and `"true"` after an OAuth that
+    /// connected.
+    pub success: Option<String>,
+}
+
+/// The hosted sign-in's OAuth fallback: a form POST to
+/// `/api/providers/signin/oauth-init` carrying the page's sign-in session in
+/// its body, never in a URL.
+#[derive(Debug, Deserialize)]
+pub(crate) struct SigninOAuthStartForm {
+    /// The sign-in session the page carries.
+    #[serde(default)]
+    pub token: Option<SecretString>,
+    /// The athlete ticked the provider's notice on the page.
+    #[serde(default)]
+    pub tos_consent: bool,
+    /// The offered consents the athlete ticked, comma-separated.
+    #[serde(default)]
+    pub consents: Option<String>,
+    /// The page's locale, so the page the consent returns to reads in it.
+    #[serde(default)]
     pub locale: Option<String>,
 }
 
@@ -185,46 +225,73 @@ pub(crate) async fn handle_sciotte_hosted_login_page(
     let backend = SciotteTarget::from_target_param(target).provider_name();
     let ids = (Uuid::parse_str(&claims.sub), Uuid::parse_str(&claims.tid));
     let strings = PageStrings::new(&resources.messaging_strings, locale);
-    let (consent_required, consents) = match ids {
+    let (consent_required, offer) = match ids {
         (Ok(user_id), Ok(tenant_id)) => (
             asks_for_notice(&resources.repos, tenant_id, user_id, backend).await,
-            pending_consents(&resources, user_id, tenant_id, strings.locale(), backend).await,
+            card_offer(&resources, user_id, tenant_id, strings.locale(), backend).await,
         ),
-        _ => (false, every_offered_box(backend)),
+        _ => (
+            false,
+            CardOffer {
+                consents: every_offered_box(backend),
+                oauth_fallback: false,
+            },
+        ),
     };
 
     Html(sciotte_hosted_templates::render_login_page(
         &strings,
-        &session,
-        target,
-        &claims.channel,
-        consent_required,
-        &consents,
+        &sciotte_hosted_templates::LoginPage {
+            link_token: &session,
+            target,
+            channel: &claims.channel,
+            consent_required,
+            consents: &offer.consents,
+            oauth_fallback: offer.oauth_fallback,
+        },
     ))
     .into_response()
 }
 
-/// The boxes a sign-in to `backend` still offers the athlete, by key.
+/// What the athlete's card for the page's provider offers the sign-in.
+struct CardOffer {
+    /// The boxes a sign-in still offers, by key.
+    consents: Vec<String>,
+    /// A failed sign-in may fall back to the provider's OAuth
+    /// ([`oauth_fallback`]).
+    oauth_fallback: bool,
+}
+
+/// What a sign-in to `backend` still offers the athlete.
 ///
 /// The `connect_consents` of the athlete's card for `backend`, as
 /// `/api/providers` serves it, so the page and the app ask the same boxes:
 /// none for a connected card (a reconnect asks nothing) or once every consent
-/// it offers is given (carnet#1953). Cards that cannot be read offer every box
-/// the connect offers.
-async fn pending_consents(
+/// it offers is given (carnet#1953); and whether the card's failed sign-in
+/// falls back to its OAuth, by the picker's own rule. Cards that cannot be
+/// read offer every box the connect offers and no OAuth.
+async fn card_offer(
     resources: &AuthRoutesContext,
     user_id: Uuid,
     tenant_id: Uuid,
     locale: &str,
     backend: &str,
-) -> Vec<String> {
+) -> CardOffer {
     match compute_providers_status(resources, user_id, Some(tenant_id), locale).await {
         Ok(status) => status
             .providers
             .into_iter()
             .find(|card| card.provider == backend)
-            .and_then(|card| card.connect_consents)
-            .map_or_default(|offer| offer.keys),
+            .map_or_else(
+                || CardOffer {
+                    consents: Vec::new(),
+                    oauth_fallback: false,
+                },
+                |card| CardOffer {
+                    oauth_fallback: oauth_fallback(&card),
+                    consents: card.connect_consents.map_or_default(|offer| offer.keys),
+                },
+            ),
         Err(e) => {
             warn!(
                 user_id = %user_id,
@@ -232,9 +299,74 @@ async fn pending_consents(
                 error = %e,
                 "Hosted sign-in: could not read the athlete's cards; offering every box"
             );
-            every_offered_box(backend)
+            CardOffer {
+                consents: every_offered_box(backend),
+                oauth_fallback: false,
+            }
         }
     }
+}
+
+/// The provider whose OAuth a hosted sign-in of `target` falls back to:
+/// Strava's or Garmin's; `None` for a provider with no OAuth Pierre can call.
+fn oauth_provider_of(target: &str) -> Option<&'static str> {
+    match backend_resolver::reconnect_target(target)? {
+        oauth_providers::STRAVA => Some(oauth_providers::STRAVA),
+        oauth_providers::GARMIN => Some(oauth_providers::GARMIN),
+        _ => None,
+    }
+}
+
+/// POST `/api/providers/signin/oauth-init` — the hosted sign-in's OAuth
+/// fallback, once its sign-in and the extension failed.
+///
+/// The page's sign-in session rides in the form body and is what authorizes
+/// the start: a cross-site form cannot hold it, and a link-token, burned by
+/// the page, is refused. It starts the OAuth of the provider the session was
+/// minted for, only one Pierre can call, as a sign-in fallback
+/// (`sign_in_blocked`) so a dead grant is authorized rather than sent back to
+/// the sign-in that failed. The consent returns to the sign-in's success
+/// page, which says so when it did not connect.
+pub(crate) async fn handle_signin_oauth_start(
+    State(resources): State<AuthRoutesContext>,
+    headers: HeaderMap,
+    Form(form): Form<SigninOAuthStartForm>,
+) -> Response {
+    let token = form.token.as_ref().map_or("", ExposeSecret::expose_secret);
+    let claims =
+        match verify_signin_session_token(token, &resources.admin_jwt_secret, LOGIN_TOKEN_PROVIDER)
+        {
+            Ok(claims) => claims,
+            Err(e) => {
+                warn!(error = %e, "Hosted sign-in: OAuth start without a live sign-in session");
+                return AppError::auth_invalid("This sign-in is no longer active").into_response();
+            }
+        };
+    let Some(provider) = oauth_provider_of(&claims.tgt) else {
+        return AppError::invalid_input("This provider connects only by signing in")
+            .into_response();
+    };
+    let locale = success_page_locale(form.locale.as_deref(), &headers).to_owned();
+    let return_url = format!(
+        "{}/providers/signin/success?channel={}&target={}&locale={}",
+        resources.config.base_url.trim_end_matches('/'),
+        urlencoding::encode(&claims.channel),
+        urlencoding::encode(provider),
+        urlencoding::encode(&locale),
+    );
+    start_hosted_oauth(
+        &resources,
+        &claims,
+        HostedOAuthStart {
+            provider,
+            tos_consent: form.tos_consent,
+            consents: form.consents.as_deref(),
+            sign_in_blocked: true,
+            return_url,
+            back_without_seat: false,
+        },
+    )
+    .await
 }
 
 /// Every box a connect to `backend` offers, by key.
@@ -252,6 +384,15 @@ pub(crate) async fn handle_sciotte_hosted_success_page(
     let target = query.target.as_deref().unwrap_or(DEFAULT_TARGET);
     let locale = success_page_locale(query.locale.as_deref(), &headers);
     let strings = PageStrings::new(&resources.messaging_strings, locale);
+    // The OAuth the sign-in fell back to came back without connecting.
+    if query.success.as_deref() == Some("false") {
+        let brand = backend_resolver::brand_name(&global_registry(), target).unwrap_or(target);
+        return Html(sciotte_hosted_templates::render_error_page(
+            &strings,
+            &strings.render(KEY_HOSTED_PICKER_OAUTH_RETRY, &[brand]),
+        ))
+        .into_response();
+    }
     Html(sciotte_hosted_templates::render_success_page(
         &strings, channel, target,
     ))

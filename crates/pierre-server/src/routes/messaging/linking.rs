@@ -81,8 +81,7 @@ impl fmt::Debug for LinkCallbackQuery {
 /// account (carnet#1580). The web app sends no body.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct LinkInitBody {
-    /// The app's channel-link callback: `dravr://messaging/link-callback`, or
-    /// its Expo Go form where the deployment allows Expo Go.
+    /// The app's channel-link callback: `dravr://messaging/link-callback`.
     pub app_return_uri: Option<String>,
 }
 

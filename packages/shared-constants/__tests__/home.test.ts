@@ -1,5 +1,5 @@
 // ABOUTME: Unit tests for the Home surface's shared declarations — its registry row, query keys and refetch delay
-// ABOUTME: Pins Home as the first destination on both platforms and the key shapes both clients cache under
+// ABOUTME: Pins Home as the first destination and the key shapes its reads cache under
 
 import { describe, it, expect } from 'vitest';
 import {
@@ -12,25 +12,21 @@ import {
   sportHasRoutes,
   sportIsOnFoot,
   sportTakesShoes,
-  surfacesFor,
   webNavLabels,
 } from '../src';
 
 describe('home surface', () => {
-  it('is declared on both platforms with a sidebar label', () => {
+  it('is declared with a route and a sidebar label', () => {
     const home = surfaceById('home');
     expect(home).toEqual({
       id: 'home',
       label: 'Home',
       web: 'home',
-      mobile: '/(app)/(tabs)/(home)',
       webNav: 'Home',
-      // Home holds the athlete's own conversation on web, so it renders what the
-      // chat does on both clients: the web-only consent switch aside (carnet#1955).
-      blocks: SURFACE_CAPABILITIES.web_chat.blocks.filter((kind) => kind !== 'ai_consent'),
+      // Home holds the athlete's own conversation, so it renders what the web
+      // chat does, the AI consent switch included.
+      blocks: SURFACE_CAPABILITIES.web_chat.blocks,
     });
-    expect(surfacesFor('web').some((surface) => surface.id === 'home')).toBe(true);
-    expect(surfacesFor('mobile').some((surface) => surface.id === 'home')).toBe(true);
   });
 
   it('comes first, because it is where an athlete lands', () => {

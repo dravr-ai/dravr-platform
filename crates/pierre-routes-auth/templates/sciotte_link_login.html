@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <!-- ABOUTME: Hosted credential sign-in (usr/pwd from Dravr) a chat link opens: credentials, two-step verification and the TrainingPeaks notice -->
+<!-- ABOUTME: A failed sign-in offers the Dravr sign-in extension, then the provider's OAuth where the page may fall back to it (carnet#1617) -->
 <!-- ABOUTME: Styled by the shared Boreal sheet the renderer injects; the script runs the login state machine -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Copyright (c) 2026 dravr.ai -->
@@ -106,17 +107,39 @@
             </div>
         </section>
 
+        <!-- Phase: the sign-in extension, after a failed sign-in on a
+             browser that can run it: run it when it answers, its store page
+             when it does not; the provider's OAuth beside it when the page
+             may fall back to it, and the retry (carnet#1617) -->
+        <section id="phase-extension" hidden>
+            <div class="status">
+                <div class="status-icon status-icon-error" aria-hidden="true">!</div>
+                <div><strong>{{t:hosted.common.loginFailed}}</strong></div>
+                <p id="extension-failure"></p>
+                <p id="extension-body"></p>
+            </div>
+            <div class="actions">
+                <button type="button" class="btn btn-primary btn-block" id="extension-run" hidden></button>
+                <a class="btn btn-primary btn-block" id="extension-install" target="_blank" rel="noopener noreferrer" hidden>{{t:hosted.common.installExtension}}</a>
+                <button type="button" class="btn btn-secondary btn-block" id="extension-installed" hidden>{{t:hosted.common.extensionInstalled}}</button>
+                <button type="button" class="btn btn-secondary btn-block" id="extension-oauth" hidden></button>
+                <button type="button" class="btn btn-tertiary btn-block" id="extension-retry">{{t:hosted.common.tryAgain}}</button>
+            </div>
+        </section>
+
         <!-- Phase: error -->
         <section id="phase-error" hidden>
             <div class="status">
                 <div class="status-icon status-icon-error" aria-hidden="true">!</div>
                 <div><strong>{{t:hosted.common.loginFailed}}</strong></div>
                 <p id="error-message"></p>
+                <button type="button" class="btn btn-primary" id="error-oauth" hidden></button>
                 <button type="button" class="btn btn-secondary" id="retry-btn">{{t:hosted.common.tryAgain}}</button>
             </div>
         </section>
     </main>
 
+    <script>{{SIGNIN_EXTENSION_SCRIPT}}</script>
     <script>
         (function () {
             'use strict';
@@ -137,10 +160,26 @@
                 loginChallengeReason: "{{LOGIN_CHALLENGE_REASON}}",
                 // `reason` of an `otp_required` answer to a refused code.
                 codeRejectedReason: "{{CODE_REJECTED_REASON}}",
+                // `details.reason` of a sign-in that could not complete for a
+                // reason that is not the athlete's credentials.
+                signInUnavailableReason: "{{SIGN_IN_UNAVAILABLE_REASON}}",
+                // A failed sign-in may fall back to the provider's OAuth (a
+                // provider with one, a seat free, not a history copy).
+                oauthFallback: {{OAUTH_FALLBACK}},
+                // Where the Dravr sign-in extension installs from, by browser.
+                extensionStoreUrls: {{EXTENSION_STORE_URLS}},
                 // The strings the script sets, in the athlete's locale.
                 strings: {{STRINGS_JSON}},
             };
             const S = CONFIG.strings;
+
+            // The sign-in extension, where this browser can run it (desktop
+            // Chrome, Edge or Firefox): its store, else null.
+            const EXT = window.DravrSigninExtension;
+            const extensionBrowser = EXT ? EXT.browserKind(navigator.userAgent) : null;
+            // The extension ran and failed on this page: it is not offered
+            // again, and the OAuth becomes the next step.
+            let extensionTried = false;
 
             // Each page load is one sign-in attempt, named on every step as
             // `attempt_id`. Leaving the page while the server holds it (a
@@ -185,11 +224,10 @@
             window.addEventListener('pageshow', (event) => {
                 if (!event.persisted || currentPhase !== 'takeover') return;
                 attemptId = mintAttemptId();
-                document.getElementById('error-message').textContent = failureText({ reason: CONFIG.loginChallengeReason });
-                showPhase('error');
+                showFailure({ reason: CONFIG.loginChallengeReason });
             });
 
-            const phases = ['credentials', 'logging-in', 'two-factor', 'waiting-approval', 'number-match', 'otp', 'success', 'error'];
+            const phases = ['credentials', 'logging-in', 'two-factor', 'waiting-approval', 'number-match', 'otp', 'extension', 'success', 'error'];
             function showPhase(name) {
                 currentPhase = name;
                 phases.forEach((p) => {
@@ -222,9 +260,135 @@
                 if (failure.reason === CONFIG.loginChallengeReason) return S.signInChallenged;
                 return S.signInUnavailable;
             }
+            // Every failed sign-in goes on to the next way in (carnet#1617):
+            // the sign-in extension where this browser can run it and it has
+            // not failed already, then the provider's OAuth where the page
+            // may fall back to it, the retry always kept. Where no extension
+            // can run, a sign-in that could not complete or met a challenge
+            // starts the OAuth at once. A dead link signs in to
+            // nothing, so it only says so.
             function showFailure(failure) {
-                document.getElementById('error-message').textContent = failureText(failure || {});
+                const f = failure || {};
+                const text = failureText(f);
+                if (f.status === 401) {
+                    showErrorPhase(text, false);
+                    return;
+                }
+                if (extensionBrowser && !extensionTried) {
+                    openExtensionStep(text);
+                    return;
+                }
+                if (CONFIG.oauthFallback && !extensionBrowser
+                    && (f.reason === CONFIG.signInUnavailableReason || f.reason === CONFIG.loginChallengeReason)) {
+                    startOAuthFallback();
+                    return;
+                }
+                showErrorPhase(text, CONFIG.oauthFallback);
+            }
+            function showErrorPhase(text, offerOAuth) {
+                document.getElementById('error-message').textContent = text;
+                const oauth = document.getElementById('error-oauth');
+                oauth.textContent = S.continueWithProvider;
+                oauth.hidden = !offerOAuth;
                 showPhase('error');
+            }
+
+            // The extension step: the failure, what the extension does, and
+            // its action once the page knows whether it is installed.
+            async function openExtensionStep(text) {
+                document.getElementById('extension-failure').textContent = text;
+                document.getElementById('extension-body').textContent = S.extensionStepBody;
+                document.getElementById('extension-run').textContent = S.signInOnProviderPage;
+                const oauth = document.getElementById('extension-oauth');
+                oauth.textContent = S.continueWithProvider;
+                oauth.hidden = !CONFIG.oauthFallback;
+                setExtensionAction(null);
+                showPhase('extension');
+                const version = await EXT.detect();
+                if (currentPhase === 'extension') setExtensionAction(version !== null);
+            }
+            // `installed`: run it; not installed: its store page and "I've
+            // added it"; null: neither yet, while the page asks.
+            function setExtensionAction(installed) {
+                const install = document.getElementById('extension-install');
+                install.href = CONFIG.extensionStoreUrls[extensionBrowser] || CONFIG.extensionStoreUrls.chrome;
+                document.getElementById('extension-run').hidden = installed !== true;
+                install.hidden = installed !== false;
+                document.getElementById('extension-installed').hidden = installed !== false;
+            }
+            // Asked again once the athlete added it: the extension reaches
+            // pages already open. The link was burned on this page's load,
+            // so the page is never reloaded to find it.
+            async function recheckExtension() {
+                const version = await EXT.detect();
+                if (currentPhase === 'extension' && version !== null) setExtensionAction(true);
+            }
+
+            // The provider's sign-in run in a tab of this browser by the
+            // extension; the session it hands over is stored as a credential
+            // sign-in's, with the notice and the boxes the form took.
+            async function runExtension() {
+                clearError();
+                showPhase('logging-in');
+                setLoggingInStatus(S.connectingTo);
+                try {
+                    const resp = await fetch('/api/providers/browser-signin', {
+                        headers: { 'Authorization': 'Bearer ' + CONFIG.token },
+                    });
+                    if (!resp.ok) {
+                        const err = new Error('browser sign-in catalogue refused');
+                        err.failure = { status: resp.status };
+                        throw err;
+                    }
+                    const catalogue = await resp.json();
+                    const entry = (catalogue.providers || []).find((e) => e.provider === CONFIG.target);
+                    if (!entry) throw new Error('no browser sign-in for ' + CONFIG.target);
+                    const cookies = await EXT.signIn(entry);
+                    const consent = document.getElementById('tos-consent');
+                    const data = await callApi('/api/providers/browser-signin/' + encodeURIComponent(CONFIG.target), {
+                        cookies: cookies,
+                        tos_consent: CONFIG.consentRequired && consent.checked,
+                        consents: tickedConsents(),
+                    });
+                    handleLoginResponse(data);
+                } catch (err) {
+                    extensionTried = true;
+                    showFailure(err.failure);
+                }
+            }
+
+            // The provider's OAuth, as the sign-in's fallback: a full-page
+            // form POST carrying the page's sign-in session, never in a URL.
+            // The start knows the sign-in failed, so a dead grant is
+            // authorized rather than sent back here.
+            function startOAuthFallback() {
+                currentPhase = null;
+                const form = document.createElement('form');
+                form.method = 'post';
+                form.action = '/api/providers/signin/oauth-init';
+                const fields = { token: CONFIG.token, locale: document.documentElement.lang };
+                const consents = tickedConsents();
+                if (consents.length) fields.consents = consents.join(',');
+                Object.keys(fields).forEach((name) => {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = name;
+                    input.value = fields[name];
+                    form.appendChild(input);
+                });
+                document.body.appendChild(form);
+                form.submit();
+            }
+
+            // The offered boxes the athlete ticked (Garmin's AI use and
+            // workout transfer, or a relay's Garmin AI box) among those on
+            // screen; the sign-in goes on with none.
+            function tickedConsents() {
+                return Array.from(
+                    document.querySelectorAll(
+                        '.connect-consents:not([hidden]) .consent-option:not([hidden]) [data-consent-key]:checked',
+                    ),
+                ).map((box) => box.dataset.consentKey);
             }
 
             async function callApi(path, body) {
@@ -369,14 +533,7 @@
                         method: 'email',
                         target: CONFIG.target,
                         tos_consent: CONFIG.consentRequired && consent.checked,
-                        // The offered boxes the athlete ticked (Garmin's AI use
-                        // and workout transfer, or a relay's Garmin AI box)
-                        // among those on screen; the sign-in goes on with none.
-                        consents: Array.from(
-                            document.querySelectorAll(
-                                '.connect-consents:not([hidden]) .consent-option:not([hidden]) [data-consent-key]:checked',
-                            ),
-                        ).map((box) => box.dataset.consentKey),
+                        consents: tickedConsents(),
                     });
                     handleLoginResponse(data);
                 } catch (err) {
@@ -454,6 +611,11 @@
             document.getElementById('otp-form').addEventListener('submit', submitOtp);
             document.getElementById('retry-btn').addEventListener('click', retry);
             document.getElementById('tf-back').addEventListener('click', retry);
+            document.getElementById('extension-retry').addEventListener('click', retry);
+            document.getElementById('extension-run').addEventListener('click', runExtension);
+            document.getElementById('extension-installed').addEventListener('click', recheckExtension);
+            document.getElementById('extension-oauth').addEventListener('click', startOAuthFallback);
+            document.getElementById('error-oauth').addEventListener('click', startOAuthFallback);
         })();
     </script>
 </body>

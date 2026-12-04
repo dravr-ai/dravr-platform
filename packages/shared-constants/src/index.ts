@@ -106,19 +106,17 @@ export {
 } from './mentions';
 export type { MentionDraft, MentionCandidate } from './mentions';
 
-// User-facing surface registry (what the product offers, and where per platform)
-export { USER_SURFACES, surfaceById, surfacesFor, webNavLabels } from './surfaces';
-export type { DestinationRoutes, UserSurface } from './surfaces';
+// User-facing surface registry (what the web app offers, and at which route)
+export { USER_SURFACES, surfaceById, webNavLabels } from './surfaces';
+export type { UserSurface } from './surfaces';
 
 // Settings menu grouping (which panes, in what order, holding what)
 export {
   SETTINGS_PANES,
   ADMIN_HIDDEN_PANES,
-  settingsPanesFor,
   settingsPane,
   settingsPaneSections,
   settingsPaneWebRoute,
-  settingsSectionScreen,
   HELP_URL,
   LEGAL_URL,
   ANALYTICS_POLICY_URL,
@@ -145,17 +143,12 @@ export type {
 
 // Notification → destination, resolved once for both platforms.
 export {
-  MOBILE_DATA_ACCESS_REQUEST_PARAM,
-  MOBILE_THREAD_INFO_GROUP,
-  MOBILE_THREAD_INFO_PARAM,
-  MOBILE_THREAD_PATHNAME,
   WEB_DATA_ACCESS_SUBVIEW,
   WEB_THREAD_INFO_SUBVIEW,
   resolveNotificationDestination,
   webNotificationRoute,
-  mobileNotificationTarget,
 } from './notification-routing';
-export type { NotificationDestination, NotificationNavTarget } from './notification-routing';
+export type { NotificationDestination } from './notification-routing';
 
 // Memory fact kinds (the server's FactKind wire values and their label keys)
 export { MEMORY_KIND_LABEL_KEY, memoryFactCountLabel } from './memory';
@@ -184,7 +177,6 @@ export {
 export {
   AGENT_CONSENT_PROMPT_KEYS,
   AI_CONSENT_KEYS,
-  CONNECT_CONSENTS,
   GARMIN_AI_CONSENT,
   GARMIN_CONSENT_KEYS,
   GARMIN_PRIVACY_URL,
@@ -212,7 +204,6 @@ export {
   cardHistoryState,
   connectConsentBoxes,
   connectConsentCopy,
-  connectConsentsFor,
   intervalsConnectPath,
   intervalsKeyReplacesAuthorization,
   loginIdentifierField,
@@ -239,8 +230,8 @@ export type {
 } from './providers';
 
 // What a provider card offers — its connect or reconnect, the sign-in its
-// history needs, where a refused grant goes, and the OAuth a failed sign-in
-// falls back to
+// history needs, where a refused grant goes, and what a failed sign-in moves
+// on to: the sign-in extension's step, then the OAuth
 export {
   OAUTH_NO_SEAT,
   SIGN_IN_UNAVAILABLE,
@@ -251,10 +242,11 @@ export {
   oauthFallbackTarget,
   refusalReloadsCards,
   refusalReturnsToCard,
+  signInExtensionStep,
   signInFallsBackToOAuth,
-  signInStartsWithExtension,
+  signinExtensionBrowser,
 } from './connect-plan';
-export type { CardStatus, ConnectPlanCard } from './connect-plan';
+export type { CardStatus, ConnectPlanCard, SignInExtensionStep, SigninExtensionBrowser } from './connect-plan';
 
 // React Query keys (for consistent cache key management)
 export { QUERY_KEYS } from './query-keys';

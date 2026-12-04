@@ -67,12 +67,14 @@ tier_requirements() {
             "Shared Package Tests|Lint shared packages" \
             "Shared Package Tests|Test shared packages" ;;
         # The local tier also runs the accessibility Playwright specs when browsers are
-        # installed; CI runs them in the Playwright job, so that job is required too.
+        # installed; CI runs them in the Playwright job's three shards, so every shard is required too.
         5) printf '%s\n' frontend-tests.yml \
             "Frontend Test Suite|Lint code" \
             "Frontend Test Suite|Type check" \
             "Frontend Test Suite|Run tests" \
-            "Playwright E2E Tests|Run Playwright E2E tests" ;;
+            "Playwright E2E Tests (1/3)|Run Playwright E2E tests" \
+            "Playwright E2E Tests (2/3)|Run Playwright E2E tests" \
+            "Playwright E2E Tests (3/3)|Run Playwright E2E tests" ;;
         6) printf '%s\n' server-e2e.yml \
             "SDK Test Suite|Build SDK bridge" \
             "SDK Test Suite|Run SDK unit tests" ;;

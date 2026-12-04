@@ -1,23 +1,18 @@
 {
   "name": "@pierre/api-client",
   "version": "0.1.0",
-  "description": "Shared API client for Pierre web and mobile frontends",
+  "description": "Shared API client for the Pierre web frontend",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": {
-      "react-native": "./src/index-mobile.ts",
       "import": "./src/index.ts",
       "types": "./src/index.ts"
     },
     "./adapters/web": {
       "import": "./src/adapters/web.ts",
       "types": "./src/adapters/web.ts"
-    },
-    "./adapters/mobile": {
-      "import": "./src/adapters/mobile.ts",
-      "types": "./src/adapters/mobile.ts"
     }
   },
   "sideEffects": false,

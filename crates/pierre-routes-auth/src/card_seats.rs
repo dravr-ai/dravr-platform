@@ -1,4 +1,4 @@
-// ABOUTME: The seats left on the server's Strava and Garmin OAuth clients, and each sign-in card's order, read once per list
+// ABOUTME: The seats left on the server's Strava and Garmin OAuth clients, and their connect orders, read once per list
 // ABOUTME: A new connection follows the admin's order and the seats; a reconnect always signs in through the mirror
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -13,33 +13,27 @@
 //! and the seats: a dead grant reconnects only through the hosted sign-in
 //! (carnet#1494). A count that fails, or a server with no client configured,
 //! reads as no seat left, so a connect is never sent into an OAuth flow that
-//! cannot finish.
-//!
-//! Every account sign-in card (Strava, Garmin, TrainingPeaks, COROS) also
-//! carries its provider's order itself (`connect_order`), so a web client
-//! with the sign-in extension installed knows whether to start it before the
-//! credentials form ([`ConnectOrder::ExtensionFirst`]).
+//! cannot finish. Under the default [`ConnectOrder::SignInFirst`] the client
+//! shows the credentials form first and, on any failure, the sign-in
+//! extension step and then the OAuth (carnet#1617).
 
 use tracing::debug;
 use uuid::Uuid;
 
 use crate::AuthRoutesContext;
-use pierre_auth::connect_order::{
-    connect_order, new_connection_through_oauth, ConnectOrder, DEFAULT_ORDER,
-};
+use pierre_auth::connect_order::{connect_order, new_connection_through_oauth, ConnectOrder};
 use pierre_auth::{garmin_seats, strava_pool};
-use pierre_core::constants::oauth::providers::{self as oauth_providers, MIRROR_PAIRS};
+use pierre_core::constants::oauth::providers as oauth_providers;
 use pierre_core::errors::AppResult;
 use pierre_core::models::TenantId;
 
 /// Seats left on each capped OAuth client, and the admin's connect order
-/// of every account sign-in card (carnet#1472).
+/// of its provider (carnet#1472).
 pub(crate) struct CardSeats {
     strava: u32,
     garmin: u32,
-    /// Each sign-in card's order, by card key: the mirror half of every
-    /// [`MIRROR_PAIRS`] entry (`sciotte`, `sciotte_garmin`, ...).
-    orders: [(&'static str, ConnectOrder); MIRROR_PAIRS.len()],
+    strava_order: ConnectOrder,
+    garmin_order: ConnectOrder,
 }
 
 impl CardSeats {
@@ -69,27 +63,12 @@ impl CardSeats {
             }
         };
         let settings = resources.repos.system_settings.as_ref();
-        let mut orders = MIRROR_PAIRS.map(|(_, card)| (card, DEFAULT_ORDER));
-        let slots = orders.iter_mut().zip(MIRROR_PAIRS);
-        for ((_, order), (provider, _)) in slots {
-            *order = connect_order(settings, provider).await;
-        }
         Self {
             strava,
             garmin,
-            orders,
+            strava_order: connect_order(settings, oauth_providers::STRAVA).await,
+            garmin_order: connect_order(settings, oauth_providers::GARMIN).await,
         }
-    }
-
-    /// The `connect_order` of `provider_name`'s card: its provider's order
-    /// for an account sign-in card (`sciotte`, `sciotte_garmin`,
-    /// `sciotte_trainingpeaks`, `sciotte_coros`), whether it connects,
-    /// reconnects or imports its history; `None` for any other card.
-    pub(crate) fn connect_order(&self, provider_name: &str) -> Option<ConnectOrder> {
-        self.orders
-            .iter()
-            .find(|(card, _)| *card == provider_name)
-            .map(|(_, order)| *order)
     }
 
     /// The `recommended_backend` and `seats_left` of `provider_name`'s card,
@@ -107,13 +86,10 @@ impl CardSeats {
         provider_name: &str,
         reconnect: bool,
     ) -> (Option<String>, Option<u32>) {
-        let left = match provider_name {
-            oauth_providers::SCIOTTE => self.strava,
-            oauth_providers::SCIOTTE_GARMIN => self.garmin,
+        let (left, order) = match provider_name {
+            oauth_providers::SCIOTTE => (self.strava, self.strava_order),
+            oauth_providers::SCIOTTE_GARMIN => (self.garmin, self.garmin_order),
             _ => return (None, None),
-        };
-        let Some(order) = self.connect_order(provider_name) else {
-            return (None, None);
         };
         let backend = if !reconnect && new_connection_through_oauth(order, left) {
             "oauth"
@@ -152,9 +128,10 @@ pub(crate) async fn require_garmin_seat(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_auth::connect_order::DEFAULT_ORDER;
 
-    /// Seats on the Strava and Garmin clients, Strava's and Garmin's orders,
-    /// and the default order on every other sign-in card.
+    /// Seats on the Strava and Garmin clients, and Strava's and Garmin's
+    /// orders.
     fn card_seats(
         strava: u32,
         garmin: u32,
@@ -164,15 +141,8 @@ mod tests {
         CardSeats {
             strava,
             garmin,
-            orders: [
-                (oauth_providers::SCIOTTE, strava_order),
-                (oauth_providers::SCIOTTE_GARMIN, garmin_order),
-                (
-                    oauth_providers::SCIOTTE_TRAININGPEAKS,
-                    ConnectOrder::ExtensionFirst,
-                ),
-                (oauth_providers::SCIOTTE_COROS, ConnectOrder::SignInFirst),
-            ],
+            strava_order,
+            garmin_order,
         }
     }
 
@@ -228,60 +198,40 @@ mod tests {
         );
     }
 
-    /// The extension-first order (the default) routes a new connection as
-    /// the sign-in-first order does: to the account sign-in, seats or not.
+    /// The default order signs a new connection in with the account, with
+    /// seats to spare or none.
     #[test]
-    fn an_extension_first_order_recommends_the_mirror_whatever_the_seats() {
-        let seats = card_seats(
-            5,
-            0,
-            ConnectOrder::ExtensionFirst,
-            ConnectOrder::ExtensionFirst,
-        );
+    fn the_default_order_recommends_the_mirror_whatever_the_seats() {
+        let seats = card_seats(5, 0, DEFAULT_ORDER, DEFAULT_ORDER);
         assert_eq!(
             seats.recommendation(oauth_providers::SCIOTTE, false),
             (Some("mirror".to_owned()), Some(5)),
-            "bug: an extension-first Strava card sends a new connection to the OAuth"
+            "bug: a Strava card under the default order sends a new connection to the OAuth"
         );
         assert_eq!(
             seats.recommendation(oauth_providers::SCIOTTE_GARMIN, false),
             (Some("mirror".to_owned()), Some(0)),
-            "bug: an extension-first Garmin card with a full pool"
+            "bug: a Garmin card under the default order with a full pool"
         );
     }
 
-    /// Every account sign-in card carries its own provider's order, and no
-    /// other card carries one.
+    /// Only the capped Strava and Garmin cards carry a recommendation: the
+    /// other account sign-in cards have no OAuth seat to count, and a card
+    /// with no account sign-in has no order.
     #[test]
-    fn every_sign_in_card_carries_its_own_order_and_no_other_card_does() {
-        let seats = card_seats(5, 5, ConnectOrder::OAuthFirst, ConnectOrder::ExtensionFirst);
-        for (card, expected) in [
-            (oauth_providers::SCIOTTE, ConnectOrder::OAuthFirst),
-            (
-                oauth_providers::SCIOTTE_GARMIN,
-                ConnectOrder::ExtensionFirst,
-            ),
-            (
-                oauth_providers::SCIOTTE_TRAININGPEAKS,
-                ConnectOrder::ExtensionFirst,
-            ),
-            (oauth_providers::SCIOTTE_COROS, ConnectOrder::SignInFirst),
-        ] {
-            assert_eq!(
-                seats.connect_order(card),
-                Some(expected),
-                "bug: the {card} card carries another order"
-            );
-        }
+    fn no_card_but_the_capped_sign_in_cards_carries_a_recommendation() {
+        let seats = card_seats(5, 5, ConnectOrder::OAuthFirst, ConnectOrder::OAuthFirst);
         for card in [
+            oauth_providers::SCIOTTE_TRAININGPEAKS,
+            oauth_providers::SCIOTTE_COROS,
             oauth_providers::WHOOP,
             oauth_providers::STRAVA,
             oauth_providers::GARMIN,
         ] {
             assert_eq!(
-                seats.connect_order(card),
-                None,
-                "bug: the {card} card, with no account sign-in of its own, carries an order"
+                seats.recommendation(card, false),
+                (None, None),
+                "bug: the {card} card, with no capped OAuth client, carries a recommendation"
             );
         }
     }

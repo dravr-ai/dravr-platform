@@ -49,7 +49,7 @@ async fn bootstrap_seeds_english_accounts() {
     assert_eq!(alice.locale, "en", "seeded demo users are English");
 }
 
-/// The visual-test accounts are the ones Playwright, Maestro and the manual demo walk
+/// The visual-test accounts are the ones Playwright and the manual demo walk
 /// sign in as. They come from the demo-data seeder, a different construction site from
 /// the bootstrap one, so they need their own assertion.
 #[tokio::test]

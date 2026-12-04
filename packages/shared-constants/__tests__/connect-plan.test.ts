@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Pins what every provider card offers — its connect or reconnect, and the sign-in its history needs — one case per row
-// ABOUTME: Every reconnect signs in (a dead grant's too), a refused Garmin grant retries on its card, no authorization names a sciotte_* key
+// ABOUTME: Every reconnect signs in (a dead grant's too), a refused Garmin grant retries on its card, no authorization names a sciotte_* key, a failed sign-in offers the extension before the OAuth
 
 import { describe, expect, it } from 'vitest';
 import type { HistoryState } from '@pierre/shared-types';
@@ -17,8 +17,9 @@ import {
   type ConnectPlanCard,
   SIGN_IN_UNAVAILABLE,
   oauthFallbackTarget,
+  signInExtensionStep,
   signInFallsBackToOAuth,
-  signInStartsWithExtension,
+  signinExtensionBrowser,
 } from '../src/connect-plan';
 
 const card = (overrides: Partial<ConnectPlanCard> & Pick<ConnectPlanCard, 'provider'>): ConnectPlanCard => ({
@@ -304,7 +305,7 @@ describe('the OAuth a failed sign-in falls back to (carnet#1477)', () => {
     expect(oauthFallbackTarget(card({ provider: 'sciotte', recommended_backend: 'mirror' }))).toBeNull();
   });
 
-  it('falls back on a sign-in that could not complete or met a challenge, never on any other refusal', () => {
+  it('moves on by itself on a sign-in that could not complete or met a challenge, never on any other refusal', () => {
     expect(signInFallsBackToOAuth(SIGN_IN_UNAVAILABLE)).toBe(true);
     expect(signInFallsBackToOAuth('login_challenge')).toBe(true);
     for (const reason of ['login_flow_expired', 'login_cancelled', 'no_seat', null, undefined]) {
@@ -313,18 +314,64 @@ describe('the OAuth a failed sign-in falls back to (carnet#1477)', () => {
   });
 });
 
-describe('signInStartsWithExtension — the extension, then the credentials, then the OAuth (carnet#1617)', () => {
-  it('puts the extension first under the default order, and under the OAuth kill switch once it signs in', () => {
-    expect(signInStartsWithExtension({ connect_order: 'extension_first' })).toBe(true);
-    expect(signInStartsWithExtension({ connect_order: 'oauth_first' })).toBe(true);
+// The user agents the browsers send, as of late 2026.
+const UA = {
+  chromeMac:
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  chromeWindows:
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  edge: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.70',
+  firefox: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0',
+  firefoxLinux: 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+  safari:
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+  opera:
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/115.0.0.0',
+  chromeAndroid:
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+  chromeIos:
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1',
+  firefoxAndroid: 'Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0',
+  safariIpad:
+    'Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+};
+
+describe('signinExtensionBrowser — the desktop browsers the extension can be added to (carnet#1617)', () => {
+  it('names desktop Chrome, Edge and Firefox', () => {
+    expect(signinExtensionBrowser(UA.chromeMac)).toBe('chrome');
+    expect(signinExtensionBrowser(UA.chromeWindows)).toBe('chrome');
+    expect(signinExtensionBrowser(UA.edge)).toBe('edge');
+    expect(signinExtensionBrowser(UA.firefox)).toBe('firefox');
+    expect(signinExtensionBrowser(UA.firefoxLinux)).toBe('firefox');
   });
 
-  it('shows the credentials first only when the admin chose it', () => {
-    expect(signInStartsWithExtension({ connect_order: 'sign_in_first' })).toBe(false);
-  });
-
-  it('reads a card that names no order, or no card, as the default', () => {
-    expect(signInStartsWithExtension({})).toBe(true);
-    expect(signInStartsWithExtension(undefined)).toBe(true);
+  it('names no browser on a phone or a tablet, in Safari, in Opera, or for an unknown agent', () => {
+    for (const agent of [UA.safari, UA.opera, UA.chromeAndroid, UA.chromeIos, UA.firefoxAndroid, UA.safariIpad, '']) {
+      expect(signinExtensionBrowser(agent)).toBeNull();
+    }
   });
 });
+
+describe('signInExtensionStep — a failed sign-in, then the extension, then the OAuth (JF 2026-12-03)', () => {
+  it('runs an installed extension not yet tried, whatever the browser', () => {
+    expect(signInExtensionStep({ installed: true, tried: false, browser: 'chrome' })).toBe('run');
+    // The mobile app's WebView sign-in: always there, in no browser.
+    expect(signInExtensionStep({ installed: true, tried: false, browser: null })).toBe('run');
+  });
+
+  it('offers its store where the browser can add it and it is absent', () => {
+    for (const browser of ['chrome', 'edge', 'firefox'] as const) {
+      expect(signInExtensionStep({ installed: false, tried: false, browser })).toBe('install');
+    }
+  });
+
+  it('offers no step in a browser that cannot have it', () => {
+    expect(signInExtensionStep({ installed: false, tried: false, browser: null })).toBeNull();
+  });
+
+  it('never offers the extension again once it was tried, so the OAuth comes next', () => {
+    expect(signInExtensionStep({ installed: true, tried: true, browser: 'chrome' })).toBeNull();
+    expect(signInExtensionStep({ installed: false, tried: true, browser: 'firefox' })).toBeNull();
+  });
+});
+

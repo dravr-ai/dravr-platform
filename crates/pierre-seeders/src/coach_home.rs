@@ -331,8 +331,8 @@ pub async fn run(
     Ok(())
 }
 
-/// The seeded coach's dev-fixture password, as pinned by the web e2e and the
-/// Maestro walk; never a real credential.
+/// The seeded coach's dev-fixture password, as pinned by the web e2e; never a
+/// real credential.
 const COACH_PASSWORD: &str = "CoachHome1234";
 
 /// The coach's account, created when a previous run has not. It is a plain

@@ -32,10 +32,6 @@ pub mod mobile_attestation;
 pub mod models;
 /// PKCE (RFC 7636) challenge and verifier checks
 mod pkce;
-/// Google Play Integrity: checking the verdict on the Android app's token
-pub mod play_integrity;
-/// Google Play Integrity: decoding the Android app's token at Google
-pub mod play_integrity_decoder;
 /// RFC 9126 pushed authorization requests: the `request_uri` and its lifetime
 pub mod pushed;
 /// Rate limiting for OAuth 2.0 endpoints

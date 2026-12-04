@@ -2,15 +2,15 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: Asserts web's settings tab table is derived from the shared pane declaration, not typed twice
-// ABOUTME: Web had ten panes and the phone one scroll, with nothing failing when the two disagreed
+// ABOUTME: Icons are the one per-pane thing typed here; ids, names, hints and grouping come from the declaration
 
 import { describe, it, expect } from 'vitest';
-import { SETTINGS_PANES, settingsPanesFor, settingsPaneSections } from '@pierre/shared-constants';
+import { SETTINGS_PANES, settingsPaneSections } from '@pierre/shared-constants';
 import { SETTINGS_TABS } from '../settingsTabs';
 
 describe('settings pane parity — web', () => {
-  it('lists exactly the panes the declaration serves web, in declaration order', () => {
-    const declared = settingsPanesFor('web');
+  it('lists exactly the declared panes, in declaration order', () => {
+    const declared = SETTINGS_PANES;
     expect(SETTINGS_TABS.map((tab) => tab.id)).toEqual(declared.map((pane) => pane.id));
     expect(SETTINGS_TABS.map((tab) => tab.nameKey)).toEqual(declared.map((pane) => pane.nameKey));
     expect(SETTINGS_TABS.map((tab) => tab.hintKey)).toEqual(declared.map((pane) => pane.hintKey));
@@ -30,16 +30,9 @@ describe('settings pane parity — web', () => {
     expect(SETTINGS_PANES.some((pane) => pane.nameKey === 'settingsTabs.ai')).toBe(false);
   });
 
-  it('has a mobile counterpart for every pane it serves', () => {
-    // The parity assertion in one direction; the mobile suite makes the same
-    // check against the same declaration from its own side.
-    const webOnly = settingsPanesFor('web').filter((pane) => pane.mobile === null);
-    expect(webOnly.map((pane) => pane.id)).toEqual([]);
-  });
-
-  it('groups Account and About the same way on both clients', () => {
-    // Usage stood alone on the phone and sat inside Account on web; MCP apps
-    // likewise. Both clients now render these two panes from this list.
+  it('groups Account and About as the declaration does', () => {
+    // The two panes that group several things render their sections from
+    // this list, in this order.
     expect([...settingsPaneSections('account')]).toEqual([
       'account-status',
       'usage',
@@ -53,7 +46,7 @@ describe('settings pane parity — web', () => {
   it('leaves a single-destination pane with no section list to disagree about', () => {
     // `holds` is only for panes that group several things. A pane with one
     // destination has nothing to order, and inventing a one-entry list for it
-    // would be data neither client reads.
+    // would be data nothing reads.
     const grouped = SETTINGS_PANES.filter((pane) => pane.holds !== undefined).map((pane) => pane.id);
     expect(grouped).toEqual(['about', 'account']);
   });

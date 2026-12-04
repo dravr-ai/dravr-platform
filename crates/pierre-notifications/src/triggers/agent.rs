@@ -98,9 +98,7 @@ pub async fn trigger_coach_digest(
     deliver_in_app(service, dispatch, PushTier::P1).await;
 }
 
-/// [`super::deliver`] to the app alone: the stored row and the device push, never
-/// a linked chat. The recipient's door still decides whether their phone is
-/// pushed.
+/// [`super::deliver`] to the app alone: the stored row, never a linked chat.
 async fn deliver_in_app(
     service: &NotificationService,
     mut dispatch: EventDispatch,

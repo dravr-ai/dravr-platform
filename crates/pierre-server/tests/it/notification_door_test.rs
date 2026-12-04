@@ -29,8 +29,7 @@ mod notification_door_tests {
     use pierre_mcp_server::routes::chat::ChatRoutes;
     use pierre_mcp_server::routes::check_in_answers::CheckInAnswerRoutes;
     use pierre_mcp_server::routes::messaging::MessagingRoutes;
-    use pierre_notifications::expo_push::ExpoPushService;
-    use pierre_notifications::models::{DeviceRegistrar, NotificationCategory};
+    use pierre_notifications::models::NotificationCategory;
     use pierre_notifications::{
         DispatchOutcome, DispatchRequest, EventDispatch, NotificationChannelSink,
         NotificationEvent, NotificationService, PushTier, RoomDelivery, TenantId as CommTenantId,
@@ -47,11 +46,6 @@ mod notification_door_tests {
     use crate::helpers::offline_channel::OfflineSendAdapters;
 
     const CHAT: i64 = -1_001_860;
-
-    /// An Expo API base nothing listens on: a push is attempted and fails
-    /// fast, so the outcome still tells a pushed notification from one that
-    /// was not, and nothing leaves the machine.
-    const NO_EXPO: &str = "http://127.0.0.1:9";
 
     /// A sink that records each delivery: it stands for one linked chat.
     #[derive(Default)]
@@ -83,7 +77,7 @@ mod notification_door_tests {
     }
 
     /// The facade the server builds, with the door gate over the fixture's
-    /// repositories, a recording chat sink and no real Expo.
+    /// repositories and a recording chat sink.
     fn door_service(e2e: &CommandE2e, sink: &Arc<RecordingSink>) -> NotificationService {
         let service = match e2e.resources.agent.database.backend() {
             DatabaseBackend::SQLite(db) => NotificationService::from_sqlite(db.pool().clone()),
@@ -93,7 +87,6 @@ mod notification_door_tests {
             }
         };
         service
-            .with_expo_push(ExpoPushService::with_api_base(NO_EXPO))
             .with_channel_sink(Arc::<RecordingSink>::clone(sink))
             .with_door_gate(Arc::new(DoorResolver::new(Arc::clone(
                 &e2e.resources.common.repos,
@@ -182,19 +175,25 @@ mod notification_door_tests {
         );
     }
 
-    /// Register a device Dravr's own app registered for `m`, under their tenant.
-    async fn register_app_device(service: &NotificationService, m: &Member) {
-        service
-            .upsert_device_token(
+    /// Whether `m`'s app door for a message in `room` is open now. Nothing
+    /// pushes a phone, so the door is read where the facade reads it; the
+    /// app's list holds the row whatever it says.
+    async fn app_door_open(e2e: &CommandE2e, m: &Member, room: NotificationRoom) -> bool {
+        DoorResolver::new(Arc::clone(&e2e.resources.common.repos))
+            .reach_at(
                 m.user_id,
-                CommTenantId(m.home_tenant.as_uuid()),
-                &format!("ExponentPushToken[{}]", m.user_id),
-                "ios",
-                Some("Phone"),
-                DeviceRegistrar::FirstParty,
+                m.home_tenant,
+                room,
+                DoorTopic::Message,
+                Timestamp::now(),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .app
+    }
+
+    fn stored(outcome: &DispatchOutcome) -> bool {
+        matches!(outcome, DispatchOutcome::PersistedNoDevices { .. })
     }
 
     fn agent_message(m: &Member) -> EventDispatch {
@@ -209,10 +208,6 @@ mod notification_door_tests {
             bypass_frequency_cap: true,
             transport_policy: TransportPolicy::AnyTransport,
         }
-    }
-
-    fn pushed(outcome: &DispatchOutcome) -> bool {
-        matches!(outcome, DispatchOutcome::Delivered { devices, .. } if *devices > 0)
     }
 
     async fn token_for(e2e: &CommandE2e, m: &Member) -> String {
@@ -310,7 +305,6 @@ mod notification_door_tests {
         connect(&e2e, &group, &coach).await;
         let sink = Arc::new(RecordingSink::default());
         let service = door_service(&e2e, &sink);
-        register_app_device(&service, &athlete).await;
         let room = RoomDelivery::message_in(NotificationRoom::Group(group.id));
 
         // 08:00 — nothing seen on the chat yet: both doors, as before doors.
@@ -318,7 +312,11 @@ mod notification_door_tests {
             .dispatch_event_in_room(&agent_message(&athlete), PushTier::P1, room)
             .await
             .unwrap();
-        assert!(pushed(&morning.outcome), "{:?}", morning.outcome);
+        assert!(stored(&morning.outcome), "{:?}", morning.outcome);
+        assert!(
+            app_door_open(&e2e, &athlete, room.room).await,
+            "the app door is open"
+        );
         assert_eq!(morning.channels, 1, "and the chat");
 
         // 09:00 — the athlete replies in the Telegram group.
@@ -348,13 +346,10 @@ mod notification_door_tests {
             .dispatch_event_in_room(&agent_message(&athlete), PushTier::P1, room)
             .await
             .unwrap();
+        assert!(stored(&after_reply.outcome), "{:?}", after_reply.outcome);
         assert!(
-            matches!(
-                after_reply.outcome,
-                DispatchOutcome::PersistedNoDevices { .. }
-            ),
-            "bug: the app is pushed while the athlete is reading on Telegram: {:?}",
-            after_reply.outcome
+            !app_door_open(&e2e, &athlete, room.room).await,
+            "bug: the app door is open while the athlete is reading on Telegram"
         );
         assert_eq!(sink.count(), sent_before + 1, "told once, on Telegram");
 
@@ -388,7 +383,6 @@ mod notification_door_tests {
         connect(&e2e, &group, &coach).await;
         let sink = Arc::new(RecordingSink::default());
         let service = door_service(&e2e, &sink);
-        register_app_device(&service, &athlete).await;
         let resolver = DoorResolver::new(Arc::clone(&e2e.resources.common.repos));
         let room = NotificationRoom::Group(group.id);
 
@@ -411,7 +405,7 @@ mod notification_door_tests {
             .await
             .unwrap();
         assert!(
-            pushed(&app.outcome) && app.channels == 0,
+            stored(&app.outcome) && app_door_open(&e2e, &athlete, room).await && app.channels == 0,
             "« Ici »: the app alone"
         );
 
@@ -434,7 +428,9 @@ mod notification_door_tests {
             .await
             .unwrap();
         assert!(
-            !pushed(&chat.outcome) && chat.channels == 1,
+            stored(&chat.outcome)
+                && !app_door_open(&e2e, &athlete, room).await
+                && chat.channels == 1,
             "« Telegram »: the chat alone, the row still in the app's list: {:?}",
             chat.outcome
         );
@@ -453,10 +449,7 @@ mod notification_door_tests {
             .await
             .unwrap();
         assert_eq!(posted.channels, 0, "the chat already said it");
-        assert!(
-            !pushed(&posted.outcome),
-            "and the chat door pushes no phone"
-        );
+        assert!(stored(&posted.outcome), "the row is in the app's list");
     }
 
     /// A check-in answered on Telegram does not come back in the app that day.

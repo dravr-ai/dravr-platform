@@ -115,11 +115,12 @@ pub(crate) const LIST_GROUPS_FOR_USER_SQL: &str = r"SELECT g.id, g.name, g.descr
               WHERE m.user_id = $1 AND m.left_at IS NULL AND g.is_active = TRUE
               ORDER BY g.updated_at DESC";
 
-/// Every active group a user is a live member of under tenant `$2`, each
-/// with the group row and the caller's role, most recently updated first.
-/// Groups are cross-tenant by design, so the tenant is the membership's
-/// (`coaching_group_members.tenant_id`, the tenant the member joined from):
-/// a membership the same account holds under another tenant stays out.
+/// Every active group a user is a live member of, each with the group row
+/// and the caller's role, most recently updated first.
+///
+/// Keyed by the member's own user id, with no tenant: every join path files
+/// the membership under its group's tenant, so the row's tenant is not the
+/// one the member acts in.
 pub(crate) const LIST_MEMBER_GROUPS_SQL: &str = concat!(
     "SELECT ",
     group_columns!("g."),
@@ -127,7 +128,7 @@ pub(crate) const LIST_MEMBER_GROUPS_SQL: &str = concat!(
               FROM coaching_groups g
               JOIN coaching_group_members m ON m.group_id = g.id
               WHERE m.user_id = $1 AND m.left_at IS NULL
-                AND m.tenant_id = $2 AND g.is_active = TRUE
+                AND g.is_active = TRUE
               ORDER BY g.updated_at DESC, g.id"
 );
 
@@ -163,6 +164,28 @@ pub(crate) const LIST_ATHLETES_COACHED_BY_SQL: &str = r"SELECT DISTINCT m.user_i
                 AND g.is_active = TRUE
                 AND m.left_at IS NULL
               ORDER BY m.user_id";
+
+/// Every active group in which one athlete shares their training with its
+/// human coach: a live membership that consents, in a group whose coach is
+/// someone else. Most recently updated first.
+///
+/// Keyed by the athlete's own user id and nothing else, so no tenant is
+/// named: a membership row is filed under the group's tenant, in which an
+/// athlete who came from another tenant holds no seat, and a read scoped to
+/// the athlete's tenants never meets it. Each row answers for the group it
+/// joins, whose own tenant the group columns carry.
+pub(crate) const LIST_GROUPS_SHARED_WITH_COACH_SQL: &str = concat!(
+    "SELECT ",
+    group_columns!("g."),
+    "
+              FROM coaching_groups g
+              JOIN coaching_group_members m ON m.group_id = g.id
+              WHERE m.user_id = $1 AND m.left_at IS NULL
+                AND m.coach_sharing_consent = TRUE
+                AND g.is_active = TRUE
+                AND g.coach_user_id IS NOT NULL AND g.coach_user_id <> $1
+              ORDER BY g.updated_at DESC, g.id"
+);
 
 /// Every group a user coaches, owns, or is a live member of, active or
 /// archived, across tenants: each group whose reach the user holds now or

@@ -232,8 +232,8 @@ describe('TakeoverViewer', () => {
   });
 
   it('offers the other way to connect when the window has one', async () => {
-    await streaming({ oauthOffered: true });
-    expect(screen.getByTestId('takeover-oauth-offer')).toHaveTextContent(
+    await streaming({ anotherWayOffered: true });
+    expect(screen.getByTestId('takeover-another-way')).toHaveTextContent(
       i18n.t('shell.sciotteTakeoverOAuthOffer', { provider: 'Garmin' }),
     );
   });
@@ -242,7 +242,7 @@ describe('TakeoverViewer', () => {
     const { socket, props } = await streaming();
     const outcome = { type: 'outcome', status_code: 200, body: { status: 'connected', provider: 'sciotte_garmin' } };
     act(() => socket.event(outcome));
-    expect(props.onOutcome).toHaveBeenCalledWith(outcome, {
+    expect(props.onOutcome).toHaveBeenCalledWith({
       kind: 'answer',
       data: { status: 'connected', provider: 'sciotte_garmin' },
     });

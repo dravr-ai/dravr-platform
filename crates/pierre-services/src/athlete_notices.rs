@@ -309,7 +309,7 @@ async fn tell_coaches_of_failed_push(
     push: &FailedPush<'_>,
     brand: &str,
 ) {
-    let coaches = sharing_coaches(repos, push.athlete, push.tenant).await;
+    let coaches = sharing_coaches(repos, push.athlete).await;
     if coaches.is_empty() {
         return;
     }

@@ -149,13 +149,17 @@ export function resolveChannelOrigin(
 // an A2A agent's. Mirrors the server's `refuse_outside_owned_thread`.
 const OUTSIDE_APP_CHANNELS: ReadonlySet<string> = new Set(['api', 'a2a']);
 
+/** The composer's notice on a thread an outside app owns: read it here, reply from that app. */
+export const OUTSIDE_APP_THREAD_READ_ONLY_KEY = 'chat.outsideAppThreadReadOnly';
+
 /**
  * Whether a thread belongs to an outside app, so Dravr's own apps read it but
  * never post on it (carnet#1966).
  *
  * A turn the app ran there would build its reply from the agent's memory and
  * store it where the outside app reads it; the server refuses the post
- * (`details.reason` `outside_app_thread`), and the composer is not offered.
+ * (`details.reason` `outside_app_thread`), and the composer is not offered:
+ * it says so instead ({@link OUTSIDE_APP_THREAD_READ_ONLY_KEY}).
  * `null` (no thread yet) is the app's own.
  *
  * @example

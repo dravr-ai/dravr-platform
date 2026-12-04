@@ -1,5 +1,5 @@
-// ABOUTME: Shared TypeScript types for push notification features
-// ABOUTME: Device tokens, preferences, notification feed, and category types
+// ABOUTME: Shared TypeScript types for notification features
+// ABOUTME: Preferences, notification feed, doors, and category types
 
 // ========== ENUMS ==========
 
@@ -10,41 +10,6 @@ export type NotificationCategory =
   | 'coach'
   | 'achievement'
   | 'system';
-
-/** Mobile device platform */
-export type DevicePlatform = 'ios' | 'android';
-
-// ========== DEVICE TOKEN TYPES ==========
-
-/** A registered device for push notifications */
-export interface DeviceToken {
-  /** Unique device token identifier */
-  id: string;
-  /** User who owns this device */
-  user_id: string;
-  /** Tenant scope for multi-tenant isolation */
-  tenant_id: string;
-  /** Expo push token string (e.g. ExponentPushToken[...]) */
-  expo_push_token: string;
-  /** Device platform (ios or android) */
-  platform: DevicePlatform;
-  /** Human-readable device name */
-  device_name: string | null;
-  /** Whether this token is active for receiving notifications */
-  active: boolean;
-  /** When the token was first registered (ISO 8601) */
-  created_at: string;
-}
-
-/** Request to register or update a device token */
-export interface RegisterDeviceTokenRequest {
-  /** Expo push token string */
-  expo_push_token: string;
-  /** Device platform */
-  platform: DevicePlatform;
-  /** Human-readable device name */
-  device_name?: string;
-}
 
 // ========== PREFERENCE TYPES ==========
 
@@ -189,7 +154,7 @@ export type NotificationDoor = 'app' | 'chat' | 'both';
 
 /** Where a message in a room reaches one person right now. */
 export interface NotificationDoorReach {
-  /** Their phone is pushed. The app's notification list holds the row either way. */
+  /** The app door is open. The app's notification list holds the row either way; no phone is pushed. */
   push: boolean;
   /** They are told on the chat app. */
   chat: boolean;
@@ -217,11 +182,6 @@ export interface MyNotificationDoor {
   app_quiet_until: string | null;
   /** Where a message in the room reaches the caller right now. */
   reach: NotificationDoorReach;
-  /**
-   * The platforms of the app's devices that receive the caller's pushes
-   * (`ios`, `android`); empty when the app door only fills the notification list.
-   */
-  app_devices: string[];
 }
 
 /** Body of `PUT /api/notifications/door` and `PUT /api/groups/:id/notification-door`. */

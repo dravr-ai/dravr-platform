@@ -4,6 +4,7 @@
 // ABOUTME: Whose composer the thread on screen has — an athlete's or its coach's — its placeholder, and when it is too unread to say
 // ABOUTME: Until it is known both clients show no placeholder, so a coach's room never flashes the athlete's "Message Dravr…"
 
+import { OUTSIDE_APP_THREAD_READ_ONLY_KEY } from './conversation';
 import { GROUP_ROOM_KEYS, PLAN_THREAD_KEYS } from './plan-draft';
 import type { Translate } from './text';
 
@@ -54,16 +55,23 @@ export interface ComposerVoice {
   roomName?: string | null;
   /** The composer's voice is not yet known (`composerVoicePending`). */
   pending: boolean;
+  /**
+   * The thread belongs to an outside app (`isOutsideAppThread`): read-only
+   * here, so the composer says where to reply instead of inviting a message.
+   */
+  outsideApp?: boolean;
 }
 
 /**
- * The composer's placeholder: a coach's plan thread names the athlete the
+ * The composer's placeholder: an outside app's thread says it is read here
+ * and answered from that app, a coach's plan thread names the athlete the
  * agent is asked about, a group's room names the group that reads what is
  * written there, for its coach and every member alike. `''` while the voice
  * is not yet known, so nothing is printed and then swapped; `null` in an
  * athlete's own thread, which keeps the app's own words.
  */
 export function coachComposerPlaceholder(t: Translate, voice: ComposerVoice): string | null {
+  if (voice.outsideApp === true) return t(OUTSIDE_APP_THREAD_READ_ONLY_KEY);
   if (voice.planSubjectName !== null) return t(PLAN_THREAD_KEYS.composerPlaceholder, { name: voice.planSubjectName });
   const room = voice.coachRoomName ?? voice.roomName ?? null;
   if (room !== null) return t(GROUP_ROOM_KEYS.composerPlaceholder, { group: room });

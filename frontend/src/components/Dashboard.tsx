@@ -240,6 +240,7 @@ import {
 } from "./activity/activityRoute";
 import { homeConversationRoute, parseHomeConversation } from "./home/homeRoute";
 import { CoachHomeSwitch } from "./coach-home/CoachHomeSwitch";
+import { useCoachUnread } from "../hooks/useCoachUnread";
 import {
   parseCoachHomeRoute,
   type CoachHomeRoute,
@@ -325,6 +326,10 @@ export default function Dashboard({
   // reachable from the conversation list (carnet#1529). Until the answer
   // reads, a coach keeps the switch: no nudge is taken on a guess.
   const coachSwitch = coachShaped && coachTrainsToo(onboardingStatus.data?.steps);
+  // Athletes who wrote in their room since the coach read it, served by the
+  // platform (carnet#1988): the switch badges « Mes athlètes » from Home's
+  // own side too. Only a coach with access has rooms to count.
+  const coachUnread = useCoachUnread(managesRoster && coachSwitch);
   // The « Plan » tab: the athlete's own plan (carnet#1843). Every athlete has
   // one, coached or not, and so does a coach who trains; a coach who does not
   // train has no training to plan, and the admin console is not the athlete
@@ -2145,6 +2150,7 @@ export default function Dashboard({
                         scope="me"
                         onChange={() => applyRoute("home")}
                         stretch={isMobile}
+                        unread={coachUnread}
                       />
                     </div>
                     <div className="min-h-0 flex-1">{personalHome}</div>

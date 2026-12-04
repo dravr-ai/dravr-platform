@@ -16,16 +16,23 @@
 //! - `GET /api/providers/browser-signin` is the service's
 //!   [`BrowserSigninCatalog`]: per provider the page to open, the URLs that
 //!   say the athlete is signed in and the domain of the session's cookies.
-//!   The service's provider configs are its one source.
+//!   The service's provider configs are its one source. Beside it,
+//!   `extension_store_urls` names where the extension installs from, by
+//!   browser ([`crate::signin_extension`]).
 //! - `POST /api/providers/browser-signin/{target}` takes the cookies. Only
 //!   cookies set under the provider's domain are accepted, and the session is
 //!   stored only once a read through it succeeds, then exactly as a credential
 //!   sign-in's ([`store_sciotte_session`]): its exposure notice first, the
 //!   connection, the notice, the warm-up.
 //!
-//! Both answer only the athlete's own session (web cookie or app bearer): a
-//! channel's link-token opens a hosted page, which runs no browser of the
-//! athlete's that this could read.
+//! Both answer the athlete's own session (web cookie or app bearer), and the
+//! session a hosted page signs in with: the hosted sign-in's or the connect
+//! picker's, which offer the extension after a failed sign-in, exactly as
+//! the credential login takes them ([`sciotte_caller::authenticate`]). A
+//! hand-over through a hosted page stores the session under the athlete the
+//! page's session names, for the provider it was minted for, and posts back
+//! to its conversation. A channel's link-token itself reaches neither: its
+//! page burned it.
 
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -35,18 +42,19 @@ use dravr_sciotte::client::ClientError;
 use dravr_sciotte::models::{AuthSession, CookieData};
 use dravr_sciotte::wire::{BrowserSignin, BrowserSigninCatalog};
 use dravr_tronc::dates::Timestamp;
-use pierre_core::errors::{AppError, ErrorCode};
+use pierre_core::errors::AppError;
 use pierre_providers::sciotte_error;
 use pierre_providers::sciotte_provider::SciotteTarget;
 use secrecy::{ExposeSecret, SecretString};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::connect_failure::{report_connect_failed, SignInFailure, SignInPath};
 use crate::sciotte::store_sciotte_session;
-use crate::sciotte_caller;
+use crate::sciotte_caller::{self, emit_provider_linked_webhook, require_link_target};
 use crate::sciotte_terms::require_provider_terms;
+use crate::signin_extension::{ExtensionStoreUrls, EXTENSION_STORE_URLS};
 use crate::AuthRoutesContext;
 
 /// The most cookies one hand-over may carry. A signed-in provider sets a few
@@ -92,19 +100,35 @@ pub(crate) struct BrowserSigninRequest {
     consents: Vec<String>,
 }
 
+/// Body of `GET /api/providers/browser-signin`: the service's catalog,
+/// unchanged at the top level (`providers`), and where the extension that
+/// runs it installs from.
+#[derive(Debug, Serialize)]
+pub(crate) struct BrowserSigninCatalogResponse {
+    /// The service's catalog: every provider signed in to from the browser
+    #[serde(flatten)]
+    catalog: BrowserSigninCatalog,
+    /// The extension's store listing, by browser
+    extension_store_urls: ExtensionStoreUrls,
+}
+
 /// `GET /api/providers/browser-signin`: how each provider is signed in to
-/// from the athlete's own browser, as the service serves it.
+/// from the athlete's own browser, as the service serves it, and where the
+/// extension installs from.
 pub(crate) async fn handle_browser_signin_catalog(
     State(resources): State<AuthRoutesContext>,
     headers: HeaderMap,
-) -> Result<Json<BrowserSigninCatalog>, AppError> {
-    own_session(&resources, &headers, None).await?;
+) -> Result<Json<BrowserSigninCatalogResponse>, AppError> {
+    sciotte_caller::authenticate(&resources, &headers, None).await?;
     let client = resources.provider_registry.require_sciotte_login_client()?;
     let catalog = client
         .browser_signin()
         .await
         .map_err(sciotte_error::to_app_error)?;
-    Ok(Json(catalog))
+    Ok(Json(BrowserSigninCatalogResponse {
+        catalog,
+        extension_store_urls: EXTENSION_STORE_URLS,
+    }))
 }
 
 /// `POST /api/providers/browser-signin/{target}`: store the session the
@@ -116,13 +140,18 @@ pub(crate) async fn handle_browser_signin(
     Path(target): Path<String>,
     Json(request): Json<BrowserSigninRequest>,
 ) -> Result<Response, AppError> {
-    let (user_id, tenant_id) = own_session(
+    // The athlete's own session, or the session a hosted page signs in with
+    // (never a channel's link-token); refused to an admin's support session.
+    let (user_id, tenant_id, link) = sciotte_caller::authenticate(
         &resources,
         &headers,
         Some("hand over a provider sign-in from the browser"),
     )
     .await?;
     let target = target_named(&target)?;
+    if let Some(link) = link.as_ref() {
+        require_link_target(link, target)?;
+    }
     require_provider_terms(
         &resources,
         user_id,
@@ -164,10 +193,21 @@ pub(crate) async fn handle_browser_signin(
         target.provider_name(),
     )
     .await;
-    if stored.is_err() {
-        report(SignInFailure::System);
+    match stored {
+        Ok(connected) => {
+            // Announced once the session is stored, as a credential sign-in
+            // from the same hosted page is.
+            if let Some(link) = link.as_ref() {
+                emit_provider_linked_webhook(user_id, tenant_id, target.provider_name(), link)
+                    .await;
+            }
+            Ok(connected)
+        }
+        Err(error) => {
+            report(SignInFailure::System);
+            Err(error)
+        }
     }
-    stored
 }
 
 /// The session the athlete's browser handed over, once the provider accepted
@@ -184,24 +224,6 @@ async fn handed_over_session(
     let session = session_of(cookies, &entry.cookie_domain).map_err(system)?;
     verify_session(resources, &session, target).await?;
     Ok(session)
-}
-
-/// The athlete's own session, never a channel's link-token; refused to an
-/// admin's support session when `connecting` names a sign-in.
-async fn own_session(
-    resources: &AuthRoutesContext,
-    headers: &HeaderMap,
-    connecting: Option<&str>,
-) -> Result<(Uuid, Uuid), AppError> {
-    let (user_id, tenant_id, link) =
-        sciotte_caller::authenticate(resources, headers, connecting).await?;
-    if link.is_some() {
-        return Err(AppError::new(
-            ErrorCode::PermissionDenied,
-            "A sign-in from your browser needs you signed in to Dravr itself",
-        ));
-    }
-    Ok((user_id, tenant_id))
 }
 
 /// The provider `target` names, refusing any other: unlike a sign-in's

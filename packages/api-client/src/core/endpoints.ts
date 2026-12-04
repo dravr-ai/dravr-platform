@@ -135,6 +135,8 @@ export const ENDPOINTS = {
     BRIEF: '/api/coach/brief',
     /** The coach opened one athlete's detail */
     BRIEF_OPENED: '/api/coach/brief/opened',
+    /** The athletes whose words in their room the coach has not read: the « Mes athlètes » badge */
+    UNREAD: '/api/coach/unread',
   },
 
   // ==================== ROUTINES ====================
@@ -184,8 +186,6 @@ export const ENDPOINTS = {
     /** Launch OAuth: 302s the browser to the provider. Open a popup directly on
      *  this — fetching the URL first leaves the popup blank for the round trip. */
     AUTHORIZE: (provider: string) => `/api/oauth/authorize/${provider}`,
-    /** Initialize mobile OAuth flow (native app: hands the URL to an in-app browser) */
-    MOBILE_INIT: (provider: string) => `/api/oauth/mobile/init/${provider}`,
     /** Disconnect provider (revoke tokens) */
     DISCONNECT: (provider: string) => `/api/oauth/providers/${provider}/disconnect`,
     /** List the caller's connected MCP OAuth apps (approved on the consent screen) */
@@ -256,10 +256,6 @@ export const ENDPOINTS = {
     READ: (id: string) => `/api/notifications/${id}/read`,
     /** Delete a notification */
     DELETE: (id: string) => `/api/notifications/${id}`,
-    /** Register device tokens */
-    DEVICES: '/api/notifications/device',
-    /** Deactivate a specific device token */
-    DEVICE: (id: string) => `/api/notifications/device/${id}`,
     /** Get/update notification preferences */
     PREFERENCES: '/api/notifications/preferences',
   },
@@ -424,7 +420,7 @@ export const ENDPOINTS = {
     PARQ: '/api/me/parq',
     /** About-you onboarding answers — North Star, primary sport, goal */
     ABOUT_YOU: '/api/me/about-you',
-    /** Onboarding status — cheap self-read used by web + mobile to gate routing right after login */
+    /** Onboarding status — cheap self-read the web uses to gate routing right after login */
     ONBOARDING_STATUS: '/api/me/onboarding-status',
     /** Durable per-step onboarding progress — clients PUT a step's status as it completes */
     ONBOARDING_STEP: (stepId: string) => `/api/me/onboarding/steps/${encodeURIComponent(stepId)}`,

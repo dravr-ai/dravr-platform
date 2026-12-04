@@ -12,7 +12,6 @@ import type {
 
 const STORAGE_KEYS = {
   TOKEN: 'pierre_auth_token',
-  REFRESH_TOKEN: 'pierre_refresh_token',
   CSRF_TOKEN: 'pierre_csrf_token',
   USER: 'pierre_user',
 } as const;
@@ -67,15 +66,6 @@ function createWebAuthStorage(): AuthStorage {
 
     async setUser<T>(user: T): Promise<void> {
       localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
-    },
-
-    // Refresh token is no-op — session restore uses httpOnly cookie
-    async getRefreshToken(): Promise<string | null> {
-      return null;
-    },
-
-    async setRefreshToken(): Promise<void> {
-      // No-op: refresh handled via httpOnly cookie session
     },
 
     async clear(): Promise<void> {

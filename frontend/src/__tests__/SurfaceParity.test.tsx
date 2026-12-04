@@ -5,22 +5,18 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, act, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReplyBlock } from '@pierre/shared-types';
-import { SURFACE_CAPABILITIES, USER_SURFACES, surfacesFor } from '@pierre/shared-constants';
+import { SURFACE_CAPABILITIES, USER_SURFACES } from '@pierre/shared-constants';
 import Dashboard from '../components/Dashboard';
 import MessageItem from '../components/chat/MessageItem';
 import { ToastProvider } from '../components/ui';
 import type { Message } from '../components/chat/types';
 
 /**
- * Mobile has had this test since the registry existed. Web never did — a grep
- * for `USER_SURFACES` found consumers in the package barrel and the mobile test
- * and nowhere else, so the registry's `web` column was enforced by nobody and a
- * route could be declared here, linked from a notification, and simply not
- * exist.
+ * Without this test the registry's routes were enforced by nobody: a route
+ * could be declared, linked from a notification, and simply not exist.
  *
- * Like the mobile one, this is not a diff between the two clients. It checks
- * one client against the single registry: adding a surface means editing the
- * registry first, and this says whether web has caught up.
+ * It checks the app against the single registry: adding a surface means
+ * editing the registry first, and this says whether the app has caught up.
  *
  * It mounts the Dashboard at each route and the renderer on each block. A
  * search of their source for `activeTab === '<route>'` and `case '<kind>':`
@@ -66,7 +62,7 @@ vi.mock('../components/notifications/NotificationsPanel', () => ({
 vi.mock('../components/BillingPage', () => ({ default: () => <div data-testid="surface-usage" /> }));
 vi.mock('../components/UserManagement', () => ({ default: () => <div data-testid="surface-users" /> }));
 
-// Usage is the registry's one build-gated row (its `why` says so): the gate
+// Usage is the registry's one build-gated row (on BILLING_ENABLED): the gate
 // ships false, and the surface must exist behind it for the day it opens. The
 // registry is checked whole with the gate open; the closed state has its own
 // test below. Which state a build ships in is not decided here: this mock
@@ -254,8 +250,6 @@ const BLOCK_CASES: Record<string, { blocks: ReplyBlock[]; shows: () => void }> =
 };
 
 describe('surface parity — web', () => {
-  const webSurfaces = surfacesFor('web');
-
   beforeEach(() => {
     vi.clearAllMocks();
     gate.billing = true;
@@ -268,7 +262,7 @@ describe('surface parity — web', () => {
     // management moved into the group's own chat thread — each one surface
     // fewer by decision. It dropped to 6 when the settings destinations left
     // this registry for SETTINGS_PANES, their one declaration.
-    expect(webSurfaces.length).toBeGreaterThanOrEqual(6);
+    expect(USER_SURFACES.length).toBeGreaterThanOrEqual(6);
   });
 
   it('no longer declares the retired Groups surface', () => {
@@ -278,7 +272,7 @@ describe('surface parity — web', () => {
     expect(USER_SURFACES.find((s) => s.id === 'groups')).toBeUndefined();
   });
 
-  it.each(webSurfaces.map((s) => [s.id, s.web as string, s.webNav]))(
+  it.each(USER_SURFACES.map((s) => [s.id, s.web, s.webNav]))(
     'implements %s at %s',
     async (_id, route, webNav) => {
       // A surface with no rail label is the admin's; the rest are the
@@ -293,8 +287,8 @@ describe('surface parity — web', () => {
           ? `UNKNOWN — this test names no component for '${route}'. Add it to SERVED_BY with its mock.`
           : (await screen.findAllByTestId(marker).catch(() => [])).length === 1
             ? 'implemented'
-            : `MISSING — the Dashboard mounts nothing at '#${route}'. Build the surface, or set ` +
-              'web: null in the registry with a "why" if web should not have it.';
+            : `MISSING — the Dashboard mounts nothing at '#${route}'. Build the surface, or remove ` +
+              'its row from the registry.';
       expect(outcome).toBe('implemented');
       // And the route is its own: it was not resolved away to the role default.
       expect(window.location.hash).toBe(`#${route}`);
@@ -304,11 +298,11 @@ describe('surface parity — web', () => {
   it.each(SURFACE_CAPABILITIES.web_chat.blocks.map((kind) => [kind]))(
     'renders the %s reply block the web chat is served',
     (kind) => {
-      // The web chat's row of the server's own capability table: the
-      // registry's column, plus the consent switch only the web app draws. A
-      // kind the server will send this surface and the renderer has no arm
-      // for is a block the athlete never sees — silently, because an
-      // unmatched switch arm renders nothing and throws nothing.
+      // The web chat's row of the server's own capability table, which is
+      // the registry's chat column. A kind the server will send this surface
+      // and the renderer has no arm for is a block the athlete never sees —
+      // silently, because an unmatched switch arm renders nothing and throws
+      // nothing.
       const blockCase = BLOCK_CASES[kind];
       expect(blockCase === undefined ? `no case for ${kind} — add one to BLOCK_CASES` : 'covered').toBe('covered');
       // Inside what a block's own controls read through: a consent switch
@@ -333,13 +327,11 @@ describe('surface parity — web', () => {
   });
 
   it('serves usage only behind the billing gate, which ships closed', async () => {
-    // The registry declares `usage` for web and says in its `why` that it is
-    // gated. This is the build that ships (billingGate.test.ts pins that the
-    // real constant defaults closed): no rail button, and the deep link
-    // mounts nothing. Every other labelled surface is still offered.
+    // The registry declares `usage`, gated on BILLING_ENABLED. This is the
+    // build that ships (billingGate.test.ts pins that the real constant
+    // defaults closed): no rail button, and the deep link mounts nothing.
+    // Every other labelled surface is still offered.
     gate.billing = false;
-    const gated = USER_SURFACES.filter((s) => s.id === 'usage');
-    expect(gated.map((s) => s.why)).toEqual([expect.stringContaining('BILLING_ENABLED')]);
 
     await renderDashboardAt('usage', 'user');
 
@@ -352,19 +344,12 @@ describe('surface parity — web', () => {
     );
   });
 
-  it('reads the capability row mobile does, but for the consent switch', () => {
-    // The registry publishes one `blocks` column for the chat surface, the
-    // blocks both in-app rows list. That is only honest while the rows differ
-    // in the AI consent switch alone, which the phone app does not draw yet
-    // (carnet#1955), so it is asserted rather than assumed.
-    expect(SURFACE_CAPABILITIES.web_chat.blocks.filter((kind) => kind !== 'ai_consent')).toEqual(
-      SURFACE_CAPABILITIES.mobile_chat.blocks,
-    );
-    expect(SURFACE_CAPABILITIES.web_chat.blocks).toContain('ai_consent');
-    expect(USER_SURFACES.find((s) => s.id === 'chat')?.blocks).toEqual(SURFACE_CAPABILITIES.mobile_chat.blocks);
-    expect(SURFACE_CAPABILITIES.web_chat.max_reply_chars).toBe(
-      SURFACE_CAPABILITIES.mobile_chat.max_reply_chars,
-    );
+  it('reads the web chat capability row, the consent switch included', () => {
+    // The registry's chat column is the server's `web_chat` row, so the
+    // blocks this suite renders above are exactly the ones the chat declares.
+    const chatBlocks = USER_SURFACES.find((s) => s.id === 'chat')?.blocks;
+    expect(chatBlocks).toEqual(SURFACE_CAPABILITIES.web_chat.blocks);
+    expect(chatBlocks).toContain('ai_consent');
     expect(SURFACE_CAPABILITIES.web_chat.progressive).toBe('delta_channel');
   });
 
@@ -389,7 +374,7 @@ describe('surface parity — web', () => {
       await act(async () => {
         within(rail).getByRole('button', { name: surface.webNav as string }).click();
       });
-      expect(await screen.findByTestId(SERVED_BY[surface.web as string])).toBeInTheDocument();
+      expect(await screen.findByTestId(SERVED_BY[surface.web])).toBeInTheDocument();
     }
   });
 });

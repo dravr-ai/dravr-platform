@@ -493,8 +493,8 @@ pub mod reply_attribution;
 /// Detects LLM-provider CLI error text that leaked into assistant replies
 pub mod provider_error_filter;
 
-/// The messaging delivery sink for dispatched notifications — the third sink
-/// beside persist and Expo push (`client-messaging` feature).
+/// The messaging delivery sink for dispatched notifications — the second sink
+/// beside the persisted row (`client-messaging` feature).
 #[cfg(feature = "client-messaging")]
 pub mod notification_channel_sink;
 

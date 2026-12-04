@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Pins how a login takeover's messages are read — its events, its last answer, the phone bridge, text chunks, the token's provider
+// ABOUTME: Pins how a login takeover's messages are read — its events, its last answer, text chunks, the token's provider
 // ABOUTME: Red if a refusal stops reading as the HTTP client's error, an ended takeover reads as a failure, or a chunk splits a character
 
 import { describe, expect, it } from 'vitest';
 import {
-  parseTakeoverBridgeMessage,
   parseTakeoverEvent,
   takeoverResult,
   takeoverTarget,
@@ -76,23 +75,6 @@ describe('parseTakeoverEvent', () => {
     expect(parseTakeoverEvent('{"type":"status","state":"loading","width":1,"height":1}')).toBeNull();
     expect(parseTakeoverEvent('{"type":"something_new"}')).toBeNull();
     expect(parseTakeoverEvent('[1]')).toBeNull();
-  });
-});
-
-describe('parseTakeoverBridgeMessage', () => {
-  it('reads connected, and closed with or without its answer', () => {
-    expect(parseTakeoverBridgeMessage('{"type":"connected"}')).toEqual({ type: 'connected' });
-    // A grant named beside it is dropped: no authorization follows a sign-in.
-    expect(parseTakeoverBridgeMessage('{"type":"connected","follow_on":"garmin"}')).toEqual({ type: 'connected' });
-    expect(parseTakeoverBridgeMessage('{"type":"closed"}')).toEqual({ type: 'closed' });
-    expect(
-      parseTakeoverBridgeMessage('{"type":"closed","outcome":{"type":"outcome","status_code":200,"body":{"status":"failed","error":"x"}}}'),
-    ).toEqual({ type: 'closed', outcome: { type: 'outcome', status_code: 200, body: { status: 'failed', error: 'x' } } });
-  });
-
-  it('drops anything else', () => {
-    expect(parseTakeoverBridgeMessage('{"type":"token","token":"x"}')).toBeNull();
-    expect(parseTakeoverBridgeMessage('{')).toBeNull();
   });
 });
 

@@ -269,9 +269,8 @@ jobs:
       # Restored here, saved only by the nightly scheduled run on main (the save
       # step after the build). A cache saved on every branch and every
       # Cargo.lock change held up to 1.6 GB per branch of the repository's
-      # 10 GB quota. The key keeps its `mobile-server` family name from when the
-      # mobile e2e lane, now in dravr-pitoune, wrote it; scripts/ci/cache-budget.py
-      # groups it under that name.
+      # 10 GB quota. scripts/ci/cache-budget.py groups the key under its
+      # `thin-release` family.
       # No bare `Linux-cargo-` fallback: it matched any family on any toolchain,
       # downloaded a target/ this build cannot use, and by touching it kept the
       # dead Rust 1.98.1 entry alive for a day after the toolchain bump. It
@@ -286,9 +285,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-ubuntu-24.04-cargo-mobile-server-1.100.0-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-ubuntu-24.04-cargo-thin-release-1.100.0-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ubuntu-24.04-cargo-mobile-server-1.100.0-
+            ${{ runner.os }}-ubuntu-24.04-cargo-thin-release-1.100.0-
 
       - name: Build Pierre server and CLI (thin release)
         if: steps.prebuilt.outputs.hit != 'true'
@@ -305,7 +304,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-ubuntu-24.04-cargo-mobile-server-1.100.0-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-ubuntu-24.04-cargo-thin-release-1.100.0-${{ hashFiles('**/Cargo.lock') }}
 
       # The branch half of the binary size gate. ci-backend.yml's fat-LTO
       # Release Binary Validation sizes the binary that ships, but since
@@ -410,7 +409,7 @@ jobs:
         run: git config --global url."https://x-access-token:${{ secrets.DRAVR_PRIVATE_DEPS_TOKEN }}@github.com/".insteadOf "https://github.com/"
 
       - name: Setup Node
-        # Node-hosted tools (vitest, tsc, eslint, jest, Metro, Playwright) run
+        # Node-hosted tools (vitest, tsc, eslint, jest, Playwright) run
         # on the repo's .nvmrc, not on whatever the runner image ships.
         uses: actions/setup-node@v7
         with:
@@ -596,7 +595,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Setup Node
-        # Node-hosted tools (vitest, tsc, eslint, jest, Metro, Playwright) run
+        # Node-hosted tools (vitest, tsc, eslint, jest, Playwright) run
         # on the repo's .nvmrc, not on whatever the runner image ships.
         uses: actions/setup-node@v7
         with:
@@ -676,7 +675,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Setup Node
-        # Node-hosted tools (vitest, tsc, eslint, jest, Metro, Playwright) run
+        # Node-hosted tools (vitest, tsc, eslint, jest, Playwright) run
         # on the repo's .nvmrc, not on whatever the runner image ships.
         uses: actions/setup-node@v7
         with:
@@ -792,7 +791,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Setup Node
-        # Node-hosted tools (vitest, tsc, eslint, jest, Metro, Playwright) run
+        # Node-hosted tools (vitest, tsc, eslint, jest, Playwright) run
         # on the repo's .nvmrc, not on whatever the runner image ships.
         uses: actions/setup-node@v7
         with:

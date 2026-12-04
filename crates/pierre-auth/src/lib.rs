@@ -88,7 +88,7 @@ pub mod human_check;
 
 /// The admin's per-provider connect order.
 ///
-/// Extension first, sign-in first or OAuth first, for every provider with an
+/// Sign-in first (the default) or OAuth first, for every provider with an
 /// account sign-in.
 pub mod connect_order;
 

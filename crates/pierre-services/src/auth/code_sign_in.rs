@@ -1,12 +1,11 @@
 // ABOUTME: AuthService::sign_in_with_code: the first-party session a redeemed authorization code opens
-// ABOUTME: Also the CLI's seeded E2E session (carnet#1201); both raise user.login naming their origin
+// ABOUTME: Raises the user.login notify event, its source naming the authorization code
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Opening a first-party session for an account already identified, by the
-//! code the hosted login page issued or by `pierre-cli user mint-session`,
-//! and the `user.login` notify event that names how it was opened.
+//! Opening the first-party session a code the hosted login page issued signs
+//! an account in to, and the `user.login` notify event it raises.
 
 use dravr_tronc::dates::Timestamp;
 use secrecy::SecretString;
@@ -20,43 +19,25 @@ use super::AuthService;
 use crate::analytics::cache_user_email;
 use dravr_tronc::dates::Elapsed;
 
-/// How a first-party session was opened for an account already identified:
-/// what [`AuthService::sign_in_with_code`]'s log line says and the `source`
-/// its `user.login` notify event carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionOrigin {
-    /// The app redeemed the code the hosted login page issued
-    /// (`POST /oauth/token`, `grant_type=authorization_code`).
-    AuthorizationCode,
-    /// `pierre-cli user mint-session` opened it for a mobile E2E flow that
-    /// starts signed in (carnet#1201); nobody typed a password.
-    CliMintedSession,
-}
-
-impl SessionOrigin {
-    /// The `source` the `user.login` notify event names this origin by.
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::AuthorizationCode => "authorization_code",
-            Self::CliMintedSession => "pierre_cli_mint_session",
-        }
-    }
-}
+/// The `source` a code sign-in's `user.login` notify event carries: the app
+/// redeemed the code the hosted login page issued (`POST /oauth/token`,
+/// `grant_type=authorization_code`).
+const SIGN_IN_SOURCE: &str = "authorization_code";
 
 /// Raise the `user.login` notify event for a session just opened.
 ///
 /// The user and tenant ride on the event itself, not only on a request span,
-/// so a session opened outside an HTTP handler (the CLI's) still names them.
+/// so the event names them whatever span it is raised in.
 /// The identity cache is warmed first so the `NotifyLayer` enricher can attach
 /// the account's email to the event.
-fn raise_user_login(response: &LoginResponse, origin: SessionOrigin) {
+fn raise_user_login(response: &LoginResponse) {
     cache_user_email(&response.user.user_id, &response.user.email);
     info!(
         target: "notify",
         event = "user.login",
         user_id = %response.user.user_id,
         tenant_id = response.user.tenant_id.as_deref(),
-        source = origin.as_str(),
+        source = SIGN_IN_SOURCE,
         "user authenticated"
     );
 }
@@ -73,10 +54,7 @@ impl AuthService {
     /// while the athlete still belongs to it. A suspended account is refused;
     /// a pending one signs in, so the app can show the approval it awaits.
     ///
-    /// `origin` says how the account was identified: by a redeemed code, or
-    /// by the CLI's seeded session for the mobile E2E lanes, which opens the
-    /// very session a code would. The sign-in is logged and raises
-    /// `user.login` naming it.
+    /// The sign-in is logged and raises `user.login`.
     ///
     /// # Errors
     /// Returns an error if the account is gone or suspended, or the session
@@ -86,7 +64,6 @@ impl AuthService {
         user_id: uuid::Uuid,
         tenant_id: &str,
         client_id: &str,
-        origin: SessionOrigin,
     ) -> AppResult<LoginResponse> {
         let repos = self.data.repos();
         let user = repos.users.get_global(user_id).await?.ok_or_else(|| {
@@ -116,14 +93,7 @@ impl AuthService {
             .await
             .map_err(|e| AppError::database(format!("Failed to update last active: {e}")))?;
 
-        match origin {
-            SessionOrigin::AuthorizationCode => {
-                info!(user_id = %user.id, client_id, "User signed in with an authorization code");
-            }
-            SessionOrigin::CliMintedSession => {
-                info!(user_id = %user.id, client_id, "User signed in with a session pierre-cli minted");
-            }
-        }
+        info!(user_id = %user.id, client_id, "User signed in with an authorization code");
 
         let user_info = self.user_info(&user, tenant_id).await;
         let response = LoginResponse {
@@ -132,7 +102,7 @@ impl AuthService {
             expires_at: expires_at.to_rfc3339(),
             user: user_info,
         };
-        raise_user_login(&response, origin);
+        raise_user_login(&response);
         Ok(response)
     }
 }

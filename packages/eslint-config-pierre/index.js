@@ -21,7 +21,7 @@ export const baseTypeScriptRules = {
 };
 
 /**
- * Base React rules shared across web and mobile applications.
+ * Base React rules for the web application.
  */
 export const baseReactRules = {
   // React 17+ doesn't need React in scope

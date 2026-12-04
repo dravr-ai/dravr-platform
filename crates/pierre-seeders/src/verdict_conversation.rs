@@ -9,12 +9,11 @@
 //! A reply's verdict chip opens a sheet with the claim, the studies behind it
 //! as links, the conversation the reply came from and an actions menu. A
 //! verdict is written by the claim verifier after a live turn, so a stack with
-//! no model behind it (the mobile E2E lanes) has none to open. This seeder
-//! writes the rows such a turn leaves, so the mobile Maestro flow
-//! `chat/11-verdict-sheet.yaml` has a chip to press:
+//! no model behind it has none to open. This seeder writes the rows such a
+//! turn leaves, so a walk through the verdict sheet has a chip to press:
 //!
 //! - a conversation titled [`CONVERSATION_TITLE`], owned by the athlete
-//!   (`verdicttest@pierre.dev` by default, the account chat/11 signs in as);
+//!   (`verdicttest@pierre.dev` by default);
 //! - the athlete's question and the agent's reply, which states [`CLAIM`];
 //! - one `supported` verdict on that reply, from the evidence layer, whose
 //!   `evidence_refs` is [`EVIDENCE_REF`], a DOI the sheet links to doi.org.

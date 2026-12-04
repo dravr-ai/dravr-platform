@@ -1,5 +1,5 @@
 // ABOUTME: Notification screen vocabulary — where a push notification wants to land in the app
-// ABOUTME: Resolves each screen to a USER_SURFACES id so web and mobile read one platform-neutral answer
+// ABOUTME: Resolves each screen to a destination id in the shared registry, the one answer every client reads
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 /// map handled, so tapping it navigated nowhere on both platforms.
 ///
 /// [`Self::surface`] resolves each screen to a surface id in the shared
-/// `USER_SURFACES` registry, which already knows each platform's own route
-/// for that surface. The clients read the pairing out of the generated
+/// `USER_SURFACES` registry, which already holds the web route for that
+/// surface. The clients read the pairing out of the generated
 /// capability catalogue instead of restating it.
 ///
 /// Every token names a destination that shows the notification's subject. A

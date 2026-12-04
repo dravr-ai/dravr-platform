@@ -99,7 +99,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Check 2: every reply block is rendered by the web client (the phone app lives in dravr-pitoune)
+# Check 2: every reply block is rendered by the web client
 # ---------------------------------------------------------------------------
 # The wire union in shared-types is the vocabulary; the web client switches on
 # `block.type`. A kind it has no arm for is a block the server sends and the

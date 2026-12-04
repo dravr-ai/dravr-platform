@@ -6,12 +6,12 @@
 
 //! Notification delivery to a user's linked chat channels.
 //!
-//! `dravr-commere`'s dispatcher persists the notification row and pushes to
-//! Expo devices. Those are its only two sinks, so an athlete who talks to Dravr
-//! on Telegram, Slack or `WhatsApp` and never installed the mobile app got
-//! nothing, whatever the category.
+//! `dravr-commere`'s dispatcher persists the notification row, and that is
+//! its only sink, so an athlete who talks to Dravr on Telegram, Slack or
+//! `WhatsApp` would see nothing until they next opened the app, whatever the
+//! category.
 //!
-//! [`MessagingChannelSink`] is the third sink, plugged in through the
+//! [`MessagingChannelSink`] is the second sink, plugged in through the
 //! [`NotificationChannelSink`] SPI so the dispatch pipeline keeps deciding
 //! *whether* a notification is allowed (category enabled, quiet hours,
 //! frequency cap) and this only decides *where else* it goes. Because it hangs

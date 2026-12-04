@@ -7,11 +7,12 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { clsx } from 'clsx';
 import { useTranslation } from '@pierre/i18n';
-import { COACH_SCOPE_KEYS, countKey } from '@pierre/shared-constants';
+import { COACH_SCOPE_KEYS, countKey, UNREAD_COUNT_ARIA_KEYS } from '@pierre/shared-constants';
 import { athletesInGroup, formatInstant, localToday } from '@pierre/ui-logic';
 import { useIsMobile } from '../../hooks/useBreakpoint';
 import { useCoachRoster } from '../../hooks/useCoachRoster';
-import { EmptyState, SearchField, Select } from '../ui';
+import { useCoachUnread } from '../../hooks/useCoachUnread';
+import { CountBadge, EmptyState, SearchField, Select } from '../ui';
 import { CoachHomeSwitch } from './CoachHomeSwitch';
 import { CoachPendingInvites } from './CoachPendingInvites';
 import { CoachQueueView } from './CoachQueueView';
@@ -46,6 +47,7 @@ export default function CoachHome({ route, onNavigate, trains = true }: CoachHom
   const { t, language } = useTranslation();
   const isMobile = useIsMobile();
   const { roster, isLoading, isError, readAt, refetch } = useCoachRoster(true);
+  const unread = useCoachUnread();
   const destinations = useCoachDestinations(onNavigate);
   const [groupId, setGroupId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -135,11 +137,14 @@ export default function CoachHome({ route, onNavigate, trains = true }: CoachHom
     <div className="flex h-full min-h-0 flex-col bg-surface" data-testid="coach-home" data-view={route.view}>
       <header className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b ghost-border px-4 py-2">
         {trains ? (
-          <CoachHomeSwitch scope="athletes" onChange={() => onNavigate('home/me')} stretch={isMobile} />
+          <CoachHomeSwitch scope="athletes" onChange={() => onNavigate('home/me')} stretch={isMobile} unread={unread} />
         ) : (
           // Not a heading: each view below opens on its own (À traiter, the table).
           <p className="font-display text-lg font-semibold tracking-tight text-on-surface" data-testid="coach-home-title">
             {t('coachHome.switch.athletes')}
+            {unread > 0 && (
+              <CountBadge count={unread} label={t(countKey(unread, language, UNREAD_COUNT_ARIA_KEYS), { count: unread })} />
+            )}
           </p>
         )}
         {scopeLine !== '' && (

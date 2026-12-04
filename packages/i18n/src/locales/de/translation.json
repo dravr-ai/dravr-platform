@@ -203,7 +203,6 @@
     "backToSignIn": "Zurück zur Anmeldung",
     "backToSignInTitle": "Zurück zur Anmeldung",
     "backUpClaim": "Kannst du diese Aussage mit Belegen stützen? „{{claim}}“",
-    "billing": "Abrechnung",
     "blockSaved": "Gespeichert",
     "blockSend": "Senden",
     "brandApple": "Apple",
@@ -553,7 +552,6 @@
     "peerDataSharing": "Datenaustausch unter Mitgliedern",
     "pendingApprovalTitle": "Konto wartet auf Freigabe",
     "personalRecord": "Persönliche Bestleistung",
-    "planAndUsage": "Tarif und Nutzung",
     "planCancelScheduled": "Dein Tarif wird zum Ende des laufenden Zeitraums gekündigt. Nutze „Abo verwalten“, um fortzufahren.",
     "planCompareBlurb": "Vergleiche, was jeder Tarif enthält. Die gezeigten Grenzen sind die, die die App durchsetzt.",
     "planInfoUnavailable": "Tarifinformationen nicht verfügbar.",
@@ -1248,7 +1246,8 @@
       "fitness_score": "Ein Hinweis zu deinem Fitness-Score: Am 26. November habe ich geändert, wie er berechnet wird. Er liest deine Einheiten jetzt an deinen eigenen Herzfrequenzzonen (aerobe Arbeit 40 %, harte Arbeit 30 %) und daran, wie viele Einheiten du pro Woche unterbringst (30 %), und vergleicht den Zeitraum mit dem davor, statt eine Stufe anzugeben. Er braucht deine Ruheherzfrequenz und deine maximale Herzfrequenz. Dein Training hat sich nicht geändert, nur die Art, wie es bewertet wird.",
       "pace_zones": "Ein Hinweis zu deinen Pace-Zonen: Seit dem 23. November leite ich jede Zonengrenze aus Daniels' Sauerstoffkostenkurve ab. Dein lockerer Bereich zeigt jetzt etwa 15 bis 50 Sekunden pro Kilometer schneller als vorher, und dein Marathonbereich liegt um dein vorhergesagtes Marathontempo. Dein Laufen hat sich nicht geändert, nur die Art, wie die Zonen gezogen werden.",
       "training_load": "Ein Hinweis zu deinen Zahlen: Am 21. November habe ich geändert, wie die Trainingsbelastung berechnet wird. Radfahrten zählen jetzt nach normalisierter Leistung, Herzfrequenz-Einheiten nach deiner Herzfrequenzreserve und Läufe gemessen an deinem Schwellentempo. Deine Fitness (CTL) kann an diesem Tag nach oben oder unten gesprungen sein. Dein Training hat sich nicht geändert, nur die Art, wie es gezählt wird."
-    }
+    },
+    "outsideAppThreadReadOnly": "Dieser Verlauf gehört zu einer externen App. Lies ihn hier; antworte in dieser App."
   },
   "coachHome": {
     "switch": {
@@ -2218,7 +2217,7 @@
     "unlinked": "{{platform}}-Verknüpfung beendet",
     "waitingFor": "Wartet auf Bestätigung von {{member}}",
     "wellnessAppsGranted": "Teilt Schlaf, HRV, Ruhepuls, Gewicht, Tagesform und Tagesnotizen",
-    "wellnessAppsHint": "{{coach}} liest sie über Dravr und über die KI-Tools, die {{coach}} mit Dravr verbindet, egal aus welcher App sie kommen. Beim Ausschalten endet dieser Zugriff, und Dravr entfernt nur, was es über das {{platform}}-Konto von {{coach}} synchronisiert hat; was deine eigenen Apps synchronisieren, bleibt in deinem Konto. Deine täglichen Notizen erreichen diese KI-Tools nur, solange du intime Gesundheitsdaten unter Datenschutz und Daten erlaubst.",
+    "wellnessAppsHint": "{{coach}} liest sie über Dravr und über die KI-Tools, die {{coach}} mit Dravr verbindet, egal aus welcher App sie kommen. Beim Ausschalten endet dieser Zugriff, und Dravr entfernt nur, was es über das {{platform}}-Konto von {{coach}} synchronisiert hat; was deine eigenen Apps synchronisieren, bleibt in deinem Konto. Deine täglichen Notizen erreichen diese KI-Tools nie.",
     "wellnessAppsLabel": "{{coach}} deinen Schlaf, deine HRV, deinen Ruhepuls, dein Gewicht, deine Tagesform und deine Tagesnotizen aus deinen verbundenen Apps sehen lassen",
     "wellnessAppsRevokeBody": "{{coach}} sieht deinen Schlaf, deine HRV, deinen Ruhepuls, dein Gewicht, deine Tagesform und deine Tagesnotizen nicht mehr. Dravr entfernt, was es über das {{platform}}-Konto von {{coach}} synchronisiert hat; was deine eigenen Apps synchronisieren, bleibt in deinem Konto.",
     "wellnessReadOwnSource": "Wellness-Daten kommen aus der eigenen Garmin- oder WHOOP-Verbindung",
@@ -3574,8 +3573,7 @@
       "activity_any": "Einheiten",
       "met": "Du hattest {1} × {2} gesagt. Geschafft: {0}/{1}. 👏",
       "missed": "Du hattest {0} × {1} gesagt — aufgezeichnet wurde nichts. Was ist dazwischengekommen?",
-      "partial": "Du hattest {1} × {2} gesagt. Geschafft hast du {0}. Diese Woche wieder in den Rhythmus?",
-      "push_title": "Deine Zusage diese Woche"
+      "partial": "Du hattest {1} × {2} gesagt. Geschafft hast du {0}. Diese Woche wieder in den Rhythmus?"
     },
     "connect": {
       "button": "Konto verbinden",
@@ -3961,6 +3959,10 @@
       "reply": "Antworten"
     },
     "channel_body": "🔔 {0}\n\n{1}",
+    "channel_link": {
+      "label": "In Dravr öffnen",
+      "line": "In Dravr öffnen: {0}"
+    },
     "collapsedSimilarN": "+{{count}} ähnliche",
     "collapsedSimilarOne": "+{{count}} ähnliche",
     "daysAgo": "vor {{count}} T.",
@@ -5053,7 +5055,7 @@
         "t3Label": "KI erlauben, meine intimen Gesundheitsdaten zu lesen (Zyklustracking, psychische und reproduktive Gesundheit)",
         "allowed": "Erlaubt. Dein Agent liest diese Daten ab jetzt.",
         "withdrawn": "Widerrufen. Dein Agent liest diese Daten nicht mehr.",
-        "t3Hint": "Erlaubt auch KI-Apps, die du mit Dravr verbindest, etwa Claude oder ChatGPT, deine Notizen und das Gedächtnis deines Agenten zu lesen. Dein Dravr-Agent und dein menschlicher Coach lesen diese in jedem Fall.",
+        "t3Hint": "KI-Apps, die du mit Dravr verbindest, etwa Claude oder ChatGPT, lesen nie deine Notizen, das Gedächtnis deines Agenten oder deine intimen Gesundheitsdaten, egal was du hier wählst. Dein Dravr-Agent und dein menschlicher Coach lesen deine Notizen und das Gedächtnis deines Agenten in jedem Fall.",
         "agentBlurb": "Deine Gesundheitsakten (deine Antworten im medizinischen Fragebogen, Verletzungen, Laborwerte, klinische Unterlagen, Blutzucker), deine intimen Gesundheitsdaten (Zyklustracking, psychische und reproduktive Gesundheit), deine Notizen und das Gedächtnis deines Agenten bleiben für KI gesperrt, auch für deinen Dravr-Agenten, bis du sie hier erlaubst. Dein menschlicher Coach liest deine Gesundheitsakten nur, wenn du sie zusätzlich in deiner Gruppe teilst, und deine intimen Gesundheitsdaten nie. In der App siehst du weiterhin alles. Ein Widerruf beendet die KI-Nutzung sofort.",
         "agentT2Label": "Meinem KI-Agenten erlauben, meine Gesundheitsakten zu lesen (Antworten im medizinischen Fragebogen, Verletzungen, Laborwerte, klinische Unterlagen, Blutzucker)",
         "agentT3Label": "KI erlauben, meine Notizen, das Gedächtnis meines Agenten und meine intimen Gesundheitsdaten zu lesen (Zyklustracking, psychische und reproduktive Gesundheit)",
@@ -6323,7 +6325,6 @@
         "athletes_one": "{{count}} Athlet",
         "athletes_other": "{{count}} Athleten",
         "now": "Jetzt",
-        "alerted": "Schmerzen, Krankheit oder Pause · du wurdest sofort informiert",
         "decisionsBy": "Deine Entscheidung bis {{time}} · {{count}}",
         "decisions": "Deine Entscheidung · {{count}}",
         "proposal": "Vorschlag: {{proposed}} statt {{planned}}",
@@ -6348,7 +6349,9 @@
         "notSharing": "Teilt nicht mit dir",
         "loadMore": "Mehr anzeigen",
         "empty": "Du hast noch keine Athleten in deinen Gruppen.",
-        "loadFailed": "Deine Athleten konnten nicht geladen werden."
+        "loadFailed": "Deine Athleten konnten nicht geladen werden.",
+        "unread_one": "{{count}} Athlet mit ungelesenen Nachrichten",
+        "unread_other": "{{count}} Athleten mit ungelesenen Nachrichten"
       },
       "room": {
         "privateNote": "Nur für dich sichtbar · {{name}} sieht es nicht",

@@ -1099,6 +1099,82 @@ async fn a_plan_saved_from_outside_writes_and_retires_no_goal_fact() -> Result<(
     Ok(())
 }
 
+/// The stored plan as `get_training_plan` returns it to the endurance coach.
+async fn read_plan(
+    executor: &UniversalToolExecutor,
+    user_id: Uuid,
+    tenant_id: &str,
+) -> Result<Value> {
+    let read = executor
+        .execute_tool(make_request(
+            "get_training_plan",
+            json!({"agent_id": "endurance-coach"}),
+            user_id,
+            Some(tenant_id),
+        ))
+        .await?;
+    Ok(read.result.expect("get_training_plan result"))
+}
+
+/// carnet#1982: an outside client learns nothing of the athlete's Goal fact.
+///
+/// A `goal_fact_id` it names is dropped unread, so a real fact's id and a made
+/// up one save the same plan; and `get_training_plan` reports no `goal_stale`,
+/// which is read from that fact. The control is the app, which links the
+/// fact and reports the flag.
+#[tokio::test]
+async fn an_outside_client_reads_nothing_of_the_goal_fact() -> Result<()> {
+    let app = create_executor().await?;
+    let (user_id, tenant_id) = create_test_user(&app).await?;
+
+    let saved = app
+        .execute_tool(make_request(
+            "save_training_plan",
+            full_plan_payload(),
+            user_id,
+            Some(&tenant_id),
+        ))
+        .await?;
+    let real_fact = saved.result.expect("save result")["goal_fact_id"]
+        .as_str()
+        .expect("premise: the app's save links a Goal fact")
+        .to_owned();
+    assert_eq!(
+        read_plan(&app, user_id, &tenant_id).await?["goal_stale"],
+        false,
+        "premise: the app reads the flag"
+    );
+
+    for transport in [Transport::ApiKey, Transport::A2a] {
+        let outside = UniversalToolExecutor::new(app.resources.clone())
+            .with_scopes(OAuthScope::self_grant())
+            .with_transport(transport);
+        for named in [real_fact.as_str(), "no-such-fact"] {
+            let mut payload = full_plan_payload();
+            payload["goal_fact_id"] = json!(named);
+            let save = outside
+                .execute_tool(make_request(
+                    "save_training_plan",
+                    payload,
+                    user_id,
+                    Some(&tenant_id),
+                ))
+                .await?;
+            assert!(save.success, "saves over {transport:?}: {:?}", save.error);
+            assert!(
+                save.result.expect("save result")["goal_fact_id"].is_null(),
+                "bug: over {transport:?} the named fact {named} was looked up and linked"
+            );
+        }
+        let result = read_plan(&outside, user_id, &tenant_id).await?;
+        assert!(
+            result.get("goal_stale").is_none(),
+            "bug: over {transport:?} the plan reported a flag read from the Goal fact: {result}"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn oversized_strategy_is_rejected_with_no_write() -> Result<()> {
     // F6: an unbounded field would inflate every future system prompt.

@@ -1,4 +1,4 @@
-// ABOUTME: Admin routes for the per-provider connect order: the sign-in extension first (default), the account sign-in or the OAuth
+// ABOUTME: Admin routes for the per-provider connect order: the account sign-in first (default) or the OAuth (kill switch)
 // ABOUTME: Super-admin only, audited, every order read before a write; `pierre-cli settings connect-order` reaches them
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -20,7 +20,8 @@ use serde_json::json;
 use tracing::info;
 
 use pierre_auth::connect_order::{
-    read_connect_order, set_connect_order, ConnectOrder, CONNECT_ORDER_PROVIDERS, DEFAULT_ORDER,
+    order_is_adjustable, read_connect_order, set_connect_order, ConnectOrder,
+    CONNECT_ORDER_PROVIDERS, DEFAULT_ORDER, RETIRED_EXTENSION_FIRST,
 };
 use pierre_core::admin::models::ValidatedAdminToken;
 use pierre_core::errors::{AppError, AppResult};
@@ -33,13 +34,12 @@ use crate::context::AdminApiContext;
 
 /// What the connect order means, returned with every read and write.
 const CONNECT_ORDER_DESCRIPTION: &str = "Which way a NEW connection of each provider goes first. \
-     extension_first (the default): the account sign-in whatever the seats, a web client with the \
-     Dravr sign-in extension installed starting it before the credentials form. \
-     sign_in_first: the account sign-in whatever the seats, the credentials form first and the \
-     extension offered beside it. Under both a failed sign-in falls back to the OAuth while a \
+     sign_in_first (the default): the account sign-in whatever the seats; any failed sign-in \
+     offers the Dravr sign-in extension where the browser can run one, then the OAuth while a \
      seat is free, and the OAuth stays open to anyone who starts it. \
      oauth_first: the provider's OAuth while a seat is free, then the account sign-in. \
-     Existing connections are never re-routed.";
+     Existing connections are never re-routed. A provider in sign_in_only has no OAuth: it \
+     always signs in first, so its order is shown but cannot be set.";
 
 /// Request to set one provider's connect order.
 #[derive(Debug, Deserialize)]
@@ -47,7 +47,8 @@ pub struct UpdateConnectOrderRequest {
     /// The provider: one of `CONNECT_ORDER_PROVIDERS` (`strava`, `garmin`,
     /// `trainingpeaks`, `coros`)
     pub provider: String,
-    /// `extension_first`, `sign_in_first` or `oauth_first`
+    /// `sign_in_first` or `oauth_first`; the retired `extension_first` is
+    /// refused
     pub order: String,
 }
 
@@ -56,6 +57,11 @@ pub struct UpdateConnectOrderRequest {
 pub struct ConnectOrderResponse {
     /// The order of each provider that carries one, by provider
     pub orders: BTreeMap<String, ConnectOrder>,
+    /// The providers whose order changes nothing.
+    ///
+    /// They have no OAuth Pierre can call (`trainingpeaks`, `coros`): an admin
+    /// client shows them grayed, and a write to their order is refused.
+    pub sign_in_only: Vec<String>,
     /// What the orders do
     pub description: String,
 }
@@ -73,6 +79,11 @@ async fn orders(context: &AdminApiContext) -> AppResult<ConnectOrderResponse> {
     }
     Ok(ConnectOrderResponse {
         orders,
+        sign_in_only: CONNECT_ORDER_PROVIDERS
+            .into_iter()
+            .filter(|provider| !order_is_adjustable(provider))
+            .map(str::to_owned)
+            .collect(),
         description: CONNECT_ORDER_DESCRIPTION.to_owned(),
     })
 }
@@ -106,7 +117,8 @@ pub(crate) async fn handle_get_connect_order(
 /// answered, and audited, as landed.
 ///
 /// # Errors
-/// An invalid-input error for an unknown provider or order, and the store's
+/// An invalid-input error for an unknown provider or order, or a provider
+/// whose order changes nothing ([`order_is_adjustable`]), and the store's
 /// error when the orders in force cannot be read, all before anything is
 /// written; the store's error when the write fails.
 pub(crate) async fn handle_set_connect_order(
@@ -117,11 +129,27 @@ pub(crate) async fn handle_set_connect_order(
     if let Some(denied) = deny_if_not_super_admin(&admin_token) {
         return Ok(denied);
     }
-    let order = ConnectOrder::parse(&request.order).ok_or_else(|| {
-        AppError::invalid_input(format!(
-            "unknown connect order '{}'; expected extension_first, sign_in_first or oauth_first",
-            request.order
-        ))
+    if CONNECT_ORDER_PROVIDERS.contains(&request.provider.as_str())
+        && !order_is_adjustable(&request.provider)
+    {
+        return Err(AppError::invalid_input(format!(
+            "{} has no OAuth: it always signs in first, so its connect order cannot be set",
+            request.provider
+        )));
+    }
+    let order = ConnectOrder::parse_to_write(&request.order).ok_or_else(|| {
+        if request.order.trim() == RETIRED_EXTENSION_FIRST {
+            AppError::invalid_input(format!(
+                "connect order '{RETIRED_EXTENSION_FIRST}' is retired: the account sign-in always \
+                 goes first and offers the sign-in extension after a failure; expected \
+                 sign_in_first or oauth_first"
+            ))
+        } else {
+            AppError::invalid_input(format!(
+                "unknown connect order '{}'; expected sign_in_first or oauth_first",
+                request.order
+            ))
+        }
     })?;
     let mut after = orders(&context).await?;
     set_connect_order(

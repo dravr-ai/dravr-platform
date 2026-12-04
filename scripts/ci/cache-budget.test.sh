@@ -58,24 +58,24 @@ echo "a healthy listing"
   entry "v0-rust-leaf-crate-tests-Linux-x64-bd2e8885-07f63762" 660000000
   entry "v0-rust-leaf-crate-tests-Linux-x64-9c8f1cf9-07f63762" 660000000
   entry "v0-rust-release-Linux-x64-9c8f1cf9-07f63762" 1200000000
-  entry "Linux-cargo-mobile-server-1.99.1-c90e54d62b6be34f7b830383bbb976fb9e4990b8bb0a38a0040b0f8077a28b56" 2190000000
-  entry "macOS-cargo-mobile-server-1.99.1-c90e54d62b6be34f7b830383bbb976fb9e4990b8bb0a38a0040b0f8077a28b56" 2410000000
+  entry "Linux-ubuntu-24.04-cargo-thin-release-1.99.1-c90e54d62b6be34f7b830383bbb976fb9e4990b8bb0a38a0040b0f8077a28b56" 2190000000
+  entry "Linux-ubuntu-24.04-cargo-thin-release-1.99.1-0b3d6c1e8a9f47d25e6a7c3f1b2d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5" 2410000000
   entry "bun-hZqfnqaunDYMPOAzj2drjzVpoAE=" 30000000
   entry "bun-ZjPV4hcBdmnYV0w/gFvDzb9RLeo=" 10000000
 } > "$WORK/healthy.jsonl"
 expect "it reports and exits 0" "$(run_budget "$WORK/healthy.jsonl")" 0
 has "the total is summed over every entry" "9.62 of 10.00 GB in 10 entries."
 has "two leaf-crate entries are one family" '| `rust:leaf-crate-tests` | 4 | 2 | 1.32 |'
-has "a mobile-server entry is its OS's family" '| `mobile-server:macOS` | 7 | 1 | 2.41 |'
+has "thin-release entries are their OS's family" '| `thin-release:Linux` | 6 | 2 | 4.60 |'
 has "bun's base64-keyed entries are one family" '| `bun` |  | 2 | 0.04 |'
 lacks "no warning when every priority family is present and under quota" "::warning"
 
 echo "a listing missing families, over quota, with a retired toolchain"
 {
   entry "v0-rust-clippy-Linux-x64-9c8f1cf9-07f63762" 530000000
-  entry "Linux-cargo-mobile-server-1.99.1-aaaaaaaa" 5000000000
-  entry "macOS-cargo-mobile-server-1.99.1-aaaaaaaa" 4000000000
-  entry "Linux-cargo-mobile-server-1.98.1-4e2d949430237b961d5d56b7d08baf407fd3c2a7a01b25bb390c95274dfb2073" 1120000000
+  entry "Linux-ubuntu-24.04-cargo-thin-release-1.99.1-aaaaaaaa" 5000000000
+  entry "Linux-ubuntu-24.04-cargo-thin-release-1.99.1-bbbbbbbb" 4000000000
+  entry "Linux-ubuntu-24.04-cargo-thin-release-1.98.1-4e2d949430237b961d5d56b7d08baf407fd3c2a7a01b25bb390c95274dfb2073" 1120000000
 } > "$WORK/unhealthy.jsonl"
 expect "findings are reported, never failed on" "$(run_budget "$WORK/unhealthy.jsonl")" 0
 has "a missing priority family warns by name" "cache family rust:postgres-tests has no entry"

@@ -85,6 +85,8 @@ pub(crate) mod chat_message_write;
 pub(crate) mod chat_owner_threads;
 /// Who belongs to a conversation: its membership statements and the bodies behind them.
 pub(crate) mod chat_participants;
+/// A participant's read marker moved, and the coach's unread rooms (carnet#1988).
+pub(crate) mod chat_read_marker;
 /// The row parsers `chat_backend` emits per backend.
 pub(crate) mod chat_rows;
 /// A stopped notice gaining the envelope notice its turn's writes earned.
@@ -465,7 +467,7 @@ pub use plan_change_events::{
     NewPlanChangeEvent, PlanChangeEvent, PlanChangeEventRepository, PlanChangeKind,
     PlanChangeQuery, PlanChangeSource, PublishedChange, PublishedOnDate,
 };
-pub use platform_post_claims::PlatformPostClaimRepository;
+pub use platform_post_claims::{PlatformPostClaimRepository, UnpostedClaim};
 pub use playbooks::*;
 pub use prescribed_workouts::*;
 pub use provider_data::*;

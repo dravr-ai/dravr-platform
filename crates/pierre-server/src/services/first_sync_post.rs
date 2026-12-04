@@ -231,6 +231,9 @@ impl FirstSyncPoster {
                     stored_as: StoredAs::Turn,
                     closing: None,
                 },
+                // The welcome post is no routine's: it does not follow the
+                // athlete to a chat later (carnet#1949).
+                false,
             )
             .await
             .map(PostEnd::stored)

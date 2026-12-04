@@ -57,7 +57,6 @@ export type {
   EmailConfirmationResponse,
   FirebaseLoginResponse,
   SessionResponse,
-  ConnectOrder,
   ConnectConsents,
   ExtendedProviderStatus,
   ProviderDelegation,
@@ -91,12 +90,12 @@ export type {
   SciotteCancelResponse,
   BrowserSignin,
   BrowserSigninCatalog,
+  ExtensionStoreUrls,
   BrowserSigninCookie,
   SciotteTakeoverInput,
   SciotteTakeoverKey,
   SciotteTakeoverOutcome,
   SciotteTakeoverEvent,
-  SciotteTakeoverBridgeMessage,
   AccountDeletionBlockerKind,
   AccountDeletionBlocker,
   AccountDeletionPreview,
@@ -594,12 +593,9 @@ export type {
 } from './physiology.js';
 export { parsePhysiologyResponse } from './physiology.js';
 
-// Notification types (push notifications, device tokens, preferences)
+// Notification types (preferences, feed, doors)
 export type {
   NotificationCategory,
-  DevicePlatform,
-  DeviceToken,
-  RegisterDeviceTokenRequest,
   NotificationPreferenceItem,
   NotificationPreferencesResponse,
   UpdateNotificationPreferenceRequest,
@@ -811,6 +807,8 @@ export type {
   CoachAttentionDismissResponse,
   CoachAttentionRestoreRequest,
   CoachAttentionRestoreResponse,
+  CoachUnreadAthlete,
+  CoachUnreadResponse,
 } from './coach-roster';
 // The coach's morning brief of their To handle queue (carnet#1791)
 export type {

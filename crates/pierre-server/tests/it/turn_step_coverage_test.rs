@@ -12,7 +12,7 @@
 
 //! # Every tool a turn can call names its step, on the wire
 //!
-//! The web, the React Native app and the native app show what a running turn
+//! The web and the native iOS app show what a running turn
 //! is doing from the `step` key each tool `progress` frame carries
 //! (carnet#1887). The server picks it from
 //! `pierre_tool_runtime::turn_step::TOOL_STEPS`, so this suite builds the full

@@ -36,7 +36,8 @@ in the `dravr-website` repo) must say the same.
 > service's own sign-in page, and hand that sign-in to Dravr.
 >
 > How it works:
-> 1. In Dravr (app.dravr.ai), choose "Continue with Garmin", for example.
+> 1. In Dravr (app.dravr.ai), when a sign-in to Garmin, for example, does not go through, choose
+>    "Sign in on Garmin's page".
 > 2. The service's own sign-in page opens in a new tab. Sign in as you always do, two-step
 >    verification included.
 > 3. Once you are signed in, the extension passes that service's session to Dravr and closes the tab.
@@ -63,8 +64,10 @@ in the `dravr-website` repo) must say the same.
 |---|---|
 | `cookies` | Reads the session cookies of the one service the athlete signs in to (garmin.com, strava.com, trainingpeaks.com or coros.com), once they finish signing in, and hands them to Dravr. That hand-over is the extension's single purpose. |
 | `storage` | Remembers that the athlete accepted the notice shown before the first sign-in. Nothing else is stored. |
-| Host permission `*.garmin.com`, `*.strava.com`, `*.trainingpeaks.com`, `*.coros.com` | Lets the extension see when the sign-in tab it opened reaches the service's signed-in page, and read that service's cookies. No other site is requested. |
-| Content script on `app.dravr.ai` | Lets the Dravr web app ask for a sign-in and receive the result (`bridge.js`). It is declared in the manifest, runs on Dravr's own app only, and needs no host permission: the extension can read no cookie of Dravr's. |
+| `scripting` | When the extension is installed or updated, runs its own packaged `bridge.js` in the app.dravr.ai tabs already open, so the Dravr page the athlete installed it from sees it without a reload. It injects no other file and touches no other site. |
+| Host permission `*.garmin.com`, `*.strava.com`, `*.trainingpeaks.com`, `*.coros.com` | Lets the extension see when the sign-in tab it opened reaches the service's signed-in page, and read that service's cookies. |
+| Host permission `app.dravr.ai` | Lets the extension find the open Dravr tabs and run `bridge.js` in them on install and update (see `scripting`). The extension never reads a cookie of Dravr's: it reads cookies only under the four services' domains. No other site is requested. |
+| Content script on `app.dravr.ai` | Lets the Dravr web app ask for a sign-in and receive the result (`bridge.js`). It is declared in the manifest and runs on Dravr's own app only. |
 | Remote code | No. Every script ships in the package. |
 
 **Data usage**
@@ -91,9 +94,12 @@ information, sent to Dravr only, as described in the privacy policy.
 - Source code: not required. The package is the unminified source.
 - Reviewer notes:
 
-> Opened from https://app.dravr.ai: a user signed in to Dravr chooses "Continue with Garmin" in the
-> Connect window. The extension opens Garmin's own sign-in page in a tab. When that tab reaches the
+> Opened from https://app.dravr.ai: a user signed in to Dravr whose Garmin sign-in did not go through
+> chooses "Sign in on Garmin's page" in the Connect window. The extension opens Garmin's own sign-in
+> page in a tab. When that tab reaches the
 > signed-in page, it reads the garmin.com cookies and posts them to Dravr through bridge.js, the
 > content script on app.dravr.ai. The background refuses any port that does not come from an
-> app.dravr.ai tab. The notice (notice.html) is shown on install and before the first sign-in.
+> app.dravr.ai tab. The notice (notice.html) is shown on install and before the first sign-in. On
+> install and update, the background runs the packaged bridge.js in the app.dravr.ai tabs already
+> open (scripting), so a page opened before the install sees the extension without a reload.
 > Unit tests: `bun test extensions/dravr-signin` in https://github.com/dravr-ai/dravr-platform.

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 dravr.ai
 
 // ABOUTME: The shape of a client's string catalogue: what is embedded at build time, and how the rest loads
-// ABOUTME: Mobile embeds all five locales; the web embeds French and fetches a chosen language's chunk on demand
+// ABOUTME: The web embeds French and fetches a chosen language's chunk on demand; the tests embed all five
 
 /**
  * One locale's resources, under the single `translation` namespace. A type

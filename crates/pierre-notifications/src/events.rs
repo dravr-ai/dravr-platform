@@ -520,13 +520,14 @@ pub fn action_label_key(id: &str) -> Option<&'static str> {
     }
 }
 
-/// The push restriction `dravr-commere` routes a notification by, for a
+/// The surface restriction `dravr-commere` stores with a notification, for a
 /// platform [`TransportPolicy`].
 ///
 /// A notification derived from data whose terms keep it on Dravr's own
-/// surfaces (carnet#769) is pushed only to devices Dravr's own app registered
-/// (carnet#789). The restriction is the notification's own typed field, stored
-/// in its `first_party_only` column; its `data` carries the deep link alone.
+/// surfaces (carnet#769) is left out of what an external caller reads of the
+/// feed (carnet#789). The restriction is the notification's own typed field,
+/// stored in its `first_party_only` column; its `data` carries the deep link
+/// alone.
 #[must_use]
 pub const fn push_policy(policy: TransportPolicy) -> PushTransportPolicy {
     match policy {
@@ -535,8 +536,9 @@ pub const fn push_policy(policy: TransportPolicy) -> PushTransportPolicy {
     }
 }
 
-/// The platform [`TransportPolicy`] a stored notification's push restriction
-/// names, so the feed and the push agree on which rows are restricted.
+/// The platform [`TransportPolicy`] a stored notification's surface
+/// restriction names, so the feed and the platform agree on which rows are
+/// restricted.
 #[must_use]
 pub const fn notification_policy(policy: PushTransportPolicy) -> TransportPolicy {
     match policy {

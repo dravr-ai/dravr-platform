@@ -21,8 +21,6 @@ const { mockAuthStorage } = vi.hoisted(() => ({
     getToken: vi.fn().mockResolvedValue(null),
     setToken: vi.fn().mockResolvedValue(undefined),
     removeToken: vi.fn().mockResolvedValue(undefined),
-    getRefreshToken: vi.fn().mockResolvedValue(null),
-    setRefreshToken: vi.fn().mockResolvedValue(undefined),
   },
 }))
 

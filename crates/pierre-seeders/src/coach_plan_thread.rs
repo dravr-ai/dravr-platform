@@ -10,10 +10,9 @@
 //! in their thread about that athlete, where the plan card a turn left shows
 //! the coach's draft with Publish and Discard. A turn puts the card on its
 //! reply only when the model saved or read the plan, so a stack with no model
-//! behind it (the mobile E2E lanes) has none. This seeder writes what such a
-//! turn leaves, so the mobile Maestro flow
-//! `coach-plan/01-publish-draft-from-athlete-thread.yaml` has a draft to
-//! publish:
+//! behind it (a local stack with no LLM configured) has none. This seeder
+//! writes what such a turn leaves, so a walk through the coach's plan thread
+//! has a draft to publish:
 //!
 //! - a group named [`GROUP_NAME`], owned by the athlete — its one member, who
 //!   shares with its coach — and coached by the coach, who holds no
@@ -33,8 +32,7 @@
 //! Before anything is written to the thread the coaching gates are asked as
 //! the route that opens it asks them, so a seed the flow's taps would be
 //! refused on fails here, naming the gate. Publishing the draft consumes it,
-//! which is why the Maestro flow asks its control process for a new pair of
-//! accounts seeded this way on every attempt.
+//! so a second walk through the publish needs a new pair seeded this way.
 //!
 //! Run it after `user create` has made both accounts. It is idempotent: a
 //! coach who already coaches a group of that name is left as they are.

@@ -27,8 +27,7 @@ uuid = { version = "1.29", features = ["v4", "serde"] }
 
 [dev-dependencies]
 pierre-test-support = { version = "0.3.0", path = "../pierre-test-support" }
-tokio = { version = "1.54", features = ["rt", "macros", "net", "io-util"] }
-dravr-tronc = { workspace = true }
+tokio = { version = "1.54", features = ["rt", "macros"] }
 
 [lints]
 workspace = true

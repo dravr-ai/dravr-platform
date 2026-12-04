@@ -325,3 +325,25 @@ export interface CoachAttentionRestoreResponse {
   /** Whether it had been dismissed. */
   restored: boolean;
 }
+
+/** One athlete with words in their room the coach has not read (carnet#1988). */
+export interface CoachUnreadAthlete {
+  user_id: string;
+  /**
+   * The room to open (`POST /api/chat/groups/{group_id}/room`): the one with
+   * the athlete's newest unread words. Opening it there, and reading it, is
+   * what clears the athlete from the count.
+   */
+  group_id: string;
+}
+
+/**
+ * `GET /api/coach/unread` — the « Mes athlètes » badge. The count is served,
+ * never summed by a client: athletes whose own words in their one-athlete
+ * room are newer than the coach's read marker there, each once.
+ */
+export interface CoachUnreadResponse {
+  unread_athletes: number;
+  /** Those athletes, the newest unread words first. */
+  athletes: CoachUnreadAthlete[];
+}

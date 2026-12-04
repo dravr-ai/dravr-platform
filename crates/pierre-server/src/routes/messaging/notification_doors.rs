@@ -20,8 +20,6 @@
 //! With the messaging routes because the answer needs the chat side: the
 //! chat links that say whether the room's chat reaches someone.
 
-#[cfg(not(feature = "client-notifications"))]
-use std::future::{self, Ready};
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
@@ -31,7 +29,7 @@ use axum::Json;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppError;
 use pierre_core::models::groups::CoachingGroup;
-use pierre_core::models::{NotificationDoor, NotificationRoom, TenantId};
+use pierre_core::models::{NotificationDoor, NotificationRoom};
 use pierre_middleware::extract_auth_from_headers;
 use pierre_services::notification_door::{DoorResolver, ResolvedDoor, RoomChat};
 use serde::{Deserialize, Serialize};
@@ -73,16 +71,13 @@ pub(crate) struct MyDoorResponse {
     app_quiet_until: Option<String>,
     /// Where a message in the room reaches the caller right now.
     reach: ReachResponse,
-    /// The app's devices that receive the caller's pushes, by platform
-    /// (`ios`, `android`); empty when the app door can only fill the
-    /// notification list.
-    app_devices: Vec<String>,
 }
 
 /// Where a message reaches a person right now.
 #[derive(Debug, Serialize)]
 pub(crate) struct ReachResponse {
-    /// Their phone is pushed.
+    /// The app door is open. The app's notification list holds the row
+    /// whatever the door.
     push: bool,
     /// They are told on the chat app.
     chat: bool,
@@ -118,13 +113,7 @@ pub(crate) struct RoomDoorsResponse {
 }
 
 /// The caller's door, shaped for the response.
-async fn my_door(
-    resources: &ServerContext,
-    user_id: Uuid,
-    tenant: TenantId,
-    room: NotificationRoom,
-    resolved: ResolvedDoor,
-) -> MyDoorResponse {
+fn my_door(room: NotificationRoom, resolved: ResolvedDoor) -> MyDoorResponse {
     let choices = if resolved.chat.reaches() {
         NotificationDoor::ALL
             .into_iter()
@@ -145,41 +134,7 @@ async fn my_door(
             push: resolved.reach.app,
             chat: resolved.reach.chat,
         },
-        app_devices: app_devices(resources, user_id, tenant).await,
     }
-}
-
-/// The platforms of the app's devices that receive `user_id`'s pushes: the
-/// active devices Dravr's own app registered.
-#[cfg(feature = "client-notifications")]
-async fn app_devices(resources: &ServerContext, user_id: Uuid, tenant: TenantId) -> Vec<String> {
-    let Some(service) = resources.common.notification_service.as_ref() else {
-        return Vec::new();
-    };
-    match service
-        .get_device_tokens(user_id, pierre_notifications::TenantId(tenant.as_uuid()))
-        .await
-    {
-        Ok(tokens) => tokens
-            .into_iter()
-            .filter(|token| token.active && token.registrar.is_first_party())
-            .map(|token| token.platform.to_string())
-            .collect(),
-        Err(e) => {
-            tracing::warn!(error = %e, "notification door: the caller's devices are unreadable");
-            Vec::new()
-        }
-    }
-}
-
-/// Without notifications compiled in, no device receives a push.
-#[cfg(not(feature = "client-notifications"))]
-fn app_devices(
-    _resources: &ServerContext,
-    _user_id: Uuid,
-    _tenant: TenantId,
-) -> Ready<Vec<String>> {
-    future::ready(Vec::new())
 }
 
 /// Parse a `PUT` body's door.
@@ -208,7 +163,7 @@ pub(crate) async fn get_personal_door(
     let resolved = resolver(&resources)
         .resolve(auth.user_id, tenant, room, Timestamp::now())
         .await?;
-    Ok(Json(my_door(&resources, auth.user_id, tenant, room, resolved).await).into_response())
+    Ok(Json(my_door(room, resolved)).into_response())
 }
 
 /// `PUT /api/notifications/door`
@@ -224,7 +179,7 @@ pub(crate) async fn put_personal_door(
     let resolved = resolver(&resources)
         .choose(auth.user_id, tenant, room, door, Timestamp::now())
         .await?;
-    Ok(Json(my_door(&resources, auth.user_id, tenant, room, resolved).await).into_response())
+    Ok(Json(my_door(room, resolved)).into_response())
 }
 
 /// `GET /api/groups/{group_id}/notification-door`
@@ -240,7 +195,7 @@ pub(crate) async fn get_group_door(
     let resolved = resolver(&resources)
         .resolve(auth.user_id, tenant, room, Timestamp::now())
         .await?;
-    Ok(Json(my_door(&resources, auth.user_id, tenant, room, resolved).await).into_response())
+    Ok(Json(my_door(room, resolved)).into_response())
 }
 
 /// `PUT /api/groups/{group_id}/notification-door`
@@ -258,7 +213,7 @@ pub(crate) async fn put_group_door(
     let resolved = resolver(&resources)
         .choose(auth.user_id, tenant, room, door, Timestamp::now())
         .await?;
-    Ok(Json(my_door(&resources, auth.user_id, tenant, room, resolved).await).into_response())
+    Ok(Json(my_door(room, resolved)).into_response())
 }
 
 /// `GET /api/groups/{group_id}/notification-doors`
@@ -291,7 +246,7 @@ pub(crate) async fn get_room_doors(
     Ok(Json(RoomDoorsResponse {
         group_id: group.id.to_string(),
         chat_channel: group.channel_type.clone(),
-        me: my_door(&resources, auth.user_id, tenant, room, mine).await,
+        me: my_door(room, mine),
         members,
     })
     .into_response())

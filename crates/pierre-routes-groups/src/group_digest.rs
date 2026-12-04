@@ -91,7 +91,7 @@
 //!   localizer renders in each recipient's own language and the stored row
 //!   keeps as parameters, so the feed renders it again after a language
 //!   change. When the digest reached the group's chat they get it in the app
-//!   only — the stored row and the device push — so no manager reads it twice
+//!   only — the stored row — so no manager reads it twice
 //!   in chat. A group with no chat, bound to a channel that cannot take a
 //!   proactive message, or in [`GroupDigestMode::Managers`], keeps the
 //!   fan-out to each manager's linked channels.

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+// ABOUTME: The step a failed provider sign-in offers before the OAuth: run the Dravr sign-in extension, or add it from this browser's store
+// ABOUTME: Rendered by the sign-in window's failure, above the card's OAuth and the retry (JF 2026-12-03, carnet#1617)
+
+import { useTranslation } from '@pierre/i18n';
+import { Button } from './ui';
+
+interface SigninExtensionStepProps {
+  /** `run`: the extension is installed; `install`: this browser can add it from `storeUrl`. */
+  step: 'run' | 'install';
+  providerLabel: string;
+  /** The extension's page in this browser's store, for `install`. */
+  storeUrl?: string;
+  /** Run the sign-in on the provider's own page, through the extension. */
+  onRun: () => void;
+  /** The athlete says they added it: ask the extension again. */
+  onInstalled: () => void;
+}
+
+export default function SigninExtensionStep({ step, providerLabel, storeUrl, onRun, onInstalled }: SigninExtensionStepProps) {
+  const { t } = useTranslation();
+
+  if (step === 'run') {
+    return (
+      <div className="flex flex-col items-center gap-1" data-testid="sciotte-extension-step">
+        <Button variant="primary" onClick={onRun} data-testid="sciotte-extension-signin">
+          {t('app.signInOnProviderPage', { provider: providerLabel })}
+        </Button>
+        <p className="text-xs text-on-surface/50 max-w-sm">
+          {t('app.signInOnProviderPageHint', { provider: providerLabel })}
+        </p>
+      </div>
+    );
+  }
+
+  // The store page opens in a new tab, from the athlete's click: this window
+  // stays as it is, and finds the extension once they come back to it.
+  return (
+    <div className="flex flex-col items-center gap-2" data-testid="sciotte-extension-step">
+      <p className="text-sm text-on-surface/70 max-w-sm">
+        {t('app.signInExtensionStepBody', { provider: providerLabel })}
+      </p>
+      <a
+        href={storeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="btn-base btn-primary"
+        data-testid="sciotte-extension-install"
+      >
+        {t('app.installSigninExtension')}
+      </a>
+      <Button variant="secondary" onClick={onInstalled} data-testid="sciotte-extension-installed">
+        {t('app.signinExtensionInstalled')}
+      </Button>
+    </div>
+  );
+}

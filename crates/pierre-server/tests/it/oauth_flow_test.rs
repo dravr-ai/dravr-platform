@@ -18,8 +18,10 @@ fn test_app_scheme_dravr_allowed() {
 }
 
 #[test]
-fn test_app_scheme_expo_allowed() {
-    assert!(oauth_redirects::is_allowed_redirect_url(
+fn test_app_scheme_expo_rejected() {
+    // dravr:// is the only app scheme: an Expo Go URL loads whatever bundle
+    // its host serves, so a redirect there could hand a code to anyone.
+    assert!(!oauth_redirects::is_allowed_redirect_url(
         "exp://192.168.1.1:8082/--/oauth",
         "https://api.dravr.ai",
         &[],

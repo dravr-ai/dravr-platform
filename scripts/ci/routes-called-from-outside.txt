@@ -79,3 +79,6 @@
 
 # --- Outside clients holding an agent-write grant (owl PDPP §5.3, carnet#1544)
 /api/agent-write/v0/records             A PDPP-native outside client under binding A: its agent_write token, under DPoP, proposes records for the athlete's review
+
+# --- The native iOS app, a separate repository (dravr-ai/dravr-ios), which does not use the api-client
+/api/oauth/mobile/init/{provider}       dravr-ios: DravrAccount ProviderEndpoints.authorizationStart starts a provider connect

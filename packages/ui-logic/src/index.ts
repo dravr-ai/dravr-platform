@@ -46,7 +46,6 @@ export { isSignInPhaseLive, useSignInAttempt } from './useSignInAttempt';
 export type { SignInAttempt, SignInAttemptOptions } from './useSignInAttempt';
 export {
   type TakeoverResult,
-  parseTakeoverBridgeMessage,
   parseTakeoverEvent,
   takeoverResult,
   takeoverTarget,

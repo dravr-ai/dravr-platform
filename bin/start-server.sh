@@ -162,7 +162,7 @@ SERVER_PID=$DEV_SPAWNED_PID
 #
 # The probe dials 127.0.0.1, never `localhost`: the server binds IPv4, but
 # `localhost` resolves to ::1 first on macOS, so when anything else holds IPv6
-# *:8081 — an `expo start` that grabbed the reserved port is the usual culprit —
+# *:8081 — another dev tool that grabbed the reserved port —
 # curl reaches that instead and a serving server reads as "failed to start".
 # Ownership is the other half: a 200 proves the port answered, and this server
 # can be exiting on "Address already in use" while a neighbour's answers it.

@@ -41,7 +41,7 @@
           },
           {
             "type": "command",
-            "command": "echo 'PORT ALLOCATION: 8081=Pierre Server, 8082=Expo/Metro (the mobile app, in dravr-pitoune).'"
+            "command": "echo 'PORT ALLOCATION: 8081=Pierre Server, 5173=web frontend (Vite).'"
           },
           {
             "type": "command",

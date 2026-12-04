@@ -1,5 +1,5 @@
-// ABOUTME: Integration tests for push notification route handlers
-// ABOUTME: Tests device registration, preferences, notification feed, and multi-tenant isolation
+// ABOUTME: Integration tests for notification route handlers
+// ABOUTME: Tests preferences, the notification feed, multi-tenant isolation, and that no device route is served
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -62,7 +62,7 @@ mod notification_routes_tests {
     }
 
     // ════════════════════════════════════════════════════════════════
-    // Device token tests
+    // Device routes (none served) and the service helper
     // ════════════════════════════════════════════════════════════════
 
     /// The notification service on whichever backend the test database is —
@@ -79,118 +79,38 @@ mod notification_routes_tests {
         }
     }
 
+    /// No device is pushed, so no route registers, lists or revokes a push
+    /// device.
     #[tokio::test]
-    async fn test_register_device_token() {
+    async fn test_device_routes_are_gone() {
         let (router, token, _user_id) = setup_notification_router().await;
 
-        let response = AxumTestRequest::post("/api/notifications/device")
+        let register = AxumTestRequest::post("/api/notifications/device")
             .header("authorization", &token)
-            .json(&json!({
-                "expo_push_token": "ExponentPushToken[test123]",
-                "platform": "ios",
-                "device_name": "Test iPhone"
-            }))
-            .send(router)
-            .await;
-
-        assert_eq!(response.status_code(), StatusCode::CREATED);
-        let body: serde_json::Value = response.json();
-        assert_eq!(body["expo_push_token"], "ExponentPushToken[test123]");
-        assert_eq!(body["platform"], "ios");
-        assert_eq!(body["device_name"], "Test iPhone");
-        assert_eq!(body["active"], true);
-    }
-
-    #[tokio::test]
-    async fn test_register_device_token_invalid_format() {
-        let (router, token, _user_id) = setup_notification_router().await;
-
-        let response = AxumTestRequest::post("/api/notifications/device")
-            .header("authorization", &token)
-            .json(&json!({
-                "expo_push_token": "invalid_token",
-                "platform": "ios"
-            }))
-            .send(router)
-            .await;
-
-        assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn test_list_device_tokens_empty() {
-        let (router, token, _user_id) = setup_notification_router().await;
-
-        let response = AxumTestRequest::get("/api/notifications/device")
-            .header("authorization", &token)
-            .send(router)
-            .await;
-
-        assert_eq!(response.status_code(), StatusCode::OK);
-        let body: Vec<serde_json::Value> = response.json();
-        assert!(body.is_empty(), "expected empty, got {body:?}");
-    }
-
-    #[tokio::test]
-    async fn test_register_and_list_device_tokens() {
-        let (router, token, _user_id) = setup_notification_router().await;
-
-        // Register a device
-        AxumTestRequest::post("/api/notifications/device")
-            .header("authorization", &token)
-            .json(&json!({
-                "expo_push_token": "ExponentPushToken[abc]",
-                "platform": "android",
-                "device_name": "Pixel 8"
-            }))
+            .json(&json!({ "expo_push_token": "ExponentPushToken[test123]", "platform": "ios" }))
             .send(router.clone())
             .await;
-
-        // List devices
-        let response = AxumTestRequest::get("/api/notifications/device")
-            .header("authorization", &token)
-            .send(router)
-            .await;
-
-        assert_eq!(response.status_code(), StatusCode::OK);
-        let body: Vec<serde_json::Value> = response.json();
-        assert_eq!(body.len(), 1);
-        assert_eq!(body[0]["device_name"], "Pixel 8");
-    }
-
-    #[tokio::test]
-    async fn test_deactivate_device_token() {
-        let (router, token, _user_id) = setup_notification_router().await;
-
-        // Register
-        let reg_response = AxumTestRequest::post("/api/notifications/device")
-            .header("authorization", &token)
-            .json(&json!({
-                "expo_push_token": "ExponentPushToken[deactivate]",
-                "platform": "ios"
-            }))
-            .send(router.clone())
-            .await;
-
-        let reg_body: serde_json::Value = reg_response.json();
-        let token_id = reg_body["id"].as_str().unwrap();
-
-        // Deactivate
-        let response = AxumTestRequest::delete(&format!("/api/notifications/device/{token_id}"))
+        let list = AxumTestRequest::get("/api/notifications/device")
             .header("authorization", &token)
             .send(router.clone())
             .await;
+        let revoke = AxumTestRequest::delete(&format!(
+            "/api/notifications/device/{}",
+            uuid::Uuid::new_v4()
+        ))
+        .header("authorization", &token)
+        .send(router)
+        .await;
 
-        assert_eq!(response.status_code(), StatusCode::OK);
-
-        // List should be empty (deactivated tokens not returned)
-        let list_response = AxumTestRequest::get("/api/notifications/device")
-            .header("authorization", &token)
-            .send(router)
-            .await;
-
-        let body: Vec<serde_json::Value> = list_response.json();
-        assert!(body.is_empty(), "expected empty, got {body:?}");
+        // `/api/notifications/device` reads as the feed's `{id}` route,
+        // which deletes only; `/api/notifications/device/{id}` matches nothing.
+        for (what, response, status) in [
+            ("register", register, StatusCode::METHOD_NOT_ALLOWED),
+            ("list", list, StatusCode::METHOD_NOT_ALLOWED),
+            ("revoke", revoke, StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(response.status_code(), status, "{what}");
+        }
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -346,34 +266,6 @@ mod notification_routes_tests {
     // ════════════════════════════════════════════════════════════════
     // Multi-tenant isolation tests
     // ════════════════════════════════════════════════════════════════
-
-    #[tokio::test]
-    async fn test_tenant_isolation_device_tokens() {
-        let (router, token_a, token_b) = setup_two_tenant_router().await;
-
-        // User A registers a device
-        AxumTestRequest::post("/api/notifications/device")
-            .header("authorization", &token_a)
-            .json(&json!({
-                "expo_push_token": "ExponentPushToken[tenant_a_device]",
-                "platform": "ios"
-            }))
-            .send(router.clone())
-            .await;
-
-        // User B should not see User A's device
-        let response = AxumTestRequest::get("/api/notifications/device")
-            .header("authorization", &token_b)
-            .send(router)
-            .await;
-
-        assert_eq!(response.status_code(), StatusCode::OK);
-        let body: Vec<serde_json::Value> = response.json();
-        assert!(
-            body.is_empty(),
-            "Tenant B should not see Tenant A's devices"
-        );
-    }
 
     #[tokio::test]
     async fn test_tenant_isolation_notifications() {

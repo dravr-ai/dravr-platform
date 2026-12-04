@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-// ABOUTME: Generates the Boreal custom-property blocks the web and mobile stylesheets import, light and dark
+// ABOUTME: Generates the Boreal custom-property block the web stylesheet imports, light and dark
 // ABOUTME: Reads the shared tokens, measures the pairings the clients draw, and fails closed below a WCAG floor
 
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,32 +28,19 @@ import { TEXT_FLOOR, contrast, hexToRgb, over, triple } from '../src/wcag';
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = resolve(PACKAGE_ROOT, '../..');
 
-/** The two stylesheets that draw with Tailwind classes over `--color-*` variables. */
-export type Client = 'web' | 'mobile';
-
 /**
- * Where each client's stylesheet imports its block from, repo-relative. Each
- * sits beside the stylesheet that imports it (`frontend/src/index.css`,
- * `frontend-mobile/global.css`), because both build tools resolve `@import`
- * relative to the importing file.
+ * Where the web stylesheet imports its block from, repo-relative: beside
+ * `frontend/src/index.css`, because Vite resolves `@import` relative to the
+ * importing file.
  */
-export const CLIENT_CSS_PATHS: Record<Client, string> = {
-  web: 'frontend/src/boreal-tokens.generated.css',
-  mobile: 'frontend-mobile/boreal-tokens.generated.css',
-};
-
-/** The file whose presence says a checkout holds a client's source, not a leftover directory. */
-export const CLIENT_MANIFESTS: Record<Client, string> = {
-  web: 'frontend/package.json',
-  mobile: 'frontend-mobile/package.json',
-};
+export const WEB_CSS_PATH = 'frontend/src/boreal-tokens.generated.css';
 
 const SCHEMES: readonly ColorScheme[] = ['light', 'dark'];
 
 /** The pillar and feedback hues that bind an ink when drawn as a tint (DESIGN.md "The Bound Ink Rule"). */
 type TintHue = keyof typeof CONTAINER_INKS;
 
-/** Everything one scheme of the client stylesheets declares, each value read from the shared tokens. */
+/** Everything one scheme of the client palettes holds, each value read from the shared tokens. */
 export interface ClientPalette {
   tokens: BorealTokens;
   primaryHover: string;
@@ -96,20 +83,16 @@ function kebab(key: string): string {
   return key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 }
 
-/**
- * One custom property. `only` names the one client whose Tailwind config reads
- * it: the phone maps the two `*-fixed` tones, the web the hover fill and the
- * CSS shadow list (a native view takes `AMBIENT_SHADOW` instead).
- */
+/** One custom property. */
 interface Declaration {
   name: string;
   value: string;
-  only?: Client;
 }
 
+/** The Boreal colours the web's Tailwind config reads, grouped as the blocks print them. */
 const BOREAL_GROUPS: ReadonlyArray<ReadonlyArray<keyof BorealTokens>> = [
-  ['primary', 'onPrimary', 'primaryContainer', 'onPrimaryContainer', 'primaryFixed', 'primaryFixedDim'],
-  ['tertiary', 'onTertiary', 'tertiaryContainer', 'onTertiaryContainer', 'tertiaryFixedDim'],
+  ['primary', 'onPrimary', 'primaryContainer', 'onPrimaryContainer', 'primaryFixedDim'],
+  ['tertiary', 'onTertiary', 'tertiaryContainer', 'onTertiaryContainer'],
   ['error', 'onError', 'errorContainer', 'onErrorContainer'],
   [
     'surface',
@@ -129,14 +112,11 @@ const BOREAL_GROUPS: ReadonlyArray<ReadonlyArray<keyof BorealTokens>> = [
   ['outline', 'outlineVariant'],
 ];
 
-const MOBILE_ONLY_TOKENS: ReadonlySet<keyof BorealTokens> = new Set(['primaryFixed', 'tertiaryFixedDim']);
-
-/** A Boreal colour as the `--color-*` triple both Tailwind configs compose an alpha onto. */
+/** A Boreal colour as the `--color-*` triple the Tailwind config composes an alpha onto. */
 function color(p: ClientPalette, key: keyof BorealTokens): Declaration {
   return {
     name: `--color-${kebab(key)}`,
     value: triple(p.tokens[key]),
-    only: MOBILE_ONLY_TOKENS.has(key) ? 'mobile' : undefined,
   };
 }
 
@@ -147,7 +127,7 @@ function declarationGroups(p: ClientPalette): Declaration[][] {
   );
   const hues = Object.keys(p.hues) as TintHue[];
   return [
-    [...primary, { name: '--color-primary-hover', value: triple(p.primaryHover), only: 'web' }],
+    [...primary, { name: '--color-primary-hover', value: triple(p.primaryHover) }],
     tertiary,
     [
       ...error,
@@ -164,7 +144,7 @@ function declarationGroups(p: ClientPalette): Declaration[][] {
       { name: '--ghost-border-strong', value: ghostBorder(p.hairline, 'strong') },
       { name: '--ghost-border-faint', value: ghostBorder(p.hairline, 'faint') },
     ],
-    [{ name: '--shadow-floating', value: p.floatingShadow, only: 'web' }],
+    [{ name: '--shadow-floating', value: p.floatingShadow }],
   ];
 }
 
@@ -227,28 +207,9 @@ export function measureClientPairings(scheme: ColorScheme, p: ClientPalette): Me
   return rows;
 }
 
-/** The selectors each client scopes a scheme under, and the block that wraps them. */
-const LAYOUT: Record<Client, { light: string; dark: string; layer: string | null; about: string }> = {
-  web: {
-    light: ':root',
-    dark: 'html.dark',
-    layer: null,
-    about: 'The Boreal custom properties the web app draws with: light under :root, dark under html.dark',
-  },
-  mobile: {
-    light: ':root',
-    dark: ':root.dark, .dark',
-    layer: 'base',
-    about: 'The Boreal custom properties the phone draws with (NativeWind): light under :root, dark under .dark',
-  },
-};
-
-function block(client: Client, selector: string, p: ClientPalette, indent: string): string {
-  const groups = declarationGroups(p)
-    .map((group) => group.filter((d) => d.only === undefined || d.only === client))
-    .filter((group) => group.length > 0)
-    .map((group) => group.map((d) => `${indent}  ${d.name}: ${d.value};`).join('\n'));
-  return `${indent}${selector} {\n${groups.join('\n\n')}\n${indent}}`;
+function block(selector: string, p: ClientPalette): string {
+  const groups = declarationGroups(p).map((group) => group.map((d) => `  ${d.name}: ${d.value};`).join('\n'));
+  return `${selector} {\n${groups.join('\n\n')}\n}`;
 }
 
 /**
@@ -268,23 +229,13 @@ export function pairingsAboveFloor(palettes: Record<ColorScheme, ClientPalette>)
   return rows;
 }
 
-/** One client's stylesheet block, from the palettes. Throws below a contrast floor. */
-export function renderClientCss(
-  client: Client,
-  palettes: Record<ColorScheme, ClientPalette> = sharedPalettes(),
-): string {
+/** The web stylesheet's block, from the palettes: light under `:root`, dark under `html.dark`. Throws below a contrast floor. */
+export function renderClientCss(palettes: Record<ColorScheme, ClientPalette> = sharedPalettes()): string {
   const rows = pairingsAboveFloor(palettes);
   const weakest = rows.reduce((min, r) => (r.ratio / r.floor < min.ratio / min.floor ? r : min));
+  const body = [block(':root', palettes.light), block('html.dark', palettes.dark)].join('\n\n');
 
-  const layout = LAYOUT[client];
-  const indent = layout.layer === null ? '' : '  ';
-  const blocks = [
-    block(client, layout.light, palettes.light, indent),
-    block(client, layout.dark, palettes.dark, indent),
-  ].join('\n\n');
-  const body = layout.layer === null ? blocks : `@layer ${layout.layer} {\n${blocks}\n}`;
-
-  return `/* ABOUTME: ${layout.about} */
+  return `/* ABOUTME: The Boreal custom properties the web app draws with: light under :root, dark under html.dark */
 /* ABOUTME: Generated by packages/shared-constants/scripts/generate-client-css.ts from design-system.ts - DO NOT EDIT */
 /*
  * Regenerate from the shared tokens with:
@@ -315,38 +266,10 @@ function outputRoot(argv: readonly string[]): string {
   return resolve(process.cwd(), target);
 }
 
-/**
- * The clients this checkout holds. This package is shared: dravr-platform holds the web app and
- * dravr-pitoune, which mounts the dravr-web-shared mirror of it, holds the mobile one, and both run
- * this script. A block is written for each client whose manifest is in the checkout, and
- * `--only <client>` names one explicitly. A checkout holding neither is an error, never a run that
- * writes nothing.
- */
-export function selectedClients(argv: readonly string[], root: string = REPO_ROOT): Client[] {
-  const all = Object.keys(CLIENT_CSS_PATHS) as Client[];
-  const at = argv.indexOf('--only');
-  if (at !== -1) {
-    const wanted = all.find((client) => client === argv[at + 1]);
-    if (!wanted) {
-      throw new Error(`--only needs one of: ${all.join(', ')}`);
-    }
-    return [wanted];
-  }
-  const present = all.filter((client) => existsSync(resolve(root, CLIENT_MANIFESTS[client])));
-  if (present.length === 0) {
-    const manifests = all.map((client) => CLIENT_MANIFESTS[client]).join(', ');
-    throw new Error(`no client source in ${root}: expected one of ${manifests}`);
-  }
-  return present;
-}
-
 if (import.meta.main) {
-  const root = outputRoot(process.argv.slice(2));
-  for (const client of selectedClients(process.argv.slice(2))) {
-    const out = resolve(root, CLIENT_CSS_PATHS[client]);
-    const css = renderClientCss(client);
-    mkdirSync(dirname(out), { recursive: true });
-    writeFileSync(out, css, 'utf8');
-    console.log(`client css (${client}): ${css.length} bytes -> ${relative(process.cwd(), out) || out}`);
-  }
+  const out = resolve(outputRoot(process.argv.slice(2)), WEB_CSS_PATH);
+  const css = renderClientCss();
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, css, 'utf8');
+  console.log(`client css (web): ${css.length} bytes -> ${relative(process.cwd(), out) || out}`);
 }

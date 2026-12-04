@@ -524,6 +524,8 @@ export const QUERY_KEYS = {
     list: () => ['coach-roster', 'list'] as const,
     /** The coach's morning brief: its settings and its last run (carnet#1791). */
     brief: () => ['coach-roster', 'brief'] as const,
+    /** The athletes whose room words the coach has not read: the « Mes athlètes » badge (carnet#1988). */
+    unread: () => ['coach-roster', 'unread'] as const,
   },
 
   // ==================== ROUTINES (carnet#1793) ====================

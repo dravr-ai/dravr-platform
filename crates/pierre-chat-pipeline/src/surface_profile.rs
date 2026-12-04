@@ -48,7 +48,8 @@ const MESSAGING_MAX_TOOL_ITERATIONS: usize = 5;
 pub enum SurfaceId {
     /// Web browser chat (`frontend/`).
     Web,
-    /// React Native app chat (the app in `dravr-ai/dravr-pitoune`).
+    /// Native iOS app chat (the app in `dravr-ai/dravr-ios`, which sends
+    /// `X-Client-Platform: mobile`).
     ///
     /// Split from [`Self::Web`] because one identity for two clients is
     /// exactly what makes a client-specific gap invisible: a coverage
@@ -436,7 +437,7 @@ nothing is lost — but an answer that needs three bubbles is usually one that s
     )
 }
 
-/// Capabilities of the in-app chat client (web SPA and the React Native app).
+/// Capabilities of the in-app chat client (web SPA and the native iOS app).
 ///
 /// [`SurfaceId::Web`] and [`SurfaceId::Mobile`] are separate identities that
 /// share this capability set. Both clients render the same reply blocks —

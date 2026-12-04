@@ -5,7 +5,6 @@
 // ABOUTME: Renders the steps `useProviderConnect` holds and calls its actions back; the surface only places it
 
 import { lazy, Suspense } from 'react';
-import { cardForSlug, signInStartsWithExtension } from '@pierre/shared-constants';
 import IntervalsIcuLinkModal from '../IntervalsIcuLinkModal';
 import OAuthAppSetupModal from '../OAuthAppSetupModal';
 import { ProviderNoticeDialog } from '../ProviderNotice';
@@ -18,7 +17,7 @@ import type { ConnectDialogs } from './useProviderConnect';
 const SciotteLoginModal = lazy(() => import('../SciotteLoginModal'));
 const ConnectConsentDialog = lazy(() => import('../ConnectConsentDialog'));
 
-export default function ProviderConnectDialogs({ cards, steps, actions }: ConnectDialogs) {
+export default function ProviderConnectDialogs({ steps, actions }: ConnectDialogs) {
   const { signIn, consents, notice, ownApp, keyForm } = steps;
   const fallback = signIn?.fallback ?? null;
 
@@ -36,7 +35,6 @@ export default function ProviderConnectDialogs({ cards, steps, actions }: Connec
           historyMode={signIn?.historyMode ?? false}
           onFallBackToOAuth={fallback ? (ticked) => actions.fallBackToOAuth(fallback, ticked) : undefined}
           offer={signIn?.offer}
-          extensionFirst={signIn ? signInStartsWithExtension(cardForSlug(signIn.target, cards)) : true}
         />
       </Suspense>
 

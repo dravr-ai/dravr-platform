@@ -7,16 +7,19 @@
 //! Remote management of the per-provider connect order (carnet#1472,
 //! carnet#1494).
 //!
-//! `extension` first (the default): the account sign-in whatever the seats,
-//! a web client with the Dravr sign-in extension installed starting it
-//! before the credentials form. `sign-in` first: the same, the credentials
-//! form shown first and the extension offered beside it. Under both the OAuth
-//! stays open to whoever starts it. `oauth` first, the kill switch: a new
+//! `sign-in` first (the default): the account sign-in whatever the seats;
+//! any failed sign-in offers the Dravr sign-in extension where the browser
+//! can run one, then the OAuth while a seat is free, and the OAuth stays open
+//! to whoever starts it (carnet#1617). `oauth` first, the kill switch: a new
 //! connection goes through the provider's OAuth while a seat is free, then
-//! the account sign-in. Existing connections are never re-routed.
+//! the account sign-in. Existing connections are never re-routed. The retired
+//! `extension_first` order is no longer offered; a row still holding it reads
+//! as sign-in first.
 
 use clap::{Subcommand, ValueEnum};
-use pierre_auth::connect_order::{ConnectOrder, CONNECT_ORDER_PROVIDERS};
+use std::io::{self, IsTerminal};
+
+use pierre_auth::connect_order::{order_is_adjustable, ConnectOrder, CONNECT_ORDER_PROVIDERS};
 use pierre_core::constants::oauth::providers as oauth_providers;
 use pierre_core::errors::AppResult;
 use serde_json::{json, Value};
@@ -52,10 +55,8 @@ impl OrderProvider {
 /// Which way a new connection goes first.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub(crate) enum FirstWay {
-    /// The account sign-in, whatever the seats, through the Dravr sign-in
-    /// extension first where a web client has it installed (the default)
-    Extension,
-    /// The account sign-in, whatever the seats, the credentials form first
+    /// The account sign-in, whatever the seats; a failure offers the
+    /// sign-in extension, then the OAuth (the default)
     SignIn,
     /// The provider's OAuth while a seat is free, then the account sign-in
     Oauth,
@@ -64,7 +65,6 @@ pub(crate) enum FirstWay {
 impl FirstWay {
     const fn order(self) -> ConnectOrder {
         match self {
-            Self::Extension => ConnectOrder::ExtensionFirst,
             Self::SignIn => ConnectOrder::SignInFirst,
             Self::Oauth => ConnectOrder::OAuthFirst,
         }
@@ -124,16 +124,29 @@ fn first_label(order: &str) -> &str {
     match ConnectOrder::parse(order) {
         Some(ConnectOrder::OAuthFirst) => "OAuth",
         Some(ConnectOrder::SignInFirst) => "sign-in",
-        Some(ConnectOrder::ExtensionFirst) => "extension",
         None => order,
     }
 }
 
 fn print_orders(response: &Value) {
     println!("  Connect order (new connections only)");
+    let dim = io::stdout().is_terminal();
     for provider in CONNECT_ORDER_PROVIDERS {
         let order = display_value(response.pointer(&format!("/data/orders/{provider}")));
-        println!("  {provider:<13}  {} first  ({order})", first_label(&order));
+        println!("{}", order_line(provider, &order, dim));
+    }
+}
+
+/// One provider's line. A provider whose order changes nothing (no OAuth:
+/// TrainingPeaks, COROS) says so, grayed when `dim` (a terminal).
+fn order_line(provider: &str, order: &str, dim: bool) -> String {
+    let line = format!("  {provider:<13}  {} first  ({order})", first_label(order));
+    if order_is_adjustable(provider) {
+        line
+    } else if dim {
+        format!("\x1b[2m{line}  sign-in only (no OAuth)\x1b[0m")
+    } else {
+        format!("{line}  sign-in only (no OAuth)")
     }
 }
 
@@ -160,9 +173,9 @@ mod tests {
             "bug: --provider coros --first sign-in sends another body"
         );
         assert_eq!(
-            set_body(OrderProvider::Trainingpeaks, FirstWay::Extension),
-            json!({ "provider": "trainingpeaks", "order": "extension_first" }),
-            "bug: --provider trainingpeaks --first extension sends another body"
+            set_body(OrderProvider::Trainingpeaks, FirstWay::SignIn),
+            json!({ "provider": "trainingpeaks", "order": "sign_in_first" }),
+            "bug: --provider trainingpeaks --first sign-in sends another body"
         );
     }
 
@@ -184,6 +197,27 @@ mod tests {
         );
     }
 
+    /// TrainingPeaks and COROS have no OAuth: their line says they sign in
+    /// only, grayed on a terminal; Strava's and Garmin's lines are plain.
+    #[test]
+    fn a_provider_with_no_oauth_is_shown_grayed_as_sign_in_only() {
+        let coros = order_line(oauth_providers::COROS, "sign_in_first", true);
+        assert!(
+            coros.starts_with("\x1b[2m") && coros.ends_with("sign-in only (no OAuth)\x1b[0m"),
+            "bug: COROS is not grayed as sign-in only: {coros:?}"
+        );
+        assert_eq!(
+            order_line(oauth_providers::TRAININGPEAKS, "sign_in_first", false),
+            "  trainingpeaks  sign-in first  (sign_in_first)  sign-in only (no OAuth)",
+            "bug: piped output carries escape codes or drops the sign-in-only note"
+        );
+        assert_eq!(
+            order_line(oauth_providers::STRAVA, "oauth_first", true),
+            "  strava         OAuth first  (oauth_first)",
+            "bug: Strava, which has an OAuth, is grayed"
+        );
+    }
+
     #[test]
     fn a_stored_order_reads_as_the_way_it_puts_first() {
         assert_eq!(
@@ -198,8 +232,8 @@ mod tests {
         );
         assert_eq!(
             first_label("extension_first"),
-            "extension",
-            "bug: the extension-first order is mislabelled"
+            "sign-in",
+            "bug: a row under the retired extension-first order is not read as sign-in first"
         );
         assert_eq!(first_label("?"), "?", "bug: an unknown form is hidden");
     }

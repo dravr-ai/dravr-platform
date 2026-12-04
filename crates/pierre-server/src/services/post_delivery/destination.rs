@@ -47,6 +47,9 @@ struct LinkedDms {
     /// The channels whose DM may not be written to unprompted now: the window
     /// closed, so a post there is held.
     held: Vec<ChannelType>,
+    /// The linked chats no post can be made on until the person writes
+    /// there: a link never written on.
+    unwritten: Vec<ChannelType>,
 }
 
 impl LinkedDms {
@@ -70,6 +73,9 @@ pub(crate) enum Destination {
         held: Vec<ChannelType>,
         /// Linked DMs the person's door keeps routine posts off.
         kept_off: Vec<ChannelType>,
+        /// Linked chats the person never wrote on, so no post could be made
+        /// there either.
+        unwritten: Vec<ChannelType>,
     },
 }
 
@@ -81,16 +87,18 @@ impl Destination {
         now: Timestamp,
     ) -> Self {
         let dms = linked_dms(resources, person, now).await;
-        if dms.open.is_none() && dms.held.is_empty() {
+        if dms.open.is_none() && dms.held.is_empty() && dms.unwritten.is_empty() {
             return Self::App {
                 held: Vec::new(),
                 kept_off: Vec::new(),
+                unwritten: Vec::new(),
             };
         }
         if !door_lets_chats_in(resources, person, now).await {
             return Self::App {
                 held: Vec::new(),
                 kept_off: dms.channels(),
+                unwritten: Vec::new(),
             };
         }
         match dms.open {
@@ -98,6 +106,7 @@ impl Destination {
             None => Self::App {
                 held: dms.held,
                 kept_off: Vec::new(),
+                unwritten: dms.unwritten,
             },
         }
     }
@@ -116,12 +125,20 @@ impl Destination {
         }
     }
 
+    /// Whether the post lands in the app because no linked chat could take
+    /// it, a closed window or a link never written on, rather than by the
+    /// person's door: it can follow them to the chat they write on later
+    /// (carnet#1949). Read before [`Self::into_dm`] takes the destination.
+    pub(crate) fn held_off_a_dm(&self) -> bool {
+        matches!(self, Self::App { held, unwritten, .. } if !held.is_empty() || !unwritten.is_empty())
+    }
+
     /// Whether the person has a linked DM at all: open, held by its window, or
     /// kept off by their door.
     pub(crate) fn has_dm(&self) -> bool {
         match self {
             Self::Dm(_) => true,
-            Self::App { held, kept_off } => !held.is_empty() || !kept_off.is_empty(),
+            Self::App { held, kept_off, .. } => !held.is_empty() || !kept_off.is_empty(),
         }
     }
 
@@ -165,12 +182,13 @@ async fn door_lets_chats_in(
 }
 
 /// `person`'s linked DMs at `now`: the one they last wrote from among those
-/// whose channel may be written to unprompted, and the channels held by a
-/// closed window. Their door is not read here: [`Destination::resolve`]
-/// reads it first.
+/// whose channel may be written to unprompted, the channels held by a closed
+/// window, and the links never written on. Their door is not read here:
+/// [`Destination::resolve`] reads it first.
 ///
-/// A post is made in a DM's own thread, so an open link with no DM session
-/// (one the person never wrote on) is passed over.
+/// A post is made in a DM's own thread, so an open link with no thread to
+/// post in (one the person never wrote on) is listed with the links never
+/// written on.
 async fn linked_dms(resources: &ServerContext, person: PostAthlete, now: Timestamp) -> LinkedDms {
     let windows = linked_dm_windows(
         resources.common.repos.messaging.as_ref(),
@@ -182,9 +200,22 @@ async fn linked_dms(resources: &ServerContext, person: PostAthlete, now: Timesta
     for channel in &windows.held {
         info!(channel = %channel, "Platform post: the DM's window is closed");
     }
+    // The first open DM with a thread is the one a post is made on; an open
+    // link with no thread joins the links never written on.
+    let mut unwritten = windows.unwritten;
+    let mut open = None;
+    for dm in windows.open {
+        let channel = dm.target.channel_type;
+        match open_dm(dm) {
+            Some(dm) if open.is_none() => open = Some(dm),
+            Some(_) => {}
+            None => unwritten.push(channel),
+        }
+    }
     LinkedDms {
-        open: windows.open.into_iter().find_map(open_dm),
+        open,
         held: windows.held,
+        unwritten,
     }
 }
 

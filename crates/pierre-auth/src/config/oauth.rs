@@ -392,9 +392,7 @@ pub struct OAuth2ServerConfig {
     #[serde(skip)]
     pub google_sign_in: Option<Box<GoogleSignInConfig>>,
     /// Where Dravr's own web and mobile apps may receive their authorization
-    /// code: the web app's origins (`FRONTEND_URL`, then the issuer), and
-    /// whether a development build in Expo Go may sign in
-    /// (`OAUTH_ALLOW_EXPO_GO_REDIRECT=true`, never on a deployed server).
+    /// code: the web app's origins (`FRONTEND_URL`, then the issuer).
     pub first_party_redirects: FirstPartyRedirects,
 }
 
@@ -412,7 +410,6 @@ impl Default for OAuth2ServerConfig {
             google_sign_in: None,
             first_party_redirects: FirstPartyRedirects {
                 web_origins: vec!["http://localhost:8081".to_owned()],
-                allow_expo_go: false,
             },
         }
     }
@@ -597,8 +594,6 @@ impl OAuth2ServerConfig {
                 &issuer_url,
                 previous_frontend_origins,
             ),
-            allow_expo_go: env::var("OAUTH_ALLOW_EXPO_GO_REDIRECT")
-                .is_ok_and(|value| value.trim().eq_ignore_ascii_case("true")),
         };
         Self {
             // The issuer is published verbatim in

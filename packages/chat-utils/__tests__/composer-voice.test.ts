@@ -55,6 +55,18 @@ describe('coachComposerPlaceholder', () => {
     expect(coachComposerPlaceholder(t, { planSubjectName: null, coachRoomName: null, roomName: null, pending: false })).toBeNull();
   });
 
+  it("says an outside app's thread is answered from that app, whatever else the thread is", () => {
+    expect(
+      coachComposerPlaceholder(t, { planSubjectName: null, coachRoomName: null, pending: false, outsideApp: true }),
+    ).toBe('chat.outsideAppThreadReadOnly');
+    expect(
+      coachComposerPlaceholder(t, { planSubjectName: 'Alice', coachRoomName: null, pending: true, outsideApp: true }),
+    ).toBe('chat.outsideAppThreadReadOnly');
+    expect(
+      coachComposerPlaceholder(t, { planSubjectName: null, coachRoomName: null, pending: false, outsideApp: false }),
+    ).toBeNull();
+  });
+
   it("prints nothing while the voice is not known, and leaves an athlete's thread its own words", () => {
     expect(coachComposerPlaceholder(t, { planSubjectName: null, coachRoomName: null, pending: true })).toBe('');
     expect(coachComposerPlaceholder(t, { planSubjectName: null, coachRoomName: null, pending: false })).toBeNull();

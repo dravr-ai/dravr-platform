@@ -14,10 +14,9 @@ import {
 } from '@pierre/eslint-config';
 
 /**
- * The shared packages are the code both clients compile, so they lint under
- * the web client's TypeScript rules and the same refusal of raw error text.
- * No browser or React Native globals: a package that reaches for `window` or
- * a native module is no longer shared.
+ * The shared packages lint under the web client's TypeScript rules and the
+ * same refusal of raw error text. No browser globals: a package that reaches
+ * for `window` belongs in the web app.
  *
  * ESLint 9 looks for its configuration from the working directory upwards,
  * and every package's `lint` script runs from the package itself, so this file

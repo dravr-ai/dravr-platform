@@ -174,6 +174,11 @@ pub(crate) mod builtin_routines;
 #[cfg(feature = "client-messaging")]
 pub mod coach_digest;
 
+/// The coach's athletes with words unread in their one-athlete room: the
+/// « Mes athlètes » badge's one source (carnet#1988).
+#[cfg(feature = "tools-groups")]
+pub mod coach_unread;
+
 /// One firing of a routine its owner built with the agent (carnet#1793).
 #[cfg(feature = "client-messaging")]
 pub(crate) mod custom_routine;

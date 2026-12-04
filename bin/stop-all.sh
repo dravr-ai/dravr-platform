@@ -1,5 +1,5 @@
 #!/bin/bash
-# ABOUTME: Stops this checkout's Pierre development services (server, fixture, frontend, tunnel, Maestro control)
+# ABOUTME: Stops this checkout's Pierre development services (server, fixture, session-read service, frontend, tunnel)
 # ABOUTME: Every process it stops is one this checkout recorded; a peer worktree's stack is named and left running
 
 set -e
@@ -23,9 +23,6 @@ echo -e "${YELLOW}=== Stopping This Checkout's Pierre Services ===${NC}"
 dev_stop pierre-server "Pierre MCP Server"
 dev_stop fixture "Dev Fixture API"
 dev_stop sciotte "Session-read service"
-# The setup script's --maestro control process; its session-read double is a child
-# in the same process group.
-dev_stop maestro-control "Maestro control process"
 dev_stop vite "Vite dev server"
 dev_stop tunnel "Cloudflare tunnel"
 

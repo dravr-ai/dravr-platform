@@ -643,7 +643,8 @@ pub struct ConversationListResponse {
 pub struct ConversationSummaryResponse {
     /// Conversation ID
     pub id: String,
-    /// Conversation title
+    /// Conversation title; empty for an outside client on a thread it did
+    /// not open (carnet#1982).
     pub title: String,
     /// Model used
     pub model: String,

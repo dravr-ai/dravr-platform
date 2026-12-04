@@ -33,6 +33,8 @@ pub use viz_delivery::card_or_rich_text;
 mod dispatch;
 /// A group chat connected to a web coaching group: the connect code and the members-only room (carnet#1683).
 mod group_connect;
+/// The routine posts no linked chat could take, sent after a DM's reply (carnet#1949).
+mod held_follow;
 /// Channel-linking commands (`/start <code>`, `LINK <code>`) + analytics-consent hydration.
 mod linking;
 /// In-chat OTP linking flow + logout + supporting helpers.

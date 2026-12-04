@@ -109,10 +109,9 @@ components:
 > spec it replaced (sections §1–§10) is history: `git show d12fed7d4:frontend/DESIGN.md`.
 > Nothing cites it. Tokens live once, in
 > `../packages/shared-constants/src/design-system.ts`; the client CSS blocks
-> (`src/boreal-tokens.generated.css` here, and the phone app's own block in
-> dravr-pitoune) and the Tailwind configs (`tailwind.config.cjs` here, the
-> phone app's in dravr-pitoune) are generated or mapped from it, and so is
-> `../packages/shared-constants/boreal-tokens.json`, the data export the Swift app vendors. Paths are relative to this file. A
+> (`src/boreal-tokens.generated.css`) and the Tailwind config (`tailwind.config.cjs`)
+> are generated or mapped from it, and so is
+> `../packages/shared-constants/boreal-tokens.json`, the data export the native iOS app (dravr-ios) vendors. Paths are relative to this file. A
 > browsable copy with live previews: `bun run design-system` from the web app directory.
 
 ## Overview
@@ -126,7 +125,7 @@ set of numbers in short sessions, but it never looks busy: depth comes from a
 1px ghost-border hairline and a half-step fill, and the single accent is saved
 for the one action that matters.
 
-The same identity carries to the phone (iOS and Android) and to the editorial
+The same identity carries to the phone (the native iOS app) and to the editorial
 marketing site; the product tier adds visible hairlines, lifted pillar
 saturation and mandatory on-colour text pairings for high-density screens.
 
@@ -320,7 +319,7 @@ those two. On both clients the mark is also the way Home.
 Two-layer ring: 2px solid `primary` plus a 2px outer halo in `rgba(255,255,255,.95)` (light) or `rgba(0,0,0,.85)` (dark). Class `.focus-ring` on `:focus`; `.focus-ring-visible` on `:focus-visible` for controls a pointer clicks and leaves. Never `outline: 0` without a replacement.
 
 ### Phone
-The phone shares every token and differs where a thumb and a system ladder make it differ. Its type ladder is declared in the phone app (dravr-pitoune); the design-system build here reads a copy, `design-system/sources/typeScale.cjs`.
+The phone shares every token and differs where a thumb and a system ladder make it differ. The phone client is the native iOS app (dravr-ios); the design-system build here reads the phone type ladder from `design-system/sources/typeScale.cjs`.
 
 | Piece | Rule |
 |---|---|

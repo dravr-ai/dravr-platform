@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-use super::chat::message_unread;
+use super::chat::row_unread;
 
 /// Whether row `c`, a conversation, is listed under the subject rule: `$n`,
 /// bound to [`SubjectThreads::lists_every_subject`](super::chat_subject::SubjectThreads::lists_every_subject),
@@ -105,7 +105,7 @@ pub(crate) const LIST_CONVERSATIONS_SQL: &str = concat!(
              WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant')
                AND (m.first_party_only = FALSE OR $6)
                AND ",
-    message_unread!(),
+    row_unread!("m"),
     r") AS unread_count,
            (SELECT SUBSTR(m.content, 1, $5) FROM chat_messages m
              WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant')
