@@ -103,12 +103,9 @@ source = "git-tag"
 # the tag barrage's manifest names. barrage also pins dravr-equilibre, whose diamond is owned by
 # dravr-enforme below; a barrage release has to pin the same equilibre tag as the
 # enforme the platform pins, or the duplicate gate refuses the bump.
-# Owl slices 4b and 4c (carnet#1544) pin barrage's unreleased feature/owl-release-0.37
-# by rev (v0.36.1 with carnet#1550's re-key and slice 4c's agent writes merged in);
-# the pin returns to git-tag when JF releases barrage v0.37.0 at landing.
 [dravr-barrage]
 repo       = "dravr-barrage"
-source     = "git-rev"
+source     = "git-tag"
 companions = "dravr-cageux:from-manifest"
 
 # Reply claim checking (carnet#1839): extraction, the verdict layers and the
