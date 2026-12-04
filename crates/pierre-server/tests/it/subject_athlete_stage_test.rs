@@ -483,6 +483,7 @@ impl Fixture {
                 steps_after: None,
                 grant: OAuthScope::self_grant(),
                 role: CallerRole::default(),
+                served_outside: false,
             },
             &web_profile(),
             &PipelineHooks::none(),

@@ -158,6 +158,14 @@ pub struct TurnInput {
     /// turn's tool offer is built for and what its executors are bound to, so
     /// the two read one value (carnet#1511, plan site 5).
     pub role: CallerRole,
+    /// Whether the turn is served to a caller outside Dravr's own surfaces: an
+    /// API key, a third-party OAuth app or an A2A agent (carnet#1966).
+    ///
+    /// Read from the request's transport and credential when the turn is
+    /// built, never from the task-local transport: the learning job a turn
+    /// spawns runs detached, outside the turn's `serve_over` scope. Such a
+    /// turn learns nothing (`may_learn`).
+    pub served_outside: bool,
 }
 
 // The athlete's message and the room transcript are athlete text: only the
@@ -181,6 +189,7 @@ impl fmt::Debug for TurnInput {
             .field("steps_after", &self.steps_after)
             .field("grant", &self.grant)
             .field("role", &self.role)
+            .field("served_outside", &self.served_outside)
             .finish()
     }
 }
@@ -200,9 +209,12 @@ impl TurnInput {
     ///
     /// A third party's read-only grant reads the athlete's data; it never
     /// teaches the coach something the athlete's own turns would then trust.
+    /// A turn served outside Dravr's own surfaces learns nothing whatever its
+    /// grant: the agent's memory is first-party only, its writes as its reads
+    /// (carnet#1966), so it extracts no fact and captures no pending advice.
     #[must_use]
     pub(crate) fn may_learn(&self) -> bool {
-        self.grant.contains(&OAuthScope::FitnessWrite)
+        !self.served_outside && self.grant.contains(&OAuthScope::FitnessWrite)
     }
 
     /// The agent this turn answers as: the mentioned agent when the athlete

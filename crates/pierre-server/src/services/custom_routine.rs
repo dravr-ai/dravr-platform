@@ -68,7 +68,7 @@ use tracing::{debug, warn};
 use crate::mcp::resources::ServerContext;
 use crate::services::check_in_post::{has_data, RoutinePoster};
 use crate::services::platform_post::{PostAccess, PostSurface};
-use crate::services::post_delivery::{linked_dms, post_to_one, PostAthlete, PostEnd, PostIntent};
+use crate::services::post_delivery::{post_to_one, Destination, PostAthlete, PostEnd, PostIntent};
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 
 /// What one firing of a routine built with the agent did.
@@ -167,11 +167,13 @@ pub(crate) async fn run_custom_routine<'a>(
         session,
     });
     let prompt = |locale: &str| custom_prompt(resources, custom, workout.as_ref(), locale);
-    let dms = linked_dms(resources, owner, now).await;
+    let destination = Destination::resolve(resources, owner, now).await;
     let intent = PostIntent {
         purpose: PostPurpose::Routine,
         access: PostAccess::SuggestOnly,
         findings: None,
+        // The owner's own switch: a routine built with the agent can be told
+        // to land in the app without a push.
         push: custom.push,
         admission: if custom.asks {
             ReplyAdmission::OwnersQuestion
@@ -187,7 +189,7 @@ pub(crate) async fn run_custom_routine<'a>(
         poster.post,
         poster.resolver,
         owner,
-        dms,
+        destination,
         &prompt,
         intent,
     )

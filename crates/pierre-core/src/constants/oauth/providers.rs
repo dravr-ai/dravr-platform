@@ -17,10 +17,11 @@ use crate::ai_policy::SourceClass;
 mod notices;
 
 pub use notices::{
-    ai_consent_backends, consent_key, is_consent_class, offered_at_connect, provider_notice,
-    provider_terms_version, sensitive_display_name, AtConnect, NoticeAudience, NoticeKind,
-    ProviderNotice, CONSENT_CLASSES, GARMIN_PRIVACY_URL, GARMIN_WORKOUT_TRANSFER, PROVIDER_NOTICES,
-    SENSITIVE_T2, SENSITIVE_T3,
+    ai_consent_backends, consent_key, consent_relay_of, consent_relays, is_consent_class,
+    offered_as_relay, offered_at_connect, provider_notice, provider_terms_version,
+    relayed_recording_consent, relays_recordings, sensitive_display_name, AtConnect,
+    NoticeAudience, NoticeKind, ProviderNotice, CONSENT_CLASSES, GARMIN_PRIVACY_URL,
+    GARMIN_WORKOUT_TRANSFER, PROVIDER_NOTICES, SENSITIVE_T2, SENSITIVE_T3,
 };
 
 /// Strava fitness provider identifier
@@ -119,6 +120,8 @@ pub const WAHOO_AUTH_URL: &str = "https://api.wahooligan.com/oauth/authorize";
 pub const WAHOO_TOKEN_URL: &str = "https://api.wahooligan.com/oauth/token";
 
 /// Wahoo Cloud API base URL; calls carry the access token as `Bearer`.
+///
+/// LIMITATION(registre#1965): TLS to `WAHOO_API_BASE_URL` gets classical X25519 only (Wahoo refuses ML-KEM), so the workouts read from it and the plans written to it are open to harvest-now-decrypt-later.
 pub const WAHOO_API_BASE_URL: &str = "https://api.wahooligan.com/v1";
 
 /// Wahoo's deauthorization endpoint: a `DELETE` revokes every permission the
@@ -427,8 +430,9 @@ pub const APPLE_HEALTH_ARCHIVE: &str = "apple_health_archive";
 /// `LiveSource::AppleHealth`. Apple Health is a relay: it holds what the athlete's watch and apps wrote
 /// into it, so a workout names its recorder as its `source`. Like an archive,
 /// the copy is the athlete's own, under their own terms: never expired, kept
-/// across every disconnect, and readable by AI, MCP, A2A and API keys alike,
-/// the tier consent narrowing that for T2 and T3. No connection backs it:
+/// across every disconnect, and readable by AI, MCP, A2A and API keys alike
+/// up to T1: the tier consent narrows a model's read of T2 and T3, and an
+/// outside client never reads either (carnet#1966). No connection backs it:
 /// the phone pushes it, nothing fetches, refreshes or revokes it.
 pub const APPLE_HEALTH: &str = "apple_health";
 

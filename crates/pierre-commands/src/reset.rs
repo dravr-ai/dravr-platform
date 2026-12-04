@@ -11,7 +11,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_NEW_CONVERSATION_TITLE_PREFIX, KEY_RESET_CONFIRM, KEY_RESET_WALK_INTERRUPTED,
 };
 use pierre_core::errors::AppError;
-use pierre_core::models::{ConversationRecord, OnboardingState};
+use pierre_core::models::{ConversationRecord, OnboardingState, CHANNEL_TYPE_API};
 use pierre_services::agent_selection::AgentSelectionSource;
 use pierre_services::conversation_forge::{
     conversation_cap_reply, dated_title, forge_conversation, repoint_messaging_session, ForgeAgent,
@@ -93,6 +93,10 @@ impl CommandHandler for ResetHandler {
                 .as_str()
                 .unwrap_or(&previous.channel_type)
                 .to_owned(),
+            // A thread an API key opened stays the key's through a reset:
+            // forged on the surface's "web", the key would be refused its own
+            // next thread (carnet#1966).
+            Ok(None) if previous.channel_type == CHANNEL_TYPE_API => previous.channel_type.clone(),
             Ok(None) => ctx.channel_type.clone(),
             Err(e) => {
                 warn!(error = %e, "Reset command: the thread's messaging session could not be read");

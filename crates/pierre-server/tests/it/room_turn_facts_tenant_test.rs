@@ -202,9 +202,10 @@ async fn a_room_turn_carries_the_north_star_stamped_in_the_athletes_own_workspac
         prose_contract: None,
     });
 
-    // A web room turn, declared as the web app's request layer declares it:
-    // a read declaring no transport counts as an outside client's, which the
-    // agent's memory (T3) never reaches (JF 2026-11-25).
+    // Served over the web app, as `turn_service::execute`, the only caller
+    // of `run`, serves every turn (carnet#724): an undeclared transport
+    // reads as an outside client, which never reads the agent's memory (T3)
+    // (JF 2026-11-25, carnet#1966).
     Box::pin(ai_scope::serve_over(
         Transport::WebApp,
         pierre_chat_pipeline::run(
@@ -226,6 +227,7 @@ async fn a_room_turn_carries_the_north_star_stamped_in_the_athletes_own_workspac
                 steps_after: None,
                 grant: OAuthScope::self_grant(),
                 role: CallerRole::default(),
+                served_outside: false,
             },
             &profile,
             &PipelineHooks::none(),

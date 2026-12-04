@@ -419,9 +419,13 @@ async fn verdicts_profiles_and_prescriptions_keep_their_stamp() {
     assert_eq!(stored.transport_policy, FirstPartyOnly);
     let withheld = repos
         .dossier
-        .compose_dossier(tenant, user_id, AnyTransport, &|policy, _| {
-            !policy.is_first_party_only()
-        })
+        .compose_dossier(
+            tenant,
+            user_id,
+            AnyTransport,
+            &|policy| !policy.is_first_party_only(),
+            &|policy, _| !policy.is_first_party_only(),
+        )
         .await
         .unwrap();
     assert!(
@@ -430,7 +434,7 @@ async fn verdicts_profiles_and_prescriptions_keep_their_stamp() {
     );
     let served = repos
         .dossier
-        .compose_dossier(tenant, user_id, FirstPartyOnly, &|_, _| true)
+        .compose_dossier(tenant, user_id, FirstPartyOnly, &|_| true, &|_, _| true)
         .await
         .unwrap();
     assert_eq!(served.physiology.and_then(|p| p.ftp_watts), Some(280));

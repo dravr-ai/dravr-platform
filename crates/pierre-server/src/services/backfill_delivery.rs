@@ -21,6 +21,7 @@
 
 use pierre_core::transport::TransportPolicy;
 use std::iter::once;
+use std::str::FromStr;
 
 use dravr_canot::channel::MessagingChannel;
 use dravr_canot::turn::ConversationTurnId;
@@ -33,11 +34,13 @@ use pierre_core::models::messaging::{
 };
 use pierre_core::models::{AddMessageParams, TenantId};
 use pierre_database::RepositoryRegistry;
+use pierre_services::messaging_window::{channel_allows_proactive, session_last_inbound};
+use serde_json::Value;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::services::adapter_resolver::AdapterResolver;
-use crate::services::commitment_reporter::channel_allows_proactive;
+use crate::services::messaging_ingress::addressing::reply_recipient;
 use crate::services::messaging_ingress::block_render::{channel_ceiling, fan_out, RenderedReply};
 use crate::services::messaging_ingress::outbound_persist::{
     persist_outbound_row, OutboundRowParams,
@@ -100,6 +103,50 @@ pub(crate) struct ResolvedRoute {
 }
 
 impl ResolvedRoute {
+    /// The route to the exact chat a messaging `session` row names, as
+    /// `get_session_by_pierre_conversation_id` projects it, for the session's
+    /// own tenant `tenant_id`. `None` when the row lacks channel routing or
+    /// names a channel this build does not know.
+    ///
+    /// `channel_conversation_id` keys the group/DM split: it holds a group's
+    /// native chat id and is NULL for a DM (one DM per user; `reply_recipient`
+    /// also reads an empty string as absent). A DM is addressed by the
+    /// channel-native user id (the `WhatsApp` phone, say), as the synchronous
+    /// reply addresses a private one. Requiring the chat id once dropped every
+    /// DM notice silently.
+    pub(crate) async fn of_session(
+        repos: &RepositoryRegistry,
+        session: &Value,
+        tenant_id: TenantId,
+    ) -> Option<Self> {
+        // `id` is the `messaging_sessions.id` column: the session a notice
+        // queued for retry after a failed send is persisted under.
+        let session_id = session.get("id").and_then(Value::as_str)?;
+        let channel_str = session.get("channel_type").and_then(Value::as_str)?;
+        let channel_user_id = session.get("channel_user_id").and_then(Value::as_str)?;
+        let recipient = reply_recipient(
+            session
+                .get("channel_conversation_id")
+                .and_then(Value::as_str),
+            channel_user_id,
+        );
+        let Ok(channel_type) = ChannelType::from_str(channel_str) else {
+            warn!(channel = %channel_str, "Proactive notice: the session names an unknown channel");
+            return None;
+        };
+        let channel_tenant_id =
+            channel_owner_tenant(repos, channel_str, channel_user_id, tenant_id).await;
+        Some(Self {
+            session_id: session_id.to_owned(),
+            channel_str: channel_str.to_owned(),
+            channel_type,
+            recipient: recipient.to_owned(),
+            channel_user_id: channel_user_id.to_owned(),
+            channel_tenant_id,
+            last_inbound: session_last_inbound(session),
+        })
+    }
+
     /// Whether the channel may be written to unprompted on this route at
     /// `now` — [`channel_allows_proactive`], the check the check-in and the
     /// commitment verdict pass: Meta's 24-hour window on `WhatsApp` and
@@ -107,6 +154,28 @@ impl ResolvedRoute {
     pub(crate) fn window_open(&self, now: Timestamp) -> bool {
         channel_allows_proactive(self.channel_type, self.last_inbound, now)
     }
+}
+
+/// The tenant that owns the channel config and outbound adapter for the
+/// athlete `channel_user_id` on `channel_str`: the bot's tenant when they
+/// write to an admin-owned bot (from the channel link, the authoritative
+/// channel identity to tenant map), which differs from the session's own
+/// tenant `session_tenant`. With no link (a self-host where the user owns
+/// the bot) the session's tenant owns the config.
+async fn channel_owner_tenant(
+    repos: &RepositoryRegistry,
+    channel_str: &str,
+    channel_user_id: &str,
+    session_tenant: TenantId,
+) -> TenantId {
+    repos
+        .messaging
+        .get_channel_link_tenant(channel_str, channel_user_id)
+        .await
+        .inspect_err(|e| warn!(error = %e, "Proactive notice: channel-link tenant lookup failed"))
+        .ok()
+        .flatten()
+        .unwrap_or(session_tenant)
 }
 
 /// Where the messages of one proactive notice a channel took are recorded:

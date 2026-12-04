@@ -8,6 +8,7 @@ use crate::implementations::analytics::recommendations_output::{
     CorePrinciples, RacePredictionSummary, RecommendationMetrics, RecommendationsResult,
     TrainingSummary, WeekStructure,
 };
+use crate::implementations::last_known;
 use crate::implementations::stored_copy::{activities_or_stored, with_caveat, Reader, Served};
 use crate::implementations::stored_physiology::{stored_hr_zones, stored_profile};
 use crate::protocol::format::{apply_format_typed, extract_output_format};
@@ -39,7 +40,6 @@ use super::recommendations_nutrition::{
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
-use tracing::warn;
 
 /// What the recommendation modes read about the athlete beyond their
 /// sessions, thresholds and zones.
@@ -1041,16 +1041,11 @@ pub(crate) fn handle_generate_recommendations(
                         with_caveat(apply_format_typed(result, analysis, output_format), caveat)
                     }
                     Err(e) => {
-                        warn!(error = %e, "activity read for recommendations failed");
-                        Ok(UniversalResponse {
-                            success: false,
-                            result: None,
-                            error: Some(format!(
-                                "Failed to fetch activities: {}",
-                                e.tool_message()
-                            )),
-                            metadata: None,
-                        })
+                        // A refused credential stays typed.
+                        Ok(last_known::provider_failure(
+                            "Failed to fetch activities",
+                            &e,
+                        ))
                     }
                 }
             }

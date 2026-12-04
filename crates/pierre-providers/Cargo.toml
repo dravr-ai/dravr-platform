@@ -45,7 +45,16 @@ uuid = { version = "1.29", features = ["v4", "serde"] }
 tracing = "0.1"
 async-trait = "0.1"
 dashmap = "6.1"
-reqwest = { version = "0.12", features = ["json"] }
+# native-tls is the server's TLS backend, chosen on purpose (carnet#1960). With
+# default-tls on, reqwest 0.12 builds every client on OpenSSL even though other
+# crates add rustls-tls, and the image's OpenSSL 3.5 (debian trixie) offers the
+# hybrid post-quantum group X25519MLKEM768 by default. Every rustls in this
+# build runs on ring, which has no ML-KEM, so switching to rustls would quietly
+# drop post-quantum key exchange on every outbound call (providers, LLM APIs,
+# OAuth). The remaining features are reqwest's other defaults.
+# scripts/ci/check-server-tls-backend.sh fails if the server build loses this
+# backend.
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "charset", "http2", "system-proxy"] }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 bitflags = { version = "2.13", features = ["serde"] }
 num-traits = "0.2"

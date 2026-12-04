@@ -6,7 +6,7 @@
 
 web
 
-The web app is also a first-class mobile surface: it must work as a responsive, installable PWA-style app that feels native on a phone, alongside the separate native app in `dravr-ai/dravr-pitoune`. Mobile web remains `web`; it does not take OS-specific design languages.
+The web app is also a first-class mobile surface: it must work as a responsive, installable PWA-style app that feels native on a phone. The native app is being redesigned in `dravr-ai/dravr-ios`, which replaces the outgoing `dravr-ai/dravr-pitoune`; pitoune gets no new UI work. Mobile web remains `web`; it does not take OS-specific design languages.
 
 ## Users
 
@@ -49,6 +49,7 @@ Real provider data and a small alpha cohort of testers. No public customer logos
 3. Phone first: every screen works one-handed on a small viewport before it scales up.
 4. Describe, never alarm: metrics are magnitudes and context, not warnings; form is relative to the athlete's own fitness.
 5. One conversation, many surfaces: the goal is that web, native and messaging continue the same conversation.
+6. Seeing is never gated, AI use is: the athlete always sees their own data; AI use of Garmin and WHOOP data and of sensitive health records waits for explicit, withdrawable consent, including Garmin recordings relayed by intervals.icu, Strava or TrainingPeaks. An optional box starts unticked and never blocks a connect; withdrawing is one tap.
 
 ## Accessibility & Inclusion
 

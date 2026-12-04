@@ -101,6 +101,7 @@ crates/pierre-server/src/routes/chat/own_plan_send.rs:Your calendar did not acce
 crates/pierre-server/src/routes/chat/own_plan_send.rs:Your calendar is written by your human coach, through their link
 crates/pierre-server/src/routes/chat/participants.rs:Cannot add a user who is not a member of this conversation's tenant
 crates/pierre-server/src/routes/chat/room_quote.rs:That message is not shared with you
+crates/pierre-server/src/routes/check_in_answers.rs:The athlete's check-in is answered only in Dravr, never by outside AI apps.
 crates/pierre-server/src/routes/coach_brief.rs:The morning digest is read in Dravr's own app or channels, not over this interface.
 crates/pierre-server/src/routes/coach_brief.rs:You do not coach this athlete, or they do not share their training with you
 crates/pierre-server/src/routes/coach_roster.rs:Only a coach attached to a group can read a roster
@@ -115,7 +116,9 @@ crates/pierre-server/src/routes/messaging/group_connect.rs:Only the group's owne
 crates/pierre-server/src/routes/messaging/linking/oauth_link.rs:This link was started from another Dravr account, or from a browser that is not signed in to it. Start the link again from the Dravr app you want to link.
 crates/pierre-server/src/routes/messaging/slack_actions/ops_card.rs:A tier is raised only by an active admin
 crates/pierre-server/src/routes/messaging/slack_actions/ops_card.rs:Coach access is decided only by an active admin
+crates/pierre-server/src/routes/onboarding.rs:The athlete's health screen is answered only in Dravr, never by outside AI apps.
 crates/pierre-server/src/services/archive_import/upload.rs:This origin may not upload
+crates/pierre-server/src/services/memory_facts.rs:The athlete's agent's memory is changed only in Dravr, never by outside AI apps.
 crates/pierre-server/src/services/memory_facts.rs:The athlete's agent's memory is never served to outside AI apps. The athlete still sees it in Dravr.
 crates/pierre-services/src/admin_ops/caller.rs:Acting on an admin account requires a super-admin token
 crates/pierre-services/src/admin_ops/caller.rs:An account holder acts on its own account only

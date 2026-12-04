@@ -18,12 +18,13 @@ use pierre_middleware::AuthenticatedUser;
 use pierre_services::personal_thread::{
     find_personal_thread, open_topic, resolve_personal_thread, PersonalForge, TopicOpening,
 };
+use pierre_tool_runtime::derived_content;
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::conversation_title::fresh_title_fallback;
 
-use super::common::{conversation_response, get_tenant_id};
+use super::common::{conversation_response, get_tenant_id, served_outside};
 use super::conversations::post_welcome_best_effort;
 use super::dto::{OpenTopicRequest, OpenTopicResponse, PersonalThreadResponse};
 use super::send_message::client_surface;
@@ -37,11 +38,19 @@ use super::turn_response::message_response;
 /// athlete starts there — a new chat, a starter — opens the thread. A thread
 /// adopted with turns in it gets its divider row on this call (see
 /// [`find_personal_thread`]).
+///
+/// First-party only (carnet#1966): the personal thread is an in-app thread
+/// whose replies an in-app turn built from the agent's memory (T3), and an
+/// outside client uses only threads it opened itself. Refused before the
+/// lookup, so an outside client never adopts a thread nor writes its divider.
 pub(super) async fn get_personal_thread(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
+    if served_outside(&auth) {
+        return Err(derived_content::withheld_thread_refusal());
+    }
     let tenant_id = get_tenant_id(&auth, &resources).await?;
     let conversation = find_personal_thread(
         &resources.common.repos,
@@ -66,6 +75,9 @@ pub(super) async fn get_personal_thread(
 /// agent's welcome opens the topic unless the athlete is about to speak
 /// first. An athlete with no thread yet gets one, opened the way a new chat
 /// opens a thread: bound to their agent, with no guided walk. No cap applies.
+///
+/// First-party only (carnet#1966), as [`get_personal_thread`]: an outside
+/// client neither forges, rebinds nor writes in the personal thread.
 pub(super) async fn open_personal_topic(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -73,6 +85,9 @@ pub(super) async fn open_personal_topic(
     Json(request): Json<OpenTopicRequest>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
+    if served_outside(&auth) {
+        return Err(derived_content::withheld_thread_refusal());
+    }
     let tenant_id = get_tenant_id(&auth, &resources).await?;
     let user = auth.user_id.to_string();
     let title_fallback = fresh_title_fallback(&resources, &user).await;

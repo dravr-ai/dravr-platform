@@ -216,6 +216,8 @@ pub fn memory_records() -> MemoryActivityRecordStore {
 }
 
 /// Barrage's [`Signer`] over Dravr's Cloud KMS checkpoint key.
+///
+/// LIMITATION(registre#1959): `KmsSigner` signs with the one permanent Ed25519 key every checkpoint and grant receipt pins, with no post-quantum key or key transition.
 #[derive(Debug)]
 pub struct KmsSigner(GcpKmsEd25519Signer);
 
@@ -411,7 +413,8 @@ pub async fn checkpoint_signer(keyed: &PlatformKeyed) -> AppResult<Option<Arc<dy
             SignerChoice::Off => {
                 warn!(
                     "record_log checkpoints are off: this deployment runs KMS and names no \
-                     PIERRE_CHECKPOINT_SIGNING_KEY (apply infra/modules/kms checkpoint_signer)"
+                     PIERRE_CHECKPOINT_SIGNING_KEY (apply dravr-chantier \
+                     infra/modules/kms checkpoint_signer)"
                 );
                 return Ok(None);
             }

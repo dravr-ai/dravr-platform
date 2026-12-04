@@ -77,7 +77,7 @@ pub mod status;
 pub mod timezone;
 
 pub use group::{caller_group_standing, CallerGroupStanding};
-pub use parser::{load_command_catalog, CommandCatalog};
+pub use parser::{load_command_catalog, requires_argument, CommandCatalog};
 
 use std::collections::HashMap;
 use std::fmt;

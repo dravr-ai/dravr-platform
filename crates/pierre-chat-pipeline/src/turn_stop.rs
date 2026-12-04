@@ -644,6 +644,7 @@ async fn stopped_envelope(
             },
             quota: scope.quota.clone(),
             reconnect: None,
+            ai_consent: Vec::new(),
             verdict_chips: Vec::new(),
             scene_images: Vec::new(),
             actions: Vec::new(),

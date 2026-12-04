@@ -64,14 +64,11 @@ use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_BASELINE_NUDGE_MESSAGE, KEY_PLATFORM_POST_BASELINE_NUDGE_MESSAGE_NO_BREAK,
     KEY_PLATFORM_POST_BASELINE_NUDGE_RATE, KEY_PLATFORM_POST_BASELINE_NUDGE_RATE_ONE,
 };
-use pierre_core::models::{
-    BaselineGrant, DoorTopic, NotificationRoom, PostPurpose, Routine, RunOutcome,
-};
+use pierre_core::models::{BaselineGrant, PostPurpose, Routine, RunOutcome};
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::coach_sharing::{self_coached, SelfCoached};
 use pierre_services::commitment_sweep::data_covers_window;
-use pierre_services::notification_door::DoorResolver;
 use pierre_tool_runtime::commitment_refresh::refresh_commitment_activities;
 use pierre_tool_runtime::own_break_check::{check_own_breaks, OwnBreak, OwnBreakRequest};
 use pierre_tool_runtime::ToolRuntime;
@@ -80,7 +77,7 @@ use tracing::{debug, info, warn};
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
 use crate::services::platform_post::PostSurface;
-use crate::services::post_delivery::{linked_dms, say_to_one, LinkedDms, PostAthlete, Said};
+use crate::services::post_delivery::{say_to_one, Destination, PostAthlete, Said};
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 
 /// An unusual break, claimed and ready to be told.
@@ -300,19 +297,13 @@ pub(crate) async fn run_baseline_nudge(
     };
     let strings = &resources.mcp.messaging_strings_registry;
     let text = |locale: &str| nudge_text(strings, locale, &reading);
-    let dms = through_the_door(
-        resources,
-        athlete,
-        linked_dms(resources, athlete, now).await,
-        now,
-    )
-    .await;
+    let destination = Destination::resolve(resources, athlete, now).await;
     let said = Said {
         purpose: PostPurpose::Routine,
         provenance: &provenance,
-        push: true,
     };
-    let Some(surface) = say_to_one(resources, resolver, athlete, dms, &text, said).await else {
+    let Some(surface) = say_to_one(resources, resolver, athlete, destination, &text, said).await
+    else {
         claim.release().await;
         return NudgeRun::Unattempted;
     };
@@ -347,40 +338,6 @@ async fn stopped_meanwhile(resources: &ServerContext, routine: &Routine) -> Opti
         }
     };
     (!still_alone).then_some(NudgeRun::StandingBy)
-}
-
-/// The DMs the message may take, as the athlete's notification door for
-/// their own room allows: none when the door is the app, every one
-/// otherwise.
-///
-/// An unreadable door keeps them all: the message still lands.
-async fn through_the_door(
-    resources: &ServerContext,
-    athlete: PostAthlete,
-    dms: LinkedDms,
-    now: Timestamp,
-) -> LinkedDms {
-    let doors = DoorResolver::new(Arc::clone(&resources.common.repos));
-    let reach = doors
-        .reach_at(
-            athlete.user_id,
-            athlete.tenant_id,
-            NotificationRoom::Personal,
-            DoorTopic::Message,
-            now,
-        )
-        .await;
-    match reach {
-        Ok(reach) if !reach.chat => LinkedDms {
-            open: None,
-            held: Vec::new(),
-        },
-        Ok(_) => dms,
-        Err(e) => {
-            warn!(error = %e, "Unusual breaks: the athlete's notification door is unreadable; every DM stays a destination");
-            dms
-        }
-    }
 }
 
 /// The message for `reading` in `locale`; `None` when the catalogue has no

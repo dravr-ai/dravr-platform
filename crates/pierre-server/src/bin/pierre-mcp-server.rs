@@ -46,6 +46,7 @@ use pierre_mcp_server::services::turn_lifecycle::{
     run_to_exit, serve_until_drained, shutdown_signal,
 };
 use pierre_mcp_server::startup_banner::display_available_endpoints;
+use pierre_mcp_server::tls::install_process_crypto_provider;
 use pierre_mcp_server::{
     constants::init_server_config,
     features::FeatureConfig,
@@ -106,6 +107,10 @@ pub struct Args {
 // runtime warning if a dedicated `production` cfg lands.
 
 fn main() -> Result<()> {
+    // Before anything can build a rustls config: two providers are linked, so
+    // a builder that names none needs this default (carnet#1962).
+    install_process_crypto_provider();
+
     let args = parse_args_or_default();
 
     // Load runtime config first to build the Tokio runtime

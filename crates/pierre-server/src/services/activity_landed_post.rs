@@ -48,8 +48,9 @@
 //!
 //! ## Where
 //!
-//! As the check-in decides it ([`post_to_one`]): the DM the athlete last
-//! wrote from while its window is open, otherwise the app's thread.
+//! As every routine decides it ([`Destination::resolve`], carnet#1947): the
+//! athlete's door first, then the DM they last wrote from while its window is
+//! open, otherwise the app's thread.
 
 use dravr_tronc::dates::civil_clock::resolve_zone;
 use dravr_tronc::dates::civil_clock::LOCAL_MINUTE;
@@ -67,7 +68,7 @@ use crate::mcp::resources::ServerContext;
 use crate::services::check_in_post::RoutinePoster;
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    linked_dms, post_to_one, LinkedDms, PostAthlete, PostIntent, POST_CLAIM_LEASE,
+    post_to_one, Destination, PostAthlete, PostIntent, POST_CLAIM_LEASE,
 };
 use crate::services::routine_engine::HoldReason;
 
@@ -229,21 +230,21 @@ struct Claim {
 /// Where a post to one athlete could land right now: read once per landing,
 /// for the conversation gate and for the post itself.
 pub(crate) struct LandingGround {
-    /// Their linked DMs, as a post sees them now.
-    pub dms: LinkedDms,
+    /// Where a post for them goes now ([`Destination::resolve`]).
+    pub destination: Destination,
     /// Their personal thread in the app, when they have one.
     pub thread: Option<String>,
 }
 
 impl LandingGround {
-    /// `athlete`'s DMs and personal thread at `now`. An unreadable thread
-    /// (logged) reads as none.
+    /// Where `athlete`'s post goes at `now`, and their personal thread. An
+    /// unreadable thread (logged) reads as none.
     pub(crate) async fn read(
         resources: &ServerContext,
         athlete: PostAthlete,
         now: Timestamp,
     ) -> Self {
-        let dms = linked_dms(resources, athlete, now).await;
+        let destination = Destination::resolve(resources, athlete, now).await;
         let thread = match find_personal_thread(
             &resources.common.repos,
             &athlete.user_id.to_string(),
@@ -257,22 +258,23 @@ impl LandingGround {
                 None
             }
         };
-        Self { dms, thread }
+        Self {
+            destination,
+            thread,
+        }
     }
 
     /// Whether the athlete has a coach thread at all: their personal thread,
-    /// or a linked DM, open or held.
-    pub(crate) const fn has_coach_thread(&self) -> bool {
-        self.thread.is_some() || self.dms.open.is_some() || !self.dms.held.is_empty()
+    /// or a linked DM, open, held or behind their door.
+    pub(crate) fn has_coach_thread(&self) -> bool {
+        self.thread.is_some() || self.destination.has_dm()
     }
 
     /// The conversations a post could land in: the personal thread and the
-    /// open DM.
+    /// DM the post is made on.
     pub(crate) fn destinations(&self) -> Vec<&str> {
         let mut conversations: Vec<&str> = self.thread.iter().map(String::as_str).collect();
-        if let Some(dm) = &self.dms.open {
-            conversations.push(dm.conversation_id());
-        }
+        conversations.extend(self.destination.dm_conversation_id());
         conversations
     }
 }
@@ -286,8 +288,8 @@ pub(crate) struct LandingRun {
 }
 
 /// React to `session` for `athlete`, whose clock is `zone`: resolve
-/// `activity_landed.*`, claim the landing, post read-only on `dms` or in the
-/// app, and mark the claim posted or release it.
+/// `activity_landed.*`, claim the landing, post read-only on `destination`,
+/// and mark the claim posted or release it.
 ///
 /// The engine ran the gates first; this is the reaction's action only.
 pub(crate) async fn run_landing(
@@ -295,7 +297,7 @@ pub(crate) async fn run_landing(
     poster: RoutinePoster<'_>,
     athlete: PostAthlete,
     zone: &Zone,
-    dms: LinkedDms,
+    destination: Destination,
     session: &LandedSession,
     now: Timestamp,
 ) -> LandingRun {
@@ -322,14 +324,16 @@ pub(crate) async fn run_landing(
         poster.post,
         poster.resolver,
         athlete,
-        dms,
+        destination,
         &prompt,
         PostIntent {
             purpose: PostPurpose::ActivityLanded,
             // Nobody is typing: the turn reads the workout and writes nothing.
             access: PostAccess::SuggestOnly,
             findings: None,
-            push: false,
+            // A kept digest already tells the athlete about the workout; a
+            // post that replaces it pushes in its place.
+            push: config.digest == LandingDigest::ReplaceDigest,
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
             stored_as: StoredAs::Turn,

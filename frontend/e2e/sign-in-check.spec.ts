@@ -5,7 +5,7 @@
 // ABOUTME: Frames render at their size, typed and pasted text arrives exact, statuses show, the outcome connects, leaving closes
 
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
-import { answerConnectConsents, loginToDashboard, setupDashboardMocks } from './test-helpers';
+import { loginToDashboard, setupDashboardMocks } from './test-helpers';
 import { mockSignedOut, takeoverToken } from './auth-mocks';
 
 const TOKEN = takeoverToken();
@@ -215,6 +215,8 @@ test.describe('Login takeover in the sign-in window', () => {
               connected: false,
               capabilities: ['activities'],
               consent_required: false,
+              // Garmin's two boxes, which the server serves while neither is given.
+              connect_consents: { keys: ['garmin', 'garmin_workout_transfer'], as_relay: false },
             },
           ],
         }),
@@ -239,10 +241,8 @@ test.describe('Login takeover in the sign-in window', () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
     await page.getByRole('button', { name: 'Data Providers' }).click();
     await page.getByTestId('provider-row-sciotte_garmin').getByRole('button', { name: 'Connect', exact: true }).click();
-    // The connect asks its offered consents first; nothing ticked, the
-    // sign-in sends none.
-    await answerConnectConsents(page);
-
+    // The sign-in asks the Garmin connect's boxes inside it (carnet#1953);
+    // nothing ticked, the login sends none.
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel(/email/i).fill('athlete@example.com');
     await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');

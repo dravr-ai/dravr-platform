@@ -78,8 +78,7 @@ use crate::services::check_in_post::RoutinePoster;
 use crate::services::custom_routine::{settle, CustomRun};
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    linked_dms, post_in_thread, post_to_one, report_held, IntentFindings, PostAthlete, PostEnd,
-    PostIntent, HELD_WINDOW_CLOSED,
+    post_in_thread, post_to_one, Destination, IntentFindings, PostAthlete, PostEnd, PostIntent,
 };
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 
@@ -179,6 +178,7 @@ impl Firing<'_> {
             purpose: PostPurpose::Routine,
             access: PostAccess::SuggestOnly,
             findings,
+            // The owner's own switch, as on any routine built with the agent.
             push: self.custom.push,
             // A routine about someone else never asks its owner a question
             // (`DraftRefusal::AsksAboutOthers`): it posts only what grounded.
@@ -273,7 +273,7 @@ impl Firing<'_> {
 
     /// Run the routine's turn in `thread`, the coach's thread about the
     /// athlete `access` names, and send a stored reply on the coach's open
-    /// DM when they have one.
+    /// DM when [`Destination::resolve`] gives them one.
     async fn post_about(
         &self,
         access: &CoachedAthleteAccess,
@@ -283,23 +283,15 @@ impl Firing<'_> {
         let strings = &self.resources.mcp.messaging_strings_registry;
         let prompt =
             |locale: &str| athlete_prompt(strings, self.custom, &access.display_name, locale);
-        let dms = linked_dms(self.resources, coach, self.now).await;
-        if dms.open.is_none() {
-            for channel in &dms.held {
-                report_held(
-                    coach.tenant_id,
-                    *channel,
-                    PostPurpose::Routine.as_str(),
-                    HELD_WINDOW_CLOSED,
-                );
-            }
-        }
+        let also_on = Destination::resolve(self.resources, coach, self.now)
+            .await
+            .into_dm(coach.tenant_id, PostPurpose::Routine.as_str());
         post_in_thread(
             self.resources,
             (self.poster.post, self.poster.resolver),
             coach,
             &thread.id,
-            dms.open,
+            also_on,
             &prompt,
             self.intent(None, ToolOffer::Offered),
         )
@@ -524,7 +516,7 @@ impl Firing<'_> {
         let prompt = |locale: &str| roster_prompt(strings, self.custom, &lines, locale);
         let appended = |locale: &str| lines.appendix(strings, locale);
         let coach = self.coach();
-        let dms = linked_dms(self.resources, coach, self.now).await;
+        let destination = Destination::resolve(self.resources, coach, self.now).await;
         let findings = IntentFindings {
             appendix: &appended,
             provenance: &provenance,
@@ -534,7 +526,7 @@ impl Firing<'_> {
             self.poster.post,
             self.poster.resolver,
             coach,
-            dms,
+            destination,
             &prompt,
             self.intent(Some(findings), ToolOffer::None),
         )

@@ -106,6 +106,16 @@ pub const CHANNEL_TYPE_WEB: &str = "web";
 /// `channel_type` of a conversation opened from the React Native app.
 pub const CHANNEL_TYPE_MOBILE: &str = "mobile";
 
+/// `channel_type` of a conversation an outside credential (an API key) opened
+/// over the chat REST routes.
+///
+/// The one thread class it may read or post on, as an A2A agent its `a2a`
+/// threads (carnet#1966): any other holds replies an in-app turn built from
+/// the agent's memory (T3). The athlete's own app reads it but never posts on
+/// it. Not an in-app channel ([`is_in_app_channel`]): no notice is persisted
+/// into one, and Home never adopts one as personal.
+pub const CHANNEL_TYPE_API: &str = "api";
+
 /// Whether a conversation's `channel_type` names one of the two first-party
 /// clients rather than a messaging app.
 ///
@@ -479,6 +489,26 @@ pub const ACTIONS_BLOCK_TYPE: &str = "actions";
 /// sessions, never a chart (carnet#1495).
 pub const ENVELOPE_NOTICE_BLOCK_TYPE: &str = "envelope_notice";
 
+/// The `type` discriminator of a reply's stored AI consent switches.
+///
+/// The entry sits in `chat_messages.content_blocks` beside the visual specs:
+/// the consents this turn's reads held data back for, drawn as switches under
+/// the reply, never a chart (carnet#1968). See [`PersistedReplyBlock::AiConsent`].
+pub const AI_CONSENT_BLOCK_TYPE: &str = "ai_consent";
+
+/// One AI consent a reply offers as a switch under it (carnet#1968).
+///
+/// The athlete's reads held data back because this consent is not given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConsentOffer {
+    /// The consent's key, e.g. `garmin`.
+    pub provider: String,
+    /// The services that relayed the held recordings, as the consent's notice
+    /// names them (`intervals_icu`, `strava`, `trainingpeaks`); empty when
+    /// none did.
+    pub relayed_through: Vec<String>,
+}
+
 /// One control persisted with a command reply.
 ///
 /// Same wire vocabulary as a messaging card action and the in-app
@@ -554,6 +584,12 @@ pub enum PersistedReplyBlock {
     /// see [`CheckInCard`]. Carried by the answer's `user` row beside its
     /// [`Self::TurnAuthor`] entry (carnet#1855).
     CheckInAnswer(CheckInCard),
+    /// The AI consents the reply offered as switches, so a reload draws them
+    /// again ([`AI_CONSENT_BLOCK_TYPE`], carnet#1968).
+    AiConsent {
+        /// One switch per consent, in key order.
+        consents: Vec<AiConsentOffer>,
+    },
 }
 
 /// Where a stopped notice stands with the turn it stopped (carnet#1519).
@@ -860,6 +896,12 @@ impl fmt::Debug for ThreadTopic {
 pub struct ConversationSummary {
     /// Conversation ID
     pub id: String,
+    /// The user who owns the conversation (`chat_conversations.user_id`).
+    ///
+    /// Not always the reader: an outside credential is previewed only a
+    /// thread its own holder opened (carnet#1966). Never sent on the wire.
+    #[serde(skip)]
+    pub user_id: String,
     /// Conversation title
     pub title: String,
     /// LLM model used
@@ -928,6 +970,7 @@ impl fmt::Debug for ConversationSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ConversationSummary")
             .field("id", &self.id)
+            .field("user_id", &self.user_id)
             .field("title_len", &self.title.len())
             .field("model", &self.model)
             .field("message_count", &self.message_count)

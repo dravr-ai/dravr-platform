@@ -404,9 +404,13 @@ hosted.common.checkNotification
 hosted.common.checkPhone
 hosted.common.connected
 hosted.common.connectingTo
+hosted.common.continueWithProvider
 hosted.common.credentialsNote
 hosted.common.emailLabel
 hosted.common.emailOrUsernameLabel
+hosted.common.extensionInstalled
+hosted.common.extensionStepBody
+hosted.common.installExtension
 hosted.common.linkedFrom
 hosted.common.loading
 hosted.common.logIn
@@ -419,6 +423,7 @@ hosted.common.otpTitle
 hosted.common.passwordLabel
 hosted.common.signInChallenged
 hosted.common.signInExpired
+hosted.common.signInOnProviderPage
 hosted.common.signInPaused
 hosted.common.signInRejected
 hosted.common.signInUnavailable
@@ -446,6 +451,8 @@ hosted.error.missingToken
 hosted.error.noticeRequired
 hosted.error.oauthStartFailed
 hosted.error.pageTitle
+hosted.garminRelayConsent.intro
+hosted.garminRelayConsent.title
 hosted.import.detailsInApp
 hosted.import.doneTitle
 hosted.import.notImported
@@ -1058,6 +1065,7 @@ platform_post.check_in.weekly_prompt
 platform_post.check_in_answer.coached_prompt
 platform_post.check_in_answer.prompt
 platform_post.first_sync.prompt
+platform_post.held.lead_in
 platform_post.morning_brief.links
 platform_post.morning_brief.missed_off
 platform_post.morning_brief.missed_unchecked
@@ -1065,6 +1073,7 @@ platform_post.morning_brief.missed_unreadable
 platform_post.morning_brief.not_sharing
 platform_post.morning_brief.prompt
 platform_post.morning_brief.unreadable
+platform_post.routine.athlete_event_prompt
 platform_post.routine.athlete_prompt
 platform_post.routine.custom_prompt
 platform_post.routine.event_prompt
@@ -1082,6 +1091,7 @@ providerDescription.synthetic_sleep
 providerDescription.terra
 providerDescription.trainingpeaks
 providerDescription.whoop
+providers.connectConsent.optional
 providers.garminConsent.aiHint
 providers.garminConsent.aiLabel
 providers.garminConsent.continue
@@ -1090,9 +1100,7 @@ providers.garminConsent.privacyLink
 providers.garminConsent.title
 providers.garminConsent.transferHint
 providers.garminConsent.transferLabel
-providers.garminRelayConsent.aiLabel
-providers.garminRelayConsent.intro
-providers.garminRelayConsent.title
+providers.garminRelayConsent.aiHint
 providers.import.garmin.failure.not_an_export
 providers.import.garmin.inProgress
 providers.import.garmin.intro
@@ -1173,6 +1181,8 @@ routines.card.confirmed_event
 routines.card.declined
 routines.card.elsewhere
 routines.card.event_note
+routines.card.event_note_athlete
+routines.card.event_note_roster
 routines.card.expired
 routines.card.gone
 routines.card.heading_change
@@ -1204,9 +1214,11 @@ routines.card.when
 routines.card.when_event
 routines.card.where
 routines.card.where_athlete
+routines.card.where_roster_event
 routines.card.who_athlete
 routines.card.who_me
 routines.card.who_roster
+routines.card.who_roster_event
 routines.change.card.already_paused
 routines.change.card.delete
 routines.change.card.deleted
@@ -1229,12 +1241,16 @@ routines.days.wed
 routines.days.weekdays
 routines.days.weekends
 routines.event.any
+routines.event.any_athlete
 routines.event.any_min
 routines.event.cycling
+routines.event.cycling_athlete
 routines.event.cycling_min
 routines.event.running
+routines.event.running_athlete
 routines.event.running_min
 routines.event.swimming
+routines.event.swimming_athlete
 routines.event.swimming_min
 shell.intervalsApiKeyLabel
 shell.intervalsAthleteId

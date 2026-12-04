@@ -10,6 +10,7 @@ use crate::implementations::analytics::output::{
     LoadMetrics, LoadRecoveryContext, NoTrainingLoad, ProvidersUsed, TrainingLoadDetail,
     TrainingLoadResult, TrainingZone, WeeklyTss,
 };
+use crate::implementations::last_known;
 use crate::implementations::stored_copy::{activities_or_stored, with_caveat, Reader, Served};
 use crate::implementations::stored_physiology::stored_athlete_inputs;
 use crate::protocol::format::{apply_format_typed, extract_output_format};
@@ -535,16 +536,11 @@ pub(crate) fn handle_analyze_training_load(
                         with_caveat(apply_format_typed(result, analysis, output_format), caveat)
                     }
                     Err(e) => {
-                        warn!(error = %e, "activity read for training load failed");
-                        Ok(UniversalResponse {
-                            success: false,
-                            result: None,
-                            error: Some(format!(
-                                "Failed to fetch activities: {}",
-                                e.tool_message()
-                            )),
-                            metadata: None,
-                        })
+                        // A refused credential stays typed.
+                        Ok(last_known::provider_failure(
+                            "Failed to fetch activities",
+                            &e,
+                        ))
                     }
                 }
             }

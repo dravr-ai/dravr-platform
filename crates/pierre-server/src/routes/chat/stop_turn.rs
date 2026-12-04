@@ -48,7 +48,9 @@ use tracing::info;
 
 use crate::mcp::resources::ServerContext;
 
-use super::common::{conversation_not_found, get_tenant_id, refuse_unshared_subject};
+use super::common::{
+    conversation_not_found, get_tenant_id, refuse_foreign_thread, refuse_unshared_subject,
+};
 
 /// Answer of `POST …/stop`.
 #[derive(Debug, Serialize, Deserialize)]
@@ -79,9 +81,10 @@ pub struct StopTurnResponse {
 ///
 /// # Errors
 ///
-/// Returns `ResourceNotFound` when the conversation is not the caller's, and
-/// database errors when the conversation cannot be read or the notice cannot
-/// be written.
+/// Returns `ResourceNotFound` when the conversation is not the caller's,
+/// `UnavailableOverTransport` for an outside client on a thread it did not
+/// open, and database errors when the conversation cannot be read or the
+/// notice cannot be written.
 pub(super) async fn stop_turn(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -98,6 +101,9 @@ pub(super) async fn stop_turn(
         .await?
         .ok_or_else(conversation_not_found)?;
     refuse_unshared_subject(&resources, &auth, &conversation).await?;
+    // An outside client stops a turn only on a thread it opened: a stop on
+    // another writes a notice there and tells it a turn ran (carnet#1966).
+    refuse_foreign_thread(&auth, &conversation)?;
     let locale = resolve_user_locale(repos.users.as_ref(), auth.user_id).await;
     let notice = resources
         .mcp

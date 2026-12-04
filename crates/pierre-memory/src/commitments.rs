@@ -146,11 +146,12 @@ pub struct Commitment {
     pub agent_id: Option<String>,
     /// Pierre conversation the promise was made in.
     ///
-    /// The single routing key: the reporter reverse-looks-up the messaging
-    /// session that owns this conversation to recover the channel and the
-    /// recipient, and falls back to app push when there is none (web chat, or a
-    /// thread the athlete has since reset). Storing a channel slug alongside it
-    /// would be duplicated state that cannot route on its own.
+    /// The reporter reads it for one thing: when the messaging session that
+    /// owns this conversation is a group's chat, the verdict is answered in
+    /// that chat (carnet#1951). Every other verdict goes where every
+    /// routine's message goes, whatever conversation the promise was made in.
+    /// Storing a channel slug alongside it would be duplicated state that
+    /// cannot route on its own.
     pub conversation_id: Option<String>,
     /// The promise as the agent restated it, bounded to [`MAX_STATEMENT_LEN`].
     ///

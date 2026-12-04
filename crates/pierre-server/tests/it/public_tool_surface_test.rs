@@ -225,7 +225,8 @@ async fn recall_over_mcp_never_returns_a_medical_fact() {
     let authorization = grant(&res, &who);
 
     // The agent's memory is T3, which never goes to an outside client, so
-    // the whole recall is refused, sensitive_t3 given (JF 2026-11-25).
+    // the whole recall is refused, sensitive_t3 given (JF 2026-11-25,
+    // carnet#1966).
     for arguments in [json!({}), json!({"kind": "medical"})] {
         let answer = mcp_call(&app, &authorization, "recall_user_memory", arguments).await;
         assert_eq!(answer["result"]["isError"], true, "{answer}");
@@ -260,9 +261,15 @@ async fn export_dossier_over_mcp_has_no_medical_bucket() {
     let app = ProviderToolRouter::build_http_app(&res);
 
     // The dossier carries the agent's T3 memory, so it never goes to an
-    // outside client whole (JF 2026-11-25).
+    // outside client at all (JF 2026-11-25, carnet#1966).
     let answer = mcp_call(&app, &grant(&res, &who), "export_dossier", json!({})).await;
     assert_eq!(answer["result"]["isError"], true, "{answer}");
+    assert!(
+        answer["result"]["content"]
+            .to_string()
+            .contains("sensitive_tier_withheld"),
+        "bug: the tier gate refuses the dossier: {answer}"
+    );
     assert!(
         answer["result"]["structuredContent"]["medical"].is_null(),
         "{answer}"
@@ -301,6 +308,7 @@ async fn every_external_read_of_the_fact_lists_leaves_medical_rows_out() {
                     who.tenant,
                     who.id,
                     ai_scope::readable_policy(),
+                    &ai_scope::admit_derived,
                     &ai_scope::admit_memory,
                 )
                 .await

@@ -26,7 +26,8 @@ use std::sync::Arc;
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use dravr_tronc::mcp::tool::{McpTool, ToolContext};
 use pierre_core::constants::oauth_providers::{
-    NoticeKind, GARMIN, GARMIN_WORKOUT_TRANSFER, SCIOTTE_GARMIN,
+    NoticeKind, GARMIN, GARMIN_WORKOUT_TRANSFER, INTERVALS_ICU, SCIOTTE, SCIOTTE_GARMIN,
+    SCIOTTE_TRAININGPEAKS, STRAVA,
 };
 use pierre_core::errors::ErrorCode;
 use pierre_core::models::{ConnectionType, TenantId, User, UserOAuthToken};
@@ -119,6 +120,35 @@ async fn garmin_athlete() -> Athlete {
         .register_connection(user_id, tenant, GARMIN, &ConnectionType::OAuth, None)
         .await
         .unwrap();
+    Athlete {
+        resources,
+        user,
+        tenant,
+    }
+}
+
+/// An athlete connected to `backends` alone, with no Garmin connection.
+async fn athlete_connected_to(backends: &[&str]) -> Athlete {
+    let resources = create_test_server_resources().await.unwrap();
+    let (user_id, user) = create_test_user(&resources.agent.database)
+        .await
+        .expect("test user");
+    let repos = resources.agent.database.repositories();
+    let tenant = repos
+        .tenants
+        .list_for_user(user.id)
+        .await
+        .expect("list tenants")
+        .first()
+        .expect("user has a tenant")
+        .id;
+    for backend in backends {
+        repos
+            .provider_connections
+            .register_connection(user_id, tenant, backend, &ConnectionType::OAuth, None)
+            .await
+            .unwrap();
+    }
     Athlete {
         resources,
         user,
@@ -487,4 +517,247 @@ async fn an_account_reset_ends_the_consent_history_on_a_withdrawal() {
             "the kept history of {key} ends on what stands"
         );
     }
+}
+
+/// carnet#1953: a connect to a service relaying Garmin recordings —
+/// intervals.icu, Strava or TrainingPeaks, through its API or its sign-in —
+/// offers the Garmin AI consent as one box. A ticked box is recorded under
+/// Garmin's own key; the transfer box, which only a Garmin connection
+/// offers, is refused there and records nothing.
+#[tokio::test]
+async fn a_relay_connect_records_the_garmin_ai_box_and_refuses_the_transfer_box() {
+    for backend in [INTERVALS_ICU, STRAVA, SCIOTTE, SCIOTTE_TRAININGPEAKS] {
+        let athlete = athlete_connected_to(&[]).await;
+        let refused = record_connect_consents(
+            athlete.repos(),
+            athlete.tenant.as_uuid(),
+            athlete.user_id(),
+            backend,
+            &[GARMIN_WORKOUT_TRANSFER.to_owned()],
+        )
+        .await
+        .expect_err("bug: a connect to a relay takes the transfer to Garmin");
+        assert_eq!(refused.code, ErrorCode::InvalidInput, "{backend}");
+        assert_eq!(
+            athlete
+                .state(GARMIN_WORKOUT_TRANSFER, NoticeKind::TransferConsent)
+                .await,
+            Some(false),
+            "a refused box at {backend} records nothing"
+        );
+
+        record_connect_consents(
+            athlete.repos(),
+            athlete.tenant.as_uuid(),
+            athlete.user_id(),
+            backend,
+            &[GARMIN.to_owned()],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("bug: a connect to {backend} refuses the Garmin AI box: {e}"));
+        assert_eq!(
+            athlete.state(GARMIN, NoticeKind::AiConsent).await,
+            Some(true),
+            "bug: the Garmin AI box ticked at {backend} was not recorded"
+        );
+        assert!(
+            !ai_consent_withheld(athlete.repos(), athlete.tenant.as_uuid(), athlete.user_id())
+                .await
+                .contains(GARMIN),
+            "the box ticked at {backend} opens the relayed Garmin recordings"
+        );
+    }
+}
+
+/// carnet#1953: intervals.icu, Strava and TrainingPeaks relay a Garmin
+/// watch's recordings under their own name, and those wait for the Garmin AI
+/// consent. An athlete connected to one of them alone must be asked that
+/// consent on the Garmin card and able to give it there; before, the card
+/// offered it only once Garmin itself was connected, so the coach never saw
+/// those runs and the athlete had no switch to change it.
+#[cfg(all(feature = "provider-intervals-icu", feature = "provider-strava"))]
+#[tokio::test]
+async fn an_athlete_whose_relay_carries_garmin_recordings_gives_the_garmin_ai_consent_on_its_card()
+{
+    let athlete = athlete_connected_to(&[INTERVALS_ICU]).await;
+    let card = garmin_card(&athlete).await;
+    assert_eq!(card["connected"], false, "{card}");
+    assert_eq!(card["ai_consent"], false, "{card}");
+    assert_eq!(
+        card["relayed_by"],
+        json!([INTERVALS_ICU]),
+        "bug: an intervals.icu athlete is never asked the Garmin AI consent: {card}"
+    );
+    assert!(
+        ai_consent_withheld(athlete.repos(), athlete.tenant.as_uuid(), athlete.user_id())
+            .await
+            .contains(GARMIN),
+        "the relayed Garmin recordings wait for the consent"
+    );
+
+    let (status, body) = set_consent(&athlete, "ai-consent", true).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(garmin_card(&athlete).await["ai_consent"], true);
+    assert!(
+        !ai_consent_withheld(athlete.repos(), athlete.tenant.as_uuid(), athlete.user_id())
+            .await
+            .contains(GARMIN),
+        "bug: the consent given on the card does not open the relayed recordings to the coach"
+    );
+
+    let both = athlete_connected_to(&[STRAVA, SCIOTTE_TRAININGPEAKS]).await;
+    assert_eq!(
+        garmin_card(&both).await["relayed_by"],
+        json!([SCIOTTE_TRAININGPEAKS, STRAVA]),
+        "bug: a Strava or TrainingPeaks athlete is never asked the Garmin AI consent"
+    );
+
+    let unconnected = athlete_connected_to(&[]).await;
+    let card = garmin_card(&unconnected).await;
+    assert!(
+        card.get("relayed_by").is_none(),
+        "no relay connected, no relay named: {card}"
+    );
+}
+
+/// The cards `GET /api/providers` serves the athlete.
+#[cfg(all(feature = "provider-intervals-icu", feature = "provider-strava"))]
+async fn served_cards(athlete: &Athlete) -> Vec<Value> {
+    let resp = AxumTestRequest::get("/api/providers")
+        .header("authorization", &athlete.bearer())
+        .send(AuthRoutes::routes(athlete.resources.auth_routes_context()))
+        .await;
+    let status = resp.status();
+    let text = resp.text();
+    assert_eq!(
+        status, 200,
+        "bug: the athlete cannot read their cards: {text}"
+    );
+    let body: Value = serde_json::from_str(&text).unwrap();
+    body["providers"]
+        .as_array()
+        .cloned()
+        .unwrap_or_else(|| panic!("bug: the endpoint serves no card list: {body}"))
+}
+
+/// The card of `provider` among `cards`.
+#[cfg(all(feature = "provider-intervals-icu", feature = "provider-strava"))]
+fn card_of<'cards>(cards: &'cards [Value], provider: &str) -> &'cards Value {
+    cards
+        .iter()
+        .find(|card| card["provider"] == provider)
+        .unwrap_or_else(|| panic!("bug: no {provider} card is served: {cards:?}"))
+}
+
+/// carnet#1953 F5: each card serves the boxes a connect of it still offers,
+/// so every surface renders one answer and none asks a consent twice. An
+/// unconnected relay card offers Garmin's AI box worded for the relay, the
+/// Garmin card offers both of Garmin's boxes, and a box the athlete answered
+/// drops out of every card until the answer is withdrawn.
+#[cfg(all(feature = "provider-intervals-icu", feature = "provider-strava"))]
+#[tokio::test]
+async fn each_card_serves_the_boxes_a_connect_of_it_still_offers() {
+    let athlete = athlete_connected_to(&[]).await;
+    let relays = [INTERVALS_ICU, SCIOTTE, SCIOTTE_TRAININGPEAKS];
+    let relay_offer = json!({ "keys": [GARMIN], "as_relay": true });
+
+    let cards = served_cards(&athlete).await;
+    for relay in relays {
+        assert_eq!(
+            card_of(&cards, relay)["connect_consents"],
+            relay_offer,
+            "bug: the unconnected {relay} card does not offer Garmin's AI box alone, worded for the relay"
+        );
+    }
+    assert_eq!(
+        card_of(&cards, SCIOTTE_GARMIN)["connect_consents"],
+        json!({ "keys": [GARMIN, GARMIN_WORKOUT_TRANSFER], "as_relay": false }),
+        "bug: the unconnected Garmin card does not offer both of Garmin's boxes, in Garmin's words"
+    );
+    for card in &cards {
+        let provider = card["provider"]
+            .as_str()
+            .expect("a card names its provider");
+        if !relays.contains(&provider) && provider != SCIOTTE_GARMIN && provider != STRAVA {
+            assert!(
+                card.get("connect_consents").is_none(),
+                "bug: the {provider} card offers boxes no connect of it offers: {card}"
+            );
+        }
+    }
+
+    let (status, body) = set_consent(&athlete, "ai-consent", true).await;
+    assert_eq!(
+        status, 200,
+        "bug: the Garmin AI consent cannot be given: {body}"
+    );
+    let cards = served_cards(&athlete).await;
+    for relay in relays {
+        let card = card_of(&cards, relay);
+        assert!(
+            card.get("connect_consents").is_none(),
+            "bug: the {relay} card asks the Garmin AI consent the athlete already gave: {card}"
+        );
+    }
+    assert_eq!(
+        card_of(&cards, SCIOTTE_GARMIN)["connect_consents"],
+        json!({ "keys": [GARMIN_WORKOUT_TRANSFER], "as_relay": false }),
+        "bug: the Garmin card asks the given AI consent again, or lost its transfer box"
+    );
+
+    let (status, body) = set_consent(&athlete, "transfer-consent", true).await;
+    assert_eq!(
+        status, 200,
+        "bug: the Garmin transfer consent cannot be given: {body}"
+    );
+    let garmin = garmin_card(&athlete).await;
+    assert!(
+        garmin.get("connect_consents").is_none(),
+        "bug: the Garmin card offers a box once both are given: {garmin}"
+    );
+
+    // A withdrawn consent is not given: its box is offered again.
+    let (status, body) = set_consent(&athlete, "ai-consent", false).await;
+    assert_eq!(
+        status, 200,
+        "bug: the Garmin AI consent cannot be withdrawn: {body}"
+    );
+    assert_eq!(
+        card_of(&served_cards(&athlete).await, INTERVALS_ICU)["connect_consents"],
+        relay_offer,
+        "bug: a withdrawn Garmin AI consent is not offered again at a relay's connect"
+    );
+}
+
+/// carnet#1953 F5: a connected card offers no box, since a reconnect asks
+/// nothing, while the athlete's other cards still offer theirs.
+#[cfg(all(feature = "provider-intervals-icu", feature = "provider-strava"))]
+#[tokio::test]
+async fn a_connected_card_offers_no_box() {
+    let athlete = athlete_connected_to(&[INTERVALS_ICU]).await;
+    let cards = served_cards(&athlete).await;
+    let intervals = card_of(&cards, INTERVALS_ICU);
+    assert_eq!(
+        intervals["connected"], true,
+        "bug: the intervals.icu row does not connect its card: {intervals}"
+    );
+    assert!(
+        intervals.get("connect_consents").is_none(),
+        "bug: a connected intervals.icu card offers a box at its reconnect: {intervals}"
+    );
+    assert_eq!(
+        card_of(&cards, SCIOTTE)["connect_consents"],
+        json!({ "keys": [GARMIN], "as_relay": true }),
+        "bug: one connected relay hides the box from another relay's connect"
+    );
+
+    let garmin = garmin_card(&garmin_athlete().await).await;
+    assert_eq!(
+        garmin["connected"], true,
+        "bug: the Garmin API row does not connect its card: {garmin}"
+    );
+    assert!(
+        garmin.get("connect_consents").is_none(),
+        "bug: a connected Garmin card offers its boxes at a reconnect: {garmin}"
+    );
 }

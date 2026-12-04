@@ -570,7 +570,7 @@ async fn a_coachs_read_of_an_athlete_whose_connection_died_never_offers_the_coac
         "the athlete's own read asks them to reconnect: {own:?}"
     );
 
-    // A read that answers the dead connection in band names whose it is:
+    // Every read of the dead connection names whose it is:
     // "your account" would read as the coach's own.
     let garmin = json!({ "provider": "garmin" });
     let in_band = f.in_thread("get_athlete", garmin.clone()).await;
@@ -582,14 +582,11 @@ async fn a_coachs_read_of_an_athlete_whose_connection_died_never_offers_the_coac
         "bug: the in-band answer names the athlete as the one to reconnect: {message}"
     );
     let own = f
-        .call(&f.own_executor(), f.athlete, "get_athlete", garmin)
+        .try_call(&f.own_executor(), f.athlete, "get_athlete", garmin)
         .await;
     assert!(
-        own.error
-            .as_deref()
-            .is_some_and(|error| error.contains("Please reconnect your")),
-        "the athlete's own read asks them to reconnect: {:?}",
-        own.error
+        matches!(own, Err(ProtocolError::ProviderAuthRequired { .. })),
+        "the athlete's own read asks them to reconnect: {own:?}"
     );
 }
 

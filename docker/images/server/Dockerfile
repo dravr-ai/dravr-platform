@@ -90,6 +90,10 @@ COPY --from=prebuilt-bin pierre-mcp-server pierre-cli pierre-pdf-text /app/targe
 
 FROM ${BINARY_SOURCE} AS binaries
 
+# trixie is what gives the server post-quantum TLS: its OpenSSL 3.5 offers the
+# hybrid X25519MLKEM768 group by default, and every reqwest client runs on it
+# through native-tls (carnet#1960). scripts/ci/check-server-tls-backend.sh fails
+# when this stage leaves trixie or the server build loses native-tls.
 FROM --platform=linux/amd64 debian:trixie-slim
 
 # Before the apt and npm layers, so it depends on the base image alone. Nothing
@@ -172,10 +176,10 @@ WORKDIR /app
 # Sectigo cross-signs. With the 10-17 bundle, anyone who can intercept the
 # server's traffic could forge a certificate for Strava, Garmin or an LLM API,
 # and every client that reads the system store would accept it: every reqwest
-# 0.12 client, which runs on native-tls/OpenSSL because pierre-providers and
-# github-copilot-sdk turn on reqwest's default-tls and no caller selects rustls,
-# and Debian's nodejs, which runs the Copilot and Claude Code CLIs. Checked in a
-# fresh trixie layer: curl and node both reject
+# 0.12 client, which runs on native-tls/OpenSSL because pierre-providers selects
+# reqwest's native-tls (github-copilot-sdk takes no reqwest in this build) and
+# no caller selects rustls, and Debian's nodejs, which runs the Copilot and
+# Claude Code CLIs. Checked in a fresh trixie layer: curl and node both reject
 # dv-g3b-emudhra.we-have-a-problem.com.
 # 2026-11-03: chromium 156.0.8078.79-1~deb13u1 closes 40 HIGH still open in the
 # .73 layer (CVE-2026-119260..119271, CVE-2026-76024..76030 among them: use

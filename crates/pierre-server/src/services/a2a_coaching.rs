@@ -22,7 +22,7 @@
 //!
 //! A coaching turn holds the instance's serialized LLM runner for its whole
 //! length: production runs one turn per pod across three pods
-//! (`infra/environments/dev/terraform.tfvars`, the concurrency block). A public
+//! (dravr-chantier `infra/environments/dev/terraform.tfvars`, the concurrency block). A public
 //! caller must not be able to queue on that, so [`TURNS_PER_INSTANCE`] is a
 //! `try_acquire` with no wait: a busy instance refuses at once and says to come
 //! back. It bounds A2A's own turns on this instance. A first-party turn on the
@@ -141,10 +141,16 @@ mod pipeline {
             }
         }
 
-        /// Whether a conversation may carry this surface's turns: its own, on
-        /// this surface, with nobody else in the room.
-        fn is_a2a_thread(conversation: &ConversationRecord) -> bool {
+        /// Whether a conversation may carry `caller`'s turns on this surface:
+        /// stamped for it, owned by `caller`, with nobody else in the room.
+        ///
+        /// The owner check mirrors the one an API key gets
+        /// (`outside_credential_may_use`, carnet#1966): a thread another user
+        /// owns holds what their turns built from their agent's memory (T3),
+        /// so it never carries this caller's, even when a read reaches it.
+        fn is_a2a_thread(conversation: &ConversationRecord, caller: Uuid) -> bool {
             conversation.channel_type == CHANNEL
+                && conversation.user_id == caller.to_string()
                 && conversation.group_id.is_none()
                 && conversation.subject().is_none()
         }
@@ -275,7 +281,9 @@ mod pipeline {
                 .get_conversation(&id, &user, tenant_id)
                 .await?;
             match held {
-                Some(conversation) if Self::is_a2a_thread(&conversation) => Ok(conversation.id),
+                Some(conversation) if Self::is_a2a_thread(&conversation, user_id) => {
+                    Ok(conversation.id)
+                }
                 Some(_) => Err(AppError::invalid_input(UNUSABLE_CONTEXT)),
                 // Nothing this athlete can read holds that id. A client may
                 // choose its own ids, so the thread opens under it, unless a
@@ -452,11 +460,74 @@ mod pipeline {
             );
         }
 
+        fn thread(owner: Uuid, channel: &str) -> ConversationRecord {
+            ConversationRecord {
+                id: "thread".to_owned(),
+                user_id: owner.to_string(),
+                tenant_id: "tenant".to_owned(),
+                title: String::new(),
+                model: "model".to_owned(),
+                agent_id: None,
+                session_id: None,
+                total_tokens: 0,
+                created_at: String::new(),
+                updated_at: String::new(),
+                group_id: None,
+                channel_type: channel.to_owned(),
+                onboarding_state: None,
+                archived_at: None,
+                personal: false,
+                subject_user_id: None,
+                subject_group_id: None,
+            }
+        }
+
+        /// carnet#1966: an A2A turn runs only on a thread stamped `a2a` that
+        /// the caller owns, alone.
+        ///
+        /// Never on another user's, a room, a coach's thread about an
+        /// athlete, or a thread another surface opened.
+        #[test]
+        fn an_a2a_turn_runs_only_on_the_callers_own_a2a_thread() {
+            let caller = Uuid::new_v4();
+            assert!(
+                PipelineCoachingTurns::is_a2a_thread(&thread(caller, CHANNEL), caller),
+                "bug: the caller's own A2A thread refuses its turn"
+            );
+            assert!(
+                !PipelineCoachingTurns::is_a2a_thread(&thread(Uuid::new_v4(), CHANNEL), caller),
+                "bug: another user's A2A thread carries the caller's turn"
+            );
+            for channel in ["web", "mobile", "api", "telegram"] {
+                assert!(
+                    !PipelineCoachingTurns::is_a2a_thread(&thread(caller, channel), caller),
+                    "bug: a {channel} thread carries an A2A turn"
+                );
+            }
+            let room = ConversationRecord {
+                group_id: Some("group".to_owned()),
+                ..thread(caller, CHANNEL)
+            };
+            assert!(
+                !PipelineCoachingTurns::is_a2a_thread(&room, caller),
+                "bug: a group's room carries an A2A turn"
+            );
+            let about_athlete = ConversationRecord {
+                subject_user_id: Some(Uuid::new_v4()),
+                subject_group_id: Some(Uuid::new_v4()),
+                ..thread(caller, CHANNEL)
+            };
+            assert!(
+                !PipelineCoachingTurns::is_a2a_thread(&about_athlete, caller),
+                "bug: a coach's thread about an athlete carries an A2A turn"
+            );
+        }
+
         #[test]
         fn the_turn_budget_fits_the_door_and_the_reaper() {
             // 600 s is the HTTP door's request timeout, set outside this
             // codebase's constants: the frontend Cloud Run service's
-            // `request_timeout` in infra/environments/dev/main.tf.
+            // `request_timeout` in dravr-chantier infra/environments/dev/main.tf.
             assert!(
                 TURN_BUDGET < Duration::from_secs(600),
                 "bug: the turn budget must end before the HTTP door closes on a blocking send"

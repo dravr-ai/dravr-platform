@@ -43,6 +43,7 @@ use pierre_core::models::{ConnectionType, ConversationTurnId, TenantId, User};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_middleware::provider_link_token::{verify_link_token, CONNECT_PROVIDER};
 use pierre_routes_auth::AuthRoutes;
+use pierre_tool_runtime::consent_offers::ConsentOffers;
 use pierre_tool_runtime::context::SUPPORT_SESSION;
 use pierre_tool_runtime::runtime::ToolRuntime;
 use pierre_tool_runtime::tool_access::CallerRole;
@@ -197,6 +198,7 @@ fn dead_intervals_turn() -> ToolLoopResult {
         served_without_provider: None,
         window_incomplete: false,
         envelope_days: Vec::new(),
+        ai_consent: ConsentOffers::default(),
         guardian_denied: None,
         capability_claim_unverified: false,
         provider_warnings: Vec::new(),
@@ -231,6 +233,7 @@ async fn recover(
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
+        served_outside: false,
     };
     let profile = SurfaceProfile::resolve(&SurfaceRequest {
         surface: SurfaceId::Web,

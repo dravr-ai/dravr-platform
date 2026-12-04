@@ -57,7 +57,7 @@ pub async fn blob_store_from_env(url: &DatabaseUrl) -> Result<Arc<dyn BlobStore>
             Arc::new(PlatformTokens(Arc::new(MetadataTokenProvider::default())));
         // Bundle downloads are signed as the instance's own service account,
         // through IAM's signBlob (roles/iam.serviceAccountTokenCreator on
-        // itself, infra/environments/dev/archive_imports.tf).
+        // itself, dravr-chantier infra/environments/dev/archive_imports.tf).
         let store = GcsBlobStore::try_new(bucket.trim(), tokens)
             .map_err(|e| format!("GCS blob store: {e}"))?
             .with_url_signing(SigningAccount::Metadata);

@@ -370,9 +370,12 @@
                         target: CONFIG.target,
                         tos_consent: CONFIG.consentRequired && consent.checked,
                         // The offered boxes the athlete ticked (Garmin's AI use
-                        // and workout transfer); the sign-in goes on with none.
+                        // and workout transfer, or a relay's Garmin AI box)
+                        // among those on screen; the sign-in goes on with none.
                         consents: Array.from(
-                            document.querySelectorAll('#connect-consents:not([hidden]) [data-consent-key]:checked'),
+                            document.querySelectorAll(
+                                '.connect-consents:not([hidden]) .consent-option:not([hidden]) [data-consent-key]:checked',
+                            ),
                         ).map((box) => box.dataset.consentKey),
                     });
                     handleLoginResponse(data);

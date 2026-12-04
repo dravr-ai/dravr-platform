@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-import { lazy, Suspense, useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
@@ -13,16 +13,8 @@ import { userApi, pierreApi, oauthApi, importsApi } from '../services/api';
 import { useImportResultRefresh } from './import/useImportResultRefresh';
 import ImportOwnDataLink from './import/ImportOwnDataLink';
 import ProviderRow from './settings/ProviderRow';
-import {
-  OAUTH_RESULT_FRESH_MS,
-  OAUTH_RESULT_KEY,
-  historySignInAfterGrant,
-  offeredConsents,
-  refusalAnswer,
-  startOAuthInNewTab,
-  startOAuthInThisTab,
-  type OAuthResult,
-} from '../utils/oauthReturn';
+import ProviderConnectDialogs from './connect/ProviderConnectDialogs';
+import { useProviderConnect } from './connect/useProviderConnect';
 import type { ProviderStatus } from '../services/api';
 import { actsAsAdmin } from '@pierre/shared-types';
 import type {
@@ -30,7 +22,6 @@ import type {
   McpToken,
   OAuthApp,
   OAuthGrant,
-  SciotteTarget,
   ThemePreference,
 } from '@pierre/shared-types';
 import {
@@ -61,18 +52,7 @@ import MessagingSettingsTab from './MessagingSettingsTab';
 import NotificationSettingsTab from './NotificationSettingsTab';
 import PrivacySettingsTab from './PrivacySettingsTab';
 import MemoryPanel from './memory/MemoryPanel';
-import {
-  PROVIDER_BRAND,
-  cardForSlug,
-  cardStatus,
-  connectConsentsFor,
-  connectPlan,
-  intervalsKeyReplacesAuthorization,
-  oauthFallbackTarget,
-  noticeRequired,
-  providerName,
-  signInStartsWithExtension,
-} from '@pierre/shared-constants';
+import { PROVIDER_BRAND } from '@pierre/shared-constants';
 import { formatCompactNumber, formatCount, formatDate, formatDateTime, formatResetTime } from '@pierre/chat-utils';
 import { useUsageStatus } from '../hooks/useUsageStatus';
 import { useAiConsent } from '../hooks/useAiConsent';
@@ -82,29 +62,18 @@ import StandingPoliciesSection from './settings/StandingPoliciesSection';
 import AgentProposalsSection, { AGENT_PROPOSALS_ANCHOR } from './settings/AgentProposalsSection';
 import GrantHistorySection from './settings/GrantHistorySection';
 import { useFeatureFlags, FEATURE_KEYS } from '../hooks/useFeatureFlags';
-import SciotteLoginModal from './SciotteLoginModal';
-import { ProviderNoticeDialog } from './ProviderNotice';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import UnitsSettings from './settings/UnitsSettings';
 import RoutinesSettings from './settings/RoutinesSettings';
 import PreferredCalendarSettings from './settings/PreferredCalendarSettings';
-import IntervalsIcuLinkModal from './IntervalsIcuLinkModal';
-import OAuthAppSetupModal from './OAuthAppSetupModal';
-import { ownAppDevPortal } from '@pierre/domain-utils';
 import {
   alwaysAllowedClients,
   connectedAppPresetLabel,
   describeApiError,
   stepUpLines,
-  followConnectPlan,
   MIN_PASSWORD_LENGTH,
   isPasswordLongEnough,
-  type IntervalsDialog,
 } from '@pierre/ui-logic';
-
-// Garmin's offered consents, asked before its connect: loaded on the first
-// connect that offers them, so the dialog stays out of the entry bundle.
-const ConnectConsentDialog = lazy(() => import('./ConnectConsentDialog'));
 
 // BYO-OAuth-app credentials are only collected for WHOOP. Strava and Garmin
 // use the session-read hosted-login flow (credentials handled in SciotteLoginModal)
@@ -204,9 +173,8 @@ export default function UserSettings({
   const [showCreateA2AClient, setShowCreateA2AClient] = useState(false);
   const [showSetupInstructions, setShowSetupInstructions] = useState(false);
 
-  // Fitness provider connection state
-  const [connectingProvider, setConnectingProvider] = useState<string | null>(null);
-  // The id goes to the API; the card's display name is what the user reads.
+  // Fitness provider connection state. The id goes to the API; the card's
+  // display name is what the user reads.
   const [providerToDisconnect, setProviderToDisconnect] = useState<{ id: string; name: string } | null>(null);
   // One disconnect at a time: a slow DELETE left Confirm clickable, and one
   // athlete's taps sent 23 of them in 26 s (carnet#1837). The ref refuses a
@@ -214,36 +182,6 @@ export default function UserSettings({
   const disconnectInFlight = useRef(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [providerMessage, setProviderMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  // The account sign-in on screen: its target, whether the card still needs
-  // its exposure notice accepted, whether it is the one-time history copy, and
-  // the OAuth provider a sign-in that cannot complete falls back to
-  // (`oauthFallbackTarget`, carnet#1477) — `null` for a history copy or a
-  // sign-in a refused grant opened.
-  const [signIn, setSignIn] = useState<{
-    target: SciotteTarget;
-    consentRequired: boolean;
-    historyMode: boolean;
-    fallback: SciotteTarget | null;
-    /** The offered consents the athlete ticked before this connect (`ConnectConsentDialog`). */
-    consents?: readonly string[];
-  } | null>(null);
-  // The OAuth provider whose notice is on screen before its authorization
-  // page opens (WHOOP, until the account accepts its owner authorization).
-  const [noticeProvider, setNoticeProvider] = useState<string | null>(null);
-  // The provider whose own-app setup is on screen: no app of the server's can
-  // authorize it for this athlete (`own_app_required`).
-  const [ownAppSetup, setOwnAppSetup] = useState<{
-    provider: ProviderStatus;
-    devPortalUrl: string;
-    consents: readonly string[];
-  } | null>(null);
-  // The card whose offered consents (Garmin's AI use and workout transfer)
-  // are on screen before its connect starts; Continue starts it either way.
-  const [consentCard, setConsentCard] = useState<ProviderStatus | null>(null);
-  // The Intervals.icu dialog: whether it leads with the authorization
-  // (`intervalsConnectPath` answered `'choose'`) or is the key form alone, and
-  // whether a key linked there replaces the athlete's authorization.
-  const [intervalsModal, setIntervalsModal] = useState<IntervalsDialog | null>(null);
 
   // Connected OAuth apps (external MCP clients) revoke-confirmation target
   const [appToRevoke, setAppToRevoke] = useState<OAuthGrant | null>(null);
@@ -467,168 +405,16 @@ export default function UserSettings({
     });
   };
 
-  // The Connect button's start: an app of the athlete's own first when no app
-  // of the server's can authorize the provider for them, then the provider's
-  // notice while it is owed, then the OAuth flow, carrying the offered
-  // consents the athlete ticked (`ConnectConsentDialog`).
-  const startOAuthConnect = (provider: ProviderStatus, consents: readonly string[] = []) => {
-    const devPortalUrl = ownAppDevPortal(provider.provider);
-    if (provider.own_app_required && devPortalUrl) {
-      setOwnAppSetup({ provider, devPortalUrl, consents });
-      return;
-    }
-    if (noticeRequired(provider.provider, provider.consent_required)) {
-      setNoticeProvider(provider.provider);
-      return;
-    }
-    handleConnectProvider(provider.provider, false, consents);
-  };
-
-  // A card's Connect follows what it shows (`cardStatus`) and how it connects
-  // (`connectPlan`): a card owing its authorization shows its notice first;
-  // Intervals.icu opens its dialog; an authorization goes to the provider the
-  // plan names (`garmin`, `strava`, `whoop`…); an account sign-in opens the
-  // sign-in window for its target. A reconnect goes back the way the card is
-  // connected, so it never switches a card's backend.
-  const connectCard = (provider: ProviderStatus) => {
-    if (cardStatus(provider) === 'authorize_owed') {
-      startOAuthConnect(provider);
-      return;
-    }
-    // A card whose connect offers consents (Garmin's two) asks them first;
-    // its Continue starts the connect with the boxes ticked, or none.
-    if (connectConsentsFor(provider.provider).length > 0) {
-      setConsentCard(provider);
-      return;
-    }
-    startCardConnect(provider, []);
-  };
-
-  // The card's connect by its plan's primary way in, carrying the offered
-  // consents the athlete ticked.
-  const startCardConnect = (provider: ProviderStatus, consents: readonly string[]) => {
-    followConnectPlan(provider, {
-      // Intervals.icu's dialog: a key-linked card (a coach's: only the key
-      // reads the athletes they coach) reopens the key form, and a new link
-      // offers the authorization first with the key form beside it. A card
-      // the athlete authorized goes straight back through `authorize` while
-      // the server offers it, and through the key form, which says the key
-      // replaces the authorization, when it does not.
-      intervalsDialog: setIntervalsModal,
-      authorize: (name) => {
-        if (name === provider.provider) startOAuthConnect(provider, consents);
-        else handleConnectProvider(name, false, consents);
-      },
-      signIn: (target) =>
-        setSignIn({
-          target,
-          consentRequired: provider.consent_required,
-          historyMode: false,
-          fallback: oauthFallbackTarget(provider),
-          consents,
-        }),
-    });
-  };
-
-  // A sign-in that could not complete hands over to its provider's OAuth
-  // (carnet#1477), a reconnect's too (carnet#1667): the window closes and the
-  // authorization opens in a new tab, so this one stays on Settings, which
-  // reads the grant the other tab leaves (`answerOAuthResult`).
-  // The consents ticked before the sign-in travel on to the authorization.
-  const fallBackToOAuth = (provider: SciotteTarget, consents: readonly string[] = []) => () => {
-    setSignIn(null);
-    setProviderMessage(null);
-    startOAuthInNewTab(oauthApi.authorizeUrl(provider, { signInBlocked: true, ...offeredConsents(consents) }));
-  };
-
-  const handleConnectProvider = (providerId: string, tosConsent = false, consents: readonly string[] = []) => {
-    // Go, in this tab, to the server's launch route, which 302s to the
-    // provider and returns here; the result is read when Settings mounts
-    // again (below). `tosConsent` carries the provider notice the athlete just
-    // accepted (WHOOP's owner authorization), `consents` the offered consents
-    // ticked (Garmin's, `ConnectConsentDialog`).
-    setConnectingProvider(providerId);
-    setProviderMessage(null);
-    startOAuthInThisTab(oauthApi.authorizeUrl(providerId, { tosConsent, ...offeredConsents(consents) }));
-  };
-
-  // The result a connect started here came back with (`settleOAuthReturn`).
-  // Settings answers it and removes it — a grant with its message, a refusal
-  // with the way in that is left — so a later remount within the freshness
-  // window (Settings remounts on every section change) does not repeat it.
-  // It is read once, as Settings opens on the connect's return, after the
-  // provider list has answered so the message names the provider by its card;
-  // and again whenever another tab leaves a result — the fallback's
-  // authorization runs in a new tab (carnet#1667) — once the cards are reloaded.
-  const answerOAuthResult = useCallback(
-    (providers: readonly ProviderStatus[]) => {
-      let result: OAuthResult;
-      try {
-        const stored = localStorage.getItem(OAUTH_RESULT_KEY);
-        if (!stored) return;
-        result = JSON.parse(stored);
-      } catch {
-        return;
-      }
-      if (!result.timestamp || Date.now() - result.timestamp > OAUTH_RESULT_FRESH_MS) return;
-      // The card's display name for the backend the connect launched. The
-      // server withholds the raw card of a backend with a session-read mirror (native
-      // `garmin`), so that backend is matched to the card it serves through the
-      // card's `connected_backend`. Native `strava` reads as the Strava card's
-      // label, and a backend no card serves by the brand table's name for its id.
-      const card = providers.find(
-        (p) => p.provider === result.provider || p.connected_backend === result.provider,
-      );
-      const name =
-        result.provider === 'strava'
-          ? t('shell.sciotteTargetStrava')
-          : (card?.display_name ?? providerName(result.provider));
-      localStorage.removeItem(OAUTH_RESULT_KEY);
-      if (result.success) {
-        setProviderMessage({ type: 'success', text: t('app.providerConnected', { provider: name }) });
-        // A grant whose card still needs its history (Garmin pushes only what
-        // comes after it) opens the sign-in that copies it, at once (carnet#1472).
-        const chained = historySignInAfterGrant(result, providers);
-        if (chained) {
-          setSignIn({ target: chained.target, consentRequired: chained.card.consent_required, historyMode: true, fallback: null });
-        }
-        return;
-      }
-      // The account belonged to a deleted Dravr account: the callback page
-      // worded it and offered to start fresh. Another way in to the same
-      // account would only be refused the same way.
-      if (result.tombstoned) return;
-      // A refused Strava grant falls back to its sign-in, same data; a refused
-      // Garmin grant signs in only while the seats are out, and otherwise says
-      // it failed, the card's Connect trying again (`refusalAnswer`).
-      const answer = refusalAnswer(result, providers);
-      if (answer?.kind === 'sign_in') {
-        setSignIn({
-          target: answer.target,
-          consentRequired: answer.card?.consent_required ?? false,
-          historyMode: false,
-          fallback: null,
-        });
-      } else {
-        setProviderMessage({ type: 'error', text: t('frag.failedConnectProvider', { provider: name }) });
-      }
-    },
-    [t]
-  );
-  const oauthReturnRead = useRef(false);
-  useEffect(() => {
-    if (oauthReturnRead.current || isLoadingProviders) return;
-    oauthReturnRead.current = true;
-    answerOAuthResult(providersResponse?.providers ?? []);
-  }, [isLoadingProviders, providersResponse, answerOAuthResult]);
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== OAUTH_RESULT_KEY || !event.newValue) return;
-      void refetchProviders().then(({ data }) => answerOAuthResult(data?.providers ?? []));
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [refetchProviders, answerOAuthResult]);
+  // Settings connects the account's own data through the connect path the
+  // onboarding cards follow too, and answers a connect's return in its banner.
+  const providerConnect = useProviderConnect({
+    cards: fitnessProviders,
+    cardsLoaded: !isLoadingProviders,
+    reloadCards: async () => (await refetchProviders()).data?.providers ?? [],
+    onConnectStart: () => setProviderMessage(null),
+    onGranted: (name) => setProviderMessage({ type: 'success', text: t('app.providerConnected', { provider: name }) }),
+    onRefused: ({ name }) => setProviderMessage({ type: 'error', text: t('frag.failedConnectProvider', { provider: name }) }),
+  });
 
   // Disconnect a fitness provider
   const handleDisconnectProvider = async (providerId: string, displayName: string) => {
@@ -876,20 +662,12 @@ export default function UserSettings({
                       key={provider.provider}
                       provider={provider}
                       importsOverview={importsOverview}
-                      isConnecting={connectingProvider === provider.provider}
+                      isConnecting={providerConnect.connectingProvider === provider.provider}
                       aiConsentPending={aiConsent.isPending}
-                      onConnect={() => connectCard(provider)}
-                      onAddHistory={() => {
-                        const target = connectPlan(provider).history.signIn;
-                        if (target) setSignIn({ target, consentRequired: provider.consent_required, historyMode: true, fallback: null });
-                      }}
+                      onConnect={() => providerConnect.connect(provider)}
+                      onAddHistory={() => providerConnect.openHistorySignIn(provider)}
                       onDisconnect={() => setProviderToDisconnect({ id: provider.provider, name: provider.display_name })}
-                      onLinkKey={() =>
-                        setIntervalsModal({
-                          offersAuthorize: false,
-                          replacesAuthorization: intervalsKeyReplacesAuthorization(provider),
-                        })
-                      }
+                      onLinkKey={() => providerConnect.openKeyForm(provider)}
                       onWithdrawAiConsent={() => handleWithdrawAiConsent(provider.provider, provider.display_name)}
                     />
                   ))}
@@ -1822,79 +1600,7 @@ Authorization: Bearer <your-token-here>`}
         isLoading={isDisconnecting}
       />
 
-      <ProviderNoticeDialog
-        provider={noticeProvider}
-        onCancel={() => setNoticeProvider(null)}
-        onAccept={() => {
-          const accepted = noticeProvider;
-          setNoticeProvider(null);
-          if (accepted) handleConnectProvider(accepted, true);
-        }}
-      />
-
-      {ownAppSetup && (
-        <OAuthAppSetupModal
-          isOpen
-          onClose={() => setOwnAppSetup(null)}
-          onSaved={() => {
-            setOwnAppSetup(null);
-            startOAuthConnect({ ...ownAppSetup.provider, own_app_required: false }, ownAppSetup.consents);
-          }}
-          provider={ownAppSetup.provider.provider}
-          displayName={ownAppSetup.provider.display_name}
-          devPortalUrl={ownAppSetup.devPortalUrl}
-          callbackUrl={ownAppSetup.provider.oauth_callback_url}
-        />
-      )}
-
-      {/* The provider's own account sign-in */}
-      <SciotteLoginModal
-        isOpen={signIn !== null}
-        onClose={() => setSignIn(null)}
-        onConnected={() => {
-          refetchProviders();
-          setSignIn(null);
-        }}
-        target={signIn?.target ?? 'strava'}
-        consentRequired={signIn?.consentRequired ?? false}
-        historyMode={signIn?.historyMode ?? false}
-        onFallBackToOAuth={signIn?.fallback ? fallBackToOAuth(signIn.fallback, signIn.consents) : undefined}
-        consents={signIn?.consents}
-        extensionFirst={signIn ? signInStartsWithExtension(cardForSlug(signIn.target, fitnessProviders)) : true}
-      />
-
-      {consentCard && (
-        <Suspense fallback={null}>
-          <ConnectConsentDialog
-            open
-            consents={connectConsentsFor(consentCard.provider)}
-            onCancel={() => setConsentCard(null)}
-            onContinue={(keys) => {
-              setConsentCard(null);
-              startCardConnect(consentCard, keys);
-            }}
-          />
-        </Suspense>
-      )}
-
-      {/* Intervals.icu: the authorization when offered, and the API-key form */}
-      <IntervalsIcuLinkModal
-        isOpen={intervalsModal !== null}
-        onClose={() => setIntervalsModal(null)}
-        onAuthorize={
-          intervalsModal?.offersAuthorize
-            ? () => {
-                setIntervalsModal(null);
-                handleConnectProvider('intervals_icu');
-              }
-            : undefined
-        }
-        replacesAuthorization={intervalsModal?.replacesAuthorization ?? false}
-        onConnected={() => {
-          refetchProviders();
-          setIntervalsModal(null);
-        }}
-      />
+      <ProviderConnectDialogs {...providerConnect.dialogs} />
     </div>
   );
 }

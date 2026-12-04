@@ -69,6 +69,11 @@ pub enum DisconnectReason {
     /// deauthorization notice): there is nothing left to revoke upstream, and
     /// what the provider contributed is deleted.
     ProviderRevoked,
+    /// A newer connect of the same push-only provider account, from another
+    /// Dravr account or tenant, took the grant over (carnet#1969). Nothing is
+    /// revoked upstream: the provider registers one Dravr connection per
+    /// athlete, so its deregistration would end the newer one too.
+    TakenOver,
 }
 
 impl DisconnectReason {
@@ -80,6 +85,7 @@ impl DisconnectReason {
             Self::Admin => "admin",
             Self::SeatReclaim => "seat_reclaim",
             Self::ProviderRevoked => "provider_revoked",
+            Self::TakenOver => "taken_over",
         }
     }
 
@@ -92,6 +98,7 @@ impl DisconnectReason {
             Self::Admin => PurgeReason::AdminDisconnect,
             Self::SeatReclaim => PurgeReason::SeatReclaim,
             Self::ProviderRevoked => PurgeReason::ProviderRevoked,
+            Self::TakenOver => PurgeReason::TakenOver,
         }
     }
 }
@@ -913,8 +920,9 @@ pub async fn withdraw_upstream(
 /// Returns what the provider said about the grant. Upstream revocation never
 /// blocks local deletion; the outcome is how a caller learns the grant may
 /// still stand. When the provider itself reported the grant withdrawn
-/// ([`DisconnectReason::ProviderRevoked`]) nothing is sent upstream and the
-/// outcome is [`RevocationOutcome::NoGrant`].
+/// ([`DisconnectReason::ProviderRevoked`]), or a newer connect of the same
+/// provider account took it over ([`DisconnectReason::TakenOver`]), nothing
+/// is sent upstream and the outcome is [`RevocationOutcome::NoGrant`].
 ///
 /// # Errors
 /// Returns a database error if either delete or the provider data purge
@@ -929,7 +937,10 @@ pub async fn clear_backend(
 ) -> AppResult<RevocationOutcome> {
     // Revoke BEFORE deleting — the stored token is the credential the
     // revocation call spends, and names the signed-in session to drop.
-    let outcome = if reason == DisconnectReason::ProviderRevoked {
+    let outcome = if matches!(
+        reason,
+        DisconnectReason::ProviderRevoked | DisconnectReason::TakenOver
+    ) {
         RevocationOutcome::NoGrant
     } else {
         revoke_for_disconnect(service, user_id, tenant_id, backend).await

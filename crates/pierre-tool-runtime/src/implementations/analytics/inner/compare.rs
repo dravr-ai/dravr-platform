@@ -7,6 +7,7 @@
 use crate::implementations::analytics::output::{
     CompareActivitiesResult, MetricComparison, PersonalRecordComparison,
 };
+use crate::implementations::last_known;
 use crate::implementations::stored_copy::{
     activities_or_stored, activity_or_stored, with_caveat, Reader, Served,
 };
@@ -27,7 +28,6 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use tracing::warn;
 
 /// The fields a comparison mode does not fill.
 ///
@@ -74,12 +74,17 @@ async fn execute_activity_comparison(
             caveat,
         }) => {
             let (raw_activities, listed_caveat) =
-                activities_or_stored(store, provider.as_ref(), DEFAULT_ACTIVITY_LIMIT)
-                    .await
-                    .map_or_else(
-                        |_| (Vec::new(), None),
-                        |listed| (listed.value, listed.caveat),
-                    );
+                match activities_or_stored(store, provider.as_ref(), DEFAULT_ACTIVITY_LIMIT).await {
+                    Ok(listed) => (listed.value, listed.caveat),
+                    // A dead connection is asked for, never compared around.
+                    Err(e) if e.provider_auth_required_provider().is_some() => {
+                        return Ok(last_known::provider_failure(
+                            "Failed to fetch activities",
+                            &e,
+                        ))
+                    }
+                    Err(_) => (Vec::new(), None),
+                };
             let caveat = caveat.or(listed_caveat);
             // Compare against canonical sessions only — comparing a workout
             // against its own fragments is degenerate and surfaces "0% delta"
@@ -115,26 +120,19 @@ async fn execute_activity_comparison(
                 caveat,
             )
         }
-        Err(e) => {
-            let error_message = if e.code == ErrorCode::ResourceNotFound {
-                format!(
-                    "Activity '{activity_id}' not found. Please use get_activities to retrieve your activity IDs first, then use compare_activities with a valid ID from the list."
-                )
-            } else {
-                warn!(error = %e, %activity_id, "activity read for compare_activities failed");
-                format!(
-                    "Failed to fetch activity {activity_id}: {}",
-                    e.tool_message()
-                )
-            };
-
-            Ok(UniversalResponse {
-                success: false,
-                result: None,
-                error: Some(error_message),
-                metadata: None,
-            })
-        }
+        Err(e) if e.code == ErrorCode::ResourceNotFound => Ok(UniversalResponse {
+            success: false,
+            result: None,
+            error: Some(format!(
+                "Activity '{activity_id}' not found. Please use get_activities to retrieve your activity IDs first, then use compare_activities with a valid ID from the list."
+            )),
+            metadata: None,
+        }),
+        // A refused credential stays typed.
+        Err(e) => Ok(last_known::provider_failure(
+            &format!("Failed to fetch activity {activity_id}"),
+            &e,
+        )),
     }
 }
 
@@ -711,10 +709,10 @@ pub(crate) fn handle_compare_activities(
                 {
                     Ok(reader) => reader.map(|(_, reader)| reader),
                     Err(e) => {
-                        return Err(ProtocolError::ExecutionFailed(format!(
-                            "Failed to fetch activity {activity_id}: {}",
-                            e.tool_message()
-                        )))
+                        return Ok(last_known::provider_failure(
+                            &format!("Failed to fetch activity {activity_id}"),
+                            &e,
+                        ))
                     }
                 };
                 let result = execute_activity_comparison(

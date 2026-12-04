@@ -799,7 +799,8 @@ async fn maybe_start_intake(
 ///
 /// Never starts for a coach who said they do not train: the walk asks about
 /// the person's own life and training, which is the athlete questionnaire the
-/// coach was promised they would not get.
+/// coach was promised they would not get. Never starts on an outside client's
+/// call either, which cannot read the coverage it decides on.
 pub async fn maybe_start_pillar_walk(
     repos: &RepositoryRegistry,
     tenant_id: TenantId,
@@ -809,6 +810,12 @@ pub async fn maybe_start_pillar_walk(
     let Ok(user_uuid) = Uuid::parse_str(user_id) else {
         return;
     };
+    // Coverage is the agent's memory, which an outside client's call never
+    // reads (T3, carnet#1966): withheld would read as nothing captured and
+    // start a walk the athlete may already have done.
+    if ai_scope::memory_withheld_outside() {
+        return;
+    }
     match repos.user_onboarding.get_onboarding_steps(user_id).await {
         Ok(steps) if athlete_steps_waived(&steps) => return,
         Ok(_) => {}
@@ -823,6 +830,7 @@ pub async fn maybe_start_pillar_walk(
             tenant_id,
             user_uuid,
             ai_scope::readable_policy(),
+            &ai_scope::admit_derived,
             &ai_scope::admit_memory,
         )
         .await

@@ -8,6 +8,7 @@ import type { ReplyBlock } from '@pierre/shared-types';
 import { SURFACE_CAPABILITIES, USER_SURFACES, surfacesFor } from '@pierre/shared-constants';
 import Dashboard from '../components/Dashboard';
 import MessageItem from '../components/chat/MessageItem';
+import { ToastProvider } from '../components/ui';
 import type { Message } from '../components/chat/types';
 
 /**
@@ -98,6 +99,11 @@ vi.mock('../hooks/useAuth', () => ({
 vi.mock('../services/api', () => ({
   // Read by the shared hook bindings at import; this spec asserts nothing they fetch.
   featureFlagsApi: {},
+  // The consent switch reads the account's answer and the provider cards' names.
+  oauthApi: {
+    getAiConsent: async () => false,
+    getProvidersStatus: async () => ({ providers: [] }),
+  },
 }));
 vi.mock('../services/analytics', () => ({ track: vi.fn() }));
 
@@ -202,6 +208,16 @@ const BLOCK_CASES: Record<string, { blocks: ReplyBlock[]; shows: () => void }> =
     ],
     shows: () => expect(screen.getByRole('button', { name: 'Seuil 3x10' })).toBeInTheDocument(),
   },
+  ai_consent: {
+    blocks: [
+      { type: 'prose', text: 'Your Garmin rides are not readable until you allow it.' },
+      { type: 'ai_consent', consents: [{ provider: 'garmin', relayed_through: ['intervals_icu'] }] },
+    ],
+    shows: () => {
+      expect(screen.getByRole('group', { name: 'AI use of your data' })).toBeInTheDocument();
+      expect(screen.getByRole('switch', { name: 'Let my AI agent read Garmin data' })).toBeInTheDocument();
+    },
+  },
   envelope_notice: {
     blocks: [
       { type: 'prose', text: 'I kept your 20/40 as you wrote it.' },
@@ -285,16 +301,28 @@ describe('surface parity — web', () => {
     },
   );
 
-  it.each((USER_SURFACES.find((s) => s.id === 'chat')?.blocks ?? []).map((kind) => [kind]))(
-    'renders the %s reply block the chat surface declares',
+  it.each(SURFACE_CAPABILITIES.web_chat.blocks.map((kind) => [kind]))(
+    'renders the %s reply block the web chat is served',
     (kind) => {
-      // The registry's `blocks` column comes from the server's own capability
-      // table. A kind the server will send this surface and the renderer has no
-      // arm for is a block the athlete never sees — silently, because an
+      // The web chat's row of the server's own capability table: the
+      // registry's column, plus the consent switch only the web app draws. A
+      // kind the server will send this surface and the renderer has no arm
+      // for is a block the athlete never sees — silently, because an
       // unmatched switch arm renders nothing and throws nothing.
       const blockCase = BLOCK_CASES[kind];
       expect(blockCase === undefined ? `no case for ${kind} — add one to BLOCK_CASES` : 'covered').toBe('covered');
-      render(<MessageItem message={CHAT_MESSAGE} blocks={blockCase.blocks} />);
+      // Inside what a block's own controls read through: a consent switch
+      // reads its answer with a query and reports a failure in a toast.
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <MessageItem message={CHAT_MESSAGE} blocks={blockCase.blocks} />
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
       blockCase.shows();
     },
   );
@@ -324,11 +352,16 @@ describe('surface parity — web', () => {
     );
   });
 
-  it('reads the same capability row as mobile', () => {
-    // The registry publishes one `blocks` column for the chat surface. That is
-    // only honest while both in-app rows resolve the same capabilities, so it
-    // is asserted rather than assumed.
-    expect(SURFACE_CAPABILITIES.web_chat.blocks).toEqual(SURFACE_CAPABILITIES.mobile_chat.blocks);
+  it('reads the capability row mobile does, but for the consent switch', () => {
+    // The registry publishes one `blocks` column for the chat surface, the
+    // blocks both in-app rows list. That is only honest while the rows differ
+    // in the AI consent switch alone, which the phone app does not draw yet
+    // (carnet#1955), so it is asserted rather than assumed.
+    expect(SURFACE_CAPABILITIES.web_chat.blocks.filter((kind) => kind !== 'ai_consent')).toEqual(
+      SURFACE_CAPABILITIES.mobile_chat.blocks,
+    );
+    expect(SURFACE_CAPABILITIES.web_chat.blocks).toContain('ai_consent');
+    expect(USER_SURFACES.find((s) => s.id === 'chat')?.blocks).toEqual(SURFACE_CAPABILITIES.mobile_chat.blocks);
     expect(SURFACE_CAPABILITIES.web_chat.max_reply_chars).toBe(
       SURFACE_CAPABILITIES.mobile_chat.max_reply_chars,
     );

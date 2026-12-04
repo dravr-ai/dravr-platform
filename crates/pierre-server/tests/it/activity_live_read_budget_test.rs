@@ -453,13 +453,7 @@ impl BackfillNotifier for RecordingNotifier {
             .push((pierre_conversation_id.to_owned(), provider.to_owned()));
     }
 
-    async fn push_reauth_to_linked_channels(
-        &self,
-        _: Uuid,
-        _: TenantId,
-        _: &str,
-        _: ReauthRetry,
-    ) -> usize {
+    async fn push_reauth_to_chat(&self, _: Uuid, _: TenantId, _: &str, _: ReauthRetry) -> usize {
         0
     }
 }
@@ -833,13 +827,7 @@ impl BackfillNotifier for ReaskingNotifier {
 
     async fn push_provider_reauth(&self, _: Uuid, _: TenantId, _: &str, _: &str) {}
 
-    async fn push_reauth_to_linked_channels(
-        &self,
-        _: Uuid,
-        _: TenantId,
-        _: &str,
-        _: ReauthRetry,
-    ) -> usize {
+    async fn push_reauth_to_chat(&self, _: Uuid, _: TenantId, _: &str, _: ReauthRetry) -> usize {
         0
     }
 }

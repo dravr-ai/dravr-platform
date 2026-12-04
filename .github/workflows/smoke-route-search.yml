@@ -4,7 +4,7 @@
 name: "Smoke: Route Search (dev)"
 
 # On demand only: a scheduled run would be standing traffic to a scale-to-zero
-# service (check-keep-warm-traffic.sh). Which Overpass instance answered is in
+# service (dravr-chantier scripts/ci/check-keep-warm-traffic.sh). Which Overpass instance answered is in
 # the API's "Overpass instance answered" log line; see the runbook "Self-hosted
 # Overpass on Cloud Run".
 on:

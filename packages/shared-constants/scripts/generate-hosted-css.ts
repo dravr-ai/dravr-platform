@@ -152,6 +152,9 @@ export function measurePairings(scheme: ColorScheme): Measurement[] {
     row('checkbox edge (outline) on the notice', hexToRgb(p.outline), notice, GRAPHIC_FLOOR),
     row('checked checkbox fill on the notice', hexToRgb(p.primary), notice, GRAPHIC_FLOOR),
     row('checkmark on the checked fill', hexToRgb(p.onPrimary), hexToRgb(p.primary), GRAPHIC_FLOOR),
+    row('checkbox edge (outline) on the card', hexToRgb(p.outline), card, GRAPHIC_FLOOR),
+    row('checked checkbox fill on the card', hexToRgb(p.primary), card, GRAPHIC_FLOOR),
+    row('optional marker (outline) on the card', hexToRgb(p.outline), card, TEXT_FLOOR),
     row('radio edge (outline) on the card', hexToRgb(p.outline), card, GRAPHIC_FLOOR),
     row('selected radio dot on its field', hexToRgb(p.primary), hexToRgb(p.field), GRAPHIC_FLOOR),
     row('field underline (outline) on the card', hexToRgb(p.outline), card, GRAPHIC_FLOOR),
@@ -940,6 +943,59 @@ ${glyphRules}
 .grant-requested p + p,
 .grant-requested p + ul {
   margin-top: 8px;
+}
+
+/* The boxes a connect offers without requiring them: the scope box's neutral
+   frame, never the notice's warning tint, which stays the mark of a risk the
+   reader must accept. Its title carries an Optional marker, and each box's
+   hint sits under its label (16px box + 12px gap), left-aligned. */
+.connect-consents {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* The marker keeps the title's first line, at its end, however long the
+   title runs in the reader's language. */
+.consent-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.consent-title {
+  min-width: 0;
+  color: rgb(var(--color-on-surface));
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.consent-optional {
+  flex-shrink: 0;
+  color: rgb(var(--color-outline));
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.consent-intro {
+  margin-bottom: 12px;
+}
+
+/* The gap follows a box on screen: a block that hides a box whose consent
+   the athlete already gave opens on the next one, with no space above it. */
+.consent-option:not([hidden]) + .consent-option {
+  margin-top: 16px;
+}
+
+.connect-consents .check {
+  color: rgb(var(--color-on-surface));
+}
+
+.consent-hint {
+  margin: 4px 0 0 28px;
 }
 
 /* What the athlete consents to, in the words the law asks for: body text,

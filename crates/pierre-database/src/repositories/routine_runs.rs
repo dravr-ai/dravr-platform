@@ -10,7 +10,9 @@
 //! ([`RoutineRunRepository::record_run`]), so the Routines list can say when
 //! a routine last ran and how it ended. A morning brief's run also records
 //! the athletes it listed, so a later Handled or open counts as acted on
-//! ([`RoutineRunRepository::mark_listed_acted`]).
+//! ([`RoutineRunRepository::mark_listed_acted`]). A window of a routine's
+//! runs, each with whom it listed, is what its owner's own model is served
+//! over MCP ([`RoutineRunRepository::runs_since`], carnet#1794).
 //!
 //! Runs belong to their routine: deleting a routine deletes them. Every
 //! statement is keyed by `tenant_id`.
@@ -21,6 +23,7 @@ use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{LeftOut, Routine, RoutineRun, RunOutcome, TenantId};
+use tracing::warn;
 use uuid::Uuid;
 
 /// The runs routines record.
@@ -52,6 +55,16 @@ pub trait RoutineRunRepository: Send + Sync {
         since: Option<Timestamp>,
         limit: u32,
     ) -> AppResult<Vec<Timestamp>>;
+
+    /// The routine's runs after `since`, newest first, at most `limit`, each
+    /// with the athletes it listed.
+    async fn runs_since(
+        &self,
+        tenant_id: TenantId,
+        routine_id: Uuid,
+        since: Timestamp,
+        limit: u32,
+    ) -> AppResult<Vec<RunWithItems>>;
 
     /// Mark acted on, by `action`, every item a run of `owner_user_id`'s
     /// listed for `athlete_user_id` since `since` and not yet acted on. The
@@ -91,6 +104,86 @@ pub struct ListedItem {
     pub athlete_user_id: Uuid,
     /// The attention reason it listed them for (its stored spelling).
     pub reason: String,
+    /// The other reasons open for them that morning, by their stored
+    /// spelling and in the brief's own order; none when `reason` was the
+    /// only one.
+    pub also_open: Vec<String>,
+    /// What was held back about them when the brief ran; `None` when it was
+    /// not read.
+    pub held: Option<HeldAtListing>,
+}
+
+/// What an AI tool outside Dravr was held back from about a listed athlete,
+/// as it stood when the brief listed them (carnet#1794).
+///
+/// Stored as two characters ([`Self::code`]): two facts need no more, and a
+/// code names neither a service nor a plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldAtListing {
+    /// A source of theirs kept its data inside Dravr, so nothing computed
+    /// from their training was to be served.
+    pub training: bool,
+    /// Their live plan stayed inside Dravr, so nothing that speaks of it was
+    /// to be served.
+    pub plan: bool,
+}
+
+impl HeldAtListing {
+    /// The stored spelling. Persisted: rows carry it, so it never changes.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match (self.training, self.plan) {
+            (false, false) => "--",
+            (true, false) => "t-",
+            (false, true) => "-p",
+            (true, true) => "tp",
+        }
+    }
+
+    /// Read the stored spelling back; anything else is `None`, which is
+    /// read as not recorded.
+    #[must_use]
+    pub fn parse(stored: &str) -> Option<Self> {
+        let both = |training, plan| Self { training, plan };
+        match stored {
+            "--" => Some(both(false, false)),
+            "t-" => Some(both(true, false)),
+            "-p" => Some(both(false, true)),
+            "tp" => Some(both(true, true)),
+            _ => None,
+        }
+    }
+}
+
+/// One run of a routine with the athletes it listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunWithItems {
+    /// The run.
+    pub run: RoutineRun,
+    /// The athletes it listed; none for any routine but a morning brief.
+    pub items: Vec<ListedAthlete>,
+}
+
+/// One athlete a run listed, as it is read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedAthlete {
+    /// The athlete.
+    pub athlete_user_id: Uuid,
+    /// The attention reason it listed them for (its stored spelling).
+    pub reason: String,
+    /// The other reasons open for them that morning, in the brief's own
+    /// order; none when there were none, and for a row written before they
+    /// were stored.
+    pub also_open: Vec<String>,
+    /// What was held back about them when the brief ran; `None` when it was
+    /// not recorded, for a row written before it was stored, and for a value
+    /// this binary does not read.
+    pub held: Option<HeldAtListing>,
+    /// When it listed them.
+    pub listed_at: Timestamp,
+    /// Whether the routine's owner has since marked them Handled or opened
+    /// them.
+    pub acted: bool,
 }
 
 pub(crate) const INSERT_ROUTINE_RUN_SQL: &str = r"
@@ -102,8 +195,8 @@ pub(crate) const INSERT_ROUTINE_RUN_SQL: &str = r"
 
 pub(crate) const INSERT_ROUTINE_RUN_ITEM_SQL: &str = r"
             INSERT INTO routine_run_items (run_id, tenant_id, owner_user_id, athlete_user_id,
-                                           reason, listed_at_ms)
-            VALUES ($1, $2, $3, $4, $5, $6)
+                                           reason, listed_at_ms, also_open, held)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             ";
 
 /// The routine's earlier runs that said nothing.
@@ -126,6 +219,26 @@ pub(crate) const RECENT_POSTS_SQL: &str = r"
             ORDER BY ran_at_ms DESC LIMIT $4
             ";
 
+/// `$3` the instant runs are read after, `$4` how many at most.
+pub(crate) const RUNS_SINCE_SQL: &str = r"
+            SELECT id, slot_ms, ran_at_ms, outcome, items, not_sharing, unreadable,
+                   missed_unreadable, missed_off FROM routine_runs
+            WHERE tenant_id = $1 AND routine_id = $2 AND ran_at_ms > $3
+            ORDER BY ran_at_ms DESC LIMIT $4
+            ";
+
+/// The athletes the routine's runs after `$3` listed. An item is read only
+/// in its run's own tenant and for its run's own owner.
+pub(crate) const RUN_ITEMS_SINCE_SQL: &str = r"
+            SELECT i.run_id, i.athlete_user_id, i.reason, i.listed_at_ms, i.acted_at_ms,
+                   i.also_open, i.held
+            FROM routine_run_items i
+            JOIN routine_runs r ON r.id = i.run_id
+            WHERE r.tenant_id = $1 AND r.routine_id = $2 AND r.ran_at_ms > $3
+              AND i.tenant_id = r.tenant_id AND i.owner_user_id = r.owner_user_id
+            ORDER BY i.listed_at_ms DESC
+            ";
+
 /// `$4` the earliest listing that still counts, `$5` the action.
 pub(crate) const MARK_LISTED_ACTED_SQL: &str = r"
             UPDATE routine_run_items SET acted_at_ms = $6, action = $5
@@ -133,6 +246,37 @@ pub(crate) const MARK_LISTED_ACTED_SQL: &str = r"
               AND listed_at_ms >= $4 AND acted_at_ms IS NULL
             RETURNING reason
             ";
+
+/// The other open reasons as their column holds them: a JSON array, or NULL
+/// for none.
+pub(crate) fn also_open_column(also_open: &[String]) -> AppResult<Option<String>> {
+    if also_open.is_empty() {
+        return Ok(None);
+    }
+    serde_json::to_string(also_open).map(Some).map_err(|e| {
+        AppError::database(format!(
+            "routine_run_items.also_open does not serialize: {e}"
+        ))
+    })
+}
+
+/// The other open reasons a stored column holds; none for NULL.
+///
+/// A value that is not a list of reason codes is read as none and logged,
+/// with neither the value nor whose row it is: one bad row must not fail the
+/// read of every run of its routine.
+pub(crate) fn also_open_read(stored: Option<&str>) -> Vec<String> {
+    let Some(json) = stored else {
+        return Vec::new();
+    };
+    serde_json::from_str(json).unwrap_or_else(|e| {
+        warn!(
+            category = ?e.classify(),
+            "routine_run_items.also_open is not a list of reasons: read as none"
+        );
+        Vec::new()
+    })
+}
 
 /// Whether `outcome` is one a rolling quiet run records: the routine ran and
 /// said nothing.
@@ -212,6 +356,13 @@ macro_rules! impl_routine_run_repository {
                         .bind($ids::bind(item.athlete_user_id))
                         .bind(item.reason.as_str())
                         .bind(run.ran_at.epoch_millis())
+                        .bind($crate::repositories::routine_runs::also_open_column(
+                            &item.also_open,
+                        )?)
+                        .bind(
+                            item.held
+                                .map($crate::repositories::routine_runs::HeldAtListing::code),
+                        )
                         .execute(&mut *tx)
                         .await
                         .map_err(failed)?;
@@ -328,6 +479,88 @@ macro_rules! impl_routine_run_repository {
                     .collect()
             }
 
+            async fn runs_since(
+                &self,
+                tenant_id: TenantId,
+                routine_id: Uuid,
+                since: Timestamp,
+                limit: u32,
+            ) -> AppResult<Vec<$crate::repositories::routine_runs::RunWithItems>> {
+                use $crate::repositories::routine_runs::{
+                    also_open_read, routine_run, HeldAtListing, ListedAthlete, RunColumns,
+                    RunWithItems, RUNS_SINCE_SQL, RUN_ITEMS_SINCE_SQL,
+                };
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to read a routine's runs: {e}"))
+                };
+                let run_rows = sqlx::query(RUNS_SINCE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(routine_id))
+                    .bind(since.epoch_millis())
+                    .bind(i64::from(limit))
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(failed)?;
+                if run_rows.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let item_rows = sqlx::query(RUN_ITEMS_SINCE_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(routine_id))
+                    .bind(since.epoch_millis())
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(failed)?;
+                let mut listed: Vec<(Uuid, ListedAthlete)> = Vec::with_capacity(item_rows.len());
+                for row in &item_rows {
+                    let listed_at_ms: i64 = row.try_get("listed_at_ms").map_err(failed)?;
+                    let acted_at_ms: Option<i64> = row.try_get("acted_at_ms").map_err(failed)?;
+                    let also_open: Option<String> = row.try_get("also_open").map_err(failed)?;
+                    let held: Option<String> = row.try_get("held").map_err(failed)?;
+                    listed.push((
+                        $ids::read(row, "run_id")?,
+                        ListedAthlete {
+                            athlete_user_id: $ids::read(row, "athlete_user_id")?,
+                            reason: row.try_get("reason").map_err(failed)?,
+                            also_open: also_open_read(also_open.as_deref()),
+                            held: held.as_deref().and_then(HeldAtListing::parse),
+                            listed_at: Timestamp::from_epoch_millis(listed_at_ms).map_err(
+                                |_| {
+                                    AppError::database(format!(
+                                        "routine_run_items.listed_at_ms {listed_at_ms} is not \
+                                         readable"
+                                    ))
+                                },
+                            )?,
+                            acted: acted_at_ms.is_some(),
+                        },
+                    ));
+                }
+                let mut runs = Vec::with_capacity(run_rows.len());
+                for row in &run_rows {
+                    let column =
+                        |name: &str| -> AppResult<i64> { row.try_get(name).map_err(failed) };
+                    let run_id: Uuid = $ids::read(row, "id")?;
+                    let run = routine_run(&RunColumns {
+                        slot_ms: column("slot_ms")?,
+                        ran_at_ms: column("ran_at_ms")?,
+                        outcome: row.try_get("outcome").map_err(failed)?,
+                        items: column("items")?,
+                        not_sharing: column("not_sharing")?,
+                        unreadable: column("unreadable")?,
+                        missed_unreadable: column("missed_unreadable")?,
+                        missed_off: column("missed_off")?,
+                    })?;
+                    let items = listed
+                        .iter()
+                        .filter(|(of_run, _)| *of_run == run_id)
+                        .map(|(_, item)| item.clone())
+                        .collect();
+                    runs.push(RunWithItems { run, items });
+                }
+                Ok(runs)
+            }
+
             async fn mark_listed_acted(
                 &self,
                 tenant_id: TenantId,
@@ -363,3 +596,55 @@ macro_rules! impl_routine_run_repository {
     };
 }
 pub(crate) use impl_routine_run_repository;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_other_open_reasons_store_null_for_none_and_a_bad_value_reads_as_none() {
+        assert_eq!(
+            also_open_column(&[]).ok(),
+            Some(None),
+            "bug: an athlete with no other open reason does not store NULL"
+        );
+        let reasons = vec!["unverified_figure".to_owned(), "plan_ended".to_owned()];
+        let stored = also_open_column(&reasons).ok().flatten();
+        assert_eq!(
+            also_open_read(stored.as_deref()),
+            reasons,
+            "bug: the other open reasons do not read back as stored, in order"
+        );
+        assert!(
+            also_open_read(None).is_empty(),
+            "bug: a row written before the column reads back with reasons"
+        );
+        for bad in ["plan_ended", "{\"reason\":\"plan_ended\"}", "[1, 2]", ""] {
+            assert!(
+                also_open_read(Some(bad)).is_empty(),
+                "bug: `{bad}`, which is no list of reasons, is not read as none"
+            );
+        }
+    }
+
+    #[test]
+    fn what_was_held_reads_back_and_anything_else_is_not_recorded() {
+        for training in [false, true] {
+            for plan in [false, true] {
+                let held = HeldAtListing { training, plan };
+                assert_eq!(
+                    HeldAtListing::parse(held.code()),
+                    Some(held),
+                    "bug: {held:?} does not read back from the code it is stored as"
+                );
+            }
+        }
+        for bad in ["", "t", "pt", "TP", "{}", "t-p"] {
+            assert_eq!(
+                HeldAtListing::parse(bad),
+                None,
+                "bug: `{bad}` is read as a record of what was held"
+            );
+        }
+    }
+}

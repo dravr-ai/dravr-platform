@@ -17,10 +17,11 @@
 #   - the two workflow steps that call it, lifted and run as the runner runs
 #     them, against the same stub and the real script;
 #   - the wiring: both deploy paths reach the deployed- tags only through the
-#     script, with scripts/ci checked out before auth, and the anchor names stay
-#     under a prefix keep-referenced-tags holds (infra/artifacts). The wiring scan
-#     then runs against broken copies of the workflows and must fail on each, so
-#     a scan that checks nothing cannot pass.
+#     script, with scripts/ci checked out before auth. The wiring scan then runs
+#     against broken copies of the workflows and must fail on each, so a scan
+#     that checks nothing cannot pass. The keep-referenced-tags prefixes the
+#     anchor names must stay under live in dravr-chantier infra/artifacts,
+#     which this public repo's CI cannot read.
 #
 # Usage: scripts/ci/tag-deployed-digest.test.sh — bash, python3 (PyYAML) and awk, no network.
 
@@ -37,8 +38,7 @@ fail() { printf '  FAIL %s\n' "$1"; FAILURES=$(( FAILURES + 1 )); }
 # per tag. `tags list` prints "<tag>\t<digest>" per tag of the package, which is
 # what `--format='value(tag.basename(),version.basename())'` renders from the
 # SDK's {tag, version} resource names; `tags add` moves a tag the way the SDK
-# does (delete if present, then create) and appends the tag's name to
-# WRITTEN_TAGS, which is never reset. FAIL_LIST and FAIL_ADD_TAG inject the
+# does (delete if present, then create). FAIL_LIST and FAIL_ADD_TAG inject the
 # refusals the script must not swallow; LIST_OVERRIDE replaces the listing.
 # ---------------------------------------------------------------------------
 BIN="${WORK}/bin"; mkdir -p "${BIN}"
@@ -64,7 +64,6 @@ case "$1 $2 $3 $4" in
     awk -F '\t' -v pkg="${dest_pkg}" -v tag="${tag}" '!($1 == pkg && $2 == tag)' "${REGISTRY_STATE}" > "${REGISTRY_STATE}.next"
     printf '%s\t%s\t%s\n' "${dest_pkg}" "${tag}" "${digest}" >> "${REGISTRY_STATE}.next"
     mv "${REGISTRY_STATE}.next" "${REGISTRY_STATE}"
-    printf '%s\n' "${tag}" >> "${WRITTEN_TAGS}"
     ;;
   *) echo "unexpected gcloud call: $*" >&2; exit 2 ;;
 esac
@@ -73,7 +72,6 @@ chmod +x "${BIN}/gcloud"
 
 STATE="${WORK}/registry.tsv"
 GCLOUD_LOG="${WORK}/gcloud.log"
-WRITTEN="${WORK}/written-tags"
 REG="northamerica-northeast1-docker.pkg.dev/dravr-artifacts/dravr-images"
 SERVER="${REG}/server"
 FRONTEND="${REG}/frontend"
@@ -96,7 +94,7 @@ run_cmd() {  # run_cmd [VAR=value ...] -- <command...>
   shift
   : > "${GCLOUD_LOG}"
   set +e
-  OUT=$(env PATH="${BIN}:${PATH}" GCLOUD_LOG="${GCLOUD_LOG}" REGISTRY_STATE="${STATE}" WRITTEN_TAGS="${WRITTEN}" ${vars[@]+"${vars[@]}"} "$@" 2>&1)
+  OUT=$(env PATH="${BIN}:${PATH}" GCLOUD_LOG="${GCLOUD_LOG}" REGISTRY_STATE="${STATE}" ${vars[@]+"${vars[@]}"} "$@" 2>&1)
   RC=$?
   set -e
 }
@@ -268,34 +266,6 @@ for where, out in KNOWN.items():
     if where in lifted:
         open(os.path.join(work, out), "w").write(lifted[where])
 
-# Every tag the script writes must stay under a prefix the registry's keep rule
-# holds. A parity check between two artefacts nothing at runtime joins, so it
-# reads both sides. One side is the tags the move scenarios above made the script
-# write, as the stub registry recorded them, never a list restated here. The
-# other is infra/artifacts' effective release_tag_prefixes: the tfvars value when
-# set, else the variable's default. A rename on either side passes every other
-# check and surfaces only when the registry reaps a rollback target.
-def prefixes():
-    tfvars = open("infra/artifacts/terraform.tfvars").read()
-    m = re.search(r"^\s*release_tag_prefixes\s*=\s*\[([^\]]*)\]", tfvars, re.M)
-    if not m:
-        var = re.search(r'variable\s+"release_tag_prefixes"\s*\{(.*?)\n\}', open("infra/artifacts/variables.tf").read(), re.S)
-        m = var and re.search(r"^\s*default\s*=\s*\[([^\]]*)\]", var.group(1), re.M)
-    return re.findall(r'"([^"]*)"', m.group(1)) if m else []
-
-def unkept(tags, kept):
-    return [t for t in tags if not any(t.startswith(p) for p in kept)]
-
-written_path = os.path.join(work, "written-tags")
-written = sorted(set(open(written_path).read().split())) if os.path.exists(written_path) else []
-kept = prefixes()
-if not written:
-    problems.append("the move scenarios wrote no tag, so the keep-prefix check has nothing to compare")
-if not kept:
-    problems.append("could not read release_tag_prefixes from infra/artifacts")
-for tag in unkept(written, kept):
-    problems.append(f"{tag} is under no keep-referenced-tags prefix {kept}: the cleanup policy would reap it")
-
 for p in problems:
     print(f"PROBLEM {p}")
 
@@ -349,14 +319,10 @@ MUTATIONS = {
 }
 for name, fn in MUTATIONS.items():
     print(f"{'CAUGHT' if mutate(fn) else 'MISSED'} {name}")
-# The keep-prefix check against a prefix list that has lost deployed-.
-without = [p for p in kept if p != "deployed-"]
-print(f"{'CAUGHT' if written and unkept(written, without) else 'MISSED'} the keep prefixes lose deployed-")
 sys.exit(1 if problems else 0)
 PY
 ); then
   pass "both deploy paths move the deployed- tags only through ${SCRIPT}, checked out before auth"
-  pass "every tag the script wrote sits under a keep-referenced-tags prefix"
 else
   grep '^PROBLEM ' <<<"${SCAN_OUT}" | sed 's/^PROBLEM /  FAIL /' || true
   grep -v '^PROBLEM \|^CAUGHT \|^MISSED ' <<<"${SCAN_OUT}" | sed 's/^/       /' || true

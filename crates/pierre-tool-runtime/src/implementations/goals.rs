@@ -792,7 +792,7 @@ impl McpTool<dyn ToolRuntime> for SuggestGoalsTool {
             let Served {
                 value: activities,
                 caveat,
-            } = fetch_suggestion_activities(&context, &provider_name, user_uuid).await;
+            } = fetch_suggestion_activities(&context, &provider_name, user_uuid).await?;
 
             let cageux_config = context.cageux_config();
             let goal_engine = AdvancedGoalEngine::new(&cageux_config);
@@ -1050,7 +1050,7 @@ impl McpTool<dyn ToolRuntime> for AnalyzeGoalFeasibilityTool {
             let Served {
                 value: activities,
                 caveat,
-            } = fetch_feasibility_activities(&context, &provider_name, user_uuid).await;
+            } = fetch_feasibility_activities(&context, &provider_name, user_uuid).await?;
 
             let (current_level, confidence_level, risk_factors, recommendations) =
                 analyze_goal_by_type(&goal_type, &activities, target_value, effective_timeframe);

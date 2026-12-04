@@ -17,6 +17,7 @@
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_chat_pipeline::hooks::ReplyAdmission;
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ROUTINE_CUSTOM_PROMPT;
+use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{
     CustomDraft, PostPurpose, Routine, RoutineScope, RunOutcome, TenantId, Weekdays,
     SUPPORTED_LOCALES,
@@ -27,7 +28,9 @@ use pierre_mcp_server::services::routine_waker::Wake;
 use pierre_services::user_routines::{self, About, Owner, RoutineScheduler, Written};
 use uuid::Uuid;
 
-use crate::check_in_post_test::{asked_for, at, athlete, fixture, Fixture};
+use crate::check_in_post_test::{
+    asked_for, at, athlete, channel_dm, choose_the_app_door, fixture, Fixture, TELEGRAM_DM,
+};
 use crate::messaging_fixtures::seed_user;
 use crate::recording_post::RecordingPost;
 
@@ -372,6 +375,54 @@ async fn a_routine_confirmed_after_its_hour_first_fires_the_next_day() {
         asked_for(&fx, user_id).len(),
         1,
         "bug: the routine's first firing ran other than once"
+    );
+}
+
+/// carnet#1947: a routine built with the agent goes to the DM its owner can
+/// be written on, as every routine's post does.
+#[tokio::test]
+async fn a_custom_routine_goes_to_the_open_dm() {
+    let fx = desk(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, None, None).await;
+    let dm = channel_dm(&fx, user_id, tenant_id, TELEGRAM_DM, at(0, 5, 0)).await;
+    confirm(&fx, user_id, tenant_id, daily(7, HRV), at(0, 0, 0)).await;
+
+    let delivered = fx.run_to(at(0, 8, 0)).await;
+
+    assert_eq!(
+        outcomes(&delivered),
+        [WakeOutcome::Posted(PostSurface::Channel(
+            ChannelType::Telegram
+        ))],
+        "bug: the routine did not post on its owner's open DM"
+    );
+    let asked = asked_for(&fx, user_id);
+    assert_eq!(asked[0].conversation_id, dm, "the DM's own thread");
+}
+
+/// carnet#1947: the door decides for every routine, not only the check-in:
+/// an owner whose door is the app gets a routine built with the agent there,
+/// though a DM is open.
+#[tokio::test]
+async fn the_app_door_keeps_a_custom_routine_off_an_open_dm() {
+    let fx = desk(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, None, None).await;
+    let dm = channel_dm(&fx, user_id, tenant_id, TELEGRAM_DM, at(0, 5, 0)).await;
+    choose_the_app_door(&fx, user_id, tenant_id).await;
+    confirm(&fx, user_id, tenant_id, daily(7, HRV), at(0, 0, 0)).await;
+
+    let delivered = fx.run_to(at(0, 8, 0)).await;
+
+    assert_eq!(
+        outcomes(&delivered),
+        [WakeOutcome::Posted(PostSurface::InApp)],
+        "bug: the app door let a routine's post onto the chat"
+    );
+    let asked = asked_for(&fx, user_id);
+    assert_ne!(asked[0].conversation_id, dm, "never the DM's thread");
+    assert!(
+        fx.channel.sent.lock().unwrap().is_empty(),
+        "nothing goes out on the chat"
     );
 }
 

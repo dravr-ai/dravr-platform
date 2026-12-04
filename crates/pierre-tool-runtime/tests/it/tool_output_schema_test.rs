@@ -20,7 +20,7 @@
 use dravr_cageux::nutrition_calculator::TrainingDayLoad;
 use dravr_meteo::{
     DummyWeatherProvider, GeocodeError, Geocoded, Geocoder, Place, PlaceQuery, WeatherError,
-    WeatherProvider, WeatherQuery, WeatherSample,
+    WeatherProvider, WeatherQuery, WeatherSample, MAX_PLACE_CHARS, MAX_TIMESTAMPS,
 };
 use dravr_tronc::dates::CivilDate;
 use dravr_tronc::dates::Timestamp;
@@ -205,6 +205,13 @@ use pierre_tool_runtime::implementations::recipes::{
 };
 use pierre_tool_runtime::implementations::routes::{
     DiscoverRoutesResult, DiscoverRoutesTool, DiscoveredRouteEntry, RouteSearchCenter,
+};
+use pierre_tool_runtime::implementations::routines::findings::{
+    Evidence, GetRoutineFindingsTool, RoutineFinding, RoutineFindingsResult, RoutineRunView,
+};
+use pierre_tool_runtime::implementations::routines::{
+    AboutView, DeleteRoutineResult, DeleteRoutineTool, ListRoutinesResult, ListRoutinesTool,
+    OutsideOutcome, RoutineView, SetRoutineStateTool, StateView, TriggerView,
 };
 use pierre_tool_runtime::implementations::segments::answer::{
     MatchedSegment, SegmentHistoryEffort, SegmentHistoryResult, SegmentSummary,
@@ -3935,13 +3942,263 @@ impl WeatherProvider for RecordingProvider {
     }
 }
 
+/// Counts the batches and the single lookups it is asked, answering each hour
+/// with its UTC hour as the temperature and failing hour 23.
+#[derive(Default)]
+struct BatchCountingProvider {
+    batches: Mutex<Vec<usize>>,
+    singles: Mutex<usize>,
+}
+
+#[async_trait::async_trait]
+impl WeatherProvider for BatchCountingProvider {
+    async fn weather_at(&self, query: WeatherQuery) -> Result<WeatherSample, WeatherError> {
+        *self.singles.lock().unwrap() += 1;
+        let hour = query.timestamp.utc_time().hour();
+        if hour == 23 {
+            return Err(WeatherError::DataUnavailable);
+        }
+        Ok(WeatherSample {
+            temperature_celsius: f32::from(u8::try_from(hour).unwrap()),
+            humidity_percentage: None,
+            wind_speed_kmh: None,
+            conditions: "rain".to_owned(),
+        })
+    }
+
+    async fn weather_at_many(
+        &self,
+        queries: &[WeatherQuery],
+    ) -> Vec<Result<WeatherSample, WeatherError>> {
+        self.batches.lock().unwrap().push(queries.len());
+        let mut out = Vec::new();
+        for query in queries {
+            out.push(self.weather_at(*query).await);
+        }
+        *self.singles.lock().unwrap() -= queries.len();
+        out
+    }
+
+    fn name(&self) -> &'static str {
+        "batch-counting"
+    }
+}
+
+#[tokio::test]
+async fn a_plan_of_nine_days_is_one_batch_and_validates() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<WeatherForecastResult>()).expect("compiles");
+    let provider = BatchCountingProvider::default();
+    let timestamps: Vec<String> = (4..=12)
+        .map(|day| format!("2026-12-{day:02}T09:00:00Z"))
+        .chain(["2026-12-12T23:00:00Z".to_owned()])
+        .collect();
+    let args = json!({ "latitude": 38.64, "longitude": 0.04, "timestamps": timestamps });
+
+    let result = forecast(
+        &provider,
+        &StubGeocoder,
+        &args,
+        &Zone::from_name("Europe/Madrid").unwrap(),
+    )
+    .await
+    .expect("renders");
+    assert!(
+        !result.is_error,
+        "bug: a plan's hours must be answered: {:#}",
+        result.content
+    );
+    assert_eq!(
+        *provider.batches.lock().unwrap(),
+        vec![10],
+        "bug: a plan's ten hours must reach the vendor as one batch"
+    );
+    assert_eq!(
+        *provider.singles.lock().unwrap(),
+        0,
+        "bug: no hour may be looked up outside the batch"
+    );
+
+    let content = &result.content;
+    assert!(
+        content.get("timestamp").is_none() && content.get("sample").is_none(),
+        "bug: a timestamps answer carries no single-hour fields: {content:#}"
+    );
+    assert!(
+        content.get("daylight").is_none(),
+        "bug: each hour carries its own daylight: {content:#}"
+    );
+    let forecasts = content["forecasts"].as_array().expect("forecasts");
+    assert_eq!(forecasts.len(), 10, "bug: one entry per hour asked");
+    assert_eq!(
+        forecasts[0]["timestamp"], "2026-12-04T09:00:00+00:00",
+        "bug: entries keep the order asked"
+    );
+    assert_eq!(
+        forecasts[0]["sample"]["temperature_celsius"], 9.0,
+        "bug: an entry carries its own hour's sample"
+    );
+    let sunset = forecasts[0]["daylight"]["sunset"].as_str().expect("sunset");
+    assert!(
+        sunset.ends_with("+01:00"),
+        "bug: an hour's sunset must read on the athlete's clock: {sunset}"
+    );
+    // An hour the vendor lacks is an entry error, not a failed call.
+    assert!(
+        forecasts[9].get("sample").is_none(),
+        "bug: an hour without data has no sample"
+    );
+    assert!(
+        forecasts[9]["error"]
+            .as_str()
+            .expect("bug: an hour without data says why")
+            .contains("no data"),
+        "bug: the entry error names the missing data: {:#}",
+        forecasts[9]
+    );
+    assert!(
+        validator.is_valid(content),
+        "bug: the batch answer must match the declared schema: {content:#}"
+    );
+}
+
+/// Fails every hour as the vendor's transport would, naming the hour.
+struct DownProvider;
+
+#[async_trait::async_trait]
+impl WeatherProvider for DownProvider {
+    async fn weather_at(&self, query: WeatherQuery) -> Result<WeatherSample, WeatherError> {
+        Err(WeatherError::Transport(format!(
+            "connection reset at {}",
+            query.timestamp.to_rfc3339()
+        )))
+    }
+
+    fn name(&self) -> &'static str {
+        "down"
+    }
+}
+
+#[tokio::test]
+async fn a_vendor_failure_in_a_batch_is_each_hours_error() {
+    let args = json!({
+        "latitude": 38.64,
+        "longitude": 0.04,
+        "timestamps": ["2026-12-04T09:00:00Z", "2026-12-05T09:00:00Z"],
+    });
+    let result = forecast(&DownProvider, &StubGeocoder, &args, &Zone::utc())
+        .await
+        .expect("renders");
+    assert!(
+        !result.is_error,
+        "bug: a batch answers even when every hour failed: {:#}",
+        result.content
+    );
+    let forecasts = result.content["forecasts"]
+        .as_array()
+        .expect("bug: a timestamps call answers with forecasts");
+    assert_eq!(forecasts.len(), 2, "bug: one entry per hour asked");
+    for hour in forecasts {
+        assert!(
+            hour.get("sample").is_none(),
+            "bug: a failed hour has no sample: {hour:#}"
+        );
+        assert_eq!(
+            hour["error"],
+            format!(
+                "HTTP transport error: connection reset at {}",
+                hour["timestamp"]
+                    .as_str()
+                    .expect("bug: an entry names its hour")
+            ),
+            "bug: a failed hour carries the vendor's error for that hour"
+        );
+    }
+}
+
+#[tokio::test]
+async fn timestamp_and_timestamps_together_are_refused() {
+    let args = json!({
+        "latitude": 38.64,
+        "longitude": 0.04,
+        "timestamp": "2026-12-04T09:00:00Z",
+        "timestamps": ["2026-12-05T09:00:00Z"],
+    });
+    let result = forecast(
+        &BatchCountingProvider::default(),
+        &StubGeocoder,
+        &args,
+        &Zone::utc(),
+    )
+    .await
+    .expect("renders");
+    assert!(result.is_error, "bug: both given must be refused");
+    assert!(
+        result.content["error"]
+            .as_str()
+            .expect("bug: a refusal carries an error")
+            .contains("not both"),
+        "bug: the refusal says why: {:#}",
+        result.content
+    );
+}
+
+#[tokio::test]
+async fn more_timestamps_than_meteos_bound_are_refused() {
+    // dravr-meteo's bound is answered in one batch; one more hour is refused.
+    let timestamps: Vec<String> = (0..MAX_TIMESTAMPS)
+        .map(|day| format!("2026-12-{:02}T09:00:00Z", day % 12 + 1))
+        .collect();
+    let args = json!({ "latitude": 38.64, "longitude": 0.04, "timestamps": timestamps });
+    let provider = BatchCountingProvider::default();
+    let result = forecast(&provider, &StubGeocoder, &args, &Zone::utc())
+        .await
+        .expect("renders");
+    assert!(
+        !result.is_error,
+        "bug: {MAX_TIMESTAMPS} hours is within the bound: {:#}",
+        result.content
+    );
+    assert_eq!(
+        *provider.batches.lock().unwrap(),
+        vec![MAX_TIMESTAMPS],
+        "bug: {MAX_TIMESTAMPS} hours go to the vendor as one batch"
+    );
+
+    let timestamps: Vec<String> = (0..=MAX_TIMESTAMPS)
+        .map(|hour| format!("2026-12-04T{:02}:00:00Z", hour % 24))
+        .collect();
+    let args = json!({ "latitude": 38.64, "longitude": 0.04, "timestamps": timestamps });
+    let result = forecast(
+        &BatchCountingProvider::default(),
+        &StubGeocoder,
+        &args,
+        &Zone::utc(),
+    )
+    .await
+    .expect("renders");
+    assert!(
+        result.is_error,
+        "bug: {} hours must be refused",
+        MAX_TIMESTAMPS + 1
+    );
+    assert!(
+        result.content["error"]
+            .as_str()
+            .expect("bug: a refusal carries an error")
+            .contains(&format!("1 to {MAX_TIMESTAMPS}")),
+        "bug: the refusal names the bound: {:#}",
+        result.content
+    );
+}
+
 #[test]
 fn the_forecast_takes_meteos_input_schema() {
     // One get_weather_forecast across the platform and dravr-meteo: an RFC
-    // 3339 timestamp, required, and a location given either as latitude and
-    // longitude or as a place name narrowed by an optional country code.
-    // Which of the two is checked at run time — a top-level oneOf would drop
-    // the tool from several LLM function-calling APIs.
+    // 3339 timestamp or a list of them, and a location given either as
+    // latitude and longitude or as a place name narrowed by an optional
+    // country code. Which of each is checked at run time — a top-level oneOf
+    // would drop the tool from several LLM function-calling APIs.
     let tool =
         <GetWeatherForecastTool as McpTool<dyn ToolRuntime>>::definition(&GetWeatherForecastTool);
     let schema = serde_json::to_value(&tool.input_schema).expect("serializes");
@@ -3959,16 +4216,41 @@ fn the_forecast_takes_meteos_input_schema() {
             "latitude",
             "longitude",
             "place",
-            "timestamp"
+            "timestamp",
+            "timestamps"
         ]
     );
-    assert_eq!(schema["required"], json!(["timestamp"]));
+    assert!(
+        schema.get("required").is_none(),
+        "bug: neither timestamp nor timestamps is required by the schema: {schema:#}"
+    );
+    assert_eq!(
+        schema["properties"]["timestamps"]["type"], "array",
+        "bug: timestamps is a list"
+    );
+    assert_eq!(
+        schema["properties"]["timestamps"]["maxItems"], MAX_TIMESTAMPS,
+        "bug: the schema states the bound dravr-meteo's parser enforces"
+    );
+    assert_eq!(
+        schema["properties"]["timestamps"]["items"]["format"], "date-time",
+        "bug: each of timestamps is an RFC 3339 instant"
+    );
+    assert!(
+        tool.description
+            .contains("one call with every session's hour"),
+        "bug: the description must ask for one call per plan: {}",
+        tool.description
+    );
     assert!(schema.get("oneOf").is_none() && schema.get("anyOf").is_none());
     assert_eq!(schema["properties"]["latitude"]["minimum"], -90.0);
     assert_eq!(schema["properties"]["longitude"]["maximum"], 180.0);
     assert_eq!(schema["properties"]["timestamp"]["format"], "date-time");
     assert_eq!(schema["properties"]["place"]["minLength"], 1);
-    assert_eq!(schema["properties"]["place"]["maxLength"], 200);
+    assert_eq!(
+        schema["properties"]["place"]["maxLength"], MAX_PLACE_CHARS,
+        "bug: the schema states the bound dravr-meteo's parser enforces"
+    );
     assert_eq!(
         schema["properties"]["country_code"]["pattern"],
         "^[A-Za-z]{2}$"
@@ -4020,6 +4302,11 @@ async fn a_forecast_answers_with_meteos_shape_plus_daylight_and_validates() {
         "bug: the sunrise must read on the athlete's clock: {sunrise}"
     );
     assert!(full.content["daylight"].get("polar").is_none());
+    assert!(
+        full.content.get("forecasts").is_none(),
+        "bug: a single timestamp answers in the single-sample shape: {:#}",
+        full.content
+    );
     assert!(full.content.get("default_place").is_none());
     // Coordinates were given: no place resolved, nothing to note.
     assert!(full.content.get("place").is_none());
@@ -4175,6 +4462,14 @@ async fn a_forecast_refuses_what_meteo_refuses() {
         (
             json!({ "place": "Chamonix", "timestamp": "2026-09-28" }),
             "timestamp must be RFC 3339",
+        ),
+        (
+            json!({ "place": "Chamonix", "timestamps": [] }),
+            "timestamps must be a list of 1 to 24 RFC 3339 instants",
+        ),
+        (
+            json!({ "place": "Chamonix", "timestamps": ["2026-09-28T07:00:00Z", "2026-09-29"] }),
+            "timestamps entry \"2026-09-29\" must be RFC 3339",
         ),
     ] {
         let result = forecast(&provider, &StubGeocoder, &args, &Zone::utc())
@@ -6351,5 +6646,219 @@ fn get_planned_workouts_declares_a_schema_that_accepts_its_payload() {
             planned_workouts: vec![],
         },
         "get_planned_workouts",
+    );
+}
+
+// ── Routines over MCP (carnet#1794) ────────────────────────────────────────
+
+/// A routine a person built, as `list_routines` and `set_routine_state` show
+/// it.
+fn sample_routine_view() -> RoutineView {
+    RoutineView {
+        id: "0a4f1c7e-5a43-4c26-9d0b-0c9a5a2c7e11".to_owned(),
+        kind: "custom".to_owned(),
+        title: Some("Legs check".to_owned()),
+        about: AboutView::Me,
+        state: StateView::Active,
+        trigger: TriggerView::Schedule,
+        days: vec!["mon".to_owned(), "thu".to_owned()],
+        hour: Some(7),
+        zone: "America/Montreal".to_owned(),
+        event_sport: None,
+        event_min_minutes: None,
+        instruction: Some("Ask me how my legs feel before I look at the plan.".to_owned()),
+        next_run: Some("2026-12-03T12:00:00+00:00".to_owned()),
+        last_run_at: Some("2026-11-30T12:00:04+00:00".to_owned()),
+        last_run_outcome: Some(OutsideOutcome::Posted),
+        can_pause: true,
+        can_resume: false,
+        can_delete: true,
+    }
+}
+
+/// A paused check-in that never ran: every optional field absent.
+fn sample_builtin_view() -> RoutineView {
+    RoutineView {
+        id: "5d0c2b1e-8f0a-4a0f-a4a5-0f6c1d2e3f40".to_owned(),
+        kind: "check_in".to_owned(),
+        title: None,
+        about: AboutView::Me,
+        state: StateView::Paused,
+        trigger: TriggerView::Schedule,
+        days: Vec::new(),
+        hour: None,
+        zone: "UTC".to_owned(),
+        event_sport: None,
+        event_min_minutes: None,
+        instruction: None,
+        next_run: None,
+        last_run_at: None,
+        last_run_outcome: None,
+        can_pause: false,
+        can_resume: false,
+        can_delete: false,
+    }
+}
+
+#[test]
+fn list_routines_declares_a_schema_that_accepts_its_payload() {
+    let sample = ListRoutinesResult {
+        routines: vec![sample_builtin_view(), sample_routine_view()],
+        active_custom: 1,
+        max_active_custom: 3,
+        how_to_create: "Routines are created and reworded only inside Dravr.".to_owned(),
+    };
+    assert_declares_and_accepts(
+        <ListRoutinesTool as McpTool<dyn ToolRuntime>>::definition(&ListRoutinesTool).output_schema,
+        &output_schema_for::<ListRoutinesResult>(),
+        &sample,
+        "list_routines",
+    );
+}
+
+#[test]
+fn list_routines_schema_rejects_a_list_that_does_not_say_how_one_is_set_up() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<ListRoutinesResult>()).expect("compiles");
+    assert!(
+        !validator.is_valid(&json!({
+            "routines": [],
+            "active_custom": 0,
+            "max_active_custom": 3,
+        })),
+        "every list carries `how_to_create`; a schema that lets it be absent does not promise it"
+    );
+}
+
+#[test]
+fn set_routine_state_declares_a_schema_that_accepts_its_payload() {
+    for (sample, what) in [
+        (sample_routine_view(), "set_routine_state"),
+        (
+            sample_builtin_view(),
+            "set_routine_state (a paused check-in)",
+        ),
+    ] {
+        assert_declares_and_accepts(
+            <SetRoutineStateTool as McpTool<dyn ToolRuntime>>::definition(&SetRoutineStateTool)
+                .output_schema,
+            &output_schema_for::<RoutineView>(),
+            &sample,
+            what,
+        );
+    }
+}
+
+#[test]
+fn a_routine_schema_rejects_an_outcome_an_outside_tool_is_never_told() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<RoutineView>()).expect("compiles");
+    let mut skipped = serde_json::to_value(sample_routine_view()).expect("sample serializes");
+    skipped["last_run_outcome"] = json!("skipped");
+    assert!(
+        !validator.is_valid(&skipped),
+        "a run is posted, nothing_posted or held here; `skipped` would say an athlete could not \
+         be read"
+    );
+}
+
+#[test]
+fn delete_routine_declares_a_schema_that_accepts_its_payload() {
+    let sample = DeleteRoutineResult {
+        deleted: true,
+        routine_id: "0a4f1c7e-5a43-4c26-9d0b-0c9a5a2c7e11".to_owned(),
+    };
+    assert_declares_and_accepts(
+        <DeleteRoutineTool as McpTool<dyn ToolRuntime>>::definition(&DeleteRoutineTool)
+            .output_schema,
+        &output_schema_for::<DeleteRoutineResult>(),
+        &sample,
+        "delete_routine",
+    );
+}
+
+#[test]
+fn delete_routine_schema_rejects_an_answer_that_names_no_routine() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<DeleteRoutineResult>()).expect("compiles");
+    assert!(
+        !validator.is_valid(&json!({ "deleted": true })),
+        "a delete says which routine went"
+    );
+}
+
+/// A human coach's findings: one run, one athlete named, two not covered.
+fn sample_findings() -> RoutineFindingsResult {
+    RoutineFindingsResult {
+        since: "2026-12-01T12:00:00+00:00".to_owned(),
+        until: "2026-12-02T12:00:00+00:00".to_owned(),
+        clamped: false,
+        runs: vec![RoutineRunView {
+            routine_id: "9b0e7c1a-2d3f-4e5a-8b6c-7d8e9f0a1b2c".to_owned(),
+            kind: "morning_brief".to_owned(),
+            title: None,
+            about: AboutView::Roster,
+            ran_at: "2026-12-02T11:00:02+00:00".to_owned(),
+            outcome: OutsideOutcome::Posted,
+        }],
+        findings: Some(vec![RoutineFinding {
+            routine_id: "9b0e7c1a-2d3f-4e5a-8b6c-7d8e9f0a1b2c".to_owned(),
+            athlete: "Ana Able".to_owned(),
+            reason: "planned_sessions_missed".to_owned(),
+            what: "No matching activity on planned days in a row.".to_owned(),
+            listed_at: "2026-12-02T11:00:02+00:00".to_owned(),
+            handled: false,
+        }]),
+        left_out: Some(2),
+        note: Some("Up to 2 athletes are not covered by these findings.".to_owned()),
+        evidence: Evidence::NotStored,
+        truncated: false,
+    }
+}
+
+#[test]
+fn get_routine_findings_declares_a_schema_that_accepts_both_of_its_answers() {
+    // An athlete who coaches nobody is served no roster field at all.
+    let own = RoutineFindingsResult {
+        runs: Vec::new(),
+        findings: None,
+        left_out: None,
+        note: None,
+        ..sample_findings()
+    };
+    for (sample, what) in [
+        (sample_findings(), "get_routine_findings (a human coach)"),
+        (own, "get_routine_findings (an athlete, nothing ran)"),
+    ] {
+        assert_declares_and_accepts(
+            <GetRoutineFindingsTool as McpTool<dyn ToolRuntime>>::definition(
+                &GetRoutineFindingsTool,
+            )
+            .output_schema,
+            &output_schema_for::<RoutineFindingsResult>(),
+            &sample,
+            what,
+        );
+    }
+}
+
+#[test]
+fn the_findings_schema_rejects_an_answer_that_does_not_say_figures_are_not_stored() {
+    let validator =
+        jsonschema::validator_for(&output_schema_for::<RoutineFindingsResult>()).expect("compiles");
+    let mut silent = serde_json::to_value(sample_findings()).expect("sample serializes");
+    silent
+        .as_object_mut()
+        .expect("an object")
+        .remove("evidence");
+    assert!(
+        !validator.is_valid(&silent),
+        "every answer says `evidence: not_stored`, so a model never states a figure from it"
+    );
+    let mut cause = serde_json::to_value(sample_findings()).expect("sample serializes");
+    cause["left_out"] = json!({ "not_sharing": 1, "unreadable": 1 });
+    assert!(
+        !validator.is_valid(&cause),
+        "athletes not covered are one number; a schema that takes a breakdown would serve causes"
     );
 }

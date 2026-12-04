@@ -119,17 +119,27 @@ pub trait DossierRepository: Send + Sync {
     /// (the caller passes `ai_scope::readable_policy()`), bound into the fact
     /// reads so their limits count only readable rows.
     ///
-    /// `admit` decides, per stored row, whether content stamped with a policy
+    /// `admit_physiology` decides whether the stored physiology, stamped with
+    /// a policy, may be served to this caller (carnet#769): the caller passes
+    /// `ai_scope::admit_derived`, so a first-party-only profile never reaches
+    /// an external one. A profile it refuses is left out, its sport anchors
+    /// with it.
+    ///
+    /// `admit` decides, per stored fact, whether one stamped with a policy
     /// and naming AI-consent keys may be served to this caller (carnet#769,
-    /// carnet#1157): the caller passes `ai_scope::admit_memory`, so a
-    /// first-party-only fact or profile never reaches an external one, and a
-    /// fact naming a withdrawn or kept-out key never reaches a model. The
-    /// profile names no key. A row it refuses is left out of the dossier.
+    /// carnet#1157, carnet#1966): the caller passes `ai_scope::admit_memory`,
+    /// so no fact reaches an outside client — the agent's memory is T3 — a
+    /// first-party-only one never reaches an external caller, and one naming
+    /// a withdrawn or kept-out key never reaches a model. A fact it refuses is
+    /// left out of the dossier. The two are separate gates because the
+    /// physiology is not the agent's memory: an outside client still reads
+    /// what it may of it.
     async fn compose_dossier(
         &self,
         tenant_id: TenantId,
         user_id: Uuid,
         readable: TransportPolicy,
+        admit_physiology: &(dyn Fn(TransportPolicy) -> bool + Sync),
         admit: &(dyn for<'s> Fn(TransportPolicy, &'s [String]) -> bool + Sync),
     ) -> AppResult<Dossier>;
 }
@@ -1059,12 +1069,13 @@ macro_rules! impl_user_physiological_profile_repository {
                 tenant_id: TenantId,
                 user_id: Uuid,
                 readable: TransportPolicy,
+                admit_physiology: &(dyn Fn(TransportPolicy) -> bool + Sync),
                 admit: &(dyn for<'s> Fn(TransportPolicy, &'s [String]) -> bool + Sync),
             ) -> AppResult<Dossier> {
                 let physiology = self
                     .get_user_physiological_profile(tenant_id, user_id)
                     .await?
-                    .filter(|profile| admit(profile.transport_policy, &[]));
+                    .filter(|profile| admit_physiology(profile.transport_policy));
                 let sport_anchors = if physiology.is_some() {
                     self.list_sport_anchors(tenant_id, user_id).await?
                 } else {

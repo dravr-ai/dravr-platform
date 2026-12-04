@@ -36,19 +36,27 @@ use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED, KEY_PLATFORM_POST_MORNING_BRIEF_NOT_SHARING,
     KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT, KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
 };
+use pierre_core::ai_policy::ProviderTerms;
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::groups::CoachingGroup;
 use pierre_core::models::{
     BriefSettings, CarriedRead, LeftOut, PostPurpose, Routine, RoutineKind, RoutineScope,
     RoutineTrigger, Schedule, Tenant, TenantId, Weekdays, MORNING_BRIEF_HOUR,
 };
 use pierre_core::transport::Transport;
-use pierre_database::repositories::{CoachReadSurface, ListedItem, NewBuiltinRoutine};
+use pierre_database::repositories::{
+    CoachReadSurface, HeldAtListing, ListedItem, NewBuiltinRoutine,
+};
 #[cfg(feature = "client-notifications")]
 use pierre_notifications::triggers::trigger_coach_digest;
 use pierre_providers::ai_scope::{self, Provenance};
 use pierre_services::coach_attention::{AttentionHorizon, AttentionKind};
-use pierre_services::coach_roster::{roster_access, RosterAccess, RosterAthleteStatus};
+use pierre_services::coach_roster::{
+    gather_roster, has_kept_source, plan_stays_in_dravr, roster_access, RosterAccess,
+    RosterAthleteStatus,
+};
 use pierre_services::missed_sessions::PlannedVsDone;
+use pierre_tool_runtime::group_fitness::TRAINING_LOAD_LOOKBACK_DAYS;
 use serde_json::Value;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -59,7 +67,7 @@ use crate::services::check_in_post::RoutinePoster;
 use crate::services::coach_digest::{read_digest, DigestFindings, DigestWords};
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    linked_dms, personal_thread_id, post_to_one, IntentFindings, PostAthlete, PostEnd, PostIntent,
+    personal_thread_id, post_to_one, Destination, IntentFindings, PostAthlete, PostEnd, PostIntent,
 };
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 use crate::services::routine_engine::ReconcileOutcome;
@@ -108,6 +116,16 @@ pub(crate) struct Finding {
     pub horizon: AttentionHorizon,
     /// The reason's figures (days quiet, provider, ...), as To handle reads them.
     pub params: BTreeMap<&'static str, Value>,
+    /// Their other reasons still open, in the queue's order, each kind once
+    /// and never `kind` again, an unusual break excepted. The brief does not
+    /// list them: they are stored beside the listed one, so that whether a
+    /// reason was open on a morning does not depend on what ranked above it
+    /// (carnet#1794).
+    pub also_open: Vec<AttentionKind>,
+    /// What an AI tool outside Dravr is held back from about them as the
+    /// brief runs ([`stamp_held`]); `None` until it is read, and when it
+    /// could not be. Stored with the item, never shown or sent.
+    pub held: Option<HeldAtListing>,
 }
 
 /// What the brief found on a coach's roster.
@@ -153,6 +171,12 @@ impl BriefFindings {
             .map(|finding| ListedItem {
                 athlete_user_id: finding.athlete,
                 reason: finding.kind.as_str().to_owned(),
+                also_open: finding
+                    .also_open
+                    .iter()
+                    .map(|kind| kind.as_str().to_owned())
+                    .collect(),
+                held: finding.held,
             })
             .collect()
     }
@@ -192,17 +216,29 @@ pub(crate) fn brief_findings(
                 _ => {}
             }
         }
-        let lead = row
-            .attention
-            .iter()
-            .find(|reason| reason.dismissed_at.is_none() && settings.checks(reason.kind.as_str()));
-        if let Some(reason) = lead {
+        // One rule says what is open: the first such reason is the one
+        // listed, and the rest are the ones stored beside it.
+        let mut open = row.attention.iter().filter(|reason| {
+            reason.dismissed_at.is_none() && settings.checks(reason.kind.as_str())
+        });
+        if let Some(reason) = open.next() {
+            let mut also_open: Vec<AttentionKind> = Vec::new();
+            for other in open {
+                // An unusual break is a profiling result nothing reads from
+                // here, in a table with no retention period: not stored.
+                let stored = other.kind != AttentionKind::UnusualBreak;
+                if stored && other.kind != reason.kind && !also_open.contains(&other.kind) {
+                    also_open.push(other.kind);
+                }
+            }
             found.items.push(Finding {
                 athlete: row.user_id,
                 name: row.name.clone(),
                 kind: reason.kind,
                 horizon: reason.horizon,
                 params: reason.params.clone(),
+                also_open,
+                held: None,
             });
         } else if row.status == RosterAthleteStatus::Shared && row.training.is_none() {
             found.unreadable += 1;
@@ -211,6 +247,57 @@ pub(crate) fn brief_findings(
     // Stable: within a horizon the roster's own order holds.
     found.items.sort_by_key(|finding| finding.horizon);
     found
+}
+
+/// Record on each athlete `findings` lists what an AI tool outside Dravr is
+/// held back from about them now: nothing computed from their training when
+/// a source of theirs keeps its data inside Dravr, nothing that speaks of
+/// their plan when it stays there (carnet#1794).
+///
+/// It is stored with the item so that what is served later about this
+/// morning does not change when a service is disconnected or a plan
+/// replaced. It costs one read of the roster's members and their
+/// connections, then per listed athlete a tenant and a plan lookup, and,
+/// for one who connected no kept service, a walk of the sessions cached
+/// over the load window. An athlete it cannot read is left unrecorded, and
+/// is then judged by what stands when the findings are asked for.
+async fn stamp_held(
+    resources: &ServerContext,
+    coach: Uuid,
+    groups: &[CoachingGroup],
+    findings: &mut BriefFindings,
+    now: Timestamp,
+) {
+    if findings.items.is_empty() {
+        return;
+    }
+    let repos = &resources.common.repos;
+    let roster = match gather_roster(repos, coach, groups).await {
+        Ok(roster) => roster,
+        Err(e) => {
+            warn!(error = %e, "Morning brief: what is held back was not recorded");
+            return;
+        }
+    };
+    let terms: &dyn ProviderTerms = resources.fitness.provider_registry.as_ref();
+    let since = now - Elapsed::days(TRAINING_LOAD_LOOKBACK_DAYS);
+    for finding in &mut findings.items {
+        let member = roster
+            .members
+            .iter()
+            .find(|member| member.user_id == finding.athlete);
+        let Some(member) = member else {
+            continue;
+        };
+        let training = has_kept_source(repos, terms, member, since).await;
+        let plan = plan_stays_in_dravr(repos, member).await;
+        match (training, plan) {
+            (Ok(training), Ok(plan)) => finding.held = Some(HeldAtListing { training, plan }),
+            (Err(e), _) | (_, Err(e)) => {
+                warn!(error = %e, "Morning brief: what is held back was not recorded");
+            }
+        }
+    }
 }
 
 /// The findings as the prompt carries them, one athlete per line: name,
@@ -512,12 +599,16 @@ async fn read_findings(
         Ok::<_, AppError>((findings, digest))
     };
     let tracked = ai_scope::tracking(provenance.clone(), read);
-    ai_scope::serve_over(Transport::PlatformJob, tracked)
+    let (mut findings, digest) = ai_scope::serve_over(Transport::PlatformJob, tracked)
         .await
         .map_err(|e| {
             warn!(error = %e, "Morning brief: the roster is unreadable");
             BriefRun::Unattempted
-        })
+        })?;
+    // Outside the tracked read: it goes into no prompt and is no read of
+    // an athlete's data for the model.
+    stamp_held(resources, coach, &groups, &mut findings, now).await;
+    Ok((findings, digest))
 }
 
 /// What one firing read: To handle's findings, the digest, and what they
@@ -531,8 +622,9 @@ struct BriefRead<'r> {
 
 /// Post the brief of `read` to `routine`'s owner.
 ///
-/// It goes on the DM they last wrote from while its window is open, else
-/// in the app. In the app, a brief with
+/// It goes where [`Destination::resolve`] sends a routine's post: on the DM
+/// they last wrote from while its window is open and their door lets it
+/// onto a chat, else in the app. In the app, a brief with
 /// proposals waiting on the coach is pushed by [`push_digest`] once stored;
 /// any other is pushed as the agent's message.
 async fn post_brief(
@@ -574,7 +666,7 @@ async fn post_brief(
         }
         lines.join("\n")
     };
-    let dms = linked_dms(resources, recipient, now).await;
+    let destination = Destination::resolve(resources, recipient, now).await;
     let intent = PostIntent {
         purpose: PostPurpose::Routine,
         access: PostAccess::SuggestOnly,
@@ -582,6 +674,8 @@ async fn post_brief(
             appendix: &appended,
             provenance,
         }),
+        // With proposals waiting, the push that tells the coach is the
+        // digest's, which counts them (`push_digest`), not the agent's.
         push: digest.pending() == 0,
         admission: ReplyAdmission::Grounded,
         tools: ToolOffer::Offered,
@@ -596,7 +690,7 @@ async fn post_brief(
         poster.post,
         poster.resolver,
         recipient,
-        dms,
+        destination,
         &prompt,
         intent,
     )
@@ -785,6 +879,85 @@ mod tests {
             found.items[0].kind,
             AttentionKind::NothingReceived,
             "bug: an athlete is listed for their first open reason"
+        );
+    }
+
+    /// What a human coach is shown and what the run counts are the same
+    /// whether or not other reasons are open beside the listed one: only
+    /// what is stored beside it differs.
+    #[test]
+    fn other_open_reasons_are_stored_beside_the_listed_one_and_change_nothing_shown() {
+        let fatigue = || reason(AttentionKind::DeepFatigueStreak, AttentionHorizon::Today);
+        let mut handled = reason(AttentionKind::NothingReceived, AttentionHorizon::Today);
+        handled.dismissed_at = Some(Timestamp::now());
+        let alone = row("Tia", RosterAthleteStatus::Shared, vec![fatigue()]);
+        let mut with_more = row(
+            "Tia",
+            RosterAthleteStatus::Shared,
+            vec![
+                handled,
+                fatigue(),
+                reason(AttentionKind::UnverifiedFigure, AttentionHorizon::Today),
+                reason(AttentionKind::UnverifiedFigure, AttentionHorizon::Today),
+                reason(AttentionKind::ProviderReconnect, AttentionHorizon::Today),
+                reason(AttentionKind::UnusualBreak, AttentionHorizon::Week),
+                reason(AttentionKind::PlanEnded, AttentionHorizon::Week),
+            ],
+        );
+        with_more.user_id = alone.user_id;
+        let settings = BriefSettings {
+            reasons_off: vec![AttentionKind::ProviderReconnect.as_str().to_owned()],
+            muted: Vec::new(),
+        };
+        let shown = brief_findings(&[alone], &[], &settings);
+        let mut stored = brief_findings(&[with_more], &[], &settings);
+        // What is held back is stored with the item and shown nowhere.
+        stored.items[0].held = Some(HeldAtListing {
+            training: true,
+            plan: true,
+        });
+
+        assert_eq!(
+            findings_lines(&stored),
+            findings_lines(&shown),
+            "bug: what the brief's prompt carries changed with the reasons stored beside it"
+        );
+        assert_eq!(
+            findings_lines(&stored),
+            "- Tia · today · deep_fatigue_streak · days: 9",
+            "bug: the brief no longer lists one line, for the first open reason"
+        );
+        assert_eq!(
+            (stored.items.len(), stored.left_out()),
+            (shown.items.len(), shown.left_out()),
+            "bug: the run's counts changed with the reasons stored beside the listed one"
+        );
+        let (shown_rows, stored_rows) = (shown.listed(), stored.listed());
+        assert_eq!(
+            (stored_rows.len(), stored_rows[0].reason.as_str()),
+            (1, "deep_fatigue_streak"),
+            "bug: an athlete is no longer one stored row, under the reason they were listed for"
+        );
+        assert_eq!(
+            (&shown_rows[0].reason, shown_rows[0].also_open.len()),
+            (&stored_rows[0].reason, 0),
+            "bug: a lone reason is stored with others beside it"
+        );
+        assert_eq!(
+            (
+                shown_rows[0].held,
+                stored_rows[0].held.map(HeldAtListing::code)
+            ),
+            (None, Some("tp")),
+            "bug: what is held back is not stored with the item as it was read"
+        );
+        // Open means what it means for the listed one: not marked Handled,
+        // not switched off by the coach. Each kind once, and never an
+        // unusual break.
+        assert_eq!(
+            stored_rows[0].also_open,
+            ["unverified_figure", "plan_ended"],
+            "bug: the reasons stored beside the listed one are not exactly the other open ones"
         );
     }
 

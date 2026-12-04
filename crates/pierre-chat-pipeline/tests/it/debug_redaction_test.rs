@@ -254,6 +254,7 @@ fn a_turn_input_prints_the_size_of_the_message_never_its_text_or_the_room() {
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
+        served_outside: false,
     };
     let printed = printed_without(&input, &["sentinel-message-7f3a", "sentinel-room-7f3a"]);
     assert!(printed.starts_with("TurnInput"), "{printed}");

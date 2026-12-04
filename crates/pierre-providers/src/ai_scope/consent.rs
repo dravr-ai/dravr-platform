@@ -174,12 +174,7 @@ pub fn consented_read(provider: &str) -> AppResult<()> {
         }
         return Ok(());
     }
-    let mut withheld = Withheld {
-        dropped: 1,
-        ..Withheld::default()
-    };
-    withheld.sources.insert(key.clone());
-    record_withheld(withheld);
+    record_withheld(Withheld::for_missing_consent(&key));
     Err(AppError::not_found(format!(
         "{key} data is withheld from AI: the athlete has not consented to its AI use"
     )))
@@ -189,9 +184,12 @@ pub fn consented_read(provider: &str) -> AppResult<()> {
 /// be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TierRefusal {
-    /// A T2 record served over an external transport without a grant that
-    /// reaches it, or a T3 record served over one at all: T3 never goes to
-    /// an outside client (JF 2026-11-25, carnet#1544 slice 4b).
+    /// A T2 or T3 record served over an external transport.
+    ///
+    /// T2 is read there only through a step-up child grant that opens its
+    /// stream, the grant carrying details (carnet#1544 slice 4b); T3 never
+    /// goes to an outside client, consent or not (JF 2026-11-25,
+    /// carnet#1966).
     External,
     /// A read the athlete has not allowed: a model's or a human coach's read
     /// of a T2 or T3 record whose consent class they have not given.
@@ -207,8 +205,8 @@ enum TierRefusal {
 /// athlete gives [`SENSITIVE_T2`] and a T3 record only while they give
 /// [`SENSITIVE_T3`] ([`ai_consent_withheld`]), except that an external
 /// transport never reads T2 or T3, consent or not: T3 never goes to an
-/// outside client, `sensitive_t3` given or not (JF 2026-11-25), and
-/// Dravr's own agent is no external transport. Anywhere else — the athlete's
+/// outside client, `sensitive_t3` given or not (JF 2026-11-25,
+/// carnet#1966), and Dravr's own agent is no external transport. Anywhere else — the athlete's
 /// own screens — every tier is read.
 ///
 /// The one exception for an outside client is a T2 record of a `stream` its
@@ -294,7 +292,7 @@ pub fn ai_reads_tier(tier: Tier) -> bool {
 /// Tally one field of `tier` a filter nulled because [`tier_readable`] said no.
 ///
 /// Under the athlete's tier consent it counts as a sensitive reduction; a T2
-/// field over an external transport counts as data not served over this
+/// or T3 field over an external transport counts as data not served over this
 /// interface.
 pub fn withhold_tier(tier: Tier) {
     if let Some(refusal) = tier_refusal(tier, None) {
@@ -628,7 +626,7 @@ mod tests {
                 assert_eq!(
                     (tally.sensitive_reduced, tally.off_interface),
                     (0, 1),
-                    "the interface's ceiling, not the athlete's choice ({transport:?}): {tally:?}"
+                    "bug: the interface's ceiling, not the athlete's choice ({transport:?}): {tally:?}"
                 );
             }
         }

@@ -340,7 +340,7 @@ mod tests {
         );
     }
 
-    /// The dev deployment's `archive_fetch_hosts`, as `main.tf` joins it.
+    /// The dev deployment's `archive_fetch_hosts`, as dravr-chantier's dev `main.tf` joins it.
     const EXPORT_HOSTS: &str = "email.strava.com,s3.amazonaws.com/strava.portability/,\
         s3.amazonaws.com/it-gdpr-bucket/";
 

@@ -200,6 +200,28 @@ describe('choice controls', () => {
     expect(screen.getByLabelText('Pick')).toHaveAttribute('aria-invalid', 'true');
   });
 
+  it('keeps a Checkbox description out of its name when given a descriptionId, and still toggles from it', async () => {
+    const onChange = vi.fn();
+    render(
+      <Checkbox
+        label="Let my AI agent read my Garmin data"
+        description="Without it, your agent leaves these workouts out."
+        descriptionId="garmin-hint"
+        onChange={onChange}
+      />,
+    );
+    const box = screen.getByRole('checkbox');
+    expect(box).toHaveAccessibleName('Let my AI agent read my Garmin data');
+    expect(box).toHaveAccessibleDescription('Without it, your agent leaves these workouts out.');
+    await userEvent.click(screen.getByText('Without it, your agent leaves these workouts out.'));
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a Checkbox by its label and description together by default', () => {
+    render(<Checkbox label="Enable peer data sharing" description="Allows members who consent." />);
+    expect(screen.getByRole('checkbox')).toHaveAccessibleName('Enable peer data sharing Allows members who consent.');
+  });
+
   it('gives each control a unique id so labels never cross-bind', () => {
     render(
       <>

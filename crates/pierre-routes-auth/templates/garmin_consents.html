@@ -1,10 +1,17 @@
 <!-- ABOUTME: Garmin's two connect consents (AI use, workout transfer) as unticked boxes, spliced into the hosted connect and sign-in pages -->
-<!-- ABOUTME: Strings come from the shared catalogue keys the app's connect dialog reads; the connect goes through with neither ticked -->
-<div class="callout" role="group" id="connect-consents"{{CONNECT_CONSENTS_HIDDEN}}>
-    <p class="callout-title">{{t:providers.garminConsent.title}}</p>
-    <p>{{t:providers.garminConsent.intro}}</p>
-    <label class="check"><input type="checkbox" data-consent-key="{{GARMIN_AI_CONSENT_KEY}}"> <span>{{t:providers.garminConsent.aiLabel}}</span></label>
-    <p class="fineprint">{{t:providers.garminConsent.aiHint}}</p>
-    <label class="check"><input type="checkbox" data-consent-key="{{GARMIN_TRANSFER_CONSENT_KEY}}"> <span>{{t:providers.garminConsent.transferLabel}}</span></label>
-    <p class="fineprint">{{t:providers.garminConsent.transferHint}} <a href="{{GARMIN_PRIVACY_URL}}" target="_blank" rel="noopener noreferrer">{{t:providers.garminConsent.privacyLink}}</a></p>
+<!-- ABOUTME: A neutral frame marked Optional, in the catalogue keys the app's connect dialog reads; the connect goes through with neither ticked -->
+<div class="scopes connect-consents" role="group" aria-labelledby="{{BLOCK_ID}}-title {{BLOCK_ID}}-optional"{{CONNECT_CONSENTS_HIDDEN}}>
+    <div class="consent-head">
+        <h2 class="consent-title" id="{{BLOCK_ID}}-title">{{t:providers.garminConsent.title}}</h2>
+        <span class="consent-optional" id="{{BLOCK_ID}}-optional">{{t:providers.connectConsent.optional}}</span>
+    </div>
+    <p class="consent-intro">{{t:providers.garminConsent.intro}}</p>
+    <div class="consent-option"{{AI_OPTION_HIDDEN}}>
+        <label class="check"><input type="checkbox" data-consent-key="{{GARMIN_AI_CONSENT_KEY}}" aria-describedby="{{BLOCK_ID}}-ai-hint"> <span>{{t:providers.garminConsent.aiLabel}}</span></label>
+        <p class="consent-hint" id="{{BLOCK_ID}}-ai-hint">{{t:providers.garminConsent.aiHint}}</p>
+    </div>
+    <div class="consent-option"{{TRANSFER_OPTION_HIDDEN}}>
+        <label class="check"><input type="checkbox" data-consent-key="{{GARMIN_TRANSFER_CONSENT_KEY}}" aria-describedby="{{BLOCK_ID}}-transfer-hint"> <span>{{t:providers.garminConsent.transferLabel}}</span></label>
+        <p class="consent-hint" id="{{BLOCK_ID}}-transfer-hint">{{t:providers.garminConsent.transferHint}} <a href="{{GARMIN_PRIVACY_URL}}" target="_blank" rel="noopener noreferrer">{{t:providers.garminConsent.privacyLink}}</a></p>
+    </div>
 </div>

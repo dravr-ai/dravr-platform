@@ -1,0 +1,22 @@
+-- ABOUTME: Adds routine_run_items.also_open: the other reasons open for an athlete a morning brief listed
+-- ABOUTME: Additive and nullable; the listed reason stays in `reason`, and a row written before this holds NULL
+--
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- Copyright (c) 2026 dravr.ai
+
+-- Routines over MCP (carnet#1794).
+--
+-- A brief lists one athlete once, for their first open reason, and stored
+-- that reason alone. A reason lower in the order was then stored only on the
+-- mornings nothing above it was open, so its presence told of the ones above.
+--
+--   routine_run_items.also_open   JSON array of the attention reasons open
+--                                 for the athlete that morning beside the
+--                                 listed one, by their stored spelling and
+--                                 in the brief's own order; NULL for none,
+--                                 and for a row written before this column
+--
+-- No figure, no evidence and no text: reason codes only. `reason` is still
+-- the reason the brief listed the athlete for, and every reader of it is
+-- unchanged.
+ALTER TABLE routine_run_items ADD COLUMN also_open TEXT; -- idempotency-ok: SQLite ADD COLUMN has no IF NOT EXISTS; _sqlx_migrations prevents re-run

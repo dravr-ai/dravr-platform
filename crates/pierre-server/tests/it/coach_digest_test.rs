@@ -21,11 +21,12 @@ use std::sync::Arc;
 use axum::Router;
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use pierre_contremaitre::messaging_strings::{
-    KEY_CHECK_IN_ANSWER_FATIGUE, KEY_CHECK_IN_ANSWER_PLAN_OK, KEY_HUMAN_COACH_DIGEST_CHECK_INS,
-    KEY_HUMAN_COACH_DIGEST_DECISION, KEY_HUMAN_COACH_DIGEST_DECISIONS,
-    KEY_HUMAN_COACH_DIGEST_DEFAULT_NOTE, KEY_HUMAN_COACH_DIGEST_KEEP,
-    KEY_HUMAN_COACH_DIGEST_NOTHING, KEY_HUMAN_COACH_DIGEST_TODAY, KEY_HUMAN_COACH_DIGEST_VALIDATE,
-    KEY_HUMAN_COACH_DIGEST_WAITING, KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
+    KEY_CHECK_IN_ANSWER_FATIGUE, KEY_CHECK_IN_ANSWER_PAIN_OR_ILL, KEY_CHECK_IN_ANSWER_PLAN_OK,
+    KEY_HUMAN_COACH_DIGEST_CHECK_INS, KEY_HUMAN_COACH_DIGEST_DECISION,
+    KEY_HUMAN_COACH_DIGEST_DECISIONS, KEY_HUMAN_COACH_DIGEST_DEFAULT_NOTE,
+    KEY_HUMAN_COACH_DIGEST_KEEP, KEY_HUMAN_COACH_DIGEST_NOTHING, KEY_HUMAN_COACH_DIGEST_TODAY,
+    KEY_HUMAN_COACH_DIGEST_VALIDATE, KEY_HUMAN_COACH_DIGEST_WAITING,
+    KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
 };
 use pierre_core::models::{CheckInAnswer, CheckInAnswerKind, RoutineKind, SUPPORTED_LOCALES};
 use pierre_core::transport::TransportPolicy;
@@ -48,7 +49,7 @@ use crate::helpers::coach_roster_fixtures::{
 use crate::recording_post::RecordingPost;
 
 /// The digest's words, registered whatever the pinned catalogue carries.
-const DIGEST_STRINGS: [(&str, &str); 12] = [
+const DIGEST_STRINGS: [(&str, &str); 13] = [
     (
         KEY_PLATFORM_POST_MORNING_BRIEF_PROMPT,
         "Morning brief from these lines:\n{0}",
@@ -73,6 +74,7 @@ const DIGEST_STRINGS: [(&str, &str); 12] = [
     (KEY_HUMAN_COACH_DIGEST_KEEP, "Garder {0}"),
     (KEY_CHECK_IN_ANSWER_PLAN_OK, "The plan works for me"),
     (KEY_CHECK_IN_ANSWER_FATIGUE, "Tired: ease off a little"),
+    (KEY_CHECK_IN_ANSWER_PAIN_OR_ILL, "Pain or ill"),
 ];
 
 /// What the agent proposes on a date: the session the draft holds there.
@@ -215,6 +217,29 @@ impl Desk {
             .expect("bug: today's first answer was not stored");
     }
 
+    /// `athlete` reports pain or illness today and the coach is told at `at`.
+    async fn reports_pain(&self, athlete: &Person, at: Timestamp) {
+        let answer = CheckInAnswer::try_new(CheckInAnswerKind::PainOrIll, None).unwrap();
+        let repo = &self.res().common.repos.check_in_answers;
+        let stored = repo
+            .insert_answer(&NewCheckInAnswer {
+                tenant_id: athlete.tenant,
+                user_id: athlete.id,
+                date: today(),
+                answer: &answer,
+                at,
+            })
+            .await
+            .unwrap()
+            .expect("bug: today's first answer was not stored");
+        assert!(
+            repo.mark_coach_alerted(athlete.tenant, athlete.id, stored.id, at)
+                .await
+                .unwrap(),
+            "bug: the coach's alert was not stamped"
+        );
+    }
+
     /// The kinds of the changes this desk's coach made to `athlete`'s plan,
     /// newest first, with the dates each named.
     async fn history(&self, athlete: &Person) -> Vec<(PlanChangeKind, Vec<CivilDate>)> {
@@ -347,6 +372,45 @@ async fn the_digest_names_who_checked_in_and_each_proposal_with_its_labels() {
     assert!(
         lea_call["decide_by"].is_string(),
         "bug: a proposal for today carries no 15 h deadline: {lea_call:#}"
+    );
+}
+
+#[tokio::test]
+async fn the_digest_says_what_an_alerted_athlete_reported_and_when() {
+    let d = desk("alerted").await;
+    let ines = d.athlete("Ines", true).await;
+    let lea = d.athlete("Lea", true).await;
+    d.checks_in(&lea, CheckInAnswerKind::Fatigue).await;
+    let at = Timestamp::now();
+    d.reports_pain(&ines, at).await;
+
+    let digest = d.digest().await;
+    let alerted = digest["check_ins"]["alerted"].as_array().unwrap();
+    assert_eq!(
+        alerted.len(),
+        1,
+        "bug: only the athlete who told the coach at once is alerted: {digest:#}"
+    );
+    let entry = &alerted[0];
+    assert_eq!(
+        entry["athlete_user_id"],
+        ines.id.to_string(),
+        "bug: the alerted athlete is not named by id: {entry:#}"
+    );
+    assert_eq!(
+        entry["name"], "Ines",
+        "bug: the alerted athlete lost their name"
+    );
+    assert_eq!(
+        entry["report"], "Pain or ill",
+        "bug: the alert does not carry the answer in the coach's words"
+    );
+    let told: Timestamp = serde_json::from_value(entry["alerted_at"].clone())
+        .expect("bug: alerted_at is not a timestamp");
+    assert_eq!(
+        told.epoch_millis(),
+        at.epoch_millis(),
+        "bug: the alert does not carry when the coach was told: {entry:#}"
     );
 }
 

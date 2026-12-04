@@ -17,11 +17,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tracing::{info, warn};
 
+use dravr_meteo::arguments;
 use dravr_meteo::daylight::{daylight, solar_date, Daylight};
-use dravr_meteo::free_text_query;
 use dravr_meteo::{
-    GeocodeError, Geocoder, Place, PlaceQuery, WeatherError, WeatherProvider, WeatherQuery,
-    WeatherSample,
+    GeocodeError, Geocoder, Location, WeatherError, WeatherProvider, WeatherQuery, WeatherSample,
+    When, MAX_PLACE_CHARS, MAX_TIMESTAMPS,
 };
 use pierre_core::models::{PlaceRef, TenantId};
 use pierre_database::repositories::PlaceNameSource;
@@ -42,10 +42,6 @@ use pierre_core::errors::AppResult;
 use pierre_mcp_schema::{JsonSchema, PropertySchema};
 use pierre_tools_core::ToolResult;
 
-/// Longest place name accepted, in characters — dravr-meteo's bound; a longer
-/// one is not a place name.
-const MAX_PLACE_CHARS: usize = 200;
-
 /// What `get_weather_forecast` answers with.
 ///
 /// The query as resolved and the provider's sample — dravr-meteo's shape for
@@ -63,12 +59,22 @@ pub struct WeatherForecastResult {
     pub latitude: f64,
     /// Longitude the forecast was read at.
     pub longitude: f64,
-    /// RFC 3339 instant the sample is for.
-    pub timestamp: String,
-    /// The forecast for the hour containing `timestamp`.
-    pub sample: ForecastSample,
-    /// Sunrise and sunset of the place's day, on the athlete's clock.
-    pub daylight: ForecastDaylight,
+    /// RFC 3339 instant the sample is for. Absent when the caller asked
+    /// several `timestamps`: each entry of `forecasts` carries its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
+    /// The forecast for the hour containing `timestamp`. Absent when the
+    /// caller asked several `timestamps`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample: Option<ForecastSample>,
+    /// Sunrise and sunset of the place's day, on the athlete's clock. Absent
+    /// when the caller asked several `timestamps`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daylight: Option<ForecastDaylight>,
+    /// One entry per hour asked, in the order asked, when the caller gave
+    /// `timestamps`. Absent for a single `timestamp`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forecasts: Option<Vec<ForecastHour>>,
     /// The athlete's training place the forecast was read at, when the
     /// caller gave no location. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -105,6 +111,23 @@ pub struct ForecastPlace {
     pub longitude: f64,
     /// Places the name matched; more than one means the top-ranked was used.
     pub matches: usize,
+}
+
+/// One hour of a forecast asked for several `timestamps`: its sample and
+/// daylight, or why the hour has no data.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct ForecastHour {
+    /// RFC 3339 instant the entry is for, as asked.
+    pub timestamp: String,
+    /// The forecast for the hour containing `timestamp`. Absent when the
+    /// vendor has none for it; `error` then says why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample: Option<ForecastSample>,
+    /// Sunrise and sunset of that hour's day, on the athlete's clock.
+    pub daylight: ForecastDaylight,
+    /// Why the hour has no sample. Absent when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Sunrise and sunset of the forecast place's solar day.
@@ -177,9 +200,9 @@ impl From<WeatherSample> for ForecastSample {
 
 /// Tool returning the weather forecast at a place and hour.
 ///
-/// The one `get_weather_forecast` definition: dravr-meteo's (a timestamp, and
-/// either latitude and longitude or a place name to geocode, optionally
-/// narrowed by `country_code`). The platform's other weather path
+/// The one `get_weather_forecast` definition: dravr-meteo's (a timestamp or
+/// several timestamps, and either latitude and longitude or a place name to
+/// geocode, optionally narrowed by `country_code`). The platform's other weather path
 /// (`get_weather_for_activity`) resolves weather for an already-recorded
 /// activity; this one forecasts a planned one.
 #[derive(Debug)]
@@ -225,6 +248,25 @@ impl McpTool<dyn ToolRuntime> for GetWeatherForecastTool {
             },
         );
         properties.insert(
+            "timestamps".to_owned(),
+            PropertySchema {
+                property_type: "array".to_owned(),
+                description: Some(
+                    "Several RFC 3339 instants at the same location, answered in one call — \
+                     every session of a plan. Give this or timestamp, not both"
+                        .to_owned(),
+                ),
+                items: Some(Box::new(PropertySchema {
+                    property_type: "string".to_owned(),
+                    format: Some("date-time".to_owned()),
+                    ..Default::default()
+                })),
+                min_items: Some(1),
+                max_items: Some(MAX_TIMESTAMPS as u64),
+                ..Default::default()
+            },
+        );
+        properties.insert(
             "place".to_owned(),
             PropertySchema {
                 property_type: "string".to_owned(),
@@ -251,26 +293,28 @@ impl McpTool<dyn ToolRuntime> for GetWeatherForecastTool {
             },
         );
 
-        // Which of coordinates or place is given is checked at run time, not
-        // by the schema: a top-level `oneOf`/`anyOf` is refused by several LLM
-        // function-calling APIs, which would drop the tool for every agent
-        // behind one of them.
+        // Which of coordinates or place, and which of timestamp or
+        // timestamps, is given is checked at run time, not by the schema: a
+        // top-level `oneOf`/`anyOf` is refused by several LLM function-calling
+        // APIs, which would drop the tool for every agent behind one of them.
         let schema = JsonSchema {
             schema_type: "object".to_owned(),
             properties: Some(properties.into_iter().collect()),
-            required: Some(vec!["timestamp".to_owned()]),
             ..Default::default()
         };
         answers_with::<WeatherForecastResult>(tool_definition(
             "get_weather_forecast",
-            "Forecast weather (temperature, humidity, wind, conditions) for the hour of a \
-             timestamp up to about 16 days ahead. Call it for every outdoor session you plan, \
-             a route included, at the session's hour. Give the location as \
-             latitude and longitude, or as a place name (optionally narrowed by country_code). \
-             For a place, the output names the town used and says when an ambiguous name took \
-             the top-ranked match. Omit the location for the athlete's most frequent training \
-             place (Dravr's own app and chats only). The output carries that day's sunrise and \
-             sunset, on the athlete's clock.",
+            &format!(
+                "Forecast weather (temperature, humidity, wind, conditions) for the hour of a \
+                 timestamp up to about 16 days ahead. Call it for every outdoor session you \
+                 plan, a route included, at the session's hour; for a plan, one call with every \
+                 session's hour in timestamps (up to {MAX_TIMESTAMPS}). Give the location as \
+                 latitude and longitude, or as a place name (optionally narrowed by \
+                 country_code). For a place, the output names the town used and says when an \
+                 ambiguous name took the top-ranked match. Omit the location for the athlete's \
+                 most frequent training place (Dravr's own app and chats only). The output \
+                 carries that day's sunrise and sunset, on the athlete's clock, for each hour."
+            ),
             schema,
             // Hits the Open-Meteo forecast API (external infrastructure).
             annotations("Get weather forecast", Effect::ReadOnly, Reach::OpenWorld),
@@ -316,7 +360,7 @@ async fn default_for(
 ) -> AppResult<Option<TrainingPlace>> {
     let located = ["latitude", "longitude", "place"]
         .iter()
-        .any(|name| given(args, name));
+        .any(|name| arguments::given(args, name));
     if located
         || !may_use_athlete_places(
             ai_scope::withholds_athlete_only_fields(),
@@ -391,8 +435,8 @@ fn round2(degrees: f64) -> f64 {
     (degrees * 100.0).round() / 100.0
 }
 
-/// Forecast at the athlete's training `place`, for the `timestamp` in `args`,
-/// with the day's daylight on `zone`.
+/// Forecast at the athlete's training `place`, for the `timestamp` or
+/// `timestamps` in `args`, with each day's daylight on `zone`.
 ///
 /// # Errors
 ///
@@ -403,20 +447,16 @@ pub async fn forecast_at_place(
     zone: &Zone,
     place: TrainingPlace,
 ) -> AppResult<ToolResult> {
-    let timestamp = match parse_timestamp(args) {
-        Ok(timestamp) => timestamp,
-        Err(message) => return Ok(refusal(&message)),
-    };
-    let query = WeatherQuery {
-        latitude: place.latitude,
-        longitude: place.longitude,
-        timestamp,
+    let when = match arguments::parse_when(args) {
+        Ok(when) => when,
+        Err(err) => return Ok(refusal(err.message())),
     };
     let note =
         Some("no location given: used the athlete's most frequent training place".to_owned());
     fetch(
         provider,
-        query,
+        (place.latitude, place.longitude),
+        when,
         Found {
             place: None,
             note,
@@ -427,10 +467,11 @@ pub async fn forecast_at_place(
     .await
 }
 
-/// Run one forecast query against `provider` and render its sample.
+/// Run a forecast query against `provider` for the `timestamp` or `timestamps`
+/// in `args`, and render the samples.
 ///
 /// The location is coordinates, or a place name `geocoder` resolves first;
-/// the day's daylight is printed on `zone`, the athlete's clock. Anything else
+/// each day's daylight is printed on `zone`, the athlete's clock. Anything else
 /// is the error an agent can act on.
 ///
 /// # Errors
@@ -443,13 +484,13 @@ pub async fn forecast(
     args: &Value,
     zone: &Zone,
 ) -> AppResult<ToolResult> {
-    let location = match parse_location(args) {
+    let location = match arguments::parse_location(args) {
         Ok(location) => location,
-        Err(message) => return Ok(refusal(&message)),
+        Err(err) => return Ok(refusal(err.message())),
     };
-    let timestamp = match parse_timestamp(args) {
-        Ok(timestamp) => timestamp,
-        Err(message) => return Ok(refusal(&message)),
+    let when = match arguments::parse_when(args) {
+        Ok(when) => when,
+        Err(err) => return Ok(refusal(err.message())),
     };
     match location {
         Location::Coordinates {
@@ -461,14 +502,10 @@ pub async fn forecast(
                 "place was ignored: latitude and longitude were given, and coordinates win"
                     .to_owned()
             });
-            let query = WeatherQuery {
-                latitude,
-                longitude,
-                timestamp,
-            };
             fetch(
                 provider,
-                query,
+                (latitude, longitude),
+                when,
                 Found {
                     place: None,
                     note,
@@ -485,14 +522,10 @@ pub async fn forecast(
                         "\"{}\" matched {} places; used the top-ranked one, {}. Pass country_code, or latitude and longitude, for a different one",
                         place.name,
                         resolution.matches,
-                        describe(&resolution.place)
+                        arguments::describe(&resolution.place)
                     )
                 });
-                let query = WeatherQuery {
-                    latitude: resolution.place.latitude,
-                    longitude: resolution.place.longitude,
-                    timestamp,
-                };
+                let point = (resolution.place.latitude, resolution.place.longitude);
                 let resolved = resolution.place;
                 let answer = ForecastPlace {
                     query: place.name,
@@ -506,7 +539,8 @@ pub async fn forecast(
                 };
                 fetch(
                     provider,
-                    query,
+                    point,
+                    when,
                     Found {
                         place: Some(answer),
                         note,
@@ -544,9 +578,99 @@ struct Found {
     default_place: Option<DefaultPlace>,
 }
 
-/// Look the query up and render the sample with its day's daylight on
-/// `zone`, or the error.
+/// Look the hours `when` names up at `point` and render them, each with its
+/// day's daylight on `zone`, or the error.
+///
+/// Several hours go to the provider as one batch, which dravr-meteo's
+/// forecast answers with one request per point.
 async fn fetch(
+    provider: &dyn WeatherProvider,
+    (latitude, longitude): (f64, f64),
+    when: When,
+    found: Found,
+    zone: &Zone,
+) -> AppResult<ToolResult> {
+    let timestamps = match when {
+        When::One(timestamp) => {
+            return fetch_one(
+                provider,
+                WeatherQuery {
+                    latitude,
+                    longitude,
+                    timestamp,
+                },
+                found,
+                zone,
+            )
+            .await;
+        }
+        When::Many(timestamps) => timestamps,
+    };
+    let queries: Vec<WeatherQuery> = timestamps
+        .into_iter()
+        .map(|timestamp| WeatherQuery {
+            latitude,
+            longitude,
+            timestamp,
+        })
+        .collect();
+    info!(
+        latitude,
+        longitude,
+        hours = queries.len(),
+        "get_weather_forecast: querying the forecast"
+    );
+    let results = provider.weather_at_many(&queries).await;
+    // A vendor failure is logged once per call, not once per hour: the hours
+    // at one point share one request, so they share its error.
+    let mut failed = 0_usize;
+    let mut first_failure = None;
+    let forecasts: Vec<ForecastHour> = queries
+        .iter()
+        .zip(results)
+        .map(|(query, result)| {
+            let (sample, error) = match result {
+                Ok(sample) => (Some(sample.into()), None),
+                Err(err) => {
+                    let message = arguments::unavailable(provider.name(), &err);
+                    if !matches!(err, WeatherError::DataUnavailable) {
+                        failed += 1;
+                        first_failure.get_or_insert(err);
+                    }
+                    (None, Some(message))
+                }
+            };
+            ForecastHour {
+                timestamp: query.timestamp.to_rfc3339(),
+                sample,
+                daylight: forecast_daylight(query, zone),
+                error,
+            }
+        })
+        .collect();
+    if let Some(err) = first_failure {
+        warn!(error = %err, hours = failed, "get_weather_forecast: forecast lookup failed");
+    }
+    ok_typed(
+        "get_weather_forecast",
+        WeatherForecastResult {
+            provider: provider.name().to_owned(),
+            place: found.place,
+            latitude,
+            longitude,
+            timestamp: None,
+            sample: None,
+            daylight: None,
+            forecasts: Some(forecasts),
+            default_place: found.default_place,
+            note: found.note,
+        },
+    )
+}
+
+/// Look one query up and render the sample with its day's daylight on
+/// `zone`, or the error.
+async fn fetch_one(
     provider: &dyn WeatherProvider,
     query: WeatherQuery,
     found: Found,
@@ -566,20 +690,19 @@ async fn fetch(
                 place: found.place,
                 latitude: query.latitude,
                 longitude: query.longitude,
-                timestamp: query.timestamp.to_rfc3339(),
-                sample: sample.into(),
-                daylight: forecast_daylight(&query, zone),
+                timestamp: Some(query.timestamp.to_rfc3339()),
+                sample: Some(sample.into()),
+                daylight: Some(forecast_daylight(&query, zone)),
+                forecasts: None,
                 default_place: found.default_place,
                 note: found.note,
             },
         ),
-        Err(WeatherError::DataUnavailable) => Ok(refusal(&format!(
-            "{} has no data for that place and hour — the archive does not cover the future, and the forecast covers ~16 days ahead",
-            provider.name()
-        ))),
         Err(err) => {
-            warn!(error = %err, "get_weather_forecast: forecast lookup failed");
-            Ok(refusal(&err.to_string()))
+            if !matches!(err, WeatherError::DataUnavailable) {
+                warn!(error = %err, "get_weather_forecast: forecast lookup failed");
+            }
+            Ok(refusal(&arguments::unavailable(provider.name(), &err)))
         }
     }
 }
@@ -606,118 +729,6 @@ fn forecast_daylight(query: &WeatherQuery, zone: &Zone) -> ForecastDaylight {
             polar: Some("night".to_owned()),
         },
     }
-}
-
-/// "Name, Region, Country" for a note, skipping the parts the gazetteer lacks.
-fn describe(place: &Place) -> String {
-    [
-        Some(place.name.as_str()),
-        place.admin1.as_deref(),
-        place.country.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(", ")
-}
-
-/// Where the forecast is read.
-enum Location {
-    /// Coordinates as given; `place_ignored` when a place was given too.
-    Coordinates {
-        latitude: f64,
-        longitude: f64,
-        place_ignored: bool,
-    },
-    /// A place name to geocode first.
-    Place(PlaceQuery),
-}
-
-/// True when `name` is present and not JSON `null`.
-fn given(args: &Value, name: &str) -> bool {
-    args.get(name).is_some_and(|value| !value.is_null())
-}
-
-/// Decide between coordinates and a place name, and validate whichever is
-/// used, with dravr-meteo's rules and messages.
-///
-/// Coordinates win when both are given; one coordinate without the other is
-/// refused rather than completed from `place`.
-fn parse_location(args: &Value) -> Result<Location, String> {
-    let has_place = given(args, "place");
-    if given(args, "latitude") || given(args, "longitude") {
-        let (latitude, longitude) = parse_coordinates(args)?;
-        return Ok(Location::Coordinates {
-            latitude,
-            longitude,
-            place_ignored: has_place,
-        });
-    }
-    if !has_place {
-        return Err(
-            "give either latitude and longitude, or place (a place name such as \"Chamonix\")"
-                .to_owned(),
-        );
-    }
-    let name = args
-        .get("place")
-        .and_then(Value::as_str)
-        .map_or_default(str::trim);
-    if name.is_empty() || name.chars().count() > MAX_PLACE_CHARS {
-        return Err(format!(
-            "place must be a place name of 1 to {MAX_PLACE_CHARS} characters"
-        ));
-    }
-    let country_code = if given(args, "country_code") {
-        let code = args
-            .get("country_code")
-            .and_then(Value::as_str)
-            .map_or_default(str::trim);
-        if code.len() != 2 || !code.chars().all(|c| c.is_ascii_alphabetic()) {
-            return Err(format!(
-                "country_code must be an ISO 3166-1 alpha-2 code such as \"FR\", got \"{code}\""
-            ));
-        }
-        Some(code.to_ascii_uppercase())
-    } else {
-        None
-    };
-    // The gazetteer searches names alone; a region or country appended after a
-    // comma chooses among same-named places rather than failing the lookup.
-    free_text_query(name, country_code)
-        .map(Location::Place)
-        .ok_or_else(|| format!("place must be a place name of 1 to {MAX_PLACE_CHARS} characters"))
-}
-
-/// Parse and range-check `latitude` and `longitude`.
-fn parse_coordinates(args: &Value) -> Result<(f64, f64), String> {
-    let coordinate = |name: &str, bound: f64| -> Result<f64, String> {
-        let value = args
-            .get(name)
-            .and_then(Value::as_f64)
-            .ok_or_else(|| format!("missing required parameter: {name} (a number)"))?;
-        if value.is_finite() && value.abs() <= bound {
-            Ok(value)
-        } else {
-            Err(format!(
-                "{name} must be between -{bound} and {bound}, got {value}"
-            ))
-        }
-    };
-    Ok((
-        coordinate("latitude", 90.0)?,
-        coordinate("longitude", 180.0)?,
-    ))
-}
-
-/// Parse the RFC 3339 `timestamp`.
-fn parse_timestamp(args: &Value) -> Result<Timestamp, String> {
-    let raw = args
-        .get("timestamp")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "missing required parameter: timestamp (RFC 3339)".to_owned())?;
-    Timestamp::parse_from_rfc3339(raw)
-        .map_err(|e| format!("timestamp must be RFC 3339, e.g. 2026-09-22T14:00:00Z: {e}"))
 }
 
 /// Create weather-forecast tools for registration.

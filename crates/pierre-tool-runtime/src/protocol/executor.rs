@@ -10,8 +10,8 @@ use super::dispatch_span::{record_outcome, tool_call_span};
 use super::refusal_response;
 use super::repeated_read;
 use super::tool_response::{
-    is_unavailable_over_transport, protocol_error_from_raised, provider_auth_required_slug,
-    raised_error_code, tool_response_to_universal_response,
+    is_unavailable_over_transport, provider_auth_required_slug, raise_tagged, raised_error_code,
+    tool_response_to_universal_response,
 };
 use crate::ai_view;
 use crate::coach_seat::TurnSeat;
@@ -879,8 +879,9 @@ impl UniversalExecutor {
         // body starts on the athlete's account (a backfill, a reconnect
         // notice) is the athlete's, and never posts into the coach's thread.
         let in_conversation = subject.is_none();
-        // An outside client never reaches a tool reading T3 streams, nor T2
-        // ones without a grant reaching T2 (`tier_gate`, carnet#1544).
+        // An outside client never reaches a tool reading T3 streams, consent
+        // or not (carnet#1966), nor T2 ones without a step-up grant opening
+        // them (`tier_gate`, carnet#1544 slice 4b).
         let call_data = self.resources.tool_registry().call_data(&tool_name, &args);
         let streams = call_data.map_or(&[][..], |data| data.streams());
         // The coach's read of the athlete, as every row derived from it
@@ -1050,27 +1051,12 @@ impl UniversalExecutor {
             // loop can mint a hosted-login URL instead of surfacing a generic
             // failure to the LLM.
             if let Some(provider) = provider_auth_required_slug(&response) {
-                if let Some(subject) = &subject {
-                    return Ok(self.athlete_reconnect_refusal(&tool_name, subject, &provider));
-                }
-                return Err(ProtocolError::ProviderAuthRequired { provider });
+                return self
+                    .provider_refused(&tool_name, subject.as_ref(), &turn_key, &parties, provider)
+                    .await;
             }
 
-            // A body that returned `Err(AppError)` ("the tool refused to run")
-            // tagged the response with its originating `ErrorCode`. Re-raise it
-            // as the matching `ProtocolError` so `.is_err()` callers see input /
-            // auth / tenant failures as protocol errors — the pre-E3 contract.
-            // A body that returned `Ok(ToolResult::error(..))` carries no tag and
-            // falls through to the in-band `success: false` response below.
-            //
-            // So does a read the provider's terms keep off this transport: the
-            // connection is healthy, and the caller adapts to "not available
-            // over this interface" the way it adapts to a tenant-disabled tool.
-            if let Some(code) = raised_error_code(&response) {
-                if !is_unavailable_over_transport(&code) {
-                    return Err(protocol_error_from_raised(&tool_name, &code, &response));
-                }
-            }
+            raise_tagged(&tool_name, &response)?;
         }
 
         let mut universal = tool_response_to_universal_response(&tool_name, &response);
@@ -1090,7 +1076,24 @@ impl UniversalExecutor {
         // each provider's terms are enforced here once: the AI policies for a
         // model (carnet#723) and the transport gate for an external caller
         // (carnet#724) — the backstop for structured items a read path left,
-        // plus the notes saying what was held back.
+        // plus the notes saying what was held back. The note links the
+        // caller's own privacy settings, so only a note about their consents.
+        let own_consents = subject.is_none() && !read_another_person;
+        let settings_link = self
+            .resources
+            .config()
+            .frontend_url
+            .as_deref()
+            .filter(|_| own_consents)
+            .map(ai_view::privacy_settings_page);
+        // On the web app the switch for a missing consent is drawn under the
+        // reply instead (carnet#1968), in the athlete's own thread: a group
+        // thread's members would each see their own switch. The turn collects
+        // what such a note lists, from the reads the model asked for and from
+        // the activity window the platform pre-loaded alike.
+        let switch_in_reply = own_consents
+            && transport == Some(Transport::WebApp)
+            && self.turn_direct_message != Some(false);
         ai_view::withhold_from_caller(
             &WithConsent {
                 terms: self.resources.provider_registry().as_ref(),
@@ -1099,6 +1102,7 @@ impl UniversalExecutor {
             &mut universal,
             held_back,
             ai_scope::result_exposure(transport, group_chat),
+            ai_view::consent_pointer(switch_in_reply, settings_link.as_deref()),
         );
         // The caller writes its own reply from this result, and Dravr's claim
         // checker never sees that reply. A result that served the athlete's

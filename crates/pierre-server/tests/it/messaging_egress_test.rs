@@ -160,6 +160,7 @@ fn turn_state(content: &str) -> TurnState {
         telemetry: telemetry(),
         quota: QuotaState::Ok,
         reconnect: None,
+        ai_consent: Vec::new(),
         verdict_chips: Vec::new(),
         scene_images: Vec::new(),
         actions: Vec::new(),

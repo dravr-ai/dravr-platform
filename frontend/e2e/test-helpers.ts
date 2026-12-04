@@ -1170,11 +1170,14 @@ export async function openGroups(page: Page) {
 }
 
 /**
- * Answers the consents a Garmin connect asks before it starts
- * (`ConnectConsentDialog`, carnet#1157/#1390) the way an athlete does: tick
- * the boxes named by their consent key (`garmin`, `garmin_workout_transfer`),
- * none by default, then press Continue. The dialog loads on the tap, so this
- * waits for it, and returns once it is gone.
+ * Answers the consents a connect asks in a dialog before it leaves for an
+ * authorization (`ConnectConsentDialog`) the way an athlete does: Garmin's two
+ * boxes (carnet#1157/#1390), or the one Garmin AI box a relay of Garmin
+ * recordings offers — Intervals.icu, the Strava app (carnet#1953). A connect
+ * through the account sign-in asks them inside the sign-in instead. Ticks the
+ * boxes named by their consent key (`garmin`, `garmin_workout_transfer`),
+ * none by default, then presses Continue. The dialog loads on the tap, so
+ * this waits for it, and returns once it is gone.
  */
 export async function answerConnectConsents(page: Page, ticked: readonly string[] = []) {
   const list = page.getByTestId('connect-consent-list');

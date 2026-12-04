@@ -227,12 +227,14 @@ pub fn render_reply(
             // and the envelope notice are all gated on a `BlockSupport` field
             // that is false for every messaging surface, so the pipeline
             // folded their content into the prose above rather than emitting
-            // them.
+            // them. So is the AI consent switch, which folds nothing: the
+            // model's note linked the settings instead (carnet#1968).
             ReplyBlock::Scene { .. }
             | ReplyBlock::WorkoutPlan { .. }
             | ReplyBlock::ActivityList { .. }
             | ReplyBlock::Verdicts { .. }
-            | ReplyBlock::EnvelopeNotice { .. } => {}
+            | ReplyBlock::EnvelopeNotice { .. }
+            | ReplyBlock::AiConsent { .. } => {}
         }
     }
 

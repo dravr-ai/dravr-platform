@@ -28,6 +28,8 @@ pub mod activity_fold;
 /// answers that turn only.
 pub mod agent_mention;
 pub mod agent_session;
+/// Stage 19.1 — the AI consent switches a reply carries under it (carnet#1968).
+pub(crate) mod ai_consent;
 /// Re-auth recovery: short-circuit a turn with a hosted-login URL.
 pub mod auth_recovery;
 /// The repair re-asks capability recovery sends, and when their reply replaces
@@ -47,6 +49,8 @@ pub mod compaction;
 /// Deterministic completion for the calibration interview — the facts-landed
 /// check and the platform-rendered wrap-up.
 pub mod completion;
+/// The athlete's dead provider connections, read once when the turn starts.
+pub(crate) mod dead_connection;
 /// Turns the platform answers itself, without the LLM.
 pub mod deterministic_reply;
 /// Which reply an athlete disputes and what they supplied, for the figure count.

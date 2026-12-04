@@ -128,6 +128,7 @@ async fn map_of_the_run(f: &Fixture, conversation: &str, seat: TurnSeat) -> Rout
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
+        served_outside: false,
     };
     let block = json!({
         "type": "route",

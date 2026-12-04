@@ -63,7 +63,6 @@ use urlencoding::encode;
 
 use pierre_auth::dto::auth::{HistoryState, ProviderStatus};
 use pierre_core::constants::oauth::INTERVALS_ICU;
-use pierre_core::constants::oauth_providers::offered_at_connect;
 use pierre_core::errors::AppError;
 use pierre_core::models::TenantId;
 use pierre_middleware::provider_link_token::ProviderLinkTokenClaims;
@@ -243,11 +242,25 @@ struct ConnectProviderCard {
     /// or meets a challenge starts the provider's OAuth for `target` instead
     /// of showing the failure (carnet#1477). Wrong credentials never do.
     oauth_fallback: bool,
-    /// The boxes a connect to this card offers without requiring them, by
-    /// key: Garmin's AI use and workout transfer (carnet#1157, carnet#1390).
-    /// The page shows them unticked before the card's OAuth start or
-    /// credentials, and sends the ticked ones with it.
-    consents: Vec<&'static str>,
+    /// The boxes a connect to this card still offers without requiring them,
+    /// by key, as `/api/providers` serves its `connect_consents`: Garmin's AI
+    /// use and workout transfer (carnet#1157, carnet#1390), or Garmin's AI
+    /// use alone at a card relaying Garmin recordings (carnet#1953), less any
+    /// consent the athlete has given. Empty for a connected card. The page
+    /// shows them unticked before the card's OAuth start, credentials or
+    /// hosted form, and sends the ticked ones with it.
+    consents: Vec<String>,
+    /// The boxes are about the Garmin recordings the card's service relays,
+    /// so the page shows the block worded for that service (its `target`).
+    consents_as_relay: bool,
+}
+
+/// A card's served `connect_consents`: the keys still offered (empty when
+/// none), and whether they are worded for the card's relay.
+fn served_consents(p: &ProviderStatus) -> (Vec<String>, bool) {
+    p.connect_consents
+        .as_ref()
+        .map_or_default(|offer| (offer.keys.clone(), offer.as_relay))
 }
 
 /// Whether a not-yet-connected card's sign-in falls back to its provider's
@@ -292,6 +305,7 @@ async fn build_connect_providers(
         if HIDDEN_FROM_PICKER.contains(&provider_name.as_str()) {
             continue;
         }
+        let (consents, consents_as_relay) = served_consents(&p);
         match provider_name.as_str() {
             // Strava card: the account sign-in, or its OAuth while shared-app
             // seats remain under the admin's OAuth-first order
@@ -324,7 +338,8 @@ async fn build_connect_providers(
                     form_url: None,
                     login_identifier: "email",
                     oauth_fallback: fallback,
-                    consents: offered_at_connect(&provider_name).collect(),
+                    consents,
+                    consents_as_relay,
                 });
             }
             // Garmin: the Strava card's decision, against the Developer
@@ -362,7 +377,8 @@ async fn build_connect_providers(
                             .login_identifier()
                             .as_str(),
                         oauth_fallback: fallback,
-                        consents: offered_at_connect(&provider_name).collect(),
+                        consents,
+                        consents_as_relay,
                     });
                 }
             }
@@ -389,7 +405,8 @@ async fn build_connect_providers(
                 form_url: Some(session.page_url(&format!("/providers/connect/{INTERVALS_ICU}"))),
                 login_identifier: "email",
                 oauth_fallback: false,
-                consents: offered_at_connect(&provider_name).collect(),
+                consents,
+                consents_as_relay,
             }),
             // Any remaining OAuth provider (WHOOP, and future keepers).
             _ if p.requires_oauth => cards.push(ConnectProviderCard {
@@ -407,7 +424,8 @@ async fn build_connect_providers(
                 form_url: None,
                 login_identifier: "email",
                 oauth_fallback: false,
-                consents: offered_at_connect(&provider_name).collect(),
+                consents,
+                consents_as_relay,
             }),
             // Neither OAuth nor session sign-in (e.g. synthetic): not offered in chat.
             _ => {}

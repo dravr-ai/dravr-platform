@@ -3,7 +3,7 @@
 
 import type { CorrectedReply, SoloAthlete, TranscriptSpeaker } from './groups.js';
 import type { RoomQuote } from './room-quote.js';
-import type { ChatMessageAction } from './turn.js';
+import type { AiConsentOffer, ChatMessageAction } from './turn.js';
 
 // ========== CHAT TYPES ==========
 
@@ -187,6 +187,11 @@ export interface Message {
    */
   envelope_notice?: EnvelopeNotice;
   /**
+   * The consent switches a reply carried (carnet#1968), so a reload draws
+   * them again. Absent on a live turn, whose switches ride the block list.
+   */
+  ai_consent?: MessageAiConsent;
+  /**
    * The channel the turn that wrote this row came over (`web`, `mobile`,
    * `telegram`, …). The personal thread is shared with the athlete's
    * messaging DM, so a row from a messaging app is tagged with it. Absent on
@@ -282,6 +287,17 @@ export interface EnvelopeNotice {
   heading: string;
   /** One line per session. */
   lines: string[];
+}
+
+/**
+ * The consents to AI use a reply offered under it, as the platform stored them.
+ *
+ * Mirrors the `ai_consent` field of `MessageResponse` in `routes/chat/dto.rs`;
+ * the same list a live turn's `ai_consent` reply block carries.
+ */
+export interface MessageAiConsent {
+  /** One offer per consent, in the order the reply showed them. */
+  consents: AiConsentOffer[];
 }
 
 /**

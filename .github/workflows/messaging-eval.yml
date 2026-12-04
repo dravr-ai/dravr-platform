@@ -179,7 +179,7 @@ jobs:
       ADMIN_EMAIL: admin@example.com
       ADMIN_PASSWORD: AdminPassword123
       # The token copilot_sdk authenticates with; production reads the same
-      # variable (infra/environments/dev/main.tf).
+      # variable (dravr-chantier infra/environments/dev/main.tf).
       COPILOT_GITHUB_TOKEN: ${{ secrets.DRAVR_MCP_SERVER_COPILOT_GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
@@ -337,7 +337,7 @@ jobs:
           RUST_LOG: "info,pierre_mcp_server::services::slack_socket=debug,pierre_llm=debug,embacle=debug"
           SLACK_ALLOWED_BOT_IDS: ${{ steps.driver-identity.outputs.bot_id }}
           # LLM config — production's primary transport and knobs
-          # (infra/environments/dev/main.tf), with Haiku as the model and a
+          # (dravr-chantier infra/environments/dev/main.tf), with Haiku as the model and a
           # single-entry chain, so nothing behind it: a Copilot failure is an
           # infra error, never another model's answer graded as Haiku's.
           PIERRE_LLM_CHAIN: copilot_sdk=claude-haiku-4.5

@@ -22,8 +22,9 @@ use pierre_providers::ai_scope;
 use pierre_tool_runtime::context::TURN_DIRECT_MESSAGE;
 use pierre_tool_runtime::tool_loop_io::ToolLoopResult;
 
-use crate::envelope::{ReconnectPrompt, TurnEnvelope};
+use crate::envelope::TurnEnvelope;
 use crate::hooks::PipelineHooks;
+use crate::reconnect::ReconnectPrompt;
 use crate::recovery::{run_recovery_and_post_process, RecoveryAndPostProcessInputs};
 use crate::stages;
 use crate::surface_profile::SurfaceProfile;

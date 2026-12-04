@@ -312,6 +312,7 @@ async fn served_reply(
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
+        served_outside: false,
     };
     let ctx = resources.chat_pipeline_context();
     // Tracked the way `turn_service::execute`, the only caller of `run`,

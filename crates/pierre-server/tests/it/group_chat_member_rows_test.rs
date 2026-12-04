@@ -448,6 +448,7 @@ mod turns {
                 grant: OAuthScope::self_grant(),
                 // The role the web route resolves for the coach's turn.
                 role: CallerRole::resolve(self.repos(), self.coach.id).await,
+                served_outside: false,
             };
             ai_scope::serve_over(
                 Transport::WebApp,

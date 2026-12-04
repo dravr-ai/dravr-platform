@@ -73,7 +73,7 @@ use crate::implementations::analytics::recommendations_output::RecommendationsRe
 use crate::implementations::handler_bridge;
 use crate::protocol::auth::AuthService;
 use crate::protocol::provider_helpers::resolve_provider_for_tool;
-use crate::protocol::UniversalExecutor;
+use crate::protocol::{auth_required_provider, UniversalExecutor};
 use crate::runtime::ToolRuntime;
 use crate::security::RuntimeTool;
 use dravr_tronc::mcp::schema::{Tool, ToolResponse};
@@ -88,11 +88,16 @@ use pierre_tools_core::ToolResult;
 // Helper functions for provider creation and activity fetching
 // ============================================================================
 
-/// Create an authenticated provider from context
+/// Create an authenticated provider from context.
+///
+/// # Errors
+///
+/// What the tool answers with: the typed reconnect error of a dead
+/// connection, else an error payload saying why.
 async fn create_provider(
     context: &ToolExecutionContext,
     provider_name: &str,
-) -> Result<Box<dyn FitnessProvider>, ToolResult> {
+) -> Result<Box<dyn FitnessProvider>, AppResult<ToolResult>> {
     let auth_service = AuthService::new(context.resources.clone());
     let tenant_id = context.tenant_id.map(|id| id.to_string());
 
@@ -100,10 +105,13 @@ async fn create_provider(
         .create_authenticated_provider(provider_name, context.user_id, tenant_id.as_deref())
         .await
         .map_err(|response| {
-            ToolResult::error(json!({
+            if let Some(dead) = auth_required_provider(&response) {
+                return Err(AppError::provider_auth_required(dead));
+            }
+            Ok(ToolResult::error(json!({
                 "error": response.error.unwrap_or_else(|| "Authentication failed".to_owned()),
                 "provider": backend_resolver::user_facing_name(provider_name)
-            }))
+            })))
         })
 }
 // ============================================================================

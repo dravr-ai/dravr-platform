@@ -39,7 +39,7 @@ use pierre_routes_identity::UserOAuthAppRoutes;
 use serde_json::{json, Value};
 use url::Url;
 
-/// What `infra/modules/secrets/main.tf` seeds an unfilled secret with.
+/// What dravr-chantier `infra/modules/secrets/main.tf` seeds an unfilled secret with.
 const PLACEHOLDER: &str = "PLACEHOLDER_FILL_MANUALLY";
 
 /// The retired domain an old mobile build stored as an own app's redirect.

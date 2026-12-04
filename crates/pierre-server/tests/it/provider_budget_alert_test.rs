@@ -110,8 +110,8 @@ async fn the_alert_counts_the_foreground_refusal_the_limiter_logs_and_only_that(
     assert_eq!(
         paged.len(),
         1,
-        "bug: the foreground refusal no longer logs the line provider_budget_monitoring.tf \
-         alerts on ({} / {:?}): {:?}",
+        "bug: the foreground refusal no longer logs the line dravr-chantier's \
+         provider_budget_monitoring.tf alerts on ({} / {:?}): {:?}",
         filter.target,
         filter.message,
         lines.events()

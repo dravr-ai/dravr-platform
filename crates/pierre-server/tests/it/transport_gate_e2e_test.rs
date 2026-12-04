@@ -33,8 +33,8 @@ use pierre_core::models::groups::{
 };
 use pierre_core::models::{
     Activity, ActivityBuilder, AddMessageParams, AnchorProvenance, Athlete, ConnectionType,
-    ConversationTurnId, SportType, TenantId, ThresholdProvenance, ThresholdStatedOn, User,
-    UserOAuthToken, UserPhysiologicalProfile,
+    ConversationTurnId, Pillar, SportType, TenantId, ThresholdProvenance, ThresholdStatedOn, User,
+    UserOAuthToken, UserPhysiologicalProfile, CHANNEL_TYPE_API,
 };
 use pierre_core::pagination::{CursorPage, PaginationParams};
 use pierre_core::permissions::scopes::OAuthScope;
@@ -56,6 +56,8 @@ use pierre_providers::spi::{
     OAuthEndpoints, OAuthParams, OAuthRefresh, ProviderBundle, ProviderCapabilities,
     ProviderDescriptor,
 };
+#[cfg(feature = "client-agents")]
+use pierre_services::about_you::{persist_about_you, AboutYouAnswers};
 use pierre_tool_runtime::chat_catalogue::SwitchedOff;
 use pierre_tool_runtime::coach_seat::TurnSeat;
 use pierre_tool_runtime::protocol::{UniversalExecutor, UniversalRequest, UniversalResponse};
@@ -984,6 +986,824 @@ async fn open_thread(app: &Router, session: &str, title: &str) -> String {
         .to_owned()
 }
 
+/// carnet#1966: an API key reads and posts only on a thread it opened
+/// itself. A thread the athlete opened in the app may hold replies an in-app
+/// turn built from the agent's memory, which never reaches an outside app:
+/// the key is refused it both ways, before anything is written. The thread
+/// the key opens is stamped as its own; the key reads and posts there, and
+/// the athlete's own app reads it too.
+#[tokio::test]
+async fn an_api_key_reads_and_posts_only_on_a_thread_it_opened() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    let owner = rider.user_id.to_string();
+    let chat = &resources.common.repos.chat;
+
+    let web = open_thread(&app, &session, "In the app").await;
+    let web_messages = format!("/api/chat/conversations/{web}/messages");
+    let rows_before = chat
+        .get_messages(&web, &owner, rider.tenant)
+        .await
+        .unwrap()
+        .len();
+    let (status, refused) = get(&app, &web_messages, &key).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key read a thread opened in the app: {refused}"
+    );
+    assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    let (status, refused) = send_json(
+        &app,
+        "POST",
+        &web_messages,
+        &key,
+        &serde_json::json!({ "content": "/status" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key posted on a thread opened in the app: {refused}"
+    );
+    assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    assert_eq!(
+        chat.get_messages(&web, &owner, rider.tenant)
+            .await
+            .unwrap()
+            .len(),
+        rows_before,
+        "bug: the refused message was written to the thread"
+    );
+    let (status, own_read) = get(&app, &web_messages, &session).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the athlete's own app still reads its thread: {own_read}"
+    );
+
+    let own = open_thread(&app, &key, "Script").await;
+    let opened = chat
+        .get_conversation(&own, &owner, rider.tenant)
+        .await
+        .unwrap()
+        .expect("the key's thread");
+    assert_eq!(
+        opened.channel_type, CHANNEL_TYPE_API,
+        "bug: a thread an API key opened is not stamped as the key's"
+    );
+    let own_messages = format!("/api/chat/conversations/{own}/messages");
+    let (status, posted) = send_json(
+        &app,
+        "POST",
+        &own_messages,
+        &key,
+        &serde_json::json!({ "content": "/status" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "bug: the key is refused a post on the thread it opened: {posted}"
+    );
+    let (status, read) = get(&app, &own_messages, &key).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "bug: the key is refused the thread it opened: {read}"
+    );
+    let (status, read) = get(&app, &own_messages, &session).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the athlete's own app reads the key's thread: {read}"
+    );
+
+    // A reset the key types forges its next thread as the key's own too, or
+    // the key would be locked out of the thread it just opened.
+    let (status, reset) = send_json(
+        &app,
+        "POST",
+        &own_messages,
+        &key,
+        &serde_json::json!({ "content": "/reset" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reset}");
+    let next = chat
+        .latest_channel_thread(&owner, rider.tenant, CHANNEL_TYPE_API)
+        .await
+        .unwrap()
+        .expect("bug: the reset forged no thread of the key's");
+    assert_ne!(
+        next.id, own,
+        "test setup bug: the reset forged a fresh thread"
+    );
+    let (status, read) = get(
+        &app,
+        &format!("/api/chat/conversations/{}/messages", next.id),
+        &key,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "bug: the key is refused the thread its own reset opened: {read}"
+    );
+}
+
+/// carnet#1966: an API key is refused the verdicts, the rename and the
+/// delete of a thread it did not open. A verdict quotes its claim from a
+/// reply an in-app turn may have built from the agent's memory, and the
+/// thread is the athlete's, not the key's: the refusals change nothing. On
+/// the thread the key opened itself, it renames and deletes.
+#[tokio::test]
+async fn an_api_key_is_refused_the_verdicts_rename_and_delete_of_a_thread_it_did_not_open() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    let owner = rider.user_id.to_string();
+    let chat = &resources.common.repos.chat;
+
+    let web = open_thread(&app, &session, "In the app").await;
+    write_row(
+        &resources,
+        &rider,
+        &web,
+        "assistant",
+        "Your knee is better this week.",
+        TransportPolicy::AnyTransport,
+    )
+    .await;
+    let verdicts = format!("/api/chat/conversations/{web}/verdicts");
+    let (status, refused) = get(&app, &verdicts, &key).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key read the verdicts of a thread opened in the app: {refused}"
+    );
+    assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    let (status, own) = get(&app, &verdicts, &session).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the athlete's own app reads the verdicts: {own}"
+    );
+
+    let thread = format!("/api/chat/conversations/{web}");
+    let (status, refused) = send_json(
+        &app,
+        "PUT",
+        &thread,
+        &key,
+        &serde_json::json!({ "title": "Renamed by a script" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key renamed a thread opened in the app: {refused}"
+    );
+    assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    let (status, refused) = send_json(&app, "DELETE", &thread, &key, &Value::Null).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key deleted a thread opened in the app: {refused}"
+    );
+    assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    let kept = chat
+        .get_conversation(&web, &owner, rider.tenant)
+        .await
+        .unwrap()
+        .expect("bug: the refused delete removed the thread");
+    assert_eq!(
+        kept.title, "In the app",
+        "bug: the refused rename changed the thread"
+    );
+
+    // The control: on the thread the key opened, both succeed.
+    let own = open_thread(&app, &key, "Script").await;
+    let own_thread = format!("/api/chat/conversations/{own}");
+    let (status, renamed) = send_json(
+        &app,
+        "PUT",
+        &own_thread,
+        &key,
+        &serde_json::json!({ "title": "Script, renamed" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed["title"], "Script, renamed", "{renamed}");
+    let (status, deleted) = send_json(&app, "DELETE", &own_thread, &key, &Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{deleted}");
+}
+
+/// carnet#1966: the conversation list an API key reads previews only its own
+/// threads. Every other row's newest line may be a reply an in-app turn built
+/// from the agent's memory: the row stays listed, its `last_message` absent.
+/// The athlete's own app previews every row.
+#[tokio::test]
+async fn an_api_keys_list_previews_only_the_threads_it_opened() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+
+    let web = open_thread(&app, &session, "In the app").await;
+    let own = open_thread(&app, &key, "Script").await;
+    // After any welcome the threads opened on, so each row's newest line is
+    // the one written here.
+    sleep(StdDuration::from_millis(5)).await;
+    write_row(
+        &resources,
+        &rider,
+        &web,
+        "assistant",
+        "Memory-built reply: mind the knee.",
+        TransportPolicy::AnyTransport,
+    )
+    .await;
+    write_row(
+        &resources,
+        &rider,
+        &own,
+        "assistant",
+        "Script reply: keep Sunday easy.",
+        TransportPolicy::AnyTransport,
+    )
+    .await;
+    let row = |list: &Value, id: &str| {
+        list["conversations"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|c| c["id"] == id))
+            .cloned()
+            .unwrap_or_else(|| panic!("{id} is not listed: {list}"))
+    };
+
+    let (status, external) = get(&app, "/api/chat/conversations?limit=50", &key).await;
+    assert_eq!(status, StatusCode::OK, "{external}");
+    let web_row = row(&external, &web);
+    assert!(
+        web_row["last_message"].is_null(),
+        "bug: an API key is previewed a thread opened in the app: {web_row}"
+    );
+    assert!(
+        !external.to_string().contains("Memory-built"),
+        "bug: the key's list carries the app thread's reply: {external}"
+    );
+    let own_row = row(&external, &own);
+    assert!(
+        own_row["last_message"]["preview"]
+            .as_str()
+            .is_some_and(|preview| preview.contains("Script reply")),
+        "bug: the key is not previewed the thread it opened: {own_row}"
+    );
+
+    let (status, in_app) = get(&app, "/api/chat/conversations?limit=50", &session).await;
+    assert_eq!(status, StatusCode::OK, "{in_app}");
+    assert!(
+        row(&in_app, &web)["last_message"]["preview"]
+            .as_str()
+            .is_some_and(|preview| preview.contains("Memory-built")),
+        "the athlete's own app previews its thread: {in_app}"
+    );
+}
+
+/// carnet#1966: Dravr's own app never posts on a thread an outside app owns,
+/// one an API key opened or an A2A agent's. The reply would be built from the
+/// agent's memory and served back to that app. The post is refused before
+/// anything is written; the app still reads the thread, and posts on its own.
+#[tokio::test]
+async fn the_app_never_posts_on_a_thread_an_outside_app_owns() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    let owner = rider.user_id.to_string();
+    let chat = &resources.common.repos.chat;
+
+    let by_key = open_thread(&app, &key, "Script").await;
+    let by_agent = open_thread(&app, &session, "Agent thread").await;
+    assert!(
+        chat.set_conversation_channel(&by_agent, &owner, rider.tenant, "a2a")
+            .await
+            .unwrap(),
+        "fixture: the thread is stamped as an A2A agent's"
+    );
+    for outside_owned in [&by_key, &by_agent] {
+        let messages = format!("/api/chat/conversations/{outside_owned}/messages");
+        let rows_before = chat
+            .get_messages(outside_owned, &owner, rider.tenant)
+            .await
+            .unwrap()
+            .len();
+        let (status, refused) = send_json(
+            &app,
+            "POST",
+            &messages,
+            &session,
+            &serde_json::json!({ "content": "/status" }),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "bug: the app posted on a thread an outside app owns: {refused}"
+        );
+        assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+        assert_eq!(
+            refused["details"]["reason"], "outside_app_thread",
+            "{refused}"
+        );
+        assert_eq!(
+            chat.get_messages(outside_owned, &owner, rider.tenant)
+                .await
+                .unwrap()
+                .len(),
+            rows_before,
+            "bug: the refused message was written to the thread"
+        );
+        let (status, read) = get(&app, &messages, &session).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "the athlete's own app still reads the thread: {read}"
+        );
+    }
+
+    // The control: the same post on a thread the app opened is served.
+    let web = open_thread(&app, &session, "In the app").await;
+    let (status, posted) = send_json(
+        &app,
+        "POST",
+        &format!("/api/chat/conversations/{web}/messages"),
+        &session,
+        &serde_json::json!({ "content": "/status" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+}
+
+/// carnet#1966: an API key lists and adds participants only on a thread it
+/// opened. Anyone it added to a thread opened in the app would read replies
+/// an in-app turn built from the agent's memory. The refused add writes
+/// nothing; on its own thread the key lists the participants.
+#[tokio::test]
+async fn an_api_key_manages_participants_only_on_a_thread_it_opened() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+
+    let web = open_thread(&app, &session, "In the app").await;
+    let participants = format!("/api/chat/conversations/{web}/participants");
+    let (status, refused) = get(&app, &participants, &key).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key listed the participants of a thread opened in the app: {refused}"
+    );
+    assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    let (status, before) = get(&app, &participants, &session).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    let (status, refused) = send_json(
+        &app,
+        "POST",
+        &participants,
+        &key,
+        &serde_json::json!({ "user_id": Uuid::new_v4().to_string() }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key added a participant to a thread opened in the app: {refused}"
+    );
+    assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    let (_, after) = get(&app, &participants, &session).await;
+    assert_eq!(before, after, "bug: the refused add changed the thread");
+
+    // The control: on the thread the key opened, it lists the participants.
+    let own = open_thread(&app, &key, "Script").await;
+    let (status, listed) = get(
+        &app,
+        &format!("/api/chat/conversations/{own}/participants"),
+        &key,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert!(
+        listed["participants"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()),
+        "{listed}"
+    );
+}
+
+/// carnet#1966: the personal thread is first-party only. An API key's look
+/// at it and its new topic are refused before anything is forged, adopted or
+/// written: the athlete's app finds the thread list as the key left it.
+#[tokio::test]
+async fn an_api_key_neither_reads_nor_writes_the_personal_thread() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    let listed = |list: &Value| list["total"].as_i64().unwrap_or(-1);
+
+    let (_, before) = get(&app, "/api/chat/conversations?limit=50", &session).await;
+    let (status, refused) = send_json(
+        &app,
+        "POST",
+        "/api/chat/personal/topics",
+        &key,
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key opened a topic in the personal thread: {refused}"
+    );
+    assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    let (status, refused) = get(&app, "/api/chat/personal", &key).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key read the personal thread: {refused}"
+    );
+    assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    let (_, after) = get(&app, "/api/chat/conversations?limit=50", &session).await;
+    assert_eq!(
+        listed(&before),
+        listed(&after),
+        "bug: the refused calls forged a thread: {after}"
+    );
+
+    // The control: the athlete's own app reads it.
+    let (status, own) = get(&app, "/api/chat/personal", &session).await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+}
+
+/// carnet#1966: the agent's memory is first-party only, its edits as its
+/// reads. An API key's forget is refused and the fact stays; the athlete's
+/// own app forgets it.
+#[tokio::test]
+async fn an_api_key_never_forgets_a_memory_fact() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    write_fact(
+        &resources,
+        &rider,
+        "morning runs",
+        TransportPolicy::AnyTransport,
+    )
+    .await;
+    let (status, facts) = get(&app, "/api/memory/facts", &session).await;
+    assert_eq!(status, StatusCode::OK, "{facts}");
+    let fact = facts["facts"][0]["id"]
+        .as_str()
+        .expect("fixture: the fact is listed")
+        .to_owned();
+    let forget = format!("/api/memory/facts/{fact}");
+
+    let (status, refused) = send_json(&app, "DELETE", &forget, &key, &Value::Null).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key forgot a memory fact: {refused}"
+    );
+    assert!(
+        !refused.to_string().contains("morning runs") && !refused.to_string().contains(&fact),
+        "{refused}"
+    );
+    let (_, kept) = get(&app, "/api/memory/facts", &session).await;
+    assert!(
+        kept.to_string().contains(&fact),
+        "bug: the refused forget removed the fact: {kept}"
+    );
+
+    let (status, forgotten) = send_json(&app, "DELETE", &forget, &session, &Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{forgotten}");
+    assert_eq!(forgotten["deleted"], true, "{forgotten}");
+}
+
+/// How many memory facts the athlete's own session lists.
+async fn facts_total(app: &Router, session: &str) -> u64 {
+    let (status, facts) = get(app, "/api/memory/facts", session).await;
+    assert_eq!(status, StatusCode::OK, "{facts}");
+    facts["total"].as_u64().expect("a fact count")
+}
+
+/// carnet#1966: an API key writes none of the athlete's onboarding memory nor
+/// answers their check-in; their own app does.
+///
+/// A PAR-Q answer raises or retires a medical flag and an about-you answer
+/// writes memory facts: both are the agent's memory (T3), first-party only,
+/// its writes as its reads. A check-in answer writes its card into the
+/// personal thread, queues a turn there and returns the thread's id. Each is
+/// refused before anything is written.
+#[tokio::test]
+async fn an_api_key_writes_no_onboarding_memory_and_answers_no_check_in() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    let before = facts_total(&app, &session).await;
+
+    let (status, questions) = get(&app, "/api/me/parq", &session).await;
+    assert_eq!(status, StatusCode::OK, "{questions}");
+    let question = questions["questions"][0]["id"]
+        .as_str()
+        .expect("fixture: a PAR-Q question")
+        .to_owned();
+    let screen = serde_json::json!({ "answers": [{ "id": question, "yes": true }] });
+    let (status, refused) = send_json(&app, "POST", "/api/me/parq", &key, &screen).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key answered the athlete's PAR-Q: {refused}"
+    );
+    assert_eq!(refused["code"], "PermissionDenied", "{refused}");
+
+    let about = serde_json::json!({ "north_star": "Ride with my kids at seventy" });
+    let (status, refused) = send_json(&app, "POST", "/api/me/about-you", &key, &about).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key wrote the athlete's about-you facts: {refused}"
+    );
+    assert_eq!(refused["code"], "PermissionDenied", "{refused}");
+    assert_eq!(
+        facts_total(&app, &session).await,
+        before,
+        "bug: a refused onboarding write left a fact"
+    );
+
+    let answer = serde_json::json!({ "answer": "plan_ok" });
+    let (status, refused) =
+        send_json(&app, "POST", "/api/me/check-in/answers", &key, &answer).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key answered the athlete's check-in: {refused}"
+    );
+    assert_eq!(refused["code"], "PermissionDenied", "{refused}");
+    assert!(
+        refused.get("conversation_id").is_none(),
+        "bug: the refusal named the personal thread: {refused}"
+    );
+    let change = format!("/api/me/check-in/answers/{}", Uuid::new_v4());
+    let (status, refused) = send_json(&app, "PUT", &change, &key, &answer).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key changed the athlete's check-in: {refused}"
+    );
+    assert_eq!(refused["code"], "PermissionDenied", "{refused}");
+    let (status, today) = get(&app, "/api/me/check-in/today", &session).await;
+    assert_eq!(status, StatusCode::OK, "{today}");
+    assert!(
+        today["answer"].is_null(),
+        "bug: the refused check-in answer was stored: {today}"
+    );
+
+    // The control: the athlete's own app writes both.
+    let clean = serde_json::json!({ "answers": [{ "id": question, "yes": false }] });
+    let (status, screened) = send_json(&app, "POST", "/api/me/parq", &session, &clean).await;
+    assert_eq!(status, StatusCode::OK, "{screened}");
+    let (status, written) = send_json(&app, "POST", "/api/me/about-you", &session, &about).await;
+    assert_eq!(status, StatusCode::OK, "{written}");
+    assert_eq!(written["facts_written"], 1, "{written}");
+}
+
+/// carnet#1966: an API key reads no thread, stops no turn, rates no reply,
+/// moves no read marker and lists no topic on a thread it did not open.
+///
+/// Each would tell the key of a thread an in-app turn built from the agent's
+/// memory, or write into it. On the thread the key opened itself, it reads
+/// the thread, marks it read and lists its topics.
+#[tokio::test]
+async fn an_api_key_is_refused_stop_feedback_read_and_topics_of_a_thread_it_did_not_open() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    let owner = rider.user_id.to_string();
+    let chat = &resources.common.repos.chat;
+
+    let web = open_thread(&app, &session, "In the app").await;
+    write_row(
+        &resources,
+        &rider,
+        &web,
+        "assistant",
+        "Your knee is better this week.",
+        TransportPolicy::AnyTransport,
+    )
+    .await;
+    let reply = chat
+        .get_messages(&web, &owner, rider.tenant)
+        .await
+        .unwrap()
+        .last()
+        .expect("fixture: the reply is on file")
+        .id
+        .clone();
+    let feedback = format!("/api/chat/conversations/{web}/messages/{reply}/feedback");
+    let rating = serde_json::json!({ "rating": "down", "comment": "too vague" });
+    for (method, uri, body) in [
+        ("GET", format!("/api/chat/conversations/{web}"), Value::Null),
+        (
+            "POST",
+            format!("/api/chat/conversations/{web}/stop"),
+            Value::Null,
+        ),
+        ("POST", feedback.clone(), rating.clone()),
+        ("DELETE", feedback.clone(), Value::Null),
+        (
+            "POST",
+            format!("/api/chat/conversations/{web}/read"),
+            serde_json::json!({}),
+        ),
+        (
+            "DELETE",
+            format!("/api/chat/conversations/{web}/read"),
+            Value::Null,
+        ),
+        (
+            "GET",
+            format!("/api/chat/conversations/{web}/topics"),
+            Value::Null,
+        ),
+    ] {
+        let (status, refused) = send_json(&app, method, &uri, &key, &body).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "bug: an API key reached {method} {uri} on a thread opened in the app: {refused}"
+        );
+        assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    }
+    let (status, rated) = send_json(&app, "POST", &feedback, &session, &rating).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the athlete's own app rates the reply: {rated}"
+    );
+    let (status, read) = get(&app, &format!("/api/chat/conversations/{web}"), &session).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the athlete's own app reads the thread: {read}"
+    );
+
+    // The control: on the thread the key opened, the thread itself, the read
+    // marker and the topics answer it.
+    let own = open_thread(&app, &key, "Script").await;
+    write_row(
+        &resources,
+        &rider,
+        &own,
+        "assistant",
+        "Three rides this week.",
+        TransportPolicy::AnyTransport,
+    )
+    .await;
+    let (status, marked) = send_json(
+        &app,
+        "POST",
+        &format!("/api/chat/conversations/{own}/read"),
+        &key,
+        &serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{marked}");
+    let (status, topics) = get(&app, &format!("/api/chat/conversations/{own}/topics"), &key).await;
+    assert_eq!(status, StatusCode::OK, "{topics}");
+    let (status, thread) = get(&app, &format!("/api/chat/conversations/{own}"), &key).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    assert_eq!(thread["id"], own.as_str(), "{thread}");
+}
+
+/// carnet#1966: `/pillars full` typed over an API key supersedes none of
+/// the athlete's onboarding facts. The memory is first-party only, its edits
+/// as its reads; the same command in the athlete's own app expires them.
+#[tokio::test]
+async fn pillars_full_over_an_api_key_expires_no_onboarding_fact() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    let memory = &resources.common.repos.memory;
+    let owner = rider.user_id.to_string();
+    let fact = memory
+        .upsert_user_fact(&UpsertUserFactParams {
+            tenant_id: rider.tenant,
+            user_id: &owner,
+            agent_id: None,
+            scope: MemoryScope::User,
+            kind: FactKind::Preference,
+            pillar: Some(Pillar::SleepAndRecovery),
+            predicate_code: PredicateCode::Prefer,
+            object: "eight hours of sleep",
+            confidence: 0.9,
+            source: FactSource::Onboarding,
+            valid_until: None,
+            source_msg_id: None,
+            transport_policy: TransportPolicy::AnyTransport,
+            ai_consent_sources: &[],
+        })
+        .await
+        .unwrap();
+    let (fact_id, tenant, owner_id) = (fact.id.as_str(), rider.tenant, owner.as_str());
+    let still_valid = || async move {
+        memory
+            .get_user_fact(fact_id, tenant, owner_id)
+            .await
+            .unwrap()
+            .expect("fixture: the fact is on file")
+            .valid_until
+            .is_none()
+    };
+    let pillars_full = |authorization: String, thread: String| {
+        let app = app.clone();
+        async move {
+            send_json(
+                &app,
+                "POST",
+                &format!("/api/chat/conversations/{thread}/messages"),
+                &authorization,
+                &serde_json::json!({ "content": "/pillars full" }),
+            )
+            .await
+        }
+    };
+
+    let own = open_thread(&app, &key, "Script").await;
+    let (status, ran) = pillars_full(key.clone(), own).await;
+    assert_eq!(status, StatusCode::OK, "{ran}");
+    assert!(
+        still_valid().await,
+        "bug: /pillars full over an API key expired an onboarding fact"
+    );
+
+    // The control: the athlete's own app re-screens and the fact expires.
+    let web = open_thread(&app, &session, "In the app").await;
+    let (status, ran) = pillars_full(session.clone(), web).await;
+    assert_eq!(status, StatusCode::OK, "{ran}");
+    assert!(
+        !still_valid().await,
+        "the athlete's own /pillars full supersedes the onboarding fact"
+    );
+}
+
 #[tokio::test]
 async fn a_stamped_message_is_withheld_and_an_unstamped_one_served_over_an_api_key() {
     let resources = server_with_relay().await;
@@ -995,7 +1815,11 @@ async fn a_stamped_message_is_withheld_and_an_unstamped_one_served_over_an_api_k
     );
     let key = api_key(&resources, rider.user_id).await;
 
-    let conversation = open_thread(&app, &session, "Week review").await;
+    // The key's own thread: it reads no other (carnet#1966).
+    let conversation =
+        common::create_api_key_thread(&resources, rider.user_id, rider.tenant, "Week review")
+            .await
+            .unwrap();
     write_row(
         &resources,
         &rider,
@@ -1095,9 +1919,132 @@ async fn a_stamped_message_is_withheld_and_an_unstamped_one_served_over_an_api_k
     );
 }
 
+/// carnet#1966: an A2A agent's turn never replays a row another surface's
+/// turn wrote in its thread, tool rows included.
+///
+/// Before the app was refused such a thread, its in-app turns could post
+/// there, and their replies were built from the agent's memory. A tool row
+/// (stored with no channel) is its turn's, so an in-app `recall_user_memory`
+/// result stays out too, and the agent's own tool result replays. The agent's
+/// own rows, and a row no turn wrote, replay; the athlete's own app replays
+/// every row.
+#[tokio::test]
+async fn an_a2a_turn_never_replays_a_row_an_in_app_turn_wrote() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let owner = rider.user_id.to_string();
+    let chat = &resources.common.repos.chat;
+    let conversation = open_thread(&app, &session, "Agent thread").await;
+    assert!(
+        chat.set_conversation_channel(&conversation, &owner, rider.tenant, "a2a")
+            .await
+            .unwrap(),
+        "fixture: the thread is stamped as an A2A agent's"
+    );
+    for (role, content, channel_type) in [
+        ("user", "Agent: plan my week", Some("a2a")),
+        ("tool_result", "Agent tool: weekly load 6h", None),
+        ("assistant", "Agent reply: three rides", Some("a2a")),
+        ("user", "App: how is my knee?", Some("web")),
+        // A tool row is stored with no channel; this one, an in-app turn's
+        // `recall_user_memory` result, is the memory itself.
+        (
+            "tool_result",
+            "Recalled memory: left knee tendinopathy",
+            None,
+        ),
+        (
+            "assistant",
+            "Memory-built reply: mind the knee",
+            Some("web"),
+        ),
+        ("assistant", "Platform post", None),
+    ] {
+        sleep(StdDuration::from_millis(2)).await;
+        chat.add_message(&AddMessageParams {
+            tenant_id: rider.tenant,
+            conversation_id: &conversation,
+            user_id: &owner,
+            role,
+            content,
+            token_count: None,
+            finish_reason: None,
+            prompt_tokens: None,
+            model: None,
+            content_blocks: None,
+            transport_policy: TransportPolicy::AnyTransport,
+            channel_type,
+            about_user_id: None,
+            turn_attempted_write: None,
+            ai_consent_sources: &[],
+        })
+        .await
+        .unwrap();
+    }
+    let replay = |transport| {
+        ai_scope::serve_over(
+            transport,
+            get_conversation_history(
+                chat.as_ref(),
+                &conversation,
+                &owner,
+                rider.tenant,
+                50,
+                MemberReplay::about_nobody(),
+            ),
+        )
+    };
+
+    let agent: Vec<String> = replay(Transport::A2a)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.content)
+        .collect();
+    assert!(
+        !agent.iter().any(|row| row.starts_with("App:")
+            || row.starts_with("Memory-built")
+            || row.starts_with("Recalled memory")),
+        "bug: an A2A turn replays what an in-app turn wrote: {agent:?}"
+    );
+    for kept in [
+        "Agent: plan my week",
+        "Agent tool: weekly load 6h",
+        "Agent reply: three rides",
+        "Platform post",
+    ] {
+        assert!(
+            agent.iter().any(|row| row == kept),
+            "the agent's own rows and a row no turn wrote replay: {agent:?}"
+        );
+    }
+
+    let own: Vec<String> = replay(Transport::WebApp)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.content)
+        .collect();
+    for kept in [
+        "Memory-built reply: mind the knee",
+        "Recalled memory: left knee tendinopathy",
+    ] {
+        assert!(
+            own.iter().any(|row| row == kept),
+            "the athlete's own app replays every row: {own:?}"
+        );
+    }
+}
+
 /// The athlete's memory over REST is the agent's memory like the tool's, T3:
 /// an API key never reads it, `sensitive_t3` given or not (JF
-/// 2026-11-25, carnet#1544), and their own session reads it either way.
+/// 2026-11-25, carnet#1544, carnet#1966), and their own session reads it
+/// either way.
 #[tokio::test]
 async fn an_api_key_never_reads_the_memory_facts_even_under_sensitive_t3() {
     let resources = server_with_relay().await;
@@ -1142,6 +2089,70 @@ async fn an_api_key_never_reads_the_memory_facts_even_under_sensitive_t3() {
         "bug: sensitive_t3 opened T3 to an API key: {given}"
     );
     assert!(!given.to_string().contains("morning runs"), "{given}");
+}
+
+/// The agent proposal composes the dossier for its goal and its re-rank: the
+/// athlete's About-you goal is a memory fact, T3, so an API key's proposal
+/// neither returns it nor ranks with it, `sensitive_t3` given or not
+/// (carnet#1966), while the athlete's own session still gets it back.
+#[cfg(feature = "client-agents")]
+#[tokio::test]
+async fn an_api_keys_agent_proposal_carries_no_memory_even_under_sensitive_t3() {
+    const GOAL: &str = "A sentinel gran fondo in June";
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let written = persist_about_you(
+        resources.agent.database.repositories().memory.as_ref(),
+        rider.tenant,
+        &rider.user_id.to_string(),
+        &AboutYouAnswers {
+            goal: Some(GOAL.to_owned()),
+            ..AboutYouAnswers::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(written, 1, "test setup bug: the goal fact is on file");
+    allow_memory_to_ai(
+        resources.agent.database.repositories(),
+        rider.tenant.as_uuid(),
+        rider.user_id,
+    )
+    .await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+
+    let (status, own) = get(&app, "/api/agents/proposal", &session).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "control: the session's proposal: {own}"
+    );
+    assert!(
+        own["goal"]
+            .as_str()
+            .is_some_and(|goal| goal.contains("gran fondo")),
+        "control: the athlete's own proposal carries their goal: {own}"
+    );
+
+    let (status, outside) = get(&app, "/api/agents/proposal", &key).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "bug: an API key's proposal must still answer without the memory: {outside}"
+    );
+    assert!(
+        outside["goal"].is_null(),
+        "bug: the goal fact reached an API key: {outside}"
+    );
+    assert!(
+        !outside.to_string().contains("gran fondo"),
+        "bug: the goal reached an API key's proposal elsewhere: {outside}"
+    );
 }
 
 #[tokio::test]
@@ -1194,6 +2205,14 @@ async fn facts_and_the_plan_derived_from_the_relay_are_withheld_and_the_rest_ser
     )
     .await;
     let text = payload_text(&refused);
+    assert!(
+        !refused.success
+            && refused
+                .result
+                .as_ref()
+                .is_some_and(|r| r["error_code"] == "sensitive_tier_withheld"),
+        "bug: the tier gate refuses an outside recall: {text}"
+    );
     assert!(
         !text.contains("morning runs") && !text.contains("Garmin Hills"),
         "bug: an outside client recalled T3: {text}"
@@ -1290,10 +2309,9 @@ async fn a_turn_that_served_the_relay_stamps_what_its_tools_write() {
 
     // The Copilot loop calls from another task: the turn's accumulator rides
     // the surface there. A first-party turn that read the relay is stamped
-    // first-party. The relay's sessions were recorded by Garmin, and the
-    // agent files no memory in a turn carrying Garmin data (JF 2026-11-23,
-    // carnet#1158): `remember_fact` refuses there, as it is refused over the
-    // key.
+    // first-party. The relay's sessions were recorded by Garmin, and a turn
+    // carrying Garmin data files no memory (JF 2026-11-23, carnet#1158):
+    // `remember_fact` refuses there, as it is refused over the key.
     let object = "long climbs after the relay rides";
     let provenance = ai_scope::Provenance::new();
     let surface = ai_scope::serve_over(
@@ -1368,6 +2386,14 @@ async fn a_turn_that_served_the_relay_stamps_what_its_tools_write() {
     )
     .await;
     let text = payload_text(&outside);
+    assert!(
+        !outside.success
+            && outside
+                .result
+                .as_ref()
+                .is_some_and(|r| r["error_code"] == "sensitive_tier_withheld"),
+        "bug: the tier gate refuses an outside recall: {text}"
+    );
     assert!(
         !text.contains("short intervals") && !text.contains("long climbs"),
         "bug: an outside client recalled T3: {text}"
@@ -1545,8 +2571,13 @@ async fn stamped_rows_filling_the_first_page_still_leave_an_external_page_full()
     assert_eq!(own_page["total"], 5, "{own_page}");
 }
 
+/// carnet#1966: a group's room is refused to an API key whole. It is no
+/// thread the key opened, and its replies were built from the members'
+/// memory, which never reaches an outside app. It once served the key the
+/// room with the stamped entry withheld in its place (carnet#769); the
+/// athlete's own app still reads every entry, the stamped one included.
 #[tokio::test]
-async fn a_room_entry_copied_from_a_stamped_reply_keeps_its_place_withheld_over_an_api_key() {
+async fn a_groups_room_is_refused_to_an_api_key_and_read_whole_in_the_app() {
     let resources = server_with_relay().await;
     let rider = athlete_with_relay(&resources).await;
     let app = ProviderToolRouter::build_http_app(&resources);
@@ -1658,19 +2689,28 @@ async fn a_room_entry_copied_from_a_stamped_reply_keeps_its_place_withheld_over_
     let room = format!("/api/chat/groups/{group_id}/transcript");
 
     let (status, external) = get(&app, &room, &key).await;
-    assert_eq!(status, StatusCode::OK, "{external}");
-    let text = external.to_string();
-    assert!(text.contains("Open room note"), "{text}");
-    assert!(!text.contains("Garmin Hills"), "{text}");
     assert_eq!(
-        external["entries"].as_array().map_or(0, Vec::len),
-        2,
-        "the stamped entry keeps its place in the room: {external}"
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: an API key read a group's room: {external}"
+    );
+    assert_eq!(external["code"], "UnavailableOverTransport", "{external}");
+    let text = external.to_string();
+    assert!(
+        !text.contains("Open room note") && !text.contains("Garmin Hills"),
+        "bug: the refusal carries the room's words: {text}"
     );
 
     let (status, own) = get(&app, &room, &session).await;
     assert_eq!(status, StatusCode::OK, "{own}");
-    assert!(own.to_string().contains("Garmin Hills"), "{own}");
+    let text = own.to_string();
+    assert!(text.contains("Open room note"), "{own}");
+    assert!(text.contains("Garmin Hills"), "{own}");
+    assert_eq!(
+        own["entries"].as_array().map_or(0, Vec::len),
+        2,
+        "the athlete's own app reads every entry: {own}"
+    );
 }
 
 #[cfg(feature = "client-notifications")]

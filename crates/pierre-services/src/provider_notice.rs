@@ -265,6 +265,29 @@ pub async fn record_connect_consents(
     Ok(())
 }
 
+/// The boxes a connect to `backend` still offers this account, by key.
+///
+/// Of the keys [`offered_at_connect`] names, in its order, each whose notice
+/// is in force for this account and not accepted in its current version
+/// ([`asks_for_notice`]): a consent already given is not asked again
+/// (carnet#1953). An acceptance that cannot be read counts as not given, so
+/// its box stays offered: asking twice costs a tap, never asking costs the
+/// consent.
+pub async fn pending_connect_consents(
+    repos: &RepositoryRegistry,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    backend: &str,
+) -> Vec<&'static str> {
+    let mut pending = Vec::new();
+    for key in offered_at_connect(backend) {
+        if asks_for_notice(repos, tenant_id, user_id, key).await {
+            pending.push(key);
+        }
+    }
+    pending
+}
+
 /// Whether the athlete lets Dravr send workouts to their Garmin Connect
 /// calendar ([`GARMIN_WORKOUT_TRANSFER`], carnet#1390).
 ///
@@ -359,8 +382,10 @@ pub async fn under_subject_ai_consent<F: Future>(
 /// `tier` records.
 ///
 /// By the one tier rule ([`tier_readable`](ai_scope::tier_readable)) under
-/// their consents: a T3 record never (JF 2026-11-25), a T2 record
-/// only through a grant that reaches it.
+/// their consents: a T3 record never, `sensitive_t3` given or not
+/// (JF 2026-11-25, carnet#1966), and a T2 record never here either: the read
+/// names no stream and runs under no grant, so no step-up child opens it
+/// (carnet#1544 slice 4b).
 ///
 /// For a route outside the tool executor serving such records to an outside
 /// credential, such as the athlete's memory (JF 2026-11-20, carnet#1544).

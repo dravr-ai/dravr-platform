@@ -65,7 +65,7 @@ use pierre_core::ai_policy::{
 use pierre_core::constants::oauth_providers::{
     garmin_device, source_attribution, source_class_of, GARMIN_ATTRIBUTION,
 };
-use pierre_core::errors::{AppError, AppResult};
+use pierre_core::errors::AppError;
 use pierre_core::models::{Activity, PlannedWorkout, PushedEventPairing};
 use pierre_core::transport::{Transport, TransportPolicy};
 use serde::de::DeserializeOwned;
@@ -76,6 +76,8 @@ use tokio::task::LocalKey;
 mod consent;
 /// The AI consents derived content owes, recorded and applied (carnet#1157).
 mod derived_consent;
+/// The refusal of a read whose provider's terms keep it off this transport.
+mod first_party_read;
 /// The decorator that applies the provider-terms filters to every read.
 mod governed;
 /// The consent-grant ceiling a call runs under: window floor and row tally.
@@ -100,8 +102,10 @@ pub use consent::{
     withhold_tier_in,
 };
 pub use derived_consent::{
-    admit_consent_sources, admit_memory, derived_consent_sources, retain_consented,
+    admit_consent_sources, admit_memory, derived_consent_sources, memory_withheld_outside,
+    retain_consented, retain_memory,
 };
+pub use first_party_read::first_party_only_read;
 pub use governed::AiGovernedProvider;
 pub use grant::{
     counting_rows, grant_ceiling, holds_stream, in_window, note_raw_rows, note_rows,
@@ -502,6 +506,7 @@ pub fn filter_activities(
         if garmin_device(activity.device_name()) {
             note_attribution(Some(GARMIN_ATTRIBUTION));
         }
+        derived_consent::note_relayed_recording(activity);
     }
     note_rows(kept.len());
     // A grant without routes reads the sessions, not where they were.
@@ -556,49 +561,6 @@ fn withheld_error(id: &str) -> AppError {
     ))
 }
 
-/// Refuse a read of `provider`'s data (upstream `source`) its terms keep off
-/// this transport.
-///
-/// With its own code, never an auth or reconnect one: the connection is fine.
-/// Covers the reads whose result carries no item provenance (profile,
-/// calendar) and single-item reads, and a tool that serves such a read from a
-/// cache before any provider is asked.
-///
-/// The same read is refused while the call feeds a messaging group chat and
-/// the data's terms keep it to Dravr's members (carnet#1170), with the same
-/// code: the connection is fine there too.
-///
-/// # Errors
-///
-/// [`ErrorCode::UnavailableOverTransport`](pierre_core::errors::ErrorCode::UnavailableOverTransport)
-/// when the call is external and the data's terms keep it first-party, or
-/// when it feeds a group chat and they keep it to Dravr's members.
-pub fn first_party_only_read(
-    lookup: &dyn ProviderTerms,
-    provider: &str,
-    source: Option<&str>,
-) -> AppResult<()> {
-    if members_only(lookup, provider, source) && !flag(&UNFILTERED) {
-        if serving_group_chat() {
-            return Err(AppError::unavailable_over_transport(
-                "this data is not shown in a group chat",
-            ));
-        }
-        mark_members_only_served();
-    }
-    if !first_party_only(lookup, provider, source) {
-        return Ok(());
-    }
-    if exposure().is_some_and(|gate| gate.external) {
-        return Err(AppError::unavailable_over_transport(
-            "this data is not available over this interface",
-        ));
-    }
-    // Served: whatever is derived from it inherits the stamp (carnet#769).
-    mark_first_party_only_served();
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -609,7 +571,7 @@ mod tests {
     use async_trait::async_trait;
     use dravr_tronc::dates::Timestamp;
     use pierre_core::ai_policy::SourcePolicy;
-    use pierre_core::errors::ErrorCode;
+    use pierre_core::errors::{AppResult, ErrorCode};
     use pierre_core::models::Athlete;
     use pierre_core::models::{ActivityBuilder, SportType};
     use pierre_core::pagination::{CursorPage, PaginationParams};

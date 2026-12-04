@@ -92,8 +92,9 @@ async fn create_test_user(executor: &UniversalToolExecutor) -> Result<(Uuid, Str
         .iter()
         .find(|t| t.owner_user_id == user_id)
         .ok_or_else(|| anyhow::anyhow!("user should have tenant"))?;
-    // The athlete's sensitive_t3, so a model read on Dravr's own surface
-    // ([`own_app`]) serves the dossier's memory (carnet#1544).
+    // The athlete gives sensitive_t3; the dossier is still read on Dravr's
+    // own surface ([`own_app`]), since no consent opens T3 to an outside
+    // client (carnet#1544, carnet#1966).
     provider_notice::grant_consent(
         executor.resources.repos(),
         user_tenant.id.as_uuid(),

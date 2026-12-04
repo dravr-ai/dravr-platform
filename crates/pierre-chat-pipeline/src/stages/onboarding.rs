@@ -224,7 +224,9 @@ pub async fn resolve(
             state,
         }));
     }
-    let Some(subject_id) = walk_subject_id(&state, conv) else {
+    // An outside turn never reads the memory steering the walk (T3, carnet#1966).
+    let outside = ai_scope::memory_withheld_outside();
+    let Some(subject_id) = walk_subject_id(&state, conv).filter(|_| !outside) else {
         return GuidedResolution::Inactive;
     };
     let Some(dossier) = load_dossier(ctx, conv, facts_tenant, subject_id).await else {
@@ -324,6 +326,7 @@ async fn load_dossier(
             tenant_id,
             user_id,
             ai_scope::readable_policy(),
+            &ai_scope::admit_derived,
             &ai_scope::admit_memory,
         )
         .await

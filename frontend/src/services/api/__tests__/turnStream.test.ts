@@ -169,8 +169,8 @@ describe('parseTurnBody — the streaming shape', () => {
 
 describe('parseTurnBody — the body after the terminal frame', () => {
   it('settles at the done frame while the server still holds the body open', async () => {
-    // The server sends `done`, then queues the reply's unseen check before
-    // it ends the body (carnet#1352): the turn is answered at the frame.
+    // A body that stays open after `done` (a proxy holding the connection)
+    // does not delay the turn: it is answered at the frame.
     let finish: () => void = () => undefined;
     const held = new Promise<void>(resolve => {
       finish = resolve;

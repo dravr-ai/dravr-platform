@@ -1,0 +1,29 @@
+-- ABOUTME: Adds routine_run_items.held: what was held back about a listed athlete when the brief ran
+-- ABOUTME: Additive and nullable, a two-character code; a row written before this holds NULL and is read by today's state
+--
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- Copyright (c) 2026 dravr.ai
+
+-- Routines over MCP (carnet#1794).
+--
+-- What an AI tool outside Dravr may be served about a listed athlete depends
+-- on two facts that were only read at the call: whether a source of theirs
+-- keeps its data inside Dravr, and whether their plan does. Both can change
+-- after the brief ran (a service disconnected and its sessions purged, a plan
+-- replaced), and a finding stored before the change was then served.
+--
+--   routine_run_items.held   two characters, as the facts stood when the
+--                            brief listed the athlete: `t` or `-` (their
+--                            training was held back), then `p` or `-` (their
+--                            plan was); NULL when it was not recorded, and
+--                            for a row written before this column
+--
+-- A code, not a JSON object: two facts, no nesting, nothing to parse loosely.
+-- It names no service and no plan. It is read by the routine findings alone:
+-- no log, event or export carries it.
+--
+-- This column and also_open (20261202130000) belong together and land in one
+-- squash; they are two files because that one was already pushed. Since then
+-- also_open never holds an unusual break: nothing reads one from there, and
+-- it is a profiling result in a table with no retention period.
+ALTER TABLE routine_run_items ADD COLUMN held TEXT; -- idempotency-ok: SQLite ADD COLUMN has no IF NOT EXISTS; _sqlx_migrations prevents re-run

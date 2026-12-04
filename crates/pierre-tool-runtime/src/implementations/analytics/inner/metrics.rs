@@ -6,6 +6,7 @@
 
 use crate::implementations::analytics::output::{ActivityMetricsResult, MetricsInputSummary};
 use crate::implementations::configuration::configured_max_hr_algorithm;
+use crate::implementations::last_known;
 use crate::implementations::stored_copy::{activity_or_stored, with_caveat, Reader, Served};
 use crate::implementations::stored_physiology::stored_profile;
 use crate::protocol::format::{apply_format_typed, extract_output_format};
@@ -27,7 +28,6 @@ use pierre_formatters::OutputFormat;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use tracing::warn;
 
 /// Activity parameters extracted from request
 struct ActivityParameters {
@@ -315,31 +315,32 @@ async fn fetch_and_calculate_metrics(
         request.tenant_id.as_deref(),
         activity_id,
     )
-    .await
-    .map_err(|e| {
-        ProtocolError::ExecutionFailed(format!(
-            "Failed to fetch activity {activity_id}: {}",
-            e.tool_message()
-        ))
-    })?;
+    .await;
+    let reader = match reader {
+        Ok(reader) => reader,
+        // A refused credential stays typed.
+        Err(e) => {
+            return Ok(last_known::provider_failure(
+                &format!("Failed to fetch activity {activity_id}"),
+                &e,
+            ))
+        }
+    };
     let target = reader
         .as_ref()
         .map_or_else(|| provider.as_ref(), |(_, p)| p.as_ref());
     // A read the athlete's session-read cap refused is answered by their
     // stored copy, under a caveat (carnet#1661).
     let store = Reader::new(&executor.resources, user_uuid, request.tenant_id.as_deref());
-    let Served {
-        value: activity,
-        caveat,
-    } = activity_or_stored(store, target, activity_id)
-        .await
-        .map_err(|e| {
-            warn!(error = %e, %activity_id, "activity read for activity metrics failed");
-            ProtocolError::ExecutionFailed(format!(
-                "Failed to fetch activity {activity_id}: {}",
-                e.tool_message()
+    let (activity, caveat) = match activity_or_stored(store, target, activity_id).await {
+        Ok(Served { value, caveat }) => (value, caveat),
+        Err(e) => {
+            return Ok(last_known::provider_failure(
+                &format!("Failed to fetch activity {activity_id}"),
+                &e,
             ))
-        })?;
+        }
+    };
 
     // Convert Activity model to parameters format
     let mut request_with_activity = request.clone();

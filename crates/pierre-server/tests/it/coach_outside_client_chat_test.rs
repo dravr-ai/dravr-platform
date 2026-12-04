@@ -149,10 +149,12 @@ mod coach_outside_client_chat_tests {
                 .await;
             let status = response.status_code();
             let text = response.body_text();
-            (
-                status,
-                serde_json::from_str(&text).unwrap_or(Value::String(text)),
-            )
+            let mut body = serde_json::from_str(&text).unwrap_or(Value::String(text));
+            // When an error was answered says nothing about what it answers.
+            if let Some(error) = body.as_object_mut() {
+                error.remove("timestamp");
+            }
+            (status, body)
         }
 
         /// Whether `body` names the member who stopped sharing, by name or id.
@@ -276,13 +278,25 @@ mod coach_outside_client_chat_tests {
             named.join("\n")
         );
 
-        // The thread about the member who shares still answers the client.
-        let (status, body) = w
-            .get(
-                &format!("/api/chat/conversations/{}", w.shared_thread),
-                &w.api_key,
-            )
-            .await;
+        // The thread about the member who shares is no thread the client
+        // opened, so it is refused as withheld (carnet#1966), not answered as
+        // missing: the 404s above are the unshared-subject gate's, and the
+        // refusal names no one.
+        let shared = format!("/api/chat/conversations/{}", w.shared_thread);
+        let (status, body) = w.get(&shared, &w.api_key).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "bug: an outside client read a thread it did not open: {body}"
+        );
+        assert_eq!(body["code"], "UnavailableOverTransport", "{body}");
+        assert!(
+            !body.to_string().contains(SHARING_NAME) && !w.names_quiet(&body),
+            "bug: the refusal names a member to an outside client: {body}"
+        );
+
+        // The coach's own app still opens it, titled with the member's name.
+        let (status, body) = w.get(&shared, &w.coach.auth).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["subject_display_name"], SHARING_NAME, "{body}");
     }
@@ -317,22 +331,25 @@ mod coach_outside_client_chat_tests {
 
     /// The group's room names every member to the coach's own app, and
     /// never the member who stopped sharing to an outside client acting for
-    /// the coach.
+    /// the coach: the client is refused the room outright, in words that
+    /// name no one (carnet#1966). A room is no thread the client opened, and
+    /// its replies were built from the members' memory, which never reaches
+    /// an outside app.
     #[tokio::test]
     async fn the_room_never_names_the_member_to_an_outside_client() {
         let w = World::new().await;
         let transcript = format!("/api/chat/groups/{}/transcript", w.group);
 
         let (status, body) = w.get(&transcript, &w.api_key).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        assert!(
-            body.to_string().contains(SHARING_NAME),
-            "the member who shares is in the room: {body}"
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "bug: an outside client read the group's room: {body}"
         );
+        assert_eq!(body["code"], "UnavailableOverTransport", "{body}");
         assert!(
-            !body.to_string().contains(QUIET_NAME)
-                && !body.to_string().contains(&w.quiet.id.to_string()),
-            "bug: the room names the member who stopped sharing to an outside client: {body}"
+            !w.names_quiet(&body) && !body.to_string().contains(SHARING_NAME),
+            "bug: the refusal names a member to an outside client: {body}"
         );
 
         let (status, body) = w.get(&transcript, &w.coach.auth).await;
@@ -448,20 +465,28 @@ mod coach_outside_client_chat_tests {
         );
     }
 
-    /// The reply review's athlete filter never names the member to an
-    /// outside client, and a page filtered on her reads as one filtered on a
-    /// non-member.
+    /// The reply review is refused to an outside client whatever it filters
+    /// on, so a page filtered on the member reads as one filtered on a
+    /// non-member (carnet#1966); the coach's own app lists every athlete.
     #[tokio::test]
     async fn the_reply_review_never_names_the_member_to_an_outside_client() {
         let w = World::new().await;
         let stranger = person(&w.res, "stranger@outside-client-chat.test", "Sam Stranger").await;
 
+        // The page carries the agent's replies, built from the members'
+        // memory (T3): an outside client is refused it outright, naming no
+        // one (carnet#1966). It was once served the page with the member who
+        // stopped sharing filtered out; that pinned the leak.
         let (status, body) = w.replies_get("/api/coach/replies", &w.api_key).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        assert!(body.to_string().contains(SHARING_NAME), "{body}");
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "bug: an outside client read the agent's replies: {body}"
+        );
+        assert_eq!(body["code"], "UnavailableOverTransport", "{body}");
         assert!(
-            !w.names_quiet(&body),
-            "bug: the reply review names the member who stopped sharing to an outside client: {body}"
+            !w.names_quiet(&body) && !body.to_string().contains(SHARING_NAME),
+            "bug: the refusal names a member to an outside client: {body}"
         );
 
         let filtered = w
@@ -490,13 +515,14 @@ mod coach_outside_client_chat_tests {
     }
 
     /// `/group members` typed in the room never names the member to an
-    /// outside client acting for the coach, nor counts her; the coach's own
-    /// app is listed every member.
+    /// outside client acting for the coach: the client is refused the room
+    /// outright (carnet#1966), in words that name no one. The coach's own app
+    /// is listed every member.
     #[tokio::test]
     async fn group_members_never_names_the_member_to_an_outside_client() {
         let w = World::new().await;
 
-        let members_listed = |authorization: String| {
+        let open_room = |authorization: String| {
             let w = &w;
             async move {
                 let (status, room) = w
@@ -509,7 +535,13 @@ mod coach_outside_client_chat_tests {
                     status.is_success(),
                     "fixture: the room opens: {status} {room}"
                 );
-                let room = room["id"].as_str().unwrap().to_owned();
+                room["id"].as_str().unwrap().to_owned()
+            }
+        };
+        let members_listed = |authorization: String| {
+            let w = &w;
+            async move {
+                let room = open_room(authorization.clone()).await;
                 let (status, turn) = w
                     .rest(
                         AxumTestRequest::post(&format!("/api/chat/conversations/{room}/messages"))
@@ -526,15 +558,27 @@ mod coach_outside_client_chat_tests {
             }
         };
 
-        let listed = members_listed(w.api_key.clone()).await;
-        assert!(listed.contains(SHARING_NAME), "{listed}");
-        assert!(
-            !listed.contains(QUIET_NAME),
-            "bug: /group members names the member who stopped sharing to an outside client:\n{listed}"
+        // carnet#1966: an outside client posts only on a thread it opened
+        // itself, never in a room, which holds replies built from the
+        // members' memory. It once ran `/group members` here and was listed
+        // the sharing member; it is now refused before the command runs.
+        let room = open_room(w.api_key.clone()).await;
+        let (status, refused) = w
+            .rest(
+                AxumTestRequest::post(&format!("/api/chat/conversations/{room}/messages"))
+                    .json(&json!({ "content": "/group members" })),
+                &w.api_key,
+            )
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "bug: an outside client posted in the group's room: {refused}"
         );
+        assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
         assert!(
-            listed.contains("(1)"),
-            "bug: the header counts a member the client is not listed:\n{listed}"
+            !w.names_quiet(&refused),
+            "bug: the refusal names the member who stopped sharing: {refused}"
         );
 
         let listed = members_listed(w.coach.auth.clone()).await;

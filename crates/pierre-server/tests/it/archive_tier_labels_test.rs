@@ -468,6 +468,7 @@ async fn remember_approved(resources: &Arc<ServerContext>, rider: &Rider) {
     .await;
     assert!(remembered.success, "{:?}", remembered.error);
     let fact = remembered.result.expect("the fact was filed");
+    assert_eq!(fact["status"], "draft", "{fact}");
     resources
         .agent
         .database
@@ -483,9 +484,9 @@ async fn remember_approved(resources: &Arc<ServerContext>, rider: &Rider) {
 }
 
 /// T3 never goes to an outside client, `sensitive_t3` given or not
-/// (JF 2026-11-25): the agent's memory and the dossier carrying it
-/// are T3, so an MCP or A2A caller is refused both, and no T3 label is ever
-/// sent. Dravr's own agent still reads them.
+/// (JF 2026-11-25, carnet#1966): the agent's memory and the dossier carrying
+/// it are T3, so an MCP or A2A caller is refused both, and no T3 label is
+/// ever sent. Dravr's own agent still reads them.
 #[tokio::test]
 async fn the_agents_memory_and_the_dossier_never_reach_an_outside_caller() {
     let resources = server().await;
@@ -546,7 +547,7 @@ async fn the_agents_memory_and_the_dossier_never_reach_an_outside_caller() {
 }
 
 /// T3 never goes to an outside client on any surface, `sensitive_t3` given
-/// (JF 2026-11-25): `/mcp` `tools/call`, `GET /mcp/tools`, A2A
+/// (JF 2026-11-25, carnet#1966): `/mcp` `tools/call`, `GET /mcp/tools`, A2A
 /// `SendMessage` and the REST memory route each carry nothing of the agent's
 /// memory, while the athlete's own session still reads it.
 #[tokio::test]
@@ -674,6 +675,46 @@ async fn no_outside_surface_serves_t3_under_sensitive_t3() {
     assert!(
         own.contains("morning workouts"),
         "bug: the athlete's own session reads their memory: {own}"
+    );
+}
+
+/// The dossier, carrying the agent's memory, never reaches an outside
+/// client; the per-sport anchors it carries reach one in the physiology
+/// echo, whose label names who stated each.
+#[tokio::test]
+async fn the_physiology_echo_labels_the_sport_anchors_it_carries() {
+    let resources = server().await;
+    let rider = athlete(&resources).await;
+    // The athlete states one per-sport anchor; the profile beside it holds
+    // no other value.
+    let response = call(
+        &resources,
+        &rider,
+        Transport::McpHttp,
+        true,
+        "set_physiology",
+        json!({ "sport_anchors": [{
+            "sport": "ride", "anchor": "map", "value": 380, "kind": "measured",
+            "source": "lab", "measured_on": "2026-11-02"
+        }]}),
+    )
+    .await;
+    assert!(response.success, "{:?}", response.error);
+    assert!(
+        response
+            .result
+            .as_ref()
+            .is_some_and(|r| r["profile"]["sport_anchors"]
+                .as_array()
+                .is_some_and(|a| a.len() == 1)),
+        "the stated anchor is in the echo: {:?}",
+        response.result
+    );
+    let label = labels_of(&response).expect("the echo served the athlete's anchor");
+    assert_eq!(
+        label["source_class"],
+        json!(["patient_entered"]),
+        "an anchor the athlete stated is theirs: {label}"
     );
 }
 

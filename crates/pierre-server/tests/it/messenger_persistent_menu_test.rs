@@ -123,6 +123,17 @@ mod messenger_menu_tests {
     }
 
     #[tokio::test]
+    async fn the_menu_sets_the_get_started_button_meta_requires_beside_it() {
+        let menu = catalogue_menu();
+        assert_eq!(
+            menu.pointer("/get_started/payload").and_then(Value::as_str),
+            Some("/help"),
+            "Meta answers error 100 to a persistent menu on a page with no \
+             Get Started button, and keeps the page without a menu: {menu}"
+        );
+    }
+
+    #[tokio::test]
     async fn an_oversized_catalogue_is_capped_not_rejected() {
         // 25 commands exceed Meta's 20-entry cap. The write must still be
         // valid — a rejected menu leaves the page with its previous one.

@@ -431,9 +431,12 @@ impl RefreshService {
         }
     }
 
-    /// Build an agent-facing freshness hint for the system prompt.
+    /// Build the agent-facing hint for providers whose sync is late.
     ///
-    /// Returns `None` if all providers are fresh or no providers are connected.
+    /// Late only: a provider the athlete must sign in to again is told by
+    /// [`dead_connection_hint`] instead, and the caller leaves it out of
+    /// `freshness`. Returns `None` if every provider is fresh or none is
+    /// connected.
     #[must_use]
     pub fn build_agent_hint(freshness: &[ProviderFreshness]) -> Option<String> {
         if freshness.is_empty() {
@@ -903,6 +906,8 @@ pub fn compute_smart_interval(
 /// The background sync a refresh spawns without waiting
 #[cfg(feature = "health-sync")]
 mod background;
+/// The athlete's dead connections, and what the model is told about them
+mod dead;
 /// The scheduled sync cycle the server runs
 #[cfg(feature = "health-sync")]
 mod scheduled;
@@ -910,6 +915,7 @@ mod scheduled;
 #[cfg(feature = "health-sync")]
 use background::BackgroundSync;
 
+pub use dead::{dead_connection_hint, dead_connections, DeadConnection};
 #[cfg(feature = "health-sync")]
 pub use scheduled::token_tenant;
 #[cfg(feature = "health-sync")]

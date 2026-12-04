@@ -101,6 +101,7 @@ use uuid::Uuid;
 
 use super::coach_scope::{refusal, room_refusal_in};
 use super::plan_scope::{resolve_plan_scope, PlanScopeRequest};
+use super::reconnect_offer;
 use super::training_plan_authorship::load_conversation;
 use crate::capabilities::PROVIDER_READ;
 use crate::context::ToolExecutionContext;
@@ -117,6 +118,9 @@ use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
 /// The tool's name, as its errors and its result name it. The definition
 /// spells it as a literal, which is how the tool-list scans enumerate tools.
 const TOOL: &str = "get_planned_workouts";
+
+/// What the tool answers with, in words.
+const TOOL_ROWS: &str = "planned workouts";
 
 /// Days after the window's first day that an unstated `end_date` reaches:
 /// the two weeks ahead a coach usually has filled.
@@ -646,16 +650,26 @@ impl CalendarReader {
                 }
             }
         }
-        if !providers.is_empty() {
-            return self.answer(providers, unavailable, workouts);
+        if providers.is_empty() {
+            if let Some(dead) = reconnect {
+                return Err(dead);
+            }
+            return Ok(ToolResult::error(json!({
+                "error": "None of the athlete's planned calendars could be read",
+                "unavailable": unavailable,
+            })));
         }
-        if let Some(dead) = reconnect {
-            return Err(dead);
+        let mut answer = self.answer(providers, unavailable, workouts)?;
+        // One calendar answered and another is dead: the answer carries the
+        // reconnect beside it. A coach's read never does: the sign-in is the
+        // athlete's, and the link would be the coach's own.
+        let dead = reconnect.and_then(|dead| dead.provider_auth_required_provider());
+        if let (Reader::Own, Some(dead)) = (&self.reader, dead) {
+            reconnect_offer::record(&self.executor.resources, self.tenant, &dead);
+            let offer = reconnect_offer::missing_sidecar(&dead, TOOL_ROWS);
+            reconnect_offer::put_sidecar(&mut answer.content, offer);
         }
-        Ok(ToolResult::error(json!({
-            "error": "None of the athlete's planned calendars could be read",
-            "unavailable": unavailable,
-        })))
+        Ok(answer)
     }
 
     /// Answer with `workouts`, read from `providers`, neutralized and sorted

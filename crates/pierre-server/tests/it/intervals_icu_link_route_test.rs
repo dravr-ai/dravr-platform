@@ -31,9 +31,10 @@ use axum::http::StatusCode;
 use axum::Router;
 use dravr_barrage::record_log::entry::EntryKind;
 use dravr_barrage::{LiveSource, Scope, SourceKey};
-use pierre_core::constants::oauth::INTERVALS_ICU;
+use pierre_core::constants::oauth::{NoticeKind, GARMIN, GARMIN_WORKOUT_TRANSFER, INTERVALS_ICU};
 use pierre_core::models::{PhysiologicalSex, SportType, TenantId, UserPhysiologicalProfile};
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_services::provider_notice::consent_state;
 use serde_json::json;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -441,4 +442,71 @@ async fn a_support_session_links_no_key() {
     );
     assert!(stored().await, "the athlete's own link stores the key");
     stub.await.expect("stub task joins");
+}
+
+/// Whether the athlete `linked` names has given Garmin's AI consent.
+async fn garmin_ai_consent(linked: &LinkedUser) -> Option<bool> {
+    consent_state(
+        &linked.resources.common.repos,
+        linked.tenant_id.as_uuid(),
+        linked.user_id,
+        GARMIN,
+        NoticeKind::AiConsent,
+    )
+    .await
+}
+
+/// carnet#1953: intervals.icu relays a Garmin watch's recordings, so its link
+/// offers Garmin's AI consent as one box. A ticked box is recorded under
+/// Garmin's key; a box the link does not offer refuses it before Intervals.icu
+/// is asked anything, the way an OAuth start refuses one.
+#[tokio::test]
+async fn the_garmin_ai_box_ticked_at_the_link_is_recorded_and_no_other_box_is_taken() {
+    let (base_url, stub) = stub_once(
+        "HTTP/1.1 200 OK",
+        r#"{"id":"i123456","name":"Test Athlete"}"#,
+    )
+    .await;
+    let linked = setup_linked_user(base_url).await;
+    let link = |consents: serde_json::Value| {
+        AxumTestRequest::post("/api/providers/intervals_icu/link-credentials")
+            .header("authorization", &linked.auth)
+            .json(&json!({ "athlete_id": "i123456", "api_key": "good-key", "consents": consents }))
+            .send(linked.router.clone())
+    };
+
+    let refused = link(json!([GARMIN_WORKOUT_TRANSFER])).await;
+    assert_eq!(
+        refused.status_code(),
+        StatusCode::BAD_REQUEST,
+        "bug: a transfer to Garmin is taken at an intervals.icu link: {}",
+        refused.body_text()
+    );
+    assert_eq!(garmin_ai_consent(&linked).await, Some(false));
+    assert!(
+        linked
+            .resources
+            .common
+            .repos
+            .oauth_tokens
+            .get_token(linked.user_id, linked.tenant_id, INTERVALS_ICU)
+            .await
+            .unwrap()
+            .is_none(),
+        "a refused box links nothing"
+    );
+
+    let response = link(json!([GARMIN])).await;
+    assert_eq!(
+        response.status_code(),
+        StatusCode::OK,
+        "{}",
+        response.body_text()
+    );
+    stub.await.expect("stub task joins");
+    assert_eq!(
+        garmin_ai_consent(&linked).await,
+        Some(true),
+        "bug: the Garmin AI box ticked at the intervals.icu link was not recorded"
+    );
 }

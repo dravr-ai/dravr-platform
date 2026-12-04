@@ -962,6 +962,7 @@ impl Athlete {
             steps_after: None,
             grant: OAuthScope::self_grant(),
             role: CallerRole::default(),
+            served_outside: false,
         };
         let profile = SurfaceProfile::resolve(&SurfaceRequest {
             surface: SurfaceId::Web,

@@ -261,6 +261,29 @@ pub const KEY_GARMIN_CONSENT_PRIVACY_LINK: &str = "providers.garminConsent.priva
 /// Key: "Continue" No format placeholders.
 pub const KEY_GARMIN_CONSENT_CONTINUE: &str = "providers.garminConsent.continue";
 
+// ── Garmin's AI consent at a relay's connect (carnet#1953) ──
+//
+// intervals.icu, Strava and TrainingPeaks relay a Garmin watch's recordings
+// under their own name, so a connect to one offers Garmin's AI consent as
+// one unticked box, worded for the recordings that reach Dravr through it.
+// The box's label and the Continue button are the Garmin block's own keys:
+// one consent, one name. The title and intro name the relay, so the hosted
+// pages read them under `hosted.*` with a positional slot; the app's
+// `providers.garminRelayConsent.{title,intro}` carry i18next's `{{provider}}`
+// and are never read here.
+
+/// Key: "Garmin workouts through `{0}`"
+pub const KEY_GARMIN_RELAY_CONSENT_TITLE: &str = "hosted.garminRelayConsent.title";
+/// Key: "If you record with a Garmin watch or bike computer, `{0}` passes those workouts on to Dravr. As with a Garmin connection, Dravr asks for your OK before an AI agent reads them. `{0}` connects either way."
+pub const KEY_GARMIN_RELAY_CONSENT_INTRO: &str = "hosted.garminRelayConsent.intro";
+/// Key: "Without it, you still see these workouts in Dravr, but your agent leaves them out of its answers. You can change this at any time in Privacy & Data." No format placeholders.
+pub const KEY_GARMIN_RELAY_CONSENT_AI_HINT: &str = "providers.garminRelayConsent.aiHint";
+
+// ── Marks a connect's offered boxes apart from a required notice ──
+
+/// Key: "Optional" No format placeholders.
+pub const KEY_CONNECT_CONSENT_OPTIONAL: &str = "providers.connectConsent.optional";
+
 // ── The hosted import page (carnet#1221) ──
 //
 // The page the connect picker opens to import the athlete's own history
@@ -474,7 +497,7 @@ pub const IMPORT_GARMIN_FAILURES: [(&str, &str); 7] = [
 
 /// Every slot-less key above: the set a hosted template may name as
 /// `{{t:<key>}}` and a renderer substitutes.
-pub const TEMPLATE_KEYS: [&str; 103] = [
+pub const TEMPLATE_KEYS: [&str; 105] = [
     KEY_HOSTED_COMMON_SUBTITLE,
     KEY_HOSTED_COMMON_YOUR_CHAT_APP,
     KEY_HOSTED_COMMON_BACK,
@@ -578,4 +601,6 @@ pub const TEMPLATE_KEYS: [&str; 103] = [
     KEY_GARMIN_CONSENT_TRANSFER_HINT,
     KEY_GARMIN_CONSENT_PRIVACY_LINK,
     KEY_GARMIN_CONSENT_CONTINUE,
+    KEY_GARMIN_RELAY_CONSENT_AI_HINT,
+    KEY_CONNECT_CONSENT_OPTIONAL,
 ];

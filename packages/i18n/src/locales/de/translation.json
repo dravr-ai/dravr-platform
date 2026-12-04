@@ -798,7 +798,11 @@
     "claimVerdictSummaryStatusOnlyN": "{{count}} Urteile zu Aussagen — insgesamt: {{status}}",
     "signInOnProviderPage": "Auf der Seite von {{provider}} anmelden",
     "signInOnProviderPageHint": "Die Anmeldeseite von {{provider}} öffnet sich in einem Tab dieses Browsers.",
-    "confirmRevokeAlwaysAllowedApp": "Zugriff für „{{app}}“ widerrufen? Sie erlauben sie immer, daher verlängert Dravr ihren Zugriff bei der nächsten Verbindung. Erlauben Sie sie nicht mehr immer, um auch das zu beenden."
+    "confirmRevokeAlwaysAllowedApp": "Zugriff für „{{app}}“ widerrufen? Sie erlauben sie immer, daher verlängert Dravr ihren Zugriff bei der nächsten Verbindung. Erlauben Sie sie nicht mehr immer, um auch das zu beenden.",
+    "signInExtensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {{provider}} in diesem Browser an und übergibt die Sitzung an Dravr.",
+    "installSigninExtension": "Dravr-Erweiterung hinzufügen",
+    "signinExtensionInstalled": "Ich habe sie hinzugefügt",
+    "signInProviderPageStepBody": "Das hat nicht geklappt. Melde dich stattdessen direkt hier in der App auf der Seite von {{provider}} an."
   },
   "auth": {
     "activatesOnConfirm": "Dein Konto wird aktiv, sobald die Adresse bestätigt ist",
@@ -3012,7 +3016,12 @@
       "signInChallenged": "{0} hat eine zusätzliche Sicherheitsprüfung verlangt, die wir gerade nicht automatisch abschließen können. Versuche es bitte etwas später erneut.",
       "signInPaused": "Die Anmeldung bei {0} ist pausiert, während wir auf die offizielle {0}-Verbindung umstellen.",
       "signInExpired": "Diese Anmeldung ist nicht mehr aktiv. Starte die Anmeldung bitte erneut.",
-      "tryAgain": "Erneut versuchen"
+      "tryAgain": "Erneut versuchen",
+      "extensionStepBody": "Das hat nicht geklappt. Die Dravr-Erweiterung meldet dich auf der Seite von {0} in diesem Browser an und übergibt die Sitzung an Dravr.",
+      "signInOnProviderPage": "Auf der Seite von {0} anmelden",
+      "installExtension": "Dravr-Erweiterung hinzufügen",
+      "extensionInstalled": "Ich habe sie hinzugefügt",
+      "continueWithProvider": "Weiter mit {0}"
     },
     "picker": {
       "pageTitle": "Dienst verbinden - Dravr",
@@ -3080,6 +3089,10 @@
       "notImported": "Nicht importiert: {0}",
       "progress": "{0} von {1} Aktivitäten gelesen",
       "stopped": "Import angehalten · {0} importiert"
+    },
+    "garminRelayConsent": {
+      "title": "Garmin-Trainings über {0}",
+      "intro": "Wenn du deine Trainings mit einer Uhr oder einem Fahrradcomputer von Garmin aufzeichnest, gibt {0} sie an Dravr weiter. Wie bei einer Garmin-Verbindung fragt Dravr dich um Erlaubnis, bevor ein KI-Agent sie liest. {0} wird in jedem Fall verbunden."
     }
   },
   "humanCoach": {
@@ -4903,6 +4916,7 @@
       "nothing_to_report": "Nichts zu melden.",
       "event_prompt": "Das ist eine Routine, die ich mit dir eingerichtet habe, für den Moment, in dem eine Einheit synchronisiert wird. Gerade ist eine angekommen: Sie hat am {1} begonnen; ihre ID ist {2} auf {3}. Tu für diese Einheit, was die Routine sagt: „{0}“. Lies, was du brauchst, aus meinen verbundenen Diensten und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zu meinem üblichen Niveau, nie als Risiko. Wenn sie dir sagt, dass du mich etwas fragen sollst, frag es direkt und hör dann auf. Wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, prüfe es, und wenn es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
       "athlete_prompt": "Das ist eine Routine über {1} aus meiner Athletenliste, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Lies, was du brauchst, aus den Daten von {1} und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zum üblichen Niveau von {1}, nie als Risiko. Wenn du nicht lesen konntest, was sie braucht, oder wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, und es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
+      "athlete_event_prompt": "Das ist eine Routine über {1} aus meiner Athletenliste, die ich mit dir eingerichtet habe, für den Moment, in dem eine Einheit von {1} synchronisiert wird. Gerade ist eine angekommen: Sie hat am {2} begonnen; ihre Sportart ist {3}. Tu für mich und für diese Einheit, was die Routine sagt: „{0}“. Lies, was du brauchst, aus den Daten von {1} und nenne nur Zahlen, die du wirklich abgerufen hast. Beschreibe die Belastung im Vergleich zum üblichen Niveau von {1}, nie als Risiko. Wenn du diese Einheit oder das, was die Routine braucht, nicht lesen konntest, oder wenn sie nur verlangt, dass du mir Bescheid gibst, falls etwas zutrifft, und es nicht zutrifft, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
       "roster_prompt": "Das ist eine Routine über meine Athleten, die ich mit dir eingerichtet habe. Tu jetzt für mich, was sie sagt: „{0}“. Das hat Dravr gerade für jeden Athleten gelesen, den es lesen konnte:\n{1}\nNutze nur diese Zeilen: Nenne keine Zahl, die nicht darin steht, und keinen Athleten, der nicht darin steht. Beschreibe die Belastung im Vergleich zum üblichen Niveau des jeweiligen Athleten, nie als Risiko. Wenn nichts darin zu dem passt, was die Routine verlangt, antworte mit genau diesem Satz und nichts anderem: „Nichts zu melden.“ Fass dich kurz.",
       "roster_not_included": "{0} deiner Athleten nicht enthalten.",
       "roster_cut": "Das umfasst {0} deiner {1} Athleten: Wer am längsten keine Einheit hatte, kommt zuerst."
@@ -4919,6 +4933,9 @@
       "rate": "Normalerweise trainierst du an {0} Tagen pro Woche.",
       "rate_one": "Normalerweise trainierst du an 1 Tag pro Woche.",
       "close": "Das ist eine Zählung, kein Urteil, und ich rate nicht, warum. Wenn du wieder einsteigen willst, sag es mir, und wir finden einen leichten Weg zurück. Um diese Nachrichten zu beenden, sag es mir oder pausiere „Ungewöhnliche Pausen“ in den Einstellungen unter Routinen."
+    },
+    "held": {
+      "lead_in": "Vorhin in der App:"
     }
   },
   "profile": {
@@ -5024,9 +5041,10 @@
       "title": "KI-Nutzung deiner Daten",
       "blurb": "Bei manchen Diensten entscheidest du, ob dein KI-Agent ihre Daten lesen darf. Ein Widerruf beendet die KI-Nutzung sofort: Deine Daten bleiben in der App sichtbar und die Verbindung bleibt aktiv.",
       "label": "Meinem KI-Agenten erlauben, {{provider}}-Daten zu lesen",
+      "relayedThrough": "Gilt für die {{provider}}-Trainings, die über {{relays}} zu Dravr gelangen.",
       "withdraw": "KI-Nutzung widerrufen",
       "withdrawn": "KI-Nutzung widerrufen. Dein Agent liest keine {{provider}}-Daten mehr.",
-      "allowed": "KI-Nutzung erlaubt. Dein Agent liest wieder {{provider}}-Daten.",
+      "allowed": "KI-Nutzung erlaubt. Dein Agent liest {{provider}}-Daten ab jetzt.",
       "failed": "Deine KI-Einwilligung konnte nicht aktualisiert werden. Bitte versuche es erneut.",
       "sensitive": {
         "title": "Sensible Gesundheitsdaten",
@@ -5054,9 +5072,12 @@
         "memoryLabelAgentOnly": "Meinem Agenten erlauben, sein Gedächtnis und meine Notizen zu nutzen: was ich ihm gesagt habe, meine Ziele und Vorlieben. Damit darf mein Dravr-Agent auch meine intimen Gesundheitsdaten lesen (Zyklustracking, psychische und reproduktive Gesundheit). KI-Apps, die ich mit Dravr verbinde, etwa Claude oder ChatGPT, lesen nichts davon."
       }
     },
+    "connectConsent": {
+      "optional": "Optional"
+    },
     "garminConsent": {
       "title": "Bevor du Garmin verbindest",
-      "intro": "Wähle, was Dravr mit deinen Garmin-Daten tun darf. Du kannst dich verbinden, ohne ein Kästchen anzukreuzen, und beides jederzeit unter Datenschutz & Daten ändern.",
+      "intro": "Wähle, was Dravr mit deinen Garmin-Daten tun darf. Du kannst dich verbinden, ohne ein Kästchen anzukreuzen, und beides jederzeit unter Datenschutz und Daten ändern.",
       "aiLabel": "Meinem KI-Agenten erlauben, meine Garmin-Daten zu lesen",
       "aiHint": "Ohne diese Erlaubnis siehst du deine Garmin-Daten trotzdem in Dravr, und kein KI-Agent liest sie.",
       "transferLabel": "Die Workouts, die mein Agent plant, an meinen Garmin Connect-Kalender senden",
@@ -5065,9 +5086,10 @@
       "continue": "Weiter"
     },
     "garminRelayConsent": {
-      "title": "Deine Garmin-Trainings",
-      "intro": "Trainings, die ein Garmin-Gerät aufzeichnet und die über diesen Dienst zu Dravr gelangen, brauchen deine Einwilligung, bevor ein KI-Agent sie liest. Du kannst dich verbinden, ohne das Kästchen anzukreuzen, und das jederzeit unter Datenschutz & Daten ändern.",
-      "aiLabel": "Meinem KI-Agenten erlauben, die Trainings zu lesen, die mein Garmin-Gerät aufzeichnet"
+      "title": "Garmin-Trainings über {{provider}}",
+      "intro": "Wenn du deine Trainings mit einer Uhr oder einem Fahrradcomputer von Garmin aufzeichnest, gibt {{provider}} sie an Dravr weiter. Wie bei einer Garmin-Verbindung fragt Dravr dich um Erlaubnis, bevor ein KI-Agent sie liest. {{provider}} wird in jedem Fall verbunden.",
+      "aiHint": "Ohne diese Erlaubnis siehst du diese Trainings trotzdem in Dravr, aber dein Agent lässt sie in seinen Antworten weg. Du kannst das jederzeit unter Datenschutz und Daten ändern.",
+      "coachNote": "Das gilt für die Trainings, die du selbst aufzeichnest. Jeder Athlet, den du trainierst, erteilt seine eigene Einwilligung in seinen Einstellungen unter Datenschutz und Daten."
     },
     "transferConsent": {
       "title": "An deine Dienste gesendete Workouts",
@@ -5325,13 +5347,17 @@
       "no_buttons": "Routinen werden mit einem Button bestätigt. Öffne diese Unterhaltung in der Dravr-App, um eine einzurichten.",
       "when_event": "Wann: {0}",
       "event_note": "Sie läuft einmal pro Aktivität und bleibt still, wenn du mitten in einem Gespräch bist oder deine Ruhezeiten gelten.",
+      "event_note_athlete": "Sie läuft höchstens einmal am Tag, nach einer Aktivität, und bleibt still, wenn du mitten in einem Gespräch bist oder deine Ruhezeiten gelten.",
+      "event_note_roster": "Sie läuft für jeden Athleten höchstens einmal am Tag, nach einer seiner Aktivitäten, und bleibt still, wenn du mitten in einem Gespräch bist oder deine Ruhezeiten gelten.",
       "confirmed_event": "Erledigt. {0} läuft {1}. Du kannst sie in den Einstellungen unter Routinen pausieren oder ändern.",
       "changed_event": "Erledigt. {0} läuft jetzt {1}.",
       "refused_event": "Die kann ich nicht einrichten: Eine Routine nach einer Aktivität braucht eine Sportart (Laufen, Radfahren oder Schwimmen) und eine Mindestdauer von {0} bis {1} Minuten.",
       "refused_mixed": "Die kann ich nicht einrichten: Eine Routine läuft entweder nach einem Zeitplan oder nach einer Aktivität, nicht beides.",
       "who_athlete": "Wer: {0} aus deiner Athletenliste",
       "who_roster": "Wer: deine Athleten, bis zu {0} pro Lauf",
+      "who_roster_event": "Wer: jeder deiner Athleten, jeweils einzeln",
       "where_athlete": "Wo: in deiner Unterhaltung über {0} in der App und im Chat, aus dem du Dravr zuletzt geschrieben hast",
+      "where_roster_event": "Wo: in deiner Unterhaltung über diesen Athleten in der App und im Chat, aus dem du Dravr zuletzt geschrieben hast",
       "reads_note": "Sie liest nur, was jeder Athlet in dem Moment mit dir teilt, in dem sie läuft. Ein Athlet, den sie nicht lesen kann, wird ausgelassen.",
       "refused_athlete_unknown": "Ich finde „{0}“ nicht unter deinen Athleten, also kann ich die nicht einrichten.",
       "refused_athlete_ambiguous": "Mehr als einer deiner Athleten passt zu „{0}“: {1}. Sag mir, wen du meinst.",
@@ -5462,7 +5488,11 @@
       "cycling": "nach jeder Radfahrt, die du synchronisierst",
       "cycling_min": "nach jeder Radfahrt von {0} Minuten oder mehr",
       "swimming": "nach jeder Schwimmeinheit, die du synchronisierst",
-      "swimming_min": "nach jeder Schwimmeinheit von {0} Minuten oder mehr"
+      "swimming_min": "nach jeder Schwimmeinheit von {0} Minuten oder mehr",
+      "any_athlete": "nach jeder synchronisierten Aktivität",
+      "running_athlete": "nach jedem synchronisierten Lauf",
+      "cycling_athlete": "nach jeder synchronisierten Radfahrt",
+      "swimming_athlete": "nach jeder synchronisierten Schwimmeinheit"
     },
     "baseline": {
       "card": {
@@ -5705,6 +5735,8 @@
     "intervalsCloseModalAria": "Dialog zur Intervals.icu-Verbindung schließen",
     "intervalsConnectAction": "Verbinden",
     "intervalsConnectTitle": "Intervals.icu verbinden",
+    "intervalsConnected": "Intervals.icu verbunden.",
+    "intervalsConnectedAs": "Intervals.icu als {{name}} verbunden.",
     "intervalsHideApiKey": "API-Schlüssel ausblenden",
     "intervalsLinkFailed": "Intervals.icu konnte nicht verbunden werden. Prüfe deinen API-Schlüssel und versuche es erneut.",
     "intervalsShowApiKey": "API-Schlüssel anzeigen",
@@ -6334,8 +6366,7 @@
         "publish": "{{name}} vorschlagen",
         "later": "Später",
         "setAside": "Zurückgestellt · der Plan von {{name}} bleibt, wie er ist.",
-        "publishFailed": "An {{name}} wurde nichts gesendet.",
-        "laterFailed": "Der Vorschlag konnte nicht zurückgestellt werden."
+        "publishFailed": "An {{name}} wurde nichts gesendet."
       }
     }
   },

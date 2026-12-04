@@ -1,5 +1,5 @@
 // ABOUTME: What of a stored wellness row the tier gate keeps from the reader: clinical readings and the athlete's daily note
-// ABOUTME: Glucose (T2) under the tier rule; the daily note (T3) never to an outside client, consent or not (carnet#1544)
+// ABOUTME: Glucose (T2) under the tier rule; the daily note (T3) never reaches an outside client (carnet#1544, carnet#1966)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -37,12 +37,13 @@ pub(super) fn withhold_clinical_readings(rows: &mut [StoredHealthMetrics]) {
 
 /// The note the athlete typed into their source's daily log is theirs, a T3
 /// record. An outside client (MCP, A2A, an API key) never reads it,
-/// `sensitive_t3` given or not (JF 2026-11-25, carnet#1544 slice 4b), and
-/// Dravr's own agent, theirs or their coach's, reads it only while the athlete
-/// gives `sensitive_t3` (JF 2026-11-25, "Gate on tier consent"): both by the
-/// tier rule ([`ai_scope::ai_reads_tier`]), each nulled note tallied once. A
-/// human coach's own screen reads what the athlete shares with them, no AI
-/// asked.
+/// `sensitive_t3` given or not (JF 2026-11-25, carnet#1966; no step-up grant
+/// opens T3, carnet#1544 slice 4b), and Dravr's own agent, theirs or their
+/// coach's, reads it only while the athlete gives `sensitive_t3` (JF
+/// 2026-11-25, "Gate on tier consent"): both by the tier rule
+/// ([`ai_scope::ai_reads_tier`]), each nulled note tallied once — as data not
+/// served over this interface outside, as the athlete's choice inside. A human
+/// coach's own screen reads what the athlete shares with them, no AI asked.
 pub(super) fn withhold_daily_notes(rows: &mut [StoredRecoveryMetrics]) {
     if ai_scope::ai_reads_tier(Tier::T3) {
         return;
@@ -88,10 +89,11 @@ mod tests {
     }
 
     /// The notes `rows` keep read over `transport` under consents
-    /// `withheld`, and how many were withheld: tallied once each, as off
-    /// the interface for an outside client and as the athlete's choice for
-    /// Dravr's own agent.
-    async fn read(transport: Transport, withheld: &[&str]) -> (Vec<Option<String>>, usize) {
+    /// `withheld`, and the tally: the athlete's choice, then the interface's.
+    async fn read(
+        transport: Transport,
+        withheld: &[&str],
+    ) -> (Vec<Option<String>>, (usize, usize)) {
         let withheld: BTreeSet<String> = withheld.iter().map(|key| (*key).to_owned()).collect();
         let (notes, tally) = serve_over(
             transport,
@@ -105,7 +107,7 @@ mod tests {
             ),
         )
         .await;
-        (notes, tally.off_interface + tally.sensitive_reduced)
+        (notes, (tally.sensitive_reduced, tally.off_interface))
     }
 
     #[tokio::test]
@@ -114,8 +116,9 @@ mod tests {
             for withheld in [&[SENSITIVE_T3][..], &[][..]] {
                 assert_eq!(
                     read(transport, withheld).await,
-                    (vec![None, None], 1),
-                    "bug: withheld and tallied once per note ({transport:?}, {withheld:?})"
+                    (vec![None, None], (0, 1)),
+                    "bug: withheld and tallied once per note, as the interface's \
+                     ({transport:?}, withheld {withheld:?})"
                 );
             }
         }
@@ -130,13 +133,14 @@ mod tests {
         ] {
             assert_eq!(
                 read(transport, &[SENSITIVE_T3]).await,
-                (vec![None, None], 1),
-                "bug: JF 2026-11-25 holds the agent to the tier consent ({transport:?})"
+                (vec![None, None], (1, 0)),
+                "bug: JF 2026-11-25 holds the agent to the tier consent, as the athlete's \
+                 choice ({transport:?})"
             );
             assert_eq!(
                 read(transport, &[]).await,
-                (vec![Some("legs heavy".to_owned()), None], 0),
-                "given: the agent reads it ({transport:?})"
+                (vec![Some("legs heavy".to_owned()), None], (0, 0)),
+                "bug: given, the agent reads it ({transport:?})"
             );
         }
     }

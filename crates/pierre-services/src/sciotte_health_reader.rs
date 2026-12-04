@@ -431,8 +431,9 @@ impl DailySummaryReader for SciotteServiceReader {
     }
 }
 
-/// Whether `token` is a signed-in session whose connection in `tenant` is
-/// flagged for a reconnect (or revoked).
+/// Whether `user_id`'s `backend` credential, of kind `token_type`, is a
+/// signed-in session whose connection in `tenant` is flagged for a reconnect
+/// (or revoked).
 ///
 /// A sync hands such a session out to no read: it is read again only after a
 /// reconnect or by the throttled retry of the capture sweep and Home
@@ -444,17 +445,19 @@ impl DailySummaryReader for SciotteServiceReader {
 /// A store error when the connections cannot be read.
 pub(crate) async fn session_flagged(
     connections: &dyn ProviderConnectionRepository,
-    token: &UserOAuthToken,
+    user_id: Uuid,
     tenant: TenantId,
+    backend: &str,
+    token_type: &str,
 ) -> EnformeResult<bool> {
-    if token.token_type != TOKEN_TYPE_SESSION {
+    if token_type != TOKEN_TYPE_SESSION {
         return Ok(false);
     }
     let connections = connections
-        .get_for_user(token.user_id, Some(tenant))
+        .get_for_user(user_id, Some(tenant))
         .await
         .map_err(|e| EnformeError::store(format!("Failed to read the connection status: {e}")))?;
-    Ok(connection_needs_reauth(&connections, &token.provider))
+    Ok(connection_needs_reauth(&connections, backend))
 }
 
 /// The session-read error a failed remote read is, by what the service answered.

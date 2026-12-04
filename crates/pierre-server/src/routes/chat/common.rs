@@ -7,13 +7,15 @@
 use std::sync::Arc;
 
 use pierre_auth::auth::AuthResult;
+use pierre_chat_pipeline::SurfaceId;
 use pierre_core::errors::{AppError, ErrorCode};
-use pierre_core::models::{ConversationRecord, TenantId};
+use pierre_core::models::{ConversationRecord, TenantId, CHANNEL_TYPE_API};
 use pierre_database::repositories::SubjectThreads;
 use pierre_providers::ai_scope;
 use pierre_runtime_context::{resolve_tenant, tenant::require, TenantMode};
 use pierre_services::athlete_display_name::fetch_user_display_name;
 use pierre_services::coached_athlete::CoachedAthleteRefusal;
+use pierre_tool_runtime::derived_content;
 use pierre_tool_runtime::implementations::plan_scope;
 use serde_json::json;
 use uuid::Uuid;
@@ -101,15 +103,97 @@ pub(super) async fn refuse_unshared_subject(
     }
 }
 
-/// [`refuse_unshared_subject`] for a route that holds only the
-/// conversation's id: read for an outside client only. A conversation the
-/// caller does not take part in is left to the route's own 404.
+/// Whether an outside credential held by `caller` may read or post on a
+/// thread stamped `channel_type` and owned by `owner`.
+///
+/// Only on one an API key opened itself, for its holder alone (carnet#1966):
+/// stamped `api`, owned by the caller, and not `shared` (bound to a group or
+/// to a coached athlete). A participant another user's key added is no
+/// holder of that key, so their own key is refused the thread.
+pub(super) fn outside_credential_may_use(
+    channel_type: &str,
+    shared: bool,
+    owner: &str,
+    caller: Uuid,
+) -> bool {
+    channel_type == CHANNEL_TYPE_API && !shared && owner == caller.to_string()
+}
+
+/// Refuse an outside client (an API key) every thread it did not open itself
+/// (carnet#1966).
+///
+/// The agent's memory (T3: facts, playbooks, medical, north star, the
+/// dossier, the commitments it recorded) never reaches an outside app, even
+/// with `sensitive_t3` given. A thread opened in the app, a group's room or a
+/// coach's thread about an athlete holds replies an in-app turn built from
+/// that memory, stamped for any transport; served to the key, replayed into
+/// its turn's prompt or compacted into a summary that turn reads, they would
+/// carry it out. So an outside credential is confined to threads it opened
+/// itself, as an A2A agent is to its own (`is_a2a_thread`), and refused every
+/// other. Dravr's own apps read such a thread but never post on it
+/// ([`refuse_outside_owned_thread`]). Asked after
+/// [`refuse_unshared_subject`], so a thread about a member who stopped
+/// sharing still answers as one that does not exist. A no-op on Dravr's own
+/// surfaces.
 ///
 /// # Errors
 ///
-/// As [`refuse_unshared_subject`], and the repository error when the
-/// conversation cannot be read.
-pub(crate) async fn refuse_unshared_subject_by_id(
+/// [`ErrorCode::UnavailableOverTransport`] for a thread the outside client
+/// did not open, in the words a thread withheld from it gets.
+pub(super) fn refuse_foreign_thread(
+    auth: &AuthResult,
+    conv: &ConversationRecord,
+) -> Result<(), AppError> {
+    let shared = conv.group_id.is_some() || conv.subject().is_some();
+    if !served_outside(auth)
+        || outside_credential_may_use(&conv.channel_type, shared, &conv.user_id, auth.user_id)
+    {
+        return Ok(());
+    }
+    Err(derived_content::withheld_thread_refusal())
+}
+
+/// Refuse Dravr's own apps a post on a thread an outside credential owns: one
+/// an API key opened (`api`) or an A2A agent's (`a2a`) (carnet#1966).
+///
+/// Such a thread is read-only in the app. A turn the app ran there would
+/// build its reply from the agent's memory (T3), store it in a thread the
+/// outside app reads, and replay it into that app's next turn: the memory
+/// would reach it. The athlete starts a new conversation in Dravr instead. A
+/// no-op for an outside caller, which [`refuse_foreign_thread`] confines.
+///
+/// # Errors
+///
+/// [`ErrorCode::UnavailableOverTransport`], with `details.reason`
+/// `outside_app_thread`, for a first-party post on such a thread.
+pub(super) fn refuse_outside_owned_thread(
+    auth: &AuthResult,
+    conv: &ConversationRecord,
+) -> Result<(), AppError> {
+    let outside_owned =
+        conv.channel_type == CHANNEL_TYPE_API || conv.channel_type == SurfaceId::A2a.wire_channel();
+    if served_outside(auth) || !outside_owned {
+        return Ok(());
+    }
+    Err(refusal(
+        ErrorCode::UnavailableOverTransport,
+        "outside_app_thread",
+        "This conversation belongs to an outside app. Start a new conversation in Dravr to \
+         talk with your agent.",
+    ))
+}
+
+/// [`refuse_unshared_subject`] then [`refuse_foreign_thread`] for a route
+/// that holds only the conversation's id: read for an outside client only.
+///
+/// A conversation the caller does not take part in is left to the route's
+/// own 404.
+///
+/// # Errors
+///
+/// As [`refuse_unshared_subject`] and [`refuse_foreign_thread`], and the
+/// repository error when the conversation cannot be read.
+pub(crate) async fn refuse_unserved_thread_by_id(
     resources: &ServerContext,
     auth: &AuthResult,
     conversation_id: &str,
@@ -125,7 +209,10 @@ pub(crate) async fn refuse_unshared_subject_by_id(
         .get_conversation(conversation_id, &auth.user_id.to_string(), tenant_id)
         .await?;
     match conv {
-        Some(conv) => refuse_unshared_subject(resources, auth, &conv).await,
+        Some(conv) => {
+            refuse_unshared_subject(resources, auth, &conv).await?;
+            refuse_foreign_thread(auth, &conv)
+        }
         None => Ok(()),
     }
 }
@@ -218,7 +305,9 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::refuse_external_coach_write;
+    use pierre_core::models::{CHANNEL_TYPE_API, CHANNEL_TYPE_MOBILE, CHANNEL_TYPE_WEB};
+
+    use super::{outside_credential_may_use, refuse_external_coach_write};
 
     /// What a coach writes of a coached athlete from a chat route.
     const OBJECTS: [&str; 2] = ["plan", "thresholds"];
@@ -276,5 +365,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// carnet#1966: an outside credential uses only a thread an API key
+    /// opened, and only while no one else reads it.
+    #[test]
+    fn an_outside_credential_uses_only_a_thread_an_api_key_opened_for_its_holder() {
+        let holder = Uuid::new_v4();
+        let owner = holder.to_string();
+        assert!(
+            outside_credential_may_use(CHANNEL_TYPE_API, false, &owner, holder),
+            "bug: the key is refused the thread it opened itself"
+        );
+        for channel in [CHANNEL_TYPE_WEB, CHANNEL_TYPE_MOBILE, "a2a", "telegram", ""] {
+            assert!(
+                !outside_credential_may_use(channel, false, &owner, holder),
+                "bug: an outside credential uses a {channel:?} thread it did not open"
+            );
+        }
+        assert!(
+            !outside_credential_may_use(CHANNEL_TYPE_API, true, &owner, holder),
+            "bug: an outside credential uses a room or a coach's athlete thread"
+        );
+    }
+
+    /// carnet#1966: a participant another user's key added to that key's
+    /// thread is no holder of it: their own key is refused the thread.
+    #[test]
+    fn an_outside_credential_is_refused_an_api_thread_another_user_owns() {
+        let owner = Uuid::new_v4().to_string();
+        let participant = Uuid::new_v4();
+        assert!(
+            !outside_credential_may_use(CHANNEL_TYPE_API, false, &owner, participant),
+            "bug: a participant's key uses an API-key thread another user opened"
+        );
+        assert!(
+            !outside_credential_may_use(CHANNEL_TYPE_API, false, "", participant),
+            "bug: a thread with no owner on record is served to an outside credential"
+        );
     }
 }

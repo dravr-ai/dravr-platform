@@ -8,17 +8,20 @@
 //!
 //! An outside AI client — MCP, A2A, an API key — never reads the athlete's
 //! notes and their agent's memory: T3 never goes to an outside client,
-//! `sensitive_t3` given or not (JF 2026-11-25, closing JF
+//! `sensitive_t3` given or not (JF 2026-11-25, carnet#1966, closing JF
 //! 2026-11-20's "Gate for third parties" path). The memory tools declare the
 //! `RestrictedNotes` stream (T3) in their [`ToolData`](crate::tool_data::ToolData),
 //! so a call to a tool any of whose declared streams
 //! ([`ToolData::streams`](crate::tool_data::ToolData::streams)) is unreadable is
 //! refused here before its body reads or writes anything, by the one tier rule
 //! ([`ai_scope::tier_readable_in`]): a T3 tool never, a T2 tool only through a
-//! step-up child that opens its T2 stream (slice 4b). A write tool
-//! declaring the stream is held to it alike. Dravr's own agent is not gated
-//! here but in the tools' bodies, by the same rule
-//! ([`ai_scope::ai_reads_tier`], JF 2026-11-25, "Gate on tier consent"): it
+//! step-up child that opens its T2 stream, the grant carrying details
+//! (carnet#1544 slice 4b); without one, T2 stays refused outside. A write
+//! tool declaring the stream is held to it alike. Dravr's own agent and the
+//! human coach are not gated here — on Dravr's own surfaces the agent keeps
+//! calling its memory tools (E3, directive 2) — but in the tools' bodies,
+//! by the same rule ([`ai_scope::ai_reads_tier`], JF 2026-11-25, "Gate on
+//! tier consent"): it
 //! still calls a memory tool without the consent, and the result holds what
 //! the athlete lets it read with the withheld note for the rest, so a tool
 //! reading training beside memory (`export_dossier`) keeps the training, and
@@ -201,7 +204,7 @@ mod tests {
                 assert_eq!(
                     (tally.sensitive_reduced, tally.off_interface),
                     (0, 1),
-                    "tallied once, as the interface's ceiling ({transport:?}): {tally:?}"
+                    "bug: tallied once, as the interface's ceiling ({transport:?}): {tally:?}"
                 );
             }
         }

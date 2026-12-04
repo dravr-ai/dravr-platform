@@ -14,13 +14,15 @@
 //! awaits [`publish_channel_menus`] once, before it binds, with the
 //! [`ChannelMenuTargets`] its configuration names, and nothing else does.
 
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dravr_canot::commands::CommandDefinition;
+use dravr_canot::commands::{CommandDefinition, CommandRegistry};
 use futures_util::FutureExt;
+use pierre_commands::requires_argument;
 use pierre_config::environment::ChannelCredentials;
 use pierre_core::models::SUPPORTED_LOCALES;
 use pierre_services::messenger_persistent_menu::{publish_messenger_menu, MessengerPage};
@@ -114,6 +116,41 @@ async fn publish_within(publish: impl Future<Output = ()>, budget: Duration) -> 
     }
 }
 
+/// The entries of Messenger's persistent menu: the plain DM list less every
+/// command that needs a value typed after it.
+///
+/// A menu row sends the bare command, which such a command cannot complete
+/// (`/timezone` answers with its usage, `/deleteaccount` asks for the email
+/// to type back), while each row costs one of the twenty Meta allows.
+/// `/help` lists every command, those included, with its arguments. `arg_specs` maps a command's name to its argument
+/// signature (`CommandCatalog::arg_specs`); `None`, a build with no
+/// catalogue, keeps every entry.
+#[must_use]
+fn messenger_menu_commands(
+    registry: &CommandRegistry,
+    arg_specs: Option<&HashMap<String, String>>,
+) -> Vec<(String, String)> {
+    let needs_argument = |name: &str| {
+        arg_specs
+            .and_then(|specs| specs.get(name))
+            .is_some_and(|signature| requires_argument(signature))
+    };
+    // The rows come from the menu's own build (one token per command, an
+    // alias standing in for a multi-word one); this only removes some. Each
+    // row's token is matched to its command through the same build.
+    let untappable: HashSet<String> = registry
+        .bot_command_list_described(|definition| definition.name.clone())
+        .into_iter()
+        .filter(|(_, name)| needs_argument(name))
+        .map(|(token, _)| token)
+        .collect();
+    registry
+        .bot_command_list()
+        .into_iter()
+        .filter(|(token, _)| !untappable.contains(token))
+        .collect()
+}
+
 /// The publish of the catalogue `resources` dispatches to `targets`: every
 /// call, in order, made when the future returned is run.
 ///
@@ -169,8 +206,10 @@ pub fn channel_menu_publish(
         CommandScope::AllGroupChats,
         None,
     ));
-    // Messenger's menu is the plain DM list in the frontmatter's language.
-    let messenger_commands = registry.bot_command_list();
+    // Messenger's menu is the plain DM list in the frontmatter's language,
+    // less the commands a tap cannot run.
+    let messenger_commands =
+        messenger_menu_commands(registry, resources.common.command_arg_specs.as_deref());
     // The bot's description — the empty chat's text and the profile's
     // one-line pitch — in the same languages as the menu (carnet#829).
     let descriptions = telegram_description_calls(&strings, &SUPPORTED_LOCALES);
@@ -209,8 +248,79 @@ pub fn channel_menu_publish(
 #[cfg(test)]
 mod tests {
     use std::future;
+    use std::path::Path;
+
+    use pierre_commands::load_command_catalog;
 
     use super::*;
+
+    /// The repository's `commands/` catalogue: its registry and the argument
+    /// signature of each command that takes arguments.
+    fn catalogue() -> (CommandRegistry, HashMap<String, String>) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../commands");
+        let catalog = load_command_catalog(&root);
+        assert!(
+            catalog.definitions.len() > 10,
+            "the commands/ catalogue should have loaded from {}",
+            root.display()
+        );
+        let mut registry = CommandRegistry::new();
+        for definition in catalog.definitions {
+            registry.register(definition);
+        }
+        (registry, catalog.arg_specs)
+    }
+
+    #[test]
+    fn the_messenger_menu_is_every_command_a_tap_can_run() {
+        let (registry, arg_specs) = catalogue();
+        let tokens: Vec<String> = messenger_menu_commands(&registry, Some(&arg_specs))
+            .into_iter()
+            .map(|(token, _)| token)
+            .collect();
+
+        for left_out in ["timezone", "language", "confirm", "deny", "deleteaccount"] {
+            assert!(
+                !tokens.iter().any(|t| t == left_out),
+                "/{left_out} needs a value after it, so a bare tap cannot complete it: {tokens:?}"
+            );
+        }
+        for kept in ["help", "plan", "discover", "pillars", "gs"] {
+            assert!(
+                tokens.iter().any(|t| t == kept),
+                "/{kept} takes only optional arguments or none, so it belongs in the menu: {tokens:?}"
+            );
+        }
+        // Every row of the plain list that is left out is a command whose
+        // signature requires a value.
+        for (token, _) in registry.bot_command_list() {
+            if tokens.contains(&token) {
+                continue;
+            }
+            let trigger = format!("/{token}");
+            assert!(
+                registry.all_commands().iter().any(|d| {
+                    (d.command == trigger || d.aliases.contains(&trigger))
+                        && arg_specs.get(&d.name).is_some_and(|s| requires_argument(s))
+                }),
+                "{trigger} is missing from the menu but takes no required argument: {tokens:?}"
+            );
+        }
+        assert!(
+            tokens.len() <= 20,
+            "every command a tap can run fits Meta's 20 rows, so none is lost to the cap: {tokens:?}"
+        );
+    }
+
+    #[test]
+    fn a_build_with_no_argument_signatures_keeps_every_row() {
+        let (registry, _) = catalogue();
+        assert_eq!(
+            messenger_menu_commands(&registry, None),
+            registry.bot_command_list(),
+            "with no signatures nothing is known to need a value, so nothing is dropped"
+        );
+    }
 
     #[tokio::test]
     async fn a_publish_that_finishes_within_its_budget_is_reported_done() {

@@ -6,7 +6,7 @@
 # Copyright (c) 2026 dravr.ai
 #
 # Why: dev deploys by digest, so nothing on a serving image tells the registry
-# cleanup policy (infra/artifacts) to spare it. Its recent-versions floor keeps
+# cleanup policy (dravr-chantier infra/artifacts) to spare it. Its recent-versions floor keeps
 # two VERSIONS per package and every push writes three (the OCI index carrying
 # the tags, its linux/amd64 manifest and an attestation), so the floor holds less
 # than one build, and delete-superseded reaps any version past the stale window
@@ -37,7 +37,7 @@
 # `gcloud artifacts docker tags add` deletes a tag that already exists and
 # re-creates it on the given digest, which makes every write here safe to repeat
 # (and is why the publisher holds artifactregistry.tags.delete,
-# infra/artifacts/main.tf).
+# dravr-chantier infra/artifacts/main.tf).
 #
 # "Previous" is the previous digest a deploy tail shipped. A rollback by hand
 # (`gcloud run services update --image`) moves neither tag, so the deploy after

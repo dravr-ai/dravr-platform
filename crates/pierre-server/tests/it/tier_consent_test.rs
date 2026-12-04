@@ -4,10 +4,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! Owl phase 5, slice 1 (carnet#1544). Self-measured glucose is a T2 record,
-//! and J2 ("Gate the coach too") holds every T2 read to the athlete's own
-//! consent class `sensitive_t2`, given and withdrawn through
-//! `/api/providers/sensitive_t2/ai-consent` like WHOOP's authorization:
+//! Owl phase 5, slice 1 (carnet#1544).
+//!
+//! Self-measured glucose is a T2 record, and J2 ("Gate the coach too") holds
+//! every T2 read to the athlete's own consent class `sensitive_t2`, given and
+//! withdrawn through `/api/providers/sensitive_t2/ai-consent` like WHOOP's
+//! authorization:
 //!
 //! - the athlete's in-app agent reads their glucose only while it is given,
 //!   and is told why when it is not (`sensitive_tier`);
@@ -20,11 +22,13 @@
 //!   back what PUT and DELETE set. Export carries the new columns.
 //!
 //! Slice 1b (JF 2026-11-20, "Gate for third parties") added `sensitive_t3`
-//! for outside clients; slice 4b (JF 2026-11-25) closes it: T3 never
-//! goes to an outside client, so the memory tools, which declare the T3
-//! `RestrictedNotes` stream, and the athlete's daily note stay off MCP
-//! whatever the athlete gave. JF 2026-11-25 ("Gate on tier consent") holds
-//! Dravr's own agent, the athlete's and their coach's, to the athlete's
+//! for outside clients; slice 4b and JF 2026-11-25 ("Owl: never",
+//! carnet#1966) close it: T3 never goes to an outside client, so the memory
+//! tools, which declare the T3 `RestrictedNotes` stream, and the athlete's
+//! daily note stay off MCP whatever the athlete gave. T2 stays off an outside
+//! client whatever the athlete gave, unless a step-up child grant opens its
+//! stream (slice 4b). JF 2026-11-25 ("Gate on tier consent") holds Dravr's
+//! own agent, the athlete's and their coach's, to the athlete's
 //! `sensitive_t3`; the coach's own screen is unchanged. Its prompt paths are
 //! `agent_tier_consent_test`'s.
 //!
@@ -462,9 +466,11 @@ async fn the_export_carries_the_coach_health_records_flag() {
 }
 
 /// `user` gives `sensitive_t3`, so Dravr's own agent reads their notes and
-/// their agent's memory, while an outside client (MCP, A2A, an API key) still
-/// never does, T3 never going outside: the setup of every suite that reads
-/// the memory through a model (carnet#1544, slices 1b and 4b).
+/// their agent's memory, while an outside client (MCP, A2A, an API key) is
+/// still never served them under it: T3 never goes outside (JF 2026-11-25,
+/// carnet#1966). The setup of every suite that reads the memory through a
+/// model, and of every suite proving a memory tool stays off an outside
+/// client even with the consent given (carnet#1544, slices 1b and 4b).
 pub(crate) async fn allow_memory_to_ai(repos: &RepositoryRegistry, tenant: Uuid, user: Uuid) {
     grant_consent(
         repos,
@@ -526,6 +532,29 @@ fn tier_refused(response: &UniversalResponse) -> bool {
         && !result.to_string().contains(REMEMBERED)
 }
 
+/// Whether `response` counts its refusal once as data this interface does not
+/// serve, the note the executor attaches beside the result
+/// (`ai_view::withhold_from_caller`, `UNAVAILABLE_HERE_KEY`) from the tier
+/// gate's tally (`tier_gate::gated` → `ai_scope::withhold_tier`): one record
+/// no source serves here (`Withheld::interface_note`), never the athlete's
+/// choice — the integration twin of `tier_gate`'s
+/// `an_outside_client_never_calls_a_t3_tool_even_under_sensitive_t3`.
+fn counted_off_interface(response: &UniversalResponse) -> bool {
+    let note = &response
+        .result
+        .as_ref()
+        .expect("a refusal carries a result")["_unavailable_over_this_interface"];
+    note["items_unavailable"] == 1
+        && note["reason"] == "not_available_over_this_interface"
+        && note["available_sources"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        && response
+            .result
+            .as_ref()
+            .is_some_and(|result| result.get("_withheld").is_none())
+}
+
 #[tokio::test]
 async fn an_mcp_client_never_reads_memory_or_the_dossier_even_under_sensitive_t3() {
     let f = world().await;
@@ -569,6 +598,12 @@ async fn an_mcp_client_never_reads_memory_or_the_dossier_even_under_sensitive_t3
             tier_refused(&refused),
             "bug: sensitive_t3 opened {tool} to MCP: {:?} {:?}",
             refused.error,
+            refused.result
+        );
+        assert!(
+            counted_off_interface(&refused),
+            "bug: {tool}'s refusal is counted once under the interface's ceiling, not as \
+             the athlete's choice: {:?}",
             refused.result
         );
     }
@@ -755,6 +790,10 @@ async fn the_daily_note_never_reaches_an_mcp_client_even_under_sensitive_t3() {
         mentions(&withheld, "61.5"),
         "the rest of the morning is served: {withheld}"
     );
+    assert!(
+        withheld.get("_unavailable_over_this_interface").is_some(),
+        "bug: over MCP the cause is the interface, not the athlete's choice: {withheld}"
+    );
 
     // The coach's own AI client reads the athlete under the athlete's
     // consents: no note either.
@@ -778,7 +817,7 @@ async fn the_daily_note_never_reaches_an_mcp_client_even_under_sensitive_t3() {
     );
 
     // sensitive_t3 given: still never outside, for the athlete's client or
-    // the coach's (JF 2026-11-25).
+    // the coach's (JF 2026-11-25, "Owl: never", carnet#1966).
     athlete_sets(&f, SENSITIVE_T3, true).await;
     let given = ok(
         recovery_over_mcp(&f, f.athlete, json!({})).await,

@@ -89,12 +89,22 @@ async fn catalogue_covers_every_surface() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn the_in_app_rows_are_identical_and_complete() -> Result<(), Box<dyn Error>> {
+async fn the_in_app_rows_differ_only_by_the_consent_switch() -> Result<(), Box<dyn Error>> {
     let body = catalogue().await?;
     let web = surface(&body, "web_chat");
     let mobile = surface(&body, "mobile_chat");
 
-    assert_eq!(blocks(web), blocks(mobile));
+    // The phone app does not draw the AI consent switch yet (carnet#1968,
+    // carnet#1955); every other block both apps draw alike.
+    let web_without_switch: Vec<String> = blocks(web)
+        .into_iter()
+        .filter(|kind| kind != "ai_consent")
+        .collect();
+    assert_eq!(
+        web_without_switch,
+        blocks(mobile),
+        "bug: the published in-app rows differ in a block other than the consent switch"
+    );
     assert_eq!(
         blocks(web),
         vec![
@@ -102,6 +112,7 @@ async fn the_in_app_rows_are_identical_and_complete() -> Result<(), Box<dyn Erro
             "activity_list",
             "workout_plan",
             "envelope_notice",
+            "ai_consent",
             "scene",
             "verdicts",
             "reconnect",
@@ -158,7 +169,7 @@ async fn block_kinds_and_screens_are_published_whole() -> Result<(), Box<dyn Err
         .iter()
         .map(|kind| kind.as_str().expect("kind is a string"))
         .collect();
-    assert_eq!(kinds.len(), 10);
+    assert_eq!(kinds.len(), 11);
     assert!(kinds.contains(&"prose"));
     assert!(kinds.contains(&"scene_image"));
 
@@ -214,7 +225,7 @@ async fn the_body_matches_the_response_type_field_for_field() -> Result<(), Box<
     // valid JSON that the free-form assertions above could be written around.
     let typed: SurfaceCapabilitiesResponse = serde_json::from_slice(&catalogue_bytes().await?)?;
     assert_eq!(typed.surfaces.len(), 7);
-    assert_eq!(typed.block_kinds.len(), 10);
+    assert_eq!(typed.block_kinds.len(), 11);
     assert_eq!(
         typed.notification_screens.len(),
         NotificationScreen::all().len()
@@ -225,7 +236,7 @@ async fn the_body_matches_the_response_type_field_for_field() -> Result<(), Box<
         .iter()
         .find(|row| row.id == "web_chat")
         .expect("the web row survives the round trip");
-    assert_eq!(web.blocks.len(), 9);
+    assert_eq!(web.blocks.len(), 10);
     assert_eq!(web.max_reply_chars, None);
     assert!(web.interactive);
     Ok(())

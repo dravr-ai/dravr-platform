@@ -46,9 +46,10 @@ use tracing::{info, warn};
 
 use pierre_core::models::TenantId;
 use pierre_llm::ChatMessage;
+use pierre_tool_runtime::consent_offers::{consent_offers_in_payload, ConsentOffers};
 use pierre_tool_runtime::context::{DispatchOrigin, DISPATCH_ORIGIN};
 use pierre_tool_runtime::protocol::{UniversalExecutor, UniversalResponse};
-use pierre_tool_runtime::tool_results::{athlete_notes, served_without_notes};
+use pierre_tool_runtime::tool_results::{athlete_notes, served_without_notes, withheld_note};
 
 use super::platform_markers::defang_athlete_text;
 
@@ -313,6 +314,26 @@ pub struct PrefetchedWindow {
     pub served: bool,
 }
 
+/// What a prefetch put in front of the model.
+#[derive(Debug, Default)]
+pub struct PrefetchGrounding {
+    /// A served, non-empty window reached the prompt: the caller records it
+    /// as a [`PREFETCH_TOOL`] run.
+    pub served: bool,
+    /// The AI consents the injected window's withheld note offers as
+    /// switches under the reply (carnet#1968). None when nothing was injected:
+    /// the model was told of no switch.
+    pub consent_offers: ConsentOffers,
+}
+
+/// The AI consents an injected window's withheld note offers as switches.
+fn window_consent_offers(content: &str) -> ConsentOffers {
+    serde_json::from_str::<serde_json::Value>(content).map_or_else(
+        |_| ConsentOffers::default(),
+        |value| consent_offers_in_payload(&value),
+    )
+}
+
 /// Pre-fetch activity data based on structured `DataRequirements`.
 ///
 /// Calls `get_activities` deterministically with exact parameters from the
@@ -367,11 +388,11 @@ pub async fn prefetch_activity_context(
 /// Without `data_requirements`, the startup query is injected as-is for
 /// the LLM to interpret (tool-calling fallback).
 ///
-/// Returns `true` when a served, non-empty activity window reached the prompt
-/// — the caller records that as a [`PREFETCH_TOOL`] run so provenance checks
-/// can see the platform's own fetch. A startup query alone grounds nothing and
-/// returns `false`, as does an empty window or a refused read (which is still
-/// injected).
+/// Its `served` is set when a served, non-empty activity window reached the
+/// prompt — the caller records that as a [`PREFETCH_TOOL`] run so provenance
+/// checks can see the platform's own fetch. A startup query alone grounds
+/// nothing, as does an empty window or a refused read (which is still
+/// injected). An injected window's consent switches ride along.
 pub async fn inject_startup_context(
     executor: &Arc<UniversalExecutor>,
     llm_messages: &mut Vec<ChatMessage>,
@@ -380,16 +401,16 @@ pub async fn inject_startup_context(
     user_id: &str,
     tenant_id: TenantId,
     guided_flow_active: bool,
-) -> bool {
+) -> PrefetchGrounding {
     let Some((startup_query, data_reqs)) =
         get_startup_context_if_applicable(turn_history_len(history), agent_ctx, guided_flow_active)
     else {
-        return false;
+        return PrefetchGrounding::default();
     };
 
-    // Set only when a served, non-empty window reached the prompt. An empty
+    // Served only when a served, non-empty window reached the prompt. An empty
     // window injects nothing, and a refused read is shown but grounds nothing.
-    let mut prefetched = false;
+    let mut grounding = PrefetchGrounding::default();
 
     if let Some(data_reqs) = &data_reqs {
         // Full context assembly: pre-fetch activity data deterministically.
@@ -419,7 +440,10 @@ pub async fn inject_startup_context(
                 // injection exists to remove. Index 1 keeps it directly after
                 // the system prompt and before the athlete's turn.
                 llm_messages.insert(1, ChatMessage::user(&context_msg));
-                prefetched = window.served;
+                grounding = PrefetchGrounding {
+                    served: window.served,
+                    consent_offers: window_consent_offers(&window.content),
+                };
             }
         }
 
@@ -435,7 +459,7 @@ pub async fn inject_startup_context(
         insert_startup_query(llm_messages, 1, query);
     }
 
-    prefetched
+    grounding
 }
 
 /// Whether a later turn should re-ground the model in fresh activity data.
@@ -515,7 +539,8 @@ pub fn should_refresh_activity_context(
 ///
 /// A window served without one of the athlete's connections says so in a
 /// sidecar beside the list, and its note follows the list here: kept to the
-/// prose alone, that window reached the model as if it were complete.
+/// prose alone, that window reached the model as if it were complete. So does
+/// the note of recordings the AI rules held back (carnet#1968).
 ///
 /// Falls back to the raw payload whenever the list is absent or empty, so a
 /// response shape this does not recognise still reaches the model intact.
@@ -546,6 +571,10 @@ fn injectable_activity_text(raw: &str) -> Cow<'_, str> {
             {
                 text.push_str("\n\n");
                 text.push_str(note);
+            }
+            if let Some(note) = withheld_note(&value) {
+                text.push_str("\n\n");
+                text.push_str(&note);
             }
             // What the athlete wrote on these sessions, fenced: the
             // athlete-visible list never carries it, so it rides here.
@@ -683,13 +712,14 @@ pub fn inject_activity_refresh(
 /// block is then safe from summarization, and the insertion cannot desync the
 /// `source_ids`/`llm_messages` parallel vectors that compaction consumes.
 ///
-/// Returns `true` when a served refreshed window reached the prompt, which the
-/// caller records as a [`PREFETCH_TOOL`] run — same provenance contract as
-/// [`inject_startup_context`]. A refused read is injected but returns `false`.
+/// Its `served` is set when a served refreshed window reached the prompt,
+/// which the caller records as a [`PREFETCH_TOOL`] run — same provenance
+/// contract as [`inject_startup_context`]. A refused read is injected but not
+/// served. An injected window's consent switches ride along.
 pub async fn maybe_refresh_activity_context(
     inputs: ActivityRefreshInputs<'_>,
     llm_messages: &mut Vec<ChatMessage>,
-) -> bool {
+) -> PrefetchGrounding {
     let ActivityRefreshInputs {
         executor,
         history,
@@ -699,7 +729,7 @@ pub async fn maybe_refresh_activity_context(
         guided_flow_active,
     } = inputs;
     if !should_refresh_activity_context(turn_history_len(history), agent_ctx, guided_flow_active) {
-        return false;
+        return PrefetchGrounding::default();
     }
 
     // The gate above guaranteed a window: either the bound agent's declared one
@@ -712,7 +742,7 @@ pub async fn maybe_refresh_activity_context(
 
     let Some(window) = prefetch_activity_context(executor, user_id, tenant_id, &data_reqs).await
     else {
-        return false;
+        return PrefetchGrounding::default();
     };
 
     // Propagate rather than assume: an empty window injects nothing, so it
@@ -722,7 +752,13 @@ pub async fn maybe_refresh_activity_context(
         .activities
         .as_ref()
         .map_or_default(|req| window_scope_note(req, Timestamp::now()));
-    inject_activity_refresh(llm_messages, &window.content, &scope_note) && window.served
+    if !inject_activity_refresh(llm_messages, &window.content, &scope_note) {
+        return PrefetchGrounding::default();
+    }
+    PrefetchGrounding {
+        served: window.served,
+        consent_offers: window_consent_offers(&window.content),
+    }
 }
 
 /// Read-only inputs for [`maybe_refresh_activity_context`], bundled so the
@@ -821,6 +857,45 @@ mod tests {
         assert!(
             !prefetched_window(&response(true, None)).served,
             "a read that carried nothing grounds nothing"
+        );
+    }
+
+    /// A pre-loaded window the AI rules held recordings back from tells the
+    /// model so, beside the list, and offers the switch its note names: the
+    /// turn's reply draws it (carnet#1968).
+    #[test]
+    fn a_withheld_window_tells_the_model_and_offers_the_switch() {
+        use pierre_core::ai_policy::{ConsentPointer, Withheld};
+        use pierre_core::models::AiConsentOffer;
+
+        let mut held = Withheld::for_missing_consent("garmin");
+        held.relayed_through.insert("strava".to_owned());
+        let note = held.to_note(ConsentPointer::SwitchInReply {
+            settings_link: None,
+        });
+        let content = serde_json::json!({
+            "activity_list": "1. [ride] Tempo - 2026-12-01",
+            "_withheld": note,
+        })
+        .to_string();
+
+        let text = injectable_activity_text(&content);
+        assert!(
+            text.starts_with("1. [ride] Tempo - 2026-12-01")
+                && text.contains(note["note"].as_str().expect("a note")),
+            "bug: the window reached the model as if nothing were held back: {text}"
+        );
+        assert_eq!(
+            window_consent_offers(&content).into_offers(),
+            [AiConsentOffer {
+                provider: "garmin".to_owned(),
+                relayed_through: vec!["strava".to_owned()],
+            }],
+            "bug: the switch the note names must reach the reply"
+        );
+        assert!(
+            window_consent_offers(r#"{"activity_list":"1. [ride] Tempo"}"#).is_empty(),
+            "bug: a window nothing was held back from offers no switch"
         );
     }
 

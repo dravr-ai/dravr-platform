@@ -20,6 +20,7 @@
 use pierre_chat_pipeline::{
     NoticeKind, QuotaState, ReplyBlock, TurnAction, TurnEnvelope, TurnTelemetry,
 };
+use pierre_core::models::AiConsentOffer;
 use pierre_database::database::MessageRecord;
 use pierre_services::plan_card::PlanCardDraft;
 use pierre_tool_runtime::turn_step;
@@ -157,7 +158,7 @@ pub enum ReplyBlockResponse {
         display_name: String,
         /// One-time authorization URL.
         url: String,
-        /// Localized sentence explaining why.
+        /// Localized sentence explaining why; empty when the prose says it.
         text: String,
     },
     /// What the envelope check found on this turn's sessions, in the
@@ -167,6 +168,13 @@ pub enum ReplyBlockResponse {
         heading: String,
         /// One line per session.
         lines: Vec<String>,
+    },
+    /// The AI consents the turn's reads held data back for, each a switch
+    /// the athlete turns on under the reply (carnet#1968).
+    AiConsent {
+        /// One switch per consent: its key and the relays its held
+        /// recordings came through.
+        consents: Vec<AiConsentOffer>,
     },
     /// A platform notice about the turn.
     Notice {
@@ -295,6 +303,7 @@ pub(super) fn message_response(record: MessageRecord) -> MessageResponse {
         finish_reason: record.finish_reason,
         actions: None,
         envelope_notice: None,
+        ai_consent: None,
         channel_type: record.channel_type,
         quote: None,
         check_in: None,
@@ -369,6 +378,7 @@ fn reply_block(
         ReplyBlock::EnvelopeNotice { heading, lines } => {
             ReplyBlockResponse::EnvelopeNotice { heading, lines }
         }
+        ReplyBlock::AiConsent { consents } => ReplyBlockResponse::AiConsent { consents },
         ReplyBlock::Notice { kind } => ReplyBlockResponse::Notice {
             notice: notice_response(kind),
         },

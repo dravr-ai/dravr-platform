@@ -85,6 +85,10 @@ pub fn register_builtin_tools(registry: &mut ToolRegistry) {
     #[cfg(feature = "tools-groups")]
     register_group_tools(registry);
 
+    // Routine tools for an AI tool connected from outside Dravr (never chat-callable)
+    #[cfg(feature = "tools-groups")]
+    register_routine_tools(registry);
+
     // Configuration tools
     #[cfg(feature = "tools-config")]
     register_config_tools(registry);
@@ -470,6 +474,23 @@ fn register_group_tools(registry: &mut ToolRegistry) {
         "Registered group tools (registry now has {} tools)",
         registry.len()
     );
+}
+
+/// Register the routine tools an AI tool connected from outside Dravr calls
+/// (carnet#1794): list, pause or resume, delete, and what the routines did.
+///
+/// Category `routines`, which is not chat-callable: in Dravr's own
+/// conversation a routine is set up and changed through its card, and the
+/// chat catalogue has no room for four more declarations. Behind
+/// `tools-groups` because the findings read the coach roster.
+#[cfg(feature = "tools-groups")]
+fn register_routine_tools(registry: &mut ToolRegistry) {
+    use pierre_tool_runtime::implementations::routines::create_routine_tools;
+    use std::sync::Arc;
+
+    for tool in create_routine_tools() {
+        registry.register_with_category(Arc::from(tool), "routines");
+    }
 }
 
 /// Register configuration tools

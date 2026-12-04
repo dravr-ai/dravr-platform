@@ -1,5 +1,5 @@
 // ABOUTME: GET /api/chat/groups/{group_id}/transcript — the shared room view of a coaching group, paged back by cursor
-// ABOUTME: Membership-gated; a withheld entry keeps its place without its words or author; roster visible, save unshared members to the coach's outside client
+// ABOUTME: Membership-gated; a withheld entry keeps its place without its words or author; roster visible; refused to an outside client (carnet#1966)
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -15,11 +15,12 @@
 //! enforces. An entry that rule withholds still comes back, as a placeholder
 //! with neither words nor author, so a reader sees that something was said
 //! rather than a silent gap. The roster, by contrast, lists every active
-//! member, consented or not, save to an outside client acting for the
-//! group's coach, which is never told of a member who stopped sharing with
-//! the coach.
+//! member, consented or not.
+//!
+//! An outside client (an API key) is refused the room outright (carnet#1966).
+//! A room is no thread the key opened, and the replies in it were built from
+//! the members' memory (T3), which never reaches an outside app.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::{
@@ -31,16 +32,12 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::mcp::resources::ServerContext;
-use pierre_auth::auth::AuthResult;
 use pierre_core::errors::AppError;
-use pierre_core::models::groups::{
-    GroupMember, RoomEntryBody, RoomTranscriptEntry, TranscriptOrigin,
-};
-use pierre_core::models::TenantId;
+use pierre_core::models::groups::{RoomEntryBody, RoomTranscriptEntry, TranscriptOrigin};
 use pierre_core::uuid_utils::parse_uuid;
 use pierre_middleware::AuthenticatedUser;
-use pierre_providers::ai_scope;
 use pierre_services::member_reads;
+use pierre_tool_runtime::derived_content;
 use uuid::Uuid;
 
 use super::common::{get_tenant_id, served_outside, verify_group_membership};
@@ -198,8 +195,7 @@ impl TranscriptEntryResponse {
 pub(super) struct GroupTranscriptResponse {
     /// The group whose room this is
     pub group_id: String,
-    /// Every active member, consented or not; an outside client acting for
-    /// the coach is not listed a member who stopped sharing with the coach
+    /// Every active member, consented or not
     pub members: Vec<TranscriptMemberResponse>,
     /// Every entry of the page, oldest first — a withheld one as a
     /// placeholder
@@ -214,11 +210,17 @@ pub(super) async fn get_group_transcript(
     Query(query): Query<TranscriptQuery>,
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
+    // A room holds replies built from every member's memory (T3), and an
+    // outside app is served only threads it opened itself: the room is
+    // refused to it whole, in the words a withheld thread gets (carnet#1966).
+    if served_outside(&auth) {
+        return Err(derived_content::withheld_thread_refusal());
+    }
     let tenant_id = get_tenant_id(&auth, &resources).await?;
 
     verify_group_membership(&resources, &group_id, auth.user_id, tenant_id).await?;
 
-    let mut members = resources
+    let members = resources
         .common
         .repos
         .groups
@@ -244,26 +246,11 @@ pub(super) async fn get_group_transcript(
         .list_room_transcript_for(&group_id, auth.user_id, before, limit, &readable)
         .await?;
     // Newest-first from the repository (it selects the newest window);
-    // render oldest-first, the order a chat view paints.
+    // render oldest-first, the order a chat view paints. An entry stamped
+    // first-party-only (carnet#769) is served whole: the room is read only
+    // by Dravr's own apps (carnet#1966), where that stamp withholds nothing,
+    // so no stamp is asked here and only the consent rule above withholds.
     entries.reverse();
-    // An entry copied from a row derived from first-party-only data keeps its
-    // place in the room for an external caller, as a withheld entry — the
-    // same shape the consent rule gives it (carnet#769).
-    // An outside client acting for the group's coach is never told of a
-    // member who stopped sharing with the coach: they leave the roster, and
-    // what is attributed to them keeps its place without an author (EFVP
-    // 2026-11-17, decision 9.4c).
-    let unnamed = unnamed_members(&resources, &auth, &group_id, tenant_id, &members).await?;
-    members.retain(|member| !unnamed.contains(&member.user_id));
-    for entry in &mut entries {
-        let unnamed_author = matches!(
-            &entry.body,
-            RoomEntryBody::Shared(shared) if unnamed.contains(&shared.author_user_id)
-        );
-        if unnamed_author || !ai_scope::admit_derived(entry.transport_policy) {
-            entry.body = RoomEntryBody::Withheld;
-        }
-    }
 
     let response = GroupTranscriptResponse {
         group_id,
@@ -283,28 +270,4 @@ pub(super) async fn get_group_transcript(
     };
 
     Ok((StatusCode::OK, Json(response)).into_response())
-}
-
-/// The members the transcript served to `auth` does not name: for an outside
-/// client acting for the group's coach, every member who stopped sharing
-/// with the coach; none for anyone else.
-async fn unnamed_members(
-    resources: &ServerContext,
-    auth: &AuthResult,
-    group_id: &str,
-    tenant_id: TenantId,
-    members: &[GroupMember],
-) -> Result<HashSet<Uuid>, AppError> {
-    if !served_outside(auth) {
-        return Ok(HashSet::new());
-    }
-    let group = resources
-        .common
-        .repos
-        .groups
-        .get_group(group_id, tenant_id)
-        .await?;
-    Ok(group.map_or_else(HashSet::new, |group| {
-        group.unnamed_to_outside_client_of(auth.user_id, members)
-    }))
 }

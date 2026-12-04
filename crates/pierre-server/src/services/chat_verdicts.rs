@@ -28,7 +28,7 @@ use pierre_tool_runtime::derived_content;
 
 use crate::mcp::resources::ServerContext;
 #[cfg(feature = "client-chat")]
-use crate::routes::chat::common::refuse_unshared_subject_by_id;
+use crate::routes::chat::common::refuse_unserved_thread_by_id;
 
 /// Axum handler for `GET /api/chat/conversations/:id/verdicts`.
 ///
@@ -39,12 +39,18 @@ use crate::routes::chat::common::refuse_unshared_subject_by_id;
 /// from `routes::chat` so the chat route module stays under the 1750-line
 /// route-thinness threshold.
 ///
+/// An outside client (an API key) is refused the verdicts of any thread it
+/// did not open itself: a verdict quotes its claim from a reply an in-app
+/// turn may have built from the agent's memory (carnet#1966).
+///
 /// # Errors
 ///
 /// Returns the same errors as
 /// [`pierre_services::chat_verdicts::list_for_conversation`] plus
 /// authentication failures from the middleware extractor, plus
-/// [`AppError::auth_invalid`] when the user has no tenants.
+/// [`AppError::auth_invalid`] when the user has no tenants, and
+/// [`ErrorCode::UnavailableOverTransport`](pierre_core::errors::ErrorCode::UnavailableOverTransport)
+/// for an outside client's read of a thread it did not open.
 pub async fn get_verdicts_handler(
     State(resources): State<Arc<ServerContext>>,
     headers: HeaderMap,
@@ -53,9 +59,12 @@ pub async fn get_verdicts_handler(
     let auth = extract_auth_from_headers(&headers, &resources).await?;
     let tenant_id = require_tenant(&resources, &auth).await?;
     // An outside client is not served a coach's thread about a member who
-    // does not share (EFVP 9.4c). A build without chat has no such thread.
+    // does not share (EFVP 9.4c), nor any thread it did not open itself: a
+    // verdict quotes its `claim_text` from a reply an in-app turn may have
+    // built from the agent's memory (carnet#1966). A build without chat has
+    // no such thread.
     #[cfg(feature = "client-chat")]
-    refuse_unshared_subject_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
+    refuse_unserved_thread_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
     // A thread opened from a first-party-only activity is about it
     // throughout; within any other, a verdict on a reply derived from such
     // data is withheld from an external caller (carnet#769).

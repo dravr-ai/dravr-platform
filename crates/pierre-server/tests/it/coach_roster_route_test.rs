@@ -15,7 +15,7 @@
 
 #[cfg(feature = "tools-groups")]
 mod coach_roster_route_tests {
-    use crate::common::create_test_server_resources;
+    use crate::common::{create_test_server_resources, issue_test_api_key};
     use crate::helpers::coach_roster_fixtures::{
         agent_reply, coach, coached_group, get, group_agent, join, person, post, router, row,
         seed_ride, ymd,
@@ -51,6 +51,52 @@ mod coach_roster_route_tests {
                 "{key} leaked for a {status} row: {row:#}"
             );
         }
+    }
+
+    /// carnet#1966: the agent's replies, and the figures quoted from them,
+    /// were built from the members' memory (T3), which never reaches an
+    /// outside app. A coach's API key reads the roster with no word of them;
+    /// the coach's own app is told of every reply.
+    #[tokio::test]
+    async fn an_outside_client_reads_the_roster_without_the_agents_replies() {
+        let res = create_test_server_resources().await.unwrap();
+        let casey = coach(&res, "casey@roster-outside.test", "Casey Coach").await;
+        let alex = person(&res, "alex@roster-outside.test", "Alex Athlete").await;
+        let agent = group_agent(&res, &casey).await;
+        let group = coached_group(&res, casey.tenant, casey.id, &agent, "Squad").await;
+        join(&res, group, alex.id, alex.tenant, true).await;
+        seed_ride(&res, &alex, 2).await;
+        agent_reply(
+            &res,
+            group,
+            &alex,
+            "Your 2:41 marathon in May shows you are ready.",
+            &[("your 2:41 marathon in May", ClaimStatus::Unverifiable)],
+        )
+        .await;
+        let api_key = issue_test_api_key(&res.agent.database, casey.id, "coach script")
+            .await
+            .unwrap();
+
+        let (status, page) = get(&router(&res), "/api/coach/roster", &casey.auth).await;
+        assert_eq!(status, 200, "{page:#}");
+        let alex_row = row(&page, alex.id).expect("Alex is on the roster");
+        assert_eq!(
+            alex_row["agent_replies"]["count"], 1,
+            "the coach's own app is told of the reply: {alex_row:#}"
+        );
+
+        let (status, page) = get(&router(&res), "/api/coach/roster", &api_key).await;
+        assert_eq!(status, 200, "{page:#}");
+        let alex_row = row(&page, alex.id).expect("Alex is on the outside roster");
+        assert!(
+            alex_row.get("agent_replies").is_none(),
+            "bug: an outside client is told of the agent's replies: {alex_row:#}"
+        );
+        assert!(
+            !page.to_string().contains("2:41"),
+            "bug: a figure quoted from the agent's reply reached an outside client: {page:#}"
+        );
     }
 
     #[tokio::test]

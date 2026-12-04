@@ -909,7 +909,7 @@ mod dispatch_tests {
     // ════════════════════════════════════════════════════════════════
 
     #[tokio::test]
-    async fn test_trigger_agent_message() {
+    async fn test_trigger_routine_post_stores_the_agent_message() {
         let resources = create_test_server_resources().await.unwrap();
         let (user, _token) = create_test_tenant(&resources, "coach_msg@example.com")
             .await
@@ -925,7 +925,7 @@ mod dispatch_tests {
 
         let service = Arc::new(notification_service(&resources));
 
-        notification_triggers::trigger_agent_message(
+        notification_triggers::trigger_routine_post(
             &service,
             user.id,
             tenant_id,
@@ -1392,7 +1392,7 @@ mod dispatch_tests {
             .unwrap();
 
         // Agent triggers use bypass_frequency_cap: true, so should deliver despite cap
-        notification_triggers::trigger_agent_message(
+        notification_triggers::trigger_routine_post(
             &service,
             user.id,
             tenant_id,

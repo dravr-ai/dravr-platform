@@ -17,9 +17,11 @@
 //!    session to the picker's OAuth start, while a client resolves for this
 //!    athlete (`authorizing_client_resolves`); then the two key fields, with
 //!    the session in a hidden field. With no client the key form is all the
-//!    page offers.
+//!    page offers. The boxes the athlete ticked on the picker (`?consents=`,
+//!    comma-separated) ride both forms in a hidden `consents` field.
 //! 2. `POST /providers/connect/intervals_icu` (form-encoded `token`, the
-//!    session, `athlete_id`, `api_key`) verifies the session again, then links the account
+//!    session, `athlete_id`, `api_key`, `consents`) verifies the session
+//!    again, then records the ticked boxes and links the account
 //!    through [`link_intervals_icu_account`] — the same validation and
 //!    encrypted per-tenant storage the web/mobile Settings form reaches through
 //!    `POST /api/providers/intervals_icu/link-credentials`. On success it
@@ -51,7 +53,7 @@ use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_INTERVALS_REJECTED, KEY_HOSTED_INTERVALS_SAVE_FAILED,
     KEY_HOSTED_INTERVALS_TOMBSTONED, KEY_HOSTED_INTERVALS_UNAVAILABLE,
 };
-use pierre_core::constants::oauth::INTERVALS_ICU;
+use pierre_core::constants::oauth::{offered_at_connect, INTERVALS_ICU};
 use pierre_core::errors::AppError;
 use pierre_middleware::provider_link_token::ProviderLinkTokenClaims;
 use serde::Deserialize;
@@ -59,11 +61,12 @@ use tracing::{error, info, warn};
 use urlencoding::encode;
 use uuid::Uuid;
 
-use crate::connect_hosted_templates;
+use crate::connect_hosted_templates::{self, IntervalsIcuPage};
 use crate::connect_session::{session_from_cookie, session_from_token};
 use crate::hosted_page::{locale_for_reader, PageStrings};
 use crate::intervals_icu::{link_intervals_icu_account, IntervalsLinkError};
 use crate::oauth::authorizing_client_resolves;
+use crate::oauth_start::query_consents;
 use crate::short_link::preferred_locale;
 use crate::AuthRoutesContext;
 
@@ -73,6 +76,10 @@ pub(crate) struct IntervalsPageQuery {
     /// The picker page id: which of the browser's connect session cookies
     /// the page reads. No credential.
     pub p: Option<String>,
+    /// The boxes the athlete ticked on the picker's consents phase,
+    /// comma-separated.
+    #[serde(default)]
+    pub consents: Option<String>,
 }
 
 /// The form the hosted Intervals.icu page posts.
@@ -87,6 +94,10 @@ pub(crate) struct IntervalsIcuConnectForm {
     /// Personal API key — secret, never logged nor rendered back.
     #[serde(default)]
     pub api_key: String,
+    /// The offered consents the athlete ticked on the picker, comma-separated
+    /// ([`pierre_services::provider_notice::record_connect_consents`]).
+    #[serde(default)]
+    pub consents: Option<String>,
 }
 
 impl fmt::Debug for IntervalsIcuConnectForm {
@@ -94,8 +105,20 @@ impl fmt::Debug for IntervalsIcuConnectForm {
         f.debug_struct("IntervalsIcuConnectForm")
             .field("athlete_id", &self.athlete_id)
             .field("api_key", &"<redacted>")
+            .field("consents", &self.consents)
             .finish_non_exhaustive()
     }
+}
+
+/// The ticked boxes a page carries forward, from the comma-separated
+/// `consents` it was given: only those a connect to Intervals.icu offers. The
+/// page writes back nothing else; the submit still refuses a key a crafted
+/// form sends ([`link_intervals_icu_account`]).
+fn offered_consents(consents: Option<&str>) -> Vec<String> {
+    query_consents(consents)
+        .into_iter()
+        .filter(|key| offered_at_connect(INTERVALS_ICU).any(|offered| offered == key))
+        .collect()
 }
 
 /// The user and tenant a verified connect token names.
@@ -206,13 +229,18 @@ pub(crate) async fn handle_intervals_icu_form_page(
                 "Rendered hosted Intervals.icu connect form"
             );
             let strings = PageStrings::new(&resources.messaging_strings, locale);
+            let consents = offered_consents(query.consents.as_deref());
+            let page = IntervalsIcuPage {
+                link_token: session.token.expose_secret(),
+                page_id: &identity.page_id,
+                channel: &identity.channel,
+                consents: &consents,
+            };
             (
                 [(header::CACHE_CONTROL, "no-store")],
                 Html(connect_hosted_templates::render_intervals_icu_form(
                     &strings,
-                    session.token.expose_secret(),
-                    &identity.page_id,
-                    &identity.channel,
+                    &page,
                     offers_authorize,
                     "",
                     "",
@@ -249,6 +277,7 @@ pub(crate) async fn handle_intervals_icu_form_submit(
         identity.tenant_id,
         &form.athlete_id,
         &form.api_key,
+        &query_consents(form.consents.as_deref()),
     )
     .await
     {
@@ -314,6 +343,13 @@ async fn refused_form(
     let locale = identity.locale(resources).await;
     let offers_authorize = identity.offers_authorize(resources).await;
     let strings = PageStrings::new(&resources.messaging_strings, locale);
+    let consents = offered_consents(form.consents.as_deref());
+    let page = IntervalsIcuPage {
+        link_token: &form.token,
+        page_id: &identity.page_id,
+        channel: &identity.channel,
+        consents: &consents,
+    };
     (
         status,
         // The form embeds the session again: kept out of every cache, as its
@@ -321,9 +357,7 @@ async fn refused_form(
         [(header::CACHE_CONTROL, "no-store")],
         Html(connect_hosted_templates::render_intervals_icu_form(
             &strings,
-            &form.token,
-            &identity.page_id,
-            &identity.channel,
+            &page,
             offers_authorize,
             form.athlete_id.trim(),
             &strings.get(message_key),

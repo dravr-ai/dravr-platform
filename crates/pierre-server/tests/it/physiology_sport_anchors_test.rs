@@ -11,7 +11,9 @@ use anyhow::Result;
 use pierre_core::models::periodization::{AnchorConfidence, SportFamily};
 use pierre_core::models::{MeasurementKind, SportAnchorName, TenantId};
 use pierre_core::permissions::scopes::OAuthScope;
-use pierre_core::transport::TransportPolicy;
+use pierre_core::transport::{Transport, TransportPolicy};
+use pierre_providers::ai_scope;
+use pierre_services::about_you::{persist_about_you, AboutYouAnswers};
 use pierre_tool_runtime::envelope_notices::envelope_in_payload;
 use pierre_tool_runtime::protocols::{UniversalRequest, UniversalToolExecutor};
 use serde_json::{json, Value};
@@ -272,7 +274,13 @@ async fn the_dossier_carries_the_stored_anchors_beside_the_profile() -> Result<(
         .resources
         .repos()
         .dossier
-        .compose_dossier(tenant, user_id, TransportPolicy::AnyTransport, &|_, _| true)
+        .compose_dossier(
+            tenant,
+            user_id,
+            TransportPolicy::AnyTransport,
+            &|_| true,
+            &|_, _| true,
+        )
         .await?;
     assert!(dossier.physiology.is_some());
     assert_eq!(
@@ -284,6 +292,66 @@ async fn the_dossier_carries_the_stored_anchors_beside_the_profile() -> Result<(
         vec![(SportFamily::Run, SportAnchorName::Vvo2max)],
         "a later turn reads the anchors through the dossier"
     );
+    Ok(())
+}
+
+/// The physiology is not the agent's memory: an outside client's dossier
+/// keeps it, while every fact — the agent's memory, T3 — is left out
+/// (carnet#1966). Composed with the gates every production caller passes.
+#[tokio::test]
+async fn an_outside_dossier_keeps_the_physiology_and_drops_the_memory() -> Result<()> {
+    let executor = create_executor().await?;
+    let (user_id, tenant_id) = create_test_user(&executor).await?;
+    set_physiology(
+        &executor,
+        user_id,
+        &tenant_id,
+        json!({ "sport_anchors": [{ "sport": "run", "anchor": "vvo2max", "value": 5.2, "kind": "measured" }] }),
+    )
+    .await?;
+    let tenant = TenantId::parse_str(&tenant_id)?;
+    let repos = executor.resources.repos();
+    persist_about_you(
+        repos.memory.as_ref(),
+        tenant,
+        &user_id.to_string(),
+        &AboutYouAnswers {
+            goal: Some("A sentinel marathon in spring".to_owned()),
+            ..AboutYouAnswers::default()
+        },
+    )
+    .await?;
+
+    for transport in [
+        Transport::WebApp,
+        Transport::A2a,
+        Transport::ApiKey,
+        Transport::McpHttp,
+    ] {
+        let dossier = ai_scope::serve_over(transport, async {
+            repos
+                .dossier
+                .compose_dossier(
+                    tenant,
+                    user_id,
+                    ai_scope::readable_policy(),
+                    &ai_scope::admit_derived,
+                    &ai_scope::admit_memory,
+                )
+                .await
+        })
+        .await?;
+        assert!(
+            dossier.physiology.is_some() && !dossier.sport_anchors.is_empty(),
+            "bug: the physiology is not T3 and stays readable ({transport:?})"
+        );
+        assert_eq!(
+            dossier.pillars.is_empty(),
+            !transport.is_first_party(),
+            "bug: the memory reaches Dravr's own surface alone ({transport:?}): {:?}",
+            dossier.pillars
+        );
+    }
     Ok(())
 }
 

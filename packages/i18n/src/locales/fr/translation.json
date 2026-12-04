@@ -798,7 +798,11 @@
     "claimVerdictSummaryStatusOnlyN": "{{count}} verdicts sur les affirmations — dans l'ensemble : {{status}}",
     "signInOnProviderPage": "Se connecter sur la page de {{provider}}",
     "signInOnProviderPageHint": "La page de connexion de {{provider}} s’ouvre dans un onglet de ce navigateur.",
-    "confirmRevokeAlwaysAllowedApp": "Révoquer l'accès de « {{app}} » ? Vous l’autorisez toujours : Dravr renouvellera son accès à sa prochaine connexion. Ne l’autorisez plus toujours pour y mettre fin aussi."
+    "confirmRevokeAlwaysAllowedApp": "Révoquer l'accès de « {{app}} » ? Vous l’autorisez toujours : Dravr renouvellera son accès à sa prochaine connexion. Ne l’autorisez plus toujours pour y mettre fin aussi.",
+    "signInExtensionStepBody": "Ça n'a pas marché. L'extension Dravr te connecte sur la page de {{provider}}, dans ce navigateur, et transmet la session à Dravr.",
+    "installSigninExtension": "Ajouter l'extension Dravr",
+    "signinExtensionInstalled": "C'est fait, je l'ai ajoutée",
+    "signInProviderPageStepBody": "Ça n'a pas marché. Connecte-toi plutôt sur la page de {{provider}}, directement dans l'app."
   },
   "auth": {
     "activatesOnConfirm": "Ton compte s’active dès que l’adresse est confirmée",
@@ -3012,7 +3016,12 @@
       "signInChallenged": "{0} a demandé une vérification de sécurité supplémentaire qu’on ne peut pas faire automatiquement pour le moment. Réessaie un peu plus tard.",
       "signInPaused": "La connexion à {0} est en pause le temps de passer à la connexion officielle de {0}.",
       "signInExpired": "Cette connexion n’est plus active. Recommence la connexion.",
-      "tryAgain": "Réessayer"
+      "tryAgain": "Réessayer",
+      "extensionStepBody": "Ça n'a pas marché. L'extension Dravr te connecte sur la page de {0}, dans ce navigateur, et transmet la session à Dravr.",
+      "signInOnProviderPage": "Se connecter sur la page de {0}",
+      "installExtension": "Ajouter l'extension Dravr",
+      "extensionInstalled": "C'est fait, je l'ai ajoutée",
+      "continueWithProvider": "Continuer avec {0}"
     },
     "picker": {
       "pageTitle": "Connecter un service - Dravr",
@@ -3080,6 +3089,10 @@
       "notImported": "Non importées : {0}",
       "progress": "{0} activités lues sur {1}",
       "stopped": "Import arrêté · {0} importées"
+    },
+    "garminRelayConsent": {
+      "title": "Entraînements Garmin via {0}",
+      "intro": "Si tu enregistres tes entraînements avec une montre ou un compteur de vélo Garmin, {0} les transmet à Dravr. Comme pour une connexion Garmin, Dravr te demande ton accord avant qu’un agent IA les lise. {0} se connecte dans tous les cas."
     }
   },
   "humanCoach": {
@@ -4903,6 +4916,7 @@
       "nothing_to_report": "Rien à signaler.",
       "event_prompt": "C’est une routine que j’ai mise en place avec toi, pour quand une séance se synchronise. Une séance vient d’arriver : elle a commencé le {1} ; son identifiant est {2} sur {3}. Fais ce que dit la routine, pour cette séance : « {0} ». Lis ce qu’il te faut dans mes services connectés et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à mon niveau habituel, jamais comme un risque. Si elle te dit de me demander quelque chose, demande-le simplement et arrête-toi là. Si elle te demande seulement de me prévenir si quelque chose est le cas, vérifie, et quand ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
       "athlete_prompt": "C’est une routine que j’ai mise en place avec toi, au sujet de {1}, l’un de mes athlètes. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Lis ce qu’il te faut dans les données de {1} et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à son niveau habituel, jamais comme un risque. Si tu n’as pas pu lire ce qu’il lui faut, ou si elle te demande seulement de me prévenir si quelque chose est le cas et que ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
+      "athlete_event_prompt": "C’est une routine que j’ai mise en place avec toi, au sujet de {1}, l’un de mes athlètes, pour quand l’une de ses séances se synchronise. Une séance vient d’arriver : elle a commencé le {2} ; son sport est {3}. Fais ce que dit la routine, pour cette séance, pour moi : « {0} ». Lis ce qu’il te faut dans les données de {1} et ne cite que des chiffres que tu as vraiment récupérés. Décris la charge par rapport à son niveau habituel, jamais comme un risque. Si tu n’as pas pu lire cette séance ou ce qu’il faut à la routine, ou si elle te demande seulement de me prévenir si quelque chose est le cas et que ce n’est pas le cas, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
       "roster_prompt": "C’est une routine que j’ai mise en place avec toi, au sujet de mes athlètes. Fais maintenant ce qu’elle dit, pour moi : « {0} ». Voici ce que Dravr vient de lire pour chaque athlète qu’il a pu lire :\n{1}\nSers-toi de ces lignes seulement : ne cite aucun chiffre qui n’y figure pas et ne nomme aucun athlète qui n’y figure pas. Décris la charge par rapport au niveau habituel de chaque athlète, jamais comme un risque. Si rien dans ces lignes ne correspond à ce que la routine demande, réponds par cette phrase exactement et rien d’autre : « Rien à signaler. » Reste bref.",
       "roster_not_included": "{0} de tes athlètes non inclus.",
       "roster_cut": "Ceci couvre {0} de tes {1} athlètes : ceux qui sont restés le plus longtemps sans séance passent en premier."
@@ -4919,6 +4933,9 @@
       "rate": "D’habitude, tu t’entraînes {0} jours par semaine.",
       "rate_one": "D’habitude, tu t’entraînes 1 jour par semaine.",
       "close": "C’est un décompte, pas un jugement, et je ne cherche pas à deviner pourquoi. Si tu veux t’y remettre, dis-le-moi et on trouvera une façon simple de reprendre. Pour arrêter ces messages, dis-le-moi, ou mets « Pauses inhabituelles » en pause dans Réglages, sous Routines."
+    },
+    "held": {
+      "lead_in": "Plus tôt aujourd’hui, dans l’app :"
     }
   },
   "profile": {
@@ -5024,9 +5041,10 @@
       "title": "Utilisation de tes données par l’IA",
       "blurb": "Certains services te laissent choisir si ton agent IA peut lire leurs données. Retirer ton consentement arrête l’utilisation par l’IA immédiatement : tes données restent visibles dans l’app et la connexion reste active.",
       "label": "Autoriser mon agent IA à lire les données {{provider}}",
+      "relayedThrough": "Vaut pour les entraînements {{provider}} qui arrivent dans Dravr via {{relays}}.",
       "withdraw": "Retirer l’accès de l’IA",
-      "withdrawn": "Accès de l’IA retiré. Votre agent ne lit plus les données {{provider}}.",
-      "allowed": "Accès de l’IA autorisé. Votre agent lit de nouveau les données {{provider}}.",
+      "withdrawn": "Accès de l’IA retiré. Ton agent ne lit plus les données {{provider}}.",
+      "allowed": "Accès de l’IA autorisé. Ton agent lit les données {{provider}} dès maintenant.",
       "failed": "Impossible de mettre à jour ton consentement IA. Réessaie.",
       "sensitive": {
         "title": "Dossiers de santé sensibles",
@@ -5054,6 +5072,9 @@
         "memoryLabelAgentOnly": "Autoriser mon agent à utiliser sa mémoire et mes notes : ce que je lui ai dit, mes objectifs et mes préférences. Cela permet aussi à mon agent Dravr de lire mes dossiers de santé intime (suivi du cycle, santé mentale et reproductive). Les applications d’IA que je connecte à Dravr, comme Claude ou ChatGPT, n’y ont jamais accès."
       }
     },
+    "connectConsent": {
+      "optional": "Facultatif"
+    },
     "garminConsent": {
       "title": "Avant de connecter Garmin",
       "intro": "Choisis ce que Dravr peut faire de tes données Garmin. Tu peux te connecter sans cocher aucune case et changer les deux en tout temps dans Confidentialité et données.",
@@ -5065,9 +5086,10 @@
       "continue": "Continuer"
     },
     "garminRelayConsent": {
-      "title": "Tes entraînements Garmin",
-      "intro": "Les entraînements enregistrés par un appareil Garmin qui arrivent dans Dravr par ce service demandent ton consentement avant qu’un agent IA les lise. Tu peux te connecter sans cocher la case et changer d’avis en tout temps dans Confidentialité et données.",
-      "aiLabel": "Autoriser mon agent IA à lire les entraînements enregistrés par mon appareil Garmin"
+      "title": "Entraînements Garmin via {{provider}}",
+      "intro": "Si tu enregistres tes entraînements avec une montre ou un compteur de vélo Garmin, {{provider}} les transmet à Dravr. Comme pour une connexion Garmin, Dravr te demande ton accord avant qu’un agent IA les lise. {{provider}} se connecte dans tous les cas.",
+      "aiHint": "Sans cette autorisation, tu vois quand même ces entraînements dans Dravr, mais ton agent les laisse de côté dans ses réponses. Tu peux changer ce choix en tout temps dans Confidentialité et données.",
+      "coachNote": "Cela vaut pour les entraînements que tu enregistres toi-même. Chaque athlète que tu entraînes donne son propre accord dans ses réglages Confidentialité et données."
     },
     "transferConsent": {
       "title": "Entraînements envoyés à tes services",
@@ -5325,13 +5347,17 @@
       "no_buttons": "Les routines se confirment avec un bouton. Ouvre cette conversation dans l’app Dravr pour en mettre une en place.",
       "when_event": "Quand : {0}",
       "event_note": "Elle se lance une fois par activité, et reste silencieuse quand tu es en pleine conversation ou pendant tes heures de silence.",
+      "event_note_athlete": "Elle se lance au plus une fois par jour, après une activité, et reste silencieuse quand tu es en pleine conversation ou pendant tes heures de silence.",
+      "event_note_roster": "Elle se lance au plus une fois par jour pour chaque athlète, après l’une de ses activités, et reste silencieuse quand tu es en pleine conversation ou pendant tes heures de silence.",
       "confirmed_event": "C’est fait. {0} se lance {1}. Tu peux la mettre en pause ou la modifier dans Réglages, sous Routines.",
       "changed_event": "C’est fait. {0} se lance maintenant {1}.",
       "refused_event": "Je ne peux pas mettre celle-là en place : une routine après une activité prend un sport (course à pied, vélo ou natation) et une durée minimale de {0} à {1} minutes.",
       "refused_mixed": "Je ne peux pas mettre celle-là en place : une routine se lance soit selon un horaire, soit après une activité, pas les deux.",
       "who_athlete": "Qui : {0}, l’un de tes athlètes",
       "who_roster": "Qui : tes athlètes, jusqu’à {0} à chaque fois",
+      "who_roster_event": "Qui : n’importe lequel de tes athlètes, un à la fois",
       "where_athlete": "Où : ton fil au sujet de {0} dans l’app, et la conversation d’où tu as écrit à Dravr en dernier",
+      "where_roster_event": "Où : ton fil au sujet de cet athlète dans l’app, et la conversation d’où tu as écrit à Dravr en dernier",
       "reads_note": "Elle lit seulement ce que chaque athlète partage avec toi au moment où elle se lance. Un athlète qu’elle ne peut pas lire est laissé de côté.",
       "refused_athlete_unknown": "Je ne trouve pas « {0} » parmi tes athlètes, je ne peux donc pas mettre celle-là en place.",
       "refused_athlete_ambiguous": "Plus d’un de tes athlètes correspond à « {0} » : {1}. Dis-moi lequel.",
@@ -5462,7 +5488,11 @@
       "cycling": "après chaque sortie à vélo que tu synchronises",
       "cycling_min": "après chaque sortie à vélo de {0} minutes ou plus",
       "swimming": "après chaque séance de natation que tu synchronises",
-      "swimming_min": "après chaque séance de natation de {0} minutes ou plus"
+      "swimming_min": "après chaque séance de natation de {0} minutes ou plus",
+      "any_athlete": "après chaque activité synchronisée",
+      "running_athlete": "après chaque sortie de course à pied synchronisée",
+      "cycling_athlete": "après chaque sortie à vélo synchronisée",
+      "swimming_athlete": "après chaque séance de natation synchronisée"
     },
     "baseline": {
       "card": {
@@ -5705,6 +5735,8 @@
     "intervalsCloseModalAria": "Fermer la fenêtre de connexion Intervals.icu",
     "intervalsConnectAction": "Connecter",
     "intervalsConnectTitle": "Connecter Intervals.icu",
+    "intervalsConnected": "Intervals.icu connecté.",
+    "intervalsConnectedAs": "Intervals.icu connecté en tant que {{name}}.",
     "intervalsHideApiKey": "Masquer la clé API",
     "intervalsLinkFailed": "Impossible de relier Intervals.icu. Vérifie ta clé API et réessaie.",
     "intervalsShowApiKey": "Afficher la clé API",
@@ -6334,8 +6366,7 @@
         "publish": "Proposer à {{name}}",
         "later": "Plus tard",
         "setAside": "Mis de côté · le plan de {{name}} reste tel quel.",
-        "publishFailed": "Rien n'a été envoyé à {{name}}.",
-        "laterFailed": "La proposition n'a pas pu être mise de côté."
+        "publishFailed": "Rien n'a été envoyé à {{name}}."
       }
     }
   },

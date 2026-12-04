@@ -10,9 +10,10 @@ use pierre_chat_pipeline::stages::viz_blocks::strip_markers;
 use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::models::messaging::rich_text::{parse_markdown, render_plain};
 use pierre_core::models::{
-    is_turn_marker_block, CheckInCard, ConversationParticipant, ConversationRecord, InputSource,
-    ParticipantRole, PersistedReplyBlock, RoomQuote, ACTIONS_BLOCK_TYPE,
-    CHECK_IN_ANSWER_BLOCK_TYPE, ENVELOPE_NOTICE_BLOCK_TYPE, ROOM_QUOTE_BLOCK_TYPE,
+    is_turn_marker_block, AiConsentOffer, CheckInCard, ConversationParticipant, ConversationRecord,
+    InputSource, ParticipantRole, PersistedReplyBlock, RoomQuote, ACTIONS_BLOCK_TYPE,
+    AI_CONSENT_BLOCK_TYPE, CHECK_IN_ANSWER_BLOCK_TYPE, ENVELOPE_NOTICE_BLOCK_TYPE,
+    ROOM_QUOTE_BLOCK_TYPE,
 };
 use pierre_database::repositories::PlanChangeEvent;
 use pierre_services::coach_plan_draft::DraftState;
@@ -39,6 +40,8 @@ pub(super) struct StoredBlocks {
     pub actions: Option<MessageActionsResponse>,
     /// The envelope notice the reply carried.
     pub envelope_notice: Option<EnvelopeNoticeResponse>,
+    /// The AI consent switches the reply carried.
+    pub ai_consent: Option<AiConsentResponse>,
 }
 
 /// Resolve a stored `content_blocks` column into what a client renders.
@@ -94,12 +97,17 @@ pub(super) fn resolve_stored_blocks(
     let (notices, specs): (Vec<Value>, Vec<Value>) = specs
         .into_iter()
         .partition(|entry| block_type(entry).as_deref() == Some(ENVELOPE_NOTICE_BLOCK_TYPE));
+    // So are the reply's AI consent switches (carnet#1968).
+    let (consents, specs): (Vec<Value>, Vec<Value>) = specs
+        .into_iter()
+        .partition(|entry| block_type(entry).as_deref() == Some(AI_CONSENT_BLOCK_TYPE));
     StoredBlocks {
         scene_blocks: resolve_visual_specs(&specs, locale, attribution),
         actions: actions.into_iter().find_map(decode_actions_entry),
         envelope_notice: notices
             .into_iter()
             .find_map(|entry| serde_json::from_value::<EnvelopeNoticeResponse>(entry).ok()),
+        ai_consent: consents.into_iter().find_map(decode_ai_consent_entry),
     }
 }
 
@@ -148,6 +156,21 @@ fn resolve_visual_specs(
     encode_blocks(&blocks)
 }
 
+/// Decode one `{"type":"ai_consent"}` entry; `None` when it is malformed or
+/// offers no switch.
+fn decode_ai_consent_entry(entry: Value) -> Option<AiConsentResponse> {
+    match serde_json::from_value::<PersistedReplyBlock>(entry) {
+        Ok(PersistedReplyBlock::AiConsent { consents }) if !consents.is_empty() => {
+            Some(AiConsentResponse { consents })
+        }
+        Ok(_) => None,
+        Err(e) => {
+            warn!(error = %e, "stored ai consent entry is malformed; omitting it");
+            None
+        }
+    }
+}
+
 /// Decode one `{"type":"actions"}` entry, logging and skipping a malformed one.
 fn decode_actions_entry(entry: Value) -> Option<MessageActionsResponse> {
     match serde_json::from_value::<PersistedReplyBlock>(entry) {
@@ -168,7 +191,8 @@ fn decode_actions_entry(entry: Value) -> Option<MessageActionsResponse> {
             PersistedReplyBlock::TurnAuthor { .. }
             | PersistedReplyBlock::TurnStop { .. }
             | PersistedReplyBlock::RoomQuote(_)
-            | PersistedReplyBlock::CheckInAnswer(_),
+            | PersistedReplyBlock::CheckInAnswer(_)
+            | PersistedReplyBlock::AiConsent { .. },
         ) => None,
         Err(e) => {
             warn!(error = %e, "scene-blocks: stored actions entry is malformed; omitting it");
@@ -803,6 +827,15 @@ pub struct EnvelopeNoticeResponse {
     pub lines: Vec<String>,
 }
 
+/// The AI consent switches a reply carried (carnet#1968): one per consent
+/// its reads held data back for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConsentResponse {
+    /// One switch per consent: its key and the relays its held recordings
+    /// came through.
+    pub consents: Vec<AiConsentOffer>,
+}
+
 /// Response for a message
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MessageResponse {
@@ -840,6 +873,11 @@ pub struct MessageResponse {
     /// it again. Absent on a live turn, whose notice rides the block list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub envelope_notice: Option<EnvelopeNoticeResponse>,
+    /// The AI consent switches a reply carried (carnet#1968), so a reload
+    /// draws them again. Absent on a live turn, whose switches ride the block
+    /// list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_consent: Option<AiConsentResponse>,
     /// The channel the turn that wrote this row came over (`web`, `mobile`,
     /// `telegram`, …). The personal thread is shared with the athlete's
     /// messaging DM, so a client tags the rows that came from a messaging app.
@@ -1092,5 +1130,40 @@ mod tests {
             serde_json::from_str(&plain.scene_blocks.unwrap_or_default()).unwrap_or_default();
         assert_eq!(blocks[0]["kind"], "chart");
         assert!(blocks[0].get("attribution").is_none(), "{blocks}");
+    }
+
+    /// A reply's stored AI consent switches are served in their own field and
+    /// never handed to the chart renderer (carnet#1968).
+    #[test]
+    fn stored_consent_switches_are_served_apart_from_the_charts() {
+        let registry = MessagingStringsRegistry::new();
+        let mut entries: Vec<Value> = serde_json::from_str(STORED).unwrap_or_default();
+        entries.push(serde_json::json!({
+            "type": "ai_consent",
+            "consents": [{ "provider": "garmin", "relayed_through": ["intervals_icu"] }],
+        }));
+        let stored = Value::Array(entries).to_string();
+        let served = resolve_stored_blocks(Some(&stored), &registry, "en", None);
+        let consent = served.ai_consent.expect("the stored switches are served");
+        assert_eq!(
+            serde_json::to_value(&consent).unwrap_or_default(),
+            serde_json::json!({
+                "consents": [{ "provider": "garmin", "relayed_through": ["intervals_icu"] }],
+            }),
+            "bug: the history serves a switch other than the one the reply stored"
+        );
+        let blocks: Value =
+            serde_json::from_str(&served.scene_blocks.unwrap_or_default()).unwrap_or_default();
+        assert_eq!(
+            blocks.as_array().map(Vec::len),
+            Some(1),
+            "bug: the switches are handed to the chart renderer: {blocks}"
+        );
+
+        let plain = resolve_stored_blocks(Some(STORED), &registry, "en", None);
+        assert!(
+            plain.ai_consent.is_none(),
+            "a reply with no switch serves none"
+        );
     }
 }

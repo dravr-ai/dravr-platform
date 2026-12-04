@@ -26,7 +26,9 @@ use async_trait::async_trait;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_FIRST_SYNC_PROMPT;
 use pierre_core::models::messaging::{ChannelType, MessageContent};
-use pierre_core::models::{AddMessageParams, PostPurpose, TenantId, SUPPORTED_LOCALES};
+use pierre_core::models::{
+    AddMessageParams, NotificationDoor, NotificationRoom, PostPurpose, TenantId, SUPPORTED_LOCALES,
+};
 use pierre_core::transport::TransportPolicy;
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::repositories::ChatRepository;
@@ -504,6 +506,44 @@ async fn a_dm_whose_window_closed_gets_nothing() {
     assert_eq!(asked.len(), 1, "the in-app post alone: {asked:?}");
     assert_eq!(asked[0].surface, PostSurface::InApp);
     assert!(fx.channel.sent.lock().unwrap().is_empty());
+}
+
+/// The athlete's notification door decides first, as for a routine's post:
+/// a door set to the app keeps the post off an open DM, and the athlete's own
+/// thread still gets it.
+#[tokio::test]
+async fn the_app_door_keeps_the_post_off_an_open_dm() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    whatsapp_dm(&fx, Timestamp::now() - Elapsed::hours(2)).await;
+    fx.resources
+        .common
+        .repos
+        .notification_doors
+        .set_door(
+            fx.tenant_id,
+            fx.user_id,
+            NotificationRoom::Personal,
+            NotificationDoor::App,
+            Timestamp::now() - Elapsed::days(1),
+        )
+        .await
+        .unwrap();
+
+    fx.poster
+        .data_landed(fx.user_id, fx.tenant_id, "whoop")
+        .await;
+
+    let asked = fx.post.asked();
+    assert_eq!(asked.len(), 1, "the in-app post alone: {asked:?}");
+    assert_eq!(
+        asked[0].surface,
+        PostSurface::InApp,
+        "the post runs in the athlete's own thread"
+    );
+    assert!(
+        fx.channel.sent.lock().unwrap().is_empty(),
+        "nothing goes out on the open DM"
+    );
 }
 
 /// Take the athlete's first-sync claim `age` ago, as a trigger that is still

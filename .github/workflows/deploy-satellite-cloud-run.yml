@@ -541,7 +541,7 @@ jobs:
         # running, and a rollback to a deleted digest fails outright. That is how
         # the 2026-08-31 session-read rollback failed with "Image not found" against a
         # digest that had been serving since 08-24 (carnet#166). `deployed-` is
-        # matched by the registry's keep-tags rule (infra/artifacts
+        # matched by the registry's keep-tags rule (dravr-chantier infra/artifacts
         # release_tag_prefixes), which wins over every delete rule, and the tfvars
         # comment names this tag as what "carries the guarantee" that keep_count
         # cannot. tag-deployed-digest.sh, the move publish-images.yml's

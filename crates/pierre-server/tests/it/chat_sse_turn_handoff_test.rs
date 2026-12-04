@@ -57,7 +57,7 @@ mod handed_off {
     use pierre_tool_runtime::guardian::TurnKey;
     use pierre_tool_runtime::runtime::ToolRuntime;
     use serde_json::{json, Value};
-    use tokio::time::{sleep, timeout, Instant};
+    use tokio::time::{sleep, Instant};
     use tower::ServiceExt;
     use uuid::Uuid;
 
@@ -174,12 +174,7 @@ mod handed_off {
         /// Boot, with the thread bound to an agent of the athlete's own when
         /// `agent` is set.
         async fn boot_bound(email: &str, agent: bool) -> Self {
-            Self::boot_on(email, agent, QueueStub::accepting()).await
-        }
-
-        /// [`Self::boot_bound`] on the Cloud Tasks runner whose queue is
-        /// `queue`.
-        async fn boot_on(email: &str, agent: bool, queue: Arc<QueueStub>) -> Self {
+            let queue = QueueStub::accepting();
             let signer = TestSigner::generate();
             let jwks = signer.serve_jwks().await;
             let runner =
@@ -785,17 +780,17 @@ mod handed_off {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_delivery_that_finds_the_answer_on_file_queues_its_unseen_check() {
+    async fn a_delivery_that_finds_the_answer_on_file_finishes_without_running_again() {
         let instance = Instance::boot_bound("sse-answered@example.com", true).await;
         instance.ask_and_hang_up(&instance.bearer()).await;
         instance.settled().await;
         let hand_off = instance.hand_off().await;
 
         // The run that was handed off stored its answer after all, then died
-        // before it queued the unseen-reply check.
+        // before it settled the row.
         let tenant = instance.tenant().await;
         let user_id = instance.user.id.to_string();
-        let stored = instance
+        instance
             .resources
             .common
             .repos
@@ -833,14 +828,19 @@ mod handed_off {
             "the answered turn is not run again"
         );
         assert_eq!(instance.messages().await.len(), 2, "no second answer");
-        let unseen = format!("unseen-{}", stored.id);
-        assert!(
-            instance
-                .queue
-                .received()
-                .iter()
-                .any(|t| t.name().ends_with(&unseen)),
-            "bug: the athlete who hung up is never told the answer landed"
+        // An agent's reply the athlete has not read notifies no one
+        // (carnet#1950): the queue holds the turn's watch and hand-off, and
+        // nothing the delivery added for the answer it found.
+        let queued: Vec<String> = instance
+            .queue
+            .received()
+            .iter()
+            .map(|task| task.name().to_owned())
+            .collect();
+        assert_eq!(
+            queued.len(),
+            2,
+            "bug: the delivery queued work past the turn's watch and hand-off: {queued:?}"
         );
     }
 
@@ -922,75 +922,6 @@ mod handed_off {
             !body.contains("event: queued"),
             "no frame without its sentence: {body}"
         );
-    }
-
-    /// The unseen-reply check is created after the terminal frame, while the
-    /// body still holds the request open: a queue slow to answer never holds
-    /// back the athlete's reply, and the request stays live until the check
-    /// is queued (carnet#1352, decision 6).
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_unseen_check_is_queued_after_the_done_frame() {
-        use futures_util::StreamExt;
-
-        let instance = Instance::boot_on(
-            "sse-unseen-after-done@example.com",
-            true,
-            QueueStub::holding("unseen-"),
-        )
-        .await;
-        instance.provider.release();
-        let request = Request::post(format!(
-            "/api/chat/conversations/{}/messages",
-            instance.conversation_id
-        ))
-        .header("authorization", instance.bearer())
-        .header("accept", "text/event-stream")
-        .header("content-type", "application/json")
-        .body(Body::from(json!({ "content": QUESTION }).to_string()))
-        .unwrap();
-        let response = instance.chat.clone().oneshot(request).await.unwrap();
-        assert_eq!(
-            response.status(),
-            StatusCode::OK,
-            "the streamed turn request is accepted"
-        );
-        let mut body = response.into_body().into_data_stream();
-        let mut read = String::new();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !read.contains("event: done") {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let chunk = timeout(left, body.next())
-                .await
-                .expect("bug: the done frame waited on the unseen-reply check's create")
-                .expect("the body ended before its done frame")
-                .unwrap();
-            read.push_str(&String::from_utf8_lossy(&chunk));
-        }
-
-        // The create arrives once the frame is out, and the body waits on it.
-        let unseen = |tasks: &[ReceivedTask]| tasks.iter().any(|t| t.name().contains("unseen-"));
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !unseen(&instance.queue.received()) {
-            assert!(
-                Instant::now() < deadline,
-                "no unseen-reply check was queued"
-            );
-            sleep(Duration::from_millis(20)).await;
-        }
-        assert!(
-            timeout(Duration::from_millis(300), body.next())
-                .await
-                .is_err(),
-            "bug: the body ended while the check's create was still in flight"
-        );
-        instance.queue.release_held();
-        let ended = timeout(Duration::from_secs(20), async {
-            while let Some(chunk) = body.next().await {
-                chunk.unwrap();
-            }
-        })
-        .await;
-        assert!(ended.is_ok(), "the body ends once the check is queued");
     }
 
     /// A delivery the drain cuts after its run sent a write is closed with

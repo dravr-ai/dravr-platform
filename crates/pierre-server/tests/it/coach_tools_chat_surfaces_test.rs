@@ -26,8 +26,8 @@
 #[cfg(feature = "tools-groups")]
 mod coach_tools_chat_surfaces_tests {
     use crate::common::{
-        create_test_server_resources_with_chat_provider, create_test_user_with_plan,
-        delegated_test_token_for_tenant, issue_test_api_key,
+        create_api_key_thread, create_test_server_resources_with_chat_provider,
+        create_test_user_with_plan, delegated_test_token_for_tenant, issue_test_api_key,
     };
     use crate::helpers::coach_roster_fixtures::{
         coach, coached_group, group_agent, join, person, seed_activities, Person,
@@ -1351,20 +1351,21 @@ mod coach_tools_chat_surfaces_tests {
     }
 
     /// One message to `conversation_id` over the chat route of the served
-    /// app, authorized by `api_key`: the status and the body as text.
-    async fn post_over_api_key(
+    /// app, authorized by `authorization`: an API key, or the coach's own
+    /// session in the app. The status and the body as text.
+    async fn post_message(
         app: &Router,
-        api_key: &str,
+        authorization: &str,
         conversation_id: &str,
     ) -> (StatusCode, String) {
-        post_text_over_api_key(app, api_key, conversation_id, "How is Alex doing?").await
+        post_text(app, authorization, conversation_id, "How is Alex doing?").await
     }
 
-    /// [`post_over_api_key`] with `content` as the message: a slash command
+    /// [`post_message`] with `content` as the message: a slash command
     /// is typed this way too.
-    async fn post_text_over_api_key(
+    async fn post_text(
         app: &Router,
-        api_key: &str,
+        authorization: &str,
         conversation_id: &str,
         content: &str,
     ) -> (StatusCode, String) {
@@ -1373,13 +1374,26 @@ mod coach_tools_chat_surfaces_tests {
         ))
         .header("content-type", "application/json")
         .header("accept", "application/json")
-        .header("authorization", api_key)
+        .header("authorization", authorization)
         .body(Body::from(json!({ "content": content }).to_string()))
         .unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// carnet#1966: an API key posts only on a thread it opened itself, so a
+    /// room, a personal or a messaging thread refuses it before anything is
+    /// written, in the words a thread withheld from it gets.
+    async fn assert_key_refused(app: &Router, api_key: &str, conversation_id: &str) {
+        let (status, body) = post_message(app, api_key, conversation_id).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "bug: an API key posted on a thread it did not open: {body}"
+        );
+        assert!(body.contains("UnavailableOverTransport"), "{body}");
     }
 
     /// Every row of `conversation_id`'s history, joined.
@@ -1402,15 +1416,17 @@ mod coach_tools_chat_surfaces_tests {
             .join("\n")
     }
 
-    /// carnet#1422 over the real API-key route: a coach's message in the
-    /// row of a messaging group chat whose group binding failed is not
-    /// served as a direct message, so a read naming Alex is refused there
-    /// and nothing about Alex reaches the reply or the room's history, which
-    /// the chat's next turn replays to everyone in it. The coach tools are
-    /// refused there too. In the coach's own API-key conversation, bound to
-    /// no chat, the same read reads Alex.
+    /// carnet#1422 over the real chat route: a coach's message in the row of
+    /// a messaging group chat whose group binding failed is not served as a
+    /// direct message, so a name is refused there by the room rule and nothing
+    /// about Alex reaches the reply or the room's history, which the chat's
+    /// next turn replays to everyone in it. The coach tools are refused there
+    /// too. The coach's API key is refused the row outright, being no thread
+    /// it opened (carnet#1966), so the coach's messages there are sent from
+    /// the app. In the coach's own API-key conversation, bound to no chat,
+    /// the same read over the key reads Alex.
     #[tokio::test]
-    async fn a_coachs_api_key_message_in_an_unbound_group_chat_names_no_athlete() {
+    async fn a_coachs_message_in_an_unbound_group_chat_names_no_athlete() {
         let squad = squad().await;
         upload_alex_ride(&squad).await;
         let app = ProviderToolRouter::build_http_app(&squad.res);
@@ -1420,23 +1436,15 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.relay.lock().unwrap() = true;
         *squad.model.call.lock().unwrap() = read_naming_alex();
 
-        let own = squad
-            .res
-            .common
-            .repos
-            .chat
-            .create_conversation(
-                &squad.casey.id.to_string(),
-                squad.casey.tenant,
-                "Coach script",
-                "mock-model",
-                None,
-                None,
-            )
-            .await
-            .unwrap()
-            .id;
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
+        let own = create_api_key_thread(
+            &squad.res,
+            squad.casey.id,
+            squad.casey.tenant,
+            "Coach script",
+        )
+        .await
+        .unwrap();
+        let (status, body) = post_message(&app, &api_key, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             body.contains(ALEX_UPLOAD),
@@ -1444,12 +1452,19 @@ mod coach_tools_chat_surfaces_tests {
         );
 
         let room = unbound_group_chat(&squad).await;
+        // carnet#1966: the key posts only on a thread it opened, so the room
+        // refuses it outright; the room's classification is then driven by
+        // the coach's own session, which the route serves as the same room.
+        assert_key_refused(&app, &api_key, &room).await;
         squad.model.conversations.lock().unwrap().clear();
-        let (status, body) = post_over_api_key(&app, &api_key, &room).await;
+        let (status, body) = post_message(&app, &squad.casey.auth, &room).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
-            squad.model.conversation().contains(ROOM_REFUSED),
-            "the name is refused in the group chat: {}",
+            squad
+                .model
+                .conversation()
+                .contains(ATHLETE_ARGUMENT_REFUSED),
+            "in the app a name is refused in the group chat, as everywhere in the app: {}",
             squad.model.conversation()
         );
         assert!(
@@ -1466,9 +1481,35 @@ mod coach_tools_chat_surfaces_tests {
             "Alex's ride is not in the room's history: {stored}"
         );
 
+        // The room rule on a name itself (carnet#1422), on the outside turn
+        // the route no longer serves on this row (carnet#1966): entered as the
+        // route marks the row, the name is refused because the chat is not
+        // confirmed private. Were the row ever classified private, the read
+        // would reach Alex.
+        let marked = route_marks_direct(&squad, &room).await;
+        let outside = turn_in(
+            &squad,
+            &squad.casey,
+            Transport::ApiKey,
+            &OAuthScope::self_grant(),
+            room.clone(),
+            marked,
+        )
+        .await;
+        assert!(
+            outside.conversation.contains(ROOM_REFUSED)
+                && !outside.conversation.contains(ALEX_UPLOAD),
+            "an outside turn in the group chat's row is refused the name: {}",
+            outside.conversation
+        );
+        assert!(
+            !history(&squad, &room).await.contains(ALEX_UPLOAD),
+            "nor does that turn write Alex into the room"
+        );
+
         *squad.model.call.lock().unwrap() = (ROSTER.to_owned(), json!({}));
         squad.model.conversations.lock().unwrap().clear();
-        let (status, body) = post_over_api_key(&app, &api_key, &room).await;
+        let (status, body) = post_message(&app, &squad.casey.auth, &room).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             squad.model.conversation().contains(NOT_OFFERED),
@@ -1568,12 +1609,13 @@ mod coach_tools_chat_surfaces_tests {
         squad.model.requests.lock().unwrap().join("\n")
     }
 
-    /// The round-3 chain over real routes (carnet#1422): `/reset` typed over
-    /// the API key in the row of a group chat whose group binding failed,
-    /// Home's look at the personal thread, a read naming Alex in the row the
-    /// group chat's session now writes into, then the coach's next message
-    /// in the group chat. Nothing about Alex reaches what that turn was
-    /// given or the reply the chat reads, whichever step refuses it.
+    /// The round-3 chain over real routes (carnet#1422): `/reset` typed in
+    /// the coach's own session in the row of a group chat whose group binding
+    /// failed, Home's look at the personal thread over the API key, a read
+    /// naming Alex in the row the group chat's session now writes into, then
+    /// the coach's next message in the group chat. Nothing about Alex reaches
+    /// what that turn was given or the reply the chat reads, whichever step
+    /// refuses it. The API key is refused both rows and Home (carnet#1966).
     #[tokio::test]
     async fn reset_then_home_then_a_named_read_never_reaches_the_group_chat() {
         let squad = squad().await;
@@ -1585,24 +1627,40 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.relay.lock().unwrap() = true;
         let room = unbound_group_chat(&squad).await;
 
-        let (status, body) = post_text_over_api_key(&app, &api_key, &room, "/reset").await;
+        // carnet#1966: the key is refused the group chat's row, so the
+        // `/reset` and the named read below are typed in the coach's own
+        // session, which the route serves the same way.
+        assert_key_refused(&app, &api_key, &room).await;
+        let (status, body) = post_text(&app, &squad.casey.auth, &room, "/reset").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let fresh = group_chat_row(&squad).await;
         assert_ne!(fresh, room, "the reset repointed the group chat's session");
 
-        let home = Request::get("/api/chat/personal")
-            .header("authorization", &api_key)
-            .body(Body::empty())
-            .unwrap();
-        let response = app.clone().oneshot(home).await.unwrap();
+        // carnet#1966: the personal thread is first-party only, so the key's
+        // look at Home is refused before anything is adopted; Home's look is
+        // then the coach's own app, which may adopt the row.
+        let home = |authorization: &str| {
+            Request::get("/api/chat/personal")
+                .header("authorization", authorization)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let response = app.clone().oneshot(home(&api_key)).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "bug: Home answered over the API key"
+        );
+        let response = app.clone().oneshot(home(&squad.casey.auth)).await.unwrap();
         assert_eq!(
             response.status(),
             StatusCode::OK,
-            "Home answers over the API key"
+            "Home answers the coach's own app"
         );
 
         *squad.model.call.lock().unwrap() = read_naming_alex();
-        let (status, body) = post_over_api_key(&app, &api_key, &fresh).await;
+        assert_key_refused(&app, &api_key, &fresh).await;
+        let (status, body) = post_message(&app, &squad.casey.auth, &fresh).await;
         assert_eq!(status, StatusCode::OK, "{body}");
 
         let given = group_chat_turn(&squad, &fresh).await;
@@ -1641,25 +1699,17 @@ mod coach_tools_chat_surfaces_tests {
         // The group chat whose binding failed, writing elsewhere for now.
         unbound_group_chat(&squad).await;
 
+        // The coach's own API-key threads: the key posts on no other
+        // (carnet#1966).
         let own = |title: &'static str| async move {
-            repos
-                .chat
-                .create_conversation(
-                    &squad.casey.id.to_string(),
-                    squad.casey.tenant,
-                    title,
-                    "mock-model",
-                    None,
-                    None,
-                )
+            create_api_key_thread(res, squad.casey.id, squad.casey.tenant, title)
                 .await
                 .unwrap()
-                .id
         };
 
         // A messaging session repointed at the row.
         let repointed = own("Coach script").await;
-        let (status, body) = post_over_api_key(&app, &api_key, &repointed).await;
+        let (status, body) = post_message(&app, &api_key, &repointed).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             history(&squad, &repointed).await.contains(ALEX_UPLOAD),
@@ -1675,7 +1725,7 @@ mod coach_tools_chat_surfaces_tests {
         // The row bound to a group the coach is a plain member of.
         *squad.model.call.lock().unwrap() = read_naming_alex();
         let bound = own("Coach notes").await;
-        let (status, body) = post_over_api_key(&app, &api_key, &bound).await;
+        let (status, body) = post_message(&app, &api_key, &bound).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             history(&squad, &bound).await.contains(ALEX_UPLOAD),
@@ -1709,6 +1759,11 @@ mod coach_tools_chat_surfaces_tests {
     /// says is filed on the coach, whose dossier every later turn renders,
     /// a room's included. The coach's turn that reads no one is the
     /// control: it is still extracted.
+    ///
+    /// A read by name runs only outside the app, where a turn learns nothing
+    /// at all (carnet#1966); the app's own member read is the roster's, in
+    /// the coach's own conversation, whose turn is the one the rule has to
+    /// stop. The control runs in the app too.
     #[tokio::test]
     async fn a_turn_that_read_a_named_athlete_files_nothing_on_the_coach() {
         let squad = squad().await;
@@ -1729,12 +1784,28 @@ mod coach_tools_chat_surfaces_tests {
             "the named read ran, so the turn had Alex to file: {}",
             named.conversation
         );
+        // In the app a turn reads a member through the roster, in the coach's
+        // own conversation: the read is on the turn's provenance, so
+        // carnet#1070's rule files nothing it says on the coach.
+        let read = turn_calling(
+            &squad,
+            &squad.casey,
+            Transport::WebApp,
+            &OAuthScope::self_grant(),
+            (ROSTER, json!({})),
+        )
+        .await;
+        assert!(
+            read.conversation.contains(ALEX_NAME),
+            "the roster read Alex, so the app turn had Alex to file: {}",
+            read.conversation
+        );
         // The control: a turn that reads no one, in the coach's own
         // conversation.
         turn_calling(
             &squad,
             &squad.casey,
-            Transport::ApiKey,
+            Transport::WebApp,
             &OAuthScope::self_grant(),
             ("get_connection_status", json!({})),
         )
@@ -1757,20 +1828,27 @@ mod coach_tools_chat_surfaces_tests {
             extracted("") > 0,
             "the coach's turn that read no one is still extracted"
         );
-        // The named turn's pass was spawned first: by now it would have run.
+        // The reading turns' passes were spawned first: by now they would
+        // have run.
         sleep(StdDuration::from_millis(200)).await;
         assert_eq!(
             extracted(ALEX_UPLOAD),
             0,
             "no fact is extracted on the coach from a turn that read Alex"
         );
+        assert_eq!(
+            extracted(ALEX_NAME),
+            0,
+            "no fact is extracted on the coach from the app turn whose roster read Alex"
+        );
     }
     /// The one classifier on the chat route (carnet#1422): a thread a DM's
     /// messaging session still writes into, older than the personal thread,
-    /// stays a direct message in the app and over an API key, so the coach
-    /// keeps their plan context and a read by name there reads Alex. A
-    /// personal thread a group chat's session writes into is a room, whatever
-    /// its personal flag: a name is refused there.
+    /// stays a direct message in the app, so the coach keeps their plan
+    /// context and a plan read naming an athlete is offered and taken there.
+    /// A personal thread a group chat's session writes into is a room,
+    /// whatever its personal flag: the name is refused there. An API key is
+    /// refused both threads and Home, none being one it opened (carnet#1966).
     #[tokio::test]
     async fn the_route_serves_a_dms_thread_as_direct_and_a_group_chats_as_a_room() {
         let squad = squad().await;
@@ -1782,7 +1860,10 @@ mod coach_tools_chat_surfaces_tests {
             .await
             .unwrap();
         *squad.model.relay.lock().unwrap() = true;
-        *squad.model.call.lock().unwrap() = read_naming_alex();
+        // In Dravr's own app a coach names an athlete through a plan tool,
+        // offered by name only where the turn is private.
+        *squad.model.call.lock().unwrap() =
+            ("get_planned_workouts".to_owned(), json!({ ATHLETE: "Bea" }));
         let casey = squad.casey.id.to_string();
         let session = |chat: &'static str, conversation: String| {
             let casey = casey.clone();
@@ -1816,11 +1897,22 @@ mod coach_tools_chat_surfaces_tests {
             route_marks_direct(&squad, &dm_thread).await,
             "a DM's thread is a direct message"
         );
-        let (status, body) = post_over_api_key(&app, &api_key, &dm_thread).await;
+        // carnet#1966: the key is refused the DM's thread; the coach's own
+        // session drives the route's classification there and below.
+        assert_key_refused(&app, &api_key, &dm_thread).await;
+        squad.model.naming.lock().unwrap().clear();
+        squad.model.conversations.lock().unwrap().clear();
+        let (status, body) = post_message(&app, &squad.casey.auth, &dm_thread).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        let answer = squad.model.conversation();
         assert!(
-            body.contains(ALEX_UPLOAD),
-            "in the coach's DM thread a read by name reads Alex: {body}"
+            squad.model.naming_first().contains("get_planned_workouts")
+                && answer.contains("[Tool Result for get_planned_workouts]")
+                && !ROOM_GATE_REFUSALS
+                    .iter()
+                    .any(|refused| answer.contains(refused))
+                && !answer.contains(ATHLETE_ARGUMENT_REFUSED),
+            "in the coach's DM thread a plan read naming Bea is offered and taken: {answer}"
         );
 
         // The personal thread, with a group chat's session pointing at it.
@@ -1830,11 +1922,19 @@ mod coach_tools_chat_surfaces_tests {
             .await
             .unwrap()
             .id;
-        let home = Request::get("/api/chat/personal")
-            .header("authorization", &api_key)
-            .body(Body::empty())
-            .unwrap();
-        let response = app.clone().oneshot(home).await.unwrap();
+        let home = |authorization: &str| {
+            Request::get("/api/chat/personal")
+                .header("authorization", authorization)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let refused = app.clone().oneshot(home(&api_key)).await.unwrap();
+        assert_eq!(
+            refused.status(),
+            StatusCode::FORBIDDEN,
+            "bug: Home answered over the API key"
+        );
+        let response = app.clone().oneshot(home(&squad.casey.auth)).await.unwrap();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         assert!(
             String::from_utf8_lossy(&bytes).contains(&personal),
@@ -1846,12 +1946,19 @@ mod coach_tools_chat_surfaces_tests {
             !route_marks_direct(&squad, &personal).await,
             "a thread a group chat writes into is never a direct message"
         );
+        assert_key_refused(&app, &api_key, &personal).await;
+        squad.model.naming.lock().unwrap().clear();
         squad.model.conversations.lock().unwrap().clear();
-        let (status, body) = post_over_api_key(&app, &api_key, &personal).await;
+        let (status, body) = post_message(&app, &squad.casey.auth, &personal).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        let answer = squad.model.conversation();
         assert!(
-            squad.model.conversation().contains(ROOM_REFUSED) && !body.contains(ALEX_UPLOAD),
-            "a name is refused in it: {body}"
+            !squad.model.naming_first().contains("get_planned_workouts")
+                && ROOM_GATE_REFUSALS
+                    .iter()
+                    .any(|refused| answer.contains(refused))
+                && !body.contains(ALEX_UPLOAD),
+            "a name is refused in it: {answer}"
         );
     }
 
@@ -1859,8 +1966,10 @@ mod coach_tools_chat_surfaces_tests {
     /// row designated the coach's personal thread before Home read the
     /// sessions, that an ungrouped Telegram group chat's session writes
     /// into, the session's chat not on record. It is a room, not the coach's
-    /// direct message: a read by name is refused there over an API key and
-    /// nothing about Alex reaches the reply. A legacy Discord DM's session,
+    /// direct message: a name is refused there, by the room rule on an
+    /// outside turn and as everywhere in the app in the coach's own session,
+    /// and nothing about Alex reaches the reply. An API key is
+    /// refused the row outright (carnet#1966). A legacy Discord DM's session,
     /// which the backfill cannot decide, reads as a room the same way until
     /// its next DM turn records its chat, and is the coach's own from then on.
     #[tokio::test]
@@ -1917,17 +2026,45 @@ mod coach_tools_chat_surfaces_tests {
             !route_marks_direct(&squad, &personal).await,
             "a personal row an unrecorded session writes into is not a direct message"
         );
+        // carnet#1966: the key is refused the row; the coach's own session
+        // reads it as the same room.
+        assert_key_refused(&app, &api_key, &personal).await;
         squad.model.conversations.lock().unwrap().clear();
-        let (status, body) = post_over_api_key(&app, &api_key, &personal).await;
+        let (status, body) = post_message(&app, &squad.casey.auth, &personal).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
-            squad.model.conversation().contains(ROOM_REFUSED),
-            "the name is refused in the group chat's row: {}",
+            squad
+                .model
+                .conversation()
+                .contains(ATHLETE_ARGUMENT_REFUSED),
+            "in the app a name is refused in the group chat's row, as everywhere in the app: {}",
             squad.model.conversation()
         );
         assert!(
             !body.contains(ALEX_UPLOAD) && !history(&squad, &personal).await.contains(ALEX_UPLOAD),
             "nothing about Alex reaches the reply or the row: {body}"
+        );
+        // The room rule on a name (carnet#1422), on the outside turn the route
+        // no longer serves on this row (carnet#1966): entered as the route
+        // marks it, the personal flag does not make the row private.
+        let outside = turn_in(
+            &squad,
+            &squad.casey,
+            Transport::ApiKey,
+            &OAuthScope::self_grant(),
+            personal.clone(),
+            route_marks_direct(&squad, &personal).await,
+        )
+        .await;
+        assert!(
+            outside.conversation.contains(ROOM_REFUSED)
+                && !outside.conversation.contains(ALEX_UPLOAD),
+            "the name is refused in the group chat's row: {}",
+            outside.conversation
+        );
+        assert!(
+            !history(&squad, &personal).await.contains(ALEX_UPLOAD),
+            "nothing about Alex reaches the row"
         );
 
         // A legacy Discord DM's thread: a room until its next DM turn records
@@ -1979,18 +2116,19 @@ mod coach_tools_chat_surfaces_tests {
             .expect("the coach's conversation")
     }
 
-    /// Home's look at the coach's personal thread, over the API key: the
-    /// designated thread's id, if any.
-    async fn home_thread(app: &Router, api_key: &str) -> Option<String> {
+    /// Home's look at the coach's personal thread, from the coach's own app
+    /// (Home is first-party only, carnet#1966): the designated thread's id,
+    /// if any.
+    async fn home_thread(app: &Router, authorization: &str) -> Option<String> {
         let home = Request::get("/api/chat/personal")
-            .header("authorization", api_key)
+            .header("authorization", authorization)
             .body(Body::empty())
             .unwrap();
         let response = app.clone().oneshot(home).await.unwrap();
         assert_eq!(
             response.status(),
             StatusCode::OK,
-            "Home answers over the API key"
+            "Home answers the coach's own app"
         );
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
@@ -2008,7 +2146,10 @@ mod coach_tools_chat_surfaces_tests {
             .await
             .unwrap();
         let room = unbound_group_chat(&squad).await;
-        let (status, body) = post_text_over_api_key(&app, &api_key, &room, "/reset").await;
+        // carnet#1966: the key is refused the group chat's row; the reset is
+        // typed in the coach's own session, as the app types it.
+        assert_key_refused(&app, &api_key, &room).await;
+        let (status, body) = post_text(&app, &squad.casey.auth, &room, "/reset").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let fresh = group_chat_row(&squad).await;
         assert_ne!(fresh, room, "the reset repointed the group chat's session");
@@ -2045,7 +2186,28 @@ mod coach_tools_chat_surfaces_tests {
             "web",
             "the group chat's row is stamped on the web channel"
         );
-        let adopted = home_thread(&app, &api_key).await;
+        // carnet#1966: Home refuses an API key before any lookup, so the key
+        // adopts nothing; the adoption is the coach's own app's look.
+        let refused = app
+            .clone()
+            .oneshot(
+                Request::get("/api/chat/personal")
+                    .header("authorization", &api_key)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            refused.status(),
+            StatusCode::FORBIDDEN,
+            "bug: Home answered over the API key"
+        );
+        assert!(
+            !casey_row(&squad, &own).await.personal && !casey_row(&squad, &room).await.personal,
+            "bug: the refused key's look marked a row personal"
+        );
+        let adopted = home_thread(&app, &squad.casey.auth).await;
         assert_eq!(
             adopted.as_deref(),
             Some(own.as_str()),
@@ -2495,7 +2657,15 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.call.lock().unwrap() = (ROSTER.to_owned(), json!({}));
     }
 
-    /// The coach's own API-key conversation, bound to no chat.
+    /// The coach's own API-key conversation, bound to no chat: stamped as one
+    /// the key opened, the only kind it may post on (carnet#1966).
+    async fn api_key_conversation(squad: &Squad, title: &str) -> String {
+        create_api_key_thread(&squad.res, squad.casey.id, squad.casey.tenant, title)
+            .await
+            .unwrap()
+    }
+
+    /// The coach's own conversation, bound to no chat.
     async fn own_conversation(squad: &Squad, title: &str) -> String {
         squad
             .res
@@ -2518,15 +2688,20 @@ mod coach_tools_chat_surfaces_tests {
     /// A follow-up in `conversation_id` that reads no member: the model
     /// checks the coach's own connections and relays what it was given, the
     /// replayed history included, as a reply restating an earlier read does.
-    async fn restate_over_api_key(
+    async fn restate(
         squad: &Squad,
         app: &Router,
-        api_key: &str,
+        authorization: &str,
         conversation_id: &str,
     ) -> String {
         *squad.model.call.lock().unwrap() = ("get_connection_status".to_owned(), json!({}));
-        let (status, body) =
-            post_text_over_api_key(app, api_key, conversation_id, "Remind me what we found?").await;
+        let (status, body) = post_text(
+            app,
+            authorization,
+            conversation_id,
+            "Remind me what we found?",
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         body
     }
@@ -2551,16 +2726,16 @@ mod coach_tools_chat_surfaces_tests {
             .unwrap();
         *squad.model.relay.lock().unwrap() = true;
         unbound_group_chat(&squad).await;
-        let own = own_conversation(&squad, "Coach script").await;
+        let own = api_key_conversation(&squad, "Coach script").await;
 
         *squad.model.call.lock().unwrap() = read_naming_alex();
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
+        let (status, body) = post_message(&app, &api_key, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             body.contains(ALEX_UPLOAD),
             "the private read reads Alex: {body}"
         );
-        let restated = restate_over_api_key(&squad, &app, &api_key, &own).await;
+        let restated = restate(&squad, &app, &api_key, &own).await;
         assert!(
             restated.contains(ALEX_UPLOAD),
             "the follow-up restates Alex's ride from the replayed history: {restated}"
@@ -2641,17 +2816,16 @@ mod coach_tools_chat_surfaces_tests {
             .await
             .unwrap()
             .expect("a live member");
-        let own = own_conversation(&squad, "Coach roster").await;
+        let own = api_key_conversation(&squad, "Coach roster").await;
 
         *squad.model.call.lock().unwrap() = (ROSTER.to_owned(), json!({}));
-        let (status, body) =
-            post_text_over_api_key(&app, &api_key, &own, "How is my group doing?").await;
+        let (status, body) = post_text(&app, &api_key, &own, "How is my group doing?").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             body.contains("Bea Bright") && body.contains("Alex Athlete"),
             "the private roster names both members: {body}"
         );
-        let restated = restate_over_api_key(&squad, &app, &api_key, &own).await;
+        let restated = restate(&squad, &app, &api_key, &own).await;
         assert!(restated.contains("Bea Bright"), "{restated}");
         let reads = res
             .common
@@ -2694,11 +2868,11 @@ mod coach_tools_chat_surfaces_tests {
             .unwrap();
         *squad.model.relay.lock().unwrap() = true;
         unbound_group_chat(&squad).await;
-        let own = own_conversation(&squad, "Coach summary").await;
+        let own = api_key_conversation(&squad, "Coach summary").await;
         *squad.model.call.lock().unwrap() = read_naming_alex();
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
+        let (status, body) = post_message(&app, &api_key, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        restate_over_api_key(&squad, &app, &api_key, &own).await;
+        restate(&squad, &app, &api_key, &own).await;
         let rows = repos
             .chat
             .get_messages(&own, &squad.casey.id.to_string(), squad.casey.tenant)
@@ -2726,7 +2900,7 @@ mod coach_tools_chat_surfaces_tests {
 
         // The control: the coach's own next turn is given the summary.
         squad.model.requests.lock().unwrap().clear();
-        restate_over_api_key(&squad, &app, &api_key, &own).await;
+        restate(&squad, &app, &api_key, &own).await;
         let own_given = squad.model.requests.lock().unwrap().join("\n");
         assert!(
             own_given.contains(SUMMARY_MARKER),
@@ -2747,6 +2921,9 @@ mod coach_tools_chat_surfaces_tests {
     /// says is filed on the coach, as nothing the read's own turn says is
     /// (carnet#1070's rule). A conversation that never read anyone is still
     /// extracted.
+    ///
+    /// Run in the coach's own app: a turn served outside Dravr's surfaces
+    /// learns nothing at all (carnet#1966), which would leave no control.
     #[tokio::test]
     async fn a_follow_up_restating_a_read_files_nothing_on_the_coach() {
         let squad = squad().await;
@@ -2755,15 +2932,23 @@ mod coach_tools_chat_surfaces_tests {
         let extraction = res.chat_pipeline_context().memory_extraction_prompt;
         assert!(!extraction.is_empty(), "the fixture runs fact extraction");
         let app = ProviderToolRouter::build_http_app(res);
-        let api_key = issue_test_api_key(&res.agent.database, squad.casey.id, "coach script")
-            .await
-            .unwrap();
+        let session = squad.casey.auth.clone();
         *squad.model.relay.lock().unwrap() = true;
-        let own = own_conversation(&squad, "Coach script").await;
-        *squad.model.call.lock().unwrap() = read_naming_alex();
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        let restated = restate_over_api_key(&squad, &app, &api_key, &own).await;
+        let own = own_conversation(&squad, "Coach thread").await;
+        // The private read, as its turn left it in the coach's own
+        // conversation: the coach's question and a reply about Alex. In the
+        // app a read is never named, and a turn over an API key learns
+        // nothing at all (carnet#1966), so the read is planted as its rows.
+        coach_row(&squad, &own, "user", "How is Alex doing?", false).await;
+        coach_row(
+            &squad,
+            &own,
+            "assistant",
+            &format!("Alex rode {ALEX_UPLOAD}."),
+            true,
+        )
+        .await;
+        let restated = restate(&squad, &app, &session, &own).await;
         assert!(
             restated.contains(ALEX_UPLOAD),
             "the follow-up restates Alex, so it had Alex to file: {restated}"
@@ -2771,7 +2956,7 @@ mod coach_tools_chat_surfaces_tests {
 
         // The control: a conversation that never read anyone.
         let fresh = own_conversation(&squad, "Coach notes").await;
-        restate_over_api_key(&squad, &app, &api_key, &fresh).await;
+        restate(&squad, &app, &session, &fresh).await;
         let passes = |marker: &str| {
             squad
                 .model
@@ -2790,7 +2975,7 @@ mod coach_tools_chat_surfaces_tests {
             passes("") > 0,
             "a conversation that read no one is extracted"
         );
-        // Both of the read's turns were spawned first: by now they would have run.
+        // The follow-up's pass was spawned first: by now it would have run.
         sleep(StdDuration::from_millis(200)).await;
         assert_eq!(
             passes(ALEX_UPLOAD),
@@ -2839,11 +3024,11 @@ mod coach_tools_chat_surfaces_tests {
             .unwrap();
         *squad.model.relay.lock().unwrap() = true;
         unbound_group_chat(&squad).await;
-        let row = own_conversation(&squad, "Coach script").await;
+        let row = api_key_conversation(&squad, "Coach script").await;
         *squad.model.call.lock().unwrap() = read_naming_alex();
-        let (status, body) = post_over_api_key(&app, &api_key, &row).await;
+        let (status, body) = post_message(&app, &api_key, &row).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let restated = restate_over_api_key(&squad, &app, &api_key, &row).await;
+        let restated = restate(&squad, &app, &api_key, &row).await;
         assert!(restated.contains(ALEX_UPLOAD), "{restated}");
 
         // Bound to the group the coach coaches.
@@ -2972,7 +3157,9 @@ mod coach_tools_chat_surfaces_tests {
     /// thread is not served to the colleague added afterwards, in the
     /// transcript or its preview, while the coach still reads it; and once
     /// the colleague is in, a read naming Alex and the coach roster are
-    /// refused there, over the API key and over the app.
+    /// refused there over the API key. The app posts nothing on the thread,
+    /// which the key opened (carnet#1966); on a thread the coach opened in
+    /// the app with the colleague in it, the roster is refused there too.
     #[tokio::test]
     async fn a_participant_added_to_a_coachs_thread_reads_nothing_about_a_member() {
         let squad = squad().await;
@@ -2984,10 +3171,10 @@ mod coach_tools_chat_surfaces_tests {
             .unwrap();
         *squad.model.relay.lock().unwrap() = true;
         let dana = colleague(&squad).await;
-        let own = own_conversation(&squad, "Coach script").await;
+        let own = api_key_conversation(&squad, "Coach script").await;
 
         *squad.model.call.lock().unwrap() = read_naming_alex();
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
+        let (status, body) = post_message(&app, &api_key, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             body.contains(ALEX_UPLOAD),
@@ -3051,7 +3238,7 @@ mod coach_tools_chat_surfaces_tests {
 
         *squad.model.call.lock().unwrap() = read_naming_alex();
         squad.model.conversations.lock().unwrap().clear();
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
+        let (status, body) = post_message(&app, &api_key, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let conversation = squad.model.conversation();
         assert!(
@@ -3059,18 +3246,45 @@ mod coach_tools_chat_surfaces_tests {
             "a read naming Alex is refused once the colleague is in: {conversation}"
         );
 
-        for auth in [api_key.as_str(), squad.casey.auth.as_str()] {
-            *squad.model.call.lock().unwrap() = (ROSTER.to_owned(), json!({}));
-            squad.model.conversations.lock().unwrap().clear();
-            let (status, body) =
-                post_text_over_api_key(&app, auth, &own, "How is my group doing?").await;
-            assert_eq!(status, StatusCode::OK, "{body}");
-            let conversation = squad.model.conversation();
-            assert!(
-                !conversation.contains("Bea Bright") && !body.contains("Bea Bright"),
-                "the roster is not read where the colleague reads the reply: {conversation}"
-            );
-        }
+        *squad.model.call.lock().unwrap() = (ROSTER.to_owned(), json!({}));
+        squad.model.conversations.lock().unwrap().clear();
+        let (status, body) = post_text(&app, &api_key, &own, "How is my group doing?").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let conversation = squad.model.conversation();
+        assert!(
+            !conversation.contains("Bea Bright") && !body.contains("Bea Bright"),
+            "the roster is not read where the colleague reads the reply: {conversation}"
+        );
+        // carnet#1966: the thread is the key's, so the coach's app posts
+        // nothing on it; nothing about a member is written by that attempt.
+        let (status, body) =
+            post_text(&app, &squad.casey.auth, &own, "How is my group doing?").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.contains("outside_app_thread"), "{body}");
+
+        // The app's half: a thread the coach opened in the app, the colleague
+        // added to it, where the roster is not read either.
+        let in_app = own_conversation(&squad, "Shared in the app").await;
+        let (status, body) = call_as(
+            &app,
+            &squad.casey.auth,
+            "POST",
+            &format!("/api/chat/conversations/{in_app}/participants"),
+            Some(json!({ "user_id": dana.id.to_string() })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        *squad.model.call.lock().unwrap() = (ROSTER.to_owned(), json!({}));
+        squad.model.conversations.lock().unwrap().clear();
+        let (status, body) =
+            post_text(&app, &squad.casey.auth, &in_app, "How is my group doing?").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let conversation = squad.model.conversation();
+        assert!(
+            !conversation.contains("Bea Bright") && !body.contains("Bea Bright"),
+            "the roster is not read in the app where the colleague reads the reply: \
+             {conversation}"
+        );
         let read_by_dana = transcript_as(&app, &dana.auth, &own).await;
         assert!(
             !read_by_dana.contains(ALEX_UPLOAD) && !read_by_dana.contains("Bea Bright"),
@@ -3142,13 +3356,15 @@ mod coach_tools_chat_surfaces_tests {
     /// records how it was made and its tier, so a reader is admitted by the
     /// way it was read, never by whether they may read the member at all.
     /// The coach reads Alex's training, then her wellness, by name over an
-    /// API key in their own thread; Bree, a member of the same group whom
+    /// API key, on a thread that key opened; Bree, a member of the same group whom
     /// Alex shares her training with, is then added to the thread. Bree reads
     /// the training read (Alex's peer sharing covers it) but never the
     /// wellness read, which stays the coach's under Alex's wellness grant;
     /// the coach still reads both. Once the thread is bound to the group,
-    /// the room's next turn replays the wellness read, and the reply it
-    /// writes carries it: Bea's room page never shows it.
+    /// no route posts on it any more (carnet#1966: the key is refused a
+    /// thread bound to a group, the app a thread a key opened); the room's
+    /// own turn still replays the wellness read, and Bea's room page never
+    /// shows it.
     #[tokio::test]
     async fn a_coachs_wellness_read_stays_the_coachs_where_a_peer_reads_the_thread() {
         let squad = squad().await;
@@ -3206,16 +3422,18 @@ mod coach_tools_chat_surfaces_tests {
             .await
             .unwrap();
         *squad.model.relay.lock().unwrap() = true;
-        let own = own_conversation(&squad, "Coach script").await;
+        // Read by name over the coach's API key, on a thread that key opened:
+        // Dravr's own chat takes no `athlete`, and a key posts only on a
+        // thread it opened (carnet#1966).
+        let own = api_key_conversation(&squad, "Coach script").await;
         *squad.model.call.lock().unwrap() = read_naming_alex();
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
+        let (status, body) = post_message(&app, &api_key, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         *squad.model.call.lock().unwrap() = (
             "get_sleep_sessions".to_owned(),
             json!({ "athlete": "Alex" }),
         );
-        let (status, body) =
-            post_text_over_api_key(&app, &api_key, &own, "How did Alex sleep?").await;
+        let (status, body) = post_text(&app, &api_key, &own, "How did Alex sleep?").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let sleep = ALEX_SLEEP_SECONDS.to_string();
         let read_by_casey = transcript_as(&app, &squad.casey.auth, &own).await;
@@ -3271,13 +3489,29 @@ mod coach_tools_chat_surfaces_tests {
             .set_conversation_group_id(&own, Some(&group), squad.casey.tenant)
             .await
             .unwrap();
-        *squad.model.call.lock().unwrap() = ("get_connection_status".to_owned(), json!({}));
+        // Bound to the group, the thread is refused to the key that opened
+        // it, and the app never posts on a thread a key opened (carnet#1966).
+        assert_key_refused(&app, &api_key, &own).await;
         let (status, body) =
-            post_text_over_api_key(&app, &api_key, &own, "Remind me what we found?").await;
-        assert_eq!(status, StatusCode::OK, "{body}");
+            post_text(&app, &squad.casey.auth, &own, "Remind me what we found?").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.contains("outside_app_thread"), "{body}");
+        // The room's own turn, entered as the pipeline enters it, replays the
+        // wellness read for its coach.
+        *squad.model.call.lock().unwrap() = ("get_connection_status".to_owned(), json!({}));
+        let replayed = turn_in(
+            &squad,
+            &squad.casey,
+            Transport::WebApp,
+            &OAuthScope::self_grant(),
+            own.clone(),
+            false,
+        )
+        .await;
         assert!(
-            body.contains(&sleep),
-            "premise: the room's turn replayed the wellness read for its coach: {body}"
+            replayed.conversation.contains(&sleep),
+            "premise: the room's turn replayed the wellness read for its coach: {}",
+            replayed.conversation
         );
         let (status, room) = call_as(
             &app,
@@ -3322,10 +3556,9 @@ mod coach_tools_chat_surfaces_tests {
         assert_eq!(status, StatusCode::CREATED, "{body}");
 
         *squad.model.call.lock().unwrap() = ("get_connection_status".to_owned(), json!({}));
-        let (status, body) = post_text_over_api_key(&app, &dana.auth, &own, DANA_SAYS).await;
+        let (status, body) = post_text(&app, &dana.auth, &own, DANA_SAYS).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let (status, body) =
-            post_text_over_api_key(&app, &squad.casey.auth, &own, CASEY_SAYS).await;
+        let (status, body) = post_text(&app, &squad.casey.auth, &own, CASEY_SAYS).await;
         assert_eq!(status, StatusCode::OK, "{body}");
 
         let repos = &res.common.repos;
@@ -3433,11 +3666,10 @@ mod coach_tools_chat_surfaces_tests {
             .await
             .unwrap();
 
-        let control = own_conversation(&squad, "My own numbers").await;
+        let control = api_key_conversation(&squad, "My own numbers").await;
         *squad.model.call.lock().unwrap() = (WRITE.to_owned(), json!({ "ftp_watts": 250 }));
         squad.model.declared.lock().unwrap().clear();
-        let (status, body) =
-            post_text_over_api_key(&app, &api_key, &control, "My FTP is 250").await;
+        let (status, body) = post_text(&app, &api_key, &control, "My FTP is 250").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             squad.model.declared_first().contains(WRITE),
@@ -3449,11 +3681,11 @@ mod coach_tools_chat_surfaces_tests {
             "without a read the write lands"
         );
 
-        let own = own_conversation(&squad, "Coach script").await;
+        let own = api_key_conversation(&squad, "Coach script").await;
         *squad.model.call.lock().unwrap() = read_naming_alex();
         *squad.model.then.lock().unwrap() = Some((WRITE.to_owned(), json!({ "ftp_watts": 310 })));
         squad.model.conversations.lock().unwrap().clear();
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
+        let (status, body) = post_message(&app, &api_key, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let conversation = squad.model.conversation();
         assert!(
@@ -3470,8 +3702,7 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.then.lock().unwrap() = None;
         squad.model.declared.lock().unwrap().clear();
         squad.model.conversations.lock().unwrap().clear();
-        let (status, body) =
-            post_text_over_api_key(&app, &api_key, &own, "Save that as my FTP").await;
+        let (status, body) = post_text(&app, &api_key, &own, "Save that as my FTP").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             !squad.model.declared_first().contains(WRITE),
@@ -3753,8 +3984,7 @@ mod coach_tools_chat_surfaces_tests {
         let replayed = own_conversation(&squad, "Personal thread").await;
         plant_brief(&squad, &replayed, "stop").await;
         let (status, body) =
-            post_text_over_api_key(&app, &squad.casey.auth, &replayed, &format!("qr:0:{WORDS}"))
-                .await;
+            post_text(&app, &squad.casey.auth, &replayed, &format!("qr:0:{WORDS}")).await;
         assert_eq!(
             status,
             StatusCode::OK,
@@ -3768,7 +3998,7 @@ mod coach_tools_chat_surfaces_tests {
         let own = own_conversation(&squad, "Personal thread").await;
         plant_brief(&squad, &own, NOTICE_FINISH_REASON).await;
         let (status, body) =
-            post_text_over_api_key(&app, &squad.casey.auth, &own, &format!("qr:0:{WORDS}")).await;
+            post_text(&app, &squad.casey.auth, &own, &format!("qr:0:{WORDS}")).await;
         assert_eq!(
             status,
             StatusCode::OK,
@@ -3849,12 +4079,11 @@ mod coach_tools_chat_surfaces_tests {
             .await
             .unwrap()
             .expect("a live member");
-        let own = own_conversation(&squad, "Coach roster").await;
+        let own = api_key_conversation(&squad, "Coach roster").await;
         refuse_member_rows(res, &own).await;
 
         *squad.model.call.lock().unwrap() = (ROSTER.to_owned(), json!({}));
-        let (status, body) =
-            post_text_over_api_key(&app, &api_key, &own, "How is my group doing?").await;
+        let (status, body) = post_text(&app, &api_key, &own, "How is my group doing?").await;
         assert_ne!(
             status,
             StatusCode::OK,
@@ -3959,25 +4188,30 @@ mod coach_tools_chat_surfaces_tests {
 
     /// The coach's own thread with a private read naming Alex and a short
     /// reply about Alex as its newest row, then colleague Dana added to it
-    /// over the route: the app, the coach's API key, Dana and the thread.
-    async fn shared_thread_with_alex(squad: &Squad) -> (Router, String, Person, String) {
+    /// over the route: the app, Dana and the thread. The coach types in the
+    /// app; the private read is the stored row a coach's read of Alex leaves,
+    /// since Dravr's own chat takes no `athlete` and the app never posts on a
+    /// thread an API key opened (carnet#1966).
+    async fn shared_thread_with_alex(squad: &Squad) -> (Router, Person, String) {
         upload_alex_ride(squad).await;
         let res = &squad.res;
         let app = ProviderToolRouter::build_http_app(res);
-        let api_key = issue_test_api_key(&res.agent.database, squad.casey.id, "coach script")
-            .await
-            .unwrap();
         *squad.model.relay.lock().unwrap() = true;
         let dana = colleague(squad).await;
         let own = own_conversation(squad, "Coach script").await;
-        *squad.model.call.lock().unwrap() = read_naming_alex();
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
+        // The coach's typed turn reads no member.
+        *squad.model.call.lock().unwrap() = ("get_connection_status".to_owned(), json!({}));
+        let (status, body) = post_message(&app, &squad.casey.auth, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
-            body.contains(ALEX_UPLOAD),
-            "the coach alone reads the thread, so the read names Alex: {body}"
+            !body.contains(ALEX_UPLOAD),
+            "premise: the typed turn read no member: {body}"
         );
         add_row_about_alex(squad, &own, &format!("Alex rode {ALEX_UPLOAD}."), None).await;
+        assert!(
+            history(squad, &own).await.contains(ALEX_UPLOAD),
+            "premise: the thread holds the coach's private read of Alex"
+        );
         let (status, body) = call_as(
             &app,
             &squad.casey.auth,
@@ -3987,7 +4221,7 @@ mod coach_tools_chat_surfaces_tests {
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
-        (app, api_key, dana, own)
+        (app, dana, own)
     }
 
     /// An assistant row of the coach's about Alex in `conversation_id`, with
@@ -4069,7 +4303,7 @@ mod coach_tools_chat_surfaces_tests {
     /// Dana says [`DANA_TYPED`] in the coach's shared thread `own`.
     async fn dana_says(squad: &Squad, app: &Router, dana: &Person, own: &str) {
         *squad.model.call.lock().unwrap() = ("get_connection_status".to_owned(), json!({}));
-        let (status, body) = post_text_over_api_key(app, &dana.auth, own, DANA_TYPED).await;
+        let (status, body) = post_text(app, &dana.auth, own, DANA_TYPED).await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
 
@@ -4082,12 +4316,12 @@ mod coach_tools_chat_surfaces_tests {
     #[tokio::test]
     async fn a_participants_agent_draft_reads_nothing_of_anothers_thread() {
         let squad = squad().await;
-        let (app, _api_key, dana, own) = shared_thread_with_alex(&squad).await;
+        let (app, dana, own) = shared_thread_with_alex(&squad).await;
         dana_says(&squad, &app, &dana, &own).await;
         *squad.model.propose.lock().unwrap() = true;
         squad.model.learning.lock().unwrap().clear();
 
-        let (status, body) = post_text_over_api_key(&app, &dana.auth, &own, "/agent create").await;
+        let (status, body) = post_text(&app, &dana.auth, &own, "/agent create").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             squad.model.learning.lock().unwrap().is_empty(),
@@ -4152,8 +4386,7 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.propose.lock().unwrap() = true;
         squad.model.learning.lock().unwrap().clear();
 
-        let (status, body) =
-            post_text_over_api_key(&app, &squad.casey.auth, &own, "/agent create").await;
+        let (status, body) = post_text(&app, &squad.casey.auth, &own, "/agent create").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let drafted = drafted_from(&squad);
         assert!(
@@ -4174,13 +4407,12 @@ mod coach_tools_chat_surfaces_tests {
     #[tokio::test]
     async fn a_coachs_agent_draft_quotes_no_member_the_coach_read() {
         let squad = squad().await;
-        let (app, _api_key, dana, own) = shared_thread_with_alex(&squad).await;
+        let (app, dana, own) = shared_thread_with_alex(&squad).await;
         dana_says(&squad, &app, &dana, &own).await;
         *squad.model.propose.lock().unwrap() = true;
         squad.model.learning.lock().unwrap().clear();
 
-        let (status, body) =
-            post_text_over_api_key(&app, &squad.casey.auth, &own, "/agent create").await;
+        let (status, body) = post_text(&app, &squad.casey.auth, &own, "/agent create").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let drafted = drafted_from(&squad);
         assert!(
@@ -4209,7 +4441,7 @@ mod coach_tools_chat_surfaces_tests {
     #[tokio::test]
     async fn a_command_off_any_turn_drafts_nothing_about_a_member() {
         let squad = squad().await;
-        let (_app, _api_key, _dana, own) = shared_thread_with_alex(&squad).await;
+        let (_app, _dana, own) = shared_thread_with_alex(&squad).await;
         *squad.model.propose.lock().unwrap() = true;
         squad.model.learning.lock().unwrap().clear();
         let pipeline = squad.res.chat_pipeline_context();
@@ -4314,7 +4546,7 @@ mod coach_tools_chat_surfaces_tests {
     }
 
     /// carnet#1511 design call 1, the round-6 verifier's sequence over the
-    /// real routes: the coach reads Alex by name in a private thread, drafts
+    /// real routes: the coach's private thread holds a read of Alex, the coach drafts
     /// an agent there, and confirms the draft from the Squad's room. The
     /// confirm is refused there, spends nothing and creates no agent: the
     /// draft is confirmed only where it was drafted. Confirmed in its own
@@ -4327,24 +4559,26 @@ mod coach_tools_chat_surfaces_tests {
         upload_alex_ride(&squad).await;
         let res = &squad.res;
         let app = ProviderToolRouter::build_http_app(res);
-        let api_key = issue_test_api_key(&res.agent.database, squad.casey.id, "coach script")
-            .await
-            .unwrap();
         *squad.model.relay.lock().unwrap() = true;
+        // The whole sequence runs in the coach's own session: the app never
+        // posts on a thread an API key opened (carnet#1966), and the draft is
+        // confirmed in the thread it was drafted in. The private read is the
+        // stored row a coach's read of Alex leaves: Dravr's own chat takes no
+        // `athlete`.
         let own = own_conversation(&squad, "Coach script").await;
-        *squad.model.call.lock().unwrap() = read_naming_alex();
-        let (status, body) = post_over_api_key(&app, &api_key, &own).await;
+        *squad.model.call.lock().unwrap() = ("get_connection_status".to_owned(), json!({}));
+        let (status, body) = post_message(&app, &squad.casey.auth, &own).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        add_row_about_alex(&squad, &own, &format!("Alex rode {ALEX_UPLOAD}."), None).await;
         assert!(
-            body.contains(ALEX_UPLOAD),
-            "the coach alone reads the thread, so the read names Alex: {body}"
+            history(&squad, &own).await.contains(ALEX_UPLOAD),
+            "premise: the thread holds the coach's private read of Alex"
         );
         *squad.model.call.lock().unwrap() = (ROSTER.to_owned(), json!({}));
 
         *squad.model.propose.lock().unwrap() = true;
         squad.model.learning.lock().unwrap().clear();
-        let (status, card) =
-            post_text_over_api_key(&app, &squad.casey.auth, &own, "/agent create").await;
+        let (status, card) = post_text(&app, &squad.casey.auth, &own, "/agent create").await;
         assert_eq!(status, StatusCode::OK, "{card}");
         let drafted = drafted_from(&squad);
         assert!(
@@ -4361,7 +4595,7 @@ mod coach_tools_chat_surfaces_tests {
         // confirmed, with no agent made and the Squad's agent unchanged.
         let room = caseys_squad_room(&squad).await;
         let before = squad_agent(&squad).await;
-        let (status, refused) = post_text_over_api_key(
+        let (status, refused) = post_text(
             &app,
             &squad.casey.auth,
             &room,
@@ -4401,7 +4635,7 @@ mod coach_tools_chat_surfaces_tests {
         );
 
         // Confirmed where it was drafted: the agent exists, quoting no one.
-        let (status, done) = post_text_over_api_key(
+        let (status, done) = post_text(
             &app,
             &squad.casey.auth,
             &own,
@@ -4452,8 +4686,7 @@ mod coach_tools_chat_surfaces_tests {
         assert_eq!(row.agent_id, None, "the room follows its group's agent");
         squad.model.requests.lock().unwrap().clear();
         let (status, body) =
-            post_text_over_api_key(&app, &squad.casey.auth, &room, "What should we do today?")
-                .await;
+            post_text(&app, &squad.casey.auth, &room, "What should we do today?").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let given = squad.model.requests.lock().unwrap().join("\n");
         assert!(
@@ -4528,7 +4761,7 @@ mod coach_tools_chat_surfaces_tests {
     #[tokio::test]
     async fn a_chart_about_a_member_is_found_only_for_a_reader_who_may_read_them() {
         let squad = squad().await;
-        let (app, _api_key, dana, own) = shared_thread_with_alex(&squad).await;
+        let (app, dana, own) = shared_thread_with_alex(&squad).await;
         let blocks = r#"[{"type":"chart","kind":"line","source_tool":"analyze_training_load","x":{"label":"Date","type":"time"},"series":[{"label":"CTL","points":[["2026-07-01",42.0],["2026-07-02",43.1]]}]}]"#;
         let message_id = add_row_about_alex(&squad, &own, "Alex's load.", Some(blocks)).await;
         let fetch = |reader: Uuid| {
@@ -4860,7 +5093,7 @@ mod coach_tools_chat_surfaces_tests {
         squad.model.requests.lock().unwrap().clear();
 
         let typed = "How is my group doing this week?";
-        let (status, body) = post_text_over_api_key(&app, &squad.casey.auth, &room, typed).await;
+        let (status, body) = post_text(&app, &squad.casey.auth, &room, typed).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             body.contains(ALEX_NAME),
@@ -4897,8 +5130,7 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.echo_cards.lock().unwrap() = false;
         *squad.model.propose.lock().unwrap() = true;
         squad.model.learning.lock().unwrap().clear();
-        let (status, card) =
-            post_text_over_api_key(&app, &squad.casey.auth, &room, "/agent create").await;
+        let (status, card) = post_text(&app, &squad.casey.auth, &room, "/agent create").await;
         assert_eq!(status, StatusCode::OK, "{card}");
         let drafted = drafted_from(&squad);
         assert!(
@@ -4941,7 +5173,7 @@ mod coach_tools_chat_surfaces_tests {
             .id;
         *squad.model.echo_cards.lock().unwrap() = true;
         let typed = "Plan next week please";
-        let (status, body) = post_text_over_api_key(&app, &squad.casey.auth, &thread, typed).await;
+        let (status, body) = post_text(&app, &squad.casey.auth, &thread, typed).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let reply = res
             .common
@@ -4967,8 +5199,7 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.echo_cards.lock().unwrap() = false;
         *squad.model.propose.lock().unwrap() = true;
         squad.model.learning.lock().unwrap().clear();
-        let (status, card) =
-            post_text_over_api_key(&app, &squad.casey.auth, &thread, "/agent create").await;
+        let (status, card) = post_text(&app, &squad.casey.auth, &thread, "/agent create").await;
         assert_eq!(status, StatusCode::OK, "{card}");
         let drafted = drafted_from(&squad);
         assert!(
@@ -5710,7 +5941,7 @@ mod coach_tools_chat_surfaces_tests {
         coach_row(&squad, &own, "assistant", "Alex slept 4h, HRV 40.", true).await;
 
         let (status, body) =
-            post_text_over_api_key(&app, &squad.casey.auth, &own, &format!("qr:0:{WORDS}")).await;
+            post_text(&app, &squad.casey.auth, &own, &format!("qr:0:{WORDS}")).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             !history(&squad, &own).await.contains(WORDS),
@@ -5728,8 +5959,7 @@ mod coach_tools_chat_surfaces_tests {
             false,
         )
         .await;
-        let (status, body) =
-            post_text_over_api_key(&app, &squad.casey.auth, &plain, "qr:0:Easy spin").await;
+        let (status, body) = post_text(&app, &squad.casey.auth, &plain, "qr:0:Easy spin").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             history(&squad, &plain).await.contains("Easy spin"),
@@ -5777,7 +6007,7 @@ mod coach_tools_chat_surfaces_tests {
         coach_row(&squad, &own, "assistant", "Two hours, easy.", false).await;
 
         let (status, body) =
-            post_text_over_api_key(&app, &squad.casey.auth, &own, "qr:0:Make it 90 minutes").await;
+            post_text(&app, &squad.casey.auth, &own, "qr:0:Make it 90 minutes").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
             history(&squad, &own).await.contains("Make it 90 minutes"),
@@ -6416,7 +6646,7 @@ mod coach_tools_chat_surfaces_tests {
         *squad.model.propose.lock().unwrap() = true;
         squad.model.learning.lock().unwrap().clear();
 
-        let (status, body) = post_text_over_api_key(&app, &pia.auth, &own, "/agent create").await;
+        let (status, body) = post_text(&app, &pia.auth, &own, "/agent create").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let drafted = drafted_from(&squad);
         assert!(

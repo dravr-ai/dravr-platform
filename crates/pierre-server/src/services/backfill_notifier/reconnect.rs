@@ -30,15 +30,12 @@ use pierre_contremaitre::reauth_strings::{
 };
 use pierre_core::models::TenantId;
 use pierre_core::transport::TransportPolicy;
-use pierre_database::backends::MessagingRepository;
-use pierre_database::repositories::shorten_url;
+use pierre_database::repositories::{shorten_url, OutboundReauthGuard};
 use pierre_middleware::provider_link_token::{
     mint_connect_oauth_init_url, mint_hosted_signin_url, PROVIDER_LINK_TOKEN_TTL_MINUTES,
 };
 use pierre_providers::backend_resolver;
 use pierre_providers::registry::global_registry;
-use pierre_services::messaging_broadcast::LinkedChannelTarget;
-use serde_json::Value;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -215,26 +212,6 @@ impl ServerBackfillNotifier {
         }
     }
 
-    /// The DM session of the linked chat `target`, stored under the
-    /// athlete's own tenant, never the bot's: when they last wrote there.
-    /// `None` (logged on error) when they never have.
-    pub(super) async fn linked_session(
-        &self,
-        tenant_id: TenantId,
-        target: &LinkedChannelTarget,
-    ) -> Option<Value> {
-        let db: &dyn MessagingRepository = self.repos.messaging.as_ref();
-        db.get_direct_message_session(
-            tenant_id,
-            &target.channel_type.to_string(),
-            &target.recipient_id,
-        )
-        .await
-        .inspect_err(|e| warn!(error = %e, "Reconnect notice: linked chat session lookup failed"))
-        .ok()
-        .flatten()
-    }
-
     /// Answer the conversation that asked with the reconnect sentence in the
     /// app, for a route whose window is closed: the channel would refuse it
     /// unprompted (carnet#1672).
@@ -340,6 +317,21 @@ impl ServerBackfillNotifier {
                 && Timestamp::parse_from_rfc3339(&message.created_at)
                     .is_ok_and(|at| now - at < REAUTH_NOTE_QUIET)
         })
+    }
+
+    /// Keep the claim of a notice whose copy was just queued: the retry worker
+    /// owes the athlete that copy, so the notice that found no other reader
+    /// must not give its claim back and send a second one
+    /// (`restamp_reauth_notice`). Best-effort, logged.
+    pub(super) async fn keep_queued_claim(&self, user_id: Uuid, guard: OutboundReauthGuard<'_>) {
+        if let Err(e) = self
+            .repos
+            .provider_connections
+            .restamp_reauth_notice(user_id, guard.tenant_id, guard.provider)
+            .await
+        {
+            warn!(error = %e, provider = %guard.provider, "Reconnect notice: its queued copy's claim could not be kept");
+        }
     }
 
     /// The reconnect notice for one linked chat on `channel`, in `locale`.

@@ -90,7 +90,7 @@ mod notification_event_locale_tests {
         let tenant = tenant_of(&resources, user.id).await;
         let service = Arc::new(notification_service(&resources));
 
-        notification_triggers::trigger_agent_message(
+        notification_triggers::trigger_routine_post(
             &service,
             user.id,
             tenant,
@@ -146,7 +146,7 @@ mod notification_event_locale_tests {
         let service = Arc::new(notification_service(&resources));
         let router = NotificationRoutes::routes(Arc::clone(&resources));
 
-        notification_triggers::trigger_agent_message(
+        notification_triggers::trigger_routine_post(
             &service,
             user.id,
             tenant,

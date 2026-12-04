@@ -1,5 +1,5 @@
-// ABOUTME: The proactive outbound path — send a localized text on every channel a user has linked
-// ABOUTME: One implementation for account notices, notification fan-out, and any other platform push
+// ABOUTME: The proactive outbound path — which of a user's linked chats a platform message may reach, and the send
+// ABOUTME: Every linked chat for an account notice; the one open DM last written from for a notification's relay
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -12,10 +12,19 @@
 //! three things: which channels the user has linked, what locale each link
 //! speaks, and which adapter and channel config deliver to it.
 //!
-//! [`send_to_linked_channels`] is that resolution, written once. Callers supply
-//! only the body, as a closure over the link's locale, so a user linked on two
-//! channels with two locales gets each in their own language from one call.
+//! [`resolve_linked_targets`] is that resolution, written once. Two sends sit
+//! on it:
+//!
+//! - [`send_to_linked_channels`] writes on every linked chat. Callers supply
+//!   only the body, as a closure over the link's locale, so a user linked on
+//!   two channels with two locales gets each in their own language from one
+//!   call.
+//! - [`linked_dm_windows`] splits the linked DMs by Meta's window, and
+//!   `send_to_target` writes on one of them. A message that goes to a single
+//!   chat takes the first open DM: the one the person last wrote from
+//!   (carnet#1948).
 
+use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -24,6 +33,7 @@ use std::sync::Arc;
 use dravr_canot::channel::MessagingChannel;
 use dravr_canot::rich_text::{parse_markdown, render_rich_text};
 use dravr_canot::turn::ConversationTurnId;
+use dravr_tronc::dates::Timestamp;
 use pierre_contremaitre::messaging_strings::DEFAULT_LOCALE;
 use pierre_core::models::messaging::{ChannelConfig, ChannelType, MessageContent, OutgoingMessage};
 use pierre_core::models::TenantId;
@@ -33,6 +43,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::channel_adapters::ChannelAdapterFactory;
+use crate::messaging_window::{channel_allows_proactive, session_last_inbound};
 
 /// Build a proactive text message: a fresh conversation turn with no reply or
 /// thread linkage.
@@ -187,6 +198,117 @@ pub async fn resolve_linked_targets(
     targets
 }
 
+/// One of a person's linked DMs as it stands at an instant.
+#[derive(Debug, Clone)]
+pub struct LinkedDm {
+    /// The link the DM is reached through.
+    pub target: LinkedChannelTarget,
+    /// The DM's session row as ingress stores it. `None` when the person never
+    /// wrote on it, which leaves it open only on a channel with no window.
+    pub session: Option<Value>,
+    /// The person's last message on it, read off the session.
+    pub last_inbound: Option<Timestamp>,
+}
+
+/// A person's linked DMs, split by whether each may be written to unprompted.
+#[derive(Debug, Default)]
+pub struct DmWindows {
+    /// The DMs that may be written to unprompted, the one the person last
+    /// wrote from first.
+    pub open: Vec<LinkedDm>,
+    /// The channels whose DM window has closed.
+    pub held: Vec<ChannelType>,
+}
+
+/// `user_id`'s linked DMs at `now`, split by Meta's window (carnet#1948).
+///
+/// The one read behind every platform message that goes to a single chat: a
+/// routine's post and a notification's relay both take the first open DM, the
+/// one the person last wrote from ([`channel_allows_proactive`]: 24 hours on
+/// `WhatsApp` and Messenger, always on Telegram, Slack and Discord).
+///
+/// Each DM's session is read under `tenant_id`, the person's own tenant:
+/// ingress files a DM's session there, never under the bot's, keyed on
+/// whatever chat id its channel reports (carnet#1946).
+///
+/// A link with no DM session is open only on a channel with no window, after
+/// every DM the person wrote on. On `WhatsApp` or Messenger the person never
+/// wrote there, so it is neither open nor held. A session that cannot be read
+/// skips its link (logged).
+pub async fn linked_dm_windows(
+    messaging: &dyn MessagingRepository,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    now: Timestamp,
+) -> DmWindows {
+    let mut windows = DmWindows::default();
+    for target in resolve_linked_targets(messaging, user_id).await {
+        let channel_str = target.channel_type.to_string();
+        let session = match messaging
+            .get_direct_message_session(tenant_id, &channel_str, &target.recipient_id)
+            .await
+        {
+            Ok(session) => session,
+            Err(e) => {
+                warn!(error = %e, channel = %channel_str, "DM session lookup failed; the link is skipped");
+                continue;
+            }
+        };
+        let last_inbound = session.as_ref().and_then(session_last_inbound);
+        if channel_allows_proactive(target.channel_type, last_inbound, now) {
+            windows.open.push(LinkedDm {
+                target,
+                session,
+                last_inbound,
+            });
+        } else if session.is_some() {
+            windows.held.push(target.channel_type);
+        }
+    }
+    // Newest inbound first; a DM never written on (`None`) sorts last.
+    windows.open.sort_by_key(|dm| Reverse(dm.last_inbound));
+    windows
+}
+
+/// Send `body` on one linked chat, through the bot that holds it, and report
+/// whether the channel took it.
+///
+/// Best-effort like [`send_to_linked_channels`]: an unconfigured bot, an
+/// adapter that cannot be built or a failed send is logged and reads `false`.
+pub(crate) async fn send_to_target(
+    messaging: &dyn MessagingRepository,
+    adapters: &dyn ChannelAdapterFactory,
+    target: &LinkedChannelTarget,
+    body: String,
+) -> bool {
+    let Some((adapter, config)) = resolve_target_sender(messaging, adapters, target).await else {
+        return false;
+    };
+    send_text(adapter.as_ref(), &config, target, body).await
+}
+
+/// Send `body` as a proactive text to `target` through `adapter`, logging the
+/// outcome; `true` when the channel took it.
+async fn send_text(
+    adapter: &dyn MessagingChannel,
+    config: &ChannelConfig,
+    target: &LinkedChannelTarget,
+    body: String,
+) -> bool {
+    let channel_str = target.channel_type.to_string();
+    let outgoing = proactive_text(target.channel_type, target.recipient_id.clone(), body);
+    match adapter.send(&outgoing, config).await {
+        Ok(_) => {
+            info!(channel = %channel_str, "Proactive message sent on linked channel");
+            true
+        }
+        Err(e) => {
+            warn!(error = %e, channel = %channel_str, "Proactive channel send failed");
+            false
+        }
+    }
+}
+
 /// Send a localized text on every messaging channel `user_id` has linked, and
 /// report how many were delivered.
 ///
@@ -203,6 +325,10 @@ pub async fn resolve_linked_targets(
 /// cannot be built, or whose send fails is logged and skipped. A user with no
 /// links delivers to zero channels, which is not an error — it is an athlete
 /// who only uses the app.
+///
+/// No window is read: a `WhatsApp` or Messenger chat the person has not written
+/// on for 24 hours is tried, and Meta refuses it. A message that needs one chat
+/// only goes through [`linked_dm_windows`] and `send_to_target` instead.
 pub async fn send_to_linked_channels<F>(
     messaging: &dyn MessagingRepository,
     adapters: &dyn ChannelAdapterFactory,
@@ -221,7 +347,6 @@ where
     let mut delivered = 0;
 
     for target in &targets {
-        let channel_str = target.channel_type.to_string();
         let bot = (target.tenant_id, target.channel_type);
         if let Entry::Vacant(slot) = senders.entry(bot) {
             let Some(sender) = resolve_target_sender(messaging, adapters, target).await else {
@@ -233,15 +358,14 @@ where
             continue;
         };
 
-        let outgoing = proactive_text(
-            target.channel_type,
-            target.recipient_id.clone(),
+        if send_text(
+            adapter.as_ref(),
+            config,
+            target,
             body_for_locale(&target.locale),
-        );
-        if let Err(e) = adapter.send(&outgoing, config).await {
-            warn!(error = %e, channel = %channel_str, "Proactive channel send failed");
-        } else {
-            info!(channel = %channel_str, "Proactive message sent on linked channel");
+        )
+        .await
+        {
             delivered += 1;
         }
     }

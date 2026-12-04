@@ -44,7 +44,7 @@ use pierre_core::models::groups::TranscriptSpeaker;
 use pierre_core::models::{
     ConversationTurnId, InputSource, OnboardingState, RoomQuote, TenantId, TurnOrigin,
 };
-use pierre_core::permissions::impersonation::CallerCredential;
+use pierre_core::permissions::impersonation::{CallerCredential, CredentialKind};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_llm::call_record::LlmCallRecorder;
@@ -401,6 +401,27 @@ pub async fn execute(
     served
 }
 
+/// Whether `request` is served to a caller outside Dravr's own surfaces,
+/// which the agent's memory never reaches (carnet#1966).
+///
+/// The transport says so for an API key, an MCP client and an A2A agent. A
+/// third-party OAuth app's token reaches the chat route as a session does and
+/// is served over the app's transport, so there its credential says so. The
+/// match is exhaustive: a credential kind added later must be classified.
+fn served_outside(request: &TurnRequest<'_>) -> bool {
+    let outside_credential = request
+        .caller
+        .as_ref()
+        .is_some_and(|caller| match caller.kind {
+            CredentialKind::OAuthGrant
+            | CredentialKind::ApiKey
+            | CredentialKind::McpToken
+            | CredentialKind::A2aClientCredentials => true,
+            CredentialKind::FirstPartySession | CredentialKind::ChannelLink => false,
+        });
+    outside_credential || !request.transport.is_first_party()
+}
+
 async fn execute_turn(
     ctx: &ChatPipelineContext,
     mut request: TurnRequest<'_>,
@@ -593,6 +614,9 @@ async fn execute_turn(
     // after its future — and the input it owned — has been dropped.
     let admitted_quota = quota.clone();
     let turn_user_id = user_id_str.clone();
+    // Taken here, while the turn's request is whole: the learning job it
+    // spawns runs outside the turn's transport scope.
+    let outside = served_outside(&request);
     let turn_input = TurnInput {
         conversation_id: request.conversation_id.clone(),
         user_id: user_id_str,
@@ -611,6 +635,7 @@ async fn execute_turn(
         grant: request.grant.clone(),
         // Read once, so the turn's catalogue and its calls agree (carnet#1511).
         role: CallerRole::resolve(&ctx.repos, request.user_id).await,
+        served_outside: outside,
     };
 
     // Every tool the turn dispatches renders in the language the turn

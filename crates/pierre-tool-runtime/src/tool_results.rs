@@ -22,6 +22,8 @@ use pierre_llm::FunctionResponse;
 use serde_json::{Map, Value};
 use tracing::info;
 
+use crate::ai_view::WITHHELD_KEY;
+use crate::consent_offers::{consent_offers_in_payload, ConsentOffers};
 use crate::incomplete_window::incomplete_window_in_payload;
 use crate::prompt_projection;
 use crate::reconnect::{offer_in_payload, RECONNECT_BACKEND_KEY, RECONNECT_REQUIRED_KEY};
@@ -83,7 +85,12 @@ pub fn project_tool_payload(tool_name: &str, response: &Value) -> Option<Value> 
 /// is partial, and its note says how to page to the rest. `field_support` is
 /// kept because it too changes what the model may say: a field the serving
 /// connection never supplies is unknown on its rows, not zero.
-const ACTIVITIES_ENVELOPE_KEPT: [&str; 13] = [
+///
+/// `_withheld` is kept for that reason too: a window the AI rules held
+/// recordings back from is partial, and its note says why and where the
+/// athlete gives the consent: the switch under the reply on the web app
+/// (carnet#1968), the settings elsewhere.
+const ACTIVITIES_ENVELOPE_KEPT: [&str; 14] = [
     "activity_list",
     "provider",
     "count",
@@ -97,6 +104,7 @@ const ACTIVITIES_ENVELOPE_KEPT: [&str; 13] = [
     SERVED_WITHOUT_SIDECARS[0],
     SERVED_WITHOUT_SIDECARS[1],
     REPLY_BUDGET_KEY,
+    WITHHELD_KEY,
 ];
 
 /// The sidecars a `get_activities` window carries when it was served without
@@ -118,6 +126,27 @@ pub fn served_without_notes(payload: &Value) -> Vec<&str> {
         .iter()
         .filter_map(|key| payload.get(key)?.get("note")?.as_str())
         .collect()
+}
+
+/// The note of the AI rules' `_withheld` sidecar a payload carries, with the
+/// settings link it hands the model when it hands one.
+///
+/// A render that keeps the prose `activity_list` alone appends it, or the
+/// recordings held back read as never recorded and the athlete never learns
+/// a consent of theirs is waiting.
+#[must_use]
+pub fn withheld_note(payload: &Value) -> Option<String> {
+    let withheld = payload.get(WITHHELD_KEY)?;
+    let note = withheld.get("note")?.as_str()?;
+    Some(
+        withheld
+            .get("settings_link")
+            .and_then(Value::as_str)
+            .map_or_else(
+                || note.to_owned(),
+                |link| format!("{note}\nsettings_link: {link}"),
+            ),
+    )
 }
 
 /// The per-activity fields that survive projection.
@@ -413,6 +442,21 @@ pub fn reconnect_offer_in_responses(responses: &[FunctionResponse]) -> Option<St
         .find_map(|resp| offer_in_payload(&resp.name, &resp.response))
 }
 
+/// The AI consents a round of tool responses offers as switches under the
+/// reply, merged across the round (carnet#1968).
+///
+/// Each payload is read by [`consent_offers_in_payload`], which the headless
+/// loop's per-turn store shares: the loops that hold their own payloads reach
+/// it through here.
+#[must_use]
+pub(crate) fn consent_offers_in_responses(responses: &[FunctionResponse]) -> ConsentOffers {
+    let mut offers = ConsentOffers::default();
+    for resp in responses {
+        offers.merge(consent_offers_in_payload(&resp.response));
+    }
+    offers
+}
+
 // ============================================================================
 // Content Sanitization
 // ============================================================================
@@ -457,7 +501,10 @@ mod tests {
 
     use pierre_llm::FunctionResponse;
 
-    use super::{athlete_notes, incomplete_window_in_responses, project_activities_payload};
+    use super::{
+        athlete_notes, consent_offers_in_responses, incomplete_window_in_responses,
+        project_activities_payload, withheld_note,
+    };
 
     fn response(name: &str, complete: Option<bool>) -> FunctionResponse {
         let mut payload = json!({ "activity_list": "1. …" });
@@ -623,6 +670,88 @@ mod tests {
         assert!(
             row.get("segment_efforts_total").is_none(),
             "bug: an untrimmed list carries no total"
+        );
+    }
+
+    /// Every tool of a round raises its consents, merged by key with every
+    /// relay any of them named, whatever the tool (carnet#1968).
+    #[test]
+    fn a_rounds_consent_switches_merge_across_its_responses() {
+        use pierre_core::ai_policy::{ConsentPointer, Withheld};
+        use pierre_core::models::AiConsentOffer;
+
+        let switch = ConsentPointer::SwitchInReply {
+            settings_link: None,
+        };
+        let switched = |name: &str, withheld: &Withheld| FunctionResponse {
+            name: name.to_owned(),
+            response: json!({ "result": "…", "_withheld": withheld.to_note(switch) }),
+        };
+        let mut relayed = Withheld::for_missing_consent("garmin");
+        relayed.relayed_through.insert("trainingpeaks".to_owned());
+        let offers = consent_offers_in_responses(&[
+            switched("get_activities", &relayed),
+            switched("get_sleep", &Withheld::for_missing_consent("whoop")),
+            switched("get_activity", &Withheld::for_missing_consent("garmin")),
+            response("get_activities", None),
+        ]);
+        assert_eq!(
+            offers.into_offers(),
+            [
+                AiConsentOffer {
+                    provider: "garmin".to_owned(),
+                    relayed_through: vec!["trainingpeaks".to_owned()],
+                },
+                AiConsentOffer {
+                    provider: "whoop".to_owned(),
+                    relayed_through: Vec::new(),
+                },
+            ],
+            "bug: one switch per consent across the round, each with its relays"
+        );
+    }
+
+    /// A window the AI rules held recordings back from reaches the model
+    /// partial, so its note travels with it on every render: the projected
+    /// envelope keeps it, and a prose-only render appends it with the link it
+    /// carries (carnet#1968).
+    #[test]
+    fn the_withheld_note_reaches_the_model_with_the_window() {
+        use pierre_core::ai_policy::{ConsentPointer, Withheld};
+
+        let switched =
+            Withheld::for_missing_consent("garmin").to_note(ConsentPointer::SwitchInReply {
+                settings_link: None,
+            });
+        let envelope = json!({
+            "activity_list": "1. [run] Easy - 2026-12-01",
+            "activities": [{ "id": "1", "name": "Easy" }],
+            "_withheld": switched,
+        });
+        let projected = project_activities_payload("get_activities", &envelope).unwrap();
+        assert_eq!(
+            projected["_withheld"], envelope["_withheld"],
+            "bug: the projection dropped the note saying the window is partial"
+        );
+        assert_eq!(
+            withheld_note(&envelope).as_deref(),
+            switched["note"].as_str(),
+            "bug: a prose render carries the note as the tool wrote it"
+        );
+
+        let link = "https://app.dravr.ai/#settings/privacy";
+        let linked = json!({
+            "_withheld": Withheld::for_missing_consent("garmin")
+                .to_note(ConsentPointer::Link(link)),
+        });
+        assert!(
+            withheld_note(&linked).is_some_and(|note| note.ends_with(&format!("settings_link: {link}"))),
+            "bug: the note's link must travel with it, or the model is told of a link it never gets"
+        );
+        assert_eq!(
+            withheld_note(&json!({ "activity_list": "…" })),
+            None,
+            "bug: a window nothing was held back from carries no note"
         );
     }
 }

@@ -94,6 +94,8 @@ pub mod coach_roster;
 /// Which tools a group's coach may call in their own group (carnet#742).
 pub mod coach_seat;
 pub mod commitment_refresh;
+/// The AI consents a turn offers as switches under its reply, and their per-turn store (carnet#1968).
+pub mod consent_offers;
 pub mod context;
 /// Conversions wiring host tool types onto the tronc MCP tool trait surface.
 pub mod conversions;

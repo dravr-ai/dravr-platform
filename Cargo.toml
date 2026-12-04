@@ -23,7 +23,7 @@ members = ["crates/*"]
 [workspace.dependencies]
 # Shared server/MCP foundation. From crates.io; every consumer moves in lockstep
 # because two tronc versions in the lockfile hard-fail the duplicate gate.
-dravr-tronc = "8.4.0"
+dravr-tronc = "8.5.0"
 
 # Sports science engine -- VDOT, TSS, TRIMP, FTP, VO2max, recovery, nutrition.
 dravr-cageux = { git = "https://github.com/dravr-ai/dravr-cageux.git", tag = "v0.63.0" }
@@ -58,7 +58,7 @@ dravr-commere = { git = "https://github.com/dravr-ai/dravr-commere.git", tag = "
 
 # Coach catalogue, locale strings and notify-event catalogue. Pinned by rev
 # rather than tag; contremaitre-bump.yml advances it.
-dravr-contremaitre = { git = "https://github.com/dravr-ai/dravr-contremaitre.git", rev = "4082bf2a926512fdb38682d4f35510469370998c" }
+dravr-contremaitre = { git = "https://github.com/dravr-ai/dravr-contremaitre.git", rev = "ad87f06de3218ab5a006d82e6809674f90edfa5e" }
 
 # Health provider sync. default-features off so each consumer's own
 # provider-* features select the backends.
@@ -69,7 +69,7 @@ dravr-equilibre = { git = "https://github.com/dravr-ai/dravr-equilibre.git", tag
 dravr-equilibre-sync = { package = "dravr-equilibre", git = "https://github.com/dravr-ai/dravr-equilibre.git", tag = "v0.12.0" }
 
 # Weather vendor logic.
-dravr-meteo = { git = "https://github.com/dravr-ai/dravr-meteo.git", tag = "v0.13.0" }
+dravr-meteo = { git = "https://github.com/dravr-ai/dravr-meteo.git", tag = "v0.15.0" }
 
 # Chart geometry: resolves a persisted dravr-viz spec into a Scene.
 photograveur = { git = "https://github.com/dravr-ai/dravr-photograveur.git", tag = "v0.9.3" }

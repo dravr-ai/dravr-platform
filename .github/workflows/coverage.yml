@@ -159,7 +159,6 @@ jobs:
           ./scripts/ci/coverage-in-batches.sh lcov.info -- --test-threads=4
         env:
           DATABASE_URL: "sqlite::memory:"
-          ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_MASTER_ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_RSA_KEY_SIZE: "2048"
           STRAVA_CLIENT_ID: "test_client_id_ci"

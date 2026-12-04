@@ -489,6 +489,16 @@ export interface ExtendedProviderStatus {
    */
   ai_consent?: boolean;
   /**
+   * The athlete's connected backends that relay recordings of this card's
+   * provider (`"intervals_icu"`, `"strava"`, `"sciotte"`,
+   * `"sciotte_trainingpeaks"`), sorted: a Garmin-watch recording that reaches
+   * Dravr through one of them is withheld from the AI until this card's
+   * `ai_consent` is given, so the athlete can give it without connecting the
+   * provider itself (carnet#1953). Absent when no connected backend relays
+   * this provider; today only the Garmin card carries it.
+   */
+  relayed_by?: string[];
+  /**
    * The account's consent to Dravr sending this provider its data, for a
    * provider that asks one (Garmin's workout transfer, carnet#1390): `true`
    * while given, `false` while not given or withdrawn — then Dravr writes
@@ -498,6 +508,13 @@ export interface ExtendedProviderStatus {
    * consent.
    */
   transfer_consent?: boolean;
+  /**
+   * The boxes a connect of this card still offers (carnet#1953): absent when
+   * none. The server decides — none while the card is connected, so a
+   * reconnect asks nothing, and none already given — and a client only
+   * renders them.
+   */
+  connect_consents?: ConnectConsents;
   /**
    * What kind of account the user's own connection signed in with, once the
    * provider has reported it: `"coach"` for a TrainingPeaks coach account,
@@ -527,6 +544,18 @@ export interface ExtendedProviderStatus {
  * source reads history itself.
  */
 export type HistoryState = 'needed' | 'imported' | 'not_applicable';
+
+/** The boxes a connect of a provider card still offers, as the server serves them. */
+export interface ConnectConsents {
+  /** The consent keys, in the server's order: `["garmin", "garmin_workout_transfer"]` or `["garmin"]`. */
+  keys: readonly string[];
+  /**
+   * The boxes are about another provider's recordings that reach Dravr
+   * through this card's service (Garmin's AI use at an Intervals.icu, Strava
+   * or TrainingPeaks connect), so a client words them for that relay.
+   */
+  as_relay: boolean;
+}
 
 /** A provider card's history: where it stands and how it can be brought in. */
 export interface HistoryStatus {

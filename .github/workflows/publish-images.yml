@@ -924,11 +924,22 @@ jobs:
 
     steps:
       # Before auth: checkout cleans the workspace, which would delete the
-      # credentials file auth writes there.
+      # credentials file auth writes there. Commits only (`tree:0`), every
+      # branch, no depth limit: the build floor below walks main's history.
       - name: Checkout (wait script)
         uses: actions/checkout@v6
         with:
+          fetch-depth: 0
+          filter: tree:0
           sparse-checkout: scripts/ci
+
+      # carnet#1347: a build older than the key rotation cannot read dev's data,
+      # so no commit before the floor, and none off main, may serve dev — a
+      # dispatch's `sha` input included. Fails closed, before anything rolls.
+      - name: Build floor
+        env:
+          SHA: ${{ needs.resolve-sha.outputs.sha }}
+        run: ./scripts/ci/check-build-floor.sh "${SHA}"
 
       - name: Authenticate to GCP (dev deployer)
         uses: google-github-actions/auth@v3
@@ -1086,7 +1097,7 @@ jobs:
         # is free to delete the image dev is running. tag-deployed-digest.sh moves
         # deployed-dev onto the digest just shipped and keeps the outgoing one as
         # deployed-dev-previous, the N-1 rollback target (carnet#137). Both are
-        # matched by the keep-referenced-tags rule (infra/artifacts,
+        # matched by the keep-referenced-tags rule (dravr-chantier infra/artifacts,
         # release_tag_prefixes), which wins over every delete rule. The digest
         # deployed-dev-previous leaves on the next deploy keeps only its SHA tag
         # and resumes normal ageing.
@@ -1179,7 +1190,7 @@ jobs:
   #
   # Rollout order: a deploy changes only the image, and the api's
   # ALLOWED_MOBILE_REDIRECT_ORIGINS changes only through a manual terraform
-  # apply of infra/environments/dev (terraform.yml). When the origins terraform
+  # apply of dravr-chantier infra/environments/dev (dravr-chantier terraform.yml). When the origins terraform
   # accepts (main.tf local.frontend_extra_origins) and the URLs the frontend is
   # served on disagree, this job fails every deploy until that apply lands — a
   # real gap, not a flake.
@@ -1246,13 +1257,14 @@ jobs:
           REGION="${{ vars.GCP_DEV_CLOUD_RUN_REGION }}"
           SERVICE="${{ vars.GCP_DEV_SERVICE_NAME }}"
 
-          JOBS="seed-bootstrap seed-coaches seed-mobility"
-          if [ "${{ vars.ENABLE_SYNTHETIC_SEED }}" = "true" ]; then
-            JOBS="$JOBS seed-synthetic"
-          fi
+          # seed-synthetic is re-imaged even when ENABLE_SYNTHETIC_SEED is off
+          # (only its execution is gated): a job left on an old digest loses it
+          # to the dravr-images cleanup policy, and Cloud Run then refuses every
+          # Terraform update to the job (carnet#1975).
+          JOBS="seed-bootstrap seed-coaches seed-mobility seed-synthetic"
 
           # sciotte-login-canary-job runs pierre-cli's canary on a schedule
-          # (infra/environments/dev/sciotte_login_canary.tf) and ships with the
+          # (dravr-chantier infra/environments/dev/sciotte_login_canary.tf) and ships with the
           # server image like the seeders. Terraform creates it only on a
           # manual apply, and only with backend_sciotte_remote on, so a missing
           # job is a warning here rather than a failure that skips the seeds.

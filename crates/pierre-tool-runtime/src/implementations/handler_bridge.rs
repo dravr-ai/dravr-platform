@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use crate::context::ToolExecutionContext;
 #[cfg(any(feature = "tools-sleep", feature = "tools-analytics"))]
 use crate::protocol::UniversalRequest;
-use crate::protocol::UniversalResponse;
+use crate::protocol::{auth_required_provider, UniversalResponse};
 use crate::protocols::ProtocolError;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_tools_core::ToolResult;
@@ -58,8 +58,9 @@ pub(super) fn build_universal_request(
 /// `AppError::invalid_input` (matching the chat-loop's "missing required
 /// arg" treatment); an authorization refusal keeps its `PermissionDenied`
 /// code through the canonical conversion, since a nested dispatch the
-/// caller's grant does not cover is a refusal, not a server fault; everything
-/// else maps to `AppError::internal`.
+/// caller's grant does not cover is a refusal, not a server fault; a dead
+/// connection keeps its typed reconnect signal; everything else maps to
+/// `AppError::internal`.
 #[cfg(feature = "tools-data")]
 pub(super) fn map_protocol_result<T>(
     tool_name: &str,
@@ -73,7 +74,9 @@ pub(super) fn map_protocol_result<T>(
             | ProtocolError::InvalidParameter { .. }
             | ProtocolError::MissingParameter { .. }
             | ProtocolError::ToolNotFound { .. } => AppError::invalid_input(rendered),
-            ProtocolError::PermissionDenied { .. } => AppError::from(e),
+            ProtocolError::PermissionDenied { .. } | ProtocolError::ProviderAuthRequired { .. } => {
+                AppError::from(e)
+            }
             _ => AppError::internal(rendered),
         }
     })
@@ -84,7 +87,12 @@ pub(super) fn map_protocol_result<T>(
 ///
 /// - Successful responses with a result payload return `ToolResult::ok(payload)`.
 /// - Successful responses without a payload return `ToolResult::ok({status: "success"})`.
-/// - Unsuccessful responses (`success: false`) return `ToolResult::error(payload_with_error)`.
+/// - Unsuccessful responses tagged with a connection the athlete must
+///   reconnect ([`auth_required_provider`]) raise
+///   [`AppError::provider_auth_required`], and so does
+///   `ProtocolError::ProviderAuthRequired`: the one signal the turn mints a
+///   reconnect link from.
+/// - Other unsuccessful responses (`success: false`) return `ToolResult::error(payload_with_error)`.
 /// - `ProtocolError::Invalid*` / `MissingParameter` / `ToolNotFound` lift to
 ///   `AppError::invalid_input`; `PermissionDenied` keeps its code through the
 ///   canonical conversion; everything else lifts to `AppError::internal`.
@@ -98,6 +106,12 @@ pub(super) fn map_universal_response(
             ToolResult::ok,
         )),
         Ok(response) => {
+            // The metadata stops at this boundary, so a failure tagged with a
+            // dead connection is raised as the typed error instead: flattened
+            // to its words, the turn lost the reconnect link (2026-11-16).
+            if let Some(dead) = auth_required_provider(&response) {
+                return Err(AppError::provider_auth_required(dead));
+            }
             let fallback_error = response
                 .error
                 .clone()
@@ -124,9 +138,74 @@ pub(super) fn map_universal_response(
                 | ProtocolError::InvalidParameter { .. }
                 | ProtocolError::MissingParameter { .. }
                 | ProtocolError::ToolNotFound { .. } => AppError::invalid_input(rendered),
-                ProtocolError::PermissionDenied { .. } => AppError::from(e),
+                ProtocolError::PermissionDenied { .. }
+                | ProtocolError::ProviderAuthRequired { .. } => AppError::from(e),
                 _ => AppError::internal(rendered),
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::protocol::META_AUTH_REQUIRED_PROVIDER;
+
+    fn failed(metadata: Option<HashMap<String, Value>>) -> UniversalResponse {
+        UniversalResponse {
+            success: false,
+            result: None,
+            error: Some("No valid garmin token found.".to_owned()),
+            metadata,
+        }
+    }
+
+    #[test]
+    fn a_failure_tagged_with_a_dead_connection_is_raised_as_the_typed_error() {
+        let tagged = failed(Some(HashMap::from([(
+            META_AUTH_REQUIRED_PROVIDER.to_owned(),
+            Value::String("sciotte_garmin".to_owned()),
+        )])));
+        let raised = map_universal_response("analyze_training_load", Ok(tagged))
+            .expect_err("bug: a dead connection was flattened into an error payload");
+        assert_eq!(
+            raised.provider_auth_required_provider().as_deref(),
+            Some("sciotte_garmin"),
+            "bug: the reconnect signal lost the connection it names"
+        );
+    }
+
+    #[test]
+    fn a_raised_dead_connection_keeps_its_type_through_the_bridge() {
+        let dead = || ProtocolError::ProviderAuthRequired {
+            provider: "sciotte_garmin".to_owned(),
+        };
+        let raised = map_universal_response("get_activity_intelligence", Err(dead()))
+            .expect_err("the error stands");
+        assert_eq!(
+            raised.provider_auth_required_provider().as_deref(),
+            Some("sciotte_garmin"),
+            "bug: the typed reconnect signal became an internal error"
+        );
+        #[cfg(feature = "tools-data")]
+        {
+            let raised = map_protocol_result::<()>("get_athlete", Err(dead()))
+                .expect_err("the error stands");
+            assert_eq!(
+                raised.provider_auth_required_provider().as_deref(),
+                Some("sciotte_garmin"),
+                "bug: the typed reconnect signal became an internal error"
+            );
+        }
+    }
+
+    #[test]
+    fn an_untagged_failure_stays_an_error_payload() {
+        let result = map_universal_response("analyze_training_load", Ok(failed(None)))
+            .expect("an ordinary failure is the tool's own answer");
+        assert!(result.is_error, "bug: a failure was reported as a success");
+        assert_eq!(result.content["error"], "No valid garmin token found.");
     }
 }

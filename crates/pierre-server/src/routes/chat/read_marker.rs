@@ -24,7 +24,7 @@ use pierre_core::errors::AppError;
 use pierre_core::models::TenantId;
 use pierre_middleware::AuthenticatedUser;
 
-use super::common::{get_tenant_id, refuse_unshared_subject_by_id};
+use super::common::{get_tenant_id, refuse_unserved_thread_by_id};
 
 /// Body of `POST …/read`. Optional: an empty body marks the whole thread read.
 #[derive(Debug, Default, Deserialize)]
@@ -41,6 +41,7 @@ pub struct MarkReadRequest {
 /// covers changes nothing, so two tabs racing cannot resurrect unread rows.
 /// A stranger, and a message id that is not in this conversation, both get
 /// 404 — the existence of a thread is never disclosed to someone outside it.
+/// An outside client marks only a thread it opened (carnet#1966).
 pub(super) async fn mark_read(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -49,7 +50,7 @@ pub(super) async fn mark_read(
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
     let tenant_id = get_tenant_id(&auth, &resources).await?;
-    refuse_unshared_subject_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
+    refuse_unserved_thread_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
     let request = body.map_or_default(|Json(request)| request);
     let up_to = request
         .up_to_message_id
@@ -112,7 +113,8 @@ pub(super) async fn clear_thread_notifications(
 /// Clear the caller's read marker — mark the thread unread.
 ///
 /// Every `user`/`assistant` row counts as unread again until the thread is
-/// opened. Idempotent for a participant; a stranger gets 404.
+/// opened. Idempotent for a participant; a stranger gets 404. An outside
+/// client marks only a thread it opened (carnet#1966).
 pub(super) async fn mark_unread(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -120,7 +122,7 @@ pub(super) async fn mark_unread(
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
     let tenant_id = get_tenant_id(&auth, &resources).await?;
-    refuse_unshared_subject_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
+    refuse_unserved_thread_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
 
     let cleared = resources
         .common

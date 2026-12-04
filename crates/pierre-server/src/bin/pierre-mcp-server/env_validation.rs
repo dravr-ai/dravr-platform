@@ -45,6 +45,7 @@ pub(crate) fn validate_required_environment() -> Result<()> {
             required: true,
             description: "Database connection string (e.g., sqlite:./data/users.db)",
         },
+        // LIMITATION(registre#1961): `PIERRE_MASTER_ENCRYPTION_KEY` goes unread on a KMS deployment, yet its Secret Manager secret and the GitHub repository secret an earlier mirror run copied still exist.
         EnvValidation {
             name: "PIERRE_MASTER_ENCRYPTION_KEY",
             value: env::var("PIERRE_MASTER_ENCRYPTION_KEY").ok(),

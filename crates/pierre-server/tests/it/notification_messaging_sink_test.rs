@@ -1,5 +1,5 @@
 // ABOUTME: The notification dispatcher's third sink — an athlete who lives in chat finally gets told
-// ABOUTME: Asserts the fan-out fires only on accepted notifications, per link, in that link's locale
+// ABOUTME: Asserts the relay fires only on accepted notifications, on the one open DM last written from
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -11,16 +11,19 @@
 //! Telegram or Slack and never installed the mobile app received nothing,
 //! whatever the category.
 //!
-//! Two halves are asserted here:
+//! Three things are asserted here:
 //!
 //! - the fan-out contract: [`NotificationService::dispatch`] runs a sink for a
 //!   notification the pipeline accepted and does *not* run it for one the
 //!   pipeline suppressed, so the sink can never route around a preference;
-//! - the outbound resolution: `send_to_linked_channels` walks every link the
-//!   user has, in that link's own locale, which is what makes the sink's
-//!   registry render locale-correct per channel — including a link made
-//!   through the deployment bot, which is stored under the bot's tenant rather
-//!   than the athlete's (carnet#439), and is sent by that bot.
+//! - the outbound resolution: every link the user has resolves once, in that
+//!   link's own locale, which is what makes the sink's registry render
+//!   locale-correct per channel — including a link made through the
+//!   deployment bot, which is stored under the bot's tenant rather than the
+//!   athlete's (carnet#439), and is sent by that bot;
+//! - the relay's one chat (carnet#1948): the sink writes on the open DM the
+//!   athlete last wrote from, and never on a `WhatsApp` or Messenger DM whose
+//!   24-hour window closed, since Meta refuses the send.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(missing_docs)]
@@ -28,12 +31,19 @@
 #[cfg(all(feature = "client-notifications", feature = "client-messaging"))]
 mod sink_tests {
     use crate::common::{create_test_server_resources, create_test_tenant};
+    use crate::helpers::offline_channel::OfflineSendAdapters;
+    use crate::messaging_fixtures::{
+        backdate_session, seed_channel_link, seed_conversation, seed_session,
+    };
     use async_trait::async_trait;
+    use dravr_tronc::dates::{Elapsed, Timestamp};
     use pierre_contremaitre::messaging_strings::DEFAULT_LOCALE;
     use pierre_core::models::messaging::ChannelType;
+    use pierre_core::models::TenantId;
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::factory::{Database, DatabaseBackend};
     use pierre_database::backends::{CreateChannelLinkParams, UpsertChannelConfigParams};
+    use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_notifications::models::TransportPolicy as PushTransportPolicy;
     use pierre_notifications::models::{NotificationCategory, UpsertNotificationPreferenceParams};
     use pierre_notifications::{
@@ -41,8 +51,10 @@ mod sink_tests {
         NotificationEvent, NotificationService, PushTier, SuppressionReason,
         TenantId as CommTenantId,
     };
+    use pierre_services::channel_adapters::ChannelAdapterFactory;
     use pierre_services::messaging_broadcast::{
-        resolve_linked_targets, resolve_target_sender, LinkedChannelTarget,
+        linked_dm_windows, proactive_text, resolve_linked_targets, resolve_target_sender,
+        LinkedChannelTarget,
     };
     use pierre_services::notification_channel_sink::MessagingChannelSink;
     use serde_json::json;
@@ -499,6 +511,275 @@ mod sink_tests {
         assert!(
             targets.is_empty(),
             "an athlete with no channel link has nowhere to be messaged: {targets:?}"
+        );
+    }
+
+    /// The athlete's first tenant: where their DM sessions and links live.
+    async fn own_tenant(resources: &ServerContext, user_id: Uuid) -> TenantId {
+        resources
+            .common
+            .repos
+            .tenants
+            .list_for_user(user_id)
+            .await
+            .unwrap()[0]
+            .id
+    }
+
+    /// A DM the athlete wrote on at `last_inbound`, stored as ingress stores
+    /// it: the session keyed on the chat id its channel reports and recorded
+    /// as a direct message, and the link holding the athlete's id there.
+    async fn seed_dm(
+        resources: &ServerContext,
+        user_id: Uuid,
+        tenant: TenantId,
+        (channel, sender, chat_id): (&str, &str, Option<&str>),
+        last_inbound: Timestamp,
+    ) {
+        let db = &resources.agent.database;
+        let user = user_id.to_string();
+        let conversation = seed_conversation(db, &user, tenant).await;
+        let session =
+            seed_session(db, &user, tenant, channel, sender, chat_id, &conversation).await;
+        resources
+            .common
+            .repos
+            .messaging
+            .record_session_chat(tenant, &session, true)
+            .await
+            .unwrap();
+        seed_channel_link(db, &user, tenant, channel, sender).await;
+        backdate_session(db, &session, last_inbound).await;
+    }
+
+    const TELEGRAM_DM: (&str, &str, Option<&str>) = ("telegram", "5550004", Some("5550004"));
+    const SLACK_DM: (&str, &str, Option<&str>) = ("slack", "U1948SLACK", Some("D1948SLACK"));
+    const WHATSAPP_DM: (&str, &str, Option<&str>) = ("whatsapp", "+15550002", None);
+
+    /// The bot `channel` is sent through, configured under `tenant` with a
+    /// fixture credential.
+    async fn configure_bot(resources: &ServerContext, tenant: TenantId, channel: &str) {
+        let (api_key, bot_token, phone_number) = match channel {
+            "telegram" => (None, Some("1948:sink-telegram-bot"), None),
+            "slack" => (Some("xoxb-sink-1948"), None, None),
+            "whatsapp" => (Some("wa-sink-1948-token"), None, Some("1948000000000001")),
+            other => panic!("no fixture bot for {other}"),
+        };
+        resources
+            .common
+            .repos
+            .messaging
+            .upsert_channel_config(&UpsertChannelConfigParams {
+                id: &Uuid::new_v4().to_string(),
+                tenant_id: tenant,
+                channel_type: channel,
+                api_key,
+                api_secret: None,
+                webhook_secret: Some("sink-1948-secret"),
+                verify_token: None,
+                account_id: None,
+                phone_number,
+                bot_token,
+                is_active: true,
+            })
+            .await
+            .unwrap();
+    }
+
+    /// The production sink, sending through `adapters`.
+    fn messaging_sink(
+        resources: &ServerContext,
+        adapters: Arc<dyn ChannelAdapterFactory>,
+    ) -> MessagingChannelSink {
+        MessagingChannelSink::new(
+            Arc::clone(&resources.common.repos),
+            Arc::clone(&resources.mcp.messaging_strings_registry),
+            adapters,
+        )
+    }
+
+    /// carnet#1948: the linked DMs split by Meta's window, the one the athlete
+    /// last wrote from first. A link never written on is open only where no
+    /// window applies, after every DM with a message; on Messenger it is
+    /// neither open nor held.
+    #[tokio::test]
+    async fn linked_dms_split_by_window_newest_inbound_first() {
+        let resources = create_test_server_resources().await.unwrap();
+        let (user, _token) = create_test_tenant(&resources, "sink_windows@example.com")
+            .await
+            .unwrap();
+        let tenant = own_tenant(&resources, user.id).await;
+        let now = Timestamp::now();
+        seed_dm(
+            &resources,
+            user.id,
+            tenant,
+            TELEGRAM_DM,
+            now - Elapsed::hours(5),
+        )
+        .await;
+        seed_dm(
+            &resources,
+            user.id,
+            tenant,
+            SLACK_DM,
+            now - Elapsed::hours(1),
+        )
+        .await;
+        seed_dm(
+            &resources,
+            user.id,
+            tenant,
+            WHATSAPP_DM,
+            now - Elapsed::hours(30),
+        )
+        .await;
+        let db = &resources.agent.database;
+        let user_str = user.id.to_string();
+        seed_channel_link(db, &user_str, tenant, "discord", "1948discord").await;
+        seed_channel_link(db, &user_str, tenant, "messenger", "7700112233445566").await;
+
+        let windows = linked_dm_windows(
+            resources.common.repos.messaging.as_ref(),
+            user.id,
+            tenant,
+            now,
+        )
+        .await;
+
+        let open: Vec<(ChannelType, bool)> = windows
+            .open
+            .iter()
+            .map(|dm| (dm.target.channel_type, dm.session.is_some()))
+            .collect();
+        assert_eq!(
+            open,
+            vec![
+                (ChannelType::Slack, true),
+                (ChannelType::Telegram, true),
+                (ChannelType::Discord, false),
+            ],
+            "open DMs come newest inbound first; Discord, never written on, comes last"
+        );
+        assert_eq!(
+            windows.held,
+            vec![ChannelType::WhatsApp],
+            "the WhatsApp DM last written 30 hours ago is held; Messenger, never written on, is not a DM at all"
+        );
+    }
+
+    /// carnet#1948: a notification is relayed to one chat, the open DM the
+    /// athlete last wrote from, and not to every linked one.
+    #[tokio::test]
+    async fn the_relay_goes_to_the_open_dm_last_written_from_only() {
+        let resources = create_test_server_resources().await.unwrap();
+        let (user, _token) = create_test_tenant(&resources, "sink_one_dm@example.com")
+            .await
+            .unwrap();
+        let tenant = own_tenant(&resources, user.id).await;
+        let now = Timestamp::now();
+        for channel in ["telegram", "slack"] {
+            configure_bot(&resources, tenant, channel).await;
+        }
+        seed_dm(
+            &resources,
+            user.id,
+            tenant,
+            TELEGRAM_DM,
+            now - Elapsed::hours(5),
+        )
+        .await;
+        seed_dm(
+            &resources,
+            user.id,
+            tenant,
+            SLACK_DM,
+            now - Elapsed::hours(1),
+        )
+        .await;
+
+        let offline = Arc::new(OfflineSendAdapters::default());
+        let sink = messaging_sink(&resources, Arc::<OfflineSendAdapters>::clone(&offline));
+        let delivered = sink
+            .deliver(&request(
+                user.id,
+                CommTenantId(tenant.as_uuid()),
+                NotificationCategory::Coach,
+            ))
+            .await;
+
+        assert_eq!(delivered, 1, "one chat took the relay");
+        let reached: Vec<(ChannelType, String)> = offline
+            .sends()
+            .into_iter()
+            .map(|message| (message.channel_type, message.recipient_id))
+            .collect();
+        assert_eq!(
+            reached,
+            vec![(ChannelType::Slack, "U1948SLACK".to_owned())],
+            "only the Slack DM, written an hour ago, gets the relay; the Telegram DM is left alone"
+        );
+    }
+
+    /// carnet#1948: with every DM's window closed the relay writes nowhere,
+    /// though the bot could send: Meta refuses a free-form message there.
+    #[tokio::test]
+    async fn a_closed_window_gets_no_relay() {
+        let resources = create_test_server_resources().await.unwrap();
+        let (user, _token) = create_test_tenant(&resources, "sink_closed@example.com")
+            .await
+            .unwrap();
+        let tenant = own_tenant(&resources, user.id).await;
+        configure_bot(&resources, tenant, "whatsapp").await;
+        seed_dm(
+            &resources,
+            user.id,
+            tenant,
+            WHATSAPP_DM,
+            Timestamp::now() - Elapsed::hours(30),
+        )
+        .await;
+
+        let offline = Arc::new(OfflineSendAdapters::default());
+        let sink = messaging_sink(&resources, Arc::<OfflineSendAdapters>::clone(&offline));
+        let delivered = sink
+            .deliver(&request(
+                user.id,
+                CommTenantId(tenant.as_uuid()),
+                NotificationCategory::Coach,
+            ))
+            .await;
+        assert_eq!(delivered, 0, "no open DM, no relay");
+        assert!(
+            offline.sends().is_empty(),
+            "nothing is written into the closed window: {:?}",
+            offline.sends()
+        );
+
+        // The bot itself sends: the silence above is the window's.
+        let messaging = resources.common.repos.messaging.as_ref();
+        let targets = resolve_linked_targets(messaging, user.id).await;
+        assert_eq!(
+            targets.len(),
+            1,
+            "the athlete links WhatsApp alone: {targets:?}"
+        );
+        let (adapter, config) = resolve_target_sender(messaging, offline.as_ref(), &targets[0])
+            .await
+            .expect("the WhatsApp bot that holds the chat is configured");
+        let probe = proactive_text(
+            ChannelType::WhatsApp,
+            targets[0].recipient_id.clone(),
+            "probe".to_owned(),
+        );
+        adapter
+            .send(&probe, &config)
+            .await
+            .expect("the WhatsApp bot can send to the chat");
+        assert_eq!(
+            offline.sends().len(),
+            1,
+            "the probe is the one message the chat received"
         );
     }
 }

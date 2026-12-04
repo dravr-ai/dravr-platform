@@ -83,6 +83,10 @@ pub struct DossierCoverage {
     /// Every pillar is covered.
     pub complete: bool,
     /// Nothing at all: no pillar, no physiology, no goal.
+    ///
+    /// False, with `covered` 0 and `complete` false, when the dossier is
+    /// withheld from the read ([`dossier_coverage`]): unknown, so no dossier
+    /// rule holds.
     pub empty: bool,
 }
 
@@ -92,6 +96,13 @@ pub struct DossierCoverage {
 /// not read is not counted, and one first-party-only fact that is counted marks
 /// the running derivation.
 ///
+/// Served to an outside client the dossier is the agent's memory (T3), never
+/// read there (carnet#1966), and an empty read would tell the client it is
+/// empty and rank `/pillars` for an athlete who answered it. The coverage is
+/// then unknown, nothing fabricated: `covered` 0, neither `complete` nor
+/// `empty`, so neither `dossier_empty`, `pillars_open` nor `pillars_done`
+/// holds and the starters rank as if the dossier were not asked.
+///
 /// # Errors
 ///
 /// Propagates the repository error when the dossier cannot be composed.
@@ -100,12 +111,20 @@ pub async fn dossier_coverage(
     tenant: TenantId,
     user_id: Uuid,
 ) -> AppResult<DossierCoverage> {
+    if ai_scope::memory_withheld_outside() {
+        return Ok(DossierCoverage {
+            covered: 0,
+            complete: false,
+            empty: false,
+        });
+    }
     let dossier = repos
         .dossier
         .compose_dossier(
             tenant,
             user_id,
             ai_scope::readable_policy(),
+            &ai_scope::admit_derived,
             &ai_scope::admit_memory,
         )
         .await?;

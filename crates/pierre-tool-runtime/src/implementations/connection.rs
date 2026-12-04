@@ -31,6 +31,7 @@ use crate::context::{refuse_in_support_session, ToolExecutionContext};
 use crate::conversions::{
     answers_with, object_schema, ok_typed, tool_definition, tool_result_to_response,
 };
+use crate::implementations::reconnect_offer;
 use crate::protocol::provider_offer::{
     app_only_note, describe_offers, imports_readable_over, provider_offers, readable_over,
 };
@@ -731,6 +732,9 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                 )
                 .await;
 
+                if state.needs_reauth {
+                    reconnect_offer::offer(&ctx, tenant_id, Some(specific_provider)).await;
+                }
                 let fields = dictionary(
                     ctx.resources.provider_registry(),
                     specific_provider,
@@ -769,6 +773,9 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                     })
                     .collect();
 
+                if providers_status.values().any(|status| status.needs_reauth) {
+                    reconnect_offer::offer(&ctx, tenant_id, None).await;
+                }
                 let calendar = calendar_choice_status(&ctx, tenant_id, user_uuid).await?;
                 ok_typed(
                     "get_connection_status",

@@ -258,8 +258,14 @@ async fn an_api_key_chat_message_is_one_agent_turn_row_and_no_request_of_its_day
     let key = common::issue_test_api_key(&f.res.agent.database, f.user, "Training script")
         .await
         .unwrap();
-    f.model.answer_next_with(READ);
-    let response = ProviderToolRouter::build_http_app(&f.res)
+
+    // carnet#1966: the fixture's thread was opened in the app, so it may hold
+    // replies built from the agent's memory. The key is refused it both ways,
+    // and the refusals start no turn and count no request of its day. This
+    // read-back once answered 200: serving the key a thread it did not open
+    // was the leak.
+    let calls_before = f.model.calls_so_far();
+    let post = ProviderToolRouter::build_http_app(&f.res)
         .oneshot(
             Request::post(format!(
                 "/api/chat/conversations/{}/messages",
@@ -273,13 +279,11 @@ async fn an_api_key_chat_message_is_one_agent_turn_row_and_no_request_of_its_day
         .await
         .unwrap();
     assert_eq!(
-        response.status(),
-        StatusCode::OK,
-        "test setup bug: the athlete's API key may post a chat message"
+        post.status(),
+        StatusCode::FORBIDDEN,
+        "bug: an API key posted on a thread it did not open (carnet#1966)"
     );
-
-    // The key then reads the thread back: a REST request starting no turn.
-    let read_back = ProviderToolRouter::build_http_app(&f.res)
+    let read = ProviderToolRouter::build_http_app(&f.res)
         .oneshot(
             Request::get(format!(
                 "/api/chat/conversations/{}/messages",
@@ -292,9 +296,51 @@ async fn an_api_key_chat_message_is_one_agent_turn_row_and_no_request_of_its_day
         .await
         .unwrap();
     assert_eq!(
+        read.status(),
+        StatusCode::FORBIDDEN,
+        "bug: an API key read a thread it did not open (carnet#1966)"
+    );
+    assert_eq!(
+        f.model.calls_so_far(),
+        calls_before,
+        "bug: a refused message reached the model"
+    );
+
+    // On a thread the key opened itself, it posts and reads back.
+    let own = common::create_api_key_thread(&f.res, f.user, f.tenant, "Script")
+        .await
+        .unwrap();
+    f.model.answer_next_with(READ);
+    let response = ProviderToolRouter::build_http_app(&f.res)
+        .oneshot(
+            Request::post(format!("/api/chat/conversations/{own}/messages"))
+                .header("authorization", key.as_str())
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "content": QUESTION }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "test setup bug: the athlete's API key may post on the thread it opened"
+    );
+
+    // The key then reads the thread back: a REST request starting no turn.
+    let read_back = ProviderToolRouter::build_http_app(&f.res)
+        .oneshot(
+            Request::get(format!("/api/chat/conversations/{own}/messages"))
+                .header("authorization", key.as_str())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
         read_back.status(),
         StatusCode::OK,
-        "test setup bug: the athlete's API key may read the thread"
+        "test setup bug: the athlete's API key may read the thread it opened"
     );
 
     let user = f.user.to_string();
@@ -427,17 +473,18 @@ async fn an_api_key_slash_command_is_one_agent_turn_row_and_no_request_of_its_da
     let key = common::issue_test_api_key(&f.res.agent.database, f.user, "Status script")
         .await
         .unwrap();
+    // The key's own thread: it is refused any other (carnet#1966).
+    let own = common::create_api_key_thread(&f.res, f.user, f.tenant, "Status")
+        .await
+        .unwrap();
     let calls_before = f.model.calls_so_far();
     let response = ProviderToolRouter::build_http_app(&f.res)
         .oneshot(
-            Request::post(format!(
-                "/api/chat/conversations/{}/messages",
-                f.conversation
-            ))
-            .header("authorization", key.as_str())
-            .header("content-type", "application/json")
-            .body(Body::from(json!({ "content": "/status" }).to_string()))
-            .unwrap(),
+            Request::post(format!("/api/chat/conversations/{own}/messages"))
+                .header("authorization", key.as_str())
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "content": "/status" }).to_string()))
+                .unwrap(),
         )
         .await
         .unwrap();

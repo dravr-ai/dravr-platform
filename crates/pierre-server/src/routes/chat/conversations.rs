@@ -22,7 +22,7 @@ use pierre_auth::auth::AuthResult;
 use pierre_chat_pipeline::agent_welcome::{post_agent_welcome, WelcomeTarget};
 use pierre_chat_pipeline::SurfaceId;
 use pierre_core::errors::{AppError, ErrorCode};
-use pierre_core::models::{ConversationRecord, ConversationSummary, TenantId};
+use pierre_core::models::{ConversationRecord, ConversationSummary, TenantId, CHANNEL_TYPE_API};
 use pierre_database::repositories::NewConversation;
 use pierre_middleware::AuthenticatedUser;
 use pierre_providers::ai_scope;
@@ -40,7 +40,8 @@ use pierre_tool_runtime::derived_content;
 
 use super::common::{
     conversation_not_found, conversation_response, get_tenant_id, listed_subjects,
-    refuse_unshared_subject, refuse_unshared_subject_by_id, verify_group_membership,
+    outside_credential_may_use, refuse_foreign_thread, refuse_unserved_thread_by_id,
+    refuse_unshared_subject, served_outside, verify_group_membership,
 };
 use super::dto::preview_text;
 use super::dto::{
@@ -236,7 +237,7 @@ pub(super) async fn create_for(
         group_id: request.group_id.as_deref(),
         plan_thread: false,
     };
-    let (conv, origin) = match (slot, request.group_id.is_some()) {
+    let (mut conv, origin) = match (slot, request.group_id.is_some()) {
         (RoomSlot::CallersRoom, true) => {
             open_group_room_slot(&resources.common.repos, quota, &new).await?
         }
@@ -247,6 +248,23 @@ pub(super) async fn create_for(
     };
     if origin == RoomOrigin::Held {
         return Ok((conversation_response(resources, conv).await, origin));
+    }
+
+    // A thread an API key opens is stamped as the key's own, before anything
+    // is posted into it: the only thread class an outside credential may read
+    // or post on afterwards (`refuse_foreign_thread`, carnet#1966). A room is
+    // never stamped, being every member's thread, so a key opens one it then
+    // cannot use; nor is a room already held, which returned above.
+    if served_outside(auth) && request.group_id.is_none() {
+        let stamped = resources
+            .common
+            .repos
+            .chat
+            .set_conversation_channel(&conv.id, &user_id_str, tenant_id, CHANNEL_TYPE_API)
+            .await?;
+        if stamped {
+            CHANNEL_TYPE_API.clone_into(&mut conv.channel_type);
+        }
     }
 
     // Bump the per-agent use_count + last_used_at when a conversation is
@@ -307,8 +325,29 @@ fn row_solo_athlete(
     }
 }
 
+/// Whether the list served to `reader` shows `row`'s newest line.
+///
+/// Dravr's own apps preview every row (`outside` false). An outside client
+/// is previewed only the API-key threads its holder opened (carnet#1966):
+/// any other row's newest line may be a reply an in-app turn built from the
+/// agent's memory, which never reaches an outside app. The row itself stays
+/// listed, its `last_message` absent, as for an empty thread.
+fn previewed_to(outside: bool, reader: Uuid, row: &ConversationSummary) -> bool {
+    let shared = row.group_id.is_some() || row.subject_user_id.is_some();
+    !outside
+        || outside_credential_may_use(
+            row.channel_type.as_deref().unwrap_or_default(),
+            shared,
+            &row.user_id,
+            reader,
+        )
+}
+
 /// List every conversation the caller takes part in — whatever surface opened
 /// it — newest activity first, one page at a time.
+///
+/// An outside client is previewed only its own API-key threads
+/// ([`previewed_to`], carnet#1966).
 ///
 /// `total` is the caller's real count, so a client knows whether a "load more"
 /// is owed; the page bounds are clamped server-side (see
@@ -354,41 +393,45 @@ pub(super) async fn list_conversations(
         &athlete_groups(&page.items),
     )
     .await?;
+    let outside = served_outside(&auth);
 
     let response = ConversationListResponse {
         conversations: page
             .items
             .into_iter()
-            .map(|c| ConversationSummaryResponse {
-                solo_athlete: row_solo_athlete(&c, &solo_athletes),
-                id: c.id,
-                title: c.title,
-                model: c.model,
-                message_count: c.message_count,
-                total_tokens: c.total_tokens,
-                agent_id: c.agent_id,
-                agent_handle: c.agent_handle,
-                agent_title: c.agent_title,
-                group_id: c.group_id,
-                group_name: c.group_name,
-                channel_type: c.channel_type,
-                archived_at: c.archived_at,
-                personal: c.personal,
-                plan_thread: c.plan_thread,
-                subject_user_id: c.subject_user_id.map(|id| id.to_string()),
-                subject_group_id: c.subject_group_id.map(|id| id.to_string()),
-                subject_display_name: c.subject_display_name,
-                last_message: c
-                    .last_message
-                    .filter(|m| ai_scope::admit_derived(m.transport_policy))
-                    .map(|m| LastMessageResponse {
-                        preview: preview_text(&m.content_head),
-                        role: m.role,
-                        created_at: m.created_at,
-                    }),
-                unread_count: c.unread_count,
-                created_at: c.created_at,
-                updated_at: c.updated_at,
+            .map(|c| {
+                let previewed = previewed_to(outside, auth.user_id, &c);
+                ConversationSummaryResponse {
+                    solo_athlete: row_solo_athlete(&c, &solo_athletes),
+                    id: c.id,
+                    title: c.title,
+                    model: c.model,
+                    message_count: c.message_count,
+                    total_tokens: c.total_tokens,
+                    agent_id: c.agent_id,
+                    agent_handle: c.agent_handle,
+                    agent_title: c.agent_title,
+                    group_id: c.group_id,
+                    group_name: c.group_name,
+                    channel_type: c.channel_type,
+                    archived_at: c.archived_at,
+                    personal: c.personal,
+                    plan_thread: c.plan_thread,
+                    subject_user_id: c.subject_user_id.map(|id| id.to_string()),
+                    subject_group_id: c.subject_group_id.map(|id| id.to_string()),
+                    subject_display_name: c.subject_display_name,
+                    last_message: c
+                        .last_message
+                        .filter(|m| previewed && ai_scope::admit_derived(m.transport_policy))
+                        .map(|m| LastMessageResponse {
+                            preview: preview_text(&m.content_head),
+                            role: m.role,
+                            created_at: m.created_at,
+                        }),
+                    unread_count: c.unread_count,
+                    created_at: c.created_at,
+                    updated_at: c.updated_at,
+                }
             })
             .collect(),
         total: page.total,
@@ -398,6 +441,10 @@ pub(super) async fn list_conversations(
 }
 
 /// Fetch a single conversation by id (scoped to the caller's tenant).
+///
+/// An outside client (an API key, a third-party OAuth app) reads only a
+/// thread it opened itself (carnet#1966): a thread opened in the app holds
+/// replies an in-app turn built from the agent's memory.
 pub(super) async fn get_conversation(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -414,6 +461,8 @@ pub(super) async fn get_conversation(
         .await?
         .ok_or_else(conversation_not_found)?;
     refuse_unshared_subject(&resources, &auth, &conv).await?;
+    // An outside client reads only a thread it opened itself (carnet#1966).
+    refuse_foreign_thread(&auth, &conv)?;
     // A thread opened from a first-party-only activity is about it
     // throughout (carnet#769).
     derived_content::refuse_withheld_thread(
@@ -430,6 +479,9 @@ pub(super) async fn get_conversation(
 }
 
 /// Rename a conversation, returning the updated record.
+///
+/// An outside client (an API key) renames only a thread it opened itself
+/// (carnet#1966).
 pub(super) async fn update_conversation(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -438,7 +490,9 @@ pub(super) async fn update_conversation(
 ) -> Result<Response, AppError> {
     let auth = auth.into_inner();
     let tenant_id = get_tenant_id(&auth, &resources).await?;
-    refuse_unshared_subject_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
+    // An outside client renames only a thread it opened itself
+    // (carnet#1966), and never one about a member who stopped sharing.
+    refuse_unserved_thread_by_id(&resources, &auth, &conversation_id, tenant_id).await?;
 
     let updated = resources
         .common
@@ -475,6 +529,8 @@ pub(super) async fn update_conversation(
 /// Deletion is the one conversation write reserved to the owner: a
 /// participant who was added to the thread is refused with 403 rather than
 /// the 404 a stranger gets, because for them the conversation does exist.
+/// An outside client (an API key) deletes only a thread it opened itself
+/// (carnet#1966).
 pub(super) async fn delete_conversation(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
@@ -492,6 +548,8 @@ pub(super) async fn delete_conversation(
         .await?
         .ok_or_else(conversation_not_found)?;
     refuse_unshared_subject(&resources, &auth, &conv).await?;
+    // An outside client deletes only a thread it opened itself (carnet#1966).
+    refuse_foreign_thread(&auth, &conv)?;
     if conv.user_id != user_id_str {
         return Err(AppError::new(
             ErrorCode::PermissionDenied,

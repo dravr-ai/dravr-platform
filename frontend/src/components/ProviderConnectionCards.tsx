@@ -4,58 +4,30 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-import { lazy, Suspense, useState, useEffect, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { providersApi, oauthApi } from '../services/api';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { providersApi } from '../services/api';
 import type { ProviderStatus } from '../services/api';
-import { track } from '../services/analytics';
 import {
   HISTORY_ACTION_KEYS,
   PROVIDER_LINK_POLL_INTERVAL_MS,
-  cardForSlug,
   cardStatus,
   connectCardName,
-  connectConsentsFor,
   connectPlan,
   GARMIN_CONNECT_TILE_WEB_PATH,
-  intervalsKeyReplacesAuthorization,
   isGarminConnectCard,
-  noticeRequired,
-  oauthFallbackTarget,
   providerGlyphInk,
-  refusalReturnsToCard,
-  signInStartsWithExtension,
   type CardStatus,
   QUERY_KEYS,
 } from '@pierre/shared-constants';
 import type { SciotteTarget } from '@pierre/shared-types';
-import { followConnectPlan, type IntervalsDialog } from '@pierre/ui-logic';
-import IntervalsIcuLinkModal from './IntervalsIcuLinkModal';
-import OAuthAppSetupModal from './OAuthAppSetupModal';
-import { ownAppDevPortal } from '@pierre/domain-utils';
-import { ProviderNoticeDialog } from './ProviderNotice';
 import ProviderExportLink from './import/ProviderExportLink';
 import ImportOwnDataLink from './import/ImportOwnDataLink';
 import { useImportResultRefresh } from './import/useImportResultRefresh';
-import {
-  OAUTH_RESULT_FRESH_MS,
-  OAUTH_RESULT_KEY,
-  historySignInAfterGrant,
-  offeredConsents,
-  refusalAnswer,
-  startOAuthInNewTab,
-  startOAuthInThisTab,
-  type OAuthResult,
-} from '../utils/oauthReturn';
+import ProviderConnectDialogs from './connect/ProviderConnectDialogs';
+import { offersCoachKey, useProviderConnect } from './connect/useProviderConnect';
 import { useTranslation } from '@pierre/i18n';
 import { useTheme } from '../hooks/useTheme';
-
-// The provider's own account sign-in, and Garmin's offered consents asked
-// before its connect: neither is on screen at first paint, so both load
-// outside the entry bundle — the sign-in once the cards mount, the consents
-// on the first connect that offers them.
-const SciotteLoginModal = lazy(() => import('./SciotteLoginModal'));
-const ConnectConsentDialog = lazy(() => import('./ConnectConsentDialog'));
 
 // One row, whichever provider: a 24px glyph, the name with its one line
 // beside it, the status or action on the right, a faint hairline above.
@@ -81,20 +53,6 @@ const ACTIONABLE: ReadonlySet<CardStatus> = new Set<CardStatus>([
   'history_needed',
   'connect',
 ]);
-
-/**
- * The account sign-in on screen, whether it is a card's one-time history
- * copy, and the provider whose OAuth a sign-in that cannot complete falls back to
- * (`oauthFallbackTarget`, carnet#1477), when it may.
- */
-interface SignInWindow {
-  target: SciotteTarget;
-  consentRequired: boolean;
-  historyMode: boolean;
-  fallback: SciotteTarget | null;
-  /** The offered consents the athlete ticked before this connect (`ConnectConsentDialog`). */
-  consents: readonly string[];
-}
 
 // SVG icons for each provider - clean and professional. `sciotte` reuses the
 // Strava chevron (it's the Strava data path); `garmin` and `sciotte_garmin` draw
@@ -196,33 +154,9 @@ export default function ProviderConnectionCards({
 }: ProviderConnectionCardsProps) {
   const { t } = useTranslation();
   const { scheme } = useTheme();
-  const [signIn, setSignIn] = useState<SignInWindow | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   // The card whose grant came back refused: its row says so and its tap tries again.
   const [refusedCard, setRefusedCard] = useState<string | null>(null);
-  // The Intervals.icu dialog: whether it leads with the authorization
-  // (`intervalsConnectPath` answered `'choose'`) or is the key form alone, and
-  // whether a key linked there replaces the athlete's authorization.
-  const [intervalsModal, setIntervalsModal] = useState<IntervalsDialog | null>(null);
-  // The OAuth provider whose notice is on screen before its authorization
-  // page opens (WHOOP, until the account accepts its owner authorization).
-  const [noticeProvider, setNoticeProvider] = useState<string | null>(null);
-  // A provider no app of the server's can authorize for this athlete
-  // (`own_app_required`) asks for an app of their own first; saving it starts
-  // the OAuth flow, carrying the notice acceptance that led here.
-  const [ownAppSetup, setOwnAppSetup] = useState<{
-    provider: ProviderStatus;
-    devPortalUrl: string;
-    tosConsent: boolean;
-    consents: readonly string[];
-  } | null>(null);
-  // The card whose offered consents (Garmin's AI use and workout transfer)
-  // are on screen before its connect starts; Continue starts it either way.
-  const [consentCard, setConsentCard] = useState<ProviderStatus | null>(null);
-  const queryClient = useQueryClient();
-  // The grant (by its result's timestamp) whose history sign-in was already
-  // opened, so a later focus does not reopen it while the result stays fresh.
-  const chainedGrant = useRef<number | null>(null);
   useImportResultRefresh();
 
   // Fetch providers from server (includes OAuth and non-OAuth providers).
@@ -241,195 +175,21 @@ export default function ProviderConnectionCards({
     },
   });
 
-  // Only the sign-in a card's own plan opens may fall back to its OAuth
-  // (`fromPlan`): one opened because the provider refused its grant would
-  // bounce the athlete between the two, and a history copy has its grant.
-  const openSignIn = (
-    card: ProviderStatus | undefined,
-    target: SciotteTarget,
-    historyMode = false,
-    fromPlan = false,
-    consents: readonly string[] = [],
-  ) => {
-    const oauth = card && fromPlan && !historyMode ? oauthFallbackTarget(card) : null;
-    setSignIn({
-      target,
-      consentRequired: card?.consent_required ?? false,
-      historyMode,
-      fallback: oauth,
-      consents,
-    });
-  };
-
-  // The result a connect started here came back with (`settleOAuthReturn`).
-  // A grant reloads the cards and, when the granted card still needs its
-  // history, opens the sign-in that copies it, once (carnet#1472). A refused
-  // Strava or Garmin grant is answered on its card (`refusalAnswer`): Strava opens
-  // its sign-in; Garmin follows its plan as the cards now read — the sign-in
-  // when the seats ran out, else "didn't connect, try again" on the row.
-  // Only refusals are consumed — a grant's entry is left for the success
-  // handlers in useOAuthCompletion and UserSettings.
-  useEffect(() => {
-    const consumeOAuthResult = () => {
-      let result: OAuthResult;
-      try {
-        const stored = localStorage.getItem(OAUTH_RESULT_KEY);
-        if (!stored) return;
-        result = JSON.parse(stored);
-      } catch {
-        return;
-      }
-      const fresh = result?.timestamp && Date.now() - result.timestamp < OAUTH_RESULT_FRESH_MS;
-      if (!fresh) return;
-      // The poll stops once any provider is connected, so a second connection
-      // is picked up here. The onboarding status is refetched too, so this
-      // tab leaves the connect gate and reaches the coach proposal (carnet#1042).
-      if (result.success === true) {
-        void refetch().then(({ data }) => {
-          if (chainedGrant.current === result.timestamp) return;
-          const chained = historySignInAfterGrant(result, data?.providers ?? []);
-          if (!chained) return;
-          chainedGrant.current = result.timestamp;
-          openSignIn(chained.card, chained.target, true);
-        });
-        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.user.onboardingStatus() });
-        return;
-      }
-      // Only a refused Strava or Garmin grant is this list's to answer; the
-      // callback page answered any other.
-      if (result.success !== false || result.tombstoned || !refusalReturnsToCard(result.provider)) return;
-      void refetch().then(({ data }) => {
-        const answer = refusalAnswer(result, data?.providers ?? []);
-        if (!answer) return;
-        try {
-          localStorage.removeItem(OAUTH_RESULT_KEY);
-        } catch {
-          // Storage refused: the freshness window ends the entry.
-        }
-        if (answer.kind === 'sign_in') {
-          openSignIn(answer.card, answer.target);
-        } else {
-          setRefusedCard(answer.card.provider);
-        }
-      });
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === OAUTH_RESULT_KEY && e.newValue) consumeOAuthResult();
-    };
-    window.addEventListener('storage', onStorage);
-    window.addEventListener('focus', consumeOAuthResult);
-    document.addEventListener('visibilitychange', consumeOAuthResult);
-    consumeOAuthResult();
-    return () => {
-      window.removeEventListener('storage', onStorage);
-      window.removeEventListener('focus', consumeOAuthResult);
-      document.removeEventListener('visibilitychange', consumeOAuthResult);
-    };
-  }, [refetch, queryClient]);
-
-  // A sign-in that could not complete hands over to the card's OAuth
-  // (carnet#1477), a reconnect's too (carnet#1667): the window closes and the
-  // authorization opens in a new tab, so this one stays where it was; the
-  // grant comes back through the storage event above.
-  // The consents ticked before the sign-in travel on to the authorization.
-  const fallBackToOAuth = (provider: SciotteTarget, consents: readonly string[]) => () => {
-    setSignIn(null);
-    track({ name: 'feature_engaged', props: { feature: 'provider_connect_started' } });
-    startOAuthInNewTab(oauthApi.authorizeUrl(provider, { signInBlocked: true, ...offeredConsents(consents) }));
-  };
-
-  // Launch the OAuth authorization flow for a provider: go, in this tab, to
-  // the server's launch route, which 302s to the provider and returns here
-  // (`startOAuthInThisTab`). `card` is the card tapped, whose own-app setup
-  // comes first when no app of the server's can authorize it. `consents` are
-  // the offered consents the athlete ticked (`ConnectConsentDialog`).
-  const connectViaOAuth = (
-    providerName: string,
-    card?: ProviderStatus,
-    tosConsent = false,
-    consents: readonly string[] = [],
-  ) => {
-    const devPortalUrl = ownAppDevPortal(providerName);
-    if (card?.own_app_required && devPortalUrl) {
-      setOwnAppSetup({ provider: card, devPortalUrl, tosConsent, consents });
-      return;
-    }
-    launchOAuth(providerName, tosConsent, consents);
-  };
-
-  const launchOAuth = (providerName: string, tosConsent: boolean, consents: readonly string[] = []) => {
-    track({ name: 'feature_engaged', props: { feature: 'provider_connect_started' } });
-    startOAuthInThisTab(oauthApi.authorizeUrl(providerName, { tosConsent, ...offeredConsents(consents) }));
-  };
-
-  // An authorized Intervals.icu card on a coach screen: it connects, yet it
-  // cannot read the coach's athletes, so the key form is its action.
-  const offersCoachKey = (provider: ProviderStatus) =>
-    coachKey &&
-    provider.provider === 'intervals_icu' &&
-    provider.connected &&
-    provider.connection_type === 'oauth' &&
-    cardStatus(provider) !== 'reconnect';
-
-  // A tap follows what the card shows (`cardStatus`) and how it connects
-  // (`connectPlan`): a connected WHOOP that owes its owner authorization asks
-  // for the notice; a card still needing its history opens the sign-in that
-  // copies it; any card to connect or reconnect follows its plan's primary
-  // way in. Connected cards are inert, bar the authorized Intervals.icu card
-  // on a coach screen, which opens the key form.
-  const handleConnect = (provider: ProviderStatus) => {
-    const status = cardStatus(provider);
-    if (offersCoachKey(provider)) {
-      setIntervalsModal({ offersAuthorize: false, replacesAuthorization: intervalsKeyReplacesAuthorization(provider) });
-      return;
-    }
-    if (status === 'authorize_owed') {
-      setNoticeProvider(provider.provider);
-      return;
-    }
-    if (status === 'history_needed') {
-      const target = historySignInNow(provider, status);
-      if (target) openSignIn(provider, target, true);
-      return;
-    }
-    if (!ACTIONABLE.has(status)) return;
-    setRefusedCard(null);
-    // A card whose connect offers consents (Garmin's two) asks them first;
-    // its Continue starts the connect with the boxes ticked, or none.
-    if (connectConsentsFor(provider.provider).length > 0) {
-      setConsentCard(provider);
-      return;
-    }
-    startConnect(provider, []);
-  };
-
-  // The card's connect by its plan's primary way in, carrying the offered
-  // consents the athlete ticked.
-  const startConnect = (provider: ProviderStatus, consents: readonly string[]) => {
-    followConnectPlan(provider, {
-      authorize: (name) => {
-        // A provider whose notice the account has not accepted (WHOOP's owner
-        // authorization) shows it first; its Continue starts the flow.
-        if (name === provider.provider && noticeRequired(provider.provider, provider.consent_required)) {
-          setNoticeProvider(provider.provider);
-          return;
-        }
-        connectViaOAuth(name, provider, false, consents);
-      },
-      // The provider's own account sign-in, after its notice when it has one.
-      signIn: (target) => openSignIn(provider, target, false, true, consents),
-      // Intervals.icu's dialog for a new link or a key-linked card: the
-      // authorization first while the server offers it, with the API-key form
-      // one tap away; the key form alone otherwise, and always on a coach
-      // screen. An authorized card reconnects through `authorize` while the
-      // server offers it, and through the key form, which says the key
-      // replaces the authorization, when it does not.
-      intervalsDialog: (dialog) =>
-        setIntervalsModal({ ...dialog, offersAuthorize: dialog.offersAuthorize && !coachKey }),
-      // Non-OAuth providers (like synthetic) skip directly to chat.
-      none: () => onSkip?.(),
-    });
-  };
+  // Every tap, every step it opens and the answer to a connect's return go
+  // through the one connect path Settings follows too. A grant is left for
+  // the open thread, which announces it; a refused Garmin grant that still
+  // authorizes from its card says so on its row.
+  const { connect, dialogs } = useProviderConnect({
+    cards: providersData?.providers ?? [],
+    cardsLoaded: !isLoading,
+    reloadCards: async () => (await refetch()).data?.providers ?? [],
+    coachKey,
+    // Non-OAuth providers (like the demo one) skip directly to chat.
+    onConnectsItself: onSkip,
+    onRefused: ({ returnedTo }) => {
+      if (returnedTo) setRefusedCard(returnedTo.provider);
+    },
+  });
 
   if (isLoading) {
     return (
@@ -475,7 +235,7 @@ export default function ProviderConnectionCards({
         const offersHistory = historySignInNow(provider, status) !== null;
         // A card whose history has no sign-in to copy it is connected and inert.
         const historyWithoutSignIn = status === 'history_needed' && !offersHistory;
-        const keyOffered = offersCoachKey(provider);
+        const keyOffered = offersCoachKey(provider, coachKey);
         const actionable = (ACTIONABLE.has(status) && !historyWithoutSignIn) || keyOffered;
         const refused =
           refusedCard === provider.provider && (status === 'connect' || status === 'reconnect');
@@ -490,7 +250,11 @@ export default function ProviderConnectionCards({
           <div key={provider.provider} className={ROW_WRAPPER_CLASS} data-testid={`provider-card-${provider.provider}`}>
             <button
               type="button"
-              onClick={() => handleConnect(provider)}
+              onClick={() => {
+                // A new connect or reconnect clears the row a refused grant left.
+                if (status === 'connect' || status === 'reconnect') setRefusedCard(null);
+                connect(provider);
+              }}
               disabled={!actionable}
               className={`${ROW_CLASS} flex-wrap disabled:cursor-default sm:flex-nowrap`}
               data-status={status}
@@ -627,89 +391,7 @@ export default function ProviderConnectionCards({
         </button>
       )}
 
-      {/* The provider's own account sign-in */}
-      <Suspense fallback={null}>
-        <SciotteLoginModal
-          isOpen={signIn !== null}
-          onClose={() => setSignIn(null)}
-          onConnected={() => {
-            refetch();
-            // The sign-in completes in-process (no OAuth callback URL), so we have to
-            // explicitly bust the onboarding-status cache here. Without this, the
-            // App-level route guard stays on OnboardingConnectProvider until the
-            // next poll tick (5s), stranding the user on the connected card.
-            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.user.onboardingStatus() });
-            setSignIn(null);
-          }}
-          target={signIn?.target ?? 'strava'}
-          consentRequired={signIn?.consentRequired ?? false}
-          historyMode={signIn?.historyMode ?? false}
-          onFallBackToOAuth={signIn?.fallback ? fallBackToOAuth(signIn.fallback, signIn.consents) : undefined}
-          consents={signIn?.consents}
-          extensionFirst={signIn ? signInStartsWithExtension(cardForSlug(signIn.target, served)) : true}
-        />
-      </Suspense>
-
-      {consentCard && (
-        <Suspense fallback={null}>
-          <ConnectConsentDialog
-            open
-            consents={connectConsentsFor(consentCard.provider)}
-            onCancel={() => setConsentCard(null)}
-            onContinue={(keys) => {
-              setConsentCard(null);
-              startConnect(consentCard, keys);
-            }}
-          />
-        </Suspense>
-      )}
-
-      <ProviderNoticeDialog
-        provider={noticeProvider}
-        onCancel={() => setNoticeProvider(null)}
-        onAccept={() => {
-          const accepted = noticeProvider;
-          setNoticeProvider(null);
-          if (accepted) connectViaOAuth(accepted, served.find((p) => p.provider === accepted), true);
-        }}
-      />
-
-      {ownAppSetup && (
-        <OAuthAppSetupModal
-          isOpen
-          onClose={() => setOwnAppSetup(null)}
-          onSaved={() => {
-            setOwnAppSetup(null);
-            launchOAuth(ownAppSetup.provider.provider, ownAppSetup.tosConsent, ownAppSetup.consents);
-          }}
-          provider={ownAppSetup.provider.provider}
-          displayName={ownAppSetup.provider.display_name}
-          devPortalUrl={ownAppSetup.devPortalUrl}
-          callbackUrl={ownAppSetup.provider.oauth_callback_url}
-        />
-      )}
-
-      {/* Intervals.icu: the authorization when offered, and the API-key form */}
-      <IntervalsIcuLinkModal
-        isOpen={intervalsModal !== null}
-        onClose={() => setIntervalsModal(null)}
-        onAuthorize={
-          intervalsModal?.offersAuthorize
-            ? () => {
-                setIntervalsModal(null);
-                connectViaOAuth('intervals_icu', served.find((p) => p.provider === 'intervals_icu'));
-              }
-            : undefined
-        }
-        replacesAuthorization={intervalsModal?.replacesAuthorization ?? false}
-        onConnected={() => {
-          refetch();
-          // A pasted key connects in-process (no OAuth callback), so bust the
-          // onboarding-status cache explicitly — same reasoning as the sign-in above.
-          queryClient.invalidateQueries({ queryKey: QUERY_KEYS.user.onboardingStatus() });
-          setIntervalsModal(null);
-        }}
-      />
+      <ProviderConnectDialogs {...dialogs} />
     </div>
   );
 }

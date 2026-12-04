@@ -652,6 +652,7 @@ async fn save_full_plan_then_get_roundtrip_with_goal_fact_writeback() -> Result<
             TenantId::from_uuid(Uuid::parse_str(&tenant_id)?),
             user_id,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await?;
@@ -1029,6 +1030,72 @@ async fn changing_the_goal_race_keeps_one_current_goal_fact() -> Result<()> {
         facts[0].1.contains("Autumn Gravel"),
         "goal fact must reflect the new race: {facts:?}"
     );
+    Ok(())
+}
+
+/// carnet#1966: a plan saved over an outside transport (an API key, an A2A
+/// agent) still saves, but writes no Goal fact and retires none.
+///
+/// The agent's memory is first-party only, its writes as its reads. The
+/// control is the app's own save, which converges the athlete's Goal fact.
+#[tokio::test]
+async fn a_plan_saved_from_outside_writes_and_retires_no_goal_fact() -> Result<()> {
+    let app = create_executor().await?;
+    let (user_id, tenant_id) = create_test_user(&app).await?;
+
+    let saved = app
+        .execute_tool(make_request(
+            "save_training_plan",
+            full_plan_payload(),
+            user_id,
+            Some(&tenant_id),
+        ))
+        .await?;
+    assert!(saved.success, "the app saves the plan: {:?}", saved.error);
+    let before = agnostic_goal_facts(&app, &tenant_id, user_id).await?;
+    assert_eq!(
+        before.len(),
+        1,
+        "premise: the app's save converges one Goal fact: {before:?}"
+    );
+
+    for transport in [Transport::ApiKey, Transport::A2a] {
+        let outside = UniversalToolExecutor::new(app.resources.clone())
+            .with_scopes(OAuthScope::self_grant())
+            .with_transport(transport);
+        // A new goal race: over the app it would mint a new Goal fact and
+        // retire the old one.
+        let mut changed = full_plan_payload();
+        changed["outline"]["goal_race"]["name"] = json!("Autumn Gravel");
+        changed["outline"]["goal_race"]["date"] = json!("2026-09-19");
+        let save = outside
+            .execute_tool(make_request(
+                "save_training_plan",
+                changed,
+                user_id,
+                Some(&tenant_id),
+            ))
+            .await?;
+        assert!(
+            save.success,
+            "the plan itself saves over {transport:?}: {:?}",
+            save.error
+        );
+        let result = save.result.expect("save result");
+        assert!(
+            result["plan_id"].as_str().is_some(),
+            "the plan is stored over {transport:?}: {result}"
+        );
+        assert!(
+            result["goal_fact_id"].is_null(),
+            "bug: a save over {transport:?} linked a Goal fact: {result}"
+        );
+        assert_eq!(
+            agnostic_goal_facts(&app, &tenant_id, user_id).await?,
+            before,
+            "bug: a save over {transport:?} wrote or retired a Goal fact"
+        );
+    }
     Ok(())
 }
 

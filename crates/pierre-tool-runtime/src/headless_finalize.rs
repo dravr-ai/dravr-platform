@@ -18,6 +18,7 @@ use pierre_providers::ai_scope;
 use pierre_services::chat_stream::{TurnEvent, TurnEventSink};
 use tracing::{info, warn};
 
+use crate::consent_offers::ConsentOffers;
 use crate::envelope_notices::merge_notice_days;
 use crate::guardian::HeadlessBlock;
 use crate::tool_execution::{headless_turn_key, parse_lenient_tool_call_blocks, run_cli_tool_loop};
@@ -173,9 +174,9 @@ pub async fn finalize_headless_turn(
         // The hard auth trip stays None on this path: a loopback dispatch that
         // raises ProviderAuthRequired leaves the chokepoint as a JSON-RPC error
         // addressed to the ACP subprocess, which hands it to the model, so no
-        // headless turn arrives here blanked. Which keeps the standing order
-        // intact where it matters — the soft offer below is only ever read when
-        // nothing harder is set.
+        // headless turn arrives here blanked. The chokepoint leaves a dead
+        // connection's refusal under the turn as the soft offer below, so the
+        // reply the model wrote still carries the reconnect.
         pending_provider_auth_required: None,
         // The soft offer is a SUCCESSFUL payload instead, so the chokepoint
         // reads it on the way past and stamps it under this turn's key; taken
@@ -185,6 +186,9 @@ pub async fn finalize_headless_turn(
         // above; taken by `settle_turn_signals` below.
         window_incomplete: false,
         envelope_days: Vec::new(),
+        // Stamped by the chokepoint under this turn's key like the offer
+        // above; taken by `settle_turn_signals` below (carnet#1968).
+        ai_consent: ConsentOffers::default(),
         // #10: a block that fired at the platform chokepoint during the ACP
         // subprocess's tool calls is recovered from the shared Guardian store by
         // `settle_turn_signals` below, so the headless path surfaces the same
@@ -221,6 +225,8 @@ pub async fn finalize_headless_turn(
 ///   would read back as the agent's own words (carnet#1398).
 /// - Whether a `get_activities` window the turn read was incomplete, so
 ///   capability recovery re-asks a reply that counts over it (carnet#1481).
+/// - The AI consents the turn's reads offered as switches under the reply
+///   (carnet#1968), merged into any the loop already read off a payload.
 /// - Whether a consequential call reached the gate under this turn's key, which
 ///   a leg re-run on the chain's tail would otherwise lose along with its list
 ///   of tools.
@@ -242,6 +248,9 @@ pub(crate) fn settle_turn_signals(params: &ToolLoopParams<'_>, result: &mut Tool
         &mut result.envelope_days,
         resources.envelope_notices().take(&turn_key),
     );
+    result
+        .ai_consent
+        .merge(resources.consent_offers().take(&turn_key));
     let turns = resources.guardian_turns();
     result.write_attempted |= turns.write_attempted(&turn_key);
     if let Some(HeadlessBlock { tool_name, reason }) = turns.take_block(&turn_key) {

@@ -443,6 +443,8 @@ async fn a_turn_without_a_provider_records_its_job_then_finishes_it() {
         request(&fx, payload.clone()),
     )
     .await;
+    // The row is written before the spawn returns.
+    let written_by = now_ms();
     run.await.expect("the spawned run settles");
 
     let recorded = ledger.recorded.lock().unwrap().clone();
@@ -455,11 +457,16 @@ async fn a_turn_without_a_provider_records_its_job_then_finishes_it() {
         row.created_at_ms >= before,
         "recorded at the turn, not before it"
     );
+    // The row is stamped with the turn's instant and leased from when it is
+    // written, a clock read later: the lease ends one lease after a moment
+    // between the turn's instant and `written_by`.
     let lease_ms = i64::try_from(EXTRACTION_JOB_LEASE.as_millis()).unwrap();
-    assert_eq!(
+    assert!(
+        (row.created_at_ms + lease_ms..=written_by + lease_ms).contains(&row.leased_until_ms),
+        "the spawn holds the row for the extraction lease from when it wrote it: \
+         leased until {}, turn at {}, written by {written_by}",
         row.leased_until_ms,
-        row.created_at_ms + lease_ms,
-        "the spawn holds the row for the extraction lease"
+        row.created_at_ms
     );
     let stored: ExtractionJobPayload =
         serde_json::from_str(&row.payload).expect("the payload is the request, as JSON");

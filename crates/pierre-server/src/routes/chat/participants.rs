@@ -20,13 +20,20 @@ use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::{ConversationRecord, ParticipantRole, TenantId};
 use pierre_middleware::AuthenticatedUser;
 
-use super::common::{conversation_not_found, get_tenant_id, refuse_unshared_subject};
+use super::common::{
+    conversation_not_found, get_tenant_id, refuse_foreign_thread, refuse_unshared_subject,
+};
 use super::dto::{AddParticipantRequest, ParticipantListResponse, ParticipantResponse};
 
 /// The membership check every participant route reuses: the caller must
-/// already be in the conversation, in this tenant. A stranger gets the same
-/// 404 the conversation routes give, so the existence of a thread is never
-/// disclosed to someone outside it.
+/// already be in the conversation, in this tenant.
+///
+/// A stranger gets the same 404 the conversation routes give, so the
+/// existence of a thread is never disclosed to someone outside it. An
+/// outside client (an API key) lists, adds and removes participants only on
+/// a thread it opened itself (`refuse_foreign_thread`, carnet#1966): anyone
+/// it added to another thread would read replies built from the agent's
+/// memory (T3).
 async fn require_participant(
     resources: &ServerContext,
     conversation_id: &str,
@@ -41,6 +48,7 @@ async fn require_participant(
         .await?
         .ok_or_else(conversation_not_found)?;
     refuse_unshared_subject(resources, auth, &conv).await?;
+    refuse_foreign_thread(auth, &conv)?;
     Ok(conv)
 }
 

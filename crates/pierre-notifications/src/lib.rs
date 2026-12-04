@@ -83,12 +83,14 @@ pub use policy::{DigestCadence, PersonaPolicyGate, PushPolicy, PushTier};
 /// other notification.
 pub const PERSONA_GATED_DATA_KEY: &str = "persona_gated";
 
-/// Whether an accepted notification also goes out on the recipient's linked
-/// chat channels, or stays in the app (the stored row and the device push).
+/// Whether an accepted notification also goes out on the chat the channel
+/// sink picks for the recipient, or stays in the app (the stored row and the
+/// device push).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChannelFanOut {
-    /// The stored row, the device push and every linked chat channel.
-    LinkedChannels,
+    /// The stored row, the device push and the channel sink's chat: the open
+    /// DM the recipient last wrote from (carnet#1948).
+    ChannelSink,
     /// The stored row and the device push only.
     InAppOnly,
 }
@@ -450,7 +452,7 @@ impl NotificationService {
         self.dispatch_event_to(
             dispatch,
             tier,
-            ChannelFanOut::LinkedChannels,
+            ChannelFanOut::ChannelSink,
             RoomDelivery::personal(),
         )
         .await
@@ -473,18 +475,18 @@ impl NotificationService {
         tier: PushTier,
         room: RoomDelivery,
     ) -> CommereResult<Delivery> {
-        self.dispatch_event_to(dispatch, tier, ChannelFanOut::LinkedChannels, room)
+        self.dispatch_event_to(dispatch, tier, ChannelFanOut::ChannelSink, room)
             .await
     }
 
     /// Dispatch a product event at an explicit [`PushTier`] to the app alone.
     ///
-    /// The persona gate, the localizer, the stored row and the device push run
-    /// exactly as they do for [`Self::dispatch_event`]; the recipient's linked
-    /// chat channels do not. For an event whose chat copy reaches the
-    /// recipient another way — the group weekly digest a group's own chat
-    /// already receives — so that nobody is told the same thing twice in chat.
-    /// The returned [`Delivery`] always counts zero channels.
+    /// The persona gate, the localizer, the recipient's door, the stored row
+    /// and the device push run exactly as they do for [`Self::dispatch_event`];
+    /// the recipient's linked chat channels do not. For an event no linked
+    /// chat may carry, such as a routine's post that landed in the app because
+    /// no chat could take it (carnet#1948). The returned [`Delivery`] always
+    /// counts zero channels.
     ///
     /// # Errors
     ///
@@ -582,7 +584,7 @@ impl NotificationService {
         self.route(
             request,
             tier,
-            ChannelFanOut::LinkedChannels,
+            ChannelFanOut::ChannelSink,
             RoomDelivery::personal(),
         )
         .await
@@ -760,7 +762,7 @@ impl NotificationService {
 
     /// Run the upstream pipeline — pushing the devices only when the door
     /// `reach` opens the app — then the channel sink when it accepted, the
-    /// door opens the chat, `fan_out` reaches the linked channels, and the
+    /// door opens the chat, `fan_out` runs the channel sink, and the
     /// room's chat does not already carry it (`posted_in_chat`).
     async fn deliver(
         &self,
@@ -787,7 +789,7 @@ impl NotificationService {
             });
         }
 
-        let chat = reach.chat && !posted_in_chat && fan_out == ChannelFanOut::LinkedChannels;
+        let chat = reach.chat && !posted_in_chat && fan_out == ChannelFanOut::ChannelSink;
         let channels = match &self.channel_sink {
             Some(sink) if chat => sink.deliver(request).await,
             Some(_) | None => 0,

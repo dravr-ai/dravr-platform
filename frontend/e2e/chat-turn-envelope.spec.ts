@@ -1012,6 +1012,74 @@ test.describe('Chat - the client paints the block, it does not mine the prose', 
     await expect(page.getByText(RECONNECT_URL)).toHaveCount(0);
   });
 
+  test('the AI consent switch comes off the block and records the consent where Privacy & Data does', async ({
+    page,
+  }) => {
+    // carnet#1968: a read withheld for want of the Garmin consent puts the
+    // switch itself under the reply. It reads and writes the same endpoint as
+    // the Privacy & Data switch, and a change opens nothing and asks nothing.
+    await setupChatMocks(page);
+    let garmin = false;
+    const changes: string[] = [];
+    await page.route('**/api/providers/garmin/ai-consent', async (route, request) => {
+      const method = request.method();
+      if (method === 'PUT') garmin = true;
+      if (method === 'DELETE') garmin = false;
+      if (method !== 'GET') changes.push(method);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ai_consent: garmin }),
+      });
+    });
+    const prose = 'Your Garmin rides reach me through Intervals.icu, and I cannot read them yet.';
+    const turn = turnEnvelope({ content: prose });
+    await page.route('**/api/chat/conversations/*/messages', async (route, request) => {
+      if (request.method() !== 'POST') {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body: sseTurn({
+          ...turn,
+          assistant: {
+            ...turn.assistant,
+            blocks: [
+              { type: 'prose', text: prose },
+              { type: 'ai_consent', consents: [{ provider: 'garmin', relayed_through: ['intervals_icu'] }] },
+            ],
+          },
+        }),
+      });
+    });
+
+    await loginToDashboard(page);
+    await openConversation(page);
+    await composeAndSend(page, 'How were my rides this week?');
+
+    const card = page.getByRole('group', { name: 'AI use of your data' });
+    await expect(card).toBeVisible({ timeout: 10000 });
+    await expect(card).toContainText('Covers the Garmin workouts that reach Dravr through Intervals.icu.');
+    const toggle = card.getByRole('switch', { name: 'Let my AI agent read Garmin data' });
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    const pagesBefore = page.context().pages().length;
+
+    await toggle.click();
+    await expect(card.getByRole('status')).toHaveText('AI use allowed. Your agent reads Garmin data from now on.');
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await expect(card.getByRole('status')).toHaveCount(0);
+    expect(changes).toEqual(['PUT', 'DELETE']);
+    // Nothing else happened: no tab opened, no question re-sent.
+    expect(page.context().pages().length).toBe(pagesBefore);
+    await expect(page.getByText(prose)).toHaveCount(1);
+  });
+
   test('a url action opens an allowed domain and refuses a foreign one', async ({ page }) => {
     // Phase 0 deleted an open-redirect: any URL in a reply was opened. This is
     // that affordance re-implemented from a server-declared block, gated on a

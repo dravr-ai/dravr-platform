@@ -144,3 +144,27 @@ export function resolveChannelOrigin(
     channel.charAt(0).toUpperCase() + channel.slice(1);
   return { channel, label };
 }
+
+// `channel_type`s of a thread an outside app owns: one an API key opened, or
+// an A2A agent's. Mirrors the server's `refuse_outside_owned_thread`.
+const OUTSIDE_APP_CHANNELS: ReadonlySet<string> = new Set(['api', 'a2a']);
+
+/**
+ * Whether a thread belongs to an outside app, so Dravr's own apps read it but
+ * never post on it (carnet#1966).
+ *
+ * A turn the app ran there would build its reply from the agent's memory and
+ * store it where the outside app reads it; the server refuses the post
+ * (`details.reason` `outside_app_thread`), and the composer is not offered.
+ * `null` (no thread yet) is the app's own.
+ *
+ * @example
+ * isOutsideAppThread({ channel_type: 'api' }) // true
+ * isOutsideAppThread({ channel_type: 'web' }) // false
+ */
+export function isOutsideAppThread(
+  conversation: { channel_type?: string | null } | null | undefined,
+): boolean {
+  const channel = conversation?.channel_type?.trim().toLowerCase();
+  return channel !== undefined && OUTSIDE_APP_CHANNELS.has(channel);
+}

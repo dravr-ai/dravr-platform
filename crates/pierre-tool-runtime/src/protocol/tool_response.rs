@@ -47,6 +47,29 @@ pub(super) fn raised_error_code(response: &ToolResponse) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+/// Re-raise the error a tool body returned, when `response` carries its tag.
+///
+/// A body that returned `Err(AppError)` ("the tool refused to run") tagged the
+/// response with its originating `ErrorCode`. It is raised as the matching
+/// [`ProtocolError`] so `.is_err()` callers see input / auth / tenant failures
+/// as protocol errors. A body that returned `Ok(ToolResult::error(..))` carries
+/// no tag and stays an in-band `success: false` response. So does a read the
+/// provider's terms keep off this transport: the connection is healthy, and the
+/// caller adapts to "not available over this interface" the way it adapts to a
+/// tenant-disabled tool.
+///
+/// # Errors
+///
+/// The raised error, as the protocol names it.
+pub(super) fn raise_tagged(tool_name: &str, response: &ToolResponse) -> Result<(), ProtocolError> {
+    match raised_error_code(response) {
+        Some(code) if !is_unavailable_over_transport(&code) => {
+            Err(protocol_error_from_raised(tool_name, &code, response))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Rebuild the [`ProtocolError`] a raised [`pierre_core::errors::AppError`] would
 /// have produced before the E3 cutover, from the `ErrorCode` tag and message the
 /// tool recorded in its [`ToolResponse`].
@@ -58,7 +81,7 @@ pub(super) fn raised_error_code(response: &ToolResponse) -> Option<String> {
 /// `ExecutionFailed`; every other code (database, internal, …) maps to
 /// `InternalError`. The `tool_name` prefix and original message are preserved
 /// so message-asserting callers keep matching.
-pub(super) fn protocol_error_from_raised(
+fn protocol_error_from_raised(
     tool_name: &str,
     error_code: &str,
     response: &ToolResponse,

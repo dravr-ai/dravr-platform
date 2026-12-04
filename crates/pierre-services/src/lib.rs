@@ -374,6 +374,10 @@ pub mod signup_policy;
 #[cfg(feature = "client-messaging")]
 pub mod messaging_broadcast;
 
+/// Whether a chat may be written to unprompted right now: Meta's 24-hour
+/// window, defined once for every sender bound by it (carnet#1947).
+pub mod messaging_window;
+
 /// Background outbound retry worker for messaging delivery queue
 #[cfg(feature = "client-messaging")]
 pub mod messaging_outbound;
@@ -422,6 +426,9 @@ mod oauth_exchange_lookups;
 
 /// Redeeming a callback's state, the only path to a flow's mobile redirect URL
 mod oauth_state_redeem;
+
+/// A push-only provider's connect taking the athlete's account over from every other holder
+mod push_grant_takeover;
 
 /// Announcing a provider connect: the notify event and the athlete's log entry
 pub mod provider_connected;

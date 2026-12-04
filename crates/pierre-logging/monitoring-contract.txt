@@ -32,7 +32,7 @@
 # (=~, an RE2 regex) or `has` (:, a substring). `extract` lists the jsonPayload
 # fields a metric or alert extracts as labels.
 
-# The deployment inputs the server reads (infra/environments/dev).
+# The deployment inputs the server reads (dravr-chantier infra/environments/dev).
 # The MCP resource the OAuth challenge names; public by nature, it is the URL
 # every MCP client connects to.
 deployment.mcp_resource_url = "https://mcp.dravr.ai/mcp"

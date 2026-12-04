@@ -233,6 +233,7 @@ async fn slack_turn(text: &str, locale: &str) -> ServedTurn {
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
+        served_outside: false,
     };
     let profile = SurfaceProfile::resolve(&messaging_surface_request(
         ChannelType::Slack,

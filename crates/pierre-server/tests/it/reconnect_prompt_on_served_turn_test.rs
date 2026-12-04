@@ -56,8 +56,8 @@ use pierre_chat_pipeline::{
     SurfaceRequest, TurnInput, TurnOrigin, TurnState, TurnTelemetry,
 };
 use pierre_contremaitre::messaging_strings::{
-    MessagingStringsRegistry, KEY_PROVIDER_REAUTH_REQUIRED, KEY_PROVIDER_REAUTH_REQUIRED_NO_LINK,
-    KEY_PROVIDER_REAUTH_SERVED, KEY_PROVIDER_REAUTH_SERVED_NO_LINK,
+    MessagingStringsRegistry, KEY_PROVIDER_REAUTH_REQUIRED_NO_LINK,
+    KEY_PROVIDER_REAUTH_SERVED_NO_LINK,
 };
 use pierre_core::constants::oauth::providers::provider_terms_version;
 use pierre_core::errors::AppError;
@@ -78,6 +78,7 @@ use pierre_providers::ai_scope;
 use pierre_services::chat_stream::{
     TurnEvent, TurnEventSink, TOOL_STATUS_COMPLETED, TOOL_STATUS_IN_PROGRESS,
 };
+use pierre_tool_runtime::consent_offers::ConsentOffers;
 use pierre_tool_runtime::headless_stream::forward_headless_stream;
 use pierre_tool_runtime::implementations::data::GetActivitiesTool;
 use pierre_tool_runtime::protocol::{UniversalExecutor, UniversalRequest};
@@ -120,6 +121,7 @@ pub(crate) fn loop_result(blank: Option<&str>, served: Option<&str>) -> ToolLoop
         served_without_provider: served.map(str::to_owned),
         window_incomplete: false,
         envelope_days: Vec::new(),
+        ai_consent: ConsentOffers::default(),
         guardian_denied: None,
         capability_claim_unverified: false,
         provider_warnings: Vec::new(),
@@ -147,6 +149,7 @@ fn turn_input(user_id: Uuid, tenant: TenantId) -> TurnInput {
         steps_after: None,
         grant: OAuthScope::self_grant(),
         role: CallerRole::default(),
+        served_outside: false,
     }
 }
 
@@ -457,8 +460,8 @@ async fn a_served_turn_yields_the_siblings_data_and_a_clickable_reconnect_prompt
         prompt.url
     );
     assert!(
-        prompt.text.contains(&prompt.url),
-        "the sentence carries the same URL for a surface that only autolinks: {}",
+        !prompt.text.contains(&prompt.url) && result.content.contains(&prompt.text),
+        "this surface draws the control, so the sentence is the one in the reply: {}",
         prompt.text
     );
 }
@@ -508,11 +511,6 @@ async fn the_agent_answer_survives_the_reconnect_offer_on_a_served_turn() {
         !result.content.contains(&offer.url),
         "the control carries the link, so the prose must not repeat it, got: {}",
         result.content
-    );
-    assert!(
-        offer.text.contains(&offer.url),
-        "the control's own text still carries the link it renders, got: {}",
-        offer.text
     );
     assert!(
         result.content.contains("Garmin"),
@@ -598,14 +596,15 @@ async fn a_sole_dead_connection_still_blanks_to_the_reconnect_message() {
     assert_eq!(prompt.display_name, "Garmin");
 
     let expected = MessagingStringsRegistry::new().render(
-        KEY_PROVIDER_REAUTH_REQUIRED,
+        KEY_PROVIDER_REAUTH_REQUIRED_NO_LINK,
         "fr",
-        &["Garmin", prompt.url.as_str()],
+        &["Garmin"],
     );
     assert_eq!(
         result.content, expected,
-        "the blanked reply must be the locale-resolved reconnect message alone"
+        "the blanked reply is the reconnect message alone, its link on the control"
     );
+    assert_eq!(prompt.text, expected, "the one sentence, for either place");
     assert!(
         !result.content.contains(AGENT_ANSWER),
         "nothing answered the ask, so no model text may survive: {}",
@@ -634,9 +633,9 @@ async fn a_trainingpeaks_reconnect_names_it_and_opens_its_login() {
     assert_eq!(
         result.content,
         MessagingStringsRegistry::new().render(
-            KEY_PROVIDER_REAUTH_REQUIRED,
+            KEY_PROVIDER_REAUTH_REQUIRED_NO_LINK,
             "fr",
-            &["TrainingPeaks", prompt.url.as_str()],
+            &["TrainingPeaks"],
         )
     );
 
@@ -963,8 +962,8 @@ async fn a_served_turn_carries_its_reconnect_control_out_of_the_public_entry() {
         "the control is labelled with the brand the athlete knows"
     );
     assert!(
-        text.contains(url.as_str()),
-        "the field and the sentence must carry the same link: {text}"
+        text.is_empty(),
+        "the reply's prose says the sentence, so the control does not: {text}"
     );
 
     // The URL is a link this server minted, not a placeholder: it resolves
@@ -1538,6 +1537,7 @@ fn envelope_state(result: &ToolLoopResult, recovery: AuthRecovery) -> TurnState 
         },
         quota: QuotaState::Ok,
         reconnect: recovery.prompt,
+        ai_consent: Vec::new(),
         verdict_chips: Vec::new(),
         scene_images: Vec::new(),
         actions: Vec::new(),
@@ -1634,8 +1634,8 @@ async fn a_headless_turn_carries_the_reconnect_control_its_loopback_raised() {
         "the control must carry a short link this server minted, got: {url}"
     );
     assert!(
-        text.contains(url.as_str()),
-        "the field and the sentence must carry the same link: {text}"
+        text.is_empty(),
+        "the reply's prose says the sentence, so the control does not: {text}"
     );
 
     // And the agent's answer over the sibling's data survives underneath it.
@@ -1899,9 +1899,9 @@ async fn a_usr_pwd_only_garmin_reconnect_offers_its_sign_in() {
     assert_eq!(
         result.content,
         MessagingStringsRegistry::new().render(
-            KEY_PROVIDER_REAUTH_REQUIRED,
+            KEY_PROVIDER_REAUTH_REQUIRED_NO_LINK,
             "fr",
-            &[prompt.display_name.as_str(), prompt.url.as_str()],
+            &[prompt.display_name.as_str()],
         ),
         "bug: the reply is the ordinary reconnect"
     );
@@ -1931,9 +1931,9 @@ async fn a_usr_pwd_only_garmin_reconnect_offers_its_sign_in() {
     assert_eq!(
         prompt.text,
         MessagingStringsRegistry::new().render(
-            KEY_PROVIDER_REAUTH_SERVED,
+            KEY_PROVIDER_REAUTH_SERVED_NO_LINK,
             "fr",
-            &[prompt.display_name.as_str(), prompt.url.as_str()],
+            &[prompt.display_name.as_str()],
         ),
         "bug: the served turn offers the sign-in as well"
     );

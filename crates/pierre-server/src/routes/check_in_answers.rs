@@ -45,6 +45,9 @@
 //! The card is in the thread before the answer returns; the agent's proposal
 //! follows in the same thread once its turn ran. A pause stands from the
 //! answer that started it until an answer without one.
+//!
+//! An outside credential (an API key) is refused both answers with `403`:
+//! the thread is first-party only (carnet#1966).
 
 use std::sync::Arc;
 
@@ -53,11 +56,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use dravr_tronc::dates::{CivilDate, Timestamp};
-use pierre_core::errors::AppResult;
+use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{CheckInAnswer, CheckInPause};
 use pierre_database::repositories::StoredCheckInAnswer;
 use pierre_middleware::extractors::AuthenticatedUser;
+use pierre_providers::ai_scope;
 use pierre_runtime_context::require_tenant;
 use pierre_services::notification_door::DoorResolver;
 use serde::Serialize;
@@ -189,12 +193,30 @@ async fn get_today(
     }))
 }
 
-/// `POST /api/me/check-in/answers`.
+/// Refuse an outside credential an answer to the check-in (carnet#1966).
+///
+/// An answer writes its card into the athlete's personal thread, queues the
+/// agent's proposal turn there, and returns the thread's id. That thread is
+/// first-party only: its turns are built from the agent's memory (T3), which
+/// never reaches an outside app. Refused before the tenant is resolved.
+fn refuse_outside_answer(auth: &AuthenticatedUser) -> AppResult<()> {
+    if ai_scope::served_outside(auth.acts_for_outside_client()) {
+        return Err(AppError::new(
+            ErrorCode::PermissionDenied,
+            "The athlete's check-in is answered only in Dravr, never by outside AI apps.",
+        ));
+    }
+    Ok(())
+}
+
+/// `POST /api/me/check-in/answers`; refused to an outside credential
+/// ([`refuse_outside_answer`]).
 async fn post_answer(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
     Json(answer): Json<CheckInAnswer>,
 ) -> AppResult<(StatusCode, Json<AnswerBody>)> {
+    refuse_outside_answer(&auth)?;
     let athlete = caller(&resources, &auth).await?;
     let answered = answer_check_in(&resources, athlete, &answer, Timestamp::now()).await?;
     let body = AnswerBody::from(answered.stored.clone());
@@ -202,13 +224,15 @@ async fn post_answer(
     Ok((StatusCode::CREATED, Json(body)))
 }
 
-/// `PUT /api/me/check-in/answers/{id}`.
+/// `PUT /api/me/check-in/answers/{id}`; refused to an outside credential
+/// ([`refuse_outside_answer`]).
 async fn put_answer(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
     Path(id): Path<Uuid>,
     Json(answer): Json<CheckInAnswer>,
 ) -> AppResult<Json<AnswerBody>> {
+    refuse_outside_answer(&auth)?;
     let athlete = caller(&resources, &auth).await?;
     let answered = edit_check_in_answer(&resources, athlete, id, &answer, Timestamp::now()).await?;
     let body = AnswerBody::from(answered.stored.clone());

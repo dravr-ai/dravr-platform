@@ -29,6 +29,7 @@ use dravr_tronc::dates::Timestamp;
 use pierre_core::models::TenantId;
 use uuid::Uuid;
 
+use crate::consent_offers::ConsentOfferStore;
 use crate::envelope_notices::EnvelopeNotices;
 use crate::guardian::{Guardian, GuardianTurns};
 use crate::incomplete_window::IncompleteWindows;
@@ -53,6 +54,7 @@ use pierre_providers::ProviderRegistry;
 use pierre_runtime_context::{AdminConfigLookup, DataContext};
 use pierre_services::group_chat_poster::GroupChatPoster;
 use pierre_services::live_activities::{LandedSession, LiveActivityStore};
+use pierre_services::user_routines::{BuiltinRoutines, RoutineScheduler};
 
 #[cfg(feature = "health-sync")]
 use dravr_enforme::SyncOrchestrator;
@@ -191,7 +193,7 @@ pub struct DetailWalkCompletion<'job> {
 /// returns unit, so a notification failure never affects the backfill itself.
 ///
 /// The same seam carries the chat half of the provider-reconnect notice
-/// ([`BackfillNotifier::push_reauth_to_linked_channels`]): the messaging
+/// ([`BackfillNotifier::push_reauth_to_chat`]): the messaging
 /// adapters, the channel-link rows and the link-token secret it needs live in
 /// the server crate, behind the implementation.
 #[async_trait]
@@ -247,19 +249,23 @@ pub trait BackfillNotifier: Send + Sync {
         provider: &str,
     );
 
-    /// Send the chat half of the reconnect notice: on every messaging channel
-    /// `user_id` has linked, the reconnect sentence in that link's locale, with
-    /// a one-time sign-in link minted for that channel where `provider` has a
-    /// hosted login, and the same sentence without one otherwise. Returns how
-    /// many channels accepted it.
+    /// Send the chat half of the reconnect notice on one chat, the one a
+    /// notification's relay takes (carnet#1948): the open DM `user_id` last
+    /// wrote from or, with none of those open, a Telegram, Slack or Discord
+    /// link they never wrote on. The reconnect sentence is in that link's
+    /// locale, with a one-time sign-in link minted for that channel where
+    /// `provider` has a hosted login, and the same sentence without one
+    /// otherwise. With no open chat, each DM whose window closed is reported
+    /// held. Returns 1 when the chat accepted it, else 0.
     ///
     /// Called only by [`crate::protocol::reauth_notice`], after it won the
     /// connection's once-per-transition claim, so an implementation sends
-    /// unconditionally. Best-effort: a channel that is unconfigured is logged
-    /// and skipped; one that refuses the send is queued for retry on its own,
-    /// bounded by the link's life and, as `retry` says, by the connection
-    /// staying `needs_reauth`, and is not counted.
-    async fn push_reauth_to_linked_channels(
+    /// unconditionally. Best-effort: a chat whose channel is unconfigured is
+    /// logged and sent nothing, and no other chat is tried; one that refuses
+    /// the send is queued for retry, bounded by the link's life and, as
+    /// `retry` says, by the connection staying `needs_reauth`, and is not
+    /// counted.
+    async fn push_reauth_to_chat(
         &self,
         user_id: Uuid,
         tenant_id: TenantId,
@@ -406,6 +412,16 @@ pub trait ToolRuntime: Send + Sync + 'static {
         &NOTICES
     }
 
+    /// The process-wide store of the AI consents one headless turn's reads
+    /// offered as switches under the reply (carnet#1968). Shared for the
+    /// reason [`Self::reconnect_offers`] is: the headless loop's tools run on
+    /// the tool-host surface's own executor.
+    fn consent_offers(&self) -> &Arc<ConsentOfferStore> {
+        static OFFERS: LazyLock<Arc<ConsentOfferStore>> =
+            LazyLock::new(|| Arc::new(ConsentOfferStore::new()));
+        &OFFERS
+    }
+
     /// The process-wide store of the tools each outside caller's turn ran
     /// (carnet#1543). Shared for the reason [`Self::reconnect_offers`] is: a
     /// headless turn's tools run on the tool-host surface's own executor.
@@ -469,6 +485,24 @@ pub trait ToolRuntime: Send + Sync + 'static {
     /// behind it announces nothing; the production `ServerContext` overrides
     /// it.
     fn session_landed_sink(&self) -> Option<Arc<dyn SessionLandedSink>> {
+        None
+    }
+
+    /// Optional seam into the routine engine, through which a routine an
+    /// outside AI tool resumed has its next firing queued (carnet#1794).
+    /// Defaults to `None` — a build without the engine writes the row with
+    /// its next firing and the engine's reconcile queues the wake; the
+    /// production `ServerContext` overrides it.
+    fn routine_scheduler(&self) -> Option<&dyn RoutineScheduler> {
+        None
+    }
+
+    /// Optional seam through which a built-in routine (the check-in, a human
+    /// coach's morning brief) is paused or resumed by the setting it encodes
+    /// (carnet#1794). Defaults to `None` — a build without messaging runs no
+    /// built-in routine, and a call for one is refused; the production
+    /// `ServerContext` overrides it.
+    fn builtin_routines(&self) -> Option<&dyn BuiltinRoutines> {
         None
     }
 

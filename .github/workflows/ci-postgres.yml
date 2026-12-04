@@ -16,12 +16,9 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       # Non-Rust files the Rust code reads: the locale JSONs that
-      # messaging_strings.rs embeds, activity-sports.json (activity_sports.rs),
-      # and the dev Terraform the `it` suite include_str!s (llm_test,
-      # oauth_launch_reaper_test, key_material_alert_test and others).
+      # messaging_strings.rs embeds and activity-sports.json (activity_sports.rs).
       - 'packages/i18n/**'
       - 'packages/shared-constants/**'
-      - 'infra/environments/dev/**'
       - '.github/workflows/ci-postgres.yml'
       # The shard packing reads this, so a change to it changes which
       # tests land on which shard. Without it here, a manifest edit ships
@@ -47,7 +44,6 @@ on:
       - 'Cargo.lock'
       - 'packages/i18n/**'
       - 'packages/shared-constants/**'
-      - 'infra/environments/dev/**'
       - '.github/workflows/ci-postgres.yml'
       # The shard packing reads this, so a change to it changes which
       # tests land on which shard. Without it here, a manifest edit ships
@@ -746,7 +742,6 @@ jobs:
         env:
           DATABASE_URL: "postgresql://pierre:ci_test_password@localhost:5432/pierre_mcp_server"
           PIERRE_TEST_REQUIRE_POSTGRES: "1"
-          ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_MASTER_ENCRYPTION_KEY: "rEFe91l6lqLahoyl9OSzum9dKa40VvV5RYj8bHGNTeo="
           PIERRE_RSA_KEY_SIZE: "2048"
           STRAVA_CLIENT_ID: "test_client_id_ci"

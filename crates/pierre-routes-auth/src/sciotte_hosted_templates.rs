@@ -16,7 +16,10 @@
 //! - Error page: shown when the link-token is missing/invalid, or when the user
 //!   clicks an explicit error link.
 
+use std::iter;
+
 use pierre_contremaitre::hosted_strings::{
+    KEY_GARMIN_RELAY_CONSENT_INTRO, KEY_GARMIN_RELAY_CONSENT_TITLE,
     KEY_HOSTED_COMMON_ACCOUNT_TITLE, KEY_HOSTED_COMMON_CONNECTING_TO,
     KEY_HOSTED_COMMON_CREDENTIALS_NOTE, KEY_HOSTED_COMMON_EMAIL_LABEL,
     KEY_HOSTED_COMMON_EMAIL_OR_USERNAME_LABEL, KEY_HOSTED_COMMON_LINKED_FROM,
@@ -30,7 +33,7 @@ use pierre_contremaitre::hosted_strings::{
     KEY_HOSTED_SUCCESS_HEADING_GENERIC, KEY_HOSTED_SUCCESS_RETURN_TO_CHAT,
     KEY_SCIOTTE_CODE_REJECTED,
 };
-use pierre_core::constants::oauth_providers;
+use pierre_core::constants::oauth_providers::{self, NoticeKind};
 use pierre_core::html::{escape_html_attribute, with_hosted_page_css};
 use pierre_providers::backend_resolver;
 use pierre_providers::registry::global_registry;
@@ -46,32 +49,177 @@ const LOGIN_TEMPLATE: &str = include_str!("../templates/sciotte_link_login.html"
 const SUCCESS_TEMPLATE: &str = include_str!("../templates/sciotte_link_success.html");
 const ERROR_TEMPLATE: &str = include_str!("../templates/sciotte_link_error.html");
 const GARMIN_CONSENTS_PARTIAL: &str = include_str!("../templates/garmin_consents.html");
+const GARMIN_RELAY_CONSENT_PARTIAL: &str = include_str!("../templates/garmin_relay_consent.html");
 
-/// `template` with the Garmin connect's consent boxes in its
-/// `{{GARMIN_CONSENTS}}` slot, before the page's strings are filled, so the
-/// boxes read the same catalogue keys as the app's connect dialog.
-pub(crate) fn with_connect_consents(template: &str) -> String {
-    template.replace("{{GARMIN_CONSENTS}}", GARMIN_CONSENTS_PARTIAL)
+/// The id Garmin's own block names its title, marker and hints under. A
+/// relay's block takes `garmin-relay-<relay>`, so the picker, which holds
+/// every block, never repeats an id.
+const GARMIN_BLOCK_ID: &str = "garmin-consents";
+
+/// A block of the boxes a connect offers without requiring them, as a hosted
+/// page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConsentBlock {
+    /// Garmin's two boxes, AI use and workout transfer, at a connect to
+    /// Garmin itself (carnet#1157, carnet#1390).
+    Garmin,
+    /// Garmin's AI box alone, worded for the Garmin recordings a service
+    /// relays, at a connect to intervals.icu, Strava or TrainingPeaks
+    /// (carnet#1953).
+    GarminRelay {
+        /// The service, as Garmin's notice names its relays and the picker's
+        /// cards name their `target`.
+        relay: &'static str,
+        /// The service's brand, which the block's title and intro name.
+        name: &'static str,
+    },
 }
 
-/// Fill the consent boxes' slots: the keys each box sends, the policy the
-/// transfer box links to, and whether the block starts `shown`. The boxes
-/// always start unticked, and a connect goes on with none ticked (JF
-/// 2026-11-23, carnet#1157, carnet#1390).
-pub(crate) fn fill_connect_consents(page: &str, shown: bool) -> String {
-    page.replace(
-        "{{CONNECT_CONSENTS_HIDDEN}}",
-        if shown { "" } else { " hidden" },
-    )
-    .replace("{{GARMIN_AI_CONSENT_KEY}}", oauth_providers::GARMIN)
-    .replace(
-        "{{GARMIN_TRANSFER_CONSENT_KEY}}",
-        oauth_providers::GARMIN_WORKOUT_TRANSFER,
-    )
-    .replace(
-        "{{GARMIN_PRIVACY_URL}}",
-        oauth_providers::GARMIN_PRIVACY_URL,
-    )
+impl ConsentBlock {
+    /// Every block the picker holds, of which it shows the picked card's:
+    /// Garmin's, and one per relay, each worded for its own service.
+    pub(crate) fn all() -> impl Iterator<Item = Self> {
+        iter::once(Self::Garmin).chain(garmin_relays().iter().copied().filter_map(Self::relay))
+    }
+
+    /// The block a connect to `backend` shows, or `None` when it offers no
+    /// box.
+    pub(crate) fn offered_at(backend: &str) -> Option<Self> {
+        if oauth_providers::offered_as_relay(backend) {
+            // A session-read mirror (`sciotte`) relays as the service it
+            // reads (Strava).
+            let service = backend_resolver::user_facing_name(backend);
+            garmin_relays()
+                .iter()
+                .copied()
+                .find(|relay| *relay == service)
+                .and_then(Self::relay)
+        } else if oauth_providers::offered_at_connect(backend)
+            .next()
+            .is_some()
+        {
+            Some(Self::Garmin)
+        } else {
+            None
+        }
+    }
+
+    /// The block of `relay`, or `None` for a service the registry does not
+    /// name: it has no card or sign-in to offer the box at.
+    fn relay(relay: &'static str) -> Option<Self> {
+        backend_resolver::brand_name(&global_registry(), relay)
+            .map(|name| Self::GarminRelay { relay, name })
+    }
+
+    /// The block's markup in the page's locale with every slot filled.
+    ///
+    /// The slots are the key each box sends, the ids that name the group and
+    /// tie each hint to its box, and the relay's brand in its title and
+    /// intro. `shown` decides whether the block starts visible, and `boxes`
+    /// which of its boxes do. The boxes always start unticked, and a connect
+    /// goes on with none ticked (JF 2026-11-23, carnet#1157, carnet#1390).
+    fn render(self, strings: &PageStrings<'_>, shown: bool, boxes: ShownBoxes<'_>) -> String {
+        let (partial, id) = match self {
+            Self::Garmin => (GARMIN_CONSENTS_PARTIAL, GARMIN_BLOCK_ID.to_owned()),
+            Self::GarminRelay { relay, .. } => (
+                GARMIN_RELAY_CONSENT_PARTIAL,
+                format!("garmin-relay-{relay}"),
+            ),
+        };
+        let block = strings
+            .fill(partial)
+            .replace("{{BLOCK_ID}}", &escape_html_attribute(&id))
+            .replace(
+                "{{CONNECT_CONSENTS_HIDDEN}}",
+                if shown { "" } else { " hidden" },
+            )
+            .replace(
+                "{{AI_OPTION_HIDDEN}}",
+                boxes.hidden_attribute(oauth_providers::GARMIN),
+            )
+            .replace(
+                "{{TRANSFER_OPTION_HIDDEN}}",
+                boxes.hidden_attribute(oauth_providers::GARMIN_WORKOUT_TRANSFER),
+            )
+            .replace("{{GARMIN_AI_CONSENT_KEY}}", oauth_providers::GARMIN)
+            .replace(
+                "{{GARMIN_TRANSFER_CONSENT_KEY}}",
+                oauth_providers::GARMIN_WORKOUT_TRANSFER,
+            )
+            .replace(
+                "{{GARMIN_PRIVACY_URL}}",
+                oauth_providers::GARMIN_PRIVACY_URL,
+            );
+        match self {
+            Self::Garmin => block,
+            // The relay's copy goes in last, so none of its text is ever
+            // read as a slot.
+            Self::GarminRelay { relay, name } => block
+                .replace("{{RELAY}}", &escape_html_attribute(relay))
+                .replace(
+                    "{{RELAY_TITLE}}",
+                    &strings.html(KEY_GARMIN_RELAY_CONSENT_TITLE, &[name]),
+                )
+                .replace(
+                    "{{RELAY_INTRO}}",
+                    &strings.html(KEY_GARMIN_RELAY_CONSENT_INTRO, &[name]),
+                ),
+        }
+    }
+}
+
+/// Which boxes of a block a page renders visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShownBoxes<'keys> {
+    /// Every box: the picker's script hides the ones the picked card no
+    /// longer offers.
+    Every,
+    /// The boxes these consent keys name: the ones a connect still offers
+    /// this athlete (`connect_consents`, carnet#1953).
+    Only(&'keys [String]),
+}
+
+impl ShownBoxes<'_> {
+    /// The attribute the box sending `key` starts with: none when it is
+    /// shown, `hidden` when it is not.
+    fn hidden_attribute(self, key: &str) -> &'static str {
+        let shown = match self {
+            Self::Every => true,
+            Self::Only(keys) => keys.iter().any(|offered| offered == key),
+        };
+        if shown {
+            ""
+        } else {
+            " hidden"
+        }
+    }
+}
+
+/// The services whose Garmin recordings Garmin's AI consent reaches: the
+/// relays a connect offers Garmin's AI box at.
+fn garmin_relays() -> &'static [&'static str] {
+    oauth_providers::consent_relays(oauth_providers::GARMIN, NoticeKind::AiConsent)
+}
+
+/// `page`, its strings already filled, with `blocks` rendered in its
+/// `{{GARMIN_CONSENTS}}` slot.
+///
+/// Each block starts `shown` or hidden, with the `boxes` in it shown. The
+/// boxes read the catalogue keys the app's connect dialog reads, and each
+/// block carries the `connect-consents` class the page's script reads its
+/// boxes from.
+pub(crate) fn with_connect_consents(
+    page: &str,
+    strings: &PageStrings<'_>,
+    blocks: impl IntoIterator<Item = ConsentBlock>,
+    shown: bool,
+    boxes: ShownBoxes<'_>,
+) -> String {
+    let rendered: String = blocks
+        .into_iter()
+        .map(|block| block.render(strings, shown, boxes))
+        .collect();
+    page.replace("{{GARMIN_CONSENTS}}", &rendered)
 }
 
 /// The catalogue entry (under `providers`) holding each provider's notice, by
@@ -144,6 +292,8 @@ pub(crate) fn fill_consent(
 ///
 /// `consent_required` shows the provider's exposure notice with a required
 /// checkbox above the credentials, and makes the page send the acceptance.
+/// `consents` are the keys of the boxes this connect still offers the
+/// athlete; with none, the page shows no block of boxes.
 #[must_use]
 pub(crate) fn render_login_page(
     strings: &PageStrings<'_>,
@@ -151,6 +301,7 @@ pub(crate) fn render_login_page(
     target: &str,
     channel: &str,
     consent_required: bool,
+    consents: &[String],
 ) -> String {
     // The target is clamped to a hosted-login target before this renders, so
     // the registry always names it; the Strava label is the page's historical
@@ -184,16 +335,18 @@ pub(crate) fn render_login_page(
     });
 
     let notice = exposure_notice(strings, target);
-    let offers_consents = oauth_providers::offered_at_connect(
-        SciotteTarget::from_target_param(target).provider_name(),
-    )
-    .next()
-    .is_some();
-    let page = fill_connect_consents(
-        &strings.fill(&with_connect_consents(&with_hosted_page_css(
-            LOGIN_TEMPLATE,
-        ))),
-        offers_consents,
+    // The one block of boxes this connect offers: Garmin's at a Garmin
+    // sign-in, Garmin's AI box alone at a relay's, showing only the boxes
+    // whose consent is not given. The template puts it after the required
+    // notice, so the page asks the notice first.
+    let block = ConsentBlock::offered_at(SciotteTarget::from_target_param(target).provider_name())
+        .filter(|_| !consents.is_empty());
+    let page = with_connect_consents(
+        &strings.fill(&with_hosted_page_css(LOGIN_TEMPLATE)),
+        strings,
+        block,
+        true,
+        ShownBoxes::Only(consents),
     );
     fill_consent(&page, !consent_required, notice.as_ref())
         .replace(
@@ -288,4 +441,208 @@ pub(crate) fn render_error_page(strings: &PageStrings<'_>, message: &str) -> Str
     strings
         .fill(&with_hosted_page_css(ERROR_TEMPLATE))
         .replace("{{MESSAGE}}", &escape_html_attribute(message))
+}
+
+#[cfg(test)]
+mod tests {
+    use pierre_contremaitre::MessagingStringsRegistry;
+
+    use super::*;
+
+    /// The Strava relay's block, as Strava's sign-in and the picker hold it.
+    const STRAVA_RELAY: ConsentBlock = ConsentBlock::GarminRelay {
+        relay: "strava",
+        name: "Strava",
+    };
+
+    /// `block` as an English page renders it, shown with every box.
+    fn rendered(block: ConsentBlock) -> String {
+        let registry = MessagingStringsRegistry::new();
+        block.render(&PageStrings::new(&registry, "en"), true, ShownBoxes::Every)
+    }
+
+    /// The opening tag of the option holding the box that sends `key`.
+    fn option_tag<'html>(html: &'html str, key: &str) -> &'html str {
+        let box_at = html
+            .find(&format!(r#"data-consent-key="{key}""#))
+            .unwrap_or_else(|| panic!("bug: the block carries no {key} box: {html}"));
+        let open = html[..box_at]
+            .rfind(r#"<div class="consent-option""#)
+            .unwrap_or_else(|| panic!("bug: the {key} box sits in no option: {html}"));
+        let tag = &html[open..];
+        &tag[..=tag.find('>').expect("the option's tag closes")]
+    }
+
+    #[test]
+    fn a_relay_block_names_its_service_and_leaves_no_slot() {
+        let block = rendered(STRAVA_RELAY);
+        assert!(
+            block.contains(">Garmin workouts through Strava</h2>"),
+            "bug: the relay's title does not name the service: {block}"
+        );
+        assert!(
+            block.contains("Strava passes those workouts on to Dravr")
+                && block.contains("Strava connects either way."),
+            "bug: the intro does not name the service in both places: {block}"
+        );
+        for slot in ["{{", "{0}"] {
+            assert!(
+                !block.contains(slot),
+                "bug: a {slot} slot survived the render: {block}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_relay_name_reaches_the_block_escaped() {
+        let block = rendered(ConsentBlock::GarminRelay {
+            relay: "strava",
+            name: "<b>Relay</b>",
+        });
+        assert!(
+            block.contains("&lt;b&gt;Relay&lt;/b&gt;"),
+            "bug: the relay's name is not escaped into the block: {block}"
+        );
+        assert!(
+            !block.contains("<b>"),
+            "bug: the relay's name reached the page as markup: {block}"
+        );
+    }
+
+    #[test]
+    fn a_relay_box_is_garmins_ai_box_with_the_relay_hint() {
+        let block = rendered(STRAVA_RELAY);
+        assert!(
+            block.contains("<span>Let my AI agent read my Garmin data</span>"),
+            "one consent, one name: the relay's box reads as Garmin's: {block}"
+        );
+        assert!(
+            block.contains("your agent leaves them out of its answers"),
+            "the hint says what an unticked box costs: {block}"
+        );
+        assert_eq!(
+            block.matches("data-consent-key=").count(),
+            1,
+            "bug: a relay's block offers more than Garmin's AI box: {block}"
+        );
+        assert!(
+            block.contains(r#"data-relay="strava""#),
+            "bug: the block does not name the relay the page's script matches: {block}"
+        );
+    }
+
+    /// carnet#1953 F3, F4, F17: an offered block is a neutral frame marked
+    /// Optional, named by its title and marker, each hint under its box and
+    /// tied to it; never the warning callout a required notice wears.
+    #[test]
+    fn an_offered_block_is_a_named_optional_group_whose_hints_describe_their_boxes() {
+        for (block, id, hints) in [
+            (
+                ConsentBlock::Garmin,
+                GARMIN_BLOCK_ID,
+                ["ai", "transfer"].as_slice(),
+            ),
+            (STRAVA_RELAY, "garmin-relay-strava", ["ai"].as_slice()),
+        ] {
+            let html = rendered(block);
+            assert!(
+                html.contains(r#"<div class="scopes connect-consents" role="group""#),
+                "bug: an offered block is not a group in the neutral frame: {html}"
+            );
+            assert!(
+                html.contains(&format!(r#"aria-labelledby="{id}-title {id}-optional""#)),
+                "the group is named by its title and its marker: {html}"
+            );
+            assert!(
+                html.contains(&format!(r#"<h2 class="consent-title" id="{id}-title">"#)),
+                "bug: the block's title does not carry the id that names the group: {html}"
+            );
+            assert!(
+                html.contains(&format!(
+                    r#"<span class="consent-optional" id="{id}-optional">Optional</span>"#
+                )),
+                "bug: the block is not marked Optional under the id that names the group: {html}"
+            );
+            for hint in hints {
+                assert!(
+                    html.contains(&format!(r#"aria-describedby="{id}-{hint}-hint""#))
+                        && html.contains(&format!(
+                            r#"<p class="consent-hint" id="{id}-{hint}-hint">"#
+                        )),
+                    "the {hint} hint describes its box: {html}"
+                );
+            }
+            for retired in ["callout", "fineprint"] {
+                assert!(
+                    !html.contains(retired),
+                    "bug: an offered block wears the required notice's {retired}: {html}"
+                );
+            }
+            assert!(
+                !html.contains("{{"),
+                "bug: a slot survived the render: {html}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_block_starts_hidden_unless_shown() {
+        let registry = MessagingStringsRegistry::new();
+        let strings = PageStrings::new(&registry, "en");
+        assert!(
+            ConsentBlock::Garmin
+                .render(&strings, false, ShownBoxes::Every)
+                .contains(
+                    r#"aria-labelledby="garmin-consents-title garmin-consents-optional" hidden>"#
+                ),
+            "bug: a block not shown starts visible"
+        );
+        assert!(
+            !ConsentBlock::Garmin
+                .render(&strings, true, ShownBoxes::Every)
+                .contains(" hidden>"),
+            "bug: a block shown with every box starts hidden, or hides one of its boxes"
+        );
+    }
+
+    /// carnet#1953 F5: a block rendered for the boxes still to answer shows
+    /// those alone. A Garmin sign-in after the AI consent was given offers
+    /// the transfer box only; the AI box stays in the markup, hidden and
+    /// unticked, so the page sends nothing for it.
+    #[test]
+    fn a_block_shows_only_the_boxes_still_offered() {
+        let registry = MessagingStringsRegistry::new();
+        let strings = PageStrings::new(&registry, "en");
+        let pending = [oauth_providers::GARMIN_WORKOUT_TRANSFER.to_owned()];
+        let html = ConsentBlock::Garmin.render(&strings, true, ShownBoxes::Only(&pending));
+        assert_eq!(
+            option_tag(&html, oauth_providers::GARMIN),
+            r#"<div class="consent-option" hidden>"#,
+            "bug: the AI box the athlete already answered is shown again: {html}"
+        );
+        assert_eq!(
+            option_tag(&html, oauth_providers::GARMIN_WORKOUT_TRANSFER),
+            r#"<div class="consent-option">"#,
+            "bug: the transfer box still to answer is hidden: {html}"
+        );
+        assert!(
+            !html.contains(" checked"),
+            "bug: a box starts ticked: {html}"
+        );
+        assert!(
+            !html.contains("{{"),
+            "bug: a slot survived the render: {html}"
+        );
+
+        let relay = STRAVA_RELAY.render(
+            &strings,
+            true,
+            ShownBoxes::Only(&[oauth_providers::GARMIN.to_owned()]),
+        );
+        assert_eq!(
+            option_tag(&relay, oauth_providers::GARMIN),
+            r#"<div class="consent-option">"#,
+            "bug: the relay's AI box still to answer is hidden: {relay}"
+        );
+    }
 }

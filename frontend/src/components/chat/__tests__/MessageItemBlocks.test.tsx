@@ -4,12 +4,31 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { i18n } from '@pierre/i18n';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReplyBlock } from '@pierre/shared-types';
 import MessageItem from '../MessageItem';
+import { ToastProvider } from '../../ui';
 import type { Message } from '../types';
+
+const getProvidersStatus = vi.fn();
+const getAiConsent = vi.fn();
+const grantAiConsent = vi.fn();
+const withdrawAiConsent = vi.fn();
+
+// Only the consent switch reaches the OAuth API; every other import keeps the real module.
+vi.mock('../../../services/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../services/api')>()),
+  oauthApi: {
+    getProvidersStatus: (...a: unknown[]) => getProvidersStatus(...a),
+    getAiConsent: (...a: unknown[]) => getAiConsent(...a),
+    grantAiConsent: (...a: unknown[]) => grantAiConsent(...a),
+    withdrawAiConsent: (...a: unknown[]) => withdrawAiConsent(...a),
+  },
+}));
 
 const RECONNECT_URL = 'https://app.dravr.ai/providers/sciotte/login?token=one-time-abc';
 
@@ -20,6 +39,28 @@ function assistantMessage(content = 'Your load is climbing.'): Message {
     content,
     created_at: '2026-08-24T10:00:00Z',
   };
+}
+
+/** A reply whose reads were withheld for the Garmin consent, as the server lays it out. */
+function consentBlocks(relayedThrough: string[] = ['intervals_icu']): ReplyBlock[] {
+  return [
+    { type: 'prose', text: 'Your Garmin rides are not readable until you allow it.' },
+    { type: 'ai_consent', consents: [{ provider: 'garmin', relayed_through: relayedThrough }] },
+  ];
+}
+
+/** The renderer inside what the consent switch reads through: queries and the toast. */
+function renderWithConsent(blocks: ReplyBlock[]) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <MessageItem message={assistantMessage()} blocks={blocks} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
 }
 
 describe('MessageItem reply-block switch', () => {
@@ -48,6 +89,36 @@ describe('MessageItem reply-block switch', () => {
     expect(screen.getByText('I need you to reconnect before I can read that.')).toBeInTheDocument();
     // The raw token URL is never printed as text beside the control.
     expect(screen.queryByText(RECONNECT_URL)).not.toBeInTheDocument();
+  });
+
+  it('says why beside the control, unless the sentence is the one with the link written in it', () => {
+    const block = { type: 'reconnect' as const, provider: 'garmin', display_name: 'Garmin', url: RECONNECT_URL };
+    const why = 'Your Garmin connection has expired.';
+    const prose: ReplyBlock = { type: 'prose', text: 'Your week looks good.' };
+
+    const { unmount } = render(<MessageItem message={assistantMessage()} blocks={[prose, { ...block, text: why }]} />);
+    expect(screen.getByText(why)).toBeInTheDocument();
+    unmount();
+
+    render(<MessageItem message={assistantMessage()} blocks={[prose, { ...block, text: `${why} ${RECONNECT_URL}` }]} />);
+    expect(screen.queryByText(new RegExp(why))).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Reconnect Garmin' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['fr', 'Reconnecter Garmin'],
+    ['de', 'Garmin erneut verbinden'],
+  ])('labels the reconnect as one sentence in %s, the provider where the language puts it', async (locale, label) => {
+    await i18n.changeLanguage(locale);
+    try {
+      const blocks: ReplyBlock[] = [
+        { type: 'reconnect', provider: 'sciotte_garmin', display_name: 'Garmin', url: RECONNECT_URL, text: 'X' },
+      ];
+      render(<MessageItem message={assistantMessage()} blocks={blocks} />);
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('en');
+    }
   });
 
   it('opens the reconnect in a tab the app opened, so it can close itself on the return', async () => {
@@ -268,6 +339,81 @@ describe('MessageItem reply-block switch', () => {
     expect(handlers.onCopy).toHaveBeenCalledTimes(1);
     expect(handlers.onRetry).not.toHaveBeenCalled();
     expect(screen.queryByText('gemini-test-model')).not.toBeInTheDocument();
+  });
+
+  describe('the AI consent switch under a reply (carnet#1968)', () => {
+    let garminConsent: boolean;
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      garminConsent = false;
+      getProvidersStatus.mockResolvedValue({
+        providers: [{ provider: 'intervals_icu', display_name: 'Intervals.icu', connected: true }],
+      });
+      getAiConsent.mockImplementation(async () => garminConsent);
+      grantAiConsent.mockImplementation(async () => {
+        garminConsent = true;
+      });
+      withdrawAiConsent.mockImplementation(async () => {
+        garminConsent = false;
+      });
+    });
+
+    it('draws the card from the block: its title, its wording, the switch and the relay caption', async () => {
+      renderWithConsent(consentBlocks());
+
+      const card = screen.getByRole('group', { name: 'AI use of your data' });
+      // The consent's own wording, as Privacy & Data shows it (carnet#1968).
+      expect(card).toHaveTextContent(
+        'Withdrawing stops AI use at once: your data stays visible in the app and the connection stays active.',
+      );
+      const toggle = await screen.findByRole('switch', { name: 'Let my AI agent read Garmin data' });
+      await vi.waitFor(() => expect(toggle).toBeEnabled());
+      expect(toggle).toHaveAttribute('aria-checked', 'false');
+      expect(getAiConsent).toHaveBeenCalledWith('garmin');
+      expect(screen.getByTestId('ai-consent-relayed-garmin')).toHaveTextContent(
+        'Covers the Garmin workouts that reach Dravr through Intervals.icu.',
+      );
+    });
+
+    it('shows no relay caption when nothing relays the recordings', async () => {
+      renderWithConsent(consentBlocks([]));
+
+      await screen.findByRole('switch', { name: 'Let my AI agent read Garmin data' });
+      expect(screen.queryByTestId('ai-consent-relayed-garmin')).not.toBeInTheDocument();
+    });
+
+    it('gives the consent through the give endpoint and says so; turning it off withdraws it', async () => {
+      const user = userEvent.setup();
+      renderWithConsent(consentBlocks());
+      const toggle = await screen.findByRole('switch', { name: 'Let my AI agent read Garmin data' });
+      await vi.waitFor(() => expect(toggle).toBeEnabled());
+
+      await user.click(toggle);
+      expect(grantAiConsent).toHaveBeenCalledWith('garmin');
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'AI use allowed. Your agent reads Garmin data from now on.',
+      );
+      expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+      await user.click(toggle);
+      expect(withdrawAiConsent).toHaveBeenCalledWith('garmin');
+      await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
+      // Nothing follows a change but the line under the row: no re-ask, no navigation.
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('says so in a toast when the change fails, and keeps the server state', async () => {
+      grantAiConsent.mockRejectedValueOnce(new Error('offline'));
+      const user = userEvent.setup();
+      renderWithConsent(consentBlocks());
+      const toggle = await screen.findByRole('switch', { name: 'Let my AI agent read Garmin data' });
+      await vi.waitFor(() => expect(toggle).toBeEnabled());
+
+      await user.click(toggle);
+      expect(await screen.findByText('Could not update your AI consent. Please try again.')).toBeInTheDocument();
+      expect(toggle).toHaveAttribute('aria-checked', 'false');
+    });
   });
 
   it('gives each starter chip the coarse-pointer touch target', () => {

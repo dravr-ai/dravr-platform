@@ -99,6 +99,7 @@ impl Athlete {
                 self.tenant,
                 self.user_id,
                 TransportPolicy::FirstPartyOnly,
+                &|_| true,
                 &|_, _| true,
             )
             .await?;

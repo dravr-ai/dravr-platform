@@ -144,11 +144,6 @@ pub mod routines;
 ))]
 pub mod sign_in_follow_up;
 
-/// The unseen-reply check Cloud Tasks delivers a few seconds after an in-app
-/// reply lands (carnet#1352)
-#[cfg(all(feature = "client-messaging", feature = "client-notifications"))]
-pub mod unseen_reply;
-
 /// GitHub webhook handler for the contremaitre source repository (push events).
 pub mod contremaitre_webhook;
 

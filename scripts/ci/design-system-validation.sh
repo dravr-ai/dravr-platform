@@ -38,8 +38,8 @@ PROJECT_ROOT="$( cd "$SCRIPT_DIR/../.." && pwd )"
 # comment and explaining why in the commit, because it means the design system
 # lost ground.
 # ============================================================================
-BASELINE_WEB_RAW_INPUT=28
-BASELINE_WEB_RAW_PALETTE=2
+BASELINE_WEB_RAW_INPUT=26
+BASELINE_WEB_RAW_PALETTE=0
 # White literals 9 -> 2: the seven hand-written switches' `bg-white` thumbs
 # went with them onto ui/Switch, whose thumb is a token (carnet#1584).
 BASELINE_WEB_WHITE_LITERAL=2
@@ -47,7 +47,7 @@ BASELINE_WEB_LEGACY_PIERRE=0
 # Boreal v2 (DESIGN.md "Do's and Don'ts"): backdrop blur belongs to overlays over
 # photography and `boreal-hero-gradient` to nothing at all any more. Both are
 # ratcheted from the count the refresh left, so they can only fall.
-BASELINE_WEB_BACKDROP_BLUR=14
+BASELINE_WEB_BACKDROP_BLUR=13
 BASELINE_WEB_HERO_GRADIENT=4
 # Boreal v2.1 (DESIGN.md "Cards / Containers"): a group is a Section, not a Card; the
 # legacy card-dark/card-admin wrappers are flat sections by CSS until their

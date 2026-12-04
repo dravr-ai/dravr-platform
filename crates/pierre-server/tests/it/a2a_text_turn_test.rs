@@ -27,7 +27,7 @@ use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use dravr_tronc::dates::Timestamp;
+use dravr_tronc::dates::{Elapsed, Timestamp};
 use futures_util::stream;
 use pierre_a2a::coaching::CoachingTurns;
 use pierre_a2a::ClientRegistrationRequest;
@@ -46,8 +46,10 @@ use pierre_core::models::{AddMessageParams, ConversationTurnId};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::{Transport, TransportPolicy};
 use pierre_database::repositories::USER_EXPORT_TABLES;
+use pierre_mcp_server::mcp::multitenant::ProviderToolRouter;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::services::a2a_coaching::PipelineCoachingTurns;
+use pierre_memory::commitments::{Commitment, CommitmentStatus};
 use pierre_providers::spi::ProviderBundle;
 use pierre_routes_a2a::{A2ARoutes, A2ARoutesState};
 use pierre_runtime_context::default_admin_config;
@@ -225,56 +227,7 @@ fn everything_sent(model: &RecordingProvider) -> String {
 /// What the first-party control turn feeds the model: a web turn over the same
 /// server and the same seed.
 async fn first_party_turn(fx: &Fixture, rider: &Rider) {
-    let conversation = fx
-        .resources
-        .common
-        .repos
-        .chat
-        .create_conversation(
-            &rider.user_id.to_string(),
-            rider.tenant,
-            "Control",
-            "mock-model",
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let profile = SurfaceProfile::resolve(&SurfaceRequest {
-        surface: SurfaceId::Web,
-        locale: "en".to_owned(),
-        transport: None,
-        prose_contract: None,
-    });
-    let ctx = fx.resources.chat_pipeline_context();
-    let served = execute(
-        &ctx,
-        TurnRequest {
-            conversation_id: conversation.id,
-            user_id: rider.user_id,
-            conversation_tenant_id: rider.tenant,
-            tool_tenant_id: rider.tenant,
-            content: QUESTION.to_owned(),
-            origin: TurnOrigin::Athlete,
-            input_source: InputSource::Typed,
-            turn_id: ConversationTurnId::new(),
-            ambient_context: None,
-            quote: None,
-            channel_type: "web",
-            is_direct_message: true,
-            ambient_group_fallback: false,
-            command_persistence: CommandPersistence::Always,
-            sender_id: None,
-            transport: Transport::WebApp,
-            grant: OAuthScope::self_grant(),
-            caller: None,
-            hooks: PipelineHooks::none(),
-        },
-        &profile,
-    )
-    .await
-    .unwrap();
-    assert!(matches!(served, ServedTurn::Pipeline(_)));
+    own_turn(fx, rider, QUESTION).await;
 }
 
 /// The athlete's counted messages today, once the turn's accounting settles.
@@ -315,7 +268,8 @@ async fn exported_rows(resources: &ServerContext, rider: &Rider, table: &str) ->
         .rows
 }
 
-/// Seed what a model must not see over A2A, and what it may.
+/// Seed what a model must not see over A2A: the relay's activities, and two
+/// memory facts, one stamped first-party-only and one not, both T3.
 async fn seed_withheld(fx: &Fixture, rider: &Rider) {
     let activities = sessions();
     fx.resources
@@ -382,6 +336,9 @@ async fn a_text_turn_feeds_the_model_nothing_a_providers_terms_keep_first_party(
         !over_a2a.contains(WITHHELD_FACT),
         "a fact derived from first-party-only data reached the model over A2A"
     );
+    // The agent's memory is T3, never an outside client's whatever its
+    // provenance (JF 2026-11-25, carnet#1966): the unstamped fact stays out
+    // too. The control below proves both facts were there to read.
     assert!(
         !over_a2a.contains(OPEN_FACT),
         "bug: the agent's memory (T3) reached the model over A2A under sensitive_t3"
@@ -419,8 +376,301 @@ async fn a_text_turn_feeds_the_model_nothing_a_providers_terms_keep_first_party(
     );
     assert!(
         own_surface.contains(OPEN_FACT),
-        "control: the facts run on the athlete's own surface, so an empty memory \
+        "control: a first-party turn reads the unstamped fact, so an empty memory \
          over A2A is the transport's doing"
+    );
+}
+
+// ============================================================================
+// T3: the agent's memory never goes to an outside client (carnet#1966)
+// ============================================================================
+
+/// A memory fact stamped from nothing first-party-only, which only the T3
+/// rule keeps from an outside client: the athlete the outside turns serve.
+const OUTSIDE_FACT: &str = "prefers-the-t3-outside-sentinel-climb";
+/// The same kind of fact, of the athlete whose own surface is the control.
+const OWN_FACT: &str = "prefers-the-t3-own-sentinel-climb";
+/// Each turn asks its own question, so the calls a turn made are told apart
+/// from the other turns' calls, detached ones included.
+const OWN_QUESTION: &str = "Thinking about the training I have done over the last few weeks, \
+                            which sessions should I repeat and which should I drop next month?";
+const A2A_QUESTION: &str = "Considering everything I rode and ran over the last month, where \
+                            should the focus of my next training block be for steady progress?";
+const API_KEY_QUESTION: &str = "Given the way my recent weeks of training have gone so far, what \
+                                would you change in my plan for the coming fortnight of work?";
+
+/// Everything the turn asking `question` sent the model since call `from`:
+/// every system prompt it assembled and every conversation it replayed. The
+/// memory extraction a turn spawns is left out: it reads the athlete's memory
+/// for Dravr's own learning, and what it answers is never sent to the caller.
+fn turn_calls(fx: &Fixture, from: usize, question: &str) -> String {
+    let extraction = fx
+        .resources
+        .chat_pipeline_context()
+        .memory_extraction_prompt;
+    let calls: Vec<String> = fx
+        .model
+        .requests_since(from)
+        .into_iter()
+        .filter(|request| {
+            request.conversation.contains(question) && !request.system.starts_with(&extraction)
+        })
+        .map(|request| format!("{}\n{}", request.system, request.conversation))
+        .collect();
+    assert!(
+        !calls.is_empty(),
+        "test setup bug: no model call carried the turn asking {question:?}"
+    );
+    calls.join("\n")
+}
+
+/// A web turn of `rider`'s own asking `question`: Dravr's own agent.
+async fn own_turn(fx: &Fixture, rider: &Rider, question: &str) {
+    let conversation = fx
+        .resources
+        .common
+        .repos
+        .chat
+        .create_conversation(
+            &rider.user_id.to_string(),
+            rider.tenant,
+            "Own surface",
+            "mock-model",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let profile = SurfaceProfile::resolve(&SurfaceRequest {
+        surface: SurfaceId::Web,
+        locale: "en".to_owned(),
+        transport: None,
+        prose_contract: None,
+    });
+    let ctx = fx.resources.chat_pipeline_context();
+    let served = execute(
+        &ctx,
+        TurnRequest {
+            conversation_id: conversation.id,
+            user_id: rider.user_id,
+            conversation_tenant_id: rider.tenant,
+            tool_tenant_id: rider.tenant,
+            content: question.to_owned(),
+            origin: TurnOrigin::Athlete,
+            input_source: InputSource::Typed,
+            turn_id: ConversationTurnId::new(),
+            ambient_context: None,
+            quote: None,
+            channel_type: "web",
+            is_direct_message: true,
+            ambient_group_fallback: false,
+            command_persistence: CommandPersistence::Always,
+            sender_id: None,
+            transport: Transport::WebApp,
+            grant: OAuthScope::self_grant(),
+            caller: None,
+            hooks: PipelineHooks::none(),
+        },
+        &profile,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(served, ServedTurn::Pipeline(_)),
+        "test setup bug: the web turn ran the pipeline"
+    );
+}
+
+/// An athlete with one memory fact who has given `sensitive_t3`, the consent
+/// that once opened T3 to an outside client.
+async fn athlete_who_allowed_outside_memory(fx: &Fixture, fact: &str) -> Rider {
+    let rider = athlete_with_relay(&fx.resources).await;
+    write_fact(&fx.resources, &rider, fact, TransportPolicy::AnyTransport).await;
+    allow_memory_to_ai(
+        fx.resources.agent.database.repositories(),
+        rider.tenant.as_uuid(),
+        rider.user_id,
+    )
+    .await;
+    rider
+}
+
+/// The control: Dravr's own agent reads its memory into the prompt under the
+/// athlete's `sensitive_t3` (JF 2026-11-25, "Gate on tier consent"), the
+/// consent the outside athletes give too, so a fact missing from an outside
+/// turn's prompt is the transport's doing and not an empty memory.
+async fn assert_own_turn_reads_memory(fx: &Fixture) {
+    let own = athlete_with_relay(&fx.resources).await;
+    write_fact(&fx.resources, &own, OWN_FACT, TransportPolicy::AnyTransport).await;
+    allow_memory_to_ai(
+        fx.resources.agent.database.repositories(),
+        own.tenant.as_uuid(),
+        own.user_id,
+    )
+    .await;
+    let before = fx.model.calls_so_far();
+    own_turn(fx, &own, OWN_QUESTION).await;
+    assert!(
+        turn_calls(fx, before, OWN_QUESTION).contains(OWN_FACT),
+        "control: a first-party turn reads the athlete's memory under sensitive_t3"
+    );
+}
+
+#[tokio::test]
+async fn an_a2a_turn_feeds_the_model_no_memory_even_under_sensitive_t3() {
+    let fx = fixture().await;
+    assert_own_turn_reads_memory(&fx).await;
+    let rider = athlete_who_allowed_outside_memory(&fx, OUTSIDE_FACT).await;
+
+    let before = fx.model.calls_so_far();
+    let authorization = grant(&fx.resources, &rider, READ_ONLY);
+    let sent = rpc(
+        &fx.app,
+        &authorization,
+        "SendMessage",
+        text_message(A2A_QUESTION),
+    )
+    .await;
+    let task = &sent["result"]["task"];
+    assert_eq!(
+        task["status"]["state"], "TASK_STATE_COMPLETED",
+        "bug: an A2A turn without the memory must still answer: {sent}"
+    );
+    assert_eq!(
+        task_reply(task),
+        ANSWER,
+        "bug: the A2A turn's reply is the model's"
+    );
+    let over_a2a = turn_calls(&fx, before, A2A_QUESTION);
+    assert!(
+        !over_a2a.contains(OUTSIDE_FACT),
+        "bug: a memory fact reached the model over A2A with sensitive_t3 given"
+    );
+}
+
+#[tokio::test]
+async fn an_api_key_turn_feeds_the_model_no_memory_even_under_sensitive_t3() {
+    let fx = fixture().await;
+    assert_own_turn_reads_memory(&fx).await;
+    let rider = athlete_who_allowed_outside_memory(&fx, OUTSIDE_FACT).await;
+    // The key's own thread: it posts on no other (carnet#1966).
+    let conversation =
+        common::create_api_key_thread(&fx.resources, rider.user_id, rider.tenant, "Script")
+            .await
+            .unwrap();
+    let key = common::issue_test_api_key(&fx.resources.agent.database, rider.user_id, "Script")
+        .await
+        .unwrap();
+
+    let before = fx.model.calls_so_far();
+    let response = ProviderToolRouter::build_http_app(&fx.resources)
+        .oneshot(
+            Request::post(format!("/api/chat/conversations/{conversation}/messages"))
+                .header("authorization", key.as_str())
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "content": API_KEY_QUESTION }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "bug: an API-key turn without the memory must still answer"
+    );
+    let over_api_key = turn_calls(&fx, before, API_KEY_QUESTION);
+    assert!(
+        !over_api_key.contains(OUTSIDE_FACT),
+        "bug: a memory fact reached the model over an API key with sensitive_t3 given"
+    );
+}
+
+/// An open commitment of the athlete's: a promise the agent recorded from the
+/// conversation, so its memory.
+const COMMITMENT: &str = "t3-commitment-sentinel four easy rides before the block";
+
+/// Record [`COMMITMENT`] for `rider`, open for the coming week, stamped from
+/// nothing first-party-only: only the T3 rule keeps it from an outside turn.
+async fn record_commitment(fx: &Fixture, rider: &Rider) {
+    let now = Timestamp::now();
+    let inserted = fx
+        .resources
+        .common
+        .repos
+        .commitments
+        .insert_commitment(&Commitment {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: rider.tenant.to_string(),
+            user_id: rider.user_id.to_string(),
+            agent_id: None,
+            conversation_id: None,
+            statement: COMMITMENT.to_owned(),
+            sport: None,
+            target_sessions: 4,
+            window_start: now,
+            window_end: now + Elapsed::days(7),
+            status: CommitmentStatus::Open,
+            outcome: None,
+            completed_sessions: None,
+            swept_at: None,
+            reported_at: None,
+            created_at: now,
+            updated_at: now,
+            transport_policy: TransportPolicy::AnyTransport,
+            ai_consent_sources: Vec::new(),
+        })
+        .await
+        .unwrap();
+    assert!(inserted, "test setup bug: the commitment is recorded");
+}
+
+/// carnet#1966: the open commitments the agent recorded are its memory, so
+/// an API-key turn's prompt carries none, `sensitive_t3` given; Dravr's own
+/// agent is given them (the control).
+#[tokio::test]
+async fn an_api_key_turn_carries_no_commitment_and_a_web_turn_does() {
+    let fx = fixture().await;
+    let own = athlete_with_relay(&fx.resources).await;
+    record_commitment(&fx, &own).await;
+    let before = fx.model.calls_so_far();
+    own_turn(&fx, &own, OWN_QUESTION).await;
+    assert!(
+        turn_calls(&fx, before, OWN_QUESTION).contains(COMMITMENT),
+        "control: a first-party turn's prompt carries the athlete's open commitment"
+    );
+
+    let rider = athlete_who_allowed_outside_memory(&fx, OUTSIDE_FACT).await;
+    record_commitment(&fx, &rider).await;
+    let conversation =
+        common::create_api_key_thread(&fx.resources, rider.user_id, rider.tenant, "Script")
+            .await
+            .unwrap();
+    let key = common::issue_test_api_key(&fx.resources.agent.database, rider.user_id, "Script")
+        .await
+        .unwrap();
+    let before = fx.model.calls_so_far();
+    let response = ProviderToolRouter::build_http_app(&fx.resources)
+        .oneshot(
+            Request::post(format!("/api/chat/conversations/{conversation}/messages"))
+                .header("authorization", key.as_str())
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "content": API_KEY_QUESTION }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "bug: an API-key turn without the commitments must still answer"
+    );
+    assert!(
+        !turn_calls(&fx, before, API_KEY_QUESTION).contains(COMMITMENT),
+        "bug: an open commitment reached the model over an API key with sensitive_t3 given"
     );
 }
 
@@ -638,8 +888,13 @@ async fn a_client_credentials_token_acts_for_no_athlete_and_is_refused() {
     assert_eq!(task_reply(&own["result"]), ANSWER);
 }
 
+/// An A2A agent's text turn teaches the athlete's memory nothing, whatever
+/// its grant: the memory is first-party only, its writes as its reads.
+///
+/// A read-only grant never wrote to it; since carnet#1966 a grant that writes
+/// does not either. The athlete's own web turn is the control: it extracts.
 #[tokio::test]
-async fn a_read_only_grant_teaches_the_athletes_memory_nothing() {
+async fn an_a2a_text_turn_teaches_the_athletes_memory_nothing() {
     let fx = fixture().await;
     let rider = athlete_with_relay(&fx.resources).await;
     let extraction = fx
@@ -648,24 +903,28 @@ async fn a_read_only_grant_teaches_the_athletes_memory_nothing() {
         .memory_extraction_prompt;
     let is_extraction = |request: &RecordedRequest| request.system.starts_with(&extraction);
 
-    let reader = grant(&fx.resources, &rider, READ_ONLY);
-    rpc(&fx.app, &reader, "SendMessage", text_message(QUESTION)).await;
-    sleep(SETTLE).await;
-    assert!(
-        !fx.model.requests_since(0).iter().any(is_extraction),
-        "a third party's read-only grant must not write to the athlete's memory"
-    );
+    for scopes in [READ_ONLY, READ_WRITE] {
+        let agent = grant(&fx.resources, &rider, scopes);
+        rpc(&fx.app, &agent, "SendMessage", text_message(QUESTION)).await;
+    }
 
-    // The control: a grant that writes learns as the athlete's own turn does.
+    // The control, spawned after both A2A turns: the athlete's own app.
     let before = fx.model.calls_so_far();
-    let writer = grant(&fx.resources, &rider, READ_WRITE);
-    rpc(&fx.app, &writer, "SendMessage", text_message(QUESTION)).await;
+    own_turn(&fx, &rider, OWN_QUESTION).await;
     assert!(
         fx.model
             .request_matching(before, PATIENCE, is_extraction)
             .await
             .is_some(),
-        "control: a grant that writes runs the extraction"
+        "control: the athlete's own web turn runs the extraction"
+    );
+    sleep(SETTLE).await;
+    assert!(
+        !fx.model
+            .requests_since(0)
+            .iter()
+            .any(|request| is_extraction(request) && request.conversation.contains(QUESTION)),
+        "bug: an A2A agent's text turn wrote to the athlete's memory"
     );
 }
 

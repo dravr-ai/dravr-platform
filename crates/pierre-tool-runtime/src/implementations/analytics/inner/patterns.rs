@@ -8,6 +8,7 @@ use crate::implementations::analytics::output::{
     DayFrequency, HardEasyPatternResult, InsufficientPatternData, IntensityDistribution,
     OvertrainingResult, PatternsResult, VolumeProgressionResult, WeeklySchedulePatternResult,
 };
+use crate::implementations::last_known;
 use crate::implementations::stored_copy::{activities_or_stored, with_caveat, Reader, Served};
 use crate::implementations::stored_physiology::stored_hr_zones;
 use crate::protocol::format::{apply_format_typed, extract_output_format};
@@ -31,7 +32,6 @@ use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use tracing::warn;
 
 /// The patterns `detect_patterns` answers for, the default first.
 const PATTERN_TYPES: [&str; 4] = [
@@ -98,13 +98,11 @@ async fn fetch_and_detect_patterns(
             )
         }
         Err(e) => {
-            warn!(error = %e, "activity read for patterns failed");
-            Ok(UniversalResponse {
-                success: false,
-                result: None,
-                error: Some(format!("Failed to fetch activities: {}", e.tool_message())),
-                metadata: None,
-            })
+            // A refused credential stays typed.
+            Ok(last_known::provider_failure(
+                "Failed to fetch activities",
+                &e,
+            ))
         }
     }
 }

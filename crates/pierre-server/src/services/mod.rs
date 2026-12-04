@@ -40,9 +40,6 @@ pub mod turn_lease;
 pub mod turn_lifecycle;
 /// Where a messaging turn is started: in this process, or as a Cloud Tasks request.
 pub mod turn_runner;
-/// The check that notifies an athlete of an in-app reply they did not see (carnet#1352).
-#[cfg(feature = "client-notifications")]
-pub mod unseen_reply;
 
 /// Chat verdict service: maps ClaimVerdict rows into chat-facing wire shapes
 pub mod chat_verdicts;
@@ -166,6 +163,11 @@ pub(crate) mod check_in_proposal;
 /// The coach's morning brief of the athletes To handle holds (carnet#1791).
 #[cfg(feature = "client-messaging")]
 pub mod morning_brief;
+
+/// Pausing and resuming a built-in routine through the setting it encodes
+/// (carnet#1794).
+#[cfg(feature = "client-messaging")]
+pub(crate) mod builtin_routines;
 
 /// The human coach's morning digest inside the brief: the day's check-ins,
 /// the proposals waiting on their call, and the 15 h default (carnet#1856).

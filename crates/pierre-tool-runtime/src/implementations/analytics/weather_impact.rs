@@ -149,7 +149,7 @@ impl McpTool<dyn ToolRuntime> for AnalyzeWeatherImpactTool {
 
         let provider = match create_provider(&context, &provider_name).await {
             Ok(p) => p,
-            Err(result) => return Ok(result),
+            Err(answer) => return answer,
         };
 
         // The copy standing for the workout answers: an export or upload the
@@ -166,6 +166,8 @@ impl McpTool<dyn ToolRuntime> for AnalyzeWeatherImpactTool {
         .await
         {
             Ok(reader) => reader,
+            // A dead connection is the turn's reconnect, never an error payload.
+            Err(e) if e.provider_auth_required_provider().is_some() => return Err(e),
             Err(e) => {
                 warn!(provider = %provider_name, error = %e, "activity reader failed");
                 return Ok(ToolResult::error(json!({
@@ -183,6 +185,7 @@ impl McpTool<dyn ToolRuntime> for AnalyzeWeatherImpactTool {
         let store = Reader::new(&context.resources, context.user_id, tenant_id.as_deref());
         let (activity, caveat) = match activity_or_stored(store, target, activity_id).await {
             Ok(Served { value, caveat }) => (value, caveat),
+            Err(e) if e.provider_auth_required_provider().is_some() => return Err(e),
             Err(e) => {
                 warn!(provider = %provider_name, error = %e, "activity read failed");
                 return Ok(ToolResult::error(json!({

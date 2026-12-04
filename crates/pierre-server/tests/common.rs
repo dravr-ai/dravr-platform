@@ -41,7 +41,7 @@ use pierre_core::config::fitness::WeatherApiConfig;
 use pierre_core::errors::AppResult;
 use pierre_core::llm::LlmProvider;
 use pierre_core::models::ConnectionType;
-use pierre_core::models::{Tenant, TenantId, User, UserStatus, UserTier};
+use pierre_core::models::{Tenant, TenantId, User, UserStatus, UserTier, CHANNEL_TYPE_API};
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_database::backends::factory::Database;
 use pierre_database::database::generate_encryption_key;
@@ -498,6 +498,29 @@ pub(crate) async fn issue_test_api_key(
     let (api_key, full_key) = ApiKeyManager::new().create_api_key(user_id, request)?;
     database.repositories().api_keys.create(&api_key).await?;
     Ok(full_key)
+}
+
+/// A thread `user_id` opened over an API key, titled `title`: stamped as the
+/// chat create route stamps one an API key opens, the only kind that key may
+/// read or post on (carnet#1966). Made through the repository, so it costs
+/// the key no request and holds no welcome row.
+pub(crate) async fn create_api_key_thread(
+    resources: &ServerContext,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    title: &str,
+) -> Result<String> {
+    let user = user_id.to_string();
+    let chat = &resources.common.repos.chat;
+    let id = chat
+        .create_conversation(&user, tenant_id, title, "mock-model", None, None)
+        .await?
+        .id;
+    let stamped = chat
+        .set_conversation_channel(&id, &user, tenant_id, CHANNEL_TYPE_API)
+        .await?;
+    assert!(stamped, "test setup bug: the API-key thread is stamped");
+    Ok(id)
 }
 
 /// Create a test API key for a user (returns API key string)

@@ -486,7 +486,16 @@ impl RoutineEngine {
             post: self.post.as_ref(),
             resolver: self.resolver.as_ref(),
         };
-        let run = run_landing(resources, poster, athlete, zone, ground.dms, session, now).await;
+        let run = run_landing(
+            resources,
+            poster,
+            athlete,
+            zone,
+            ground.destination,
+            session,
+            now,
+        )
+        .await;
         if let Some(surface) = run.surface {
             let grounded = matches!(run.landed, Landed::Posted(..));
             report_fired(routine, surface, grounded, 0);

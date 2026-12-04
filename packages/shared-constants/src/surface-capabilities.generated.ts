@@ -1,9 +1,9 @@
 // ABOUTME: Auto-generated catalogue of what every chat surface renders, from the running server
 // ABOUTME: Generated from GET /api/surfaces/capabilities - DO NOT EDIT MANUALLY
 //
-// Surfaces: 7 · Reply-block kinds: 10 · Notification screens: 6
-// capability-digest: 325bc5f6c9a2ab1f
-// content-digest: 9e61b5135eb9ae68
+// Surfaces: 7 · Reply-block kinds: 11 · Notification screens: 6
+// capability-digest: 9670a07b7bb5be16
+// content-digest: c9b786a41a674538
 // To regenerate: bun run generate (from packages/shared-constants)
 
 /**
@@ -19,6 +19,7 @@ export const REPLY_BLOCK_KINDS = [
   'activity_list',
   'workout_plan',
   'envelope_notice',
+  'ai_consent',
   'scene',
   'scene_image',
   'verdicts',
@@ -77,7 +78,7 @@ export const SURFACE_CAPABILITIES: Record<SurfaceCapabilityId, SurfaceCapabiliti
     progressive: 'delta_channel',
     streams_text_deltas: true,
     max_tool_iterations: null,
-    blocks: ['prose', 'activity_list', 'workout_plan', 'envelope_notice', 'scene', 'verdicts', 'reconnect', 'actions', 'notice'],
+    blocks: ['prose', 'activity_list', 'workout_plan', 'envelope_notice', 'ai_consent', 'scene', 'verdicts', 'reconnect', 'actions', 'notice'],
   },
   'mobile_chat': {
     id: 'mobile_chat',

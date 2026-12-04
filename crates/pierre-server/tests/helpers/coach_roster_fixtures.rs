@@ -386,6 +386,20 @@ pub(crate) async fn live_plan(
     races: &[GoalRace],
     phases: &[PlanPhase],
 ) {
+    let anywhere = TransportPolicy::AnyTransport;
+    live_plan_stamped(res, athlete, goal, races, phases, anywhere).await;
+}
+
+/// [`live_plan`], stamped `transport_policy`: a plan built from data that
+/// stays in Dravr is stamped first-party-only.
+pub(crate) async fn live_plan_stamped(
+    res: &Arc<ServerContext>,
+    athlete: &Person,
+    goal: &GoalRace,
+    races: &[GoalRace],
+    phases: &[PlanPhase],
+    transport_policy: TransportPolicy,
+) {
     let (tenant_key, athlete_key) = (athlete.tenant.to_string(), athlete.id.to_string());
     res.common
         .repos
@@ -407,7 +421,7 @@ pub(crate) async fn live_plan(
                 season_end: None,
             }),
             weeks: &[],
-            transport_policy: TransportPolicy::AnyTransport,
+            transport_policy,
         })
         .await
         .unwrap();

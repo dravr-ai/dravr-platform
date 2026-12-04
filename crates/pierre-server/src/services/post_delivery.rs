@@ -13,14 +13,15 @@
 //!   is forged for the post when they have none, and removed again when
 //!   nothing was posted into it, unless the athlete wrote into it while the
 //!   post ran.
-//! - **On a DM**: the messaging DM they last wrote from, among those whose
-//!   channel may be written to unprompted right now
-//!   ([`channel_allows_proactive`] — Meta's 24-hour window on `WhatsApp` and
+//! - **On a DM**: unless their notification door keeps posts in the app, the
+//!   messaging DM they last wrote from, among those whose channel may be
+//!   written to unprompted right now (Meta's 24-hour window on `WhatsApp` and
 //!   Messenger). A DM whose window is closed is *held*: no turn runs for it,
 //!   and the caller says so.
 //!
-//! A post owed one destination — the check-in, the landing reaction — takes
-//! the open DM, else the app's thread ([`post_to_one`]).
+//! A routine's post goes where [`Destination::resolve`] says, one rule for
+//! every routine (carnet#1947): the person's door, then the open DM they last
+//! wrote from, then the app's thread ([`post_to_one`]).
 //!
 //! A post that must run in one named thread — a coach's routine about an
 //! athlete, whose turn reads that athlete only on the seat their thread
@@ -50,24 +51,25 @@ use pierre_core::models::{PostPurpose, TenantId};
 use pierre_notifications::triggers as notification_triggers;
 use pierre_providers::ai_scope::Provenance;
 use pierre_services::locale::{resolve_channel_locale, resolve_user_locale};
-use pierre_services::messaging_broadcast::resolve_linked_targets;
 use pierre_services::personal_thread::{
     find_personal_thread, resolve_personal_thread, PersonalForge,
 };
-use serde_json::Value;
 use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
 use crate::services::backfill_delivery::{ChannelDelivery, InAppDelivery, ResolvedRoute};
-use crate::services::commitment_reporter::{channel_allows_proactive, session_last_inbound};
 use crate::services::conversation_title::fresh_title_fallback;
 use crate::services::messaging_ingress::block_render::{render_reply, RenderedReply};
 use crate::services::messaging_ingress::surface::messaging_render_profile;
 use crate::services::platform_post::{
     PlatformPost, PlatformPostRequest, PostAccess, PostFindings, PostSurface, PostedReply, Unposted,
 };
+
+mod destination;
+
+pub(crate) use destination::Destination;
 
 /// How long an unposted, unreleased once-claim is a post under way.
 ///
@@ -100,8 +102,9 @@ pub(crate) struct PostIntent<'a> {
     /// `None` for one grounded in the athlete's data.
     pub findings: Option<IntentFindings<'a>>,
     /// Push the recipient's phone when the reply lands in the app: nobody is
-    /// in the thread to see a post made on the platform's own clock (a
-    /// coach's morning brief). A DM needs none: the channel notifies.
+    /// in the thread to see a post made on the platform's own clock. A DM
+    /// needs none: the channel notifies. A routine's post pushes (carnet#1947)
+    /// unless it says why not where it builds its intent.
     pub push: bool,
     /// What the reply must have done to be stored.
     pub admission: ReplyAdmission,
@@ -210,16 +213,6 @@ impl OpenDm {
             }
         }
     }
-}
-
-/// The athlete's linked DMs as a post sees them now.
-pub(crate) struct LinkedDms {
-    /// The DM they last wrote from among those that may be written to
-    /// unprompted, if any.
-    pub open: Option<OpenDm>,
-    /// The channels whose DM may not be written to unprompted now: the window
-    /// closed, so a post there is held.
-    pub held: Vec<ChannelType>,
 }
 
 /// The athlete's in-app thread a post lands in.
@@ -377,7 +370,8 @@ pub(crate) async fn post_in_thread(
 }
 
 /// Push the recipient that `reply` landed in their app thread `thread_id`,
-/// opening that thread: the push a live reply raises when it goes unseen.
+/// opening that thread. App only: a post that landed in the app found no
+/// chat that could take it (carnet#1948).
 #[cfg(feature = "client-notifications")]
 async fn push_landed_post(
     resources: &ServerContext,
@@ -391,7 +385,7 @@ async fn push_landed_post(
     ) else {
         return;
     };
-    notification_triggers::trigger_agent_message(
+    notification_triggers::trigger_routine_post(
         service,
         athlete.user_id,
         pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),
@@ -569,65 +563,10 @@ async fn personal_thread(resources: &ServerContext, athlete: PostAthlete) -> Opt
     }
 }
 
-/// The athlete's linked DMs at `now`: the one they last wrote from among
-/// those whose channel may be written to unprompted, and the channels held by
-/// a closed window.
-pub(crate) async fn linked_dms(
-    resources: &ServerContext,
-    athlete: PostAthlete,
-    now: Timestamp,
-) -> LinkedDms {
-    let messaging = resources.common.repos.messaging.as_ref();
-    let mut open: Vec<OpenDm> = Vec::new();
-    let mut held: Vec<ChannelType> = Vec::new();
-    for target in resolve_linked_targets(messaging, athlete.user_id).await {
-        let channel_str = target.channel_type.to_string();
-        // A DM's session is stored under the athlete's own tenant, never the
-        // bot's, and keyed on whatever chat id its channel reports: an empty
-        // one is WhatsApp's alone (carnet#1946).
-        let session = match messaging
-            .get_direct_message_session(athlete.tenant_id, &channel_str, &target.recipient_id)
-            .await
-        {
-            Ok(Some(session)) => session,
-            Ok(None) => continue,
-            Err(e) => {
-                warn!(error = %e, channel = %channel_str, "Platform post: DM session lookup failed");
-                continue;
-            }
-        };
-        let last_inbound = session_last_inbound(&session);
-        if !channel_allows_proactive(target.channel_type, last_inbound, now) {
-            info!(channel = %channel_str, "Platform post: the DM's window is closed");
-            held.push(target.channel_type);
-            continue;
-        }
-        let (Some(session_id), Some(conversation_id)) = (
-            session.get("id").and_then(Value::as_str),
-            session
-                .get("pierre_conversation_id")
-                .and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        open.push(OpenDm {
-            session_id: session_id.to_owned(),
-            conversation_id: conversation_id.to_owned(),
-            channel_type: target.channel_type,
-            recipient: target.recipient_id,
-            channel_tenant_id: target.tenant_id,
-            last_inbound,
-        });
-    }
-    LinkedDms {
-        open: open.into_iter().max_by_key(|dm| dm.last_inbound),
-        held,
-    }
-}
-
-/// Post into the one destination a post owed once gets: the DM the athlete
-/// last wrote from while its window is open, otherwise their in-app thread. A
-/// DM whose window closed is reported held for `purpose` and gets no turn.
+/// Post into `destination`, the one a post owed once gets
+/// ([`Destination::resolve`]): its open DM, otherwise the athlete's in-app
+/// thread. A DM whose window closed is reported held for `purpose` and gets
+/// no turn.
 ///
 /// Answers the destination and how the post ended there, or `None` when
 /// nothing could be attempted anywhere.
@@ -636,11 +575,11 @@ pub(crate) async fn post_to_one(
     post: &dyn PlatformPost,
     resolver: &dyn AdapterResolver,
     athlete: PostAthlete,
-    dms: LinkedDms,
+    destination: Destination,
     prompt: &(dyn Fn(&str) -> Option<String> + Sync),
     intent: PostIntent<'_>,
 ) -> Option<(PostSurface, PostEnd)> {
-    if let Some(dm) = dms.open {
+    if let Some(dm) = destination.into_dm(athlete.tenant_id, intent.purpose.as_str()) {
         let surface = PostSurface::Channel(dm.channel_type);
         if let Some(posted) =
             post_to_dm(resources, post, resolver, athlete, dm, prompt, intent).await
@@ -649,15 +588,6 @@ pub(crate) async fn post_to_one(
         }
         // No instruction in the DM's language: the app's thread, in the
         // athlete's own, is still a destination.
-    } else {
-        for channel in &dms.held {
-            report_held(
-                athlete.tenant_id,
-                *channel,
-                intent.purpose.as_str(),
-                HELD_WINDOW_CLOSED,
-            );
-        }
     }
     post_in_app(resources, post, athlete, prompt, intent)
         .await
@@ -677,16 +607,14 @@ pub(crate) struct Said<'a> {
     /// transport policy and its AI-consent sources, as a model's reply about
     /// the same data would.
     pub provenance: &'a Provenance,
-    /// Push the recipient's phone when it lands in the app.
-    pub push: bool,
 }
 
 /// Say `text` in the one destination a post owed once gets, with no model
 /// turn.
 ///
-/// The destination is chosen as [`post_to_one`] chooses it: the DM the
-/// athlete last wrote from while its window is open, otherwise their in-app
-/// thread.
+/// The destination is `destination`, as [`post_to_one`] takes it: its open
+/// DM, otherwise the athlete's in-app thread. In the app it pushes the
+/// recipient's phone: nobody is in the thread to see it (carnet#1947).
 ///
 /// `text` gives the message for a locale, or `None` when the catalogue has
 /// no words for it there. Answers where the message was stored, or `None`
@@ -695,7 +623,7 @@ pub(crate) async fn say_to_one(
     resources: &ServerContext,
     resolver: &dyn AdapterResolver,
     athlete: PostAthlete,
-    dms: LinkedDms,
+    destination: Destination,
     text: &(dyn Fn(&str) -> Option<String> + Sync),
     said: Said<'_>,
 ) -> Option<PostSurface> {
@@ -707,7 +635,7 @@ pub(crate) async fn say_to_one(
         transport_policy: said.provenance.policy(),
     };
     let sources = said.provenance.consent_sources();
-    if let Some(dm) = dms.open {
+    if let Some(dm) = destination.into_dm(athlete.tenant_id, said.purpose.as_str()) {
         let channel_str = dm.channel_type.to_string();
         let locale = resolve_channel_locale(
             resources.common.repos.messaging.as_ref(),
@@ -763,15 +691,6 @@ pub(crate) async fn say_to_one(
             }
             return Some(surface);
         }
-    } else {
-        for channel in &dms.held {
-            report_held(
-                athlete.tenant_id,
-                *channel,
-                said.purpose.as_str(),
-                HELD_WINDOW_CLOSED,
-            );
-        }
     }
     let locale = resolve_user_locale(resources.common.repos.users.as_ref(), athlete.user_id).await;
     let body = text(&locale)?;
@@ -792,20 +711,19 @@ pub(crate) async fn say_to_one(
         }
         return None;
     }
-    if said.push {
-        push_platform_message(resources, athlete, &thread.id).await;
-    }
+    push_platform_message(resources, athlete, &thread.id).await;
     Some(PostSurface::InApp)
 }
 
 /// Push the recipient that a message the platform wrote landed in their app
-/// thread `thread_id`, opening that thread.
+/// thread `thread_id`, opening that thread. App only, as for
+/// [`push_landed_post`].
 #[cfg(feature = "client-notifications")]
 async fn push_platform_message(resources: &ServerContext, athlete: PostAthlete, thread_id: &str) {
     let Some(service) = resources.common.notification_service.as_ref() else {
         return;
     };
-    notification_triggers::trigger_agent_message(
+    notification_triggers::trigger_routine_post(
         service,
         athlete.user_id,
         pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),

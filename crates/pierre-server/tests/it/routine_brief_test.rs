@@ -27,6 +27,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_PLATFORM_POST_MORNING_BRIEF_UNREADABLE,
 };
 use pierre_core::models::{LeftOut, RoutineKind, RunOutcome, SUPPORTED_LOCALES};
+use pierre_database::repositories::HeldAtListing;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::coach_attention::CoachAttentionRoutes;
 use pierre_mcp_server::routes::coach_brief::CoachBriefRoutes;
@@ -309,6 +310,39 @@ async fn the_brief_lists_who_needs_the_coach_and_names_who_it_could_not_read() {
         d.last_left_out().await.not_sharing,
         2,
         "bug: the run did not count who the brief left out"
+    );
+    // Stored with Ben's item, and in nothing above: what an AI tool outside
+    // Dravr is held back from about him this morning. His one source,
+    // Strava, keeps its data inside Dravr; he has no plan.
+    let repos = &d.res().common.repos;
+    let routine = repos
+        .routines
+        .builtin_routine(d.coach.tenant, d.coach.id, RoutineKind::MorningBrief)
+        .await
+        .unwrap()
+        .expect("bug: the engine gave the coach no brief");
+    let runs = repos
+        .routine_runs
+        .runs_since(d.coach.tenant, routine.id, Timestamp::UNIX_EPOCH, 10)
+        .await
+        .unwrap();
+    let stored: Vec<(Uuid, &str, Option<HeldAtListing>)> = runs[0]
+        .items
+        .iter()
+        .map(|item| (item.athlete_user_id, item.reason.as_str(), item.held))
+        .collect();
+    assert_eq!(
+        stored,
+        [(
+            ben.id,
+            "nothing_received",
+            Some(HeldAtListing {
+                training: true,
+                plan: false
+            })
+        )],
+        "bug: the brief did not store, with the athlete it listed, what was held back about \
+         them when it ran"
     );
 }
 

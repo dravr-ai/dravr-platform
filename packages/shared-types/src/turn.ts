@@ -75,6 +75,20 @@ export interface ReplyVerdictChip {
   contradicted: boolean;
 }
 
+/**
+ * One consent to AI use the athlete can give from under a reply: a read on
+ * the turn withheld that provider's data because the consent is not given.
+ *
+ * Mirrors the `ai_consent` block of `ReplyBlockResponse` in
+ * `routes/chat/turn_response.rs`; a history row carries the same list.
+ */
+export interface AiConsentOffer {
+  /** The consent key `PUT /api/providers/{provider}/ai-consent` takes (`garmin`). */
+  provider: string;
+  /** The connected services the withheld recordings came through (`intervals_icu`); empty when none. */
+  relayed_through: string[];
+}
+
 /** A platform notice attached to a turn. */
 export type ReplyNotice = {
   kind: 'quota_warning';
@@ -117,8 +131,14 @@ export type ReplyBlock =
       provider: string;
       display_name: string;
       url: string;
+      /** Why, said beside the control; empty when the reply's prose says it. */
       text: string;
     }
+  /**
+   * A switch per consent to AI use the turn's reads were withheld for, so the
+   * athlete can give it under the reply (carnet#1968).
+   */
+  | { type: 'ai_consent'; consents: AiConsentOffer[] }
   /**
    * What the envelope check found on this turn's sessions, in the platform's
    * own translated sentences: a heading, then one line per session. The

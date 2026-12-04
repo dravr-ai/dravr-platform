@@ -138,20 +138,17 @@ async fn the_athletes_own_provider_is_elected_whatever_its_name() -> Result<()> 
         .await?;
 
     for tool in TRAINING_LOAD_TOOLS {
-        let response = executor
+        // The connection row has no credential behind it, so the read asks the
+        // athlete to reconnect, and it asks for their own provider.
+        let dead = executor
             .execute_tool(request(tool, user_id, &tenant))
-            .await?;
-        let error = response.error.clone().unwrap_or_default();
-        // The connection row has no credential behind it, so the read fails —
-        // but it fails on the athlete's own provider.
-        assert!(!response.success, "{tool}: no credential is stored");
-        assert!(
-            error.contains("intervals_icu"),
-            "{tool}: the elected provider is the athlete's Intervals.icu connection: {error}"
-        );
-        assert!(
-            !error.to_lowercase().contains("strava"),
-            "{tool}: no Strava fallback: {error}"
+            .await
+            .err()
+            .and_then(|e| e.provider_auth_required_provider().map(str::to_owned));
+        assert_eq!(
+            dead.as_deref(),
+            Some("intervals_icu"),
+            "{tool}: the elected provider is the athlete's Intervals.icu connection"
         );
     }
     Ok(())

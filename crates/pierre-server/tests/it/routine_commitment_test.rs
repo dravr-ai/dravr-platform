@@ -158,7 +158,8 @@ async fn reread(
     )
 }
 
-/// How many verdicts reached `user` in the app.
+/// How many verdicts reached `user` in the app: each lands there as a
+/// routine's post does, with the push that it did.
 async fn pushes(fx: &Fixture, (user, tenant): (Uuid, TenantId)) -> usize {
     let (rows, _, _) = fx
         .resources
@@ -170,13 +171,13 @@ async fn pushes(fx: &Fixture, (user, tenant): (Uuid, TenantId)) -> usize {
         .await
         .unwrap();
     rows.iter()
-        .filter(|row| row.notification_type == "commitment_verdict")
+        .filter(|row| row.notification_type == "coach_message")
         .count()
 }
 
 /// A Telegram chat the athlete made their promise in: the Pierre
 /// conversation a commitment names, bound to `chat` (a group's chat) or to
-/// their DM.
+/// their DM, and recorded as one or the other as the ingress records it.
 async fn telegram_thread(
     fx: &Fixture,
     (user, tenant): (Uuid, TenantId),
@@ -185,7 +186,7 @@ async fn telegram_thread(
     let db = &fx.resources.agent.database;
     let conversation = seed_conversation(db, &user.to_string(), tenant).await;
     let native = format!("tg-{user}");
-    seed_session(
+    let session = seed_session(
         db,
         &user.to_string(),
         tenant,
@@ -195,6 +196,13 @@ async fn telegram_thread(
         &conversation,
     )
     .await;
+    fx.resources
+        .common
+        .repos
+        .messaging
+        .record_session_chat(tenant, &session, chat.is_none())
+        .await
+        .unwrap();
     seed_channel_link(db, &user.to_string(), tenant, "telegram", &native).await;
     conversation
 }

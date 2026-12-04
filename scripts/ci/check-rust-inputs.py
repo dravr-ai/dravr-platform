@@ -9,8 +9,8 @@
 ci-backend.yml runs its compile and test jobs only when a push touches a path
 in the ``rust`` filter of ``.github/actions/ci-backend-changes/action.yml``.
 Rust code also reads files outside ``crates/``: locale catalogues through
-``include_str!``, migrations through ``sqlx::migrate!``, Terraform and
-frontend sources that tests hold the code to. A push changing one of those
+``include_str!``, migrations through ``sqlx::migrate!``, and frontend
+sources that tests hold the code to. A push changing one of those
 and nothing else would skip the very tests that read it. This fails when a
 file or directory a crate reads is not covered by the filter.
 

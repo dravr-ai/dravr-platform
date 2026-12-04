@@ -339,6 +339,7 @@ async fn calibration_answers_survive_a_flood_of_newer_conversation_facts() -> Re
             tenant,
             user_uuid,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await?;
@@ -411,6 +412,7 @@ async fn the_by_kind_guarantee_still_covers_agent_authored_medical_facts() -> Re
             tenant,
             user_uuid,
             TransportPolicy::FirstPartyOnly,
+            &|_| true,
             &|_, _| true,
         )
         .await?;

@@ -152,6 +152,7 @@ mod tests {
     use std::sync::Arc;
 
     use pierre_contremaitre::messaging_strings::{MessagingStringsRegistry, KEY_GUARDIAN_DENIED};
+    use pierre_tool_runtime::consent_offers::ConsentOffers;
     use pierre_tool_runtime::implementations::connection::DisconnectProviderTool;
     use pierre_tool_runtime::registry::ToolRegistry;
     use pierre_tool_runtime::tool_loop_io::{GuardianDenial, ToolLoopResult};
@@ -171,6 +172,7 @@ mod tests {
             served_without_provider: None,
             window_incomplete: false,
             envelope_days: Vec::new(),
+            ai_consent: ConsentOffers::default(),
             guardian_denied: denied,
             capability_claim_unverified: false,
             provider_warnings: Vec::new(),

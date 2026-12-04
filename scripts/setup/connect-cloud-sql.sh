@@ -15,7 +15,7 @@ usage() {
 Usage: $0 <sql-query>
 
 Runs a SQL query against Cloud SQL via Cloud Run Job.
-The job is Terraform-managed (infra/environments/dev/main.tf).
+The job is Terraform-managed (dravr-chantier infra/environments/dev/main.tf).
 
 Examples:
   $0 "SELECT count(*) FROM users"
@@ -35,7 +35,7 @@ echo "---"
 
 # Reset the live job's container spec back to the Terraform-canonical connectivity
 # probe (psql -c "SELECT 1", no PGQUERY) so an ad-hoc debug query never leaves the
-# job drifted from infra/environments/dev/main.tf — the Terraform Drift monitor reds
+# job drifted from dravr-chantier infra/environments/dev/main.tf — the Terraform Drift monitor reds
 # on any divergence. Registered before the mutating update and fired on every exit
 # (including query failure) so the job is self-cleaning. Best-effort: a reset failure
 # warns rather than masking the query's own exit status.

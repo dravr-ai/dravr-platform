@@ -21,6 +21,16 @@ use uuid::Uuid;
 use super::UngrantedRefreshFamilies;
 use crate::clear_lock::ProviderClearLock;
 
+/// When a `needs_reauth` connection was flagged and its athlete last told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReauthNoticeState {
+    /// When the connection was flagged; `None` on a row whose status was
+    /// written before the transition was stamped.
+    pub flagged_at: Option<Timestamp>,
+    /// When the last reconnect notice for this flag was claimed, if any was.
+    pub notified_at: Option<Timestamp>,
+}
+
 /// OAuth token storage repository (tenant-scoped, includes OAuth apps and sync tracking)
 #[async_trait]
 pub trait OAuthTokenRepository: Send + Sync {
@@ -886,12 +896,59 @@ pub trait ProviderConnectionRepository: Send + Sync {
         tenant_id: TenantId,
         provider: &str,
     ) -> AppResult<bool>;
+    /// When a connection was flagged and when its athlete was last told, while
+    /// it is `needs_reauth`; `None` for any other status, or no row.
+    async fn reauth_notice_state(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        provider: &str,
+    ) -> AppResult<Option<ReauthNoticeState>>;
+    /// Atomically claim one reconnect notice of a `needs_reauth` connection.
+    ///
+    /// Writes `at` over the stamp `replaces`, the [`ReauthNoticeState`] value
+    /// the caller decided on, and returns whether this call won: of the callers
+    /// that read the same stamp exactly one does, and none once the connection
+    /// was re-armed or told. Which notice is owed is the caller's decision;
+    /// [`Self::claim_reauth_notification`] claims the first one only.
+    async fn claim_reauth_notice(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        provider: &str,
+        replaces: Option<Timestamp>,
+        at: Timestamp,
+    ) -> AppResult<bool>;
+    /// Give back a claim that reached nobody, restoring the stamp it replaced.
+    ///
+    /// Only while the connection is `needs_reauth` and still carries the
+    /// claim's `at`, so a reconnect, another flag and a queued copy
+    /// ([`Self::restamp_reauth_notice`]) all stand. Returns whether it did.
+    async fn release_reauth_notice(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        provider: &str,
+        restores: Option<Timestamp>,
+        at: Timestamp,
+    ) -> AppResult<bool>;
+    /// Stamp a claimed notice as told now, for a copy queued for a later send:
+    /// the claim that queued it can no longer be given back, so the queued copy
+    /// is not sent beside a second one. No-op on a connection that is not
+    /// `needs_reauth` or whose notice nobody claimed.
+    async fn restamp_reauth_notice(
+        &self,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        provider: &str,
+    ) -> AppResult<()>;
     /// Atomically claim one retry of a signed-in session flagged `needs_reauth`.
     ///
     /// Stamps the retry and returns `true` only when the connection is
     /// `needs_reauth` and both its flag and its previous retry are at or before
     /// `due_before` (the caller's `now` minus its retry interval): one retry per
-    /// connection per interval, whichever caller or replica asks first. Which
+    /// connection per interval, whichever caller or replica asks first. A flag
+    /// older than a day is retried once a day whatever `due_before` says. Which
     /// connections are worth retrying is the caller's decision — a signed-in
     /// session can outlive the one failed read that flagged it, a dead OAuth
     /// grant cannot — so this claims whatever it is asked about.
@@ -904,9 +961,9 @@ pub trait ProviderConnectionRepository: Send + Sync {
     ) -> AppResult<bool>;
     /// Every connection flagged `needs_reauth` whose retry is due at
     /// `due_before`, under the condition [`Self::claim_reauth_retry`] claims,
-    /// longest-flagged first, at most `limit` of them. Crosses users and
-    /// tenants: it feeds the admin capture sweep, which claims each row
-    /// before touching it.
+    /// and which was flagged within two weeks, longest-flagged first, at most
+    /// `limit` of them. Crosses users and tenants: it feeds the admin capture
+    /// sweep, which claims each row before touching it.
     async fn list_reauth_retry_due(
         &self,
         due_before: Timestamp,

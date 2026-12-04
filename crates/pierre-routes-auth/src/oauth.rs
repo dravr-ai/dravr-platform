@@ -22,11 +22,14 @@ use crate::connect_failure::{report_connect_failed, SignInFailure, SignInPath};
 use crate::dead_grant::dead_grant_sign_in_url;
 use crate::oauth_connect::queue_connect_follow_ups;
 use crate::AuthRoutesContext;
-use pierre_core::constants::oauth_providers::{consent_key, NoticeKind};
+use pierre_core::constants::oauth_providers::{
+    consent_key, consent_relays, offered_as_relay, NoticeKind,
+};
 use pierre_core::errors::AppError;
 use pierre_core::models::{ConnectionType, DelegationStatus, ProviderAccountRole, TenantId};
 use pierre_mcp_transport::oauth_flow_manager::OAuthTemplateRenderer;
 use pierre_providers::backend_resolver;
+use pierre_providers::registry::ProviderRegistry;
 use pierre_providers::ProviderCapabilities;
 use pierre_runtime_context::require_tenant_in;
 use pierre_runtime_context::{resolve_tenant_in, TenantMode};
@@ -37,12 +40,14 @@ use pierre_services::oauth_flow::{
 };
 use pierre_services::oauth_redirects;
 use pierre_services::provider_history;
-use pierre_services::provider_notice::{asks_for_notice, consent_state};
+use pierre_services::provider_notice::{asks_for_notice, consent_state, pending_connect_consents};
 use pierre_services::provider_revocation::DisconnectReason;
 
 use crate::oauth_start::{query_consents, require_oauth_start_notice, OAuthStartQuery};
 use crate::short_link::preferred_locale;
-use pierre_auth::dto::auth::{ProviderDelegation, ProviderStatus, ProvidersStatusResponse};
+use pierre_auth::dto::auth::{
+    ConnectConsents, ProviderDelegation, ProviderStatus, ProvidersStatusResponse,
+};
 use pierre_auth::garmin_seats::NO_SEAT_REASON;
 use pierre_auth::tenant::oauth_manager::find_authorizing_client;
 use pierre_contremaitre::consent_strings::{KEY_ERROR_TITLE, KEY_ERROR_TRY_AGAIN};
@@ -564,6 +569,61 @@ async fn card_consent(
     consent_state(&resources.repos, tenant_id?, user_id, key, kind).await
 }
 
+/// The boxes a connect of `provider`'s card still offers
+/// ([`ProviderStatus::connect_consents`]).
+///
+/// [`pending_connect_consents`] for the session's tenant. A connected card
+/// (a reconnect asks nothing), a session with no active tenant and a card
+/// with no box pending offer none.
+async fn card_connect_consents(
+    resources: &AuthRoutesContext,
+    user_id: Uuid,
+    tenant_id: Option<Uuid>,
+    provider: &str,
+    connected: bool,
+) -> Option<ConnectConsents> {
+    if connected {
+        return None;
+    }
+    let keys = pending_connect_consents(&resources.repos, tenant_id?, user_id, provider).await;
+    (!keys.is_empty()).then(|| ConnectConsents {
+        keys: keys.into_iter().map(str::to_owned).collect(),
+        as_relay: offered_as_relay(provider),
+    })
+}
+
+/// The athlete's connected backends that relay recordings the AI consent
+/// asked of `provider`'s card reaches ([`ProviderStatus::relayed_by`],
+/// carnet#1953), sorted.
+///
+/// A backend is matched by the service whose data it reads, as the consent
+/// names its relays: a session read by its origin (`sciotte_trainingpeaks`
+/// reads `trainingpeaks`), any other backend by its own name.
+fn relaying_backends(
+    registry: &ProviderRegistry,
+    provider: &str,
+    connected_providers: &HashSet<String>,
+) -> Vec<String> {
+    let relays = consent_relays(provider, NoticeKind::AiConsent);
+    if relays.is_empty() {
+        return Vec::new();
+    }
+    let mut relaying: Vec<String> = connected_providers
+        .iter()
+        .filter(|backend| {
+            registry.get_descriptor(backend).is_some_and(|descriptor| {
+                let service = descriptor.origin().unwrap_or_else(|| descriptor.name());
+                relays
+                    .iter()
+                    .any(|relay| relay.eq_ignore_ascii_case(service))
+            })
+        })
+        .cloned()
+        .collect();
+    relaying.sort();
+    relaying
+}
+
 /// Compute the provider catalogue + connection status for a user.
 ///
 /// Shared by the JWT-gated `/api/providers` handler and the channel-initiated
@@ -770,12 +830,21 @@ pub(crate) async fn compute_providers_status(
                     NoticeKind::AiConsent,
                 )
                 .await,
+                relayed_by: relaying_backends(&registry, provider_name, &connected_providers),
                 transfer_consent: card_consent(
                     resources,
                     user_id,
                     tenant_id,
                     provider_name,
                     NoticeKind::TransferConsent,
+                )
+                .await,
+                connect_consents: card_connect_consents(
+                    resources,
+                    user_id,
+                    tenant_id,
+                    provider_name,
+                    connected,
                 )
                 .await,
                 account_role: account_roles.get(provider_name).copied(),

@@ -971,3 +971,93 @@ mod quiet_hours {
         );
     }
 }
+
+#[cfg(feature = "client-notifications")]
+mod push {
+    //! carnet#1947: a landing post that lands in the app pushes when it
+    //! replaces the per-session digest, and stays quiet when the digest goes
+    //! beside it, so the athlete is told once either way.
+
+    use std::time::Duration;
+
+    use pierre_notifications::TenantId as NoticeTenantId;
+
+    use super::*;
+
+    /// The notification type an agent's message raises: a persisted value,
+    /// stored on every notification row.
+    const AGENT_MESSAGE: &str = "coach_message";
+
+    /// How many agent-message notifications `user_id` has stored now.
+    async fn agent_messages(fx: &Fixture, user_id: Uuid, tenant_id: TenantId) -> usize {
+        let service = fx
+            .resources
+            .common
+            .notification_service
+            .as_ref()
+            .expect("bug: the test server booted without its notification service");
+        let (rows, _, _) = service
+            .list_notifications(
+                user_id,
+                NoticeTenantId(tenant_id.as_uuid()),
+                10,
+                0,
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        rows.iter()
+            .filter(|row| row.notification_type == AGENT_MESSAGE)
+            .count()
+    }
+
+    #[tokio::test]
+    async fn a_landing_post_in_the_app_pushes_only_when_it_replaces_the_digest() {
+        let fx = fixture(RecordingPost::posting(true)).await;
+        let (replaced, replaced_tenant, _) = athlete(&fx).await;
+        let (kept, kept_tenant, _) = athlete(&fx).await;
+        let kept_id = kept.to_string();
+        configure(
+            &fx.resources,
+            ConfigScope::User(&kept_id),
+            &[(DIGEST_KEY, json!("keep_digest"))],
+        )
+        .await;
+        let now = Timestamp::now();
+        let session = landed("s1", "strava", now - Elapsed::hours(1));
+
+        assert_eq!(
+            fx.land(replaced, replaced_tenant, session.clone(), now)
+                .await,
+            Landed::Posted(PostSurface::InApp, LandingDigest::ReplaceDigest),
+            "premise: the default athlete's post lands in the app and replaces the digest"
+        );
+        assert_eq!(
+            fx.land(kept, kept_tenant, session, now).await,
+            Landed::Posted(PostSurface::InApp, LandingDigest::KeepDigest),
+            "premise: the keep_digest athlete's post lands in the app beside the digest"
+        );
+
+        let mut pushed = 0;
+        for _ in 0..40 {
+            pushed = agent_messages(&fx, replaced, replaced_tenant).await;
+            if pushed > 0 {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            pushed, 1,
+            "bug: a post that replaced the digest landed in the app and nobody was told"
+        );
+        // Both posts were stored before the first push was seen: a push of
+        // the second would be stored beside it within the same beat.
+        sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            agent_messages(&fx, kept, kept_tenant).await,
+            0,
+            "bug: a post beside a kept digest pushed as well, so the athlete is told twice"
+        );
+    }
+}

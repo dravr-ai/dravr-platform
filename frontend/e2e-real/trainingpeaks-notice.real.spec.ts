@@ -71,8 +71,14 @@ test.describe('TrainingPeaks exposure notice — real backend (no mocks)', () =>
     const row = page.getByTestId('provider-row-sciotte_trainingpeaks');
     await expect(row).toBeVisible({ timeout: 10_000 });
     await row.getByRole('button', { name: 'Connect', exact: true }).click();
-
+    // TrainingPeaks relays a Garmin watch's workouts, so its sign-in offers the
+    // Garmin AI box under the notice, marked Optional, with no dialog before
+    // it (carnet#1953).
     const dialog = page.getByRole('dialog');
+    const boxes = dialog.getByRole('group', { name: /Garmin workouts through TrainingPeaks/ });
+    await expect(boxes).toBeVisible({ timeout: 10_000 });
+    await expect(boxes).toContainText('Optional');
+    await expect(boxes.getByTestId('connect-consent-garmin')).not.toBeChecked();
     const notice = dialog.getByRole('note');
     await expect(notice).toContainText('Before you connect TrainingPeaks');
     await expect(notice).toContainText('Terms of Use (section 13)');

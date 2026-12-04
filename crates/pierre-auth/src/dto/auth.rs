@@ -730,6 +730,14 @@ pub struct ProviderStatus {
     /// asks no such consent of this account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai_consent: Option<bool>,
+    /// The athlete's connected backends that relay recordings of this
+    /// provider under their own name, so this provider's AI consent reaches
+    /// what they serve: intervals.icu, Strava or TrainingPeaks passing on a
+    /// Garmin watch's runs (carnet#1953). The athlete gives or withdraws that
+    /// consent in Privacy & Data with no connection to this provider. Sorted;
+    /// absent when none does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub relayed_by: Vec<String>,
     /// The account's consent to Dravr sending this provider its data, for a
     /// provider that asks one (Garmin's workout transfer, carnet#1390):
     /// `true` while it is given in the current version, `false` while it is
@@ -739,6 +747,16 @@ pub struct ProviderStatus {
     /// provider that asks no such consent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer_consent: Option<bool>,
+    /// The boxes a connect of this card still offers (carnet#1953).
+    ///
+    /// The consents the connect offers without requiring them that this
+    /// account has not given in their current version, so a surface never
+    /// asks one again. Absent while the card is connected (a reconnect asks
+    /// nothing), for a session with no active tenant, and when none is
+    /// pending. Every surface renders this answer; none keeps a list of its
+    /// own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_consents: Option<ConnectConsents>,
     /// What kind of account the user's own connection signed in with, once
     /// the provider has reported it: `"coach"` for a TrainingPeaks coach
     /// account, which keeps no calendar of its own, so the card can say where
@@ -757,6 +775,19 @@ pub struct ProviderStatus {
     /// (carnet#1386). Present on every served card; a card with no history
     /// to bring in reads [`HistoryState::NotApplicable`].
     pub history: HistoryStatus,
+}
+
+/// The boxes a connect of a card still offers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConnectConsents {
+    /// The consent keys, e.g. `["garmin", "garmin_workout_transfer"]` or
+    /// `["garmin"]`.
+    pub keys: Vec<String>,
+    /// The boxes are about another provider's recordings that reach Dravr
+    /// through this card's service (Garmin's AI use at an Intervals.icu,
+    /// Strava or TrainingPeaks connect), so a surface words them for that
+    /// relay (`offered_as_relay`).
+    pub as_relay: bool,
 }
 
 /// A group coach's link to the user's provider, as the provider card shows it.

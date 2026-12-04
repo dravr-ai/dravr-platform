@@ -14,7 +14,7 @@
 //! - **the day's check-in** (carnet#1855): how many answered, how many said
 //!   the plan works, who has not answered yet. An answer that reports pain,
 //!   illness or a pause already told the coach at once; the digest only
-//!   names it again ([`DigestAthlete::alerted`]).
+//!   names it again ([`DigestAthlete::alerted_at`]).
 //! - **each proposal waiting on the coach**: the dates where the coach's
 //!   draft of the athlete's plan — what the thread's agent proposed —
 //!   differs from the live plan, from the athlete's today on, each with what
@@ -105,9 +105,9 @@ pub(crate) struct DigestAthlete {
     pub group: Uuid,
     /// Their answer to today's check-in on their own calendar, if any.
     pub answer: Option<CheckInAnswer>,
-    /// Whether that answer already told the coach at once (pain, illness, a
-    /// strong pain or a pause): the digest never waits on those.
-    pub alerted: bool,
+    /// When that answer told the coach at once (pain, illness, a strong pain
+    /// or a pause), if it did: the digest never waits on those.
+    pub alerted_at: Option<Timestamp>,
     /// Last night as a source measured it; only read while the athlete lets
     /// the coach read their wellness.
     pub night: Option<MeasuredNight>,
@@ -214,7 +214,21 @@ pub struct CheckInTally {
     /// Who has not answered yet.
     pub waiting: Vec<AthleteRef>,
     /// Who reported pain, illness or a pause: the coach was told at once.
-    pub alerted: Vec<AthleteRef>,
+    pub alerted: Vec<AlertedAthlete>,
+}
+
+/// An athlete who reported pain, illness or a pause, with what they said and
+/// when the coach was told.
+#[derive(Debug, Clone, Serialize)]
+pub struct AlertedAthlete {
+    /// The athlete.
+    pub athlete_user_id: Uuid,
+    /// Their roster name.
+    pub name: String,
+    /// Their answer in the coach's words.
+    pub report: String,
+    /// When the coach was told.
+    pub alerted_at: Timestamp,
 }
 
 /// An athlete as the digest names them.
@@ -352,8 +366,15 @@ impl DigestFindings {
             alerted: self
                 .athletes
                 .iter()
-                .filter(|a| a.alerted)
-                .map(reference)
+                .filter_map(|a| {
+                    let (answer, alerted_at) = a.answer.as_ref().zip(a.alerted_at)?;
+                    Some(AlertedAthlete {
+                        athlete_user_id: a.athlete,
+                        name: a.name.clone(),
+                        report: answer_lines(words.strings, words.locale, answer).join(" · "),
+                        alerted_at,
+                    })
+                })
                 .collect(),
         };
         let decisions: Vec<DecisionView> = self
@@ -642,9 +663,7 @@ async fn read_athlete(
         athlete,
         name: access.display_name.clone(),
         group: access.group.id,
-        alerted: stored
-            .as_ref()
-            .is_some_and(|stored| stored.coach_alerted_at.is_some()),
+        alerted_at: stored.as_ref().and_then(|stored| stored.coach_alerted_at),
         answer: stored.map(|stored| stored.answer),
         night,
         proposal,

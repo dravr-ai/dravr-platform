@@ -28,6 +28,7 @@ use pierre_middleware::provider_link_token::{
     mint_connect_link_token, mint_link_token, MintProviderLinkTokenArgs, HOSTED_SIGNIN_PATH,
 };
 use pierre_routes_auth::AuthRoutes;
+use pierre_services::provider_notice::grant_consent;
 use uuid::Uuid;
 
 /// Where the hosted sign-in lands once the account is connected: a wire path
@@ -650,6 +651,445 @@ async fn hosted_coros_login_asks_for_the_coros_notice_until_accepted() {
     let accepted = hosted_login_page(&resources, user_id, tenant_id, "coros").await;
     assert!(accepted.contains("consentRequired: false"));
     assert!(accepted.contains("id=\"consent-block\" hidden>"));
+}
+
+/// How every block of offered consent boxes opens: the neutral frame, never
+/// the warning callout a required notice wears (carnet#1953 F3).
+const CONSENT_BLOCK_OPEN: &str = r#"<div class="scopes connect-consents" role="group""#;
+/// Garmin's AI box, by the key it sends.
+const GARMIN_AI_BOX: &str = r#"data-consent-key="garmin""#;
+/// Garmin's workout-transfer box, by the key it sends.
+const GARMIN_TRANSFER_BOX: &str = r#"data-consent-key="garmin_workout_transfer""#;
+/// The marker every offered block carries beside its title.
+const OPTIONAL_MARKER: &str = r#"-optional">Optional</span>"#;
+
+/// The opening tag of each block of offered boxes on `page`, in page order.
+fn consent_blocks(page: &str) -> Vec<&str> {
+    page.match_indices(CONSENT_BLOCK_OPEN)
+        .map(|(at, _)| {
+            let tag = &page[at..];
+            &tag[..=tag.find('>').expect("the block's tag closes")]
+        })
+        .collect()
+}
+
+/// Whether a block's opening tag starts it hidden.
+fn starts_hidden(tag: &str) -> bool {
+    tag.ends_with(" hidden>")
+}
+
+/// The page without its script, whose templates carry slots for the browser.
+fn markup(page: &str) -> &str {
+    page.split("<script>").next().unwrap_or(page)
+}
+
+/// No slot of either kind reaches the athlete: the hosted `{0}` and the
+/// app's `{{provider}}` (carnet#1953 F1).
+fn assert_no_raw_slot(page: &str, what: &str) {
+    assert!(
+        !page.contains("{{"),
+        "{what}: a placeholder survived: {page}"
+    );
+    assert!(
+        !markup(page).contains("{0}"),
+        "{what}: an unfilled {{0}} slot: {page}"
+    );
+}
+
+/// carnet#1953: TrainingPeaks and Strava relay a Garmin watch's recordings,
+/// so each one's hosted sign-in offers Garmin's AI box alone, in a neutral
+/// frame marked Optional, its title and intro naming the service, its label
+/// Garmin's own and its hint the relay's: never Garmin's two-box block, whose
+/// transfer box the sign-in would refuse. A Garmin sign-in keeps its two
+/// boxes, and COROS offers none.
+#[tokio::test]
+async fn a_relay_sign_in_offers_the_garmin_ai_box_alone() {
+    let (resources, user_id, tenant_id) = test_setup().await;
+
+    for (target, brand) in [("trainingpeaks", "TrainingPeaks"), ("strava", "Strava")] {
+        let page = hosted_login_page(&resources, user_id, tenant_id, target).await;
+        assert_no_raw_slot(&page, target);
+        let blocks = consent_blocks(&page);
+        assert_eq!(
+            blocks.len(),
+            1,
+            "bug: the {target} sign-in shows no single consent block: {page}"
+        );
+        assert!(!starts_hidden(blocks[0]), "{}", blocks[0]);
+        assert!(
+            blocks[0].contains(&format!(r#"data-relay="{target}""#)),
+            "{}",
+            blocks[0]
+        );
+        assert_eq!(page.matches(GARMIN_AI_BOX).count(), 1, "{page}");
+        assert!(
+            !page.contains(GARMIN_TRANSFER_BOX),
+            "bug: the {target} sign-in offers the transfer to Garmin, which it refuses: {page}"
+        );
+        assert!(
+            page.contains(&format!(">Garmin workouts through {brand}</h2>")),
+            "bug: the relay's box does not name {brand}: {page}"
+        );
+        assert!(
+            page.contains(&format!("{brand} passes those workouts on to Dravr"))
+                && page.contains(&format!("{brand} connects either way.")),
+            "bug: the relay's intro does not name {brand}: {page}"
+        );
+        assert!(
+            page.contains("<span>Let my AI agent read my Garmin data</span>"),
+            "one consent, one name: the relay's box reads as Garmin's own: {page}"
+        );
+        assert!(
+            page.contains(
+                "Without it, you still see these workouts in Dravr, but your agent leaves \
+                 them out of its answers."
+            ),
+            "bug: the hint does not say what an unticked box costs: {page}"
+        );
+        assert!(page.contains(OPTIONAL_MARKER), "{page}");
+        assert!(!page.contains("Before you connect Garmin"), "{page}");
+    }
+
+    let garmin = hosted_login_page(&resources, user_id, tenant_id, "garmin").await;
+    assert_no_raw_slot(&garmin, "garmin");
+    let blocks = consent_blocks(&garmin);
+    assert_eq!(blocks.len(), 1, "{garmin}");
+    assert!(
+        !starts_hidden(blocks[0]) && !blocks[0].contains("data-relay"),
+        "{}",
+        blocks[0]
+    );
+    assert!(
+        garmin.contains(GARMIN_AI_BOX) && garmin.contains(GARMIN_TRANSFER_BOX),
+        "bug: the Garmin sign-in lost one of its two boxes: {garmin}"
+    );
+    assert!(garmin.contains(OPTIONAL_MARKER), "{garmin}");
+    assert!(!garmin.contains("Garmin workouts through"), "{garmin}");
+
+    let coros = hosted_login_page(&resources, user_id, tenant_id, "coros").await;
+    assert!(
+        !coros.contains("data-consent-key="),
+        "COROS relays no Garmin recordings and offers no box: {coros}"
+    );
+}
+
+/// The opening tag of the option holding `box_marker` on `page`.
+fn option_tag<'page>(page: &'page str, box_marker: &str) -> &'page str {
+    let box_at = page
+        .find(box_marker)
+        .unwrap_or_else(|| panic!("bug: the page carries no {box_marker}: {page}"));
+    let open = page[..box_at]
+        .rfind(r#"<div class="consent-option""#)
+        .unwrap_or_else(|| panic!("bug: {box_marker} sits in no option: {page}"));
+    let tag = &page[open..];
+    &tag[..=tag.find('>').expect("the option's tag closes")]
+}
+
+/// carnet#1953 F5: the hosted sign-in asks only the boxes the athlete's card
+/// still offers, as `/api/providers` serves them. A reconnect asks none; once
+/// Garmin's AI consent is given, a relay's sign-in shows no block and
+/// Garmin's shows its transfer box alone; with both given, none.
+#[tokio::test]
+async fn a_hosted_sign_in_asks_no_consent_already_given() {
+    let (resources, user_id, tenant_id) = test_setup().await;
+    register_connection(&resources, user_id, tenant_id, "sciotte_trainingpeaks").await;
+
+    let reconnect = hosted_login_page(&resources, user_id, tenant_id, "trainingpeaks").await;
+    assert!(
+        consent_blocks(&reconnect).is_empty() && !reconnect.contains(GARMIN_AI_BOX),
+        "bug: the TrainingPeaks reconnect asks the Garmin AI consent: {reconnect}"
+    );
+    let strava = hosted_login_page(&resources, user_id, tenant_id, "strava").await;
+    assert_eq!(
+        consent_blocks(&strava).len(),
+        1,
+        "bug: the Strava sign-in lost the relay box the athlete has not answered: {strava}"
+    );
+
+    give_consent(
+        &resources,
+        user_id,
+        tenant_id,
+        oauth_providers::GARMIN,
+        oauth_providers::NoticeKind::AiConsent,
+    )
+    .await;
+    for target in ["strava", "trainingpeaks"] {
+        let page = hosted_login_page(&resources, user_id, tenant_id, target).await;
+        assert_no_raw_slot(&page, target);
+        assert!(
+            consent_blocks(&page).is_empty() && !page.contains(GARMIN_AI_BOX),
+            "bug: the {target} sign-in asks the Garmin AI consent the athlete already gave: {page}"
+        );
+    }
+
+    let garmin = hosted_login_page(&resources, user_id, tenant_id, "garmin").await;
+    assert_no_raw_slot(&garmin, "garmin");
+    let blocks = consent_blocks(&garmin);
+    assert_eq!(
+        blocks.len(),
+        1,
+        "bug: the Garmin sign-in no longer offers its transfer box: {garmin}"
+    );
+    assert!(
+        !starts_hidden(blocks[0]) && !blocks[0].contains("data-relay"),
+        "bug: the Garmin sign-in hides its block or words it for a relay: {}",
+        blocks[0]
+    );
+    assert_eq!(
+        option_tag(&garmin, GARMIN_AI_BOX),
+        r#"<div class="consent-option" hidden>"#,
+        "bug: the Garmin sign-in asks the AI consent the athlete already gave: {garmin}"
+    );
+    assert_eq!(
+        option_tag(&garmin, GARMIN_TRANSFER_BOX),
+        r#"<div class="consent-option">"#,
+        "bug: the Garmin sign-in hides the transfer box still to answer: {garmin}"
+    );
+
+    give_consent(
+        &resources,
+        user_id,
+        tenant_id,
+        oauth_providers::GARMIN_WORKOUT_TRANSFER,
+        oauth_providers::NoticeKind::TransferConsent,
+    )
+    .await;
+    let answered = hosted_login_page(&resources, user_id, tenant_id, "garmin").await;
+    assert!(
+        consent_blocks(&answered).is_empty(),
+        "bug: the Garmin sign-in shows a block with both boxes answered: {answered}"
+    );
+}
+
+/// carnet#1953 F10: one order on every page. The TrainingPeaks sign-in asks
+/// its required notice first, on the warning callout, then the optional
+/// relay box in its own neutral frame, then the credentials.
+#[tokio::test]
+async fn a_relay_sign_in_asks_its_required_notice_before_the_optional_box() {
+    let (resources, user_id, tenant_id) = test_setup().await;
+    arm_notice(&resources, user_id).await;
+
+    let page = hosted_login_page(&resources, user_id, tenant_id, "trainingpeaks").await;
+    let notice_at = page
+        .find(r#"<div class="callout" role="note" id="consent-block">"#)
+        .expect("the required notice shows");
+    let offered_at = page
+        .find(CONSENT_BLOCK_OPEN)
+        .expect("the optional box shows");
+    let form_at = page.find(r#"id="login-form""#).unwrap();
+    assert!(
+        notice_at < offered_at && offered_at < form_at,
+        "bug: the optional box is asked before the required notice: {page}"
+    );
+    // The required notice keeps its warning tint and its required box; the
+    // optional one never wears either.
+    assert_eq!(page.matches(r#"class="callout""#).count(), 1, "{page}");
+}
+
+/// The declarations of `selector`'s own rule in the sheet `page` embeds.
+fn css_rule<'page>(page: &'page str, selector: &str) -> &'page str {
+    let start = page
+        .find(&format!("\n{selector} {{"))
+        .unwrap_or_else(|| panic!("the page's sheet styles {selector}"));
+    let end = page[start..].find('}').map_or(page.len(), |at| start + at);
+    &page[start..end]
+}
+
+/// carnet#1953 F3 and F4, as the sheet draws them: the offered boxes sit in
+/// the scope box's neutral frame, never on the warning tint; the Optional
+/// marker is a quiet line of ink, and each hint sits left-aligned under its
+/// box, indented to the label (16px box + 12px gap) rather than centred fine
+/// print.
+#[tokio::test]
+async fn the_offered_boxes_draw_on_the_neutral_frame_with_each_hint_under_its_box() {
+    let (resources, user_id, tenant_id) = test_setup().await;
+    let page = hosted_login_page(&resources, user_id, tenant_id, "trainingpeaks").await;
+
+    let frame = css_rule(&page, ".scopes");
+    assert!(
+        frame.contains("border: 1px solid var(--ghost-border);")
+            && frame.contains("text-align: left;"),
+        "{frame}"
+    );
+    let block = css_rule(&page, ".connect-consents");
+    assert!(
+        !block.contains("--color-warning"),
+        "bug: the optional boxes wear the warning tint: {block}"
+    );
+    let hint = css_rule(&page, ".consent-hint");
+    assert!(hint.contains("margin: 4px 0 0 28px;"), "{hint}");
+    assert!(!hint.contains("text-align: center"), "{hint}");
+    let marker = css_rule(&page, ".consent-optional");
+    assert!(
+        marker.contains("color: rgb(var(--color-outline));"),
+        "{marker}"
+    );
+}
+
+/// The picker holds one hidden block per set of boxes a card offers: Garmin's
+/// two, and the AI box worded for each relay. Each card names the boxes it
+/// still offers and whether they are a relay's; the page shows the card's
+/// block, the relay's own for a relay card, with only those boxes.
+#[tokio::test]
+async fn the_picker_holds_a_block_for_each_card_offering_boxes() {
+    let (resources, user_id, tenant_id) = test_setup().await;
+    let body = AxumTestRequest::get(&format!(
+        "/providers/connect?token={}",
+        urlencoding::encode(&connect_token(&resources, user_id, tenant_id))
+    ))
+    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .await
+    .text();
+    assert_no_raw_slot(&body, "picker");
+    let blocks = consent_blocks(&body);
+    assert!(
+        blocks.iter().all(|tag| starts_hidden(tag)),
+        "bug: the picker shows a block before a card is picked: {blocks:?}"
+    );
+    assert_eq!(
+        blocks
+            .iter()
+            .filter(|tag| !tag.contains("data-relay"))
+            .count(),
+        1,
+        "the picker holds Garmin's own block once: {blocks:?}"
+    );
+    assert_eq!(body.matches(GARMIN_TRANSFER_BOX).count(), 1, "{body}");
+    assert_eq!(body.matches(GARMIN_AI_BOX).count(), blocks.len(), "{body}");
+    assert!(
+        body.contains(r#"<div id="offered-consents">"#),
+        "the blocks sit in the one container the script moves: {body}"
+    );
+
+    let cards = picker_cards(&body);
+    for target in ["strava", "trainingpeaks"] {
+        let card = picker_card(&cards, target);
+        assert_eq!(
+            card["consents"],
+            serde_json::json!(["garmin"]),
+            "bug: the {target} card does not offer the Garmin AI box alone"
+        );
+        assert_eq!(
+            card["consents_as_relay"], true,
+            "bug: the {target} card's box is not worded for the Garmin recordings it relays"
+        );
+        let relay = format!(r#"data-relay="{target}""#);
+        assert_eq!(
+            blocks.iter().filter(|tag| tag.contains(&relay)).count(),
+            1,
+            "bug: no block is worded for the {target} card: {blocks:?}"
+        );
+        let brand = card["display_name"].as_str().unwrap();
+        assert!(
+            body.contains(&format!(">Garmin workouts through {brand}</h2>")),
+            "bug: the {target} block does not name {brand}: {body}"
+        );
+    }
+    assert_eq!(
+        picker_card(&cards, "garmin")["consents"],
+        serde_json::json!(["garmin", "garmin_workout_transfer"])
+    );
+    assert_eq!(
+        picker_card(&cards, "garmin")["consents_as_relay"],
+        false,
+        "bug: the Garmin card's boxes are worded for a relay"
+    );
+    assert_eq!(
+        picker_card(&cards, "coros")["consents"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        picker_card(&cards, "coros")["consents_as_relay"],
+        false,
+        "bug: a card offering no box says its boxes are a relay's"
+    );
+}
+
+/// The hosted picker for a freshly opened connect link.
+async fn picker_page(resources: &Arc<ServerContext>, user_id: Uuid, tenant_id: TenantId) -> String {
+    AxumTestRequest::get(&format!(
+        "/providers/connect?token={}",
+        urlencoding::encode(&connect_token(resources, user_id, tenant_id))
+    ))
+    .send_opening_link(AuthRoutes::routes(resources.auth_routes_context()))
+    .await
+    .text()
+}
+
+/// Give the athlete's `kind` consent recorded under `key`, as the Privacy &
+/// Data toggle does.
+async fn give_consent(
+    resources: &Arc<ServerContext>,
+    user_id: Uuid,
+    tenant_id: TenantId,
+    key: &str,
+    kind: oauth_providers::NoticeKind,
+) {
+    grant_consent(
+        &resources.common.repos,
+        tenant_id.as_uuid(),
+        user_id,
+        key,
+        kind,
+        "Garmin",
+    )
+    .await
+    .unwrap_or_else(|e| panic!("bug: the {key} consent cannot be given: {e}"));
+}
+
+/// carnet#1953 F5: the picker's cards carry the boxes `/api/providers`
+/// serves, so the hosted page never asks a consent twice. Once the athlete
+/// gave Garmin's AI consent, a relay card offers no box and the Garmin card
+/// offers its transfer box alone, in Garmin's own block; a connected card
+/// offers none.
+#[tokio::test]
+async fn the_picker_cards_carry_only_the_boxes_still_offered() {
+    let (resources, user_id, tenant_id) = test_setup().await;
+    register_connection(&resources, user_id, tenant_id, "sciotte_trainingpeaks").await;
+
+    let cards = picker_cards(&picker_page(&resources, user_id, tenant_id).await);
+    let strava = picker_card(&cards, "strava");
+    assert_eq!(
+        (&strava["consents"], &strava["consents_as_relay"]),
+        (&serde_json::json!(["garmin"]), &serde_json::json!(true)),
+        "bug: the Strava card does not offer the Garmin AI box worded for its relay: {strava}"
+    );
+    let trainingpeaks = picker_card(&cards, "trainingpeaks");
+    assert_eq!(
+        trainingpeaks["connected"], true,
+        "bug: the TrainingPeaks row does not connect its card: {trainingpeaks}"
+    );
+    assert_eq!(
+        trainingpeaks["consents"],
+        serde_json::json!([]),
+        "bug: a connected card offers a box at its reconnect: {trainingpeaks}"
+    );
+
+    give_consent(
+        &resources,
+        user_id,
+        tenant_id,
+        oauth_providers::GARMIN,
+        oauth_providers::NoticeKind::AiConsent,
+    )
+    .await;
+    let cards = picker_cards(&picker_page(&resources, user_id, tenant_id).await);
+    let strava = picker_card(&cards, "strava");
+    assert_eq!(
+        (&strava["consents"], &strava["consents_as_relay"]),
+        (&serde_json::json!([]), &serde_json::json!(false)),
+        "bug: the Strava card asks the Garmin AI consent the athlete already gave: {strava}"
+    );
+    let garmin = picker_card(&cards, "garmin");
+    assert_eq!(
+        (&garmin["consents"], &garmin["consents_as_relay"]),
+        (
+            &serde_json::json!(["garmin_workout_transfer"]),
+            &serde_json::json!(false)
+        ),
+        "bug: the Garmin card asks the given AI consent again, or lost its transfer box: {garmin}"
+    );
 }
 
 /// The cards the picker page embeds, as the page's script reads them.

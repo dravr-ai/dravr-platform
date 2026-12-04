@@ -283,9 +283,12 @@ async fn test_configuration_tools_count_in_total() {
     // library, carnet#1726.
     // 2026-11-27: propose_health_records added (122→123, total 128→129) —
     // binding B's write tool, an outside app's package's alone, carnet#1544.
+    // 2026-12-02: list_routines, set_routine_state, delete_routine and
+    // get_routine_findings added (123→127, total 129→133) — a person's
+    // routines for an AI tool they connected from outside Dravr, carnet#1794.
     assert_eq!(
-        fitness_tools, 123,
-        "Expected exactly 123 non-configuration tools"
+        fitness_tools, 127,
+        "Expected exactly 127 non-configuration tools"
     );
     // 2026-09-04: estimate_vo2max added (104→105, total 110→111) — the field-test
     // capture path for VO2max, closing carnet#265.
@@ -302,5 +305,8 @@ async fn test_configuration_tools_count_in_total() {
     // plan session into the caller's own workout library, carnet#1726.
     // 2026-11-27: propose_health_records added (122→123, total 128→129) —
     // binding B's write tool, carnet#1544.
-    assert_eq!(tools.len(), 129, "Expected total of 129 tools"); // 123 non-configuration + 6 configuration
+    // 2026-12-02: list_routines, set_routine_state, delete_routine and
+    // get_routine_findings added (123→127, total 129→133) — routines over
+    // MCP, never chat-callable, carnet#1794.
+    assert_eq!(tools.len(), 133, "Expected total of 133 tools"); // 127 non-configuration + 6 configuration
 }

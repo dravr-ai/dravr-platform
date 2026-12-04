@@ -33,10 +33,12 @@ use crate::routes::chat::welcome_onboarding_lead;
 #[cfg(feature = "client-chat")]
 use crate::routes::getting_started::get_getting_started;
 use crate::services::archive_import::ops as archive_ops;
-use pierre_core::errors::AppError;
+use crate::services::memory_facts;
+use pierre_core::errors::{AppError, ErrorCode};
 use pierre_core::models::TenantId;
 use pierre_middleware::extract_auth_from_headers;
 use pierre_middleware::extractors::AuthenticatedUser;
+use pierre_providers::ai_scope;
 use pierre_runtime_context::require_tenant;
 use pierre_runtime_context::{resolve_tenant, TenantMode};
 use pierre_services::intake::{self, INTAKE_TOPICS};
@@ -325,15 +327,26 @@ pub async fn handle_parq_get(
 /// not mention keeps whatever is on file, and a medical flag a coach tool
 /// raised is never touched here.
 ///
+/// An outside credential is refused (carnet#1966): a medical flag is the
+/// agent's memory (T3), first-party only, and an outside app neither reads
+/// nor writes it. Refused before the tenant is resolved.
+///
 /// # Errors
 ///
 /// Returns `AppError` when authentication fails, no active tenant is present, or
-/// persisting or retiring a flag fails.
+/// persisting or retiring a flag fails; `PermissionDenied` for an outside
+/// credential.
 pub async fn handle_parq_post(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
     Json(req): Json<ParqAnswersRequest>,
 ) -> Result<Response, AppError> {
+    if ai_scope::served_outside(auth.acts_for_outside_client()) {
+        return Err(AppError::new(
+            ErrorCode::PermissionDenied,
+            "The athlete's health screen is answered only in Dravr, never by outside AI apps.",
+        ));
+    }
     let tenant_id = require_tenant(&resources, &auth).await?;
     let (yes, no): (Vec<ParqAnswer>, Vec<ParqAnswer>) =
         req.answers.into_iter().partition(|a| a.yes);
@@ -382,15 +395,20 @@ pub struct AboutYouResponse {
 /// finds: without them the agent proposal falls back to sport-mix, and on a
 /// first-run connection there is no sport-mix either.
 ///
+/// An outside credential is refused (carnet#1966): the answers are memory
+/// facts (T3), first-party only, and an outside app neither reads nor writes
+/// them. Refused before the tenant is resolved.
+///
 /// # Errors
 ///
 /// Returns `AppError` when authentication fails, no active tenant is present, or
-/// persisting a fact fails.
+/// persisting a fact fails; `PermissionDenied` for an outside credential.
 pub async fn handle_about_you_post(
     State(resources): State<Arc<ServerContext>>,
     auth: AuthenticatedUser,
     Json(req): Json<AboutYouRequest>,
 ) -> Result<Response, AppError> {
+    memory_facts::refuse_outside_memory_write(&auth)?;
     let tenant_id = require_tenant(&resources, &auth).await?;
     let answers = about_you::AboutYouAnswers {
         north_star: req.north_star,
@@ -525,7 +543,14 @@ pub async fn handle_step_put(
         )
         .await?;
         // The team step's lead opens the personal thread, on Skip as on Start.
-        let lead = req.agent_id.as_deref().filter(|_| !team.is_empty());
+        // Never for an outside client: the personal thread is first-party
+        // only, and an outside client neither forges nor writes in it
+        // (carnet#1966).
+        let outside = ai_scope::served_outside(auth.acts_for_outside_client());
+        let lead = req
+            .agent_id
+            .as_deref()
+            .filter(|_| !team.is_empty() && !outside);
         if let Some(lead) = lead {
             welcome_lead(&resources, &headers, auth.user_id, active_tenant, lead).await;
         }

@@ -798,7 +798,11 @@
     "claimVerdictSummaryStatusOnlyN": "{{count}} claim verdicts — overall: {{status}}",
     "signInOnProviderPage": "Sign in on {{provider}}'s page",
     "signInOnProviderPageHint": "{{provider}}'s own sign-in page opens in a tab of this browser.",
-    "confirmRevokeAlwaysAllowedApp": "Revoke access for “{{app}}”? You always allow it, so Dravr renews its access the next time it connects. Stop always allowing it to end that too."
+    "confirmRevokeAlwaysAllowedApp": "Revoke access for “{{app}}”? You always allow it, so Dravr renews its access the next time it connects. Stop always allowing it to end that too.",
+    "signInExtensionStepBody": "That didn't work. The Dravr extension signs you in on {{provider}}'s own page, in this browser, and hands the session to Dravr.",
+    "installSigninExtension": "Add the Dravr extension",
+    "signinExtensionInstalled": "I've added it",
+    "signInProviderPageStepBody": "That didn't work. Sign in on {{provider}}'s own page instead, right here in the app."
   },
   "auth": {
     "activatesOnConfirm": "Your account activates as soon as the address is confirmed",
@@ -3012,7 +3016,12 @@
       "signInChallenged": "{0} asked for an extra security check we can't complete automatically right now. Please try again in a little while.",
       "signInPaused": "{0} sign-in is paused while we move to {0}'s official connection.",
       "signInExpired": "This sign-in is no longer active. Please start the sign-in again.",
-      "tryAgain": "Try Again"
+      "tryAgain": "Try Again",
+      "extensionStepBody": "That didn't work. The Dravr extension signs you in on {0}'s own page, in this browser, and hands the session to Dravr.",
+      "signInOnProviderPage": "Sign in on {0}'s page",
+      "installExtension": "Add the Dravr extension",
+      "extensionInstalled": "I've added it",
+      "continueWithProvider": "Continue with {0}"
     },
     "picker": {
       "pageTitle": "Connect a provider - Dravr",
@@ -3080,6 +3089,10 @@
       "notImported": "Not imported: {0}",
       "progress": "{0} of {1} activities read",
       "stopped": "Import stopped · {0} imported"
+    },
+    "garminRelayConsent": {
+      "title": "Garmin workouts through {0}",
+      "intro": "If you record with a Garmin watch or bike computer, {0} passes those workouts on to Dravr. As with a Garmin connection, Dravr asks for your OK before an AI agent reads them. {0} connects either way."
     }
   },
   "humanCoach": {
@@ -4903,6 +4916,7 @@
       "nothing_to_report": "Nothing to report.",
       "event_prompt": "This is a routine I set up with you, for when a workout syncs. One just did: it started {1}; its id is {2} on {3}. Do what the routine says, for that workout: «{0}». Read what you need from my connected services and quote only figures you actually fetched. Describe load against my usual level, never as a risk. If it tells you to ask me something, ask it plainly and stop there. If it only asks you to tell me if something is the case, check, and when it is not the case, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
       "athlete_prompt": "This is a routine I set up with you, about {1}, one of my athletes. Do what it says now, for me: «{0}». Read what you need of {1}’s data and quote only figures you actually fetched. Describe load against their usual level, never as a risk. If you could not read what it needs, or it only asks you to tell me if something is the case and it is not, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
+      "athlete_event_prompt": "This is a routine I set up with you, about {1}, one of my athletes, for when a workout of theirs syncs. One just did: it started {2}; its sport is {3}. Do what the routine says, for that workout, for me: «{0}». Read what you need of {1}’s data and quote only figures you actually fetched. Describe load against their usual level, never as a risk. If you could not read that workout or what the routine needs, or it only asks you to tell me if something is the case and it is not, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
       "roster_prompt": "This is a routine I set up with you, about my athletes. Do what it says now, for me: «{0}». Here is what Dravr just read for each athlete it could read:\n{1}\nUse only these lines: quote no figure that is not in them and name no athlete who is not in them. Describe load against each athlete’s usual level, never as a risk. If nothing in them matches what the routine asks, answer with exactly this sentence and nothing else: «Nothing to report.» Keep it short.",
       "roster_not_included": "{0} of your athletes not included.",
       "roster_cut": "This covers {0} of your {1} athletes: those longest without a session come first."
@@ -4919,6 +4933,9 @@
       "rate": "You usually train {0} days a week.",
       "rate_one": "You usually train 1 day a week.",
       "close": "That is a count, not a judgement, and I don’t guess at why. If you want to get going again, tell me and we’ll find an easy way back in. To stop these messages, tell me, or pause “Unusual breaks” in Settings, under Routines."
+    },
+    "held": {
+      "lead_in": "Earlier today, in the app:"
     }
   },
   "profile": {
@@ -5024,9 +5041,10 @@
       "title": "AI use of your data",
       "blurb": "Some services let you choose whether your AI agent may read their data. Withdrawing stops AI use at once: your data stays visible in the app and the connection stays active.",
       "label": "Let my AI agent read {{provider}} data",
+      "relayedThrough": "Covers the {{provider}} workouts that reach Dravr through {{relays}}.",
       "withdraw": "Withdraw AI use",
       "withdrawn": "AI use withdrawn. Your agent no longer reads {{provider}} data.",
-      "allowed": "AI use allowed. Your agent reads {{provider}} data again.",
+      "allowed": "AI use allowed. Your agent reads {{provider}} data from now on.",
       "failed": "Could not update your AI consent. Please try again.",
       "sensitive": {
         "title": "Sensitive health records",
@@ -5054,6 +5072,9 @@
         "memoryLabelAgentOnly": "Let my agent use its memory and my notes: what I told it, my goals and preferences. This also lets my Dravr agent read my intimate health records (cycle tracking, mental and reproductive health). AI apps I connect to Dravr, such as Claude or ChatGPT, never read any of these."
       }
     },
+    "connectConsent": {
+      "optional": "Optional"
+    },
     "garminConsent": {
       "title": "Before you connect Garmin",
       "intro": "Choose what Dravr may do with your Garmin data. You can connect without ticking either box and change both at any time in Privacy & Data.",
@@ -5065,9 +5086,10 @@
       "continue": "Continue"
     },
     "garminRelayConsent": {
-      "title": "Your Garmin workouts",
-      "intro": "Workouts a Garmin device records that reach Dravr through this service need your consent before an AI agent reads them. You can connect without ticking the box and change it at any time in Privacy & Data.",
-      "aiLabel": "Let my AI agent read the workouts my Garmin device records"
+      "title": "Garmin workouts through {{provider}}",
+      "intro": "If you record with a Garmin watch or bike computer, {{provider}} passes those workouts on to Dravr. As with a Garmin connection, Dravr asks for your OK before an AI agent reads them. {{provider}} connects either way.",
+      "aiHint": "Without it, you still see these workouts in Dravr, but your agent leaves them out of its answers. You can change this at any time in Privacy & Data.",
+      "coachNote": "This covers the workouts you record yourself. Each athlete you train gives their own consent in their Privacy & Data settings."
     },
     "transferConsent": {
       "title": "Workouts sent to your services",
@@ -5325,13 +5347,17 @@
       "no_buttons": "Routines are confirmed with a button. Open this conversation in the Dravr app to set one up.",
       "when_event": "When: {0}",
       "event_note": "It runs once per activity, and stays quiet when you’re mid-conversation or in quiet hours.",
+      "event_note_athlete": "It runs at most once a day, after an activity, and stays quiet when you’re mid-conversation or in quiet hours.",
+      "event_note_roster": "It runs at most once a day for each athlete, after an activity of theirs, and stays quiet when you’re mid-conversation or in quiet hours.",
       "confirmed_event": "Done. {0} runs {1}. You can pause or change it in Settings, under Routines.",
       "changed_event": "Done. {0} now runs {1}.",
       "refused_event": "I can’t set that one up: an after-activity routine takes a sport (run, ride or swim) and a shortest activity of {0} to {1} minutes.",
       "refused_mixed": "I can’t set that one up: a routine runs either on a schedule or after an activity, not both.",
       "who_athlete": "Who: {0}, one of your athletes",
       "who_roster": "Who: your athletes, up to {0} each time",
+      "who_roster_event": "Who: any of your athletes, one at a time",
       "where_athlete": "Where: your thread about {0} in the app, and the chat you last wrote to Dravr from",
+      "where_roster_event": "Where: your thread about that athlete in the app, and the chat you last wrote to Dravr from",
       "reads_note": "It reads only what each athlete shares with you at the moment it runs. An athlete it can’t read is left out.",
       "refused_athlete_unknown": "I can’t find «{0}» among your athletes, so I can’t set that one up.",
       "refused_athlete_ambiguous": "More than one of your athletes matches «{0}»: {1}. Tell me which one.",
@@ -5462,7 +5488,11 @@
       "cycling": "after every ride you sync",
       "cycling_min": "after every ride of {0} minutes or more",
       "swimming": "after every swim you sync",
-      "swimming_min": "after every swim of {0} minutes or more"
+      "swimming_min": "after every swim of {0} minutes or more",
+      "any_athlete": "after every activity they sync",
+      "running_athlete": "after every run they sync",
+      "cycling_athlete": "after every ride they sync",
+      "swimming_athlete": "after every swim they sync"
     },
     "baseline": {
       "card": {
@@ -5705,6 +5735,8 @@
     "intervalsCloseModalAria": "Close Intervals.icu link modal",
     "intervalsConnectAction": "Connect",
     "intervalsConnectTitle": "Connect Intervals.icu",
+    "intervalsConnected": "Intervals.icu connected.",
+    "intervalsConnectedAs": "Intervals.icu connected as {{name}}.",
     "intervalsHideApiKey": "Hide API key",
     "intervalsLinkFailed": "Could not link Intervals.icu. Check your API key and try again.",
     "intervalsShowApiKey": "Show API key",
@@ -6334,8 +6366,7 @@
         "publish": "Propose to {{name}}",
         "later": "Later",
         "setAside": "Set aside · {{name}}'s plan stays as it is.",
-        "publishFailed": "Nothing was sent to {{name}}.",
-        "laterFailed": "The proposal couldn't be set aside."
+        "publishFailed": "Nothing was sent to {{name}}."
       }
     }
   },

@@ -25,7 +25,6 @@ services:
     environment:
       REDIS_URL: "redis://redis:6379"
       DATABASE_URL: "sqlite::memory:"
-      ENCRYPTION_KEY: "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU2"
       RUST_LOG: debug
     volumes:
       - .:/app

@@ -22,6 +22,7 @@
 // `tool_loop_io` is gated behind client-chat; without it there is nothing to test.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
+use pierre_tool_runtime::consent_offers::ConsentOffers;
 use pierre_tool_runtime::tool_loop_io::{GuardianDenial, ToolLoopResult};
 
 /// A turn that answered normally.
@@ -38,6 +39,7 @@ fn answered() -> ToolLoopResult {
         served_without_provider: None,
         window_incomplete: false,
         envelope_days: Vec::new(),
+        ai_consent: ConsentOffers::default(),
         guardian_denied: None,
         capability_claim_unverified: false,
         provider_warnings: Vec::new(),

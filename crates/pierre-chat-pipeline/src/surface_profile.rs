@@ -54,9 +54,10 @@ pub enum SurfaceId {
     /// exactly what makes a client-specific gap invisible: a coverage
     /// catalogue keyed on the surface cannot assert the mobile row, and a
     /// capability only one of them has has nowhere to be declared. Both
-    /// resolve the same [`in_app_capabilities`], so nothing about *what they
-    /// render* forks here — two rows proven identical, rather than one row
-    /// assuming it.
+    /// resolve [`in_app_capabilities`], which forks on one capability only,
+    /// the AI consent switch the phone app does not draw yet (carnet#1955):
+    /// two rows that differ where they differ, rather than one row assuming
+    /// they never do.
     Mobile,
     /// Telegram bot via webhook.
     Telegram,
@@ -178,10 +179,17 @@ pub struct BlockSupport {
     /// A provider reconnect prompt renders as a dedicated call-to-action
     /// element rather than as a link in the reply prose.
     pub reconnect_cta: bool,
+    /// The reconnect control shows the platform's sentence beside itself.
+    /// When false the sentence is folded into the reply prose.
+    pub reconnect_sentence: bool,
     /// The envelope notice renders as its own panel beside the plan card.
     /// When false it is folded into the reply prose, so it reaches the
     /// athlete either way (carnet#1495).
     pub envelope_notice_card: bool,
+    /// A missing AI consent renders as a switch under the reply, which the
+    /// athlete turns on in place (carnet#1968). When false nothing is folded:
+    /// the model's note named the settings where it is given.
+    pub ai_consent_switch: bool,
 }
 
 /// Whether a surface can carry a reply *before* the turn has finished.
@@ -265,6 +273,7 @@ impl RenderCapabilities {
             ReplyBlockKind::Actions => self.blocks.action_buttons,
             ReplyBlockKind::Reconnect => self.blocks.reconnect_cta,
             ReplyBlockKind::EnvelopeNotice => self.blocks.envelope_notice_card,
+            ReplyBlockKind::AiConsent => self.blocks.ai_consent_switch,
         }
     }
 
@@ -376,7 +385,12 @@ impl SurfaceProfile {
     #[must_use]
     pub fn resolve(request: &SurfaceRequest) -> Self {
         let (render, budget) = request.transport.map_or_else(
-            || (in_app_capabilities(), TurnBudget::AgentOrAdminDefault),
+            || {
+                (
+                    in_app_capabilities(request.surface),
+                    TurnBudget::AgentOrAdminDefault,
+                )
+            },
             |transport| {
                 (
                     messaging_capabilities(transport),
@@ -425,13 +439,16 @@ nothing is lost — but an answer that needs three bubbles is usually one that s
 /// Capabilities of the in-app chat client (web SPA and the React Native app).
 ///
 /// [`SurfaceId::Web`] and [`SurfaceId::Mobile`] are separate identities that
-/// share this one capability set. Both clients render the same reply blocks —
+/// share this capability set. Both clients render the same reply blocks —
 /// markdown prose, inline Scenes from block specs, a workout-plan card, an
 /// activity panel — through the same `sendTurn` transport, so the answers are
 /// provably the same rather than assumed the same by sharing a variant. When
 /// one client gains something the other lacks, the fork lands here, in the
 /// capability that differs, and the pipeline keeps reading capabilities.
-const fn in_app_capabilities() -> RenderCapabilities {
+///
+/// The one fork: the AI consent switch under a reply, which only the web app
+/// draws (carnet#1968; the phone app's is carnet#1955).
+const fn in_app_capabilities(surface: SurfaceId) -> RenderCapabilities {
     RenderCapabilities {
         prose: ProseFormat::Markdown,
         // No transport ceiling: the reply travels the chat API's JSON body to
@@ -446,7 +463,9 @@ const fn in_app_capabilities() -> RenderCapabilities {
             verdict_chips: true,
             action_buttons: true,
             reconnect_cta: true,
+            reconnect_sentence: true,
             envelope_notice_card: true,
+            ai_consent_switch: matches!(surface, SurfaceId::Web),
         },
         interactive: true,
         // The in-app transport carries frames: the chat route answers an
@@ -487,8 +506,13 @@ const fn messaging_capabilities(transport: MessagingTransportCaps) -> RenderCapa
             // native button where cards render, as an autolinked line where
             // they do not.
             reconnect_cta: true,
+            // The button's card carries the provider and a verb, no sentence.
+            reconnect_sentence: false,
             // No panel: the notice is folded into the reply text.
             envelope_notice_card: false,
+            // No switch: a chat message cannot carry the athlete's consent,
+            // so the model's note links the settings instead.
+            ai_consent_switch: false,
         },
         interactive: transport.renders_cards_natively,
         // Webhook delivery is one message per turn; there is no partial send

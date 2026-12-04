@@ -561,15 +561,92 @@ pub async fn order_roster(
     Ok(ordered)
 }
 
+/// How many of the services `member` connected keep their data in Dravr by
+/// `terms`; none for a member who does not share, whose services are not
+/// read at all.
+fn kept_sources(terms: &dyn ProviderTerms, member: &RosterMember) -> usize {
+    if member.status != RosterAthleteStatus::Shared {
+        return 0;
+    }
+    member
+        .source_providers
+        .iter()
+        .filter(|provider| first_party_only(terms, provider, None))
+        .count()
+}
+
 /// Whether `member` shares, has connected services, and every one of them
 /// keeps its data in Dravr by `terms`.
 fn kept_in_dravr(terms: &dyn ProviderTerms, member: &RosterMember) -> bool {
-    member.status == RosterAthleteStatus::Shared
-        && !member.source_providers.is_empty()
-        && member
-            .source_providers
-            .iter()
-            .all(|provider| first_party_only(terms, provider, None))
+    !member.source_providers.is_empty()
+        && kept_sources(terms, member) == member.source_providers.len()
+}
+
+/// Whether `member` shares and connected at least one service that keeps its
+/// data in Dravr by `terms`. A member whose every service is kept
+/// ([`OrderedMember::kept_in_dravr`]) connected one too.
+fn connects_kept_source(terms: &dyn ProviderTerms, member: &RosterMember) -> bool {
+    kept_sources(terms, member) > 0
+}
+
+/// Whether `terms` keep `activity` in Dravr: by the service it was read
+/// from, or by the one that service relayed it from.
+fn kept_session(terms: &dyn ProviderTerms, activity: &Activity) -> bool {
+    first_party_only(terms, activity.provider(), activity.source())
+}
+
+/// Whether anything computed from `member`'s training since `since` may rest
+/// on data that `terms` keep in Dravr.
+///
+/// That is so when they connected a service that keeps its data in Dravr,
+/// and when a session of theirs since `since` came from one, directly or
+/// relayed by a service that itself may be served outside (a COROS session
+/// through Intervals.icu). An outside client is then served nothing computed
+/// from their training (carnet#1794): only what comes from Dravr's own
+/// records about them. A window too crowded to read through counts as kept.
+///
+/// # Errors
+///
+/// Returns the repository error from the activity-cache lookup.
+pub async fn has_kept_source(
+    repos: &RepositoryRegistry,
+    terms: &dyn ProviderTerms,
+    member: &RosterMember,
+    since: Timestamp,
+) -> AppResult<bool> {
+    if connects_kept_source(terms, member) {
+        return Ok(true);
+    }
+    for tenant in &member.source_tenants {
+        let kept = |activity: &Activity| kept_session(terms, activity);
+        let scan = newest_session(repos, member.user_id, tenant, since, &kept).await?;
+        if !matches!(scan, Scan::None) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `member`'s live plan is one an outside client is never shown.
+///
+/// That is a plan built from data that stays inside Dravr (carnet#769): the
+/// stamp every outside read of a plan drops it by. The plan is read where
+/// it lives, in the athlete's home tenant, and only its stamp is looked at.
+///
+/// # Errors
+///
+/// Returns the repository error from the tenant or the plan lookup.
+pub async fn plan_stays_in_dravr(
+    repos: &RepositoryRegistry,
+    member: &RosterMember,
+) -> AppResult<bool> {
+    let home = repos.tenants.first_for_user(member.user_id).await?;
+    let tenant = home.unwrap_or(member.tenant);
+    let plan = repos
+        .training_plans
+        .get_active_plan(&tenant.to_string(), &member.user_id.to_string())
+        .await?;
+    Ok(plan.is_some_and(|plan| plan.transport_policy.is_first_party_only()))
 }
 
 /// Cached sessions read per page while looking past withheld ones.
@@ -636,10 +713,20 @@ impl Hidden<'_> {
         let is_withheld = |name: &str| self.withheld.contains(&name.to_ascii_lowercase());
         is_withheld(activity.provider())
             || activity.source().is_some_and(is_withheld)
-            || self.outside.is_some_and(|terms| {
-                first_party_only(terms, activity.provider(), activity.source())
-            })
+            || self
+                .outside
+                .is_some_and(|terms| kept_session(terms, activity))
     }
+}
+
+/// What a walk back through a user's cached sessions found.
+enum Scan {
+    /// The start of the newest session wanted.
+    Found(Timestamp),
+    /// No session in the window is wanted.
+    None,
+    /// The walk read its last page without reaching the window's start.
+    GaveUp,
 }
 
 /// The start of the user's newest cached session in `tenant` that `hidden`
@@ -650,33 +737,44 @@ async fn latest_unwithheld_start(
     tenant: &TenantId,
     hidden: &Hidden<'_>,
 ) -> AppResult<Option<Timestamp>> {
+    let shown = |activity: &Activity| !hidden.hides(activity);
+    let scan = newest_session(repos, user_id, tenant, Timestamp::UNIX_EPOCH, &shown).await?;
+    Ok(match scan {
+        Scan::Found(start) => Some(start),
+        Scan::None | Scan::GaveUp => None,
+    })
+}
+
+/// Walk the user's cached sessions in `tenant` back from now to `since`,
+/// newest first, for the first one `wanted` takes.
+async fn newest_session(
+    repos: &RepositoryRegistry,
+    user_id: Uuid,
+    tenant: &TenantId,
+    since: Timestamp,
+    wanted: &(dyn Fn(&Activity) -> bool + Sync),
+) -> AppResult<Scan> {
     let mut end = Timestamp::now();
     let mut previous_oldest = None;
     for _ in 0..WITHHELD_SCAN_MAX_PAGES {
         let page = repos
             .activity_cache
-            .get_cached_activities(
-                user_id,
-                tenant,
-                None,
-                Timestamp::UNIX_EPOCH,
-                end,
-                WITHHELD_SCAN_PAGE,
-            )
+            .get_cached_activities(user_id, tenant, None, since, end, WITHHELD_SCAN_PAGE)
             .await?;
         let Some(oldest) = page.last().map(Activity::start_date) else {
-            return Ok(None);
+            return Ok(Scan::None);
         };
-        if let Some(kept) = page.iter().find(|a| !hidden.hides(a)) {
-            return Ok(Some(kept.start_date()));
+        if let Some(found) = page.iter().find(|activity| wanted(activity)) {
+            return Ok(Scan::Found(found.start_date()));
         }
         if i64::try_from(page.len()).unwrap_or(i64::MAX) < WITHHELD_SCAN_PAGE {
-            return Ok(None);
+            return Ok(Scan::None);
         }
         // The window is inclusive and ends on the oldest instant read, so a
         // session sharing that instant beyond the page is read next, not
-        // skipped; the withheld ones re-read with it are passed over again. A
-        // page holding that one instant alone made no progress: step past it.
+        // skipped; the ones passed over and re-read with it are passed over
+        // again. A page holding that one instant alone made no progress:
+        // step past it.
         end = if previous_oldest == Some(oldest) {
             oldest - Elapsed::microseconds(1)
         } else {
@@ -684,7 +782,7 @@ async fn latest_unwithheld_start(
         };
         previous_oldest = Some(oldest);
     }
-    Ok(None)
+    Ok(Scan::GaveUp)
 }
 
 /// Readable sharers first, the longest without a session (none at all
@@ -714,6 +812,9 @@ fn roster_order(a: &OrderedMember, b: &OrderedMember) -> Ordering {
 
 #[cfg(test)]
 mod tests {
+    use pierre_core::ai_policy::SourcePolicy;
+    use pierre_core::transport::TransportPolicy;
+
     use super::*;
 
     fn ordered(name: &str, status: RosterAthleteStatus, last: Option<i64>) -> OrderedMember {
@@ -749,6 +850,60 @@ mod tests {
             name: name.to_owned(),
             last_cached_activity: last.map(|secs| Timestamp::from_epoch_seconds(secs).unwrap()),
             kept_in_dravr,
+        }
+    }
+
+    /// Garmin keeps its data in Dravr; Intervals.icu may be served anywhere.
+    struct GarminKept;
+
+    impl ProviderTerms for GarminKept {
+        fn ai_policy(&self, provider: &str) -> Option<&'static SourcePolicy> {
+            let _ = provider;
+            None
+        }
+
+        fn transport_policy(&self, provider: &str) -> Option<TransportPolicy> {
+            match provider {
+                "garmin" => Some(TransportPolicy::FirstPartyOnly),
+                "intervals_icu" => Some(TransportPolicy::AnyTransport),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_service_counts_once_connected_and_only_for_a_sharer() {
+        let cases: [(RosterAthleteStatus, &[&str], (bool, bool)); 5] = [
+            (RosterAthleteStatus::Shared, &["garmin"], (true, true)),
+            (
+                RosterAthleteStatus::Shared,
+                &["garmin", "intervals_icu"],
+                (true, false),
+            ),
+            (
+                RosterAthleteStatus::Shared,
+                &["intervals_icu"],
+                (false, false),
+            ),
+            (RosterAthleteStatus::NoSource, &[], (false, false)),
+            (
+                RosterAthleteStatus::NoCoachConsent,
+                &["garmin"],
+                (false, false),
+            ),
+        ];
+        for (status, providers, expected) in cases {
+            let mut member = ordered("Athlete", status, None).member;
+            member.source_providers = providers.iter().map(|name| (*name).to_owned()).collect();
+            assert_eq!(
+                (
+                    connects_kept_source(&GarminKept, &member),
+                    kept_in_dravr(&GarminKept, &member)
+                ),
+                expected,
+                "bug: {status:?} with {providers:?} is not read as (connects a kept service, \
+                 every service kept)"
+            );
         }
     }
 

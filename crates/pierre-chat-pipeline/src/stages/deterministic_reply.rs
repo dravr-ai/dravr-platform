@@ -235,6 +235,7 @@ pub async fn deliver(
             },
             quota,
             reconnect: None,
+            ai_consent: Vec::new(),
             verdict_chips: Vec::new(),
             scene_images: Vec::new(),
             actions: next_steps.into_actions(),

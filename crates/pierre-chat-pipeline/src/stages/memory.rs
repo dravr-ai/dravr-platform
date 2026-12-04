@@ -75,6 +75,10 @@ impl ChatPipelineContext {
 /// withholds the prompt says the athlete keeps it from AI, whether or not
 /// anything is stored, so the agent neither pretends to remember nor learns
 /// what is on file.
+///
+/// Its facts are the agent's memory, T3, so an outside client's turn (A2A, an
+/// API key) gets none of them, `sensitive_t3` given or not
+/// ([`ai_scope::admit_memory`], JF 2026-11-25, carnet#1966).
 pub async fn inject_okf_bundle(
     dossier_repo: &dyn DossierRepository,
     tenant_id: TenantId,
@@ -88,6 +92,7 @@ pub async fn inject_okf_bundle(
             tenant_id,
             user_id,
             ai_scope::readable_policy(),
+            &ai_scope::admit_derived,
             &ai_scope::admit_memory,
         )
         .await
@@ -290,16 +295,18 @@ pub async fn inject_playbooks(
         )
         .await
     {
-        // A playbook learned from first-party-only data stays out of an
-        // external turn (carnet#769). A playbook is the agent's memory of
-        // what worked: none naming a withdrawn consent, or data kept out of
-        // AI memory, reaches the prompt (carnet#1157, #1158).
-        //
-        // A playbook is the agent's memory, labelled T3: none reaches the
+        // A playbook is the agent's memory of what worked, T3: none reaches
+        // an outside client's turn (carnet#1966), none learned from
+        // first-party-only data an external one (carnet#769), and none naming
+        // a withdrawn consent, or data kept out of AI memory, the prompt
+        // (carnet#1157, #1158). On Dravr's own surfaces none reaches the
         // prompt without the athlete's `sensitive_t3` (carnet#1544).
         Ok(mut p) => {
-            ai_scope::retain_admitted(&mut p, |playbook| playbook.transport_policy);
-            ai_scope::retain_consented(&mut p, |playbook| &playbook.ai_consent_sources, true);
+            ai_scope::retain_memory(
+                &mut p,
+                |playbook| playbook.transport_policy,
+                |playbook| &playbook.ai_consent_sources,
+            );
             MemoryReach::now().retain_memory(&mut p);
             p
         }

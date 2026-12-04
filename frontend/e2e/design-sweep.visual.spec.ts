@@ -436,6 +436,9 @@ const THREAD_MESSAGES = {
       created_at: '2026-09-05T14:32:00Z',
       model: 'claude-sonnet-5',
       execution_time_ms: 900,
+      // A read withheld for want of the Garmin consent: the switch under the
+      // reply, relayed through Intervals.icu (carnet#1968).
+      ai_consent: { consents: [{ provider: 'garmin', relayed_through: ['intervals_icu'] }] },
     },
   ],
 };
@@ -444,6 +447,9 @@ async function sweepThread(page: Page, theme: (typeof THEMES)[number]) {
   await setupDashboardMocks(page, { role: 'user' });
   await page.route('**/api/chat/conversations/*/messages**', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(THREAD_MESSAGES) });
+  });
+  await page.route('**/api/providers/*/ai-consent', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ai_consent: false }) });
   });
   // The list pattern also matches the messages and read-marker URLs; those
   // fall through to the routes above and in the shared mocks.
@@ -463,6 +469,9 @@ async function sweepThread(page: Page, theme: (typeof THEMES)[number]) {
   await page.waitForTimeout(700);
   await setTheme(page, theme);
   await page.screenshot({ path: `design-sweep/${theme}/user-chat-thread.png`, fullPage: true });
+  const consent = page.getByTestId('ai-consent-card');
+  await expect(consent.getByRole('switch')).toBeEnabled();
+  await consent.screenshot({ path: `design-sweep/${theme}/user-chat-ai-consent.png` });
   const layoutFailures = describeLayoutFailures('user/chat-thread', await measurePageLayout(page));
   expect(layoutFailures, `layout contract broken:\n${layoutFailures.join('\n')}`).toEqual([]);
 }
@@ -1135,6 +1144,13 @@ async function sweepBillingProblem(page: Page, theme: (typeof THEMES)[number]) {
   await captureTone(page, theme, 'user-billing-payment-problem');
 }
 
+/**
+ * The Garmin AI box the server serves a relay of Garmin recordings while the
+ * consent is not given (`connect_consents`, carnet#1953): the cards below
+ * carry it, as the server serves them, so their connect asks it.
+ */
+const RELAY_BOX = { keys: ['garmin'], as_relay: true };
+
 /** The login takeover's page: its connected and closed medallions. */
 async function sweepSignInCheck(page: Page, theme: (typeof THEMES)[number], outcome: 'connected' | 'closed') {
   const token = takeoverToken();
@@ -1151,14 +1167,18 @@ async function sweepSignInCheck(page: Page, theme: (typeof THEMES)[number], outc
   await captureTone(page, theme, `sign-in-check-${outcome}`);
 }
 
-/** The provider sign-in modal: TrainingPeaks' warning notice, then a refused login's error medallion. */
+/**
+ * The provider sign-in modal: TrainingPeaks' warning notice with the relay's
+ * optional Garmin box under it, at desktop and phone width, then a refused
+ * login's error medallion.
+ */
 async function sweepSciotteModal(page: Page, theme: (typeof THEMES)[number]) {
   await setupDashboardMocks(page, { role: 'user', skipProvidersRoute: true });
   await page.route('**/api/providers', (route) =>
     route.fulfill(
       json({
         providers: [
-          { provider: 'sciotte_trainingpeaks', display_name: 'TrainingPeaks', requires_oauth: false, connected: false, capabilities: ['activities'], consent_required: true },
+          { provider: 'sciotte_trainingpeaks', display_name: 'TrainingPeaks', requires_oauth: false, connected: false, capabilities: ['activities'], consent_required: true, connect_consents: RELAY_BOX },
         ],
       }),
     ),
@@ -1171,15 +1191,90 @@ async function sweepSciotteModal(page: Page, theme: (typeof THEMES)[number]) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByTestId('settings-menu-connections').click();
   await page.getByTestId('provider-row-sciotte_trainingpeaks').getByRole('button', { name: 'Connect', exact: true }).click();
+  // TrainingPeaks relays a Garmin watch's workouts, so its sign-in offers the
+  // Garmin AI box under the required notice, marked Optional (carnet#1953).
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('note')).toBeVisible();
+  await expect(dialog.getByTestId('connect-consent-optional')).toBeVisible();
   await captureTone(page, theme, 'sciotte-modal-notice');
+  // On a phone the notice, the box and the form outgrow the screen: the
+  // window's body scrolls inside it, its header and close button kept.
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await captureTone(page, theme, 'sciotte-modal-notice-phone');
+  await dialog.getByRole('button', { name: 'Log In' }).scrollIntoViewIfNeeded();
+  await captureTone(page, theme, 'sciotte-modal-notice-phone-scrolled');
+  if (desktop) await page.setViewportSize(desktop);
   await dialog.getByLabel('Username').fill('coach-account');
   await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
   await dialog.getByLabel('I understand that TrainingPeaks could suspend my account, and I accept that risk.').check();
   await dialog.getByRole('button', { name: 'Log In' }).click();
   await expect(dialog.getByText('TrainingPeaks did not accept that username and password.')).toBeVisible();
   await captureTone(page, theme, 'sciotte-modal-error');
+}
+
+/** The Strava sign-in's choice of ways in, with the relay's Garmin box above them and no notice beside it. */
+async function sweepStravaSignIn(page: Page, theme: (typeof THEMES)[number]) {
+  await setupDashboardMocks(page, { role: 'user', skipProvidersRoute: true });
+  await page.route('**/api/providers', (route) =>
+    route.fulfill(
+      json({
+        providers: [
+          { provider: 'sciotte', display_name: 'Strava', requires_oauth: false, connected: false, capabilities: ['activities'], recommended_backend: 'mirror', seats_left: 0, connect_consents: RELAY_BOX },
+        ],
+      }),
+    ),
+  );
+  await loginToDashboard(page);
+  page.setDefaultTimeout(5_000);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByTestId('settings-menu-connections').click();
+  await page.getByTestId('provider-row-sciotte').getByRole('button', { name: 'Connect', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('group', { name: /Garmin workouts through Strava/ })).toBeVisible();
+  await dialog.getByTestId('connect-consent-garmin').check();
+  await captureTone(page, theme, 'sciotte-modal-strava-boxes');
+}
+
+/**
+ * Intervals.icu's connect: the relay's Garmin box asked before its
+ * authorization, then the link dialog's choice and its key form, each in the
+ * shared dialog (carnet#1953 F9, F21).
+ */
+async function sweepIntervalsModal(page: Page, theme: (typeof THEMES)[number]) {
+  await setupDashboardMocks(page, { role: 'user', skipProvidersRoute: true });
+  await page.route('**/api/providers', (route) =>
+    route.fulfill(
+      json({
+        providers: [
+          { provider: 'intervals_icu', display_name: 'Intervals.icu', requires_oauth: true, connected: false, needs_reauth: false, capabilities: ['activities', 'health'], consent_required: false, own_app_required: false, connect_consents: RELAY_BOX },
+        ],
+      }),
+    ),
+  );
+  await page.route('**/api/providers/intervals_icu/link-credentials', (route) =>
+    route.fulfill(json({ status: 'connected', provider: 'intervals_icu', athlete: { id: 'i123456', name: 'Ada Lovelace-Byron' } })),
+  );
+  await loginToDashboard(page);
+  page.setDefaultTimeout(5_000);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByTestId('settings-menu-connections').click();
+  await page.getByTestId('provider-row-intervals_icu').getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByTestId('connect-consent-list')).toBeVisible();
+  await captureTone(page, theme, 'connect-consent-relay');
+  await page.getByTestId('connect-consent-continue').click();
+  const dialog = page.getByRole('dialog', { name: 'Connect Intervals.icu' });
+  await expect(dialog.getByTestId('intervals-authorize-choice')).toBeVisible();
+  await captureTone(page, theme, 'intervals-modal-choose');
+  await dialog.getByTestId('intervals-use-api-key').click();
+  await dialog.getByLabel('Athlete ID').fill('i123456');
+  await dialog.getByLabel('API Key', { exact: true }).fill('a-long-api-key-from-intervals-developer-settings');
+  await captureTone(page, theme, 'intervals-modal-key');
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(dialog.getByTestId('intervals-linked')).toHaveText('Intervals.icu connected as Ada Lovelace-Byron.');
+  // The confirmation holds for 1.2s, shorter than captureTone's theme settle;
+  // the theme is already set by the captures above.
+  await page.screenshot({ path: `design-sweep/${theme}/tones-intervals-modal-linked.png` });
 }
 
 /** A success toast, from copying a reply in the open thread. */
@@ -1220,6 +1315,8 @@ test.describe('design sweep — tone surfaces', () => {
     test(`the sign-in check's connected state renders in ${theme}`, async ({ page }) => sweepSignInCheck(page, theme, 'connected'));
     test(`the sign-in check's closed state renders in ${theme}`, async ({ page }) => sweepSignInCheck(page, theme, 'closed'));
     test(`the provider sign-in modal renders in ${theme}`, async ({ page }) => sweepSciotteModal(page, theme));
+    test(`the Strava sign-in's offered box renders in ${theme}`, async ({ page }) => sweepStravaSignIn(page, theme));
+    test(`the Intervals.icu link dialog renders in ${theme}`, async ({ page }) => sweepIntervalsModal(page, theme));
     test(`a success toast renders in ${theme}`, async ({ page }) => sweepToast(page, theme));
   }
 });
