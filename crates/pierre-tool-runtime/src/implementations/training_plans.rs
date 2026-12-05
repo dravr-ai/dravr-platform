@@ -451,11 +451,10 @@ async fn read_plan(
         let calendar = calendar_block(context, scope, &[], today).await?;
         let draft = draft_section(repos, scope, &[], &fueling).await?;
         let message = if draft.is_some() {
-            "no live training plan yet — your draft below is not published; the \
-             athlete sees it once you publish it via publish_training_plan"
+            "no live training plan yet — the draft below is not published; the \
+             athlete sees it once it is published (publish_training_plan)"
         } else {
-            "no active training plan — build one with the athlete and persist it via \
-             save_training_plan"
+            "no active training plan; save_training_plan saves one"
         };
         return ok_typed(
             "get_training_plan",

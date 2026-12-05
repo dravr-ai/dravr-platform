@@ -395,10 +395,7 @@ async fn an_analysed_activity_carries_the_providers_zones_and_best_efforts_as_th
             .unwrap_or_else(|| panic!("{tool}: no provider_context in {body}"));
         assert_eq!(context["source"], "Strava", "{tool}: {context}");
         assert!(
-            context["note"]
-                .as_str()
-                .unwrap()
-                .contains("never as Dravr's"),
+            context["note"].as_str().unwrap().contains("not Dravr's"),
             "{tool}: the block says whose figures they are"
         );
         assert_eq!(

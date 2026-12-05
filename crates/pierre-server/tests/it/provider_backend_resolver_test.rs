@@ -1192,7 +1192,7 @@ async fn connect_provider_rejects_explicit_sciotte_name() {
             .and_then(|v| v.as_str())
             .unwrap_or("");
         assert!(
-            err_text.contains(&format!("Use '{user_facing}' instead")),
+            err_text.contains(&format!("The provider's name is '{user_facing}'")),
             "error should steer caller to the user-facing provider: {err_text}"
         );
         assert!(
@@ -2023,7 +2023,7 @@ async fn connect_provider_steers_the_trainingpeaks_mirror_name_to_its_brand() {
         .and_then(Value::as_str)
         .unwrap_or("");
     assert!(
-        err_text.contains("Use 'trainingpeaks' instead"),
+        err_text.contains("The provider's name is 'trainingpeaks'"),
         "the refusal must name the provider the athlete knows: {err_text}"
     );
 }

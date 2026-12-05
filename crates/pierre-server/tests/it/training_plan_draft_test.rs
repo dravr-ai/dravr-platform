@@ -535,7 +535,7 @@ async fn a_coachs_draft_of_a_first_season_reaches_no_athlete_surface() {
     assert!(read["message"]
         .as_str()
         .unwrap()
-        .contains("your draft below is not published"));
+        .contains("the draft below is not published"));
 }
 
 /// owl phase 1 (carnet#1539): a draft served where there is no live plan is

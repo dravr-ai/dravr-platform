@@ -500,10 +500,7 @@ pub async fn push_active_plan(
         .get_active_plan(&tenant_str, &user_str)
         .await?
         .ok_or_else(|| {
-            AppError::not_found(
-                "no active training plan to push — build one with the athlete and save it via \
-                 save_training_plan first",
-            )
+            AppError::not_found("no active training plan to push; save_training_plan saves one")
         })?;
     // A plan derived from first-party-only data does not leave through an
     // external transport, the same rule `get_training_plan` applies to reading

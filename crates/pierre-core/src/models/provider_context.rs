@@ -162,13 +162,11 @@ pub struct ProviderWeight {
     pub weight_kg: f64,
 }
 
-/// How a block of provider figures is to be quoted.
+/// The note carried beside a block of provider figures: whose they are.
 ///
-/// Carried beside the figures: whose they are and that Dravr did not compute
-/// them. The model quotes them as the provider's ("Strava has your 5K at
-/// 20:12"), never as a Dravr measurement.
-pub const PROVIDER_FIGURES_NOTE: &str = "The provider's own figures, read live. Quote them as \
-     the provider's, never as Dravr's computation; they are context beside Dravr's own, not \
+/// They are the provider's, and Dravr did not compute them.
+pub const PROVIDER_FIGURES_NOTE: &str = "The provider's own figures, read live: the \
+     provider's computation, not Dravr's. They are context beside Dravr's own and are not \
      reconciled with it.";
 
 /// The provider's own figures about one analysed activity, read live and
