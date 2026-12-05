@@ -565,8 +565,9 @@ async fn handle_list(
     let owner = owner_of(&resources, &auth).await?;
     let zone = user_routines::owner_zone(repos, owner.user_id).await?;
     let mut listed = user_routines::listed(repos, owner).await?;
-    // Stable: what the owner built stays oldest first under the built-ins.
-    listed.sort_by_key(|listed| listed.routine.kind == RoutineKind::Custom);
+    // Stable: what the owner built stays oldest first under the built-ins,
+    // which keep one order whenever each was created.
+    listed.sort_by_key(|listed| listed.routine.kind.list_rank());
     // One membership read for the list: it says whether the unusual-break
     // routine stands by, and whether the caller could turn one on.
     let shares_with_coach = self_coached(repos, owner.user_id).await?.is_none();

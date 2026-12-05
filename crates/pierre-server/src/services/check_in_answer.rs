@@ -24,8 +24,9 @@
 //! 3. **The agent's proposal.** One read-only turn
 //!    ([`PostAccess::SuggestOnly`]) in the same thread proposes what the day
 //!    becomes. For an athlete with a human coach the proposal says the coach
-//!    decides and their plan stands until they answer, and that the coach
-//!    was told of a pain, an illness or a pause ([`Answered::coached`]). The
+//!    decides and their plan stands until they answer ([`Answered::coached`]).
+//!    It says the coach was told of a pain, an illness or a pause only when
+//!    an alert is stamped on the answer; otherwise it suggests telling them. The
 //!    caller runs it after answering the athlete ([`propose_for_answer`]): a
 //!    model turn takes seconds and the card is already there.
 //!
@@ -44,6 +45,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_CHECK_IN_PAIN_NONE, KEY_CHECK_IN_PAIN_STRONG, KEY_CHECK_IN_PAUSE_ILLNESS,
     KEY_CHECK_IN_PAUSE_INJURY, KEY_CHECK_IN_PAUSE_LABEL, KEY_CHECK_IN_PAUSE_TRAVEL,
     KEY_HUMAN_COACH_CHECK_IN_ALERT_NOTICE, KEY_HUMAN_COACH_CHECK_IN_NOTE,
+    KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_DECIDES_PROMPT,
     KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_PROMPT, KEY_PLATFORM_POST_CHECK_IN_ANSWER_PROMPT,
 };
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
@@ -81,11 +83,10 @@ pub(crate) struct Answered {
     /// The stored answer, with its card.
     pub stored: StoredCheckInAnswer,
     /// Whether the athlete has a human coach they share their training
-    /// with ([`sharing_coaches`]), who was told of this answer when it
-    /// reports pain, illness or a pause: the proposal is then theirs to
-    /// decide, and its prompt says the coach was told. An athlete whose
-    /// alert could not be sent is proposed to as one without a coach, so
-    /// nothing tells them of an alert that was not sent.
+    /// with ([`sharing_coaches`]): the proposal is then theirs to decide.
+    /// Whether its prompt says the coach was told is read off the answer
+    /// ([`proposal_key`]), so nothing tells an athlete of an alert that was
+    /// not sent.
     pub coached: bool,
     /// Whether the answer changed what it said: an edit that changed
     /// nothing asks for no new proposal.
@@ -125,7 +126,7 @@ pub(crate) async fn answer_check_in(
     let coaches = sharing_coaches(resources, athlete).await;
     let stored = alert_coaches(resources, athlete, stored, &coaches, false, now).await;
     Ok(Answered {
-        coached: coach_decides(&coaches, &stored),
+        coached: !coaches.is_empty(),
         stored,
         changed: true,
     })
@@ -186,18 +187,25 @@ pub(crate) async fn edit_check_in_answer(
     let changed = stored.answer != before.answer;
     let stored = alert_coaches(resources, athlete, stored, &coaches, true, now).await;
     Ok(Answered {
-        coached: coach_decides(&coaches, &stored),
+        coached: !coaches.is_empty(),
         stored,
         changed,
     })
 }
 
-/// [`Answered::coached`] for `stored` once `coaches` were told of it: a
-/// coach the athlete shares their training with, and for an answer that
-/// alerts, an alert stamped on it, today's or an earlier version's.
-fn coach_decides(coaches: &[SharingCoach], stored: &StoredCheckInAnswer) -> bool {
-    !coaches.is_empty()
-        && (!stored.answer.alerts_human_coach() || stored.coach_alerted_at.is_some())
+/// The instruction behind the proposal for `answered`.
+///
+/// An athlete without a human coach gets their own. One with a human coach
+/// is told the coach decides; that the coach "has already been told" is said
+/// only when an alert is stamped on the answer, today's or an earlier
+/// version's. An answer that alerts nobody, or whose alert could not be
+/// sent, suggests telling the coach instead.
+fn proposal_key(answered: &Answered) -> &'static str {
+    match (answered.coached, answered.stored.coach_alerted_at) {
+        (false, _) => KEY_PLATFORM_POST_CHECK_IN_ANSWER_PROMPT,
+        (true, Some(_)) => KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_PROMPT,
+        (true, None) => KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_DECIDES_PROMPT,
+    }
 }
 
 /// Run the agent's proposal for `answered` through `post`: one read-only turn
@@ -217,11 +225,7 @@ pub(crate) async fn propose_for_answer(
     let repos = &resources.common.repos;
     let locale = resolve_user_locale(repos.users.as_ref(), athlete.user_id).await;
     let registry = &resources.mcp.messaging_strings_registry;
-    let key = if answered.coached {
-        KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_PROMPT
-    } else {
-        KEY_PLATFORM_POST_CHECK_IN_ANSWER_PROMPT
-    };
+    let key = proposal_key(answered);
     let words = answer_lines(registry, &locale, &answered.stored.answer).join(" · ");
     let prompt = registry.render(key, &locale, &[&words]);
     if registry.get(key, &locale).trim().is_empty() {
@@ -454,12 +458,15 @@ async fn tell_coaches(
     if !stored.answer.alerts_human_coach() || coaches.is_empty() {
         return 0;
     }
-    if !claim_alert(resources, athlete, stored, now).await {
-        return 0;
-    }
+    // The name is read before the day's alert is claimed: a stamp on the
+    // answer then always means a coach was told, which is what the proposal
+    // reads it for ([`proposal_key`]).
     let Some(athlete_name) = athlete_name(resources, athlete).await else {
         return 0;
     };
+    if !claim_alert(resources, athlete, stored, now).await {
+        return 0;
+    }
     let mut told: BTreeSet<Uuid> = BTreeSet::new();
     for SharingCoach { coach, group } in coaches {
         if let Err(e) =
@@ -720,7 +727,7 @@ pub(crate) async fn answered_on(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pierre_core::models::CheckInDetail;
+    use pierre_core::models::{CheckInDetail, TenantId};
 
     fn registry() -> MessagingStringsRegistry {
         let registry = MessagingStringsRegistry::default();
@@ -739,6 +746,49 @@ mod tests {
             registry.update(key, "en", text.to_owned(), String::new());
         }
         registry
+    }
+
+    fn answered(kind: CheckInAnswerKind, coached: bool, alerted: bool) -> Answered {
+        let at = Timestamp::from_epoch_millis(1_764_000_000_000).expect("a timestamp");
+        Answered {
+            stored: StoredCheckInAnswer {
+                id: Uuid::from_u128(7),
+                tenant_id: TenantId::from_uuid(Uuid::nil()),
+                user_id: Uuid::nil(),
+                date: CivilDate::from_ymd(2026, 12, 4).expect("a date"),
+                answer: CheckInAnswer::try_new(kind, None).expect("an answer"),
+                conversation_id: None,
+                message_id: None,
+                coach_alerted_at: alerted.then_some(at),
+                answered_at: at,
+                updated_at: at,
+            },
+            coached,
+            changed: true,
+        }
+    }
+
+    /// The proposal says the human coach was told only of an answer an alert
+    /// is stamped on: pain whose alert could not be sent is proposed to as
+    /// one the coach decides and was told nothing of.
+    #[test]
+    fn the_proposal_says_the_coach_was_told_only_when_an_alert_is_stamped() {
+        let pain = CheckInAnswerKind::PainOrIll;
+        assert_eq!(
+            proposal_key(&answered(pain, true, false)),
+            KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_DECIDES_PROMPT,
+            "bug: an athlete whose coach's alert was not sent is told the coach was told"
+        );
+        assert_eq!(
+            proposal_key(&answered(pain, true, true)),
+            KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_PROMPT,
+            "bug: an athlete whose coach was told is not told so"
+        );
+        assert_eq!(
+            proposal_key(&answered(pain, false, false)),
+            KEY_PLATFORM_POST_CHECK_IN_ANSWER_PROMPT,
+            "bug: an athlete without a human coach is proposed to as one with a coach"
+        );
     }
 
     #[test]

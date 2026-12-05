@@ -519,8 +519,9 @@ async fn list_routines(context: &ToolExecutionContext, args: &Value) -> AppResul
     let owner = owner_of(context).await?;
     let zone = user_routines::owner_zone(repos, owner.user_id).await?;
     let mut listed = user_routines::listed(repos, owner).await?;
-    // Stable: what the owner built stays oldest first under the built-ins.
-    listed.sort_by_key(|listed| listed.routine.kind == RoutineKind::Custom);
+    // Stable: what the owner built stays oldest first under the built-ins,
+    // which keep one order whenever each was created.
+    listed.sort_by_key(|listed| listed.routine.kind.list_rank());
     let routines: Vec<RoutineView> = listed
         .iter()
         .filter_map(|Listed { routine, last_run }| {

@@ -228,6 +228,21 @@ impl RoutineKind {
         }
     }
 
+    /// Where it sits in its owner's list of routines: the built-ins in one
+    /// fixed order, whenever each was created, then what the owner built.
+    #[must_use]
+    pub const fn list_rank(self) -> u8 {
+        match self {
+            Self::CheckIn => 0,
+            Self::MorningBrief => 1,
+            Self::ActivityLanded => 2,
+            Self::BaselineNudge => 3,
+            Self::GroupDigest => 4,
+            Self::CommitmentVerdict => 5,
+            Self::Custom => 6,
+        }
+    }
+
     /// Whether it exists for an AI tool its owner connected from outside
     /// Dravr (carnet#1794): listed there, found there, its runs read there.
     ///

@@ -538,6 +538,15 @@ pub const KEY_PLATFORM_POST_CHECK_IN_ANSWER_PROMPT: &str = "platform_post.check_
 pub const KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_PROMPT: &str =
     "platform_post.check_in_answer.coached_prompt";
 
+/// Key: the same instruction for an athlete whose human coach decides the
+/// proposal and was told nothing of this answer.
+///
+/// The answer reports nothing that alerts the coach, or its alert could not
+/// be sent, so the prompt suggests telling them of a pain or an illness.
+/// `{0}` = the answer in the athlete's words.
+pub const KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_DECIDES_PROMPT: &str =
+    "platform_post.check_in_answer.coached_decides_prompt";
+
 // ── Check-in tap answers (carnet#1855) ───────────────────────────────────
 //
 // The four canonical answers and the form's values, rendered as the text of

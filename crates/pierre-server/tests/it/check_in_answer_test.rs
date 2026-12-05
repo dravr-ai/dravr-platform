@@ -24,6 +24,7 @@ use pierre_contremaitre::messaging_strings::{
     KEY_CHECK_IN_LEGS_LABEL, KEY_CHECK_IN_PAIN_LABEL, KEY_CHECK_IN_PAIN_LIGHT,
     KEY_CHECK_IN_PAIN_NONE, KEY_CHECK_IN_PAUSE_LABEL, KEY_CHECK_IN_PAUSE_TRAVEL,
     KEY_HUMAN_COACH_CHECK_IN_ALERT_NOTICE, KEY_HUMAN_COACH_CHECK_IN_NOTE,
+    KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_DECIDES_PROMPT,
     KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_PROMPT, KEY_PLATFORM_POST_CHECK_IN_ANSWER_PROMPT,
 };
 use pierre_core::models::agents::{AgentCategory, AgentVisibility, CreateSystemAgentRequest};
@@ -74,8 +75,10 @@ const WORDS: [(&str, &str); 15] = [
     ),
 ];
 
-/// The coached instruction, kept apart so a test can tell the two apart.
+/// The coached instructions, kept apart so a test can tell the three apart:
+/// the one that says the human coach was told, and the one that does not.
 const COACHED: &str = "COACHED answered: {0}";
+const DECIDES: &str = "DECIDES answered: {0}";
 
 struct Athlete {
     user: User,
@@ -104,6 +107,12 @@ async fn fixture() -> Fixture {
             KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_PROMPT,
             locale,
             COACHED.to_owned(),
+            String::new(),
+        );
+        resources.mcp.messaging_strings_registry.update(
+            KEY_PLATFORM_POST_CHECK_IN_ANSWER_COACHED_DECIDES_PROMPT,
+            locale,
+            DECIDES.to_owned(),
             String::new(),
         );
     }
@@ -613,8 +622,10 @@ async fn a_light_answer_tells_no_coach() {
     );
     let asked = proposals(&fx, who.user.id, 1).await;
     assert!(
-        asked[0].prompt.starts_with("COACHED answered: "),
-        "the coach still decides the proposal"
+        asked[0].prompt.starts_with("DECIDES answered: "),
+        "bug: a light answer's proposal is not the one where the coach decides and was told \
+         nothing: {}",
+        asked[0].prompt
     );
 }
 
