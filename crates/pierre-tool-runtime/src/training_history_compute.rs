@@ -682,7 +682,7 @@ pub enum HistoryRefresh {
     /// Recomputing failed. `get_training_history` reads rows scored against
     /// the previous thresholds until `compute_training_history` runs.
     Failed {
-        /// Why, safe to relay to the athlete.
+        /// Why, in words fit for the athlete.
         reason: String,
     },
 }

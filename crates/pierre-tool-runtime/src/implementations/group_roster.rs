@@ -125,8 +125,7 @@ pub struct RosterOverviewActivity {
     pub sport: String,
     /// The session's title, when the provider gave one.
     pub name: String,
-    /// Moving time in seconds, exact: the agent quotes it and derives pace
-    /// from it.
+    /// Moving time in seconds, exact enough to derive pace from.
     pub duration_seconds: u64,
     /// Distance in kilometres; absent for a session with no distance.
     pub distance_km: Option<f64>,
@@ -153,8 +152,8 @@ pub struct RosterTraining {
     pub primary_sport: Option<String>,
     /// Chronic training load — fitness; absent when it could not be computed.
     pub ctl: Option<f64>,
-    /// Form, read as a share of this athlete's own fitness with its band.
-    /// Never compare it across athletes as an absolute number.
+    /// Form, read as a share of this athlete's own fitness with its band. It
+    /// is not an absolute number comparable across athletes.
     pub form: Option<String>,
     /// Their latest sessions, newest first.
     pub recent_activities: Vec<RosterOverviewActivity>,
@@ -180,8 +179,8 @@ pub struct RosterOverviewAthlete {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub training: Option<RosterTraining>,
     /// Why a `shared` athlete's training is not read, in the words a read of
-    /// them anywhere else is refused with: relay it, never infer their
-    /// numbers.
+    /// them anywhere else is refused with. Their numbers are not in the
+    /// answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_read: Option<String>,
 }
@@ -205,10 +204,9 @@ pub struct RosterOverviewResult {
     pub athletes: Vec<RosterOverviewAthlete>,
     /// True when the roster held more athletes than one call lists.
     pub truncated: bool,
-    /// What the caller should know about who is not shown: for an AI
-    /// assistant, how many members have not allowed it; for an admin who
-    /// leads no group, why there is no roster. Relay it; never infer the
-    /// members left out.
+    /// Who is not shown: for an AI assistant, how many members have not
+    /// allowed it; for an admin who leads no group, why there is no roster.
+    /// The members left out are not named.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }

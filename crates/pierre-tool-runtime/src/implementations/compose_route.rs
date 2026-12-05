@@ -50,8 +50,8 @@ pub struct ComposeRouteResult {
     /// `compose_route` as one stretch of a longer itinerary.
     pub route_ref: String,
     /// Length of the composed line in metres, rounded, measured along the
-    /// line itself and doubled for an out-and-back: the distance to quote,
-    /// never a sum of the stretches' own distances.
+    /// line itself and doubled for an out-and-back: the route's distance,
+    /// not a sum of the stretches' own distances.
     pub distance_meters: f64,
     /// Whether the route returns along itself to where it started.
     pub out_and_back: bool,

@@ -26,10 +26,10 @@ pub const COACH_STATED_ORIGIN: &str = "coach";
 
 /// Whether a physiological value was measured or estimated.
 ///
-/// This is what decides how the value may be framed. A measured critical
-/// power is "your CP is 312 W"; an estimated one is "Vekta estimates your CP
-/// at 312 W", never stated bare. Where the value came from is a separate axis
-/// ([`MetricProvenance::origin`]): a provider can hand over either kind.
+/// A measured critical power is the athlete's CP; an estimated one is its
+/// producer's estimate of it (Vekta's), not a measurement. Where the value
+/// came from is a separate axis ([`MetricProvenance::origin`]): a provider
+/// can hand over either kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MeasurementKind {
@@ -70,8 +70,8 @@ pub struct MetricProvenance {
     /// Measured or estimated — the framing axis.
     pub kind: MeasurementKind,
     /// Who produced it: a provider (`vekta`, `intervals.icu`), a test (`lab`,
-    /// `3-min all-out test`), or `athlete-reported`. The attribution an
-    /// estimate is quoted with.
+    /// `3-min all-out test`), or `athlete-reported`. The source an estimate
+    /// is attributed to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     /// The day the value was measured or estimated, when known.
@@ -127,8 +127,8 @@ pub struct ProfileVdot {
 /// value stored before provenance was recorded and every value
 /// `set_physiology` writes. An entry is written only by an import from a
 /// provider, always [`MeasurementKind::Estimated`] with the provider as its
-/// origin and the day the provider's setting last changed: the framing is
-/// "intervals.icu has your FTP at 285 W", never a bare "your FTP is 285 W".
+/// origin and the day the provider's setting last changed: the value is
+/// that provider's estimate (intervals.icu's FTP), not a measurement.
 /// An import refreshes only an entry its own origin wrote, so a value the
 /// athlete set is never replaced.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

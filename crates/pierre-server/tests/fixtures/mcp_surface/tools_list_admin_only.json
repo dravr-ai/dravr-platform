@@ -1436,10 +1436,10 @@
           ]
         },
         "FiguresWithheld": {
-          "description": "The machine-readable statement that figures were withheld, and why.\n\nPresent means the answer carries no amount to eat or drink: no energy,\nmacronutrient, fluid, sodium or caffeine intake. What a finished session\ncost (its calories burned) still describes the session and is not an\nintake. Relay `note` rather than supplying a number of your own.",
+          "description": "The machine-readable statement that figures were withheld, and why.\n\nPresent means the answer carries no amount to eat or drink: no energy,\nmacronutrient, fluid, sodium or caffeine intake. What a finished session\ncost (its calories burned) still describes the session and is not an\nintake. `note` explains, in plain words, why no amount is given.",
           "properties": {
             "note": {
-              "description": "What to tell the athlete, in plain words.",
+              "description": "A plain-words explanation for the athlete.",
               "type": "string"
             },
             "reason": {
@@ -1544,7 +1544,7 @@
     },
     "_meta": {
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:5dcd5f36f9fd27aa6d940ed97c7393e62c0dd720539374a3a0b53aa1396611a3"
+        "def_hash": "sha256:5736881027143de1abfca26fac22a517848e948ef0485d269bff533010b2b3db"
       }
     }
   },
@@ -1639,7 +1639,7 @@
           "type": "string"
         },
         "duplicate_of_open_commitment": {
-          "description": "Whether an open commitment already covered this. A duplicate is\ndropped rather than stacked, so the agent can say \"already noted\"\ninstead of promising a second check. Always the inverse of `recorded`;\nboth are on the wire because they answer different questions.",
+          "description": "Whether an open commitment already covered this. A duplicate is\ndropped rather than stacked: it is already noted, and no second check\nis scheduled. Always the inverse of `recorded`;\nboth are on the wire because they answer different questions.",
           "type": "boolean"
         },
         "recorded": {
@@ -1684,7 +1684,7 @@
     },
     "_meta": {
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:1bb85f50523293ea683f34f859fc61922ccc99503b7ef6a6917affe05bb9b50e"
+        "def_hash": "sha256:8350d8d62e257a5a8be4a1b49c05a112b7fb7f8d0a81364f768dee4324fac7ac"
       }
     }
   },
@@ -2717,7 +2717,7 @@
               "description": "Medical/rehabilitation context",
               "properties": {
                 "conservative_thresholds": {
-                  "description": "Use conservative thresholds",
+                  "description": "Whether conservative thresholds apply",
                   "type": "boolean"
                 },
                 "max_intensity": {
@@ -2861,7 +2861,7 @@
     },
     "_meta": {
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:5113e3a77e57619277c6d0b40797e7fa7a19ee9312032fda721ec9a71453e601"
+        "def_hash": "sha256:f62d399f4524154cd136246a10dd64712d39f3fb166557b192977e6bfb2bfc66"
       }
     }
   },
@@ -3150,10 +3150,10 @@
           ]
         },
         "FiguresWithheld": {
-          "description": "The machine-readable statement that figures were withheld, and why.\n\nPresent means the answer carries no amount to eat or drink: no energy,\nmacronutrient, fluid, sodium or caffeine intake. What a finished session\ncost (its calories burned) still describes the session and is not an\nintake. Relay `note` rather than supplying a number of your own.",
+          "description": "The machine-readable statement that figures were withheld, and why.\n\nPresent means the answer carries no amount to eat or drink: no energy,\nmacronutrient, fluid, sodium or caffeine intake. What a finished session\ncost (its calories burned) still describes the session and is not an\nintake. `note` explains, in plain words, why no amount is given.",
           "properties": {
             "note": {
-              "description": "What to tell the athlete, in plain words.",
+              "description": "A plain-words explanation for the athlete.",
               "type": "string"
             },
             "reason": {
@@ -3353,7 +3353,7 @@
     },
     "_meta": {
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:5f45559b0398286db5c98e3bea23d959b94f802fcf94845d5d76ca03b6852cb5"
+        "def_hash": "sha256:55702f334f24991e6677a3e2de70eac3dec70ce32940ee0434c64b1b5f56b0da"
       }
     }
   },
@@ -3509,7 +3509,7 @@
           "description": "Why a platform's roster was not read, in the refusal shape every tool\nanswers with.",
           "properties": {
             "error": {
-              "description": "What to tell the user.",
+              "description": "The refusal, in words for the user.",
               "type": "string"
             },
             "reason": {
@@ -3640,7 +3640,7 @@
     },
     "_meta": {
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:2acce17d9564165d121a519df845d51ac9fe1297292bbfc80ac7f7775dd7fe92"
+        "def_hash": "sha256:31632eb199bfb81f400f5b7e4974129e5928a3cf65343226ebef4df70d126dac"
       }
     }
   },
@@ -3772,7 +3772,7 @@
               "description": "Medical/rehabilitation context",
               "properties": {
                 "conservative_thresholds": {
-                  "description": "Use conservative thresholds",
+                  "description": "Whether conservative thresholds apply",
                   "type": "boolean"
                 },
                 "max_intensity": {
@@ -3939,7 +3939,7 @@
     },
     "_meta": {
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:a8f33f1f4b63ded9a83490c35bd37368c12d0494d0cc21f12c509e70dd91facd"
+        "def_hash": "sha256:b4ca8dca14a6aca8c90e5346f513a3e177dff7bfedb4f6a24fdd6da194789754"
       }
     }
   },
@@ -4024,7 +4024,7 @@
               "type": "boolean"
             },
             "message": {
-              "description": "What to tell the athlete, already written for them.",
+              "description": "A ready-written summary of the install for the athlete.",
               "type": "string"
             }
           },
@@ -4164,7 +4164,7 @@
     },
     "_meta": {
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:fbaee727cfed0337b9b954995833cce9f5ea24eb9381937cb0b7076aa95d817e"
+        "def_hash": "sha256:ebb77fd17608f4bf634ff6b9a5d3b8a2cb9ff6349d3be5cff706c14d166f385d"
       }
     }
   },
@@ -4833,7 +4833,7 @@
           "type": "string"
         },
         "status": {
-          "description": "`approved` when the athlete's latest message says it in these words,\nand the agent reads it from now on. `draft` otherwise: it waits for the\nathlete to keep it on their Memory screen, so say it was noted for them\nto confirm, not that it is remembered.",
+          "description": "`approved` when the athlete's latest message says it in these words,\nand the agent reads it from now on. `draft` otherwise: noted, and not\nremembered until the athlete keeps it on their Memory screen.",
           "type": "string"
         }
       },
@@ -4855,7 +4855,7 @@
     },
     "_meta": {
       "ai.dravr.vault/tool": {
-        "def_hash": "sha256:c8c50f1b6fec2f66a6c4d95f3a86dfcd881f6dabe761e69f496c62669087475c"
+        "def_hash": "sha256:2c8fd4401c70e514f9bfc69bbdc48d38babaf36f2222de59e74805cb4ecf7e72"
       }
     }
   },

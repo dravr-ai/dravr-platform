@@ -341,7 +341,7 @@ pub struct RacePredictionDetail {
     /// run, or their saved threshold pace.
     pub vdot_source: PredictionVdotSource,
     /// True when the VDOT is an estimate (a recent run or the threshold
-    /// pace): quote the predictions as estimates.
+    /// pace), which makes the predictions estimates too.
     pub estimated: bool,
     /// One prediction per standard race distance, shortest first.
     pub predictions: Vec<RacePrediction>,
@@ -655,7 +655,7 @@ pub struct CompareActivitiesResult {
     /// The activity that was compared.
     pub activity_id: String,
     /// Which comparison ran: `similar_activities`, `pr_comparison` or
-    /// `specific_activity`. Read this before anything else.
+    /// `specific_activity`. It decides which of the fields below are filled.
     pub comparison_type: String,
     /// How many similar activities were found. Only `similar_activities`
     /// reports it, and it reports zero when there were none.
@@ -803,18 +803,16 @@ pub struct ActivityIntelligenceResult {
     /// The figures the analysis is about, computed here.
     pub performance_metrics: ActivityPerformanceMetrics,
     /// Present when the activity asked for did not exist and the most recent
-    /// one was analysed instead. Its absence means the caller got what it
-    /// asked for, which is the distinction a client has to be able to make
-    /// before it says "your ride" about someone's ride.
+    /// one was analysed instead. Its absence means the activity analysed is
+    /// the one asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_selected: Option<AutoSelectedActivity>,
     /// The provider's own figures for this activity, read live: its heart
     /// rate and pace zones with the time spent in each, and its best efforts,
     /// labelled with the provider they come from. Context beside the
     /// analysis, never part of it: Dravr's zones come from the athlete's own
-    /// thresholds, and these are quoted as the provider's ("Strava puts this
-    /// run's 142 bpm in its zone 2"). Absent when the provider holds none,
-    /// serves none, or did not answer in time.
+    /// thresholds, and these figures are the provider's, not Dravr's. Absent
+    /// when the provider holds none, serves none, or did not answer in time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_context: Option<ProviderActivityContext>,
 }

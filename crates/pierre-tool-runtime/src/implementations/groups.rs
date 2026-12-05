@@ -545,8 +545,7 @@ pub struct GroupMemberActivity {
     pub start_date: String,
     /// Distance in kilometres; absent for an activity with no distance.
     pub distance_km: Option<f64>,
-    /// Moving time in seconds, exact: the agent quotes it and derives pace
-    /// from it.
+    /// Moving time in seconds, exact enough to derive pace from.
     pub duration_seconds: u64,
     /// Elevation gained in metres; absent when the device recorded none.
     pub elevation_gain_m: Option<f64>,

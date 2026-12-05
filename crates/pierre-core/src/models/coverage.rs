@@ -169,8 +169,8 @@ pub enum WindowScope {
 /// A year-against-year question is answered from these, not from the shown
 /// slice: with a display limit of 20, a 63-ride 2011 read as its last three
 /// December rides (carnet#874). Serialized with distance and elevation to one
-/// decimal and the duration exact, which the agent quotes and derives pace
-/// from (carnet#1015).
+/// decimal and the duration exact, precise enough to derive pace from
+/// (carnet#1015).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct WindowTotals {
     /// Activities in the window.
@@ -554,8 +554,8 @@ pub struct SourceReach {
 }
 
 /// [`Coverage`] as it travels: completeness flattened to the `complete` and
-/// `incomplete_reason` keys the turn's readers key on, and the note a model
-/// reads beside the structure.
+/// `incomplete_reason` keys the turn's readers key on, and a note in words
+/// beside the structure.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "Coverage")]
 struct CoverageWire {

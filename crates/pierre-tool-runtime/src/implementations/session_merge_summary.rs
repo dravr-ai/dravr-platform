@@ -7,7 +7,7 @@
 use pierre_providers::deduplication::FragmentReport;
 use serde::Serialize;
 
-/// LLM-facing summary of the session merge that produced an activity slice.
+/// Summary of the session merge that produced an activity slice.
 ///
 /// Counterpart of [`pierre_providers::deduplication::FragmentReport`] — the
 /// provider-side type carries `Timestamp` values and the full sport
@@ -22,13 +22,13 @@ pub struct FragmentDedupSummary {
     /// One entry per multi-row group; absent when no fragments were detected
     /// even though `fragment_dedup` itself is present.
     pub groups: Vec<FragmentGroupSummary>,
-    /// Pre-formatted human-readable advice line the LLM should echo to the
-    /// user when reporting counts. Example: "20 GPS recordings represent 12
-    /// distinct sessions; the rest are likely re-uploads or auto-splits".
+    /// Pre-formatted human-readable line stating the counts. Example: "20
+    /// GPS recordings represent 12 distinct sessions; the rest are likely
+    /// re-uploads or auto-splits".
     pub advice: String,
 }
 
-/// One group of recordings merged into a single session, surfaced to the LLM.
+/// One group of recordings merged into a single session.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct FragmentGroupSummary {
     /// Activity id selected as the canonical session for this group.

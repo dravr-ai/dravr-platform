@@ -41,7 +41,7 @@ pub enum GetActivitiesResult {
 /// The answer while a deep historical window is being fetched.
 ///
 /// Distinguished from a served window by `status`, which only this arm
-/// carries — a caller must not read this as "no activities".
+/// carries — it does not mean "no activities".
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct BackfillPlaceholder {
     /// Always `backfilling`.
@@ -50,15 +50,15 @@ pub struct BackfillPlaceholder {
     pub provider: String,
     /// Whether this call started the backfill or joined one already running.
     pub backfill_started: bool,
-    /// What to tell the athlete, in their language.
+    /// A message for the athlete, in their language.
     pub message: String,
 }
 
 /// A served window of activities.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct ActivitiesPayload {
-    /// The activities rendered as prose, one line each. This is what the
-    /// agent reads and cites; the structured copy below is for tool callers.
+    /// The activities rendered as prose, one line each; the structured copy
+    /// below carries the same rows as fields.
     pub activity_list: String,
     /// The structured activities, in the shape `mode` names. Absent when the
     /// caller asked for TOON and the encoding succeeded.
@@ -103,9 +103,8 @@ pub struct ActivitiesPayload {
     pub field_support: Option<FieldSupportHeader>,
     /// Present when the served slice was truncated, or the window was asked
     /// by date or is incomplete: how many are really in the window and over
-    /// what dates, so the reply says "552 in this window, showing the most
-    /// recent 200" rather than letting the model anchor on the oldest
-    /// activity it can see, and whether the window is the whole truth.
+    /// what dates (552 in the window, the most recent 200 shown), and whether
+    /// the window is the whole truth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<Coverage>,
     /// Present when a connection is auth-dead and its siblings answered in
@@ -116,8 +115,8 @@ pub struct ActivitiesPayload {
     pub reconnect_required: Option<Value>,
     /// Present when a connection could not answer just now while its grant
     /// stands (a rate-limited or failing token refresh) and its siblings
-    /// answered in its place. Nothing for the athlete to reconnect: it tells
-    /// the agent the window is missing that provider's sessions.
+    /// answered in its place. Nothing for the athlete to reconnect: it means
+    /// the window is missing that provider's sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_unavailable: Option<Value>,
 }

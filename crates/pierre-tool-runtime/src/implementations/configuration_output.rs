@@ -106,7 +106,7 @@ pub struct UpdateUserConfigurationResult {
     /// How many changes this call made: one per override set or removed, plus
     /// one when it named a profile.
     pub changes_applied: usize,
-    /// What to tell the athlete, already written.
+    /// A ready-written summary of the change for the athlete.
     pub message: String,
 }
 
@@ -308,16 +308,15 @@ pub struct PersonalizedZonesResult {
     /// `heart_rate_ratio` for a `VO2max` estimated from the heart rates to
     /// choose the zone tier, or `daniels_default` for a lactate threshold
     /// none was measured for; the VDOT is `provided`, `stated`, or an
-    /// estimate (`recent_run_estimate`, `threshold_pace_estimate`). An athlete
-    /// should be able to tell a measured number from an estimated one.
+    /// estimate (`recent_run_estimate`, `threshold_pace_estimate`), which
+    /// tells a measured number from an estimated one.
     pub input_sources: Value,
     /// The zones that could be derived.
     pub personalized_zones: PersonalizedZones,
     /// For each zone that could not be derived, which input would unlock it.
     pub unavailable: Value,
-    /// What the athlete should hear about the zones: pace zones cut from a
-    /// VDOT outside Daniels' tables (30-85) are less certain. Absent when
-    /// there is nothing to say.
+    /// Caveats on the zones: pace zones cut from a VDOT outside Daniels'
+    /// tables (30-85) are less certain. Absent when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     /// How the heart-rate zones were computed. Absent when they could not be.

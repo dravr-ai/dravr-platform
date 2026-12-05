@@ -90,9 +90,9 @@ pub struct GetAthleteResult {
     /// Dravr, its shoes, with their mileage. Context, never Dravr's: the
     /// weight is not the athlete's weight anchor, the records sit beside
     /// `dravr_personal_bests` without being reconciled with them, and the gear
-    /// is not in the gear ledger. Quote them as the provider's ("Strava has
-    /// your 5K at 20:12"). Absent when the provider holds none, serves none,
-    /// or did not answer in time.
+    /// is not in the gear ledger. Every figure here is the provider's, not
+    /// Dravr's. Absent when the provider holds none, serves none, or did not
+    /// answer in time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_context: Option<ProviderAthleteContext>,
     /// The bests Dravr computed from the athlete's own runs, labelled as
@@ -107,7 +107,7 @@ pub struct GetAthleteResult {
 pub struct DravrPersonalBests {
     /// Whose bests these are: always Dravr's computation.
     pub source: String,
-    /// How to quote the block.
+    /// Whose figures these are and what they were computed from.
     pub note: String,
     /// The fastest effort at each standard distance.
     pub bests: Vec<DravrPersonalBest>,

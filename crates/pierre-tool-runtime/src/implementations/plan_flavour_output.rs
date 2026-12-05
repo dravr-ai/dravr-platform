@@ -48,18 +48,18 @@ pub struct PlanFlavourResult {
 /// The verdict, with each flavour named in the athlete's language.
 ///
 /// Every field but the labels is [`pierre_core::models::periodization::FlavourVerdict`]'s
-/// own, and an unknown field is ignored on the way back in, so an agent can
-/// pass this straight to `save_training_plan.flavour.verdict` and the stored
-/// snapshot still deserializes into the kernel type.
+/// own, and an unknown field is ignored on the way back in, so this is a valid
+/// `save_training_plan.flavour.verdict` as it stands and the stored snapshot
+/// still deserializes into the kernel type.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct LabelledVerdict {
     /// Eligible flavours, highest score first.
     pub ranked: Vec<LabelledFlavour>,
     /// Everything ruled out, with its reasons.
     pub excluded: Vec<LabelledExclusion>,
-    /// How much to lean on this.
+    /// How far the verdict can be relied on.
     pub confidence: Confidence,
-    /// Dimensions the profile could not answer — the ones to ask about.
+    /// Dimensions the profile could not answer.
     pub missing_inputs: Vec<InputDimension>,
     /// Set when an agent package pinned a flavour and it survived eligibility.
     ///
@@ -101,7 +101,7 @@ pub struct LabelledExclusion {
 /// because `no_goal` carries a strict subset of the others' keys.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct SeasonReport {
-    /// `laid`, `not_enough_runway` or `no_goal`. Read this first.
+    /// `laid`, `not_enough_runway` or `no_goal`: which fields below are filled.
     pub status: String,
     /// The skeleton the layout was built on, when one was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,7 +208,7 @@ pub struct FlavourInputsEcho {
     pub coach_preference: Option<String>,
     /// Where each input came from — what the athlete answered, what the
     /// profile held, what the agent's package pinned, what was assumed. An
-    /// assumed input is the one to correct first.
+    /// assumed input is the least certain.
     pub sources: Vec<InputSource>,
 }
 

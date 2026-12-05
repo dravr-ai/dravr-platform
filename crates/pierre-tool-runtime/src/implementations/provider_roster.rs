@@ -191,7 +191,7 @@ pub struct ProviderRosterCount {
 pub struct ProviderRosterRefusal {
     /// The reason a caller branches on.
     pub reason: String,
-    /// What to tell the user.
+    /// The refusal, in words for the user.
     pub error: String,
 }
 

@@ -338,9 +338,9 @@ pub struct ThresholdEstimate {
     /// LT1 power estimated from the FTP, one entry per published VT1/VT2
     /// power ratio (Pallarés et al. 2016, then Benítez-Muñoz et al. 2025).
     /// Each carries its watts, the ratio, the study's range when it reports
-    /// one, and a `note` on what it rests on: quote LT1 power as these
-    /// estimates with their notes, never as one measured number. Absent
-    /// without a saved FTP.
+    /// one, and a `note` on what it rests on: LT1 power is these estimates,
+    /// each with its note, not one measured number. Absent without a saved
+    /// FTP.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lt1_power: Vec<AerobicThresholdPower>,
     /// LT2 power (watts): the FTP.

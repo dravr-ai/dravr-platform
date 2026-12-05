@@ -112,25 +112,23 @@ pub struct PhysiologyProfile {
     /// everything above `z6_max`). Absent for an athlete with no saved FTP.
     pub power_zones: Option<PowerZoneSet>,
     /// Critical power, in watts, with whether it was measured or estimated
-    /// and by whom. Quote an estimated value as an estimate, attributed to
-    /// its origin ("Vekta estimates your CP at 312 W"), never as a
-    /// measurement.
+    /// and by whom. An estimated value is its origin's estimate (Vekta's
+    /// estimate of the CP), not a measurement.
     pub critical_power_watts: Option<ProvenancedValue<u32>>,
-    /// W′, in joules, with its provenance. Quoted the same way as
+    /// W′, in joules, with its provenance, which reads as for
     /// `critical_power_watts`.
     pub w_prime_joules: Option<ProvenancedValue<u32>>,
-    /// Critical speed, in metres per second, with its provenance. Quoted the
-    /// same way as `critical_power_watts`.
+    /// Critical speed, in metres per second, with its provenance, which reads
+    /// as for `critical_power_watts`.
     pub critical_speed_mps: Option<ProvenancedValue<f64>>,
-    /// D′, in metres, with its provenance. Quoted the same way as
+    /// D′, in metres, with its provenance, which reads as for
     /// `critical_power_watts`.
     pub d_prime_meters: Option<ProvenancedValue<f64>>,
     /// Where `ftp_watts`, `threshold_hr`, `max_hr` and
     /// `threshold_pace_sec_per_km` came from, for the ones a provider supplied
     /// (`import_provider_thresholds`). Each listed value is that provider's
-    /// estimate: quote it with its origin ("intervals.icu has your FTP at
-    /// 285 W"), never as a measurement. A threshold not listed is the
-    /// athlete's own, and the field is absent when all of them are.
+    /// estimate, attributed to it, not a measurement. A threshold not listed
+    /// is the athlete's own, and the field is absent when all of them are.
     #[serde(skip_serializing_if = "ThresholdProvenance::is_empty")]
     pub threshold_provenance: ThresholdProvenance,
     /// The day the athlete stated each of those four thresholds, for the ones
@@ -141,15 +139,15 @@ pub struct PhysiologyProfile {
     /// Where `resting_hr`, `vo2_max` and `weight` came from, for the ones with
     /// a recorded origin. `promoted` is filled weekly from the athlete's own
     /// device readings (resting heart rate: the 7-day median of morning
-    /// readings): say it came from their devices, not that they set it.
-    /// Absent when none is recorded.
+    /// readings): a promoted value came from their devices, not from a value
+    /// they set. Absent when none is recorded.
     #[serde(skip_serializing_if = "AnchorProvenance::is_empty")]
     pub anchor_provenance: AnchorProvenance,
     /// The per-sport anchors stored, each with the range it stands for, kind,
-    /// origin, day, method (for `map`, its definition) and confidence. Quote
-    /// a low-confidence anchor as a range or an estimate, never as one precise
-    /// number, and an estimated one with its source. Absent when none is
-    /// stored.
+    /// origin, day, method (for `map`, its definition) and confidence. A
+    /// low-confidence anchor stands for a range or an estimate, not one
+    /// precise number, and an estimated one is its source's. Absent when none
+    /// is stored.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sport_anchors: Vec<SportAnchor>,
 }
@@ -164,9 +162,9 @@ pub struct SetPhysiologyResult {
     /// Which fields this call set, by name. Names only — the measurements
     /// themselves are health data and do not belong in a field list.
     pub updated_fields: Vec<&'static str>,
-    /// What the athlete should hear about a value saved: a VDOT outside
-    /// Daniels' tables (30-85) rests on his curves beyond them and is less
-    /// certain. Absent when there is nothing to say.
+    /// Caveats on a value saved: a VDOT outside Daniels' tables (30-85)
+    /// rests on his curves beyond them and is less certain. Absent when there
+    /// are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     /// The profile as it now stands, so the agent need not read it back.

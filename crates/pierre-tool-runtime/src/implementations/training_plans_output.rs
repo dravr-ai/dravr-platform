@@ -42,16 +42,16 @@ use uuid::Uuid;
 
 /// What `get_training_plan` answers with.
 ///
-/// `plan` is null when there is no active plan, and `message` says what to do
-/// about it. The calendar block is present either way, because prescriptions
-/// outlive the plan that made them.
+/// `plan` is null when there is no active plan, and `message` then says why and
+/// how one is made or published. The calendar block is present either way,
+/// because prescriptions outlive the plan that made them.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct GetTrainingPlanResult {
     /// The active plan, or null when there is none.
     pub plan: Option<TrainingPlan>,
     /// Whose plan this is — an agent may be reading a consenting athlete's.
     pub athlete: Option<String>,
-    /// Present only when there is no plan: what to do instead.
+    /// Present only when there is no plan: why, and how one is made or published.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     /// The weeks, day by day, no day carrying the athlete's own editor
@@ -59,14 +59,14 @@ pub struct GetTrainingPlanResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weeks: Option<Vec<PlanWeek>>,
     /// How many stored weeks `weeks` leaves out: the ones already over and the
-    /// ones beyond next week. Absent when `weeks` holds every stored week; ask
-    /// again with `all_weeks` to read them.
+    /// ones beyond next week. Absent when `weeks` holds every stored week;
+    /// `all_weeks` returns them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weeks_omitted: Option<usize>,
     /// Present when fuelling amounts are withheld (`figures_withheld` says
     /// why): no day in `weeks` carries `fueling` rates, `dates` names the days
     /// whose stored rates were withheld, and a save carrying `fueling` is
-    /// refused. Describe fuelling in words.
+    /// refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fueling_withheld: Option<WithheldFueling>,
     /// The agents that wrote this season: the one that laid it, and each one
@@ -75,9 +75,9 @@ pub struct GetTrainingPlanResult {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<PlanAuthorView>,
     // An outside transport never reads the Goal fact (carnet#1982).
-    /// Whether the goal the plan snapshotted has since expired, so the agent
-    /// re-confirms it rather than planning toward a race that moved. Absent
-    /// when there is no plan, and to an outside AI app.
+    /// Whether the goal the plan snapshotted has since expired: the race it
+    /// was planned toward may have moved. Absent when there is no plan, and
+    /// to an outside AI app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal_stale: Option<bool>,
     /// What Dravr has on the athlete's calendar provider.
@@ -234,8 +234,8 @@ impl PublishTrainingPlanResult {
 ///
 /// The plan is the athlete's one season, shared by every agent they use, so
 /// the reply says who laid it and who wrote which weeks — and which of them
-/// is the agent reading it. An agent laying out a taper over a season another
-/// agent laid reads here that the outline is not its to re-lay.
+/// is the agent reading it, so an outline another agent laid is marked as
+/// not the reader's.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct PlanAuthorView {
     /// The agent's id, as the outline and weeks record it.
@@ -251,8 +251,7 @@ pub struct PlanAuthorView {
 /// What the readiness and compliance rails say about the plan as it stands.
 ///
 /// Both rails have measured every save since they shipped and reported into
-/// a log line no agent reads. This is the same verdict, handed to the agent
-/// that has to act on it.
+/// a log line no agent reads. This is the same verdict, in the answer.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct PlanStateBlock {
     /// The readiness level the athlete's signals clear: `p0` block, `p1`
@@ -260,9 +259,9 @@ pub struct PlanStateBlock {
     /// flavour, since the ladder is per-flavour data.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readiness: Option<ReadinessLevel>,
-    /// The alert labels the athlete's series raised, from the taxonomy the
-    /// agent bodies already describe. Empty means none raised, which covers
-    /// both measured-and-fine and not-measurable.
+    /// The alert labels the athlete's series raised, from the alert
+    /// taxonomy. Empty means none raised, which covers both measured-and-fine
+    /// and not-measurable.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub alerts: BTreeSet<TrainingAlert>,
     /// Per week, what the readiness level no longer allows.
@@ -281,8 +280,8 @@ pub struct PlanStateBlock {
     /// Present when the reader is the athlete's human coach and the athlete
     /// has not granted them their wellness: no sleep, HRV or resting heart
     /// rate was read, so `readiness` and `alerts` come from training load
-    /// alone and no recovery alert can be raised. Say so; never call the
-    /// athlete rested or recovered from this block.
+    /// alone and no recovery alert can be raised. This block says nothing
+    /// about whether the athlete is rested or recovered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_unread: Option<String>,
 }
@@ -391,18 +390,18 @@ pub struct CrowdedWeek {
 ///
 /// The compliance rail has measured every saved week since it shipped and
 /// reported into a log line no agent reads; the readiness rail the same. This
-/// is the half that reaches the turn: the agent sees what the platform
-/// measured on the save it just made, and can say so before the athlete acts
-/// on a week that crowds its hard days or opens well above their recent load.
+/// is the half that reaches the turn: what the platform measured on the save
+/// it just made, before the athlete acts on a week that crowds its hard days
+/// or opens well above their recent load.
 ///
 /// Only the two checks the ledger calls safety-shaped travel here. Time in
 /// zone, volume against target and template parameter ranges are coaching
 /// judgements the agent already owns, and a platform that volunteered those
 /// would be second-guessing the plan rather than flagging a risk.
 ///
-/// Structured, never prose. What the athlete is told is the agent's to write:
-/// the framing rules on load ratios are CI-enforced and live in the prompt,
-/// so a sentence composed here would be a second place they could be broken.
+/// Structured, never prose: the framing rules on load ratios are CI-enforced
+/// and live in the prompt, so a sentence composed here would be a second
+/// place they could be broken.
 ///
 /// Absent when both checks read within, unmeasured, or had nothing to measure
 /// — which is the common case and costs the turn nothing.
@@ -443,11 +442,9 @@ impl PlanSafetyReport {
 ///
 /// It sits beside `safety`: each templated session measured against its
 /// family's evidence envelope. In Dravr's chat the platform shows every
-/// finding and relabel under your reply in its own sentences, so do not
-/// restate them there; explain or disagree with one only when asked. Where a
-/// client shows the athlete only your words, relay them yourself, as plain
-/// words about the work. A day with `not_generated` has no steps until you
-/// write them or shorten the day.
+/// finding and relabel under the reply, in its own sentences. A day with
+/// `not_generated` has no steps until steps are written for it or the day
+/// is shortened.
 ///
 /// Every finding warns; a relabel also names the purpose the session now
 /// trains, which is what compliance and readiness read for that day. Absent
@@ -477,14 +474,15 @@ pub struct DayEnvelopeNotice {
     /// What the check found.
     pub findings: Vec<EnvelopeFinding>,
     /// The athlete's anchor the day's targets are written on, with its
-    /// origin, day and confidence: name it with the finding ("against your
-    /// FTP of 285 W from intervals.icu"), as a range or an estimate when its
-    /// confidence is low. Absent when the targets name no anchor the athlete
-    /// holds.
+    /// origin, day and confidence (the FTP of 285 W from intervals.icu a
+    /// finding is measured against); a low-confidence anchor stands for a
+    /// range or an estimate. Absent when the targets name no anchor the
+    /// athlete holds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor: Option<TargetAnchor>,
     /// Why the save could not build the day's steps from its preset; the day
-    /// carries no steps until the agent writes them or shortens the day.
+    /// carries no steps until steps are written for it or the day is
+    /// shortened.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_generated: Option<String>,
 }
@@ -572,7 +570,7 @@ pub struct SaveTrainingPlanResult {
     pub plan_id: String,
     /// Whose plan it is.
     pub athlete: Option<String>,
-    /// The goal race, as name and date, for the reply to quote back.
+    /// The goal race, as name and date.
     pub goal_race: String,
     /// The plan this one superseded, when it replaced an active plan.
     pub superseded_plan_id: Option<String>,
@@ -590,7 +588,7 @@ pub struct SaveTrainingPlanResult {
     /// is then the draft's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub draft: bool,
-    /// What to tell the reader about the save: where a draft save went, or
+    /// A summary of the save for the reader: where a draft save went, or
     /// that the athlete's own save sent nothing to their calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -619,8 +617,8 @@ pub struct CalendarBlock {
     /// Whether the athlete holds a connection to `provider` now. False when
     /// none backs it: the block is then Dravr's record of past pushes, or a
     /// placeholder for an athlete who never connected a calendar, and
-    /// nothing is pushed there until one is connected. Never read `provider`
-    /// as the athlete's active calendar while this is false.
+    /// nothing is pushed there until one is connected. While this is false,
+    /// `provider` is not the athlete's active calendar.
     pub connected: bool,
     /// The live entries, always present — an empty list is a real answer and
     /// dropping the key would make "nothing pushed" indistinguishable from
@@ -631,12 +629,12 @@ pub struct CalendarBlock {
     /// Whether a push would change anything at all.
     pub stale: bool,
     /// Present only when `entries` is empty: what that emptiness does and
-    /// does not mean. A client without it reports "nothing on your calendar".
+    /// does not mean, since an empty list is not an empty calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
     /// Present only when someone other than the reader pushes this calendar:
     /// the athlete reads it through their human coach's link, so the coach
-    /// updates it and `push_training_plan` is not theirs to call.
+    /// updates it and the reader does not push it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pushed_by: Option<CalendarPusher>,
     /// Present only when the calendar the athlete chose for Dravr's pushes

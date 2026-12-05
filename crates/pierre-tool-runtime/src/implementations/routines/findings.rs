@@ -310,8 +310,8 @@ fn left_out_note(left_out: u32) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Evidence {
-    /// The figures behind a finding are not stored with it: read the
-    /// athlete's training with the other tools, never state one from here.
+    /// The figures behind a finding are not stored with it, so this answer
+    /// carries none.
     NotStored,
 }
 
@@ -366,10 +366,10 @@ pub struct RoutineFindingsResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub findings: Option<Vec<RoutineFinding>>,
     /// For a human coach: how many athletes these findings do not cover, at
-    /// most. Never infer who or why. Absent for anyone else.
+    /// most, without who or why. Absent for anyone else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_out: Option<u32>,
-    /// What to say about `left_out`; present when it is above zero.
+    /// An explanation of `left_out`; present when it is above zero.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// The figures behind a run or a finding are not stored with it.

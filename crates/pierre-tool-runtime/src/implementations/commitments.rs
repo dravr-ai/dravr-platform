@@ -72,8 +72,8 @@ pub struct CommitmentCreateResult {
     /// RFC 3339 timestamp the window closes at.
     pub window_end: String,
     /// Whether an open commitment already covered this. A duplicate is
-    /// dropped rather than stacked, so the agent can say "already noted"
-    /// instead of promising a second check. Always the inverse of `recorded`;
+    /// dropped rather than stacked: it is already noted, and no second check
+    /// is scheduled. Always the inverse of `recorded`;
     /// both are on the wire because they answer different questions.
     pub duplicate_of_open_commitment: bool,
 }

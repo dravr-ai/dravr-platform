@@ -20,7 +20,7 @@ use super::{Pillar, SportAnchor, UserPhysiologicalProfile};
 /// the per-user OKF bundle needs to render, plus a computed freshness flag.
 /// `kind` and `source` are carried as their stable string slugs to keep this
 /// type free of a `pierre-memory` dependency. The `object` field is
-/// user-authored free text and must be treated as untrusted at render time.
+/// user-authored free text, untrusted at render time.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DossierFact {
     /// `FactKind` slug (e.g. `goal`, `injury`, `north_star`, `medical`).
@@ -82,7 +82,7 @@ pub struct Dossier {
     /// Per-sport anchors stored beside the profile, each with the range it
     /// stands for, kind, origin, day, method and confidence (carnet#1496).
     /// Read only beside a profile the caller may see; empty when none is
-    /// stored. Quote a low-confidence one as a range or an estimate.
+    /// stored. A low-confidence one stands for a range or an estimate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sport_anchors: Vec<SportAnchor>,
 
@@ -119,8 +119,8 @@ pub struct Dossier {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub north_star: Vec<DossierFact>,
 
-    /// Medical / PAR-Q flags the agent must heed. Gated separately from pillar
-    /// facts so raw medical detail can be withheld per privacy policy.
+    /// Medical / PAR-Q flags on file. Gated separately from pillar facts so
+    /// raw medical detail can be withheld per privacy policy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub medical: Vec<DossierFact>,
 }

@@ -92,7 +92,7 @@ pub struct GroupMemberPlanStatus {
     pub season_end: Option<String>,
     /// The phase the athlete is in today, when one covers it.
     pub current_phase: Option<String>,
-    /// Where their coach reads the plan, changes it, or builds one: relay it.
+    /// Where their coach reads the plan, changes it, or builds one.
     pub where_to_read: String,
 }
 

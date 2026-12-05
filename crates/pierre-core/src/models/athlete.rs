@@ -112,8 +112,7 @@ pub struct Stats {
     /// history behind it is complete
     pub coverage: Coverage,
     /// Current calendar-year totals. `None` means no year-to-date breakdown
-    /// was computed (consumers must not treat the `total_*` fields as
-    /// annual).
+    /// was computed (the `total_*` fields are not annual totals).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub year_to_date: Option<PeriodTotals>,
 }

@@ -170,7 +170,7 @@ pub struct SleepHighlights {
 pub struct SleepTrendsResult {
     /// The averages and their direction.
     pub trends: SleepTrendSummary,
-    /// The extremes, for an agent to ask about.
+    /// The extremes of the window.
     pub highlights: SleepHighlights,
     /// Plain-language readings of the window.
     pub insights: Vec<String>,

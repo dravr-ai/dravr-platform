@@ -90,8 +90,8 @@ pub struct HeartRatesUsed {
 ///
 /// Deliberately does not save. Each number comes off a published equation
 /// fitted on a field test, or Daniels' curves read on a race, and an athlete
-/// should confirm it before it starts shaping their zones — which is what
-/// `to_store` says to do. A `VO2max` and a VDOT are different numbers, and
+/// confirms it before it starts shaping their zones — `to_store` names what
+/// would be stored. A `VO2max` and a VDOT are different numbers, and
 /// each is reported under its own name.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct EstimateVo2maxResult {
@@ -106,9 +106,9 @@ pub struct EstimateVo2maxResult {
     pub vdot: Option<f64>,
     /// The equations used, named so the numbers are auditable.
     pub formula: String,
-    /// What the athlete should know before trusting the numbers: an estimate
-    /// outside the human range (with the inputs to recheck), a race outside
-    /// the distances Daniels' tables cover.
+    /// Caveats on the numbers: an estimate outside the human range (with the
+    /// inputs to recheck), a race outside the distances Daniels' tables
+    /// cover.
     pub warnings: Vec<String>,
     /// `swain_vo2_reserve`: the maximum and resting heart rate used, and
     /// where each came from.

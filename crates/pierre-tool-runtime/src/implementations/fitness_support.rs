@@ -201,7 +201,7 @@ pub struct DataSufficiency {
     pub activity_type_breakdown: Vec<ActivityTypeBreakdown>,
     /// Whether data is sufficient for the requested analysis type
     pub has_sufficient_data: bool,
-    /// Human-readable recommendation for LLM
+    /// Human-readable recommendation
     pub recommendation: String,
 }
 
@@ -215,21 +215,20 @@ pub struct ActivityRetrievalContext {
     pub date_range: DateRange,
     /// Assessment of data sufficiency
     pub data_sufficiency: DataSufficiency,
-    /// Actionable advice for the LLM when the requested payload shape
-    /// has trade-offs it should be aware of.
+    /// A note on the payload's shape when it has trade-offs.
     ///
     /// Populated when the response is summary-mode: the last 14 days carry
-    /// full detail and older rows only scalar fields. The sentence tells
-    /// the LLM what each row carries and how to read an older row's
-    /// detail. `None` when every row is detailed.
+    /// full detail and older rows only scalar fields. The sentence states
+    /// what each row carries and how an older row's detail is read. `None`
+    /// when every row is detailed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub advice: Option<String>,
     /// Fragment-deduplication summary when overlapping recordings of the same
     /// workout were detected. `None` when the activity slice contained no
-    /// fragment groups — most queries land here. When `Some`, the LLM MUST
-    /// report `session_count` to the user, not `raw_count`: the raw rows
-    /// include Garmin auto-splits, dual-device captures, and Strava
-    /// re-uploads that describe the same physical workout.
+    /// fragment groups — most queries land here. When `Some`, `session_count`
+    /// is the number of distinct sessions; `raw_count` also counts Garmin
+    /// auto-splits, dual-device captures, and Strava re-uploads that describe
+    /// the same physical workout.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fragment_dedup: Option<FragmentDedupSummary>,
 }

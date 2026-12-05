@@ -28,11 +28,11 @@ use crate::implementations::nutrition_gate::FiguresWithheld;
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RecommendationsResult {
     /// Which mode produced this: `training_plan`, `recovery`, `intensity`,
-    /// `goal_specific`, `nutrition` or `comprehensive`. Read this first — it
-    /// says which of the optional blocks below to expect. A sampled answer
-    /// echoes back whatever mode was asked for.
+    /// `goal_specific`, `nutrition` or `comprehensive`. It determines which of
+    /// the optional blocks below are present. A sampled answer carries
+    /// whatever mode was asked for.
     pub recommendation_type: String,
-    /// `high`, `medium` or `low`. How much the athlete should act on this.
+    /// `high`, `medium` or `low`: how much the recommendation weighs.
     pub priority: String,
     /// Why these recommendations, in the athlete's terms.
     pub reasoning: String,

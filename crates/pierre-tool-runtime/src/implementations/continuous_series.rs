@@ -112,7 +112,7 @@ pub struct HeartRateSeriesResult {
     /// One series per data source holding data in the range; sources are
     /// never merged.
     pub sources: Vec<SourceSeries>,
-    /// The attribution these readings must be shown and quoted with: the
+    /// The source these readings are attributed to: the
     /// athlete's Garmin device (`Garmin Forerunner 965`) when an intervals.icu
     /// series is among them and the athlete's intervals.icu activities were
     /// recorded on it (carnet#521); absent otherwise.

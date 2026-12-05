@@ -181,7 +181,7 @@ pub const PROVIDER_FIGURES_NOTE: &str = "The provider's own figures, read live. 
 pub struct ProviderActivityContext {
     /// The provider, as the athlete knows it (`Strava`).
     pub source: String,
-    /// How to quote the block ([`PROVIDER_FIGURES_NOTE`]).
+    /// Whose figures these are and how they were read ([`PROVIDER_FIGURES_NOTE`]).
     pub note: String,
     /// The provider's heart rate zones with the time the activity spent in
     /// each.
@@ -211,7 +211,7 @@ pub struct ProviderActivityContext {
 pub struct ProviderAthleteContext {
     /// The provider, as the athlete knows it (`Strava`).
     pub source: String,
-    /// How to quote the block ([`PROVIDER_FIGURES_NOTE`]).
+    /// Whose figures these are and how they were read ([`PROVIDER_FIGURES_NOTE`]).
     pub note: String,
     /// The body weight the provider holds, kilograms.
     #[serde(default, skip_serializing_if = "Option::is_none")]

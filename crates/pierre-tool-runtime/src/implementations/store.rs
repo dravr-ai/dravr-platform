@@ -165,7 +165,7 @@ pub struct InstallAgentFromStoreResult {
     /// catalogue agent itself (its own id and handle) for a system agent, or
     /// the athlete's copy of another tenant's published agent.
     pub agent: StoreAgentEntry,
-    /// What to tell the athlete, already written for them.
+    /// A ready-written summary of the install for the athlete.
     pub message: String,
 }
 

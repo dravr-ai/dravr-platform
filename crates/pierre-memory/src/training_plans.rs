@@ -440,7 +440,7 @@ pub struct DayEnvelope {
     pub findings: Vec<EnvelopeFinding>,
     /// Why the save could not build the day's steps from its preset, when it
     /// could not: the generated session left the bounds a written one keeps.
-    /// The day then carries no steps and the agent is told so.
+    /// The day then carries no steps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_generated: Option<String>,
     /// The athlete's anchor the day's targets are written on, as it stood

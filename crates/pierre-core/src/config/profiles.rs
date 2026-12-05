@@ -54,7 +54,7 @@ pub enum ConfigProfile {
     Medical {
         /// Maximum allowed intensity (0.0-1.0)
         max_intensity: f64,
-        /// Use conservative thresholds
+        /// Whether conservative thresholds apply
         conservative_thresholds: bool,
         /// Additional safety margin
         safety_margin: f64,

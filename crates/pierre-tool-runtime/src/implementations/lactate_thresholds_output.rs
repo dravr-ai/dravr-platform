@@ -42,8 +42,8 @@ pub struct LactateThresholdsResult {
     /// What the athlete's profile already holds, so the reply can be compared
     /// against it rather than silently replacing it.
     pub stored_profile: StoredThresholds,
-    /// How to talk about these numbers. Carried on the payload because a
-    /// client that drops it will report 4.0 mmol/L as the threshold.
+    /// What these numbers are and are not: the constructs do not coincide,
+    /// and 4.0 mmol/L is a convention, not the athlete's threshold.
     pub framing: String,
     /// Set when an LT2 did not come out above LT1, which no graded test
     /// should produce. Explicitly null when they ordered correctly — a
@@ -130,8 +130,8 @@ pub struct CurveFit {
     pub model: String,
     /// `c0` through `c3`, in that order.
     pub coefficients: Vec<f64>,
-    /// How much of the variance the fit explains. A low value is the signal
-    /// that the located points should not be trusted.
+    /// How much of the variance the fit explains. A low value means the
+    /// located points are unreliable.
     pub r_squared: f64,
 }
 
@@ -141,7 +141,7 @@ pub struct LactatePowerZones {
     /// Always `lt2_modified_dmax` — named so a client cannot mistake these
     /// for zones anchored on a different construct.
     pub anchor: String,
-    /// Whether zones were derived. Read this before `zones`.
+    /// Whether zones were derived; `zones` is absent when they were not.
     pub available: bool,
     /// Why not: the stages were paces, or the anchor could not be located.
     #[serde(default, skip_serializing_if = "Option::is_none")]

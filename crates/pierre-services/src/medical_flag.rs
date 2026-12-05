@@ -59,7 +59,7 @@ pub enum FigureAuthority {
 /// Present means the answer carries no amount to eat or drink: no energy,
 /// macronutrient, fluid, sodium or caffeine intake. What a finished session
 /// cost (its calories burned) still describes the session and is not an
-/// intake. Relay `note` rather than supplying a number of your own.
+/// intake. `note` explains, in plain words, why no amount is given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FiguresWithheld {
     /// `medical_flag`: a medical / PAR-Q flag is on file.
@@ -67,7 +67,7 @@ pub struct FiguresWithheld {
     pub reason: WithheldReason,
     /// `clinician`: who sets these amounts; `not_stated` outside Dravr's apps.
     pub set_by: FigureAuthority,
-    /// What to tell the athlete, in plain words.
+    /// A plain-words explanation for the athlete.
     pub note: String,
 }
 

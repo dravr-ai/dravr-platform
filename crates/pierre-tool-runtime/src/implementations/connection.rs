@@ -336,7 +336,7 @@ pub enum ConnectionStatusResult {
         connected: bool,
         /// Always `none`.
         backend: String,
-        /// What to ask for instead.
+        /// That the name is unknown, and the provider name it stands for.
         note: String,
     },
     /// No provider named, so every provider's state, keyed by name.

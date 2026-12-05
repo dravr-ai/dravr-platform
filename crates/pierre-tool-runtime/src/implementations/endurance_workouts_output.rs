@@ -29,7 +29,7 @@ use uuid::Uuid;
 pub struct TemplateFit {
     /// Which training phases the session belongs in.
     pub phases: Vec<PhaseKind>,
-    /// The readiness band below which it should not be prescribed.
+    /// The lowest readiness band it is prescribed at.
     pub readiness_min: ReadinessLevel,
     /// How many times a week it can be repeated.
     pub max_per_week: u8,
@@ -99,10 +99,10 @@ pub struct PresetSummary {
 /// Every template in the bank authors this and nothing read it, so an agent
 /// writing week 2 of a fortnight invented the step — a rep here, a longer
 /// interval there — with no source of truth to invent it from. The levers are
-/// ordered: pull the first before the second.
+/// ordered: the first moves before the second.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct TemplateProgression {
-    /// The levers to pull, in the order the bank says to pull them.
+    /// The levers, in the bank's order.
     pub order: Vec<ProgressionLever>,
     /// How many levers may move in a single week.
     pub max_weekly_step: u8,
@@ -112,10 +112,9 @@ pub struct TemplateProgression {
 ///
 /// Untagged, and the arms are NOT distinguishable from a row alone: the full
 /// template carries `fit` and `is_compiled_in` too, so a summary's keys are a
-/// subset of a full row's and a full row validates against both arms. Read
-/// `filters.detail` on the parent, which always says which detail level was
-/// served. Stated here because the obvious reading — that a row's own keys
-/// tell you — is wrong.
+/// subset of a full row's and a full row validates against both arms.
+/// `filters.detail` on the parent always says which detail level was
+/// served; a row's own keys do not.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum WorkoutTemplateRow {

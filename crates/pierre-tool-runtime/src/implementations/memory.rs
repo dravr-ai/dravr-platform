@@ -71,9 +71,8 @@ pub struct RememberFactResult {
     /// Extractor confidence, 0.0 to 1.0.
     pub confidence: f32,
     /// `approved` when the athlete's latest message says it in these words,
-    /// and the agent reads it from now on. `draft` otherwise: it waits for the
-    /// athlete to keep it on their Memory screen, so say it was noted for them
-    /// to confirm, not that it is remembered.
+    /// and the agent reads it from now on. `draft` otherwise: noted, and not
+    /// remembered until the athlete keeps it on their Memory screen.
     pub status: String,
 }
 

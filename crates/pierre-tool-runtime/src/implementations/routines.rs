@@ -325,8 +325,7 @@ pub struct ListRoutinesResult {
     pub active_custom: u32,
     /// The most that may be active at once.
     pub max_active_custom: u32,
-    /// How a routine is added or changed: only inside Dravr. Relay it when
-    /// the person asks for either.
+    /// How a routine is added or changed: only inside Dravr.
     pub how_to_create: String,
 }
 

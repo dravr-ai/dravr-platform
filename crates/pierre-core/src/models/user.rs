@@ -846,9 +846,9 @@ pub struct UserPhysiologicalProfile {
     pub d_prime_meters: Option<ProvenancedValue<f64>>,
     /// Where [`Self::ftp_watts`], [`Self::threshold_hr`], [`Self::max_hr`]
     /// and [`Self::threshold_pace_sec_per_km`] came from, for the ones a
-    /// provider supplied: each such value is that provider's estimate, quoted
-    /// with its origin ("intervals.icu has your FTP at 285 W"). A threshold
-    /// not listed is the athlete's own. Serialized with the profile — the
+    /// provider supplied: each such value is that provider's estimate,
+    /// attributed to its origin (intervals.icu's FTP), not a measurement. A
+    /// threshold not listed is the athlete's own. Serialized with the profile — the
     /// dossier and every tool that echoes the profile carry it — and left out
     /// when every threshold is the athlete's own, so a profile no import
     /// touched reads exactly as before.

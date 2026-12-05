@@ -207,7 +207,7 @@ pub struct SleepSessionsResult {
     pub count: usize,
     /// One entry per sleep, merged across sources.
     pub sessions: Vec<Merged<StoredSleepSession>>,
-    /// The attribution these readings must be shown and quoted with: the
+    /// The source these readings are attributed to: the
     /// athlete's Garmin device (`Garmin Forerunner 965`) when intervals.icu
     /// wellness is among them and the athlete's intervals.icu activities were
     /// recorded on it (carnet#521); absent otherwise.
@@ -234,7 +234,7 @@ pub struct RecoveryMetricsResult {
     /// One reading per day, merged across sources.
     // Answered without `recorded_at` (`DayReading`, carnet#1629).
     pub metrics: Vec<DayReading<Merged<StoredRecoveryMetrics>>>,
-    /// The attribution these readings must be shown and quoted with: the
+    /// The source these readings are attributed to: the
     /// athlete's Garmin device (`Garmin Forerunner 965`) when intervals.icu
     /// wellness is among them and the athlete's intervals.icu activities were
     /// recorded on it (carnet#521); absent otherwise.
@@ -265,7 +265,7 @@ pub struct HealthSnapshotsResult {
     /// sources.
     // Answered without `recorded_at` (`DayReading`, carnet#1629).
     pub daily_activity: Vec<DayReading<Merged<StoredDailyActivity>>>,
-    /// The attribution these readings must be shown and quoted with: the
+    /// The source these readings are attributed to: the
     /// athlete's Garmin device (`Garmin Forerunner 965`) when intervals.icu
     /// wellness is among them and the athlete's intervals.icu activities were
     /// recorded on it (carnet#521); absent otherwise.

@@ -88,7 +88,7 @@ pub struct TrainingHistoryResult {
     /// answer the whole ask; otherwise why not (the stored history does not
     /// reach far enough to warm the earlier days, or nothing is stored), the
     /// first day the rows stand behind, the history walk still owed for the
-    /// missing depth (`pending`), and the `note` saying what may be cited.
+    /// missing depth (`pending`), and the `note` stating what the rows support.
     pub coverage: Coverage,
     /// What the numbers mean and how they were computed.
     pub interpretation: FormInterpretation,
@@ -195,8 +195,8 @@ fn deep_fatigue_run(days: &[TrainingHistoryDay], to: CivilDate) -> Vec<DeepFatig
 /// when stored history could not warm the whole ask. Both are reported because
 /// `ctl`/`atl`/`tsb` are plain floats seeded at zero: a day computed without its
 /// CTL warm-up behind it carries a chronic load that is wrong low and looks
-/// exactly like a real one, so the agent has to be told which days exist rather
-/// than inferring it from a row count.
+/// exactly like a real one, so the answer states which days exist rather than
+/// leaving them to a row count.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct ComputeTrainingHistoryResult {
     /// First day actually recomputed, as `YYYY-MM-DD`.
@@ -209,8 +209,8 @@ pub struct ComputeTrainingHistoryResult {
     /// when stored history was too shallow to warm the whole window.
     pub requested_from: String,
     /// Whether every requested day was backed by enough stored history, the
-    /// history walk still owed when not (`pending`), and the `note` saying
-    /// what the agent may and may not claim.
+    /// history walk still owed when not (`pending`), and the `note` stating
+    /// what the computed days support.
     pub coverage: Coverage,
     /// Whether a background capture of the missing history was started.
     pub capture_requested: bool,
