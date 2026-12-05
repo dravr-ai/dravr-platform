@@ -139,6 +139,19 @@ pub trait PlatformPostClaimRepository: Send + Sync {
         user_id: Uuid,
         since: Timestamp,
     ) -> AppResult<u32>;
+
+    /// The purpose of every claim taken for the athlete at or after `since`
+    /// and before `until`, posted or not.
+    ///
+    /// What the landing reaction reads to see whether a post that could have
+    /// read the workout is running or has just run (carnet#1998).
+    async fn platform_post_purposes_claimed_between(
+        &self,
+        tenant_id: TenantId,
+        user_id: Uuid,
+        since: Timestamp,
+        until: Timestamp,
+    ) -> AppResult<Vec<String>>;
 }
 
 /// A claim that never posted, as [`PlatformPostClaimRepository::unposted_platform_posts`]
@@ -222,6 +235,12 @@ pub(crate) const PLATFORM_POSTS_LANDED_SINCE_SQL: &str = r"
             SELECT COUNT(*) FROM platform_post_claims
             WHERE tenant_id = $1 AND user_id = $2 AND posted_at_ms >= $3
               AND purpose <> $4
+            ";
+
+pub(crate) const PLATFORM_POST_PURPOSES_CLAIMED_BETWEEN_SQL: &str = r"
+            SELECT purpose FROM platform_post_claims
+            WHERE tenant_id = $1 AND user_id = $2
+              AND claimed_at_ms >= $3 AND claimed_at_ms < $4
             ";
 
 /// Emit the whole [`PlatformPostClaimRepository`] implementation for one
@@ -414,6 +433,25 @@ macro_rules! impl_platform_post_claim_repository {
                         AppError::database(format!("Failed to count the posts that landed: {e}"))
                     })?;
                 Ok(u32::try_from(landed).unwrap_or(u32::MAX))
+            }
+
+            async fn platform_post_purposes_claimed_between(
+                &self,
+                tenant_id: TenantId,
+                user_id: Uuid,
+                since: Timestamp,
+                until: Timestamp,
+            ) -> AppResult<Vec<String>> {
+                sqlx::query_scalar(PLATFORM_POST_PURPOSES_CLAIMED_BETWEEN_SQL)
+                    .bind($ids::bind(tenant_id.as_uuid()))
+                    .bind($ids::bind(user_id))
+                    .bind(since.epoch_millis())
+                    .bind(until.epoch_millis())
+                    .fetch_all(self.pool())
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to list the recent post claims: {e}"))
+                    })
             }
         }
     };

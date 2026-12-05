@@ -1047,7 +1047,7 @@ async fn the_sixth_post_carries_the_card_after_five_unanswered() {
         (true, 1, Some(day(5, 7)), false),
         "bug: the offer made is not noted on its routine"
     );
-    // The card used none of the day's two posts.
+    // The card used none of the day's capped posts.
     let landed = desk
         .res()
         .common

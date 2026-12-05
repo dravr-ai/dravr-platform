@@ -664,6 +664,16 @@ mod tests {
         ) -> AppResult<u32> {
             panic!("test bug: a science note rides a reply, so no daily cap counts it")
         }
+
+        async fn platform_post_purposes_claimed_between(
+            &self,
+            _tenant_id: TenantId,
+            _user_id: Uuid,
+            _since: Timestamp,
+            _until: Timestamp,
+        ) -> AppResult<Vec<String>> {
+            panic!("test bug: a science note never asks what else was posted")
+        }
     }
 
     fn reader() -> Reader {

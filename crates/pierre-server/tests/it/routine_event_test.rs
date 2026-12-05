@@ -253,8 +253,8 @@ fn asked_of(voice: &RecordingPost, user_id: Uuid) -> Vec<Asked> {
 }
 
 /// A landing of `id` on strava: a workout of `sport` the athlete moved
-/// `minutes` in, started an hour before `now`, in a store that already held
-/// their data.
+/// `minutes` in, started an hour before `now` and found at `now`, in a store
+/// that already held their data.
 fn landed(id: &str, sport: SportType, minutes: i64, now: Timestamp) -> LandedSession {
     LandedSession {
         provider: "strava".to_owned(),
@@ -263,6 +263,7 @@ fn landed(id: &str, sport: SportType, minutes: i64, now: Timestamp) -> LandedSes
         sport,
         moving: Elapsed::minutes(minutes),
         first_in_store: false,
+        found: now,
     }
 }
 
@@ -480,7 +481,8 @@ async fn an_event_routine_past_the_daily_cap_is_held_and_the_reaction_still_post
     let now = noon_today();
     let claims = &desk.resources.common.repos.platform_post_claims;
     for post in 0..ATHLETE_DAILY_CAP {
-        // Two posts already landed this morning, under subjects of their own.
+        // A day's cap of posts already landed this morning, under subjects of
+        // their own.
         let subject = format!("earlier:{post}");
         let at = now - Elapsed::hours(3) + Elapsed::minutes(i64::from(post));
         let purpose = PostPurpose::Routine.as_str();
@@ -524,6 +526,145 @@ async fn an_event_routine_past_the_daily_cap_is_held_and_the_reaction_still_post
         Some(RunOutcome::Held),
         "bug: a held firing left no run for the list to show"
     );
+}
+
+/// A post of `purpose` claimed for the athlete at `at`, and marked posted
+/// there when `posted`: one still under way otherwise.
+async fn seed_post(
+    desk: &Desk,
+    (user_id, tenant_id): (Uuid, TenantId),
+    purpose: PostPurpose,
+    at: Timestamp,
+    posted: bool,
+) {
+    let claims = &desk.resources.common.repos.platform_post_claims;
+    let subject = format!("seeded:{}", at.epoch_millis());
+    let lease = claims
+        .claim_platform_post_once(tenant_id, user_id, purpose.as_str(), &subject, at, at)
+        .await
+        .unwrap()
+        .expect("bug: a fresh claim was refused");
+    if posted {
+        assert!(
+            claims
+                .mark_platform_post_posted(
+                    tenant_id,
+                    user_id,
+                    purpose.as_str(),
+                    &subject,
+                    &lease,
+                    at
+                )
+                .await
+                .unwrap(),
+            "bug: a fresh claim could not be marked posted"
+        );
+    }
+}
+
+/// carnet#1998: a post whose own fetch found the workout read it already,
+/// so the reaction is skipped rather than saying it again. On 2026-12-04 the
+/// check-in was claimed at 08:00:00, its fetch found the run at 08:00:03 and
+/// the reaction posted four seconds after the check-in. A post claimed after
+/// the workout was found covers it too, and a post still under way covers it
+/// just the same: the reaction can land while that turn runs.
+#[tokio::test]
+async fn a_post_that_read_the_workout_swallows_its_reaction() {
+    let desk = posting_desk().await;
+    let now = noon_today();
+    // Found 21 s before the landing runs, as Cloud Tasks delivered it.
+    let found = now - Elapsed::seconds(21);
+    for (claimed, posted) in [
+        (found - Elapsed::seconds(3), true),
+        (found - Elapsed::seconds(3), false),
+        (found + Elapsed::seconds(5), true),
+    ] {
+        let (user_id, tenant_id, _) = desk.athlete().await;
+        // Started an hour ago, 45 minutes moving: it ended a quarter of an hour ago.
+        let session = LandedSession {
+            found,
+            ..landed("covered", SportType::Run, 45, now)
+        };
+        seed_post(
+            &desk,
+            (user_id, tenant_id),
+            PostPurpose::CheckIn,
+            claimed,
+            posted,
+        )
+        .await;
+
+        let report = desk.engine.land(user_id, tenant_id, session, now).await;
+
+        assert_eq!(
+            report.reaction,
+            Landed::Skipped(SkipReason::Covered),
+            "bug: a check-in that read the run did not swallow its reaction (claimed {claimed}, posted: {posted})"
+        );
+        assert!(
+            desk.reaction_turns(user_id).is_empty(),
+            "bug: the covered reaction still ran a turn (claimed {claimed}, posted: {posted})"
+        );
+    }
+}
+
+/// carnet#1998: a post that could not read the workout leaves its reaction.
+/// One claimed minutes before the workout was found ran before it synced,
+/// one claimed before it ended ran while the athlete was still out, a science
+/// note rides a reply, and another workout's reaction is about that workout.
+#[tokio::test]
+async fn a_post_that_could_not_read_the_workout_leaves_its_reaction() {
+    let desk = posting_desk().await;
+    let now = noon_today();
+    // Each run started an hour ago and was found now; its moving minutes say
+    // when it ended.
+    for (moving, purpose, claimed, why) in [
+        // Ended thirteen minutes ago; the check-in ran before the watch synced.
+        (
+            47,
+            PostPurpose::CheckIn,
+            now - Elapsed::minutes(8),
+            "a check-in claimed after the run ended, but before it synced",
+        ),
+        // Ended five minutes ago.
+        (
+            55,
+            PostPurpose::CheckIn,
+            now - Elapsed::minutes(10),
+            "a check-in claimed before the run ended",
+        ),
+        (
+            20,
+            PostPurpose::ScienceNote,
+            now - Elapsed::seconds(24),
+            "a science note claimed moments ago",
+        ),
+        (
+            20,
+            PostPurpose::ActivityLanded,
+            now - Elapsed::seconds(24),
+            "another workout's reaction claimed moments ago",
+        ),
+    ] {
+        let (user_id, tenant_id, _) = desk.athlete().await;
+        seed_post(&desk, (user_id, tenant_id), purpose, claimed, true).await;
+
+        let report = desk
+            .engine
+            .land(
+                user_id,
+                tenant_id,
+                landed("late", SportType::Run, moving, now),
+                now,
+            )
+            .await;
+
+        assert!(
+            matches!(report.reaction, Landed::Posted(..)),
+            "bug: {why} swallowed the reaction: {:?}",
+            report.reaction
+        );
+    }
 }
 
 /// An athlete who wrote where the post would land ten minutes ago gets

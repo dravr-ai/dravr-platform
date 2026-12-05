@@ -228,6 +228,7 @@ impl BarrageLiveStore {
             held_before,
             &kept_around,
             &self.dedup,
+            Timestamp::now(),
         )
     }
 

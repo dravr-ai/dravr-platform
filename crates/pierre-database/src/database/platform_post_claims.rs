@@ -13,7 +13,8 @@ use crate::database::Database;
 use crate::repositories::platform_post_claims::{
     impl_platform_post_claim_repository, PlatformPostClaimRepository, UnpostedClaim,
     CLAIM_PLATFORM_POST_ONCE_SQL, CLAIM_PLATFORM_POST_SINCE_SQL, MARK_PLATFORM_POST_POSTED_SQL,
-    PLATFORM_POSTS_LANDED_SINCE_SQL, PLATFORM_POST_POSTED_AT_SQL, RELEASE_PLATFORM_POST_SQL,
+    PLATFORM_POSTS_LANDED_SINCE_SQL, PLATFORM_POST_POSTED_AT_SQL,
+    PLATFORM_POST_PURPOSES_CLAIMED_BETWEEN_SQL, RELEASE_PLATFORM_POST_SQL,
     UNPOSTED_PLATFORM_POSTS_SQL,
 };
 use crate::repositories::uuid_columns::TextUuid;

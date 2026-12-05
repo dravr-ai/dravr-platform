@@ -27,8 +27,10 @@
 //!    claimed this activity: the landing came twice, and the first one
 //!    decided the reaction. A routine that was held, withheld or had nothing
 //!    to report leaves the reaction to run under its own rules: no coach thread
-//!    sends the landing to the digest, a cadence of `off` holds it, quiet
-//!    hours and a conversation skip it, and the daily cap does not apply.
+//!    sends the landing to the digest, a cadence of `off` holds it, another
+//!    unprompted post that already covered the workout skips it
+//!    ([`activity_landed_post::covered`]), quiet hours and a conversation skip
+//!    it, and the daily cap does not apply.
 //!
 //! What the athlete's human coaches asked to be told (carnet#1906) is no part
 //! of that landing. It is a step of its own
@@ -74,8 +76,8 @@ use super::report::{
 use super::{HoldReason, RoutineEngine, WakeOutcome};
 use crate::mcp::resources::ServerContext;
 use crate::services::activity_landed_post::{
-    active_zone, cadence_is_off, landing_digest, run_landing, Landed, LandingGround, SkipReason,
-    LANDED_FRESH_FOR,
+    self, active_zone, cadence_is_off, landing_digest, run_landing, Landed, LandingGround,
+    SkipReason, LANDED_FRESH_FOR,
 };
 use crate::services::check_in_post::RoutinePoster;
 use crate::services::coach_routine::{run_coach_landing, CoachLanding};
@@ -684,6 +686,14 @@ impl RoutineEngine {
         }
         if cadence_is_off(resources, athlete).await {
             return Landed::Skipped(SkipReason::CadenceOff);
+        }
+        match activity_landed_post::covered(resources, athlete, landing.session, now).await {
+            Ok(false) => {}
+            Ok(true) => return Landed::Skipped(SkipReason::Covered),
+            Err(e) => {
+                warn!(error = %e, "Landing post: the athlete's recent posts are unreadable; nothing posted");
+                return Landed::Skipped(SkipReason::NothingAttempted);
+            }
         }
         self.gate_and_react(landing, athlete, ground, &routine)
             .await

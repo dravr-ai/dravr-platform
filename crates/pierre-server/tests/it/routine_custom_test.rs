@@ -269,7 +269,7 @@ async fn a_withheld_custom_routine_records_a_run_the_list_can_show() {
 
 /// "Warn me if my HRV drops" on a morning it did not: the turn answers the
 /// canonical sentence, nothing is posted, and the run says it ran and found
-/// nothing, without using one of the day's two posts.
+/// nothing, without using one of the day's capped posts.
 #[tokio::test]
 async fn a_routine_with_nothing_to_report_stays_silent_and_records_an_empty_run() {
     let fx = desk(RecordingPost::silent()).await;

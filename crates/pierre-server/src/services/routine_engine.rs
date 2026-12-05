@@ -148,7 +148,11 @@ pub const MAX_DEFERRALS: u32 = 3;
 /// The most unprompted posts an athlete receives in one local day, across
 /// every sender that posts through `PlatformPost`. The posts of a coach's
 /// routine an athlete's activity fired are not counted.
-pub const ATHLETE_DAILY_CAP: u32 = 2;
+///
+/// Three, so a check-in, a brief and one landing reaction fit a morning: the
+/// reaction is exempt from the cap but counts toward it, and at two it crowded
+/// out the brief its athlete had set up (carnet#1998).
+pub const ATHLETE_DAILY_CAP: u32 = 3;
 
 /// Why a firing was held: nothing was posted for this slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

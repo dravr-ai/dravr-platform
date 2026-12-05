@@ -57,6 +57,9 @@ pub struct LandedSession {
     pub moving: Elapsed,
     /// The store held nothing before this write: the athlete's first data.
     pub first_in_store: bool,
+    /// When the platform learned of the workout: the instant of the write
+    /// that landed it (carnet#1998).
+    pub found: Timestamp,
 }
 
 /// A [`LandedSession`] as the landing ledger carries it (carnet#1352).
@@ -77,6 +80,10 @@ pub struct LandingRecord {
     pub moving_ms: i64,
     /// The store held nothing before the write: the athlete's first data.
     pub first_in_store: bool,
+    /// When the write landed it, unix milliseconds. Absent from a record
+    /// written before carnet#1998.
+    #[serde(default)]
+    pub found_ms: Option<i64>,
 }
 
 impl From<&LandedSession> for LandingRecord {
@@ -88,6 +95,7 @@ impl From<&LandedSession> for LandingRecord {
             sport: session.sport.clone(),
             moving_ms: session.moving.num_milliseconds(),
             first_in_store: session.first_in_store,
+            found_ms: Some(session.found.epoch_millis()),
         }
     }
 }
@@ -102,6 +110,16 @@ impl TryFrom<LandingRecord> for LandedSession {
                 record.start_ms
             ))
         })?;
+        // A record written before it carried its found instant is read as
+        // found now: it runs within a lease of being recorded.
+        let found = match record.found_ms {
+            Some(found_ms) => Timestamp::from_epoch_millis(found_ms).map_err(|_| {
+                AppError::invalid_input(format!(
+                    "a landing record's found instant {found_ms} is not a time"
+                ))
+            })?,
+            None => Timestamp::now(),
+        };
         Ok(Self {
             provider: record.provider,
             activity_id: record.activity_id,
@@ -109,6 +127,7 @@ impl TryFrom<LandingRecord> for LandedSession {
             sport: record.sport,
             moving: Elapsed::milliseconds(record.moving_ms),
             first_in_store: record.first_in_store,
+            found,
         })
     }
 }
@@ -384,6 +403,9 @@ const STORED_START_DIGITS: u16 = 6;
 ///   holds no workout started at or before `held_before` lands. An id that
 ///   two providers share in the window counts as held — a session read keeps
 ///   the provider's own id — so that case fails closed.
+///
+/// `found` is the write's own instant, which the landing carries as when the
+/// platform learned of the workout (carnet#1998).
 #[must_use]
 pub fn landed_session(
     provider: &str,
@@ -392,6 +414,7 @@ pub fn landed_session(
     held_before: Option<Timestamp>,
     kept_around: &[Activity],
     dedup: &DedupConfig,
+    found: Timestamp,
 ) -> Option<LandedSession> {
     if !newer_session {
         return None;
@@ -447,6 +470,7 @@ pub fn landed_session(
         sport: landed.sport_type().clone(),
         moving: Elapsed::seconds(i64::try_from(moving_seconds).unwrap_or(i64::MAX)),
         first_in_store: held_before.is_none(),
+        found,
     })
 }
 
@@ -476,6 +500,7 @@ mod tests {
             sport: SportType::Run,
             moving: Elapsed::milliseconds(3_725_250),
             first_in_store: true,
+            found: Timestamp::from_epoch_millis(1_764_007_400_000).unwrap(),
         };
         let json = serde_json::to_string(&LandingRecord::from(&session)).unwrap();
         let record: LandingRecord = serde_json::from_str(&json).unwrap();
@@ -495,6 +520,7 @@ mod tests {
             sport: SportType::Ride,
             moving_ms: 0,
             first_in_store: false,
+            found_ms: None,
         };
         assert!(
             LandedSession::try_from(record).is_err(),
@@ -528,6 +554,7 @@ mod tests {
             held_before,
             &kept,
             &dedup(),
+            noon(),
         )
     }
 
@@ -541,6 +568,7 @@ mod tests {
             None,
             slice::from_ref(&first),
             &dedup(),
+            noon(),
         )
         .expect("bug: the first workout in an empty store must land");
         assert!(
@@ -653,6 +681,7 @@ mod tests {
                 sport: SportType::Ride,
                 moving: Elapsed::hours(1),
                 first_in_store: false,
+                found: noon(),
             }),
             "bug: a distinct ride after the newest held must land, named with its source"
         );

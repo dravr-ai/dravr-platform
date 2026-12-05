@@ -133,8 +133,55 @@ async fn a_firing_posts_once_the_conversation_is_quiet() {
     );
 }
 
-/// An athlete who already had their daily cap of unprompted posts — here two
-/// landing reactions before breakfast — gets no check-in that day.
+/// carnet#1998: a routine's post and a landing reaction before the slot
+/// leave the day room for the check-in. On 2026-12-04 a check-in and the
+/// reaction to the run it read filled a cap of two, and the brief its
+/// athlete had set up was held.
+#[tokio::test]
+async fn two_posts_before_breakfast_leave_the_routine_room() {
+    let fx = fixture(RecordingPost::posting(true)).await;
+    let (user_id, tenant_id) = athlete(&fx, Some(CheckInCadence::Daily), None).await;
+    let claims = &fx.resources.common.repos.platform_post_claims;
+    for (purpose, minute) in [(PostPurpose::Routine, 0), (PostPurpose::ActivityLanded, 1)] {
+        let landed = at(0, 6, minute);
+        let lease = claims
+            .claim_platform_post_once(
+                tenant_id,
+                user_id,
+                purpose.as_str(),
+                "earlier",
+                landed,
+                landed,
+            )
+            .await
+            .unwrap()
+            .expect("a fresh claim");
+        assert!(
+            claims
+                .mark_platform_post_posted(
+                    tenant_id,
+                    user_id,
+                    purpose.as_str(),
+                    "earlier",
+                    &lease,
+                    landed,
+                )
+                .await
+                .unwrap(),
+            "bug: a fresh claim could not be marked posted"
+        );
+    }
+
+    let delivered = fx.run(at(0, 0, 0), at(0, 9, 0)).await;
+
+    assert!(
+        matches!(delivered[0].1, WakeOutcome::Posted(_)),
+        "bug: two posts before breakfast held the day's routine: {delivered:?}"
+    );
+}
+
+/// An athlete who already had their daily cap of unprompted posts — here a
+/// landing reaction for each ride before breakfast — gets no check-in that day.
 #[tokio::test]
 async fn the_daily_cap_holds_a_routine_past_it() {
     let fx = fixture(RecordingPost::posting(true)).await;

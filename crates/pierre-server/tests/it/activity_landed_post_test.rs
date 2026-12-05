@@ -143,7 +143,7 @@ fn ride(id: &str, provider: &str, start: Timestamp) -> Activity {
 }
 
 /// A landing of `id` under `provider` that started at `start`, in a store
-/// that already held the athlete's data.
+/// that already held the athlete's data, found as the hour's ride ended.
 fn landed(id: &str, provider: &str, start: Timestamp) -> LandedSession {
     LandedSession {
         provider: provider.to_owned(),
@@ -152,6 +152,7 @@ fn landed(id: &str, provider: &str, start: Timestamp) -> LandedSession {
         sport: SportType::Ride,
         moving: Elapsed::hours(1),
         first_in_store: false,
+        found: start + Elapsed::hours(1),
     }
 }
 

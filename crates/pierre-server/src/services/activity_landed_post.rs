@@ -31,15 +31,16 @@
 //!    replaces the reaction.
 //! 4. Their check-in cadence is not `off` (never chosen posts,
 //!    [`cadence_is_off`]).
-//! 5. Their quiet hours for coach notifications do not cover the moment, and
+//! 5. No other unprompted post covered the workout already ([`covered`]).
+//! 6. Their quiet hours for coach notifications do not cover the moment, and
 //!    they did not write to the coach lately in the thread or the DM the post
 //!    could land in. Either skips the landing; nothing is deferred.
 //!
 //! ## What [`run_landing`] does
 //!
-//! 6. `activity_landed.frequency` and `.digest` are read for the athlete,
+//! 7. `activity_landed.frequency` and `.digest` are read for the athlete,
 //!    user → tenant → system-wide → default, once per landing.
-//! 7. The claim: under `per_day` the day's one row, under `per_ride` one row
+//! 8. The claim: under `per_day` the day's one row, under `per_ride` one row
 //!    per `<provider>:<activity_id>`. Neither is held by the daily cap; a
 //!    stored post counts toward it for every other sender.
 //!
@@ -58,6 +59,7 @@ use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_chat_pipeline::hooks::{ReplyAdmission, StoredAs, ToolOffer};
 use pierre_config::activity_landed::{LandingDigest, LandingFrequency, DIGEST_KEY, FREQUENCY_KEY};
 use pierre_contremaitre::messaging_strings::KEY_PLATFORM_POST_ACTIVITY_LANDED_PROMPT;
+use pierre_core::errors::AppResult;
 use pierre_core::models::{CheckInCadence, PostPurpose, UserStatus};
 use pierre_runtime_context::{AdminConfigLookup, ConfigLookupScope};
 use pierre_services::live_activities::LandedSession;
@@ -126,6 +128,8 @@ pub enum SkipReason {
     Superseded,
     /// The reaction's own routine is paused.
     Paused,
+    /// Another unprompted post read the workout already (carnet#1998).
+    Covered,
 }
 
 impl SkipReason {
@@ -143,6 +147,7 @@ impl SkipReason {
             Self::NothingAttempted => "nothing_attempted",
             Self::Superseded => "superseded",
             Self::Paused => "paused",
+            Self::Covered => "covered",
         }
     }
 
@@ -405,6 +410,61 @@ pub(crate) async fn cadence_is_off(resources: &ServerContext, athlete: PostAthle
             true
         }
     }
+}
+
+/// The purposes of the posts that can cover a workout: a check-in, a
+/// routine's post or the first-sync post, each of which reads the athlete's
+/// recent activities. A science note rides a reply, a held post's record is
+/// no post of its own, and another workout's reaction is about that workout.
+const COVERING_POSTS: [PostPurpose; 3] = [
+    PostPurpose::CheckIn,
+    PostPurpose::Routine,
+    PostPurpose::FirstSync,
+];
+
+/// How long before the workout was found a covering post may have been
+/// claimed: a post's turn fetches the athlete's activities in its first
+/// seconds, which is how its own fetch can be the one that finds the workout.
+const FOUND_BY_ITS_FETCH: Elapsed = Elapsed::minutes(2);
+
+/// Whether an unprompted post already covers `session`'s workout
+/// (carnet#1998).
+///
+/// That is one claimed after the workout ended, and no earlier than
+/// [`FOUND_BY_ITS_FETCH`] before the workout was found, posted or still
+/// under way. Its turn read the athlete's activities with the workout in
+/// them, so it said what the reaction would: the check-in whose own fetch
+/// found the morning run three seconds after it was claimed, on 2026-12-04,
+/// is the case it was written for.
+///
+/// - A post claimed minutes before the workout was found ran before it
+///   synced, so a run that syncs late still gets its reaction.
+/// - The window closes just before `now`, the landing's own instant: a
+///   routine this landing fired claims at that instant, and what it did is
+///   for `Superseded` to read.
+/// - A claim cannot tell a turn still running from one that ended withheld or
+///   silent, so such a post swallows the reaction all the same.
+///
+/// # Errors
+///
+/// A database error when the athlete's recent claims cannot be read.
+pub(crate) async fn covered(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+    session: &LandedSession,
+    now: Timestamp,
+) -> AppResult<bool> {
+    let ended = session.start + session.moving;
+    let since = ended.max(session.found - FOUND_BY_ITS_FETCH);
+    let purposes = resources
+        .common
+        .repos
+        .platform_post_claims
+        .platform_post_purposes_claimed_between(athlete.tenant_id, athlete.user_id, since, now)
+        .await?;
+    Ok(purposes
+        .iter()
+        .any(|purpose| COVERING_POSTS.iter().any(|post| post.as_str() == purpose)))
 }
 
 /// Take the landing's claim under `frequency`: the day's one row, retaken

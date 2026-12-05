@@ -105,7 +105,8 @@ fn ride_from(provider: &str, id: &str, now: Timestamp) -> Activity {
     .build()
 }
 
-/// The landing of `activity`, in a store that already held data.
+/// The landing of `activity`, in a store that already held data, found an
+/// hour after it started: the clock its rides are built on.
 fn landing_of(activity: &Activity) -> LandedSession {
     LandedSession {
         provider: activity.provider().to_owned(),
@@ -114,6 +115,7 @@ fn landing_of(activity: &Activity) -> LandedSession {
         sport: SportType::Ride,
         moving: Elapsed::hours(2),
         first_in_store: false,
+        found: activity.start_date() + Elapsed::hours(1),
     }
 }
 
