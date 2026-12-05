@@ -74,39 +74,61 @@ jobs:
           shared-key: test-dev
           cache-save: 'false'
 
-      # The audience is the literal the service declares in custom_audiences
-      # (dravr-chantier overpass.tf: dravr-overpass-<environment>, the environment being
-      # "development"); include_email is what Cloud Run matches
-      # against the invoker policy (deploy-satellite-cloud-run.yml).
       - name: Authenticate to GCP (dev deployer)
-        id: auth
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_DEV_DEPLOYER_SA }}
-          token_format: id_token
-          id_token_audience: dravr-overpass-development
-          id_token_include_email: true
 
       - uses: google-github-actions/setup-gcloud@v3
         with:
           skip_install: true
 
-      # Fails the lane, never degrades it to the public mirrors alone: a lane
-      # that cannot reach the instance production asks first tests a path
-      # production no longer depends on.
-      - name: Point route discovery at the self-hosted Overpass instance
+      # The service declares the audience its identity tokens must carry
+      # (custom_audiences, dravr-chantier overpass.tf), so it is read from the
+      # service rather than copied here: a rename there cannot silently turn
+      # this lane's calls into 401s. Fails the lane, never degrades it to the
+      # public mirrors alone: a lane that cannot reach the instance production
+      # asks first tests a path production no longer depends on.
+      - name: Read the self-hosted Overpass instance's URL and audience
+        id: overpass
         env:
-          ID_TOKEN: ${{ steps.auth.outputs.id_token }}
           SERVICE: ${{ vars.GCP_DEV_SERVICE_NAME }}-overpass
           REGION: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+        run: |
+          set -euo pipefail
+          json=$(gcloud run services describe "${SERVICE}" --region "${REGION}" --format=json)
+          url=$(jq -r '.status.url // empty' <<<"${json}")
+          audience=$(jq -r '(.metadata.annotations["run.googleapis.com/custom-audiences"] // "[]") | fromjson | .[0] // empty' <<<"${json}")
+          [ -n "${url}" ] || { echo "::error::no URL for Cloud Run service ${SERVICE}" >&2; exit 1; }
+          [ -n "${audience}" ] || { echo "::error::Cloud Run service ${SERVICE} declares no custom audience" >&2; exit 1; }
+          {
+            echo "url=${url}"
+            echo "audience=${audience}"
+          } >> "$GITHUB_OUTPUT"
+
+      # include_email is what Cloud Run matches against the invoker policy
+      # (deploy-satellite-cloud-run.yml).
+      - name: Mint an identity token for that audience
+        id: token
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEV_DEPLOYER_SA }}
+          token_format: id_token
+          id_token_audience: ${{ steps.overpass.outputs.audience }}
+          id_token_include_email: true
+
+      - name: Point route discovery at the self-hosted Overpass instance
+        env:
+          ID_TOKEN: ${{ steps.token.outputs.id_token }}
+          OVERPASS_URL: ${{ steps.overpass.outputs.url }}
+          OVERPASS_AUDIENCE: ${{ steps.overpass.outputs.audience }}
         run: |
           set -euo pipefail
           # The action masks its id_token output; masking it here too keeps it
           # out of any log line this step or the shim could ever produce.
           echo "::add-mask::${ID_TOKEN}"
-          url=$(gcloud run services describe "${SERVICE}" --region "${REGION}" --format='value(status.url)')
-          [ -n "${url}" ] || { echo "::error::no URL for Cloud Run service ${SERVICE}" >&2; exit 1; }
           port=18755
           nohup python3 scripts/ci/id-token-metadata-shim.py "${port}" >/dev/null 2>&1 &
           for _ in $(seq 1 20); do
@@ -115,8 +137,8 @@ jobs:
             sleep 0.25
           done
           {
-            echo "OVERPASS_SELF_HOSTED_URL=${url}"
-            echo "OVERPASS_SELF_HOSTED_AUDIENCE=dravr-overpass-development"
+            echo "OVERPASS_SELF_HOSTED_URL=${OVERPASS_URL}"
+            echo "OVERPASS_SELF_HOSTED_AUDIENCE=${OVERPASS_AUDIENCE}"
             echo "GCE_METADATA_HOST=127.0.0.1:${port}"
           } >> "$GITHUB_ENV"
 
