@@ -75,7 +75,8 @@ jobs:
           cache-save: 'false'
 
       # The audience is the literal the service declares in custom_audiences
-      # (dravr-chantier overpass.tf); include_email is what Cloud Run matches
+      # (dravr-chantier overpass.tf: dravr-overpass-<environment>, the environment being
+      # "development"); include_email is what Cloud Run matches
       # against the invoker policy (deploy-satellite-cloud-run.yml).
       - name: Authenticate to GCP (dev deployer)
         id: auth
@@ -84,7 +85,7 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_DEV_DEPLOYER_SA }}
           token_format: id_token
-          id_token_audience: dravr-overpass-dev
+          id_token_audience: dravr-overpass-development
           id_token_include_email: true
 
       - uses: google-github-actions/setup-gcloud@v3
@@ -115,7 +116,7 @@ jobs:
           done
           {
             echo "OVERPASS_SELF_HOSTED_URL=${url}"
-            echo "OVERPASS_SELF_HOSTED_AUDIENCE=dravr-overpass-dev"
+            echo "OVERPASS_SELF_HOSTED_AUDIENCE=dravr-overpass-development"
             echo "GCE_METADATA_HOST=127.0.0.1:${port}"
           } >> "$GITHUB_ENV"
 
