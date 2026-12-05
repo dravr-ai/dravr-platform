@@ -38,7 +38,6 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::axum_test::{AxumTestRequest, AxumTestResponse};
-use pierre_contremaitre::MessagingStringsRegistry;
 
 /// The address every request of a sign-in arrives from unless a test names
 /// another ([`SignIn::arriving_from`]).
@@ -125,8 +124,15 @@ pub(crate) fn fresh_state() -> String {
 }
 
 /// The authorization server's routes and the app's auth routes, sharing the
-/// server's rate limiter as they do when mounted, every request arriving
-/// from `peer`.
+/// server's rate limiter and messaging strings as they do when mounted, every
+/// request arriving from `peer`.
+///
+/// The strings are the context's registry, as the server mounts them, not a
+/// fresh one: building a registry decodes every locale's catalogue, a
+/// synchronous stretch on the test's one thread (160 ms in a local debug
+/// build, close to a second a router on a loaded CI runner), and a burst
+/// that built thirty routers starved its own pool waits past their timeout
+/// (carnet#1871).
 pub(crate) fn first_party_router(resources: &ServerContext, peer: [u8; 4]) -> Router {
     let oauth2 = OAuth2Context {
         database: resources.agent.database.clone(),
@@ -143,7 +149,7 @@ pub(crate) fn first_party_router(resources: &ServerContext, peer: [u8; 4]) -> Ro
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: resources.oauth2_google_sign_in(),
-        strings: Arc::new(MessagingStringsRegistry::new()),
+        strings: resources.mcp.messaging_strings_registry.clone(),
         first_party_only_sources: Arc::default(),
     };
     OAuth2Routes::routes(oauth2)
