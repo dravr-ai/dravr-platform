@@ -48,6 +48,7 @@ use pierre_services::answering_agent::answering_agent;
 use pierre_services::locale::resolve_user_locale;
 use tracing::{info, warn};
 
+use crate::stages::prompt_assembly::answering_agent_id;
 use crate::turn::TurnInput;
 use crate::ChatPipelineContext;
 
@@ -364,7 +365,7 @@ pub(crate) async fn answering_id(
     if let Some(mention) = &input.mentioned_agent {
         return Some(mention.agent_id.clone());
     }
-    crate::stages::prompt_assembly::answering_agent_id(
+    answering_agent_id(
         ctx,
         Some(conv),
         &input.user_id,
