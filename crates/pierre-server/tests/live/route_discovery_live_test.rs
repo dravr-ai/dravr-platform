@@ -16,6 +16,8 @@
 //! cargo test --features live-e2e --test route_discovery_live_test -- --nocapture
 //! ```
 
+use std::io;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use dravr_arpenteur::{
@@ -56,6 +58,22 @@ const OVERPASS_BACKOFF: Duration = Duration::from_secs(45);
 /// the service honours by walking its instances sequentially.
 static OVERPASS_GATE: Mutex<()> = Mutex::const_new(());
 
+/// Prints the walk's own per-instance warnings ("Overpass instance failed",
+/// with the instance, the failure kind and its detail) to the test output. The
+/// error a failed walk returns carries only a cause; which instance said what
+/// is what a red scheduled run needs to be read from its log.
+fn show_why_instances_fail() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // A second subscriber in the process is not an error worth failing for.
+        let _initialised = tracing_subscriber::fmt()
+            .with_env_filter("dravr_arpenteur=warn")
+            .with_writer(io::stderr)
+            .try_init()
+            .is_ok();
+    });
+}
+
 /// Queries Overpass one test at a time and retries only
 /// `ArpenteurError::Unavailable`. Any other error, and the last unavailable
 /// one, is returned so the test still fails: nothing here skips (carnet#805).
@@ -64,6 +82,7 @@ async fn discover_with_retry(
     radius_meters: u32,
 ) -> ArpenteurResult<Vec<DiscoveredRoute>> {
     let _gate = OVERPASS_GATE.lock().await;
+    show_why_instances_fail();
     // The instances a deployment asks, over the client and user agent
     // production hands the service: Dravr's own instance first when the lane
     // names one (OVERPASS_SELF_HOSTED_URL / _AUDIENCE, built by the function
