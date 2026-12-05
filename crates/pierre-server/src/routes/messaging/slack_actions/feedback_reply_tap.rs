@@ -987,8 +987,7 @@ mod tests {
         );
     }
 
-    /// An athlete with an agent reply in a conversation, rated down with a
-    /// reason, and a message in their feedback thread.
+    /// An athlete with an agent reply rated down with a reason, and a feedback thread message.
     struct Fixture {
         tenant_id: TenantId,
         user_id: Uuid,
