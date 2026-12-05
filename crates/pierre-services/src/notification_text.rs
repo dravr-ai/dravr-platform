@@ -37,7 +37,8 @@ use pierre_contremaitre::messaging_strings::{
 };
 use pierre_core::models::{SportAnchorName, UnitSystem};
 use pierre_notifications::events::{
-    action_label_key, NotificationEvent, COACH_ACCESS_DECLINE_REASON_PARAM,
+    action_label_key, NotificationEvent, AGENT_MESSAGE_PREVIEW_PARAM,
+    AGENT_MESSAGE_PREVIEW_TITLE_PARAM, COACH_ACCESS_DECLINE_REASON_PARAM,
     DATA_ACCESS_COMPANY_PARAM, DATA_ACCESS_DUE_ON_PARAM, DATA_ACCESS_REFERENCE_PARAM,
     PLAN_PROPOSAL_APPROVED_WATCH_BODY_KEY, PROPOSAL_WATCH_UPDATED_PARAM, WATCH_PUSH_CAUSE_PARAM,
     WATCH_PUSH_CAUSE_RECONNECT, WATCH_PUSH_RECONNECT_BODY_KEY,
@@ -124,15 +125,26 @@ impl<'a> NotificationTextRenderer<'a> {
     }
 
     /// The notification title for `event`, filled from `params`.
+    ///
+    /// An agent message that carries its post's first line is titled with
+    /// the routine's name or the agent's (carnet#1948), as a chat names who
+    /// wrote above what they wrote.
     #[must_use]
     pub fn title(&self, event: NotificationEvent, params: &Map<String, Value>) -> String {
-        self.render(event.title_key(), event.title_params(), params)
+        match (event, post_preview(params)) {
+            (NotificationEvent::AgentMessage, Some((title, _))) => title.to_owned(),
+            _ => self.render(event.title_key(), event.title_params(), params),
+        }
     }
 
     /// The notification body for `event`, filled from `params`.
     #[must_use]
     pub fn body(&self, event: NotificationEvent, params: &Map<String, Value>) -> String {
         match event {
+            NotificationEvent::AgentMessage => post_preview(params).map_or_else(
+                || self.render(event.body_key(), event.body_params(), params),
+                |(_, line)| line.to_owned(),
+            ),
             NotificationEvent::GroupWeeklyDigest => self.group_digest_body(params),
             NotificationEvent::PersonalRecord => self.personal_record_body(params),
             NotificationEvent::CoachAccessDeclined => self.coach_access_declined_body(params),
@@ -520,6 +532,23 @@ fn signed(value: Option<&Value>) -> String {
         .map_or_else(String::new, |number| format!("{number:+.0}"))
 }
 
+/// The title and first line an agent message carries when its post is about
+/// its recipient alone (carnet#1948), or `None` for a pointer that says only
+/// who wrote. A preview with no title of its own takes the agent's name.
+fn post_preview(params: &Map<String, Value>) -> Option<(&str, &str)> {
+    let line = params
+        .get(AGENT_MESSAGE_PREVIEW_PARAM)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|line| !line.is_empty())?;
+    let title = [AGENT_MESSAGE_PREVIEW_TITLE_PARAM, "agent_name"]
+        .into_iter()
+        .filter_map(|name| params.get(name).and_then(Value::as_str).map(str::trim))
+        .find(|title| !title.is_empty())
+        .unwrap_or_default();
+    Some((title, line))
+}
+
 /// A stored parameter as template text.
 ///
 /// Triggers store display-ready strings, but a JSON number or boolean that
@@ -530,5 +559,57 @@ fn param_text(value: Option<&Value>) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Null) | None => String::new(),
         Some(other) => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Map, Value};
+
+    use super::post_preview;
+
+    fn params(value: Value) -> Map<String, Value> {
+        match value {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        }
+    }
+
+    #[test]
+    fn a_preview_reads_under_its_own_title_or_the_agents() {
+        let titled = params(json!({
+            "agent_name": "Agent Analyse",
+            "preview": "Belle sortie ce matin.",
+            "preview_title": "Mon brief",
+        }));
+        assert_eq!(
+            post_preview(&titled),
+            Some(("Mon brief", "Belle sortie ce matin.")),
+            "bug: a preview does not read under the routine's own name"
+        );
+        let untitled = params(json!({
+            "agent_name": "Agent Analyse",
+            "preview": "Belle sortie ce matin.",
+            "preview_title": " ",
+        }));
+        assert_eq!(
+            post_preview(&untitled),
+            Some(("Agent Analyse", "Belle sortie ce matin.")),
+            "bug: a preview with a blank title does not read under the agent's name"
+        );
+    }
+
+    #[test]
+    fn no_line_is_no_preview() {
+        assert_eq!(
+            post_preview(&params(json!({ "agent_name": "Agent Analyse" }))),
+            None,
+            "bug: an agent message with no line reads as a preview"
+        );
+        assert_eq!(
+            post_preview(&params(json!({ "agent_name": "A", "preview": "  " }))),
+            None,
+            "bug: a blank line does not leave the pointer"
+        );
     }
 }

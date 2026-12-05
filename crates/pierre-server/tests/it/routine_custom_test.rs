@@ -435,10 +435,62 @@ mod push {
     use tokio::time;
 
     use super::*;
+    use crate::recording_post::REPLY;
 
     /// The notification type an agent's message raises: a persisted value,
     /// stored on every notification row.
     const AGENT_MESSAGE: &str = "coach_message";
+
+    /// carnet#1948: a routine about its owner pushes what it says, its
+    /// first line under the routine's own name, and not only that the agent
+    /// wrote.
+    #[tokio::test]
+    async fn the_push_reads_as_the_post_under_the_routines_name() {
+        let fx = desk(RecordingPost::posting(true)).await;
+        let (user_id, tenant_id) = athlete(&fx, None, None).await;
+        confirm(&fx, user_id, tenant_id, daily(7, HRV), at(0, 0, 0)).await;
+
+        let delivered = fx.run_to(at(0, 8, 0)).await;
+        assert_eq!(
+            outcomes(&delivered),
+            [WakeOutcome::Posted(PostSurface::InApp)],
+            "bug: the routine did not land in the app"
+        );
+        let service = fx
+            .resources
+            .common
+            .notification_service
+            .as_ref()
+            .expect("bug: the test server booted without its notification service");
+        let mut pushed = Vec::new();
+        for _ in 0..40 {
+            let (rows, _, _) = service
+                .list_notifications(
+                    user_id,
+                    NoticeTenantId(tenant_id.as_uuid()),
+                    10,
+                    0,
+                    None,
+                    false,
+                )
+                .await
+                .unwrap();
+            pushed = rows
+                .into_iter()
+                .filter(|row| row.notification_type == AGENT_MESSAGE)
+                .collect();
+            if !pushed.is_empty() {
+                break;
+            }
+            time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(pushed.len(), 1, "bug: the routine did not push once");
+        assert_eq!(
+            (pushed[0].title.as_str(), pushed[0].body.as_str()),
+            ("My routine", REPLY),
+            "bug: the push does not read as the post under the routine's name"
+        );
+    }
 
     /// Two routines land in the app the same morning, the first with its
     /// push off: only the second pushes its owner's phone.

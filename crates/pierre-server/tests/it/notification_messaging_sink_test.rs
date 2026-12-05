@@ -36,8 +36,10 @@ mod sink_tests {
     };
     use async_trait::async_trait;
     use dravr_tronc::dates::{Elapsed, Timestamp};
-    use pierre_contremaitre::messaging_strings::DEFAULT_LOCALE;
-    use pierre_core::models::messaging::ChannelType;
+    use pierre_contremaitre::messaging_strings::{
+        DEFAULT_LOCALE, KEY_NOTIFICATION_CHANNEL_LINK_LABEL,
+    };
+    use pierre_core::models::messaging::{ChannelType, MessageContent};
     use pierre_core::models::TenantId;
     use pierre_core::transport::TransportPolicy;
     use pierre_database::backends::factory::{Database, DatabaseBackend};
@@ -340,6 +342,7 @@ mod sink_tests {
                 Arc::clone(&resources.common.repos),
                 Arc::clone(&resources.mcp.messaging_strings_registry),
                 Arc::clone(&resources.mcp.channel_adapters),
+                None,
             )),
         );
         let unlinked = production
@@ -585,7 +588,11 @@ mod sink_tests {
             .unwrap();
     }
 
-    /// The production sink, sending through `adapters`.
+    /// The app's address the sink writes thread links under, in these tests.
+    const APP_URL: &str = "https://app.dravr.test";
+
+    /// The production sink, sending through `adapters`, with the app at
+    /// [`APP_URL`].
     fn messaging_sink(
         resources: &ServerContext,
         adapters: Arc<dyn ChannelAdapterFactory>,
@@ -594,6 +601,7 @@ mod sink_tests {
             Arc::clone(&resources.common.repos),
             Arc::clone(&resources.mcp.messaging_strings_registry),
             adapters,
+            Some(APP_URL.to_owned()),
         )
     }
 
@@ -722,6 +730,142 @@ mod sink_tests {
             reached,
             vec![(ChannelType::Slack, "U1948SLACK".to_owned())],
             "only the Slack DM, written an hour ago, gets the relay; the Telegram DM is left alone"
+        );
+    }
+
+    /// The thread every link in these tests opens.
+    const THREAD: &str = "conv-1948";
+
+    /// The relay of a notification about [`THREAD`], as an insight or an
+    /// agent message routes it.
+    fn about_the_thread(user_id: Uuid, tenant: TenantId) -> DispatchRequest {
+        DispatchRequest {
+            data: Some(json!({ "screen": "coach", "action": "chat", "id": THREAD })),
+            ..request(
+                user_id,
+                CommTenantId(tenant.as_uuid()),
+                NotificationCategory::Coach,
+            )
+        }
+    }
+
+    /// An athlete with one DM on `dm`, written an hour ago, through a
+    /// configured bot: the sink's one open chat.
+    async fn athlete_on(
+        resources: &ServerContext,
+        email: &str,
+        dm: (&str, &str, Option<&str>),
+    ) -> (Uuid, TenantId) {
+        let (user, _token) = create_test_tenant(resources, email).await.unwrap();
+        let tenant = own_tenant(resources, user.id).await;
+        configure_bot(resources, tenant, dm.0).await;
+        seed_dm(
+            resources,
+            user.id,
+            tenant,
+            dm,
+            Timestamp::now() - Elapsed::hours(1),
+        )
+        .await;
+        (user.id, tenant)
+    }
+
+    /// carnet#1948: on Telegram a relay about a thread is a card whose
+    /// button opens that thread in the app.
+    #[tokio::test]
+    async fn telegram_opens_the_thread_from_a_button() {
+        let resources = create_test_server_resources().await.unwrap();
+        let (user_id, tenant) =
+            athlete_on(&resources, "sink_link_tg@example.com", TELEGRAM_DM).await;
+        let offline = Arc::new(OfflineSendAdapters::default());
+        let sink = messaging_sink(&resources, Arc::<OfflineSendAdapters>::clone(&offline));
+
+        let request = about_the_thread(user_id, tenant);
+        assert_eq!(
+            sink.deliver(&request).await,
+            1,
+            "the Telegram DM took the relay"
+        );
+
+        let targets =
+            resolve_linked_targets(resources.common.repos.messaging.as_ref(), user_id).await;
+        let label = resources
+            .mcp
+            .messaging_strings_registry
+            .get(KEY_NOTIFICATION_CHANNEL_LINK_LABEL, &targets[0].locale);
+        let sends = offline.sends();
+        assert_eq!(sends.len(), 1, "one message: {sends:?}");
+        match &sends[0].content {
+            MessageContent::Card {
+                title,
+                body,
+                actions,
+            } => {
+                assert_eq!(
+                    (title.as_str(), body.as_str()),
+                    (request.title.as_str(), request.body.as_str()),
+                    "the card reads the notification"
+                );
+                let opens: Vec<(&str, &str, &str)> = actions
+                    .iter()
+                    .map(|a| (a.label.as_str(), a.action_type.as_str(), a.value.as_str()))
+                    .collect();
+                assert_eq!(
+                    opens,
+                    vec![(
+                        label.as_str(),
+                        "url",
+                        "https://app.dravr.test/#chat/conv-1948"
+                    )],
+                    "one button, opening the thread in the app"
+                );
+                assert!(
+                    !label.trim().is_empty(),
+                    "the button has words in the catalogue"
+                );
+            }
+            other => panic!("bug: the Telegram relay is not a card with a button: {other:?}"),
+        }
+    }
+
+    /// carnet#1948: a chat that draws no URL button reads the link under the
+    /// notification's text; a notification about no thread carries none.
+    #[tokio::test]
+    async fn slack_reads_the_link_under_the_text() {
+        let resources = create_test_server_resources().await.unwrap();
+        let (user_id, tenant) =
+            athlete_on(&resources, "sink_link_slack@example.com", SLACK_DM).await;
+        let offline = Arc::new(OfflineSendAdapters::default());
+        let sink = messaging_sink(&resources, Arc::<OfflineSendAdapters>::clone(&offline));
+
+        let about = about_the_thread(user_id, tenant);
+        sink.deliver(&about).await;
+        sink.deliver(&request(
+            user_id,
+            CommTenantId(tenant.as_uuid()),
+            NotificationCategory::Coach,
+        ))
+        .await;
+
+        let texts: Vec<String> = offline
+            .sends()
+            .into_iter()
+            .map(|message| match message.content {
+                MessageContent::Text { body } => body,
+                other => panic!("bug: a Slack relay is not text: {other:?}"),
+            })
+            .collect();
+        assert_eq!(texts.len(), 2, "both relays reached Slack: {texts:?}");
+        assert!(
+            texts[0].contains(&about.body)
+                && texts[0].contains("https://app.dravr.test/#chat/conv-1948"),
+            "the relay about the thread links to it under its text: {}",
+            texts[0]
+        );
+        assert!(
+            texts[1].contains(&about.body) && !texts[1].contains(APP_URL),
+            "a relay about no thread carries no link: {}",
+            texts[1]
         );
     }
 

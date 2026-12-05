@@ -430,6 +430,65 @@ async fn the_message_is_written_without_a_model() {
     );
 }
 
+/// carnet#1948: a message the platform wrote about the athlete alone pushes
+/// as itself, its first line under Dravr's name, and the push goes no
+/// further than the stored message may.
+#[cfg(feature = "client-notifications")]
+#[tokio::test]
+async fn the_push_reads_as_the_message_the_platform_wrote() {
+    use pierre_notifications::events::notification_policy;
+    use pierre_notifications::TenantId as NoticeTenantId;
+
+    let fx = desk().await;
+    let (user_id, tenant_id, _) = consenting(&fx, &broken_off()).await;
+
+    let delivered = fx.run_to(at(0, 10, 0)).await;
+    assert_eq!(
+        outcomes(&delivered),
+        [WakeOutcome::Posted(PostSurface::InApp)],
+        "premise: the break is told in the athlete's app thread"
+    );
+    let messages = told(&fx, user_id, tenant_id).await;
+    assert_eq!(messages.len(), 1, "premise: one message: {messages:?}");
+    let (rows, _, _) = fx
+        .resources
+        .common
+        .notification_service
+        .as_ref()
+        .expect("bug: the test server booted without its notification service")
+        .list_notifications(
+            user_id,
+            NoticeTenantId(tenant_id.as_uuid()),
+            10,
+            0,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    let pushed: Vec<_> = rows
+        .iter()
+        .filter(|row| row.notification_type == "coach_message")
+        .collect();
+    assert_eq!(pushed.len(), 1, "bug: the message did not push once");
+    // The message is three short lines of plain text: one line, it fits.
+    let line: String = messages[0]
+        .content
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        (pushed[0].title.as_str(), pushed[0].body.as_str()),
+        ("Dravr", line.as_str()),
+        "bug: the push does not read as the message under Dravr's name"
+    );
+    assert_eq!(
+        notification_policy(pushed[0].transport_policy),
+        messages[0].transport_policy,
+        "bug: the push travels further than the message it quotes"
+    );
+}
+
 /// One message per break. The same break is never told twice, and a new
 /// one is told only once a session ended the first and the new break is
 /// itself longer than any before it.

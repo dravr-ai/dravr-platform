@@ -79,7 +79,9 @@ use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::AdapterResolver;
 use crate::services::check_in_answer::answered_on;
 use crate::services::platform_post::{PlatformPost, PostAccess, PostSurface};
-use crate::services::post_delivery::{post_to_one, Destination, PostAthlete, PostIntent};
+use crate::services::post_delivery::{
+    post_to_one, Destination, LandedPush, PostAthlete, PostIntent,
+};
 
 /// What one check-in did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,7 +204,9 @@ async fn post_claimed(
         purpose: PostPurpose::CheckIn,
         access: PostAccess::SuggestOnly,
         findings: None,
-        push: true,
+        // The athlete's own check-in: its first line is theirs to read on
+        // the lock screen.
+        push: LandedPush::Preview { title: None },
         admission: ReplyAdmission::Grounded,
         tools: ToolOffer::Offered,
         stored_as: StoredAs::Turn,

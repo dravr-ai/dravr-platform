@@ -657,7 +657,7 @@ mod push {
     use tokio::time;
 
     use super::*;
-    use crate::recording_post::ANSWERED_BY;
+    use crate::recording_post::{ANSWERED_BY, REPLY};
 
     /// The notification type an agent's message raises: a persisted value,
     /// stored on every notification row.
@@ -713,6 +713,14 @@ mod push {
         assert!(
             pushed[0].body.contains(ANSWERED_BY),
             "bug: the push does not name the agent that wrote the brief: {}",
+            pushed[0].body
+        );
+        // carnet#1948: the brief names the coach's athletes, so no line of it
+        // reaches the lock screen.
+        assert!(
+            !pushed[0].body.contains(REPLY) && !pushed[0].title.contains(REPLY),
+            "bug: the coach's push shows a line of the brief: {} / {}",
+            pushed[0].title,
             pushed[0].body
         );
     }

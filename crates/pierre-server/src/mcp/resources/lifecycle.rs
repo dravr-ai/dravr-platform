@@ -534,6 +534,8 @@ impl ServerContext {
             &persona_contract_registry,
             #[cfg(feature = "client-messaging")]
             &channel_adapters,
+            #[cfg(feature = "client-messaging")]
+            config.frontend_url.as_deref(),
         ));
 
         // Start the background notification scheduler if service is available.
@@ -940,6 +942,7 @@ impl ServerContext {
         messaging_strings: &Arc<MessagingStringsRegistry>,
         persona_contracts: &Arc<PersonaContractRegistry>,
         #[cfg(feature = "client-messaging")] channel_adapters: &Arc<dyn ChannelAdapterFactory>,
+        #[cfg(feature = "client-messaging")] frontend_url: Option<&str>,
     ) -> Arc<NotificationService> {
         let service = match database.backend() {
             DatabaseBackend::SQLite(db) => NotificationService::from_sqlite(db.pool().clone()),
@@ -953,6 +956,7 @@ impl ServerContext {
             Arc::clone(repos),
             Arc::clone(messaging_strings),
             Arc::clone(channel_adapters),
+            frontend_url.map(str::to_owned),
         )));
         let service = service.with_policy_gate(Arc::new(PersonaNotificationPolicyGate::new(
             Arc::clone(repos),

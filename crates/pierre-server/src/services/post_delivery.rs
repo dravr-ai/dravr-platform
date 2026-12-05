@@ -51,8 +51,9 @@ use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
 use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOffer};
 use pierre_core::models::messaging::ChannelType;
 use pierre_core::models::{PostPurpose, TenantId};
+use pierre_core::transport::TransportPolicy;
 #[cfg(feature = "client-notifications")]
-use pierre_notifications::triggers as notification_triggers;
+use pierre_notifications::triggers::{self as notification_triggers, PostPreview};
 use pierre_providers::ai_scope::Provenance;
 use pierre_services::locale::{resolve_channel_locale, resolve_user_locale};
 use pierre_services::personal_thread::{
@@ -62,6 +63,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::mcp::resources::ServerContext;
+use crate::routes::chat::preview_text;
 use crate::services::adapter_resolver::AdapterResolver;
 use crate::services::backfill_delivery::{ChannelDelivery, InAppDelivery, ResolvedRoute};
 use crate::services::conversation_title::fresh_title_fallback;
@@ -108,11 +110,11 @@ pub(crate) struct PostIntent<'a> {
     /// The findings the platform computed for the post (a routine's brief);
     /// `None` for one grounded in the athlete's data.
     pub findings: Option<IntentFindings<'a>>,
-    /// Push the recipient's phone when the reply lands in the app: nobody is
-    /// in the thread to see a post made on the platform's own clock. A DM
-    /// needs none: the channel notifies. A routine's post pushes (carnet#1947)
-    /// unless it says why not where it builds its intent.
-    pub push: bool,
+    /// What the recipient is told when the reply lands in the app: nobody is
+    /// in the thread to see a post made on the platform's own clock. A DM needs no push: the channel notifies. A routine's post
+    /// pushes (carnet#1947) unless it says why not where it builds its
+    /// intent.
+    pub push: LandedPush<'a>,
     /// What the reply must have done to be stored.
     pub admission: ReplyAdmission,
     /// Whether the turn is offered tools.
@@ -122,6 +124,26 @@ pub(crate) struct PostIntent<'a> {
     /// A card the platform ends the reply on, when one is due
     /// ([`crate::services::routine_change_offer`]).
     pub closing: Option<&'a ClosingCard>,
+}
+
+/// What the recipient is told when a post lands in their app thread
+/// (carnet#1948): the notification the app lists, and the device push it
+/// becomes once Apple push is in (carnet#1857).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LandedPush<'title> {
+    /// No push: the post waits in the thread.
+    Silent,
+    /// The post itself: its first line, under `title` (the routine's own
+    /// name) or the agent's name. Only for a post about its recipient alone,
+    /// since a lock screen shows it to whoever holds the phone.
+    Preview {
+        /// The routine's own name, when it has one.
+        title: Option<&'title str>,
+    },
+    /// Only that the agent wrote: a post that names other people, such as a
+    /// coach's brief about their athletes, whose words a lock screen must
+    /// not show.
+    Pointer,
 }
 
 /// How a post whose turn was attempted ended.
@@ -276,8 +298,8 @@ pub(crate) async fn post_in_app(
             closing: intent.closing,
         })
         .await;
-    if let (true, Ok(reply)) = (intent.push, &reply) {
-        push_landed_post(resources, athlete, &thread.id, reply).await;
+    if let Ok(reply) = &reply {
+        push_landed_post(resources, athlete, &thread.id, reply, intent.push).await;
     }
     if let (true, Ok(reply)) = (held_off, &reply) {
         record_held(
@@ -350,9 +372,7 @@ pub(crate) async fn post_in_thread(
         return Some((PostSurface::InApp, end));
     };
     let Some(dm) = also_on else {
-        if intent.push {
-            push_landed_post(resources, recipient, conversation_id, &reply).await;
-        }
+        push_landed_post(resources, recipient, conversation_id, &reply, intent.push).await;
         return Some((PostSurface::InApp, end));
     };
     // The DM notifies on its own, so no push: the thread in the app holds
@@ -394,14 +414,16 @@ pub(crate) async fn post_in_thread(
 }
 
 /// Push the recipient that `reply` landed in their app thread `thread_id`,
-/// opening that thread. App only: a post that landed in the app found no
-/// chat that could take it (carnet#1948).
+/// opening that thread, as `push` says: its first line, or only who wrote.
+/// App only: a post that landed in the app found no chat that could take it
+/// (carnet#1948).
 #[cfg(feature = "client-notifications")]
 async fn push_landed_post(
     resources: &ServerContext,
     athlete: PostAthlete,
     thread_id: &str,
     reply: &PostedReply,
+    push: LandedPush<'_>,
 ) {
     let (Some(service), Some(agent_name)) = (
         resources.common.notification_service.as_ref(),
@@ -409,12 +431,28 @@ async fn push_landed_post(
     ) else {
         return;
     };
+    let line = match push {
+        LandedPush::Silent => return,
+        LandedPush::Preview { .. } => Some(preview_text(&reply.assistant.message.content)),
+        LandedPush::Pointer => None,
+    };
+    let preview = line.as_deref().map(|line| PostPreview {
+        title: match push {
+            LandedPush::Preview { title: Some(title) } => title,
+            _ => agent_name,
+        },
+        line,
+        // The push quotes the stored reply, so it is restricted as the reply
+        // is: the turn's own scope ended before this push is raised.
+        policy: reply.assistant.message.transport_policy,
+    });
     notification_triggers::trigger_routine_post(
         service,
         athlete.user_id,
         pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),
         thread_id,
         agent_name,
+        preview,
     )
     .await;
 }
@@ -426,6 +464,7 @@ async fn push_landed_post(
     _athlete: PostAthlete,
     _thread_id: &str,
     _reply: &PostedReply,
+    _push: LandedPush<'_>,
 ) {
 }
 
@@ -720,6 +759,7 @@ pub(crate) async fn say_to_one(
     }
     let locale = resolve_user_locale(resources.common.repos.users.as_ref(), athlete.user_id).await;
     let body = text(&locale)?;
+    let line = preview_text(&body);
     let thread = personal_thread(resources, athlete).await?;
     let stored = store
         .persist_derived(
@@ -748,15 +788,32 @@ pub(crate) async fn say_to_one(
         )
         .await;
     }
-    push_platform_message(resources, athlete, &thread.id).await;
+    push_platform_message(
+        resources,
+        athlete,
+        &thread.id,
+        &line,
+        store.transport_policy,
+    )
+    .await;
     Some(PostSurface::InApp)
 }
 
 /// Push the recipient that a message the platform wrote landed in their app
-/// thread `thread_id`, opening that thread. App only, as for
-/// [`push_landed_post`].
+/// thread `thread_id`, opening that thread, with `line`, its first line, as
+/// the push's body, restricted as the stored message is (`policy`). App
+/// only, as for [`push_landed_post`].
+///
+/// Always a preview: the platform words a message only about its recipient,
+/// their own baseline or their own promise.
 #[cfg(feature = "client-notifications")]
-async fn push_platform_message(resources: &ServerContext, athlete: PostAthlete, thread_id: &str) {
+async fn push_platform_message(
+    resources: &ServerContext,
+    athlete: PostAthlete,
+    thread_id: &str,
+    line: &str,
+    policy: TransportPolicy,
+) {
     let Some(service) = resources.common.notification_service.as_ref() else {
         return;
     };
@@ -766,6 +823,11 @@ async fn push_platform_message(resources: &ServerContext, athlete: PostAthlete, 
         pierre_notifications::TenantId(athlete.tenant_id.as_uuid()),
         thread_id,
         WRITTEN_BY_PLATFORM,
+        Some(PostPreview {
+            title: WRITTEN_BY_PLATFORM,
+            line,
+            policy,
+        }),
     )
     .await;
 }
@@ -776,6 +838,8 @@ async fn push_platform_message(
     _resources: &ServerContext,
     _athlete: PostAthlete,
     _thread_id: &str,
+    _line: &str,
+    _policy: TransportPolicy,
 ) {
 }
 

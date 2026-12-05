@@ -1990,6 +1990,19 @@ pub const KEY_DISCOVER_ADD_LABEL: &str = "commands.discover.add_label";
 /// `{0}` = notification title, `{1}` = notification body.
 pub const KEY_NOTIFICATION_CHANNEL_BODY: &str = "notifications.channel_body";
 
+/// Key: the label of the URL button under a relayed notification.
+///
+/// The button opens the thread the notification is about in the app
+/// (carnet#1948). No placeholders; kept within the 20 characters a Messenger
+/// or `WhatsApp` button holds.
+pub const KEY_NOTIFICATION_CHANNEL_LINK_LABEL: &str = "notifications.channel_link.label";
+
+/// Key: the same link written into a relayed notification's text.
+///
+/// For a chat that draws no URL button. `{0}` = the thread's address in the
+/// app.
+pub const KEY_NOTIFICATION_CHANNEL_LINK_LINE: &str = "notifications.channel_link.line";
+
 // ── /agent command keys ───────────────────────────────────────────────────
 
 /// Key: `/agent` when the caller's list holds no agent.

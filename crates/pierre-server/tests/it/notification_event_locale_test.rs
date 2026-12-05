@@ -96,6 +96,7 @@ mod notification_event_locale_tests {
             tenant,
             "conv-77",
             "Coach Alice",
+            None,
         )
         .await;
         sleep(Duration::from_millis(300)).await;
@@ -152,6 +153,7 @@ mod notification_event_locale_tests {
             tenant,
             "conv-88",
             "Coach Alice",
+            None,
         )
         .await;
         sleep(Duration::from_millis(300)).await;

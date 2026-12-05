@@ -275,8 +275,8 @@ pub async fn linked_dm_windows(
     windows
 }
 
-/// Send `body` on one linked chat, through the bot that holds it, and report
-/// whether the channel took it.
+/// Send `content` on one linked chat, through the bot that holds it, and
+/// report whether the channel took it.
 ///
 /// Best-effort like [`send_to_linked_channels`]: an unconfigured bot, an
 /// adapter that cannot be built or a failed send is logged and reads `false`.
@@ -284,24 +284,31 @@ pub(crate) async fn send_to_target(
     messaging: &dyn MessagingRepository,
     adapters: &dyn ChannelAdapterFactory,
     target: &LinkedChannelTarget,
-    body: String,
+    content: MessageContent,
 ) -> bool {
     let Some((adapter, config)) = resolve_target_sender(messaging, adapters, target).await else {
         return false;
     };
-    send_text(adapter.as_ref(), &config, target, body).await
+    send_content(adapter.as_ref(), &config, target, content).await
 }
 
-/// Send `body` as a proactive text to `target` through `adapter`, logging the
+/// Send `content` proactively to `target` through `adapter`, logging the
 /// outcome; `true` when the channel took it.
-async fn send_text(
+async fn send_content(
     adapter: &dyn MessagingChannel,
     config: &ChannelConfig,
     target: &LinkedChannelTarget,
-    body: String,
+    content: MessageContent,
 ) -> bool {
     let channel_str = target.channel_type.to_string();
-    let outgoing = proactive_text(target.channel_type, target.recipient_id.clone(), body);
+    let outgoing = OutgoingMessage {
+        content,
+        ..proactive_text(
+            target.channel_type,
+            target.recipient_id.clone(),
+            String::new(),
+        )
+    };
     match adapter.send(&outgoing, config).await {
         Ok(_) => {
             info!(channel = %channel_str, "Proactive message sent on linked channel");
@@ -363,11 +370,12 @@ where
             continue;
         };
 
-        if send_text(
+        let body = body_for_locale(&target.locale);
+        if send_content(
             adapter.as_ref(),
             config,
             target,
-            body_for_locale(&target.locale),
+            MessageContent::Text { body },
         )
         .await
         {

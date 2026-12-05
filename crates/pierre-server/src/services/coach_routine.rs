@@ -78,7 +78,8 @@ use crate::services::check_in_post::RoutinePoster;
 use crate::services::custom_routine::{settle, CustomRun};
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    post_in_thread, post_to_one, Destination, IntentFindings, PostAthlete, PostEnd, PostIntent,
+    post_in_thread, post_to_one, Destination, IntentFindings, LandedPush, PostAthlete, PostEnd,
+    PostIntent,
 };
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 
@@ -179,7 +180,13 @@ impl Firing<'_> {
             access: PostAccess::SuggestOnly,
             findings,
             // The owner's own switch, as on any routine built with the agent.
-            push: self.custom.push,
+            // Its post is about the coach's athletes, so no line of it reaches
+            // the lock screen (carnet#1948).
+            push: if self.custom.push {
+                LandedPush::Pointer
+            } else {
+                LandedPush::Silent
+            },
             // A routine about someone else never asks its owner a question
             // (`DraftRefusal::AsksAboutOthers`): it posts only what grounded.
             admission: ReplyAdmission::Grounded,

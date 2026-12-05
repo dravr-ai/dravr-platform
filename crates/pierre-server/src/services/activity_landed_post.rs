@@ -68,7 +68,7 @@ use crate::mcp::resources::ServerContext;
 use crate::services::check_in_post::RoutinePoster;
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    post_to_one, Destination, PostAthlete, PostIntent, POST_CLAIM_LEASE,
+    post_to_one, Destination, LandedPush, PostAthlete, PostIntent, POST_CLAIM_LEASE,
 };
 use crate::services::routine_engine::HoldReason;
 
@@ -332,8 +332,12 @@ pub(crate) async fn run_landing(
             access: PostAccess::SuggestOnly,
             findings: None,
             // A kept digest already tells the athlete about the workout; a
-            // post that replaces it pushes in its place.
-            push: config.digest == LandingDigest::ReplaceDigest,
+            // post that replaces it pushes in its place, its first line shown.
+            push: if config.digest == LandingDigest::ReplaceDigest {
+                LandedPush::Preview { title: None }
+            } else {
+                LandedPush::Silent
+            },
             admission: ReplyAdmission::Grounded,
             tools: ToolOffer::Offered,
             stored_as: StoredAs::Turn,

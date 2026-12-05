@@ -246,7 +246,7 @@ pub async fn trigger_fitness_improvement(
 
 mod agent;
 
-pub use agent::{trigger_coach_digest, trigger_routine_post};
+pub use agent::{trigger_coach_digest, trigger_routine_post, PostPreview};
 
 // ============================================================================
 // Agent Administration Triggers
@@ -1073,7 +1073,15 @@ mod tests {
                 Arc::new(NotificationService::from_sqlite(pool).with_channel_sink(channel_sink));
             let (user_id, tenant_id) = (Uuid::new_v4(), TenantId(Uuid::new_v4()));
 
-            trigger_routine_post(&service, user_id, tenant_id, "conversation-1", "Coach").await;
+            trigger_routine_post(
+                &service,
+                user_id,
+                tenant_id,
+                "conversation-1",
+                "Coach",
+                None,
+            )
+            .await;
             trigger_coach_digest(&service, user_id, tenant_id, "conversation-1", 2).await;
 
             let (_, total, _) = service

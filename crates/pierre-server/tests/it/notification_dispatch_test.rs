@@ -939,6 +939,7 @@ mod dispatch_tests {
             tenant_id,
             "conv-001",
             "Running Coach",
+            None,
         )
         .await;
 
@@ -1406,6 +1407,7 @@ mod dispatch_tests {
             tenant_id,
             "conv-bypass",
             "Test Coach",
+            None,
         )
         .await;
 

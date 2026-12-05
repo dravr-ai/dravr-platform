@@ -183,6 +183,7 @@ impl Athlete {
             CommereTenantId(self.tenant_id.as_uuid()),
             conversation_id,
             AGENT_TITLE,
+            None,
         )
         .await;
     }

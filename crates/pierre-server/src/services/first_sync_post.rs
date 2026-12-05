@@ -97,7 +97,8 @@ use crate::mcp::resources::ServerContext;
 use crate::services::adapter_resolver::{config_adapter_resolver, AdapterResolver};
 use crate::services::platform_post::{PlatformPost, PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    post_in_app, post_to_dm, Destination, PostAthlete, PostEnd, PostIntent, POST_CLAIM_LEASE,
+    post_in_app, post_to_dm, Destination, LandedPush, PostAthlete, PostEnd, PostIntent,
+    POST_CLAIM_LEASE,
 };
 use crate::services::training_status::request_status_depth;
 
@@ -195,7 +196,7 @@ impl FirstSyncPoster {
                         purpose: PostPurpose::FirstSync,
                         access: PostAccess::Owner,
                         findings: None,
-                        push: false,
+                        push: LandedPush::Silent,
                         admission: ReplyAdmission::Grounded,
                         tools: ToolOffer::Offered,
                         stored_as: StoredAs::Turn,
@@ -225,7 +226,7 @@ impl FirstSyncPoster {
                     purpose: PostPurpose::FirstSync,
                     access: PostAccess::Owner,
                     findings: None,
-                    push: false,
+                    push: LandedPush::Silent,
                     admission: ReplyAdmission::Grounded,
                     tools: ToolOffer::Offered,
                     stored_as: StoredAs::Turn,

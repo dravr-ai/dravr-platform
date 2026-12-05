@@ -481,6 +481,15 @@ pub const WATCH_PUSH_CAUSE_REFUSED: &str = "refused";
 pub const WATCH_PUSH_RECONNECT_BODY_KEY: &str =
     "notifications.event.watch_push_failed.body_reconnect";
 
+/// The parameter an agent message carries its post's first line under.
+///
+/// Only for a post about its recipient alone (carnet#1948): the renderer
+/// makes it the body, under [`AGENT_MESSAGE_PREVIEW_TITLE_PARAM`].
+pub const AGENT_MESSAGE_PREVIEW_PARAM: &str = "preview";
+/// The parameter an agent message with a preview carries its title under: the
+/// routine's own name, or the agent's.
+pub const AGENT_MESSAGE_PREVIEW_TITLE_PARAM: &str = "preview_title";
+
 /// The parameter a declined coach-access notice carries the admin's
 /// reason under, when one was given.
 pub const COACH_ACCESS_DECLINE_REASON_PARAM: &str = "reason";

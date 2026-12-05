@@ -67,7 +67,8 @@ use crate::services::check_in_post::RoutinePoster;
 use crate::services::coach_digest::{read_digest, DigestFindings, DigestWords};
 use crate::services::platform_post::{PostAccess, PostSurface};
 use crate::services::post_delivery::{
-    personal_thread_id, post_to_one, Destination, IntentFindings, PostAthlete, PostEnd, PostIntent,
+    personal_thread_id, post_to_one, Destination, IntentFindings, LandedPush, PostAthlete, PostEnd,
+    PostIntent,
 };
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 use crate::services::routine_engine::ReconcileOutcome;
@@ -676,7 +677,13 @@ async fn post_brief(
         }),
         // With proposals waiting, the push that tells the coach is the
         // digest's, which counts them (`push_digest`), not the agent's.
-        push: digest.pending() == 0,
+        // Either way no line of the brief reaches the lock screen: it names
+        // the coach's athletes (carnet#1948).
+        push: if digest.pending() == 0 {
+            LandedPush::Pointer
+        } else {
+            LandedPush::Silent
+        },
         admission: ReplyAdmission::Grounded,
         tools: ToolOffer::Offered,
         // Shown in the coach's thread, never replayed: its coach reads of

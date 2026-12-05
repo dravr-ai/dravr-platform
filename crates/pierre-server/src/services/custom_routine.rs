@@ -68,7 +68,9 @@ use tracing::{debug, warn};
 use crate::mcp::resources::ServerContext;
 use crate::services::check_in_post::{has_data, RoutinePoster};
 use crate::services::platform_post::{PostAccess, PostSurface};
-use crate::services::post_delivery::{post_to_one, Destination, PostAthlete, PostEnd, PostIntent};
+use crate::services::post_delivery::{
+    post_to_one, Destination, LandedPush, PostAthlete, PostEnd, PostIntent,
+};
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
 
 /// What one firing of a routine built with the agent did.
@@ -105,6 +107,20 @@ pub(crate) struct LandedFiring<'a> {
     pub session: &'a LandedSession,
     /// The routine's claim on that activity, already taken.
     pub claim: RoutineClaim<'a>,
+}
+
+/// What a routine built with the agent tells its owner when its post lands
+/// in the app. The owner's own switch: such a routine can be told to land
+/// without a push. Its post is about its owner, so the push shows its first
+/// line under the routine's name (carnet#1948).
+fn landed_push(custom: &CustomRoutine) -> LandedPush<'_> {
+    if custom.push {
+        LandedPush::Preview {
+            title: Some(custom.title.as_str()),
+        }
+    } else {
+        LandedPush::Silent
+    }
 }
 
 /// Fire `routine` at `now` on its owner's clock `zone`: claim the firing, run
@@ -172,9 +188,7 @@ pub(crate) async fn run_custom_routine<'a>(
         purpose: PostPurpose::Routine,
         access: PostAccess::SuggestOnly,
         findings: None,
-        // The owner's own switch: a routine built with the agent can be told
-        // to land in the app without a push.
-        push: custom.push,
+        push: landed_push(custom),
         admission: if custom.asks {
             ReplyAdmission::OwnersQuestion
         } else {
