@@ -23,9 +23,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::common::{create_test_server_resources_with_llm, generate_test_token};
-use crate::helpers::axum_test::AxumTestRequest;
 use crate::helpers::agent_fixtures::{install_catalogue_agent, publish_catalogue_agent};
+use crate::helpers::axum_test::AxumTestRequest;
 use async_trait::async_trait;
+use axum::http::StatusCode;
 use dravr_tronc::dates::Timestamp;
 use futures_util::stream;
 use pierre_chat_pipeline::stages::agent_mention::{mention_candidates, strip_mention};
@@ -40,7 +41,6 @@ use pierre_core::llm::{
 };
 use pierre_core::models::agents::{AgentCategory, AgentHandle, CreateAgentRequest};
 use pierre_core::models::{ConnectionType, ConversationTurnId, Tenant, TenantId, User, UserStatus};
-use axum::http::StatusCode;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::chat::{ChatRoutes, MessagesListResponse, TurnResponse};
 use serial_test::serial;
@@ -602,8 +602,7 @@ async fn the_http_reply_names_the_agent_that_answered() {
     let repos = &resources.common.repos;
 
     let (author_id, author_tenant) = create_athlete(&resources, "http-author@example.com").await;
-    let (athlete_id, athlete_tenant) =
-        create_athlete(&resources, "http-athlete@example.com").await;
+    let (athlete_id, athlete_tenant) = create_athlete(&resources, "http-athlete@example.com").await;
     let origin = publish_catalogue_agent(
         repos,
         author_id,
@@ -694,7 +693,10 @@ async fn the_http_reply_names_the_agent_that_answered() {
     assert_eq!(
         replies,
         vec![
-            (Some(installed.id.to_string()), Some(installed.title.clone())),
+            (
+                Some(installed.id.to_string()),
+                Some(installed.title.clone())
+            ),
             (Some(tempo_id), Some("Tempo Coach".to_owned())),
         ],
         "the thread read back heads each reply with the agent that answered it"

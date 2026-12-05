@@ -32,14 +32,14 @@ use dravr_tronc::dates::Timestamp;
 use pierre_chat_pipeline::turn_stop::{awaiting_question, recent_rows};
 use pierre_core::errors::AppError;
 use pierre_core::models::{MessageRecord, TenantId};
-use pierre_database::RepositoryRegistry;
-use tracing::warn;
 use pierre_database::repositories::{ChatRepository, ReadableReads};
+use pierre_database::RepositoryRegistry;
 use pierre_middleware::AuthenticatedUser;
 use pierre_providers::ai_scope;
 use pierre_services::locale::resolve_user_locale;
 use pierre_services::transcript_reading::{screen_reads, TranscriptRoom};
 use pierre_tool_runtime::derived_content;
+use tracing::warn;
 
 use super::common::{
     conversation_not_found, get_tenant_id, refuse_foreign_thread, refuse_unshared_subject,
