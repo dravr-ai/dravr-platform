@@ -1112,7 +1112,7 @@ fn get_connection_status_declares_one_schema_that_accepts_all_three_shapes() {
                 status: "disconnected".to_owned(),
                 connected: false,
                 backend: "none".to_owned(),
-                note: "Unknown provider. Use 'strava' or 'garmin' instead.".to_owned(),
+                note: "Unknown provider. The provider's name is 'strava'.".to_owned(),
             },
         ),
         (

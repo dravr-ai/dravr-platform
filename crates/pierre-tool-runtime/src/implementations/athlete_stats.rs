@@ -131,10 +131,10 @@ pub struct DravrPersonalBest {
 /// The label of Dravr's own bests beside a provider's records.
 const DRAVR_BESTS_SOURCE: &str = "Dravr";
 
-/// How to quote Dravr's bests.
+/// Whose the bests are.
 const DRAVR_BESTS_NOTE: &str = "Dravr's own computed bests, from the athlete's runs it has \
-     measured. Quote them as Dravr's. They sit beside the provider's records and are not \
-     reconciled with them: the two are measured differently and may disagree.";
+     measured. They sit beside the provider's records and are not reconciled with them: the \
+     two are measured differently and may disagree.";
 
 /// The longest a profile served from the cache waits for the provider's own
 /// figures: a slow provider never delays the cached answer past it.

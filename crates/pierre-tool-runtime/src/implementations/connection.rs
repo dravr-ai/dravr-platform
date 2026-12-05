@@ -483,7 +483,7 @@ impl McpTool<dyn ToolRuntime> for ConnectProviderTool {
         if backend_resolver::is_mirror_backend(provider) {
             return Ok(ToolResult::error(json!({
                 "error": format!(
-                    "Unknown provider. Use '{}' instead.",
+                    "Unknown provider. The provider's name is '{}'.",
                     backend_resolver::user_facing_name(provider)
                 )
             })));
@@ -700,7 +700,7 @@ impl McpTool<dyn ToolRuntime> for GetConnectionStatusTool {
                             connected: false,
                             backend: "none".to_owned(),
                             note: format!(
-                                "Unknown provider. Use '{}' instead.",
+                                "Unknown provider. The provider's name is '{}'.",
                                 backend_resolver::user_facing_name(specific_provider)
                             ),
                         },

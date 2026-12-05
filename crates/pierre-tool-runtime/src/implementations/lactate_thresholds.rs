@@ -353,7 +353,7 @@ impl EstimateLactateThresholdsTool {
                 threshold_hr: profile.and_then(|p| p.threshold_hr),
                 max_hr: profile.and_then(|p| p.max_hr),
             },
-            framing: "Name the construct with every number: the four do not coincide (Jamnick 2020). 4.0 mmol/L is a convention (Heck 1985; critique Faude 2009), not the athlete's threshold; trained athletes turn at 2.5–4.0 mmol/L (Seiler-Viken 2025).".to_owned(),
+            framing: "Each number belongs to its construct: the four do not coincide (Jamnick 2020). 4.0 mmol/L is a convention (Heck 1985; critique Faude 2009), not the athlete's threshold; trained athletes turn at 2.5–4.0 mmol/L (Seiler-Viken 2025).".to_owned(),
             ordering_warning: Self::ordering_note(thresholds),
             saved: false,
             to_store: Self::to_store(thresholds.unit).to_owned(),
