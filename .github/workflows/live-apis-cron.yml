@@ -12,6 +12,13 @@
 # pass (carnet#805). No other lane provisions these services, so this lane is
 # where they run.
 #
+# Route discovery asks Dravr's own Overpass instance first and the public
+# mirrors only behind it (carnet#1940), so this lane asks it the same way: it
+# authenticates as the dev deployer, mints an identity token for the instance's
+# audience, and serves it to dravr-tronc's IdTokenSource through
+# GCE_METADATA_HOST (scripts/ci/id-token-metadata-shim.py). The test builds its
+# service with the function the server does (own_overpass_from_config).
+#
 # A red here is either a real regression in the integration or the provider
 # being down. Both are worth a look; neither is hidden as a pass.
 #
@@ -29,6 +36,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # workload identity federation for the self-hosted Overpass call
 
 concurrency:
   group: live-apis-cron
@@ -65,6 +73,51 @@ jobs:
         with:
           shared-key: test-dev
           cache-save: 'false'
+
+      # The audience is the literal the service declares in custom_audiences
+      # (dravr-chantier overpass.tf); include_email is what Cloud Run matches
+      # against the invoker policy (deploy-satellite-cloud-run.yml).
+      - name: Authenticate to GCP (dev deployer)
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEV_DEPLOYER_SA }}
+          token_format: id_token
+          id_token_audience: dravr-overpass-dev
+          id_token_include_email: true
+
+      - uses: google-github-actions/setup-gcloud@v3
+        with:
+          skip_install: true
+
+      # Fails the lane, never degrades it to the public mirrors alone: a lane
+      # that cannot reach the instance production asks first tests a path
+      # production no longer depends on.
+      - name: Point route discovery at the self-hosted Overpass instance
+        env:
+          ID_TOKEN: ${{ steps.auth.outputs.id_token }}
+          SERVICE: ${{ vars.GCP_DEV_SERVICE_NAME }}-overpass
+          REGION: ${{ vars.GCP_DEV_CLOUD_RUN_REGION }}
+        run: |
+          set -euo pipefail
+          # The action masks its id_token output; masking it here too keeps it
+          # out of any log line this step or the shim could ever produce.
+          echo "::add-mask::${ID_TOKEN}"
+          url=$(gcloud run services describe "${SERVICE}" --region "${REGION}" --format='value(status.url)')
+          [ -n "${url}" ] || { echo "::error::no URL for Cloud Run service ${SERVICE}" >&2; exit 1; }
+          port=18755
+          nohup python3 scripts/ci/id-token-metadata-shim.py "${port}" >/dev/null 2>&1 &
+          for _ in $(seq 1 20); do
+            curl -sf -H 'Metadata-Flavor: Google' -o /dev/null \
+              "http://127.0.0.1:${port}/computeMetadata/v1/instance/service-accounts/default/identity" && break
+            sleep 0.25
+          done
+          {
+            echo "OVERPASS_SELF_HOSTED_URL=${url}"
+            echo "OVERPASS_SELF_HOSTED_AUDIENCE=dravr-overpass-dev"
+            echo "GCE_METADATA_HOST=127.0.0.1:${port}"
+          } >> "$GITHUB_ENV"
 
       - name: Build the live targets
         run: |

@@ -26,7 +26,12 @@ use std::sync::{Arc, LazyLock};
 use async_trait::async_trait;
 use dravr_arpenteur::OwnOverpass;
 use dravr_tronc::dates::Timestamp;
+use dravr_tronc::iam::IdTokenSource;
+use pierre_config::api_providers::ExternalServicesConfig;
+use pierre_core::http_client::api_inner_client;
 use pierre_core::models::TenantId;
+use pierre_core::redaction;
+use tracing::info;
 use uuid::Uuid;
 
 use crate::consent_offers::ConsentOfferStore;
@@ -514,4 +519,28 @@ pub trait ToolRuntime: Send + Sync + 'static {
     /// Sync orchestrator for refreshing fitness data from providers.
     #[cfg(feature = "health-sync")]
     fn sync_orchestrator(&self) -> Option<&Arc<SyncOrchestrator>>;
+}
+
+/// Dravr's own Overpass instance, from `OVERPASS_SELF_HOSTED_URL` and
+/// `OVERPASS_SELF_HOSTED_AUDIENCE` (carnet#1940), or `None` when the
+/// deployment runs none and route discovery walks the public instances.
+///
+/// The one place both the server and the live route-discovery lane build it,
+/// so the lane asks the instance the way a deployment does. One
+/// identity-token source per call: a caller holds the value for the process,
+/// so a token is minted once an hour, not once per route search. No audience
+/// sends no token, the shape of a loopback instance.
+#[must_use]
+pub fn own_overpass_from_config(services: &ExternalServicesConfig) -> Option<OwnOverpass> {
+    let origin = services.overpass_self_hosted_url.clone()?;
+    let id_tokens = services
+        .overpass_self_hosted_audience
+        .as_ref()
+        .map(|audience| Arc::new(IdTokenSource::new(audience, api_inner_client().clone())));
+    info!(
+        origin = %redaction::redact_url(&origin),
+        authenticated = id_tokens.is_some(),
+        "Route discovery asks Dravr's own Overpass instance first"
+    );
+    Some(OwnOverpass { origin, id_tokens })
 }

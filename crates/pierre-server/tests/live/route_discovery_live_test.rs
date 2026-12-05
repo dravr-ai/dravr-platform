@@ -23,10 +23,12 @@ use dravr_arpenteur::{
     RouteSource, RouteType,
 };
 use dravr_meteo::free_text_query;
+use pierre_config::api_providers::ExternalServicesConfig;
 use pierre_core::constants::project;
 use pierre_core::http_client::api_inner_client;
 use pierre_core::models::SportType;
 use pierre_fitness_compute::weather_clients::WeatherClients;
+use pierre_tool_runtime::runtime::own_overpass_from_config;
 use tokio::sync::Mutex;
 use tokio::time::sleep;
 
@@ -62,11 +64,13 @@ async fn discover_with_retry(
     radius_meters: u32,
 ) -> ArpenteurResult<Vec<DiscoveredRoute>> {
     let _gate = OVERPASS_GATE.lock().await;
-    // The public instances a deployment asks, over the client and user agent
-    // production hands the service.
+    // The instances a deployment asks, over the client and user agent
+    // production hands the service: Dravr's own instance first when the lane
+    // names one (OVERPASS_SELF_HOSTED_URL / _AUDIENCE, built by the function
+    // the server builds it with), the public mirrors behind it.
     let service = RouteDiscoveryService::new(OverpassConfig {
         origin: None,
-        own_instance: None,
+        own_instance: own_overpass_from_config(&ExternalServicesConfig::from_env()),
         user_agent: project::user_agent(),
         client: api_inner_client().clone(),
     });
