@@ -509,8 +509,8 @@ async fn a_mention_routes_that_turn_only_and_the_next_turn_reverts() {
     );
     assert_eq!(
         persisted_answering_agents(&resources, &conversation.id, athlete_id, athlete_tenant).await,
-        vec![Some(installed.title.clone())],
-        "the stored reply row names the agent that answered it (carnet#1836)"
+        vec![Some(installed.id.to_string())],
+        "the stored reply row keeps the id of the agent that answered it (carnet#1836)"
     );
     let request = coaching_request(&log, MENTION_TURN_FOR_MODEL)
         .expect("the mentioned turn reaches the model with the token stripped");
@@ -567,7 +567,7 @@ async fn a_mention_routes_that_turn_only_and_the_next_turn_reverts() {
     );
     assert_eq!(
         persisted_answering_agents(&resources, &conversation.id, athlete_id, athlete_tenant).await,
-        vec![Some(installed.title.clone()), Some(tempo_title.clone())],
+        vec![Some(installed.id.to_string()), Some(tempo_id.clone())],
         "each stored reply keeps its own agent: the mention does not rewrite the next"
     );
     let request = coaching_request(&log, PLAIN_TURN).expect("the plain turn reaches the model");
@@ -653,8 +653,13 @@ async fn the_http_reply_names_the_agent_that_answered() {
     let mentioned: TurnResponse = mentioned.json();
     assert_eq!(
         mentioned.assistant.message.answered_by.as_deref(),
+        Some(installed.id.to_string().as_str()),
+        "the live turn response carries the mentioned agent's id"
+    );
+    assert_eq!(
+        mentioned.assistant.message.answered_by_title.as_deref(),
         Some(installed.title.as_str()),
-        "the live turn response names the mentioned agent"
+        "and its title"
     );
 
     let plain = AxumTestRequest::post(&url)
@@ -666,8 +671,12 @@ async fn the_http_reply_names_the_agent_that_answered() {
     let plain: TurnResponse = plain.json();
     assert_eq!(
         plain.assistant.message.answered_by.as_deref(),
-        Some("Tempo Coach"),
-        "the next turn names the thread's own agent"
+        Some(tempo_id.as_str()),
+        "the next turn carries the thread's own agent"
+    );
+    assert_eq!(
+        plain.assistant.message.answered_by_title.as_deref(),
+        Some("Tempo Coach")
     );
 
     let listed = AxumTestRequest::get(&url)
@@ -676,15 +685,18 @@ async fn the_http_reply_names_the_agent_that_answered() {
         .await;
     assert_eq!(listed.status_code(), StatusCode::OK);
     let listed: MessagesListResponse = listed.json();
-    let replies: Vec<Option<String>> = listed
+    let replies: Vec<(Option<String>, Option<String>)> = listed
         .messages
         .into_iter()
         .filter(|m| m.role == "assistant")
-        .map(|m| m.answered_by)
+        .map(|m| (m.answered_by, m.answered_by_title))
         .collect();
     assert_eq!(
         replies,
-        vec![Some(installed.title), Some("Tempo Coach".to_owned())],
+        vec![
+            (Some(installed.id.to_string()), Some(installed.title.clone())),
+            (Some(tempo_id), Some("Tempo Coach".to_owned())),
+        ],
         "the thread read back heads each reply with the agent that answered it"
     );
 }
