@@ -27,6 +27,10 @@ groups = ["dep:pierre-groups"]
 # endpoints at the refused origin. Opt-in, so a consumer that builds no
 # registry does not build the providers.
 providers = ["dep:pierre-config", "dep:pierre-providers", "dep:url"]
+# The shared messaging-strings registry (`messaging_strings`) hand-built
+# contexts and routers read. Opt-in, so a consumer that builds no such context
+# does not build the catalogue.
+messaging-strings = ["dep:pierre-contremaitre"]
 
 [dependencies]
 pierre-core = { version = "0.3.0", path = "../pierre-core" }
@@ -34,6 +38,7 @@ pierre-database = { version = "0.3.0", path = "../pierre-database" }
 pierre-groups = { version = "0.3.0", path = "../pierre-groups", optional = true }
 pierre-config = { version = "0.3.0", path = "../pierre-config", optional = true }
 pierre-providers = { version = "0.3.0", path = "../pierre-providers", optional = true }
+pierre-contremaitre = { version = "0.3.0", path = "../pierre-contremaitre", optional = true }
 dravr-tronc = { workspace = true, features = ["sqlx08-sqlite"] }
 futures-util = { version = "0.3", optional = true }
 reqwest = { version = "0.12", features = ["stream"], default-features = false, optional = true }

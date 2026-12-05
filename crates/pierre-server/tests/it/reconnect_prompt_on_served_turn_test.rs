@@ -252,7 +252,7 @@ pub(crate) async fn recover_in(
     result: &mut ToolLoopResult,
 ) -> AuthRecovery {
     let admin_jwt_secret: Arc<str> = Arc::from(RECOVERY_LINK_SECRET);
-    let registry = Arc::new(MessagingStringsRegistry::new());
+    let registry = Arc::clone(&resources.mcp.messaging_strings_registry);
     let runtime: Arc<dyn ToolRuntime> = resources.clone();
     let short_links = resources.common.repos.short_links.clone();
     let input = turn_input(user_id, tenant);

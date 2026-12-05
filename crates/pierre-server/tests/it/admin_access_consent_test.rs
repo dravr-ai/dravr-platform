@@ -92,11 +92,9 @@ fn a2a_resource(resources: &Arc<ServerContext>) -> String {
     resources.common.config.oauth2_server.a2a_resources()[0].clone()
 }
 
-/// The OAuth routes as the server mounts them, over `strings`.
-fn oauth2_routes_with(
-    resources: &Arc<ServerContext>,
-    strings: MessagingStringsRegistry,
-) -> axum::Router {
+/// The OAuth routes as the server mounts them, over the context's catalogue,
+/// which carries the box's lines.
+fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
     let context = OAuth2Context {
         database: resources.agent.database.clone(),
         oauth2_server: resources.common.repos.oauth2_server.clone(),
@@ -116,15 +114,10 @@ fn oauth2_routes_with(
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: None,
-        strings: Arc::new(strings),
+        strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
     };
     OAuth2Routes::routes(context).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 41_511))))
-}
-
-/// The OAuth routes over a catalogue carrying the box's lines.
-fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
-    oauth2_routes_with(resources, MessagingStringsRegistry::new())
 }
 
 fn pkce_challenge() -> String {
@@ -626,7 +619,7 @@ async fn admin_access_sits_beside_everything_and_a_preset_choice_never_holds_adm
     let resources = resources().await;
     let client = register(&resources).await;
     let (_admin, session) = member(&resources, true).await;
-    let routes = || oauth2_routes_with(&resources, MessagingStringsRegistry::new());
+    let routes = || oauth2_routes(&resources);
     let resource = mcp_resource(&resources);
     let page = AxumTestRequest::get(&authorize_uri(&client.0, None, Some(&resource)))
         .header("cookie", &cookie(&session))

@@ -35,7 +35,6 @@ use pierre_auth::config::{resolve_mcp_resource_aliases, OAuth2ServerConfig};
 use pierre_auth::oauth2_server::first_party::{MOBILE_CLIENT_ID, WEB_CLIENT_ID};
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_config::environment::ServerConfig;
-use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::models::User;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -107,7 +106,7 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> Router {
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: None,
-        strings: Arc::new(MessagingStringsRegistry::new()),
+        strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
     };
     OAuth2Routes::routes(context).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40_902))))

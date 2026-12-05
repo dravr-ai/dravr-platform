@@ -23,6 +23,7 @@
 
 use crate::common;
 use crate::helpers;
+use pierre_test_support::messaging_strings::shared_messaging_strings;
 use secrecy::ExposeSecret;
 
 use anyhow::Result;
@@ -130,9 +131,7 @@ impl Harness {
             prompt_registry: Arc::new(pierre_contremaitre::PromptRegistry::new()),
             tool_description_registry: Arc::new(pierre_contremaitre::ToolDescriptionRegistry::new()),
             evidence_registry: Arc::new(pierre_contremaitre::EvidenceRegistry::new()),
-            messaging_strings_registry: Arc::new(
-                pierre_contremaitre::MessagingStringsRegistry::new(),
-            ),
+            messaging_strings_registry: shared_messaging_strings(),
             cageux_config_registry: Arc::new(CageuxConfigRegistry::from_env()),
             persona_contract_registry: Arc::new(PersonaContractRegistry::new()),
             training_catalogue_registry: Arc::new(
