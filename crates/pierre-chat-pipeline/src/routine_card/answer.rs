@@ -263,7 +263,7 @@ async fn confirm(
         "routine card confirmed"
     );
     if let Some(filter) = draft.event {
-        let after = event_phrase(strings, tap.locale, filter);
+        let after = event_phrase(strings, tap.locale, filter, draft.scope);
         let key = match draft.offer() {
             Offer::Change => KEY_ROUTINES_CARD_CHANGED_EVENT,
             Offer::Create => KEY_ROUTINES_CARD_CONFIRMED_EVENT,

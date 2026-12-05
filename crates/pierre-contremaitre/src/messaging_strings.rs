@@ -689,6 +689,18 @@ pub const KEY_PLATFORM_POST_ROUTINE_EVENT_PROMPT: &str = "platform_post.routine.
 /// read, so no cause of an unreadable athlete is ever worded.
 pub const KEY_PLATFORM_POST_ROUTINE_ATHLETE_PROMPT: &str = "platform_post.routine.athlete_prompt";
 
+/// Key: the instruction a routine about one of its owner's athletes runs on
+/// when an activity of that athlete fired it (carnet#1906).
+///
+/// `{0}` = the instruction its owner agreed with the agent, `{1}` = the
+/// athlete's roster name, `{2}` = the workout's start on the athlete's
+/// clock, `{3}` = its sport. It names no provider and no id.
+///
+/// It quotes [`KEY_PLATFORM_POST_ROUTINE_NOTHING_TO_REPORT`] word for word,
+/// as [`KEY_PLATFORM_POST_ROUTINE_ATHLETE_PROMPT`] does.
+pub const KEY_PLATFORM_POST_ROUTINE_ATHLETE_EVENT_PROMPT: &str =
+    "platform_post.routine.athlete_event_prompt";
+
 /// Key: the instruction a routine about its owner's roster runs on
 /// (carnet#1886).
 ///
@@ -795,6 +807,15 @@ pub const KEY_ROUTINES_CARD_WHEN_EVENT: &str = "routines.card.when_event";
 /// quiet mid-conversation and in quiet hours. No placeholders.
 pub const KEY_ROUTINES_CARD_EVENT_NOTE: &str = "routines.card.event_note";
 
+/// Key: the card's note under a routine about one athlete that their
+/// activity fires: at most once a day, quiet mid-conversation and in quiet
+/// hours. No placeholders.
+pub const KEY_ROUTINES_CARD_EVENT_NOTE_ATHLETE: &str = "routines.card.event_note_athlete";
+
+/// Key: the card's note under a routine about the roster that an athlete's
+/// activity fires: at most once a day for each athlete. No placeholders.
+pub const KEY_ROUTINES_CARD_EVENT_NOTE_ROSTER: &str = "routines.card.event_note_roster";
+
 /// Key: the answer to Confirm on a card that creates a routine an activity
 /// fires. `{0}` = its title, `{1}` = the event phrase.
 pub const KEY_ROUTINES_CARD_CONFIRMED_EVENT: &str = "routines.card.confirmed_event";
@@ -821,9 +842,18 @@ pub const KEY_ROUTINES_CARD_WHO_ATHLETE: &str = "routines.card.who_athlete";
 /// most athletes one firing reads.
 pub const KEY_ROUTINES_CARD_WHO_ROSTER: &str = "routines.card.who_roster";
 
+/// Key: the card's line saying a routine an activity fires is about any of
+/// its owner's athletes, one at a time. No placeholders.
+pub const KEY_ROUTINES_CARD_WHO_ROSTER_EVENT: &str = "routines.card.who_roster_event";
+
 /// Key: the card's line saying where a routine about one athlete posts.
 /// `{0}` = their roster name.
 pub const KEY_ROUTINES_CARD_WHERE_ATHLETE: &str = "routines.card.where_athlete";
+
+/// Key: the card's line saying where a routine about the roster posts when
+/// an activity fires it: its owner's thread about that athlete. No
+/// placeholders.
+pub const KEY_ROUTINES_CARD_WHERE_ROSTER_EVENT: &str = "routines.card.where_roster_event";
 
 /// Key: the card's line saying a routine about athletes reads only what each
 /// shares when it runs. No placeholders.
@@ -854,10 +884,6 @@ pub const KEY_ROUTINES_CARD_REFUSED_THREAD_SCOPE: &str = "routines.card.refused_
 /// owner a question. No placeholders.
 pub const KEY_ROUTINES_CARD_REFUSED_COACH_ASK: &str = "routines.card.refused_coach_ask";
 
-/// Key: the line replacing a card about athletes that an activity would
-/// fire. No placeholders.
-pub const KEY_ROUTINES_CARD_REFUSED_COACH_EVENT: &str = "routines.card.refused_coach_event";
-
 /// Key: the line replacing a card that would change whom a routine is about.
 /// No placeholders.
 pub const KEY_ROUTINES_CARD_REFUSED_SCOPE_FIXED: &str = "routines.card.refused_scope_fixed";
@@ -872,6 +898,19 @@ pub const KEY_ROUTINES_EVENT_ANY: &str = "routines.event.any";
 /// Key: the event phrase for any activity of a shortest time. `{0}` = the
 /// minutes.
 pub const KEY_ROUTINES_EVENT_ANY_MIN: &str = "routines.event.any_min";
+
+/// Key: the event phrase "after every activity they sync", for a routine
+/// about someone else. No placeholders.
+pub const KEY_ROUTINES_EVENT_ANY_ATHLETE: &str = "routines.event.any_athlete";
+
+/// Key: the event phrase "after every run they sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_RUNNING_ATHLETE: &str = "routines.event.running_athlete";
+
+/// Key: the event phrase "after every ride they sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_CYCLING_ATHLETE: &str = "routines.event.cycling_athlete";
+
+/// Key: the event phrase "after every swim they sync". No placeholders.
+pub const KEY_ROUTINES_EVENT_SWIMMING_ATHLETE: &str = "routines.event.swimming_athlete";
 
 /// Key: the event phrase "after every run you sync". No placeholders.
 pub const KEY_ROUTINES_EVENT_RUNNING: &str = "routines.event.running";

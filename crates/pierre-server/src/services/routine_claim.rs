@@ -9,7 +9,8 @@
 //! Cloud Tasks may deliver a wake twice, two replicas may run it at once, and
 //! one activity may land more than once. Before a routine's turn runs, its
 //! firing is claimed in `platform_post_claims` under
-//! [`PostPurpose::Routine`]:
+//! [`PostPurpose::Routine`], or, for a coach's routine an athlete's activity
+//! fires, under [`PostPurpose::RoutineAboutAthlete`]:
 //!
 //! - a scheduled routine claims its day ([`RoutineClaim::day`]), keyed by
 //!   the routine's id and retaken only once the last claim predates its
@@ -20,6 +21,12 @@
 //!   posted is never retaken, and one that never posted is retaken only by
 //!   a landing of the same activity after [`POST_CLAIM_LEASE`], when the
 //!   firing holding it is presumed gone;
+//! - a routine a coach built about their athletes, which an athlete's
+//!   activity fires, claims that activity ([`RoutineClaim::activity_about`])
+//!   and then its day about that athlete ([`RoutineClaim::day_about`]), keyed by
+//!   `<routine id>:about:<athlete>`: it runs once a day for each athlete.
+//!   The day is claimed only once the gates let the firing through, so a
+//!   firing they held does not use it up;
 //! - the unusual-break routine claims the break it tells
 //!   ([`RoutineClaim::once`]), keyed by
 //!   `<routine id>:break:<last training day>`, owed once in the same way: a
@@ -28,7 +35,9 @@
 //! A turn that ran keeps the claim even when its reply was withheld, so a
 //! wake delivered twice, or an activity landing twice at once, costs one
 //! model call; only a firing nothing could be attempted for releases it. A
-//! claim marked posted is what the daily cap counts.
+//! claim marked posted is what the daily cap counts, except one under
+//! [`PostPurpose::RoutineAboutAthlete`]: those posts are held to once a day
+//! for each athlete and leave the coach's cap for their other routines.
 //!
 //! The morning brief and the routines people build with the agent claim their
 //! day here. The check-in claims its own, under its own purpose, because an
@@ -58,6 +67,8 @@ pub(crate) struct RoutineClaim<'a> {
     resources: &'a ServerContext,
     tenant: TenantId,
     owner: Uuid,
+    /// The purpose the claim's row is filed under.
+    purpose: PostPurpose,
     /// What is claimed: the routine's id for its day, or the routine and the
     /// activity for a landing.
     subject: String,
@@ -77,12 +88,48 @@ impl<'a> RoutineClaim<'a> {
         zone: &Zone,
         now: Timestamp,
     ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
+        let subject = routine.id.to_string();
+        Self::since_midnight(resources, routine, PostPurpose::Routine, subject, zone, now).await
+    }
+
+    /// Claim `routine`'s day about `athlete`, on its owner's clock `zone`.
+    ///
+    /// A routine a coach built that an athlete's activity fires runs once a
+    /// day for each athlete it is about.
+    ///
+    /// The claim is filed under `<routine id>:about:<athlete>`, which no
+    /// activity's claim can spell: no provider is named `about`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::day`].
+    pub(crate) async fn day_about(
+        resources: &'a ServerContext,
+        routine: &Routine,
+        athlete: Uuid,
+        zone: &Zone,
+        now: Timestamp,
+    ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
+        let subject = format!("{}:about:{athlete}", routine.id);
+        let purpose = PostPurpose::RoutineAboutAthlete;
+        Self::since_midnight(resources, routine, purpose, subject, zone, now).await
+    }
+
+    /// Claim `subject` for `routine`'s owner, retaken only once the last
+    /// claim on it predates their local midnight on `zone`.
+    async fn since_midnight(
+        resources: &'a ServerContext,
+        routine: &Routine,
+        purpose: PostPurpose,
+        subject: String,
+        zone: &Zone,
+        now: Timestamp,
+    ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
         // The owner's local midnight: a claim taken before it was an earlier day's.
         let Ok(since) = zone.start_of_day(zone.date_at(now)) else {
             warn!(routine_id = %routine.id, "Routine: its owner's local midnight is out of range");
             return Err(ClaimRefusal::Failed);
         };
-        let subject = routine.id.to_string();
         let claimed = resources
             .common
             .repos
@@ -90,7 +137,7 @@ impl<'a> RoutineClaim<'a> {
             .claim_platform_post_since(
                 routine.tenant_id,
                 routine.owner_user_id,
-                PostPurpose::Routine.as_str(),
+                purpose.as_str(),
                 &subject,
                 since,
                 now,
@@ -101,6 +148,7 @@ impl<'a> RoutineClaim<'a> {
                 resources,
                 tenant: routine.tenant_id,
                 owner: routine.owner_user_id,
+                purpose,
                 subject,
                 lease,
             }),
@@ -128,7 +176,34 @@ impl<'a> RoutineClaim<'a> {
         // A provider key never contains ':', so the pair is unambiguous even
         // when the activity's id carries one.
         let key = format!("{}:{}", session.provider, session.activity_id);
-        Self::once(resources, routine, &key, now).await
+        Self::owed_once(resources, routine, PostPurpose::Routine, &key, now).await
+    }
+
+    /// Claim the one firing of `routine`, which a coach built about their
+    /// athletes, for the activity `session` an athlete of theirs landed.
+    ///
+    /// As [`Self::activity`], filed under
+    /// [`PostPurpose::RoutineAboutAthlete`]: once posted, the coach's daily
+    /// cap leaves it out of its count.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::activity`].
+    pub(crate) async fn activity_about(
+        resources: &'a ServerContext,
+        routine: &Routine,
+        session: &LandedSession,
+        now: Timestamp,
+    ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
+        let key = format!("{}:{}", session.provider, session.activity_id);
+        Self::owed_once(
+            resources,
+            routine,
+            PostPurpose::RoutineAboutAthlete,
+            &key,
+            now,
+        )
+        .await
     }
 
     /// Claim `routine`'s one firing for `key`, whatever it names: owed once,
@@ -148,6 +223,17 @@ impl<'a> RoutineClaim<'a> {
         key: &str,
         now: Timestamp,
     ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
+        Self::owed_once(resources, routine, PostPurpose::Routine, key, now).await
+    }
+
+    /// Claim `routine`'s one firing for `key` under `purpose`.
+    async fn owed_once(
+        resources: &'a ServerContext,
+        routine: &Routine,
+        purpose: PostPurpose,
+        key: &str,
+        now: Timestamp,
+    ) -> Result<RoutineClaim<'a>, ClaimRefusal> {
         let subject = format!("{}:{key}", routine.id);
         let claimed = resources
             .common
@@ -156,7 +242,7 @@ impl<'a> RoutineClaim<'a> {
             .claim_platform_post_once(
                 routine.tenant_id,
                 routine.owner_user_id,
-                PostPurpose::Routine.as_str(),
+                purpose.as_str(),
                 &subject,
                 now - POST_CLAIM_LEASE,
                 now,
@@ -167,6 +253,7 @@ impl<'a> RoutineClaim<'a> {
                 resources,
                 tenant: routine.tenant_id,
                 owner: routine.owner_user_id,
+                purpose,
                 subject,
                 lease,
             }),
@@ -188,7 +275,7 @@ impl<'a> RoutineClaim<'a> {
             .release_platform_post(
                 self.tenant,
                 self.owner,
-                PostPurpose::Routine.as_str(),
+                self.purpose.as_str(),
                 &self.subject,
                 &self.lease,
             )
@@ -198,7 +285,8 @@ impl<'a> RoutineClaim<'a> {
         }
     }
 
-    /// Mark the firing posted: the reply landed, and the daily cap counts it.
+    /// Mark the firing posted: the reply landed, and the daily cap counts it
+    /// unless it is filed under [`PostPurpose::RoutineAboutAthlete`].
     pub(crate) async fn mark_posted(self, now: Timestamp) {
         let marked = self
             .resources
@@ -208,7 +296,7 @@ impl<'a> RoutineClaim<'a> {
             .mark_platform_post_posted(
                 self.tenant,
                 self.owner,
-                PostPurpose::Routine.as_str(),
+                self.purpose.as_str(),
                 &self.subject,
                 &self.lease,
                 now,

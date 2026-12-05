@@ -478,7 +478,7 @@ pub use routine_runs::{
 };
 pub use routines::{
     Activation, CustomChange, NewBuiltinRoutine, NewCustomRoutine, NewGroupRoutine, NextFiring,
-    RoutineChange, RoutineRepository,
+    RoutineChange, RoutineRepository, WhoseActivity,
 };
 pub use security::*;
 pub use seeder::*;

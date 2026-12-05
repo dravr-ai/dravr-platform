@@ -35,11 +35,11 @@
 //! that same list ([`crate::routine_card`]), so a reference can only name a
 //! routine of this owner and a made-up one names nothing.
 //!
-//! ## Inert until the contract teaches the block
+//! ## Only where the contract teaches the block
 //!
 //! The message is sent only when the platform contract the turn runs under
-//! names the routine fence. Until that prompt rule lands the model is told
-//! nothing and writes no block, so the whole feature is off.
+//! names the routine fence. Under a contract that does not, the model is told
+//! nothing and writes no block.
 //!
 //! ## The offer cue
 //!

@@ -6,7 +6,7 @@
 
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
-use pierre_core::models::TenantId;
+use pierre_core::models::{PostPurpose, TenantId};
 use uuid::Uuid;
 
 use crate::database::Database;

@@ -29,6 +29,17 @@
 //! ([`ToolOffer::None`]), so nothing reaches the model that was not read
 //! under an athlete's consent, and a roster of forty costs one model call.
 //!
+//! ## An athlete's activity
+//!
+//! A routine about one athlete, or about the roster, can be fired by an
+//! activity of an athlete's in place of a schedule ([`landed`],
+//! carnet#1906). The firing is about that one athlete, whichever scope the
+//! routine has, and runs as a routine about one athlete does: in the coach's
+//! thread about them, read-only, under the same gates. An activity of an
+//! athlete the coach cannot read now, or one the coach may not be shown,
+//! leaves no trace at all: the engine asks before anything is claimed or
+//! recorded, so the section below is about a scheduled firing alone.
+//!
 //! ## An athlete who cannot be read
 //!
 //! Drops out, and leaves one trace that says nothing of why. A routine about
@@ -48,8 +59,9 @@ use pierre_chat_pipeline::hooks::{ClosingCard, ReplyAdmission, StoredAs, ToolOff
 use pierre_chat_pipeline::stages::platform_markers::defang_athlete_text;
 use pierre_contremaitre::messaging_strings::{
     format_template, MessagingStringsRegistry, KEY_PLATFORM_POST_MORNING_BRIEF_MISSED_UNCHECKED,
-    KEY_PLATFORM_POST_ROUTINE_ATHLETE_PROMPT, KEY_PLATFORM_POST_ROUTINE_ROSTER_CUT,
-    KEY_PLATFORM_POST_ROUTINE_ROSTER_NOT_INCLUDED, KEY_PLATFORM_POST_ROUTINE_ROSTER_PROMPT,
+    KEY_PLATFORM_POST_ROUTINE_ATHLETE_EVENT_PROMPT, KEY_PLATFORM_POST_ROUTINE_ATHLETE_PROMPT,
+    KEY_PLATFORM_POST_ROUTINE_ROSTER_CUT, KEY_PLATFORM_POST_ROUTINE_ROSTER_NOT_INCLUDED,
+    KEY_PLATFORM_POST_ROUTINE_ROSTER_PROMPT,
 };
 use pierre_core::errors::AppError;
 use pierre_core::models::{
@@ -82,6 +94,10 @@ use crate::services::post_delivery::{
     PostIntent,
 };
 use crate::services::routine_claim::{ClaimRefusal, RoutineClaim};
+
+/// A coach's routine fired by an athlete's activity.
+mod landed;
+pub(crate) use landed::{run_coach_landing, CoachLanding};
 
 /// What one firing of a coach's routine did, and whom it covered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,7 +244,7 @@ impl Firing<'_> {
             claim.release().await;
             return CustomRun::Unattempted;
         };
-        let outcome = self.post_about(&access, &thread).await;
+        let outcome = self.post_about(&access, &thread, None).await;
         let stored = outcome.is_some_and(|(_, end)| end.stored());
         self.leave_thread(&access, &thread, stored).await;
         as_the_coach_sees(settle(claim, outcome, self.now).await)
@@ -280,16 +296,19 @@ impl Firing<'_> {
 
     /// Run the routine's turn in `thread`, the coach's thread about the
     /// athlete `access` names, and send a stored reply on the coach's open
-    /// DM when [`Destination::resolve`] gives them one.
+    /// DM when [`Destination::resolve`] gives them one. `workout` is the
+    /// athlete's activity that fired it, for a routine an activity fires.
     async fn post_about(
         &self,
         access: &CoachedAthleteAccess,
         thread: &Thread,
+        workout: Option<&landed::Workout>,
     ) -> Option<(PostSurface, PostEnd)> {
         let coach = self.coach();
         let strings = &self.resources.mcp.messaging_strings_registry;
-        let prompt =
-            |locale: &str| athlete_prompt(strings, self.custom, &access.display_name, locale);
+        let prompt = |locale: &str| {
+            athlete_prompt(strings, self.custom, &access.display_name, workout, locale)
+        };
         let also_on = Destination::resolve(self.resources, coach, self.now)
             .await
             .into_dm(coach.tenant_id, PostPurpose::Routine.as_str());
@@ -666,28 +685,38 @@ const fn as_the_coach_sees(run: CustomRun) -> CustomRun {
 }
 
 /// The prompt a routine about `athlete` runs on in `locale`: its instruction
-/// and the athlete's roster name inside the platform's wrapper.
+/// and the athlete's roster name inside the platform's wrapper, the one that
+/// names `workout` when an activity of the athlete's fired it.
 ///
 /// `None` (logged) when the catalogue carries no such wrapper in that
 /// language.
 ///
 /// The instruction is its owner's text as a model drafted it and the name is
 /// the athlete's own, so both are defanged: neither can imitate a block the
-/// platform writes.
+/// platform writes. The workout is named by when it started and its sport,
+/// which the platform words: never by its title, its id or the service it
+/// came from.
 fn athlete_prompt(
     strings: &MessagingStringsRegistry,
     custom: &CustomRoutine,
     athlete: &str,
+    workout: Option<&landed::Workout>,
     locale: &str,
 ) -> Option<String> {
-    let wrapper = wrapper(strings, KEY_PLATFORM_POST_ROUTINE_ATHLETE_PROMPT, locale)?;
+    let key = if workout.is_some() {
+        KEY_PLATFORM_POST_ROUTINE_ATHLETE_EVENT_PROMPT
+    } else {
+        KEY_PLATFORM_POST_ROUTINE_ATHLETE_PROMPT
+    };
+    let wrapper = wrapper(strings, key, locale)?;
     let instruction = defang_athlete_text(&custom.instruction);
     let name = display_line(athlete, ROSTER_NAME_MAX_CHARS);
     let name = defang_athlete_text(&name);
-    Some(format_template(
-        &wrapper,
-        &[instruction.as_ref(), name.as_ref()],
-    ))
+    let mut words = vec![instruction.as_ref(), name.as_ref()];
+    if let Some(workout) = workout {
+        words.extend([workout.start.as_str(), workout.sport]);
+    }
+    Some(format_template(&wrapper, &words))
 }
 
 /// The prompt a routine about the roster runs on in `locale`: its

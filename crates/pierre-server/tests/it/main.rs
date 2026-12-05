@@ -854,6 +854,7 @@ mod routine_baseline_card_test;
 mod routine_brief_test;
 mod routine_card_test;
 mod routine_change_offer_test;
+mod routine_coach_event_test;
 mod routine_coach_test;
 mod routine_commitment_test;
 mod routine_custom_test;

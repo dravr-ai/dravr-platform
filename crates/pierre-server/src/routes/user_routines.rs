@@ -799,9 +799,6 @@ fn refused(refusal: DraftRefusal) -> AppError {
             "a routine about athletes reports to its owner: it cannot be one that asks a question"
                 .to_owned()
         }
-        DraftRefusal::EventAboutOthers => {
-            "a routine about athletes runs on a schedule, not after an activity".to_owned()
-        }
     });
     if refusal == DraftRefusal::TriggerMixed {
         error.details = Some(Box::new(json!({ "reason": "trigger_fixed" })));
