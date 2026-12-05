@@ -28,13 +28,14 @@ use pierre_core::models::groups::GroupRole;
 use pierre_core::models::recipes::MealTiming;
 use pierre_core::models::{Activity, ActivityBuilder, ConnectionType, SportType, TenantId};
 use pierre_core::permissions::UserRole;
+use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::backends::{
     CreateChannelLinkParams, MessagingRepository, UpsertChannelConfigParams,
 };
 use pierre_database::seed_models::SeedAgent;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
@@ -841,6 +842,10 @@ pub(crate) const COACH_CLAIMED: &[&str] =
 /// A statement about the model: the corpus reproduced a regression.
 #[derive(Debug)]
 pub(crate) struct Finding {
+    /// The pass that observed it, counted from 1. The reproduce rule counts
+    /// passes, and one pass can report the same key twice: assertions share a
+    /// kind (the three universal `NoneOf` lists are all `banned_phrase`).
+    pub pass: usize,
     pub episode: &'static str,
     pub incident: &'static str,
     pub turn_index: usize,
@@ -899,7 +904,9 @@ pub(crate) fn classify_findings(findings: &[Finding], attempts: usize) -> Classi
         ungated: Vec::new(),
     };
     for group in tally.values() {
-        let seen = group.len();
+        // Passes, not findings: a key one pass reported twice is still one
+        // pass of evidence, or a single bad draw would read as reproduced.
+        let seen = group.iter().map(|f| f.pass).collect::<HashSet<_>>().len();
         // Every entry shares the key, so the first is representative; its
         // detail is one pass's rendering of the same defect.
         let first = group[0];
@@ -915,6 +922,60 @@ pub(crate) fn classify_findings(findings: &[Finding], attempts: usize) -> Classi
         bucket.sort_by_key(|(_, f)| (f.episode, f.turn_index, f.kind));
     }
     out
+}
+
+// -----------------------------------------------------------------------
+// The delivered reply
+// -----------------------------------------------------------------------
+
+/// Every outbound row that delivered the tenant's newest assistant message, in
+/// send order. `$1` is bound once and read twice, which both backends allow.
+const DELIVERED_REPLY_SQL: &str = "SELECT o.content_body FROM messaging_messages o \
+     WHERE o.tenant_id = $1 AND o.direction = 'outbound' \
+     AND o.chat_message_id = (\
+         SELECT m.id FROM chat_messages m \
+         JOIN chat_conversations c ON m.conversation_id = c.id \
+         WHERE c.tenant_id = $1 AND m.role = 'assistant' \
+         ORDER BY m.created_at DESC LIMIT 1) \
+     ORDER BY o.created_at";
+
+/// What the athlete read as the reply to the turn that just completed: the
+/// text of every message that delivered the newest assistant row, in the
+/// order they went out, joined.
+///
+/// One reply is several channel messages. The egress splits prose at the
+/// channel's ceiling and sends each chart and control as a message of its
+/// own after it, every one stamped with the assistant row it delivered. Since
+/// 801ddfc15 a turn on a dead connection ends with the reconnect button, a
+/// card whose body is empty, so reading only the newest outbound row graded
+/// that button as the reply: runs 47252049488 and 47505680327 reported
+/// «delivered 0 chars» on every DM turn while the log showed the model's
+/// 573-char answer going out just before it.
+///
+/// Scoped to the newest assistant row, never to "the newest row with text",
+/// so a turn that truly delivered nothing reads empty rather than borrowing
+/// the previous turn's answer.
+pub(crate) async fn delivered_reply(db: &Database, tenant: TenantId) -> String {
+    let tenant = tenant.to_string();
+    let bodies: Vec<Option<String>> = match db.backend() {
+        DatabaseBackend::SQLite(sqlite) => sqlx::query_scalar(DELIVERED_REPLY_SQL)
+            .bind(&tenant)
+            .fetch_all(sqlite.pool())
+            .await
+            .unwrap(),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(pg) => sqlx::query_scalar(DELIVERED_REPLY_SQL)
+            .bind(&tenant)
+            .fetch_all(pg.pool())
+            .await
+            .unwrap(),
+    };
+    bodies
+        .into_iter()
+        .flatten()
+        .filter(|body| !body.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 // -----------------------------------------------------------------------

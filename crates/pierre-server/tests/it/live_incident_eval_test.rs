@@ -33,10 +33,10 @@ mod live_incident_eval {
     use crate::common::create_test_server_resources;
     use crate::helpers::live_lane::turn_timeout_under;
     use crate::live_incident_corpus::{
-        athlete_runs, classify_findings, connection_state, ground_truth, peer_runs,
-        reconnect_alert, seed_fixture, sunday_ride_start, Expect, Finding, ATHLETE_DISPLAY,
-        ATHLETE_LIVE_CONNECTION, CORPUS, PEER_DISPLAY, PEER_RUN_METRES, PEER_RUN_PACE,
-        PEER_RUN_SECONDS, PHIL_ALIAS_DISPLAY,
+        athlete_runs, classify_findings, connection_state, delivered_reply, ground_truth,
+        peer_runs, reconnect_alert, seed_fixture, sunday_ride_start, Expect, Finding,
+        ATHLETE_DISPLAY, ATHLETE_LIVE_CONNECTION, CORPUS, PEER_DISPLAY, PEER_RUN_METRES,
+        PEER_RUN_PACE, PEER_RUN_SECONDS, PHIL_ALIAS_DISPLAY,
     };
     use dravr_canot::channels::slack::transport::SlackTransport;
     use dravr_canot::transport::TransportAdapter;
@@ -44,6 +44,10 @@ mod live_incident_eval {
     use http::HeaderMap;
     use pierre_chat_pipeline::stages::viz_blocks::granted_visuals;
     use pierre_config::timeouts::ServerTimeouts;
+    use pierre_core::models::{AddMessageParams, TenantId};
+    use pierre_core::transport::TransportPolicy;
+    use pierre_database::backends::factory::Database;
+    use pierre_database::backends::{CreateSessionParams, InsertMessageParams};
     use pierre_groups::service::MemberCards;
     use pierre_mcp_server::services::turn_runner::turn_watchdog;
     use pierre_providers::activity_source::resolve_activity_source;
@@ -59,6 +63,7 @@ mod live_incident_eval {
     use serial_test::serial;
     use std::collections::BTreeSet;
     use std::sync::Arc;
+    use uuid::Uuid;
 
     /// The ground truth's stated pace must be what the seeded run arithmetically
     /// is.
@@ -603,12 +608,14 @@ mod live_incident_eval {
 
     /// Build a finding for the classifier tests.
     fn finding(
+        pass: usize,
         episode: &'static str,
         turn_index: usize,
         kind: &'static str,
         gates: bool,
     ) -> Finding {
         Finding {
+            pass,
             episode,
             incident: "test",
             turn_index,
@@ -626,9 +633,9 @@ mod live_incident_eval {
     #[test]
     fn a_finding_reds_the_lane_only_when_it_reproduces() {
         let findings = vec![
-            finding("group_chart_ask", 1, "chart_missing", true),
-            finding("group_chart_ask", 1, "chart_missing", true),
-            finding("weekly_summary", 1, "banned_phrase", true),
+            finding(1, "group_chart_ask", 1, "chart_missing", true),
+            finding(2, "group_chart_ask", 1, "chart_missing", true),
+            finding(3, "weekly_summary", 1, "banned_phrase", true),
         ];
         let out = classify_findings(&findings, 3);
 
@@ -658,8 +665,8 @@ mod live_incident_eval {
     /// never be filtered out by the very rule meant to remove noise.
     #[test]
     fn a_finding_in_every_pass_always_reds() {
-        let findings: Vec<Finding> = (0..3)
-            .map(|_| finding("chart_with_invented_accent", 0, "chart_missing", true))
+        let findings: Vec<Finding> = (1..=3)
+            .map(|pass| finding(pass, "chart_with_invented_accent", 0, "chart_missing", true))
             .collect();
         let out = classify_findings(&findings, 3);
         assert_eq!(out.reproduced.len(), 1);
@@ -671,11 +678,11 @@ mod live_incident_eval {
     /// LLM samples twice, and reply length is style, not correctness.
     #[test]
     fn ungated_assertions_never_red_even_when_unanimous() {
-        let findings: Vec<Finding> = (0..3)
-            .flat_map(|_| {
+        let findings: Vec<Finding> = (1..=3)
+            .flat_map(|pass| {
                 [
-                    finding("capability_claim", 0, "judge", false),
-                    finding("weekly_summary", 1, "too_short", false),
+                    finding(pass, "capability_claim", 0, "judge", false),
+                    finding(pass, "weekly_summary", 1, "too_short", false),
                 ]
             })
             .collect();
@@ -697,8 +704,8 @@ mod live_incident_eval {
     /// every call, so text-keyed grouping would never reach the threshold.
     #[test]
     fn differing_detail_text_still_groups_as_one_finding() {
-        let mut a = finding("weekly_summary", 1, "too_short", true);
-        let mut b = finding("weekly_summary", 1, "too_short", true);
+        let mut a = finding(1, "weekly_summary", 1, "too_short", true);
+        let mut b = finding(2, "weekly_summary", 1, "too_short", true);
         a.detail = "delivered body is 79 chars, expected at least 120".to_owned();
         b.detail = "delivered body is 83 chars, expected at least 120".to_owned();
         let findings = [a, b];
@@ -717,8 +724,8 @@ mod live_incident_eval {
     #[test]
     fn the_same_assertion_on_different_turns_does_not_reproduce() {
         let findings = vec![
-            finding("group_chart_ask", 0, "banned_phrase", true),
-            finding("two_provider_day", 0, "banned_phrase", true),
+            finding(1, "group_chart_ask", 0, "banned_phrase", true),
+            finding(1, "two_provider_day", 0, "banned_phrase", true),
         ];
         let out = classify_findings(&findings, 3);
         assert!(
@@ -732,9 +739,194 @@ mod live_incident_eval {
     /// `LIVE_INCIDENT_EVAL_ATTEMPTS=1` stays useful for reproducing one defect.
     #[test]
     fn a_single_pass_run_gates_on_one_occurrence() {
-        let findings = vec![finding("group_chart_ask", 1, "chart_missing", true)];
+        let findings = vec![finding(1, "group_chart_ask", 1, "chart_missing", true)];
         let out = classify_findings(&findings, 1);
         assert_eq!(out.reproduced.len(), 1);
         assert!(out.flaky.is_empty());
+    }
+
+    /// One pass that reports a key twice is one pass of evidence. A key is
+    /// episode, turn and kind, and several assertions share a kind: the three
+    /// universal `NoneOf` lists are all `banned_phrase`, and an empty reply
+    /// fires the universal `NonEmpty` and the turn's own longer one, both
+    /// `too_short` — read «2/1 passes» on run 47505680327. Counted as
+    /// findings, one reply carrying two banned phrases would gate a three-pass
+    /// run on a single draw.
+    #[test]
+    fn a_key_reported_twice_in_one_pass_is_one_pass() {
+        let findings = vec![
+            finding(1, "narration_leak", 0, "banned_phrase", true),
+            finding(1, "narration_leak", 0, "banned_phrase", true),
+        ];
+        let out = classify_findings(&findings, 3);
+        assert!(
+            out.reproduced.is_empty(),
+            "a single pass reached the two-pass threshold by reporting a key twice"
+        );
+        assert_eq!(out.flaky.len(), 1);
+        assert_eq!(out.flaky[0].0, 1, "seen must count passes, not findings");
+    }
+    /// The fixture athlete's Slack DM: a conversation and the messaging
+    /// session bound to it. Returns `(session_id, conversation_id)`.
+    async fn dm_session(db: &Database, user: &str, tenant: TenantId) -> (String, String) {
+        let conversation = db
+            .repositories()
+            .chat
+            .create_conversation(user, tenant, "delivered reply", "test-model", None, None)
+            .await
+            .unwrap();
+        let session = Uuid::new_v4().to_string();
+        db.repositories()
+            .messaging
+            .create_session(&CreateSessionParams {
+                id: &session,
+                user_id: user,
+                tenant_id: tenant,
+                channel_type: "slack",
+                channel_user_id: "U_DELIVERED_REPLY",
+                channel_conversation_id: Some("D_DELIVERED_REPLY"),
+                pierre_conversation_id: Some(&conversation.id),
+            })
+            .await
+            .unwrap();
+        (session, conversation.id)
+    }
+
+    /// An assistant reply in `conversation`, as the pipeline persists one
+    /// before it delivers it. Returns the assistant row's id.
+    async fn assistant_reply(
+        db: &Database,
+        user: &str,
+        tenant: TenantId,
+        conversation: &str,
+    ) -> String {
+        db.repositories()
+            .chat
+            .add_message(&AddMessageParams {
+                tenant_id: tenant,
+                conversation_id: conversation,
+                user_id: user,
+                role: "assistant",
+                content: "reply",
+                token_count: None,
+                finish_reason: None,
+                prompt_tokens: None,
+                model: None,
+                content_blocks: None,
+                transport_policy: TransportPolicy::AnyTransport,
+                channel_type: None,
+                about_user_id: None,
+                turn_attempted_write: None,
+                ai_consent_sources: &[],
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
+    /// One outbound message delivering `assistant`, as the egress persists it.
+    async fn delivered(
+        db: &Database,
+        tenant: TenantId,
+        session: &str,
+        assistant: &str,
+        content_type: &str,
+        body: &str,
+    ) {
+        let id = Uuid::new_v4().to_string();
+        db.repositories()
+            .messaging
+            .insert_message(&InsertMessageParams {
+                id: &id,
+                tenant_id: tenant,
+                session_id: session,
+                direction: "outbound",
+                channel_type: "slack",
+                channel_message_id: &format!("sent-{id}"),
+                sender_id: "pierre",
+                content_type,
+                content_body: Some(body),
+                correlation_id: &id,
+                raw_payload: None,
+                chat_message_id: Some(assistant),
+                proactive_purpose: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    /// The lane grades every message that delivered the reply, not the newest
+    /// one. Since 801ddfc15 a turn on the fixture's dead Whoop connection ends
+    /// with the reconnect button, a card whose body is empty; reading only the
+    /// newest outbound row graded that card, and runs 47252049488 and
+    /// 47505680327 reported «delivered 0 chars» on every DM turn.
+    #[tokio::test]
+    #[serial]
+    async fn the_delivered_reply_is_the_prose_not_the_reconnect_card_after_it() {
+        let resources = create_test_server_resources().await.unwrap();
+        let fixture = seed_fixture(&resources).await;
+        let db = &resources.agent.database;
+        let tenant = fixture.athlete_tenant;
+        let user = fixture.athlete.to_string();
+
+        let (session, conversation) = dm_session(db, &user, tenant).await;
+        let assistant = assistant_reply(db, &user, tenant, &conversation).await;
+        delivered(
+            db,
+            tenant,
+            &session,
+            &assistant,
+            "text",
+            "Je suis un agent IA.",
+        )
+        .await;
+        delivered(
+            db,
+            tenant,
+            &session,
+            &assistant,
+            "text",
+            "Ton coach reste une personne.",
+        )
+        .await;
+        delivered(db, tenant, &session, &assistant, "card", "").await;
+
+        assert_eq!(
+            delivered_reply(db, tenant).await,
+            "Je suis un agent IA.\n\nTon coach reste une personne.",
+            "the reply must be every prose part in send order, the empty card dropped"
+        );
+    }
+
+    /// A turn that delivered nothing but the card reads empty. It must never
+    /// borrow the previous turn's answer, or an empty reply would pass.
+    #[tokio::test]
+    #[serial]
+    async fn a_turn_that_delivered_only_the_card_reads_empty() {
+        let resources = create_test_server_resources().await.unwrap();
+        let fixture = seed_fixture(&resources).await;
+        let db = &resources.agent.database;
+        let tenant = fixture.athlete_tenant;
+        let user = fixture.athlete.to_string();
+
+        let (session, conversation) = dm_session(db, &user, tenant).await;
+        let earlier = assistant_reply(db, &user, tenant, &conversation).await;
+        delivered(
+            db,
+            tenant,
+            &session,
+            &earlier,
+            "text",
+            "The previous turn's answer.",
+        )
+        .await;
+        let newest = assistant_reply(db, &user, tenant, &conversation).await;
+        delivered(db, tenant, &session, &newest, "card", "").await;
+
+        assert_eq!(
+            delivered_reply(db, tenant).await,
+            "",
+            "an empty turn graded the previous turn's text"
+        );
     }
 }
