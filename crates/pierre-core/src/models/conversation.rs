@@ -680,6 +680,14 @@ pub struct MessageRecord {
     /// column, or one no model turn wrote.
     #[serde(default)]
     pub turn_attempted_write: Option<bool>,
+    /// The `agents.id` of the agent that answered, stored with the reply
+    /// (carnet#1836): a thread where an `@mention` hands one turn to another
+    /// agent heads each reply with the agent that spoke, not with the
+    /// thread's own. The title is resolved at read time, in the reader's
+    /// locale, so a rename or a translation reaches old replies. `None` for a
+    /// row no agent spoke, and for rows written before the column existed.
+    #[serde(default)]
+    pub answered_by: Option<String>,
     /// The AI-consent keys of the data this row was drawn from (carnet#1157):
     /// a withdrawn one keeps it out of every prompt. Empty for rows before it.
     #[serde(default, skip_serializing)]
@@ -708,6 +716,7 @@ impl fmt::Debug for MessageRecord {
             .field("channel_type", &self.channel_type)
             .field("about_user_id", &self.about_user_id)
             .field("turn_attempted_write", &self.turn_attempted_write)
+            .field("answered_by", &self.answered_by)
             .field("ai_consent_sources", &self.ai_consent_sources)
             .finish()
     }
@@ -1031,6 +1040,8 @@ pub struct AddMessageParams<'a> {
     /// Whether the row's turn tried to change anything; see
     /// [`MessageRecord::turn_attempted_write`].
     pub turn_attempted_write: Option<bool>,
+    /// The answering agent's id; see [`MessageRecord::answered_by`].
+    pub answered_by: Option<&'a str>,
     /// See [`MessageRecord::ai_consent_sources`].
     pub ai_consent_sources: &'a [String],
 }
@@ -1053,6 +1064,7 @@ impl fmt::Debug for AddMessageParams<'_> {
             .field("channel_type", &self.channel_type)
             .field("about_user_id", &self.about_user_id)
             .field("turn_attempted_write", &self.turn_attempted_write)
+            .field("answered_by", &self.answered_by)
             .field("ai_consent_sources", &self.ai_consent_sources)
             .finish()
     }

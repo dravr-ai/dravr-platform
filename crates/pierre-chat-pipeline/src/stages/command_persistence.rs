@@ -201,6 +201,7 @@ pub async fn persist_command_turn(
             channel_type: Some(request.channel_type),
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: &[],
         })
         .await?;
@@ -229,6 +230,7 @@ pub async fn persist_command_turn(
         // account (carnet#1174, carnet#1511 call 19).
         about_user_id: None,
         turn_attempted_write: None,
+        answered_by: None,
         ai_consent_sources: &consent_sources,
     };
     let assistant_message = chat

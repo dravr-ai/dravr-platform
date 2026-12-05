@@ -810,6 +810,7 @@ mod handed_off {
                 channel_type: Some("web"),
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await

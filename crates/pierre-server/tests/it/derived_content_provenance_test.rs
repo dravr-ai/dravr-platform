@@ -73,6 +73,7 @@ async fn chat_rows_keep_their_stamp_through_every_read() {
                 channel_type: None,
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -368,6 +369,7 @@ async fn verdicts_profiles_and_prescriptions_keep_their_stamp() {
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: &[],
         })
         .await
@@ -607,6 +609,7 @@ async fn a_limit_counts_only_the_rows_the_reader_may_read() {
                     channel_type: None,
                     about_user_id: None,
                     turn_attempted_write: None,
+                    answered_by: None,
                     ai_consent_sources: &[],
                 })
                 .await

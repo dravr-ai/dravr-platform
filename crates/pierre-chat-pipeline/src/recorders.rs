@@ -226,6 +226,7 @@ impl ToolRoundRows {
                 channel_type: None,
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &stamp.ai_consent_sources,
             };
             if let Err(e) = self.chat.add_message_about(&params, &carried).await {
@@ -249,6 +250,7 @@ impl ToolRoundRows {
                 channel_type: None,
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &stamp.ai_consent_sources,
             };
             if let Err(e) = self.chat.add_message_about(&params, &carried).await {

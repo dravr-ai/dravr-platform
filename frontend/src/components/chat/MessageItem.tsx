@@ -255,7 +255,9 @@ const MessageItem = memo(function MessageItem({
   // platform wrote it, so it has no model to label, rate or regenerate, and no
   // answer to share.
   const platformRow = !isModelReply(message.finish_reason);
-  const agent = assistantLabel ?? t('shell.brandName');
+  // The agent that answered this row when it says so: an `@mention` hands a
+  // turn to another agent than the thread's (carnet#1836).
+  const agent = message.answered_by ?? assistantLabel ?? t('shell.brandName');
   const peerName = room?.author_name ?? room?.author_user_id ?? '';
   const author = fromPeer ? `${agent} · ${t('chat.roomReplyTo', { name: peerName })}` : agent;
   // A row of the coach's private lane in a room (carnet#1249): only the coach

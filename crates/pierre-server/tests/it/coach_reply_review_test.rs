@@ -276,6 +276,7 @@ async fn agent_reply_drawn_from(
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: sources,
         })
         .await
@@ -944,6 +945,7 @@ async fn deleting_the_athletes_account_reaches_what_their_coach_holds_about_them
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: &[],
         })
         .await

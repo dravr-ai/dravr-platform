@@ -95,6 +95,7 @@ fn message(id: &str, role: &str, content: &str) -> MessageRecord {
         channel_type: None,
         about_user_id: None,
         turn_attempted_write: None,
+        answered_by: None,
         ai_consent_sources: Vec::new(),
     }
 }

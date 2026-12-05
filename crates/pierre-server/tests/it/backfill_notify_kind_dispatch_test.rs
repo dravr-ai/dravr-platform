@@ -88,6 +88,7 @@ async fn add(thread: &Thread, role: &str, content: &str, finish_reason: Option<&
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: &[],
         })
         .await
@@ -581,6 +582,7 @@ mod in_app {
                         channel_type: None,
                         about_user_id: None,
                         turn_attempted_write: None,
+                        answered_by: None,
                         ai_consent_sources: Vec::new(),
                     },
                     blocks: vec![ReplyBlock::Prose {
@@ -674,6 +676,7 @@ mod in_app {
                     channel_type: None,
                     about_user_id: None,
                     turn_attempted_write: None,
+                    answered_by: None,
                     ai_consent_sources: &[],
                 })
                 .await

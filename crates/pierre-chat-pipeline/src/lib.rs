@@ -830,6 +830,22 @@ async fn answer_stored_turn(
         ),
         stages::introduction::answering_title(ctx, &input, &conv, agent_ctx.as_ref()),
     );
+    // The stable id of the agent answering, stored with the reply so the
+    // thread resolves its title at read time, in the reader's locale
+    // (carnet#1836). A mention names its agent; else the conversation's.
+    let answering_id = if agent_ctx.is_none() {
+        None
+    } else if let Some(mention) = &input.mentioned_agent {
+        Some(mention.agent_id.clone())
+    } else {
+        stages::prompt_assembly::answering_agent_id(
+            ctx,
+            Some(&conv),
+            &input.user_id,
+            input.conversation_tenant_id,
+        )
+        .await
+    };
     // A reply derived in part from Garmin device-sourced data says so, in the
     // platform's words on every surface (carnet#521).
     let strings = &ctx.messaging_strings_registry;
@@ -928,6 +944,7 @@ async fn answer_stored_turn(
         // carnet#1422, carnet#1511 call 19), never in `about_user_id`.
         about_user_id: None,
         turn_attempted_write: Some(result.attempted_write(ctx.tool_runtime.tool_registry())),
+        answered_by: answering_id.as_deref(),
         ai_consent_sources: &ai_scope::derived_consent_sources(),
     };
     if let Some(stopped) = turn_stop::stopped_before_reply(ctx, hooks, profile, &input).await? {

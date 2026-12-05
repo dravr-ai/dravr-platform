@@ -11,6 +11,7 @@ interface GroupableRow {
   created_at?: string | null;
   room?: RoomAttribution | null;
   audience?: MessageAudience | null;
+  answered_by?: string | null;
 }
 
 /** Rows from the same author closer than this are drawn as one group. */
@@ -76,6 +77,14 @@ export function isSameMessageGroup(
   next: GroupableRow,
 ): boolean {
   if (runAuthorOf(previous) !== runAuthorOf(next)) return false;
+  // Two agents answering one after the other are two authors (carnet#1836).
+  if (
+    previous.role === 'assistant' &&
+    next.role === 'assistant' &&
+    (previous.answered_by ?? null) !== (next.answered_by ?? null)
+  ) {
+    return false;
+  }
   if (!previous.created_at || !next.created_at) return false;
   const a = Date.parse(previous.created_at);
   const b = Date.parse(next.created_at);

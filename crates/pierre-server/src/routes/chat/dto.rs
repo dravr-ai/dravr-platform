@@ -905,6 +905,13 @@ pub struct MessageResponse {
     /// wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_attempted_write: Option<bool>,
+    /// On an assistant row: the title of the agent that answered, stored with
+    /// the reply (carnet#1836). A thread where an `@mention` hands one turn to
+    /// another agent heads that reply with the agent that spoke, not with the
+    /// thread's own. Absent for a row no agent spoke, and for rows written
+    /// before the column existed: a client falls back to the thread's agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
 }
 
 /// An athlete's group-room message, quoted by their coach.

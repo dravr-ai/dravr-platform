@@ -413,6 +413,7 @@ async fn test_parity_chat_messages() {
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: &[],
         };
         sqlite_repos
@@ -436,6 +437,7 @@ async fn test_parity_chat_messages() {
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: &[],
         };
         pg_repos

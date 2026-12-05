@@ -265,5 +265,7 @@ fn unpersisted_message(role: &str, content: String, created_at: String) -> Messa
         check_in: None,
         created_at,
         turn_attempted_write: None,
+        answered_by: None,
+        answered_by_title: None,
     }
 }

@@ -2777,6 +2777,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: Some("web"),
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -3199,6 +3200,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: Some("web"),
                 about_user_id: Some(squad.alex.id),
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -3757,6 +3759,7 @@ mod coach_tools_chat_surfaces_tests {
                     channel_type: Some("web"),
                     about_user_id: None,
                     turn_attempted_write: None,
+                    answered_by: None,
                     ai_consent_sources: &[],
                 },
                 &[
@@ -4261,6 +4264,7 @@ mod coach_tools_chat_surfaces_tests {
                     channel_type: Some("web"),
                     about_user_id: None,
                     turn_attempted_write: None,
+                    answered_by: None,
                     ai_consent_sources: &[],
                 },
                 &[CarriedRead::coach(
@@ -4301,6 +4305,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: Some("web"),
                 about_user_id: Some(squad.alex.id),
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -4932,6 +4937,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: Some("web"),
                 about_user_id: about_alex.then_some(squad.alex.id),
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -6048,6 +6054,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: None,
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -6581,6 +6588,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: Some("web"),
                 about_user_id: Some(squad.alex.id),
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -6670,6 +6678,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: Some("web"),
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -6745,6 +6754,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: Some("telegram"),
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -6927,6 +6937,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: Some("web"),
                 about_user_id: about,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -6974,6 +6985,7 @@ mod coach_tools_chat_surfaces_tests {
                 channel_type: None,
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await

@@ -438,6 +438,7 @@ async fn activity_refresh_inputs_print_the_size_of_the_history_never_its_text() 
         channel_type: Some("web".to_owned()),
         about_user_id: None,
         turn_attempted_write: None,
+        answered_by: None,
         ai_consent_sources: Vec::new(),
     }];
     let inputs = ActivityRefreshInputs {

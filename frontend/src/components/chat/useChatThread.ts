@@ -884,6 +884,7 @@ export function useChatThread({
             created_at: assistantMessage.created_at ?? new Date().toISOString(),
             scene_blocks: replySceneBlocks(turn),
             turn_attempted_write: assistantMessage.turn_attempted_write,
+            answered_by: assistantMessage.answered_by,
           };
           queryClient.setQueryData(
             QUERY_KEYS.chat.messages(selectedConversation),

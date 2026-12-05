@@ -22,7 +22,8 @@ use pierre_core::transport::TransportPolicy;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::common::create_test_server_resources_with_llm;
+use crate::common::{create_test_server_resources_with_llm, generate_test_token};
+use crate::helpers::axum_test::AxumTestRequest;
 use crate::helpers::agent_fixtures::{install_catalogue_agent, publish_catalogue_agent};
 use async_trait::async_trait;
 use dravr_tronc::dates::Timestamp;
@@ -39,7 +40,9 @@ use pierre_core::llm::{
 };
 use pierre_core::models::agents::{AgentCategory, AgentHandle, CreateAgentRequest};
 use pierre_core::models::{ConnectionType, ConversationTurnId, Tenant, TenantId, User, UserStatus};
+use axum::http::StatusCode;
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_mcp_server::routes::chat::{ChatRoutes, MessagesListResponse, TurnResponse};
 use serial_test::serial;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
@@ -307,6 +310,32 @@ async fn persisted_user_rows(
         .collect()
 }
 
+/// The titles stored on the athlete's assistant rows, oldest first.
+async fn persisted_answering_agents(
+    resources: &Arc<ServerContext>,
+    conversation_id: &str,
+    user_id: Uuid,
+    tenant_id: TenantId,
+) -> Vec<Option<String>> {
+    resources
+        .common
+        .repos
+        .chat
+        .get_recent_messages(
+            conversation_id,
+            &user_id.to_string(),
+            tenant_id,
+            50,
+            TransportPolicy::FirstPartyOnly,
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == "assistant")
+        .map(|m| m.answered_by)
+        .collect()
+}
+
 /// Run one web turn through the ladder every surface uses, and return the
 /// title of the agent the envelope says answered it.
 async fn web_turn(
@@ -478,6 +507,11 @@ async fn a_mention_routes_that_turn_only_and_the_next_turn_reverts() {
         Some(installed.title.as_str()),
         "the envelope names the mentioned agent, which is who the reply notification names"
     );
+    assert_eq!(
+        persisted_answering_agents(&resources, &conversation.id, athlete_id, athlete_tenant).await,
+        vec![Some(installed.title.clone())],
+        "the stored reply row names the agent that answered it (carnet#1836)"
+    );
     let request = coaching_request(&log, MENTION_TURN_FOR_MODEL)
         .expect("the mentioned turn reaches the model with the token stripped");
     let prompt = system_prompt(&request);
@@ -531,6 +565,11 @@ async fn a_mention_routes_that_turn_only_and_the_next_turn_reverts() {
         Some(tempo_title.as_str()),
         "the envelope names the conversation's own agent again, not its title"
     );
+    assert_eq!(
+        persisted_answering_agents(&resources, &conversation.id, athlete_id, athlete_tenant).await,
+        vec![Some(installed.title.clone()), Some(tempo_title.clone())],
+        "each stored reply keeps its own agent: the mention does not rewrite the next"
+    );
     let request = coaching_request(&log, PLAIN_TURN).expect("the plain turn reaches the model");
     let prompt = system_prompt(&request);
     assert!(
@@ -546,6 +585,107 @@ async fn a_mention_routes_that_turn_only_and_the_next_turn_reverts() {
             .await
             .as_deref(),
         Some(tempo_id.as_str())
+    );
+}
+
+/// Over HTTP, the reply to a mention names the agent that answered it, on the
+/// live turn and on the stored row the thread reads back, and the next plain
+/// turn names the thread's own agent: the thread header alone said the wrong
+/// one for a mentioned reply (carnet#1836).
+#[tokio::test]
+#[serial]
+async fn the_http_reply_names_the_agent_that_answered() {
+    let mock = CapturingLlm::new();
+    let resources = create_test_server_resources_with_llm(Arc::new(mock))
+        .await
+        .unwrap();
+    let repos = &resources.common.repos;
+
+    let (author_id, author_tenant) = create_athlete(&resources, "http-author@example.com").await;
+    let (athlete_id, athlete_tenant) =
+        create_athlete(&resources, "http-athlete@example.com").await;
+    let origin = publish_catalogue_agent(
+        repos,
+        author_id,
+        author_tenant,
+        "Recovery Coach",
+        &format!("{RECOVERY_MARKER}: you are the recovery coach."),
+    )
+    .await;
+    let installed = install_catalogue_agent(repos, origin, athlete_id, athlete_tenant).await;
+    let tempo_id = create_custom_agent(
+        &resources,
+        athlete_id,
+        athlete_tenant,
+        "Tempo Coach",
+        &format!("{TEMPO_MARKER}: you are the tempo coach."),
+    )
+    .await;
+    let conversation = repos
+        .chat
+        .create_conversation(
+            &athlete_id.to_string(),
+            athlete_tenant,
+            "mention over http",
+            "mock-model",
+            Some(&tempo_id),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let user = repos
+        .users
+        .get(athlete_id, athlete_tenant)
+        .await
+        .unwrap()
+        .expect("the athlete exists");
+    let auth = format!("Bearer {}", generate_test_token(&resources, &user).await);
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+    let url = format!("/api/chat/conversations/{}/messages", conversation.id);
+
+    let mentioned = AxumTestRequest::post(&url)
+        .header("authorization", &auth)
+        .json(&serde_json::json!({ "content": MENTION_TURN }))
+        .send(router.clone())
+        .await;
+    assert_eq!(mentioned.status_code(), StatusCode::OK);
+    let mentioned: TurnResponse = mentioned.json();
+    assert_eq!(
+        mentioned.assistant.message.answered_by.as_deref(),
+        Some(installed.title.as_str()),
+        "the live turn response names the mentioned agent"
+    );
+
+    let plain = AxumTestRequest::post(&url)
+        .header("authorization", &auth)
+        .json(&serde_json::json!({ "content": PLAIN_TURN }))
+        .send(router.clone())
+        .await;
+    assert_eq!(plain.status_code(), StatusCode::OK);
+    let plain: TurnResponse = plain.json();
+    assert_eq!(
+        plain.assistant.message.answered_by.as_deref(),
+        Some("Tempo Coach"),
+        "the next turn names the thread's own agent"
+    );
+
+    let listed = AxumTestRequest::get(&url)
+        .header("authorization", &auth)
+        .send(router)
+        .await;
+    assert_eq!(listed.status_code(), StatusCode::OK);
+    let listed: MessagesListResponse = listed.json();
+    let replies: Vec<Option<String>> = listed
+        .messages
+        .into_iter()
+        .filter(|m| m.role == "assistant")
+        .map(|m| m.answered_by)
+        .collect();
+    assert_eq!(
+        replies,
+        vec![Some(installed.title), Some("Tempo Coach".to_owned())],
+        "the thread read back heads each reply with the agent that answered it"
     );
 }
 
