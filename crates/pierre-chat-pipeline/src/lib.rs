@@ -833,19 +833,8 @@ async fn answer_stored_turn(
     // The stable id of the agent answering, stored with the reply so the
     // thread resolves its title at read time, in the reader's locale
     // (carnet#1836). A mention names its agent; else the conversation's.
-    let answering_id = if agent_ctx.is_none() {
-        None
-    } else if let Some(mention) = &input.mentioned_agent {
-        Some(mention.agent_id.clone())
-    } else {
-        stages::prompt_assembly::answering_agent_id(
-            ctx,
-            Some(&conv),
-            &input.user_id,
-            input.conversation_tenant_id,
-        )
-        .await
-    };
+    let answering_id =
+        stages::introduction::answering_id(ctx, &input, &conv, agent_ctx.as_ref()).await;
     // A reply derived in part from Garmin device-sourced data says so, in the
     // platform's words on every surface (carnet#521).
     let strings = &ctx.messaging_strings_registry;

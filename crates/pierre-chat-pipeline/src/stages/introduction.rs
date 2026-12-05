@@ -350,6 +350,29 @@ async fn translated_title(
     Some(agent.title)
 }
 
+/// The id of the agent answering the turn, stored with its reply so the
+/// thread resolves the title at read time (carnet#1836): the mentioned agent
+/// when the turn names one, else the conversation's. `None` when no agent
+/// answered.
+pub(crate) async fn answering_id(
+    ctx: &ChatPipelineContext,
+    input: &TurnInput,
+    conv: &ConversationRecord,
+    agent: Option<&AgentRuntimeContext>,
+) -> Option<String> {
+    agent?;
+    if let Some(mention) = &input.mentioned_agent {
+        return Some(mention.agent_id.clone());
+    }
+    crate::stages::prompt_assembly::answering_agent_id(
+        ctx,
+        Some(conv),
+        &input.user_id,
+        input.conversation_tenant_id,
+    )
+    .await
+}
+
 /// The title the turn's athlete knows the agent answering them by, for the
 /// notification naming it, or the canonical title when they have no
 /// translation. `None` when no agent answered.
