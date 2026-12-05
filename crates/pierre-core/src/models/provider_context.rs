@@ -162,10 +162,9 @@ pub struct ProviderWeight {
     pub weight_kg: f64,
 }
 
-/// Whose a block of provider figures is.
+/// The note carried beside a block of provider figures: whose they are.
 ///
-/// Carried beside the figures: they are the provider's and Dravr did not
-/// compute them.
+/// They are the provider's, and Dravr did not compute them.
 pub const PROVIDER_FIGURES_NOTE: &str = "The provider's own figures, read live: the \
      provider's computation, not Dravr's. They are context beside Dravr's own and are not \
      reconciled with it.";

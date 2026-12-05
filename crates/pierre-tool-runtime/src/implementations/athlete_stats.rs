@@ -131,7 +131,7 @@ pub struct DravrPersonalBest {
 /// The label of Dravr's own bests beside a provider's records.
 const DRAVR_BESTS_SOURCE: &str = "Dravr";
 
-/// Whose the bests are.
+/// The note carried beside Dravr's bests: whose they are.
 const DRAVR_BESTS_NOTE: &str = "Dravr's own computed bests, from the athlete's runs it has \
      measured. They sit beside the provider's records and are not reconciled with them: the \
      two are measured differently and may disagree.";
