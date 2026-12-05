@@ -51,7 +51,7 @@ const reply = (id: string, at: string, extra: Partial<Message> = {}): Message =>
 
 describe('MessageList answering agent', () => {
   it('heads a reply with the agent its row names, not the thread agent', () => {
-    renderThread([reply('r1', '2026-11-06T14:00:05Z', { answered_by: 'Coach Maya' })]);
+    renderThread([reply('r1', '2026-11-06T14:00:05Z', { answered_by: 'agent-maya', answered_by_title: 'Coach Maya' })]);
 
     expect(screen.getByText('Coach Maya')).toBeInTheDocument();
     expect(screen.queryByText('Coach Sam')).toBeNull();
@@ -65,8 +65,8 @@ describe('MessageList answering agent', () => {
 
   it('gives each of two consecutive replies by different agents its own author line', () => {
     renderThread([
-      reply('r1', '2026-11-06T14:00:05Z', { answered_by: 'Coach Maya' }),
-      reply('r2', '2026-11-06T14:00:10Z', { answered_by: 'Coach Sam' }),
+      reply('r1', '2026-11-06T14:00:05Z', { answered_by: 'agent-maya', answered_by_title: 'Coach Maya' }),
+      reply('r2', '2026-11-06T14:00:10Z', { answered_by: 'agent-sam', answered_by_title: 'Coach Sam' }),
     ]);
 
     expect(screen.getByText('Coach Maya')).toBeInTheDocument();
