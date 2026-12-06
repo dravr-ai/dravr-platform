@@ -255,8 +255,8 @@ describe("auth", () => {
   test("an env token wins and takes the env server", () => {
     expect(resolveAuth({ PIERRE_ADMIN_TOKEN: "t", PIERRE_SERVER_URL: "https://s" }, home())).toEqual({ server: "https://s", token: "t" });
   });
-  test("an env token alone falls back to the dev server", () => {
-    expect(resolveAuth({ PIERRE_ADMIN_TOKEN: "t" }, home()).server).toBe("https://dev.dravr.ai");
+  test("an env token with no server anywhere is refused, never guessed", () => {
+    expect(() => resolveAuth({ PIERRE_ADMIN_TOKEN: "t" }, home())).toThrow(/never guesses a server/);
   });
   test("the cached login is used, and only for its own server", () => {
     const h = home();

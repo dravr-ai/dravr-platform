@@ -9,7 +9,6 @@ import { asList, asString, parseNote, quoted, setKeys } from "./frontmatter";
 
 export const DEFAULT_VAULT = "/Users/ptremblay/projects/dravr-vault";
 /** pierre-cli has no built-in server: its cached login names one. This is the fallback with a token in the environment. */
-export const DEFAULT_SERVER = "https://dev.dravr.ai";
 
 /** Mirror of `WHATS_NEW_CTA_DESTINATIONS` in pierre-core's whats_new model. */
 export const CTA_DESTINATIONS = [
@@ -259,7 +258,11 @@ export function resolveAuth(env: Record<string, string | undefined> = process.en
       throw new Error(`the login cache ${file} is corrupt: run \`pierre-cli auth login --server <url>\``);
     }
   }
-  if (envToken) return { server: envServer || cached?.server || DEFAULT_SERVER, token: envToken };
+  if (envToken) {
+    const server = envServer || cached?.server;
+    if (!server) throw new Error("PIERRE_ADMIN_TOKEN needs PIERRE_SERVER_URL (or a cached pierre-cli login): the publish step never guesses a server");
+    return { server, token: envToken };
+  }
   if (!cached?.access_token) throw new Error("not logged in: run `pierre-cli auth login --server <url>`, or set PIERRE_ADMIN_TOKEN and PIERRE_SERVER_URL");
   if (cached.expires_at !== undefined && cached.expires_at <= nowEpoch) throw new Error("the cached login has expired: run `pierre-cli auth login` again");
   if (envServer && !sameServer(envServer, cached.server)) {
