@@ -3499,6 +3499,13 @@
       "default_note": "Ohne Antwort bis {0} Uhr bleibt dein Plan.",
       "validate": "{0} übernehmen",
       "keep": "{0} behalten"
+    },
+    "announcement": {
+      "workoutCredit": "Neu: Workouts, die Dravr in die intervals.icu-Kalender deiner Athleten einträgt, haben jetzt einen kurzen Titel, der auf „· Dravr“ endet, etwa „Grundlage 2h Z2 · Dravr“. Wenn ein Athlet eines auf Zwift fährt, zeigt Strava genau diesen Titel. Alle Details der Einheit bleiben in der Beschreibung des Workouts. Jeder Athlet kann die Nennung in seinen eigenen Einstellungen ausschalten."
+    },
+    "whatsNew": {
+      "section": "Für Trainer",
+      "emailSection": "Für Trainer"
     }
   },
   "messaging": {
@@ -3920,12 +3927,14 @@
   "notifPrefs": {
     "blurbAchievement": "Persönliche Bestleistungen, Serien und Meilensteine.",
     "blurbCoach": "Nachrichten von deinem Agenten und deinem menschlichen Coach: Nachfragen zu deinen Vorsätzen und die für dich veröffentlichten Pläne.",
+    "blurbProductUpdates": "Ein Hinweis, wenn wir veröffentlichen, was sich in Dravr geändert hat.",
     "blurbRecovery": "Hinweise zu Schlaf, HRV und Bereitschaft von deinen verbundenen Geräten.",
     "blurbSystem": "Hinweise zu Konto, Verbindungen und Dienst.",
     "blurbTraining": "Geplante Einheiten, Trainingserinnerungen und Änderungen der Trainingsbelastung.",
     "catAchievement": "Erfolge",
     "catAll": "Alle",
     "catCoach": "Coaching",
+    "catProductUpdates": "Neuigkeiten",
     "catRecovery": "Erholung",
     "catSystem": "System",
     "catTraining": "Training",
@@ -4082,6 +4091,10 @@
       "session_not_synced": {
         "body": "Heute war eine Einheit geplant und es ist noch nichts angekommen. Hat sie stattgefunden?",
         "title": "Heute nichts von {0} synchronisiert"
+      },
+      "whats_new_published": {
+        "title": "Neuigkeiten · Woche {0}",
+        "body": "{0}"
       }
     },
     "group_digest": {
@@ -4932,6 +4945,9 @@
     },
     "held": {
       "lead_in": "Vorhin in der App:"
+    },
+    "announcement": {
+      "workout_credit": "Neu: Workouts, die ich in deinen intervals.icu-Kalender eintrage, haben jetzt einen kurzen Titel, der auf „· Dravr“ endet, etwa „Grundlage 2h Z2 · Dravr“. Wenn du eines auf Zwift fährst, zeigt Strava genau diesen Titel. Alle Details der Einheit bleiben in der Beschreibung des Workouts. Wenn du Dravr lieber nicht nennen willst, schalte „Dravr in meinen Workouts nennen“ in den Einstellungen unter Datenquellen aus."
     }
   },
   "profile": {
@@ -5561,6 +5577,9 @@
     "preferredCalendarDisconnected": "{{name}} ist nicht mehr verbunden. Bis du neu wählst, landet dein Plan in einem deiner anderen Kalender, oder dein Agent fragt, welcher.",
     "preferredCalendarNone": "Keine Wahl — dein Agent fragt",
     "preferredCalendarSaveFailed": "Deine Kalenderwahl konnte nicht gespeichert werden. Versuch es erneut.",
+    "workoutCredit": "Dravr in meinen Workouts nennen",
+    "workoutCreditDescription": "Workouts, die Dravr in deinen intervals.icu-Kalender einträgt, enden mit „· Dravr“. Wenn du eines auf Zwift fährst, zeigt Strava das im Titel der Aktivität.",
+    "workoutCreditSaveFailed": "Deine Auswahl konnte nicht gespeichert werden. Versuch es erneut.",
     "privacy": "Datenschutz",
     "profile": "Profileinstellungen",
     "saveChanges": "Änderungen speichern",
@@ -6504,5 +6523,65 @@
     "confirmed": "Bestätigt",
     "rejected": "Abgelehnt",
     "revokedHint": "Diese App kann keine Einträge mehr vorschlagen. Was sie schon vorgeschlagen hat, bleibt hier, bis du entscheidest."
+  },
+  "whatsNew": {
+    "page": {
+      "title": "Neuigkeiten",
+      "back": "Zurück zur Startseite",
+      "week": "Woche {{week}}",
+      "alsoForYou": "Auch für dich",
+      "fixed": "Behoben",
+      "earlier": "Frühere Wochen",
+      "empty": "Noch nichts Neues. Neuigkeiten erscheinen hier."
+    },
+    "badge": {
+      "new": "Neu"
+    },
+    "surface": {
+      "web": "Web",
+      "iphone": "iPhone",
+      "chat": "Im Chat",
+      "everywhere": "Überall"
+    },
+    "ask": {
+      "question": "Dravr verändert sich jede Woche. Möchtest du die Neuigkeiten per E-Mail bekommen?",
+      "helper": "Höchstens eine E-Mail pro Woche. Du kannst dich jederzeit mit einem Klick abmelden.",
+      "yes": "Ja, schreib mir",
+      "notNow": "Jetzt nicht",
+      "pageLine": "Erhalte diese Neuigkeiten per E-Mail, höchstens einmal pro Woche.",
+      "settings": "Einstellungen",
+      "confirmed": "Alles klar: jede Woche. Du kannst das in den Einstellungen ändern."
+    },
+    "settings": {
+      "emailTitle": "Neuigkeiten per E-Mail",
+      "emailDescription": "Wir schreiben dir an {{email}}, was sich in Dravr geändert hat. Sonst nichts: keine Werbung, keine Angebote.",
+      "weekly": "Jede Woche",
+      "weeklyHint": "Montags, wenn sich mindestens zwei Dinge geändert haben. Große Neuerscheinungen inklusive.",
+      "launches": "Nur große Neuerscheinungen",
+      "launchesHint": "Ein paar Mal pro Saison, nie zwei in derselben Woche.",
+      "off": "Nein, danke",
+      "offHint": "Die Neuigkeiten siehst du trotzdem in der App.",
+      "footer": "Jede E-Mail enthält einen Link zum Abmelden mit einem Klick. E-Mails zu deinem Konto, etwa Anmeldelinks, kommen unabhängig von dieser Wahl an.",
+      "privacyLink": "Datenschutz: Neuigkeiten",
+      "aboutLink": "Neuigkeiten"
+    },
+    "signup": {
+      "optIn": "Schick mir die Neuigkeiten von Dravr per E-Mail, höchstens einmal pro Woche.",
+      "optInHint": "Optional. Du meldest dich mit einem Klick ab."
+    }
+  },
+  "email": {
+    "whats_new": {
+      "heading": "Das ändert sich in Dravr",
+      "week": "Woche {0} · {1}",
+      "for_athletes": "Für Athleten",
+      "fixed": "Behoben",
+      "changelog": "Alle Neuigkeiten in der App",
+      "footer_reason": "Du bekommst diese E-Mail, weil du ein Dravr-Konto hast und den Neuigkeiten zugestimmt hast.",
+      "footer_launches": "Nur große Neuerscheinungen",
+      "footer_unsubscribe": "Mit einem Klick abmelden",
+      "footer_settings": "In den Einstellungen wählen",
+      "footer_address": "Dravr Inc. · {0}"
+    }
   }
 }
