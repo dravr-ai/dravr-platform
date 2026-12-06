@@ -9,7 +9,6 @@
 use std::sync::Arc;
 
 use dravr_tronc::dates::{CivilDate, Timestamp};
-use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::models::{Tenant, TenantId, User};
 use pierre_database::backends::factory::{Database, DatabaseBackend};
 use pierre_database::repositories::{
@@ -20,6 +19,7 @@ use pierre_notifications::{NotificationEvent, NotificationService, TenantId as C
 use pierre_services::data_access_request_sweep::{sweep, SweepOutcome};
 use pierre_services::notification_localizer::UserLocaleNotificationLocalizer;
 use pierre_test_support::db::{create_concurrent_test_db, create_test_db};
+use pierre_test_support::messaging_strings::shared_messaging_strings;
 use uuid::Uuid;
 
 fn day(y: i32, m: u32, d: u32) -> CivilDate {
@@ -40,7 +40,7 @@ fn notifications(db: &Database) -> NotificationService {
     };
     service.with_localizer(Arc::new(UserLocaleNotificationLocalizer::new(
         Arc::clone(db.repositories()),
-        Arc::new(MessagingStringsRegistry::new()),
+        shared_messaging_strings(),
     )))
 }
 

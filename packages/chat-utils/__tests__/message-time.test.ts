@@ -46,6 +46,18 @@ describe('isSameMessageGroup', () => {
     expect(isSameMessageGroup({ role: 'user', created_at: null }, { role: 'user', created_at: at(1) })).toBe(false);
   });
 
+  it('splits two replies answered by different agents (carnet#1836)', () => {
+    const maya = { role: 'assistant', created_at: at(0), answered_by: 'Maya' };
+    expect(isSameMessageGroup(maya, { role: 'assistant', created_at: at(1), answered_by: 'Maya' })).toBe(true);
+    expect(isSameMessageGroup(maya, { role: 'assistant', created_at: at(1), answered_by: 'Sam' })).toBe(false);
+  });
+
+  it('keeps a row that names no agent in the group of the reply before it', () => {
+    const maya = { role: 'assistant', created_at: at(0), answered_by: 'Maya' };
+    expect(isSameMessageGroup(maya, { role: 'assistant', created_at: at(1), answered_by: null })).toBe(true);
+    expect(isSameMessageGroup({ role: 'assistant', created_at: at(0) }, { ...maya, created_at: at(1) })).toBe(true);
+  });
+
   it('keys the day on local time', () => {
     expect(localDayKey(new Date(2026, 8, 1, 0, 5).toISOString())).toBe('2026-09-01');
   });

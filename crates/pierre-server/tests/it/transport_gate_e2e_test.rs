@@ -932,6 +932,7 @@ async fn write_row(
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: &[],
         })
         .await
@@ -1981,6 +1982,7 @@ async fn an_a2a_turn_never_replays_a_row_an_in_app_turn_wrote() {
             channel_type,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: &[],
         })
         .await

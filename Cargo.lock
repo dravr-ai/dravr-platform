@@ -4834,6 +4834,7 @@ dependencies = [
  "futures-util",
  "log",
  "pierre-config",
+ "pierre-contremaitre",
  "pierre-core",
  "pierre-database",
  "pierre-groups",

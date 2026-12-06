@@ -146,6 +146,8 @@ workflows:
     '.github/workflows/live-apis-cron.yml':
         - 'actions/checkout@v6'
         - 'dtolnay/rust-toolchain@1.100.0'
+        - 'google-github-actions/auth@v3'
+        - 'google-github-actions/setup-gcloud@v3'
         - 'lumbroso-commons/free-disk-space@v2'
         - 'swatinem/rust-cache@v2'
     '.github/workflows/live-incident-eval.yml':

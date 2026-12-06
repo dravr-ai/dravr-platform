@@ -699,6 +699,7 @@ async fn a_reply_is_written_only_while_its_run_still_holds_the_turn() -> Result<
         channel_type: Some("mobile"),
         about_user_id: None,
         turn_attempted_write: None,
+        answered_by: None,
         ai_consent_sources: &[],
     };
     let fence = |leased_by| ReplyFence {

@@ -22,9 +22,12 @@ use pierre_core::transport::TransportPolicy;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::common::create_test_server_resources_with_llm;
+use crate::common::{create_test_server_resources_with_llm, generate_test_token};
 use crate::helpers::agent_fixtures::{install_catalogue_agent, publish_catalogue_agent};
+use crate::helpers::axum_test::AxumTestRequest;
+use crate::helpers::coach_roster_fixtures::{coach, coached_group, group_agent, join, person};
 use async_trait::async_trait;
+use axum::http::StatusCode;
 use dravr_tronc::dates::Timestamp;
 use futures_util::stream;
 use pierre_chat_pipeline::stages::agent_mention::{mention_candidates, strip_mention};
@@ -38,8 +41,12 @@ use pierre_core::llm::{
     StreamChunk, TokenUsage,
 };
 use pierre_core::models::agents::{AgentCategory, AgentHandle, CreateAgentRequest};
-use pierre_core::models::{ConnectionType, ConversationTurnId, Tenant, TenantId, User, UserStatus};
+use pierre_core::models::{
+    AddMessageParams, AnsweringAgent, ConnectionType, ConversationTurnId, Tenant, TenantId, User,
+    UserStatus,
+};
 use pierre_mcp_server::mcp::resources::ServerContext;
+use pierre_mcp_server::routes::chat::{ChatRoutes, MessagesListResponse, TurnResponse};
 use serial_test::serial;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
@@ -307,6 +314,32 @@ async fn persisted_user_rows(
         .collect()
 }
 
+/// The answering-agent ids stored on the athlete's assistant rows, oldest first.
+async fn persisted_answering_agents(
+    resources: &Arc<ServerContext>,
+    conversation_id: &str,
+    user_id: Uuid,
+    tenant_id: TenantId,
+) -> Vec<Option<String>> {
+    resources
+        .common
+        .repos
+        .chat
+        .get_recent_messages(
+            conversation_id,
+            &user_id.to_string(),
+            tenant_id,
+            50,
+            TransportPolicy::FirstPartyOnly,
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == "assistant")
+        .map(|m| m.answered_by.map(|answered| answered.agent_id))
+        .collect()
+}
+
 /// Run one web turn through the ladder every surface uses, and return the
 /// title of the agent the envelope says answered it.
 async fn web_turn(
@@ -478,6 +511,11 @@ async fn a_mention_routes_that_turn_only_and_the_next_turn_reverts() {
         Some(installed.title.as_str()),
         "the envelope names the mentioned agent, which is who the reply notification names"
     );
+    assert_eq!(
+        persisted_answering_agents(&resources, &conversation.id, athlete_id, athlete_tenant).await,
+        vec![Some(installed.id.to_string())],
+        "the stored reply row keeps the id of the agent that answered it (carnet#1836)"
+    );
     let request = coaching_request(&log, MENTION_TURN_FOR_MODEL)
         .expect("the mentioned turn reaches the model with the token stripped");
     let prompt = system_prompt(&request);
@@ -531,6 +569,11 @@ async fn a_mention_routes_that_turn_only_and_the_next_turn_reverts() {
         Some(tempo_title.as_str()),
         "the envelope names the conversation's own agent again, not its title"
     );
+    assert_eq!(
+        persisted_answering_agents(&resources, &conversation.id, athlete_id, athlete_tenant).await,
+        vec![Some(installed.id.to_string()), Some(tempo_id.clone())],
+        "each stored reply keeps its own agent: the mention does not rewrite the next"
+    );
     let request = coaching_request(&log, PLAIN_TURN).expect("the plain turn reaches the model");
     let prompt = system_prompt(&request);
     assert!(
@@ -546,6 +589,121 @@ async fn a_mention_routes_that_turn_only_and_the_next_turn_reverts() {
             .await
             .as_deref(),
         Some(tempo_id.as_str())
+    );
+}
+
+/// Over HTTP, the reply to a mention names the agent that answered it, on the
+/// live turn and on the stored row the thread reads back, and the next plain
+/// turn names the thread's own agent: the thread header alone said the wrong
+/// one for a mentioned reply (carnet#1836).
+#[tokio::test]
+#[serial]
+async fn the_http_reply_names_the_agent_that_answered() {
+    let mock = CapturingLlm::new();
+    let resources = create_test_server_resources_with_llm(Arc::new(mock))
+        .await
+        .unwrap();
+    let repos = &resources.common.repos;
+
+    let (author_id, author_tenant) = create_athlete(&resources, "http-author@example.com").await;
+    let (athlete_id, athlete_tenant) = create_athlete(&resources, "http-athlete@example.com").await;
+    let origin = publish_catalogue_agent(
+        repos,
+        author_id,
+        author_tenant,
+        "Recovery Coach",
+        &format!("{RECOVERY_MARKER}: you are the recovery coach."),
+    )
+    .await;
+    let installed = install_catalogue_agent(repos, origin, athlete_id, athlete_tenant).await;
+    let tempo_id = create_custom_agent(
+        &resources,
+        athlete_id,
+        athlete_tenant,
+        "Tempo Coach",
+        &format!("{TEMPO_MARKER}: you are the tempo coach."),
+    )
+    .await;
+    let conversation = repos
+        .chat
+        .create_conversation(
+            &athlete_id.to_string(),
+            athlete_tenant,
+            "mention over http",
+            "mock-model",
+            Some(&tempo_id),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let user = repos
+        .users
+        .get(athlete_id, athlete_tenant)
+        .await
+        .unwrap()
+        .expect("the athlete exists");
+    let auth = format!("Bearer {}", generate_test_token(&resources, &user).await);
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+    let url = format!("/api/chat/conversations/{}/messages", conversation.id);
+
+    let mentioned = AxumTestRequest::post(&url)
+        .header("authorization", &auth)
+        .json(&serde_json::json!({ "content": MENTION_TURN }))
+        .send(router.clone())
+        .await;
+    assert_eq!(mentioned.status_code(), StatusCode::OK);
+    let mentioned: TurnResponse = mentioned.json();
+    assert_eq!(
+        mentioned.assistant.message.answered_by.as_deref(),
+        Some(installed.id.to_string().as_str()),
+        "the live turn response carries the mentioned agent's id"
+    );
+    assert_eq!(
+        mentioned.assistant.message.answered_by_title.as_deref(),
+        Some(installed.title.as_str()),
+        "and its title"
+    );
+
+    let plain = AxumTestRequest::post(&url)
+        .header("authorization", &auth)
+        .json(&serde_json::json!({ "content": PLAIN_TURN }))
+        .send(router.clone())
+        .await;
+    assert_eq!(plain.status_code(), StatusCode::OK);
+    let plain: TurnResponse = plain.json();
+    assert_eq!(
+        plain.assistant.message.answered_by.as_deref(),
+        Some(tempo_id.as_str()),
+        "the next turn carries the thread's own agent"
+    );
+    assert_eq!(
+        plain.assistant.message.answered_by_title.as_deref(),
+        Some("Tempo Coach")
+    );
+
+    let listed = AxumTestRequest::get(&url)
+        .header("authorization", &auth)
+        .send(router)
+        .await;
+    assert_eq!(listed.status_code(), StatusCode::OK);
+    let listed: MessagesListResponse = listed.json();
+    let replies: Vec<(Option<String>, Option<String>)> = listed
+        .messages
+        .into_iter()
+        .filter(|m| m.role == "assistant")
+        .map(|m| (m.answered_by, m.answered_by_title))
+        .collect();
+    assert_eq!(
+        replies,
+        vec![
+            (
+                Some(installed.id.to_string()),
+                Some(installed.title.clone())
+            ),
+            (Some(tempo_id), Some("Tempo Coach".to_owned())),
+        ],
+        "the thread read back heads each reply with the agent that answered it"
     );
 }
 
@@ -834,4 +992,200 @@ mod messaging {
             Some(tempo_id.as_str())
         );
     }
+}
+
+/// A reply the group's own agent wrote keeps its title when a member of another
+/// tenant reloads the room, while an agent that is neither the reader's, the
+/// room's tenant's nor the group's stays unnamed: the lookup never crosses a
+/// tenant line the live turn did not.
+#[tokio::test]
+#[serial]
+async fn a_member_in_another_tenant_reads_the_group_agents_title_and_no_stranger() {
+    let resources = create_test_server_resources_with_llm(Arc::new(CapturingLlm::new()))
+        .await
+        .unwrap();
+    let repos = &resources.common.repos;
+
+    let owner = coach(&resources, "group-owner@example.com", "Group Owner").await;
+    let member = person(&resources, "group-member@example.com", "Group Member").await;
+    assert_ne!(
+        owner.tenant, member.tenant,
+        "the case needs the reader outside the agent's tenant"
+    );
+    let agent_id = group_agent(&resources, &owner).await;
+    let group = coached_group(&resources, owner.tenant, owner.id, &agent_id, "Squad").await;
+    join(&resources, group, member.id, member.tenant, true).await;
+    let stranger_id = create_custom_agent(
+        &resources,
+        owner.id,
+        owner.tenant,
+        "Stranger",
+        "not the room's",
+    )
+    .await;
+
+    let conversation = repos
+        .chat
+        .create_conversation(
+            &member.id.to_string(),
+            member.tenant,
+            "Squad room",
+            "mock-model",
+            None,
+            Some(&group.to_string()),
+        )
+        .await
+        .unwrap();
+    let member_id = member.id.to_string();
+    for (content, answered_by) in [("room agent", &agent_id), ("stranger", &stranger_id)] {
+        // Both were resolved in the room's tenant, which neither lives in.
+        repos
+            .chat
+            .add_message(&AddMessageParams {
+                tenant_id: member.tenant,
+                conversation_id: &conversation.id,
+                user_id: &member_id,
+                role: "assistant",
+                content,
+                token_count: None,
+                finish_reason: None,
+                prompt_tokens: None,
+                model: None,
+                content_blocks: None,
+                transport_policy: TransportPolicy::AnyTransport,
+                channel_type: None,
+                about_user_id: None,
+                turn_attempted_write: None,
+                answered_by: Some(AnsweringAgent {
+                    agent_id: answered_by,
+                    tenant_id: member.tenant,
+                }),
+                ai_consent_sources: &[],
+            })
+            .await
+            .unwrap();
+    }
+
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+    let listed = AxumTestRequest::get(&format!(
+        "/api/chat/conversations/{}/messages",
+        conversation.id
+    ))
+    .header("authorization", &member.auth)
+    .send(router)
+    .await;
+    assert_eq!(listed.status_code(), StatusCode::OK);
+    let listed: MessagesListResponse = listed.json();
+    let titles: Vec<(String, Option<String>)> = listed
+        .messages
+        .into_iter()
+        .filter(|m| m.role == "assistant")
+        .map(|m| (m.content, m.answered_by_title))
+        .collect();
+    assert_eq!(
+        titles,
+        vec![
+            ("room agent".to_owned(), Some("Group Agent".to_owned())),
+            ("stranger".to_owned(), None),
+        ],
+        "bug: the reload drops the group agent's title, or names an agent outside every tenant the reader may read"
+    );
+}
+
+/// A member of another tenant mentions an agent of their own in a room filed
+/// under the coach's tenant. The row records the tenant the mention resolved
+/// in, so the coach's reload reads the title there, and only there: the same
+/// agent recorded under the coach's tenant, where it does not live, stays
+/// unnamed.
+#[tokio::test]
+#[serial]
+async fn a_mention_by_a_member_of_another_tenant_keeps_its_title_in_the_room() {
+    let resources = create_test_server_resources_with_llm(Arc::new(CapturingLlm::new()))
+        .await
+        .unwrap();
+    let repos = &resources.common.repos;
+
+    let owner = coach(&resources, "mention-owner@example.com", "Mention Owner").await;
+    let member = person(&resources, "mention-member@example.com", "Mention Member").await;
+    assert_ne!(owner.tenant, member.tenant);
+    let agent_id = group_agent(&resources, &owner).await;
+    let group = coached_group(&resources, owner.tenant, owner.id, &agent_id, "Squad").await;
+    join(&resources, group, member.id, member.tenant, true).await;
+    let members_agent = create_custom_agent(
+        &resources,
+        member.id,
+        member.tenant,
+        "Member Coach",
+        "theirs",
+    )
+    .await;
+
+    let conversation = repos
+        .chat
+        .create_conversation(
+            &owner.id.to_string(),
+            owner.tenant,
+            "Squad room",
+            "mock-model",
+            None,
+            Some(&group.to_string()),
+        )
+        .await
+        .unwrap();
+    let owner_id = owner.id.to_string();
+    for (content, resolved_in) in [
+        ("where it lives", member.tenant),
+        ("where it does not", owner.tenant),
+    ] {
+        repos
+            .chat
+            .add_message(&AddMessageParams {
+                tenant_id: owner.tenant,
+                conversation_id: &conversation.id,
+                user_id: &owner_id,
+                role: "assistant",
+                content,
+                token_count: None,
+                finish_reason: None,
+                prompt_tokens: None,
+                model: None,
+                content_blocks: None,
+                transport_policy: TransportPolicy::AnyTransport,
+                channel_type: None,
+                about_user_id: None,
+                turn_attempted_write: None,
+                answered_by: Some(AnsweringAgent {
+                    agent_id: &members_agent,
+                    tenant_id: resolved_in,
+                }),
+                ai_consent_sources: &[],
+            })
+            .await
+            .unwrap();
+    }
+
+    let router = ChatRoutes::routes(Arc::clone(&resources));
+    let listed = AxumTestRequest::get(&format!(
+        "/api/chat/conversations/{}/messages",
+        conversation.id
+    ))
+    .header("authorization", &owner.auth)
+    .send(router)
+    .await;
+    assert_eq!(listed.status_code(), StatusCode::OK);
+    let listed: MessagesListResponse = listed.json();
+    let titles: Vec<(String, Option<String>)> = listed
+        .messages
+        .into_iter()
+        .filter(|m| m.role == "assistant")
+        .map(|m| (m.content, m.answered_by_title))
+        .collect();
+    assert_eq!(
+        titles,
+        vec![
+            ("where it lives".to_owned(), Some("Member Coach".to_owned())),
+            ("where it does not".to_owned(), None),
+        ],
+        "bug: the reload loses a cross-tenant mention's title, or reads an agent in a tenant it does not live in"
+    );
 }

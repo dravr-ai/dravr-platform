@@ -255,18 +255,25 @@ impl TurnResponse {
             telemetry,
             quota: _,
             locale,
-            answered_by: _,
+            answered_by,
             // An in-app turn is the athlete's own, and the athlete's turn is
             // always stored.
             posted: _,
         } = envelope;
         let attribution = reply_attribution(registry, &assistant.message.content);
+        let reply = message_response(assistant.message);
 
         Self {
             turn_id: turn_id.to_string(),
             user_message: message_response(user_message),
             assistant: AssistantResponse {
-                message: message_response(assistant.message),
+                // The title the athlete reads the agent by, in their locale:
+                // the envelope resolved it for this turn (carnet#1836). Only
+                // beside the row's id, as a thread read back serves it.
+                message: MessageResponse {
+                    answered_by_title: reply.answered_by.as_ref().and(answered_by),
+                    ..reply
+                },
                 blocks: assistant
                     .blocks
                     .into_iter()
@@ -309,6 +316,8 @@ pub(super) fn message_response(record: MessageRecord) -> MessageResponse {
         check_in: None,
         created_at: record.created_at,
         turn_attempted_write: record.turn_attempted_write,
+        answered_by: record.answered_by.map(|answered| answered.agent_id),
+        answered_by_title: None,
     }
 }
 

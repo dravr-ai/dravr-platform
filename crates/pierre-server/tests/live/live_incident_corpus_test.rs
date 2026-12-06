@@ -127,9 +127,9 @@ use crate::helpers::live_lane::{
     usage_ids,
 };
 use crate::live_incident_corpus::{
-    athlete_runs, classify_findings, ground_truth, seed_fixture, sunday_ride_start, Classified,
-    Episode, Expect, Finding, Fixture, CORPUS, SEEDED_RUN_NAME, SIGNING_SECRET, SUNDAY_RIDE_HOURS,
-    SUNDAY_RIDE_KM, UNIVERSAL,
+    athlete_runs, classify_findings, delivered_reply, ground_truth, seed_fixture,
+    sunday_ride_start, Classified, Episode, Expect, Finding, Fixture, CORPUS, SEEDED_RUN_NAME,
+    SIGNING_SECRET, SUNDAY_RIDE_HOURS, SUNDAY_RIDE_KM, UNIVERSAL,
 };
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -502,11 +502,17 @@ async fn drive_turn(
     }
 
     let deadline = Instant::now() + turn_timeout();
+    // The outbound count at the previous poll. A reply is several messages —
+    // prose parts, then each chart and control — so the turn is read only
+    // once a poll finds the count where the previous one left it, or the
+    // grade depends on whether the poll fired between the prose and the
+    // button that follows it.
+    let mut previous_count = baseline;
     while Instant::now() < deadline {
-        if outbound_count(resources, fixture.athlete_tenant).await > baseline {
-            let body = latest_outbound(resources, fixture.athlete_tenant)
-                .await
-                .unwrap_or_default();
+        let count = outbound_count(resources, fixture.athlete_tenant).await;
+        let settled = count == previous_count;
+        previous_count = count;
+        if count > baseline {
             // The turn delivered something. Whether the pipeline completed at
             // all is the question the assistant row count answers.
             if assistant_row_count(resources, fixture.athlete_tenant).await <= assistant_baseline {
@@ -531,8 +537,13 @@ async fn drive_turn(
                 sleep(POLL_INTERVAL).await;
                 continue;
             }
+            if !settled {
+                sleep(POLL_INTERVAL).await;
+                continue;
+            }
             // It completed. Whether a *model* wrote the words is the
             // question the row's stamp answers.
+            let body = delivered_reply(&resources.agent.database, fixture.athlete_tenant).await;
             let (blocks, finish_reason) =
                 latest_assistant_rails(resources, fixture.athlete_tenant).await;
             if let Some(reason) = finish_reason
@@ -583,7 +594,11 @@ async fn outbound_count(resources: &Arc<ServerContext>, tenant: TenantId) -> i64
     .await
 }
 
-/// The reply as it went **out**, not as it was stored.
+/// The newest outbound row's text, quoted when a turn delivered something but
+/// never completed. A completed turn is graded on [`delivered_reply`], every
+/// message that delivered its assistant row, never on this one row: since a
+/// dead connection appends the reconnect button, the newest row is an empty
+/// card.
 async fn latest_outbound(resources: &Arc<ServerContext>, tenant: TenantId) -> Option<String> {
     latest_for_tenant(
         &resources.agent.database,
@@ -854,9 +869,11 @@ async fn run_corpus() {
     // turn the incident recorded.
     for pass in 1..=attempts {
         println!("\n########## corpus pass {pass}/{attempts}");
+        tally.pass = pass;
         run_pass(&provider, &chain, &reader_url, &mut tally).await;
     }
     let Tally {
+        pass: _,
         findings,
         infra,
         platform,
@@ -970,6 +987,8 @@ async fn run_corpus() {
 /// What the passes observed, summed over every pass.
 #[derive(Default)]
 struct Tally {
+    /// The pass running now, stamped on each finding it records.
+    pass: usize,
     findings: Vec<Finding>,
     infra: Vec<InfraError>,
     platform: Vec<PlatformAnswer>,
@@ -1135,6 +1154,7 @@ async fn run_turn(
         };
         println!("    FINDING: {detail}");
         tally.findings.push(Finding {
+            pass: tally.pass,
             episode: episode.name,
             incident: episode.incident,
             turn_index,

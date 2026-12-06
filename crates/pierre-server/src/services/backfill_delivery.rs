@@ -32,7 +32,7 @@ use pierre_contremaitre::messaging_strings::{
 use pierre_core::models::messaging::{
     ChannelConfig, ChannelType, DeliveryReceipt, MessageContent, OutgoingMessage,
 };
-use pierre_core::models::{AddMessageParams, TenantId};
+use pierre_core::models::{AddMessageParams, AnsweringAgent, TenantId};
 use pierre_database::RepositoryRegistry;
 use pierre_services::messaging_window::{channel_allows_proactive, session_last_inbound};
 use serde_json::Value;
@@ -476,6 +476,7 @@ impl InAppDelivery<'_> {
     ) -> Option<String> {
         let transport_policy = self.transport_policy;
         let owner = user_id.to_string();
+        let answered_by = self.thread_agent(conversation_id, &owner, tenant_id).await;
         let params = AddMessageParams {
             tenant_id,
             conversation_id,
@@ -483,7 +484,7 @@ impl InAppDelivery<'_> {
             role: "assistant",
             content: &body,
             // Platform-authored, like a command reply: no model answered and no
-            // tokens were spent, so nothing is attributed to one.
+            // tokens were spent, so no model is attributed.
             token_count: None,
             finish_reason: None,
             prompt_tokens: None,
@@ -493,6 +494,10 @@ impl InAppDelivery<'_> {
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: answered_by.as_deref().map(|agent_id| AnsweringAgent {
+                agent_id,
+                tenant_id,
+            }),
             ai_consent_sources,
         };
         match self.repos.chat.add_message(&params).await {
@@ -505,6 +510,29 @@ impl InAppDelivery<'_> {
             }
             Err(e) => {
                 warn!(error = %e, "Proactive notice: failed to persist the in-app turn");
+                None
+            }
+        }
+    }
+
+    /// The agent `conversation_id` is bound to, which the notice records as
+    /// having written it, as a turn's reply does (carnet#1836). `None` for a
+    /// thread bound to no agent or not found, and when the read fails (logged).
+    async fn thread_agent(
+        &self,
+        conversation_id: &str,
+        owner: &str,
+        tenant_id: TenantId,
+    ) -> Option<String> {
+        match self
+            .repos
+            .chat
+            .get_conversation(conversation_id, owner, tenant_id)
+            .await
+        {
+            Ok(conversation) => conversation.and_then(|c| c.agent_id),
+            Err(e) => {
+                warn!(error = %e, "Proactive notice: the thread's agent is unreadable, storing it unattributed");
                 None
             }
         }
@@ -582,5 +610,142 @@ impl InAppDelivery<'_> {
         _count: usize,
         _transport_policy: TransportPolicy,
     ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pierre_core::models::{AgentCategory, AnsweredBy, CreateAgentRequest, Tenant};
+    use pierre_test_support::db::create_test_db;
+    use pierre_test_support::server::create_test_user;
+
+    /// An athlete in their own tenant owning a thread bound to an agent of
+    /// theirs (or to none), and the agent's id.
+    async fn thread(
+        repos: &RepositoryRegistry,
+        bound: bool,
+    ) -> (Uuid, TenantId, String, Option<String>) {
+        let user = create_test_user(&format!("{}@notice.test", Uuid::new_v4()), None);
+        let user_id = repos.users.create(&user).await.unwrap();
+        let tenant_id = TenantId::generate();
+        let tenant = Tenant {
+            id: tenant_id,
+            name: "Notice tenant".to_owned(),
+            slug: format!("tenant-{tenant_id}"),
+            domain: None,
+            plan: "starter".to_owned(),
+            owner_user_id: user_id,
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
+        };
+        repos.tenants.create(&tenant).await.unwrap();
+        let agent_id = if bound {
+            let request = CreateAgentRequest {
+                title: "Notice agent".to_owned(),
+                description: Some("writes the notice".to_owned()),
+                system_prompt: "Answer briefly.".to_owned(),
+                category: AgentCategory::Training,
+                tags: vec![],
+                sample_prompts: vec![],
+                startup_query: None,
+                data_requirements: None,
+                purpose: None,
+                when_to_use: None,
+                instructions: None,
+                example_inputs: None,
+                example_outputs: None,
+                success_criteria: None,
+                max_tool_iterations: None,
+            };
+            Some(
+                repos
+                    .agents
+                    .create(user_id, tenant_id, &request)
+                    .await
+                    .unwrap()
+                    .id
+                    .to_string(),
+            )
+        } else {
+            None
+        };
+        let conversation = repos
+            .chat
+            .create_conversation(
+                &user_id.to_string(),
+                tenant_id,
+                "Notice thread",
+                "test-model",
+                agent_id.as_deref(),
+                None,
+            )
+            .await
+            .unwrap();
+        (user_id, tenant_id, conversation.id, agent_id)
+    }
+
+    /// The `answered_by` of the one assistant row the thread holds.
+    async fn stored_answerer(
+        repos: &RepositoryRegistry,
+        user_id: Uuid,
+        tenant_id: TenantId,
+        conversation_id: &str,
+        stored_id: &str,
+    ) -> Option<AnsweredBy> {
+        repos
+            .chat
+            .get_recent_messages(
+                conversation_id,
+                &user_id.to_string(),
+                tenant_id,
+                10,
+                TransportPolicy::AnyTransport,
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == stored_id)
+            .expect("the notice is stored")
+            .answered_by
+    }
+
+    #[tokio::test]
+    async fn a_notice_in_an_agents_thread_records_the_agent_that_wrote_it() {
+        let db = create_test_db().await.unwrap();
+        let repos = Arc::clone(db.repositories());
+        let strings = MessagingStringsRegistry::new();
+        let delivery = InAppDelivery {
+            repos: &repos,
+            strings: &strings,
+            #[cfg(feature = "client-notifications")]
+            notifications: None,
+            transport_policy: TransportPolicy::AnyTransport,
+        };
+
+        let (user_id, tenant_id, conversation_id, agent_id) = thread(&repos, true).await;
+        let stored = delivery
+            .persist(user_id, tenant_id, &conversation_id, "Done".to_owned(), 3)
+            .await
+            .expect("the notice is stored");
+        assert_eq!(
+            stored_answerer(&repos, user_id, tenant_id, &conversation_id, &stored).await,
+            agent_id.map(|agent_id| AnsweredBy {
+                agent_id,
+                tenant_id: Some(tenant_id.to_string()),
+            }),
+            "bug: the notice's row forgets which agent wrote it, or the tenant it was read in",
+        );
+
+        let (user_id, tenant_id, conversation_id, _) = thread(&repos, false).await;
+        let stored = delivery
+            .persist(user_id, tenant_id, &conversation_id, "Done".to_owned(), 3)
+            .await
+            .expect("the notice is stored");
+        assert_eq!(
+            stored_answerer(&repos, user_id, tenant_id, &conversation_id, &stored).await,
+            None,
+            "bug: a thread bound to no agent attributes its notice to one",
+        );
     }
 }

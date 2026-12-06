@@ -14,6 +14,7 @@
 //! already holds when it scrolls back. History lists the thread's topics, each
 //! titled with the athlete's first words in it.
 
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use axum::{
@@ -29,14 +30,16 @@ use crate::services::turn_runner::turn_watchdog;
 use crate::services::visual_attribution::reply_attribution;
 use dravr_tronc::dates::Timestamp;
 use pierre_chat_pipeline::turn_stop::{awaiting_question, recent_rows};
-use pierre_core::errors::AppError;
-use pierre_core::models::TenantId;
+use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::{Agent, AnsweredBy, ConversationRecord, MessageRecord, TenantId};
 use pierre_database::repositories::{ChatRepository, ReadableReads};
+use pierre_database::RepositoryRegistry;
 use pierre_middleware::AuthenticatedUser;
 use pierre_providers::ai_scope;
 use pierre_services::locale::resolve_user_locale;
 use pierre_services::transcript_reading::{screen_reads, TranscriptRoom};
 use pierre_tool_runtime::derived_content;
+use tracing::warn;
 
 use super::common::{
     conversation_not_found, get_tenant_id, refuse_foreign_thread, refuse_unshared_subject,
@@ -158,6 +161,15 @@ pub(super) async fn get_messages(
     // the caller (carnet#1249).
     let quotes = quote_reading(&resources.common.repos, &conversation, auth.user_id).await;
 
+    let answering_titles = answering_agent_titles(
+        &resources.common.repos,
+        tenant_id,
+        &conversation,
+        &locale,
+        &messages,
+    )
+    .await;
+
     let registry = &resources.mcp.messaging_strings_registry;
     let messages_list: Vec<MessageResponse> = messages
         .into_iter()
@@ -186,6 +198,11 @@ pub(super) async fn get_messages(
                 check_in,
                 created_at: m.created_at,
                 turn_attempted_write: m.turn_attempted_write,
+                answered_by_title: m
+                    .answered_by
+                    .as_ref()
+                    .and_then(|answered| answering_titles.get(&answering_key(answered)).cloned()),
+                answered_by: m.answered_by.map(|answered| answered.agent_id),
             }
         })
         .collect();
@@ -344,4 +361,93 @@ pub(super) async fn list_topics(
         .collect();
 
     Ok((StatusCode::OK, Json(TopicsListResponse { topics })).into_response())
+}
+
+/// An answering agent as a row names it: its id and the tenant it was
+/// resolved in. Two rows naming one agent in different tenants are two keys.
+type AnsweringKey = (String, Option<String>);
+
+fn answering_key(answered: &AnsweredBy) -> AnsweringKey {
+    (answered.agent_id.clone(), answered.tenant_id.clone())
+}
+
+/// The title, in `locale`, of each agent the assistant rows of `messages`
+/// name as having answered (carnet#1836), keyed by [`answering_key`].
+///
+/// Read when the rows are served rather than stored with them, so a rename
+/// or a translation reaches old replies. An agent that cannot be read has no
+/// entry, and its rows are headed with the thread's agent.
+///
+/// An agent is read where the pipeline resolved it when it answered, which
+/// the row records: tenant-scoped, never past the tenant line the live turn
+/// stayed behind. A row without a tenant, and an agent not held in the
+/// tenant it records, fall back to the reader's tenant, then for a group room
+/// to the group's own agent, which lives in its owner's tenant (carnet#1909).
+async fn answering_agent_titles(
+    repos: &RepositoryRegistry,
+    reader_tenant: TenantId,
+    conversation: &ConversationRecord,
+    locale: &str,
+    messages: &[MessageRecord],
+) -> HashMap<AnsweringKey, String> {
+    let keys: BTreeSet<AnsweringKey> = messages
+        .iter()
+        .filter_map(|m| m.answered_by.as_ref().map(answering_key))
+        .collect();
+    let mut titles = HashMap::with_capacity(keys.len());
+    for key in keys {
+        let (id, row_tenant) = &key;
+        let row_tenant = row_tenant
+            .as_deref()
+            .and_then(|tenant| TenantId::parse_str(tenant).ok());
+        let agent = match readable_answering_agent(
+            repos,
+            id,
+            reader_tenant,
+            row_tenant,
+            conversation.group_id.as_deref(),
+        )
+        .await
+        {
+            Ok(Some(agent)) => agent,
+            Ok(None) => continue,
+            Err(e) => {
+                warn!(error = %e, agent_id = id, "answering agent unreadable for its title");
+                continue;
+            }
+        };
+        let mut agents = [agent];
+        if let Err(e) = repos.agents.translate_agents(&mut agents, locale).await {
+            warn!(error = %e, agent_id = id, locale, "answering agent title translation unreadable");
+            continue;
+        }
+        let [agent] = agents;
+        titles.insert(key, agent.title);
+    }
+    titles
+}
+
+/// The agent `id` as the reader may read it: in the tenant the row records,
+/// else the reader's, else as the room's own agent.
+async fn readable_answering_agent(
+    repos: &RepositoryRegistry,
+    id: &str,
+    reader_tenant: TenantId,
+    row_tenant: Option<TenantId>,
+    group_id: Option<&str>,
+) -> AppResult<Option<Agent>> {
+    if let Some(tenant) = row_tenant {
+        if let Some(agent) = repos.agents.get_in_tenant(id, tenant).await? {
+            return Ok(Some(agent));
+        }
+    }
+    if row_tenant != Some(reader_tenant) {
+        if let Some(agent) = repos.agents.get_in_tenant(id, reader_tenant).await? {
+            return Ok(Some(agent));
+        }
+    }
+    match group_id {
+        Some(group) => repos.agents.get_group_agent(id, group).await,
+        None => Ok(None),
+    }
 }

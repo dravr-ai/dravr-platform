@@ -350,6 +350,31 @@ async fn translated_title(
     Some(agent.title)
 }
 
+/// The id of the agent answering the turn, stored with its reply so the
+/// thread resolves the title at read time (carnet#1836): the mentioned agent
+/// when the turn names one, else the agent `conv` is bound to for the turn,
+/// which `keep_answering_agent` read. `None` when no agent answered.
+///
+/// Answered with the tenant the turn resolved the agent in, which the reload
+/// reads it in: the athlete's own for a mention (their install lives there,
+/// which on a shared room is not the conversation's tenant), else the
+/// conversation's.
+pub(crate) fn answering_id(
+    input: &TurnInput,
+    conv: &ConversationRecord,
+    agent: Option<&AgentRuntimeContext>,
+) -> Option<(String, TenantId)> {
+    agent?;
+    input.mentioned_agent.as_ref().map_or_else(
+        || {
+            conv.agent_id
+                .clone()
+                .map(|id| (id, input.conversation_tenant_id))
+        },
+        |mention| Some((mention.agent_id.clone(), input.tool_tenant_id)),
+    )
+}
+
 /// The title the turn's athlete knows the agent answering them by, for the
 /// notification naming it, or the canonical title when they have no
 /// translation. `None` when no agent answered.

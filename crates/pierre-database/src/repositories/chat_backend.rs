@@ -1048,6 +1048,8 @@ macro_rules! impl_chat_repository {
                     .bind($ids::bind_opt(params.about_user_id))
                     .bind(params.turn_attempted_write)
                     .bind(consent_sources_column(params.ai_consent_sources))
+                    .bind(params.answered_by.map(|agent| agent.agent_id))
+                    .bind(params.answered_by.map(|agent| agent.tenant_id.to_string()))
                     .execute(&mut *tx)
                     .await
                     .map_err(failed)?;
@@ -1080,6 +1082,7 @@ macro_rules! impl_chat_repository {
                     channel_type: params.channel_type.map(ToOwned::to_owned),
                     about_user_id: params.about_user_id,
                     turn_attempted_write: params.turn_attempted_write,
+                    answered_by: params.answered_by.as_ref().map(AnsweringAgent::recorded),
                     ai_consent_sources: params.ai_consent_sources.to_vec(),
                 }))
             }

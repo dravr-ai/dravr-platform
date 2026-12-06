@@ -17,6 +17,7 @@ use crate::helpers;
 
 use std::sync::Arc;
 
+use axum::Router;
 use common::{create_test_server_resources, create_test_user_with_email};
 use futures_util::future::join_all;
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
@@ -52,10 +53,21 @@ impl Setup {
 
     /// The hosted login form, as Dravr's web app posts it, from `peer`.
     async fn sign_in(&self, peer: [u8; 4], email: &str, password: &str) -> AxumTestResponse {
+        self.sign_in_through(first_party_router(&self.resources, peer), email, password)
+            .await
+    }
+
+    /// The hosted login form, as Dravr's web app posts it, through `router`.
+    async fn sign_in_through(
+        &self,
+        router: Router,
+        email: &str,
+        password: &str,
+    ) -> AxumTestResponse {
         let client = FirstPartyClient::Web;
         let pkce = Pkce::generate();
         submit_login(
-            first_party_router(&self.resources, peer),
+            router,
             client.client_id(),
             &client.redirect_uri(&self.resources.common.config.oauth2_server),
             &pkce.challenge,
@@ -181,33 +193,49 @@ async fn guesses_at_one_account_past_its_window_are_refused_with_429() {
 /// only the account's allowance is checked and refused with 401, and the rest
 /// of the burst gets 429, rather than every guess in flight reading the same
 /// pre-burst count and reaching the password check (carnet#908).
+///
+/// Every router is built before the burst fires, so the guesses in flight
+/// share the test's one thread with nothing synchronous: an admitted guess
+/// waiting on a database connection is never held past the pool's acquire
+/// timeout by a later guess's setup, which would answer it 500 and leave the
+/// window's allowance short of 401s (carnet#1871).
 #[tokio::test]
 async fn a_concurrent_burst_of_guesses_is_checked_only_as_often_as_the_window_admits() {
     let setup = Setup::new().await;
     let email = setup.athlete().await;
     let burst = PASSWORD_LOGIN_ACCOUNT_RPM * 3;
 
+    // Each router is built in the closure, outside its guess's future:
+    // `join_all` creates every future before it polls any, so the routers are
+    // all built before the first guess is sent.
     let guesses = (0..burst).map(|attempt| {
         // A fresh address per guess: the account's window, not the address's.
         let peer = [203, 0, 113, u8::try_from(attempt).unwrap()];
+        let router = first_party_router(&setup.resources, peer);
         let email = email.clone();
         let setup = &setup;
         async move {
             setup
-                .sign_in(peer, &email, &format!("guess-{attempt}"))
+                .sign_in_through(router, &email, &format!("guess-{attempt}"))
                 .await
         }
     });
     let responses = join_all(guesses).await;
 
+    let mut statuses: Vec<u16> = responses.iter().map(AxumTestResponse::status).collect();
+    statuses.sort_unstable();
     let checked = responses.iter().filter(|r| r.status() == 401).count();
     let throttled: Vec<_> = responses.iter().filter(|r| r.status() == 429).collect();
     assert_eq!(
         checked,
         usize::try_from(PASSWORD_LOGIN_ACCOUNT_RPM).unwrap(),
-        "only the window's allowance is checked"
+        "only the window's allowance is checked; the burst answered {statuses:?}"
     );
-    assert_eq!(checked + throttled.len(), responses.len());
+    assert_eq!(
+        checked + throttled.len(),
+        responses.len(),
+        "every guess is checked or throttled; the burst answered {statuses:?}"
+    );
     for response in throttled {
         assert_throttled(response);
     }

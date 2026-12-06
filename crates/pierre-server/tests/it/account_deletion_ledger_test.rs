@@ -37,8 +37,7 @@ use pierre_contremaitre::cageux_config::CageuxConfigRegistry;
 use pierre_contremaitre::harness_config_registry::HarnessConfigRegistry;
 use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
 use pierre_contremaitre::{
-    EvidenceRegistry, MessagingStringsRegistry, PromptRegistry, ToolDescriptionRegistry,
-    TrainingCatalogueRegistry,
+    EvidenceRegistry, PromptRegistry, ToolDescriptionRegistry, TrainingCatalogueRegistry,
 };
 use pierre_core::admin::models::{AdminPermissions, ValidatedAdminToken};
 use pierre_core::errors::{AppError, AppResult, ErrorCode};
@@ -833,7 +832,7 @@ fn admin_context(resources: &Arc<ServerContext>) -> Arc<AdminApiContext> {
         prompt_registry: Arc::new(PromptRegistry::new()),
         tool_description_registry: Arc::new(ToolDescriptionRegistry::new()),
         evidence_registry: Arc::new(EvidenceRegistry::new()),
-        messaging_strings_registry: Arc::new(MessagingStringsRegistry::new()),
+        messaging_strings_registry: Arc::clone(&resources.mcp.messaging_strings_registry),
         cageux_config_registry: Arc::new(CageuxConfigRegistry::from_env()),
         persona_contract_registry: Arc::new(PersonaContractRegistry::new()),
         training_catalogue_registry: Arc::new(TrainingCatalogueRegistry::new()),
@@ -1085,7 +1084,7 @@ fn transparency_routes(resources: &Arc<ServerContext>) -> Router {
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: None,
-        strings: Arc::new(MessagingStringsRegistry::new()),
+        strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
         rate_limiter: Arc::new(OAuth2RateLimiter::new(
             None,

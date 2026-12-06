@@ -14,10 +14,11 @@ use pierre_core::models::a2a::user_task_key;
 use pierre_core::models::roster_display_name;
 use pierre_core::models::CarriedRead;
 use pierre_core::models::{
-    AddMessageParams, ConversationLastMessage, ConversationPage, ConversationParticipant,
-    ConversationRecord, ConversationSummary, MessageFeedbackRecord, MessagePage, MessageRecord,
-    ParticipantRole, TenantId, ThreadTopic, UpsertMessageFeedbackParams, CHANNEL_TYPE_WEB,
-    COMMAND_FINISH_REASON, DIVIDER_FINISH_REASON, NOTICE_FINISH_REASON, STOPPED_TURN_FINISH_REASON,
+    AddMessageParams, AnsweredBy, AnsweringAgent, ConversationLastMessage, ConversationPage,
+    ConversationParticipant, ConversationRecord, ConversationSummary, MessageFeedbackRecord,
+    MessagePage, MessageRecord, ParticipantRole, TenantId, ThreadTopic,
+    UpsertMessageFeedbackParams, CHANNEL_TYPE_WEB, COMMAND_FINISH_REASON, DIVIDER_FINISH_REASON,
+    NOTICE_FINISH_REASON, STOPPED_TURN_FINISH_REASON,
 };
 use pierre_core::transport::TransportPolicy;
 use sqlx::postgres::PgRow;

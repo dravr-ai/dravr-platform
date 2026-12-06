@@ -225,6 +225,7 @@ async fn compaction_cycle_summarizes_persists_and_reconstructs() {
                 channel_type: None,
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -535,6 +536,7 @@ async fn the_jammed_shape_summarizes_instead_of_raw_dropping() {
                 channel_type: None,
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await
@@ -664,6 +666,7 @@ async fn a_block_whose_first_row_scrolled_out_is_clamped_not_dropped() {
                 channel_type: None,
                 about_user_id: None,
                 turn_attempted_write: None,
+                answered_by: None,
                 ai_consent_sources: &[],
             })
             .await

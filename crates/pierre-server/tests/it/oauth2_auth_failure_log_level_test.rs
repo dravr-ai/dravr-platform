@@ -48,7 +48,6 @@ use pierre_auth::oauth2_server::models::{
 };
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_auth::password::verify_password;
-use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::constants::oauth2_authorization::MAX_STATE_BYTES;
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::errors::{AppError, ErrorCode};
@@ -517,7 +516,7 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> Router {
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: None,
-        strings: Arc::new(MessagingStringsRegistry::new()),
+        strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
         rate_limiter: Arc::new(OAuth2RateLimiter::new(
             None,

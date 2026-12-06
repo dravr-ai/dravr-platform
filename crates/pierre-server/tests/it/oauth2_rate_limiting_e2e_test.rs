@@ -27,7 +27,6 @@ use pierre_auth::{
 };
 use pierre_cache::{CacheKey, CacheProvider, CacheResource};
 use pierre_config::environment::ServerConfig;
-use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::constants::oauth2_client_retention::MAX_PENDING_REGISTRATIONS;
 use pierre_core::constants::oauth_rate_limiting;
 use pierre_core::models::TenantId;
@@ -724,6 +723,7 @@ async fn oauth2_routes(limiter: OAuth2RateLimiter) -> (Router, String) {
     );
     let repos = database.repositories();
     let client_id = register_authorize_client(Arc::clone(&repos.oauth2_server)).await;
+    let resources = common::create_test_server_resources().await.unwrap();
     let routes = OAuth2Routes::routes(OAuth2Context {
         database: Arc::clone(&database),
         oauth2_server: Arc::clone(&repos.oauth2_server),
@@ -737,12 +737,9 @@ async fn oauth2_routes(limiter: OAuth2RateLimiter) -> (Router, String) {
         session_cookie_max_age_secs: 86_400,
         csrf_manager: Arc::new(CsrfTokenManager::with_secret(b"oauth2-test-csrf-secret")),
         // These routes sign no one in; the account rules only have to exist
-        accounts: common::create_test_server_resources()
-            .await
-            .unwrap()
-            .account_service(),
+        accounts: resources.account_service(),
         google_sign_in: None,
-        strings: Arc::new(MessagingStringsRegistry::new()),
+        strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
         rate_limiter: Arc::new(limiter),
     });

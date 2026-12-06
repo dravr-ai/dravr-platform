@@ -139,6 +139,7 @@ pub(super) async fn stop_turn(
         channel_type: None,
         about_user_id: None,
         turn_attempted_write: None,
+        answered_by: None,
         ai_consent_sources: &[],
     };
     persist_assistant_response(

@@ -27,7 +27,6 @@ use pierre_auth::oauth2_server::endpoints::OAuth2AuthorizationServer;
 use pierre_auth::oauth2_server::models::AuthorizeRequest;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
 use pierre_cache::{Cache, CacheConfig};
-use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::models::{Tenant, TenantId, User};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_identity::oauth2::{OAuth2Context, OAuth2Routes};
@@ -70,7 +69,7 @@ fn routes(resources: &Arc<ServerContext>, limiter: Arc<OAuth2RateLimiter>) -> Ro
         csrf_manager: resources.auth.csrf_manager.clone(),
         accounts: resources.account_service(),
         google_sign_in: None,
-        strings: Arc::new(MessagingStringsRegistry::new()),
+        strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
         rate_limiter: limiter,
     };

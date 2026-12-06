@@ -221,6 +221,20 @@ export interface Message {
    */
   turn_attempted_write?: boolean | null;
   /**
+   * On an assistant row: the `agents.id` of the agent that answered, stored with
+   * the reply. A thread where an `@mention` hands one turn to another agent heads
+   * that reply with the agent that spoke, not with the thread's own. Absent or
+   * null on a row no agent spoke and on rows from before the field: the client
+   * falls back to the thread's agent.
+   */
+  answered_by?: string | null;
+  /**
+   * `answered_by`'s title in the reader's locale, resolved when the row is
+   * served so a rename or a translation reaches old replies. Absent when the
+   * agent can no longer be read: the client then uses the thread's agent.
+   */
+  answered_by_title?: string | null;
+  /**
    * Set on a row a group thread shows from the room rather than from the
    * caller's own conversation — another member's words, the agent's reply to
    * them, or an entry the author's sharing consent withholds. Absent on every

@@ -219,6 +219,7 @@ pub async fn persist_user_message(
         channel_type: Some(channel),
         about_user_id: None,
         turn_attempted_write: None,
+        answered_by: None,
         ai_consent_sources: &[],
     };
     let message = database
@@ -401,6 +402,7 @@ pub async fn resolve_platform_turn(
         channel_type: None,
         about_user_id: None,
         turn_attempted_write: None,
+        answered_by: None,
         ai_consent_sources: Vec::new(),
     };
 
@@ -764,6 +766,7 @@ mod tests {
             channel_type: None,
             about_user_id: None,
             turn_attempted_write: None,
+            answered_by: None,
             ai_consent_sources: Vec::new(),
         }
     }
@@ -976,6 +979,7 @@ mod tests {
                     channel_type: Some("web"),
                     about_user_id: None,
                     turn_attempted_write: None,
+                    answered_by: None,
                     ai_consent_sources: &[],
                 }
             }

@@ -24,6 +24,8 @@
 //! - [`log_capture`] — the one way a test installs a tracing subscriber and
 //!   reads back what the code under test logged, without losing a line to
 //!   another test's cached log-site interest.
+//! - `messaging_strings` (feature `messaging-strings`) — the one
+//!   messaging-strings registry a test binary's hand-built contexts share.
 //! - [`monitoring_contract`] — the log markers and metric names the
 //!   deployment's alerts filter on, which the parity tests hold the code to.
 //! - [`numbers`] — [`numbers::mentions_number`], whether serialized text
@@ -62,6 +64,10 @@
 //! `sse` builds the SSE frame reader, and with it an HTTP client; only a
 //! consumer whose suites read a streaming turn turns it on.
 //!
+//! `messaging-strings` builds the shared messaging-strings registry, and with
+//! it `pierre-contremaitre`; a consumer whose tests assemble a context without
+//! a `ServerContext` turns it on.
+//!
 //! `providers` builds the offline provider registry, and with it the
 //! providers; a consumer whose tests build a `ProviderRegistry` turns it on.
 //! `pierre-providers` lists this crate as a dev-dependency, so, as with
@@ -87,6 +93,9 @@ pub mod garmin;
 pub mod group_tier;
 /// Capture one tracing target's events, to assert the lines code logs.
 pub mod log_capture;
+/// The shared, read-only messaging-strings registry hand-built contexts read.
+#[cfg(feature = "messaging-strings")]
+pub mod messaging_strings;
 /// The log markers and metric names the deployment's monitoring filters on.
 pub mod monitoring_contract;
 /// Whole-number search over serialized replies, immune to digits inside timestamps and ids.

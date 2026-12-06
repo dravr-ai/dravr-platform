@@ -16,6 +16,8 @@
 //! cargo test --features live-e2e --test route_discovery_live_test -- --nocapture
 //! ```
 
+use std::io;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use dravr_arpenteur::{
@@ -23,10 +25,12 @@ use dravr_arpenteur::{
     RouteSource, RouteType,
 };
 use dravr_meteo::free_text_query;
+use pierre_config::api_providers::ExternalServicesConfig;
 use pierre_core::constants::project;
 use pierre_core::http_client::api_inner_client;
 use pierre_core::models::SportType;
 use pierre_fitness_compute::weather_clients::WeatherClients;
+use pierre_tool_runtime::runtime::own_overpass_from_config;
 use tokio::sync::Mutex;
 use tokio::time::sleep;
 
@@ -54,6 +58,22 @@ const OVERPASS_BACKOFF: Duration = Duration::from_secs(45);
 /// the service honours by walking its instances sequentially.
 static OVERPASS_GATE: Mutex<()> = Mutex::const_new(());
 
+/// Prints the walk's own per-instance warnings ("Overpass instance failed",
+/// with the instance, the failure kind and its detail) to the test output. The
+/// error a failed walk returns carries only a cause; which instance said what
+/// is what a red scheduled run needs to be read from its log.
+fn show_why_instances_fail() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        tracing_subscriber::fmt()
+            .with_env_filter("dravr_arpenteur=warn")
+            .with_writer(io::stderr)
+            .try_init()
+            // A second subscriber in the process is not an error worth failing for.
+            .ok();
+    });
+}
+
 /// Queries Overpass one test at a time and retries only
 /// `ArpenteurError::Unavailable`. Any other error, and the last unavailable
 /// one, is returned so the test still fails: nothing here skips (carnet#805).
@@ -62,11 +82,14 @@ async fn discover_with_retry(
     radius_meters: u32,
 ) -> ArpenteurResult<Vec<DiscoveredRoute>> {
     let _gate = OVERPASS_GATE.lock().await;
-    // The public instances a deployment asks, over the client and user agent
-    // production hands the service.
+    show_why_instances_fail();
+    // The instances a deployment asks, over the client and user agent
+    // production hands the service: Dravr's own instance first when the lane
+    // names one (OVERPASS_SELF_HOSTED_URL / _AUDIENCE, built by the function
+    // the server builds it with), the public mirrors behind it.
     let service = RouteDiscoveryService::new(OverpassConfig {
         origin: None,
-        own_instance: None,
+        own_instance: own_overpass_from_config(&ExternalServicesConfig::from_env()),
         user_agent: project::user_agent(),
         client: api_inner_client().clone(),
     });

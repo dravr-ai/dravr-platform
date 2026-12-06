@@ -127,7 +127,7 @@ use pierre_contremaitre::messaging_strings::KEY_REPLY_GARMIN_ATTRIBUTION;
 use pierre_core::constants::oauth_providers::GARMIN_ATTRIBUTION;
 use pierre_core::errors::AppResult;
 use pierre_core::models::{
-    AddMessageParams, AgentRuntimeContext, CoachingPersona, MemberFitnessSnapshot,
+    AddMessageParams, AgentRuntimeContext, AnsweringAgent, CoachingPersona, MemberFitnessSnapshot,
     NOTICE_FINISH_REASON, UNVERIFIED_CAPABILITY_CLAIM_FINISH_REASON, WITHHELD_REPLY_FINISH_REASON,
 };
 use pierre_database::database::MessageRecord;
@@ -830,6 +830,10 @@ async fn answer_stored_turn(
         ),
         stages::introduction::answering_title(ctx, &input, &conv, agent_ctx.as_ref()),
     );
+    // The stable id of the agent answering, stored with the reply so the
+    // thread resolves its title at read time, in the reader's locale
+    // (carnet#1836). A mention names its agent; else the one `conv` is bound to.
+    let answering_id = stages::introduction::answering_id(&input, &conv, agent_ctx.as_ref());
     // A reply derived in part from Garmin device-sourced data says so, in the
     // platform's words on every surface (carnet#521).
     let strings = &ctx.messaging_strings_registry;
@@ -928,6 +932,12 @@ async fn answer_stored_turn(
         // carnet#1422, carnet#1511 call 19), never in `about_user_id`.
         about_user_id: None,
         turn_attempted_write: Some(result.attempted_write(ctx.tool_runtime.tool_registry())),
+        answered_by: answering_id
+            .as_ref()
+            .map(|(agent_id, tenant_id)| AnsweringAgent {
+                agent_id,
+                tenant_id: *tenant_id,
+            }),
         ai_consent_sources: &ai_scope::derived_consent_sources(),
     };
     if let Some(stopped) = turn_stop::stopped_before_reply(ctx, hooks, profile, &input).await? {

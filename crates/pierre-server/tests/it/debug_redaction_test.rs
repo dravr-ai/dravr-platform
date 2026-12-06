@@ -24,8 +24,8 @@ use pierre_contremaitre::cageux_config::CageuxConfigRegistry;
 use pierre_contremaitre::harness_config_registry::HarnessConfigRegistry;
 use pierre_contremaitre::persona_contracts::PersonaContractRegistry;
 use pierre_contremaitre::{
-    ContremaitreConfig, EvidenceRegistry, MessagingStringsRegistry, PromptRegistry,
-    ToolDescriptionRegistry, TrainingCatalogueRegistry,
+    ContremaitreConfig, EvidenceRegistry, PromptRegistry, ToolDescriptionRegistry,
+    TrainingCatalogueRegistry,
 };
 use pierre_core::models::messaging::{ChannelConfig, ChannelType, MessageContent};
 use pierre_core::models::{ConversationTurnId, MessageRecord, TenantId, TurnOrigin};
@@ -175,7 +175,7 @@ async fn the_admin_api_context_prints_neither_its_jwt_secret_nor_the_contremaitr
         prompt_registry: Arc::new(PromptRegistry::new()),
         tool_description_registry: Arc::new(ToolDescriptionRegistry::new()),
         evidence_registry: Arc::new(EvidenceRegistry::new()),
-        messaging_strings_registry: Arc::new(MessagingStringsRegistry::new()),
+        messaging_strings_registry: Arc::clone(&resources.mcp.messaging_strings_registry),
         cageux_config_registry: Arc::new(CageuxConfigRegistry::from_env()),
         persona_contract_registry: Arc::new(PersonaContractRegistry::new()),
         training_catalogue_registry: Arc::new(TrainingCatalogueRegistry::new()),
@@ -438,6 +438,7 @@ async fn activity_refresh_inputs_print_the_size_of_the_history_never_its_text() 
         channel_type: Some("web".to_owned()),
         about_user_id: None,
         turn_attempted_write: None,
+        answered_by: None,
         ai_consent_sources: Vec::new(),
     }];
     let inputs = ActivityRefreshInputs {

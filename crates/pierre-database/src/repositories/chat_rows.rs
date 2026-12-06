@@ -171,6 +171,11 @@ macro_rules! impl_chat_row_parsers {
             let tokens = |name: &str| -> AppResult<Option<i64>> {
                 row.try_get(name).map_err(|e| chat_column_error(name, &e))
             };
+            let answered_tenant = opt("answered_by_tenant_id")?;
+            let answered_by = opt("answered_by")?.map(|agent_id| AnsweredBy {
+                agent_id,
+                tenant_id: answered_tenant,
+            });
             Ok(MessageRecord {
                 id: col("id")?,
                 conversation_id: col("conversation_id")?,
@@ -191,6 +196,7 @@ macro_rules! impl_chat_row_parsers {
                 turn_attempted_write: row
                     .try_get("turn_attempted_write")
                     .map_err(|e| chat_column_error("turn_attempted_write", &e))?,
+                answered_by,
                 ai_consent_sources: consent_sources_from_column(
                     opt("ai_consent_sources")?.as_deref(),
                 ),

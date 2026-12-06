@@ -37,7 +37,6 @@ use pierre_chat_pipeline::stages::auth_recovery::{
 use pierre_chat_pipeline::{
     InputSource, QuotaState, SurfaceId, SurfaceProfile, SurfaceRequest, TurnInput, TurnOrigin,
 };
-use pierre_contremaitre::messaging_strings::MessagingStringsRegistry;
 use pierre_core::constants::oauth::INTERVALS_ICU;
 use pierre_core::models::{ConnectionType, ConversationTurnId, TenantId, User};
 use pierre_mcp_server::mcp::resources::ServerContext;
@@ -213,7 +212,7 @@ async fn recover(
     result: &mut ToolLoopResult,
 ) -> AuthRecovery {
     let admin_jwt_secret: Arc<str> = Arc::from(LINK_SECRET);
-    let registry = Arc::new(MessagingStringsRegistry::new());
+    let registry = Arc::clone(&resources.mcp.messaging_strings_registry);
     let runtime: Arc<dyn ToolRuntime> = resources.clone();
     let short_links = resources.common.repos.short_links.clone();
     let input = TurnInput {

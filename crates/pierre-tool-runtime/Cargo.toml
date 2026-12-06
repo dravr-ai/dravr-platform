@@ -60,7 +60,7 @@ pierre-providers = { version = "0.3.0", path = "../pierre-providers" }
 pierre-auth = { version = "0.3.0", path = "../pierre-auth" }
 pierre-mcp-schema = { version = "0.3.0", path = "../pierre-mcp-schema" }
 pierre-tools-core = { version = "0.3.0", path = "../pierre-tools-core" }
-dravr-tronc = { workspace = true, features = ["zones", "schemars1"] }
+dravr-tronc = { workspace = true, features = ["zones", "schemars1", "google-iam"] }
 pierre-contremaitre = { version = "0.3.0", path = "../pierre-contremaitre" }
 pierre-services = { version = "0.3.0", path = "../pierre-services" }
 # The delegated-connection chokepoint a linked read ends a link through when it no longer reads.
