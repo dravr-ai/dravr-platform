@@ -306,6 +306,16 @@ dataAccess.letter.quebec.portability
 dataAccess.letter.quebec.salutation
 dataAccess.letter.quebec.subject
 dataAccess.letter.reference
+email.whats_new.changelog
+email.whats_new.fixed
+email.whats_new.footer_address
+email.whats_new.footer_launches
+email.whats_new.footer_reason
+email.whats_new.footer_settings
+email.whats_new.footer_unsubscribe
+email.whats_new.for_athletes
+email.whats_new.heading
+email.whats_new.week
 healthFields.abatement_at
 healthFields.active_time_s
 healthFields.administrative_gender
@@ -507,6 +517,7 @@ humanCoach.access.roomLineAthlete
 humanCoach.access.roomLineCoach
 humanCoach.anchorSource.forAthlete
 humanCoach.anchorSource.forCoach
+humanCoach.announcement.workoutCredit
 humanCoach.check_in.alert_body
 humanCoach.check_in.alert_notice
 humanCoach.check_in.alert_title
@@ -546,6 +557,7 @@ humanCoach.planPublishedRoomPostNew
 humanCoach.reads_served_to_assistant
 humanCoach.reads_support_read
 humanCoach.reply_corrected
+humanCoach.whatsNew.emailSection
 messaging.account.no_provider
 messaging.account.no_provider_with_email
 messaging.account.pending
@@ -899,6 +911,8 @@ notifications.event.watch_push_failed.body_refused
 notifications.event.watch_push_failed.title
 notifications.event.watch_push_failed_coach.body
 notifications.event.watch_push_failed_coach.title
+notifications.event.whats_new_published.body
+notifications.event.whats_new_published.title
 notifications.group_digest.all_clear
 notifications.group_digest.concern.deep_fatigue
 notifications.group_digest.concern.heavy_block
@@ -1053,6 +1067,7 @@ persona.summary.casual
 persona.summary.enthusiast
 persona.summary.power_athlete
 platform_post.activity_landed.prompt
+platform_post.announcement.workout_credit
 platform_post.baseline_nudge.close
 platform_post.baseline_nudge.days
 platform_post.baseline_nudge.days_one
