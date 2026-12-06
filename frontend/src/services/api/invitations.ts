@@ -13,18 +13,23 @@ export const invitationsApi = {
    *
    * The token is single-use: a second call with it answers 404, as does an
    * expired or revoked one, and the server never says which.
+   *
+   * `productUpdatesEmail` is the What's new opt-in, sent only when the form
+   * showed it (carnet#2015).
    */
   async acceptInvitation(
     token: string,
     password: string,
     displayName?: string,
     analyticsConsent?: boolean,
+    productUpdatesEmail?: boolean,
   ): Promise<RegisterResponse> {
     const response = await axios.post<RegisterResponse>('/api/auth/accept-invitation', {
       token,
       password,
       display_name: displayName || null,
       ...(analyticsConsent === undefined ? {} : { analytics_consent: analyticsConsent }),
+      ...(productUpdatesEmail === undefined ? {} : { product_updates_email: productUpdatesEmail }),
     });
     return response.data;
   },
