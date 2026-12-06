@@ -68,6 +68,7 @@
   "query_activities",
   "recall_user_memory",
   "recommend_plan_flavour",
+  "record_session_done",
   "refresh_provider_data",
   "save_recipe",
   "save_training_plan",

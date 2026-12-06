@@ -1,7 +1,7 @@
 // ABOUTME: Auto-generated TypeScript type definitions for Pierre MCP tool parameters
 // ABOUTME: Generated from server tool schemas - DO NOT EDIT MANUALLY
 //
-// Tool count: 90
+// Tool count: 91
 // To regenerate: bun run generate (from packages/mcp-types)
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-object-type */
@@ -1390,6 +1390,31 @@ export interface RecommendPlanFlavourParams {
 
 
 /**
+ * Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity with only what a person stated. Never copy figures from another app.
+ */
+export interface RecordSessionDoneParams {
+
+  /** The session's planned date, YYYY-MM-DD. */
+  date: string;
+
+  /** How long it lasted, as stated; the planned duration when omitted. */
+  duration_minutes?: number;
+
+  /** provider_workout_id of the planned session, from get_planned_workouts. */
+  event_id: string;
+
+  /** What was done, as the coach or athlete stated it. */
+  notes?: string;
+
+  /** Calendar to write to (e.g. intervals_icu), this call only. Omitted: the one the athlete chose, else the one with Dravr's entries, else their only one; else asks. */
+  provider?: string;
+
+  /** Perceived exertion 1-10, as stated. */
+  rpe?: number;
+}
+
+
+/**
  * Trigger a data refresh from a connected fitness provider.
  */
 export interface RefreshProviderDataParams {
@@ -2244,6 +2269,7 @@ export const TOOL_NAMES = [
   "query_activities",
   "recall_user_memory",
   "recommend_plan_flavour",
+  "record_session_done",
   "refresh_provider_data",
   "save_recipe",
   "save_training_plan",
@@ -2345,6 +2371,7 @@ export interface ToolParamsMap {
   "query_activities": QueryActivitiesParams;
   "recall_user_memory": RecallUserMemoryParams;
   "recommend_plan_flavour": RecommendPlanFlavourParams;
+  "record_session_done": RecordSessionDoneParams;
   "refresh_provider_data": RefreshProviderDataParams;
   "save_recipe": SaveRecipeParams;
   "save_training_plan": SaveTrainingPlanParams;

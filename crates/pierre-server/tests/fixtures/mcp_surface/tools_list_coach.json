@@ -32313,6 +32313,167 @@
       }
     },
     {
+      "name": "record_session_done",
+      "description": "Record a past planned session as done on the athlete's calendar when nothing there paired it: a manual activity with only what a person stated. Never copy figures from another app.",
+      "inputSchema": {
+        "properties": {
+          "date": {
+            "description": "The session's planned date, YYYY-MM-DD.",
+            "type": "string"
+          },
+          "duration_minutes": {
+            "description": "How long it lasted, as stated; the planned duration when omitted.",
+            "type": "integer"
+          },
+          "event_id": {
+            "description": "provider_workout_id of the planned session, from get_planned_workouts.",
+            "type": "string"
+          },
+          "notes": {
+            "description": "What was done, as the coach or athlete stated it.",
+            "type": "string"
+          },
+          "provider": {
+            "description": "Calendar to write to (e.g. intervals_icu), this call only. Omitted: the one the athlete chose, else the one with Dravr's entries, else their only one; else asks.",
+            "type": "string"
+          },
+          "rpe": {
+            "description": "Perceived exertion 1-10, as stated.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event_id",
+          "date"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "properties": {
+              "activity_id": {
+                "description": "The activity the calendar now pairs with it.",
+                "type": "string"
+              },
+              "date": {
+                "description": "The session's day, as YYYY-MM-DD.",
+                "type": "string"
+              },
+              "duration_from_plan": {
+                "description": "The duration came from the plan, since nobody stated one.",
+                "type": "boolean"
+              },
+              "duration_minutes": {
+                "description": "How long the record says it lasted, in minutes.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "event_id": {
+                "description": "The planned session recorded as done.",
+                "type": "string"
+              },
+              "notes_recorded": {
+                "description": "Notes went into the activity's description.",
+                "type": "boolean"
+              },
+              "provider": {
+                "description": "The calendar the session is on (`intervals_icu`).",
+                "type": "string"
+              },
+              "rpe": {
+                "description": "The perceived exertion recorded, when one was stated.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "The session's title.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "event_id",
+              "activity_id",
+              "date",
+              "title",
+              "duration_minutes",
+              "duration_from_plan",
+              "rpe",
+              "notes_recorded"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "connect_url": {
+                "type": "string"
+              },
+              "connected": {
+                "const": false
+              },
+              "message": {
+                "type": "string"
+              },
+              "providers": {
+                "items": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "readable_here": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "status",
+                    "readable_here"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "connected",
+              "message",
+              "providers"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "What `record_session_done` answers.",
+        "title": "RecordSessionDoneResult",
+        "type": "object"
+      },
+      "annotations": {
+        "title": "Record session as done",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "ai.dravr.vault/tool": {
+          "def_hash": "sha256:48767ccc3c27aa4276ee2243e10983af9fa6ff2542f3f828f751edf88880de35"
+        }
+      }
+    },
+    {
       "name": "refresh_provider_data",
       "description": "Trigger a data refresh from a connected fitness provider.",
       "inputSchema": {
