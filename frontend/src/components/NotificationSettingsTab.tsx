@@ -11,6 +11,7 @@ import {
   NOTIFICATION_CATEGORY_META,
   NOTIFICATION_MAX_PER_DAY_CHOICES,
   NOTIFICATION_QUIET_HOUR_VALUES,
+  isNotificationCategoryOffered,
   localTimezone,
   mergeNotificationPreferences,
   notificationCapLabel,
@@ -19,6 +20,7 @@ import {
 import type { NotificationCategory } from '@pierre/shared-types';
 import { Section, Select, Switch } from './ui';
 import { useNotificationPreferences } from '../hooks/useNotifications';
+import { useFeatureFlags } from '../hooks/useFeatureFlags';
 import { useTheme } from '../hooks/useTheme';
 import { useTranslation } from '@pierre/i18n';
 
@@ -56,12 +58,21 @@ export default function NotificationSettingsTab() {
   const { preferences, isLoading, isError, updatePreference, isUpdating } =
     useNotificationPreferences();
   const [expanded, setExpanded] = useState<NotificationCategory | null>(null);
+  const { flags } = useFeatureFlags();
 
   // The shared merge: every category in the shared display order, each one
   // showing its stored override or the default it runs on until the athlete
   // changes it. Every surface calls the same function so none can invent a
-  // different answer for an account with nothing stored.
-  const rows = useMemo(() => mergeNotificationPreferences(preferences), [preferences]);
+  // different answer for an account with nothing stored. A category that
+  // waits on a flag this account lacks (What's new) has no row: nothing is
+  // sent under it.
+  const rows = useMemo(
+    () =>
+      mergeNotificationPreferences(preferences).filter((pref) =>
+        isNotificationCategoryOffered(pref.category, flags),
+      ),
+    [preferences, flags],
+  );
 
   if (isLoading) {
     return (

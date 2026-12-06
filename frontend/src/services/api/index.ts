@@ -38,6 +38,8 @@ export const i18nApi = pierreApi.i18n;
 export const usageApi = pierreApi.usage;
 // Subscription, invoices, plans, the quota snapshot, hosted checkout and portal.
 export const billingApi = pierreApi.billing;
+// What's new: the email choice, Home's one question, and the published posts (carnet#2016).
+export const whatsNewApi = pierreApi.whatsNew;
 
 // The athlete's own training data for the Home page: recent activities, one
 // activity's route, and the plan for today.

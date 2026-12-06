@@ -112,6 +112,17 @@ export const USER_SURFACES: readonly UserSurface[] = [
     blocks: NO_BLOCKS,
   },
   {
+    // What changed in Dravr, week by week (carnet#2016). Not a rail
+    // destination: a published post's notice opens it, and so do Home's
+    // question and the About pane. It ships dark behind the `whats_new`
+    // flag, so the page itself answers for an account without it.
+    id: 'whats-new',
+    label: "What's new",
+    web: 'whats-new',
+    webNav: null,
+    blocks: NO_BLOCKS,
+  },
+  {
     // Plan and usage, gated on BILLING_ENABLED, which ships false for the
     // first release: the build that ships offers neither the rail button nor
     // the deep link.
@@ -163,6 +174,7 @@ export type SettingsSectionId =
   | 'connected-mcp-apps'
   | 'health-records'
   | 'sign-out'
+  | 'whats-new'
   | 'version'
   | 'help'
   | 'legal';
@@ -292,10 +304,12 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     flag: null,
   },
   {
+    // What's new comes first, as the pane's hint reads (« Nouveautés, version,
+    // conditions »); the web draws it only for an account with `whats_new`.
     id: 'about',
     nameKey: 'settingsTabs.about',
     hintKey: 'settingsTabs.aboutHint',
-    holds: ['version', 'help', 'legal'],
+    holds: ['whats-new', 'version', 'help', 'legal'],
     flag: null,
   },
   {
@@ -391,6 +405,16 @@ export const LEGAL_URL = 'https://dravr.ai/privacy';
  * anchor of its own for the paragraph, so this is the section holding it.
  */
 export const ANALYTICS_POLICY_URL = `${LEGAL_URL}#what-we-do-with-it`;
+
+/**
+ * The privacy policy's section on What's new by email (carnet#2015), linked
+ * under the Settings choice. The site serves the French policy at `/fr/privacy`
+ * with the same anchor ids, so a French reader lands on their own text.
+ */
+export function productUpdatesPolicyUrl(language: string | undefined): string {
+  const french = (language ?? '').toLowerCase().startsWith('fr');
+  return `${french ? `${SITE_URL}/fr/privacy` : LEGAL_URL}#product-updates`;
+}
 
 /**
  * The marketing site the brand lockups and the sign-in page's website link

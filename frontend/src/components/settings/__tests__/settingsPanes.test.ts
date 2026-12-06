@@ -40,7 +40,8 @@ describe('settings pane parity — web', () => {
       'connected-mcp-apps',
       'sign-out',
     ]);
-    expect([...settingsPaneSections('about')]).toEqual(['version', 'help', 'legal']);
+    // What's new leads About, drawn only for an account with its flag (carnet#2016).
+    expect([...settingsPaneSections('about')]).toEqual(['whats-new', 'version', 'help', 'legal']);
   });
 
   it('leaves a single-destination pane with no section list to disagree about', () => {

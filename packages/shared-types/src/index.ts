@@ -795,3 +795,21 @@ export type {
   RoutineUpdate,
   RoutineRemoval,
 } from './routines';
+// What's new: the email choice and the published posts (carnet#2015, #2016)
+export type {
+  ProductUpdatesEmailFrequency,
+  ProductUpdatesSource,
+  ProductUpdatesSurface,
+  ProductUpdatesPreferences,
+  UpdateProductUpdatesRequest,
+  DismissProductUpdatesAskRequest,
+  WhatsNewPostKind,
+  WhatsNewAudience,
+  WhatsNewSurface,
+  WhatsNewWeight,
+  WhatsNewCta,
+  WhatsNewEntry,
+  WhatsNewPost,
+  WhatsNewPostsPage,
+  ListWhatsNewPostsParams,
+} from './whats-new';

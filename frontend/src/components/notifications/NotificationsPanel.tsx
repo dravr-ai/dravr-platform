@@ -20,12 +20,14 @@ import {
   countKey,
   formatNotificationTime,
   formatCollapsedCount,
+  isNotificationCategoryOffered,
   NOTIFICATIONS_UNREAD_KEYS,
   webNotificationRoute,
 } from '@pierre/shared-constants';
 import type { NotificationCategory, NotificationItem, NotificationAction } from '@pierre/shared-types';
 import { useTranslation } from '@pierre/i18n';
 import { useTheme } from '../../hooks/useTheme';
+import { useFeatureFlags } from '../../hooks/useFeatureFlags';
 
 interface NotificationsPanelProps {
   /** Callback when a notification with route data is clicked */
@@ -43,6 +45,7 @@ export default function NotificationsPanel({ onNavigate, embedded = false }: Not
   // the theme like every surface around it, and the map is total, so a
   // category never falls back to the text ink.
   const { scheme } = useTheme();
+  const { flags } = useFeatureFlags();
   const [selectedCategory, setSelectedCategory] = useState<NotificationCategory | 'all'>('all');
 
   const feedParams = selectedCategory === 'all'
@@ -73,10 +76,13 @@ export default function NotificationsPanel({ onNavigate, embedded = false }: Not
     [markAsRead, onNavigate],
   );
 
-  /** Category filter list: 'all' + each category from shared constants */
+  /**
+   * Category filter list: 'all' + each category from shared constants this
+   * account is offered — What's new only with its flag.
+   */
   const categoryFilters = [
     { key: 'all' as const, label: t('discover.filterAll') },
-    ...NOTIFICATION_CATEGORIES.map((cat) => ({
+    ...NOTIFICATION_CATEGORIES.filter((cat) => isNotificationCategoryOffered(cat, flags)).map((cat) => ({
       key: cat,
       label: t(NOTIFICATION_CATEGORY_META[cat].labelKey),
     })),

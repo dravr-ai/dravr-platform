@@ -63,15 +63,19 @@ vi.mock('../../hooks/useUsageStatus', () => ({
 }));
 
 // Default: API Tokens flag enabled so existing assertions still find the tab.
-// Specific tests can re-mock with `vi.doMock` if they want the flag off.
+// Specific tests can re-mock with `vi.doMock` if they want the flag off, or
+// arm another flag on `featureFlagState` for the length of one test.
+const featureFlagState = vi.hoisted(() => ({
+  flags: { api_tokens: true, billing_header: false } as Record<string, boolean>,
+}));
 vi.mock('../../hooks/useFeatureFlags', () => ({
   useFeatureFlags: () => ({
-    flags: { api_tokens: true, billing_header: false },
+    flags: featureFlagState.flags,
     known: [],
     isLoading: false,
     isError: false,
   }),
-  FEATURE_KEYS: { apiTokens: 'api_tokens', billingHeader: 'billing_header' },
+  FEATURE_KEYS: { apiTokens: 'api_tokens', billingHeader: 'billing_header', whatsNew: 'whats_new' },
 }));
 
 // Mock auth context
@@ -461,6 +465,37 @@ describe('UserSettings Component', () => {
       expect(screen.queryByTestId('about-section-coach-model')).not.toBeInTheDocument();
       expect(screen.queryByText(/claude-sonnet-5/)).not.toBeInTheDocument();
       expect(screen.queryByLabelText('API Key')).not.toBeInTheDocument();
+    });
+
+    // What's new leads About for an account with its flag (carnet#2016), as a
+    // hash link the Dashboard follows to the page.
+    it('links the What\'s new page first, only for an account with the whats_new flag', async () => {
+      const user = userEvent.setup();
+      featureFlagState.flags = { ...featureFlagState.flags, whats_new: true };
+      try {
+        await act(async () => {
+          renderUserSettings();
+        });
+        await user.click(screen.getByText('About'));
+
+        const link = await screen.findByTestId('about-section-whats-new');
+        expect(link).toHaveAttribute('href', '#whats-new');
+        expect(link.textContent).toContain(i18n.t('whatsNew.settings.aboutLink'));
+        expect(link.compareDocumentPosition(screen.getByTestId('about-section-version')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      } finally {
+        featureFlagState.flags = { api_tokens: true, billing_header: false };
+      }
+    });
+
+    it('has no What\'s new row without the flag', async () => {
+      const user = userEvent.setup();
+      await act(async () => {
+        renderUserSettings();
+      });
+      await user.click(screen.getByText('About'));
+
+      await screen.findByTestId('about-section-version');
+      expect(screen.queryByTestId('about-section-whats-new')).toBeNull();
     });
 
     it('sends help and legal to a page that answers', async () => {
