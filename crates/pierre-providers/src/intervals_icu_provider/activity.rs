@@ -463,7 +463,7 @@ mod tests {
         );
     }
 
-    /// The manual activity Dravr writes to record a planned CrossFit class
+    /// The manual activity Dravr writes to record a planned `CrossFit` class
     /// done on 2026-12-05, as intervals.icu answers it for an athlete in
     /// `timezone`, whose local midnight is the UTC instant `start_date`.
     fn dravr_record(timezone: &str, start_date: &str) -> Value {

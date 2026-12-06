@@ -7,7 +7,7 @@
 //! # Recording a planned session as done
 //!
 //! An athlete's planned session stays unpaired on their coaching calendar
-//! when what they did never reaches it: CrossFit with no device, a class, a
+//! when what they did never reaches it: `CrossFit` with no device, a class, a
 //! ride that syncs only to Strava (carnet#2013). This tool writes one manual
 //! activity on that calendar, paired with the session, so the calendar shows
 //! it done.

@@ -3169,7 +3169,7 @@ mod dravr_statements {
         ActivityBuilder::new(id, "Morning Crossfit", sport, start, 3_600, provider)
     }
 
-    /// Dravr's record, on intervals.icu, of a CrossFit class done on
+    /// Dravr's record, on intervals.icu, of a `CrossFit` class done on
     /// 2026-12-05, for planned event `event_id`: the day, no time, the
     /// athlete's RPE and notes.
     fn dravr_statement(id: &str, event_id: &str) -> Activity {
@@ -3193,7 +3193,7 @@ mod dravr_statements {
         .build()
     }
 
-    /// The athlete's CrossFit on Strava at 10:00 and Dravr's record of the
+    /// The athlete's `CrossFit` on Strava at 10:00 and Dravr's record of the
     /// same class are one session: Strava's recording stands, its id and
     /// start, and takes the RPE and notes only the record carries.
     #[test]
