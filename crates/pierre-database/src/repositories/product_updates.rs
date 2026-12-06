@@ -41,8 +41,9 @@ pub trait ProductUpdatesRepository: Send + Sync {
     /// made none.
     async fn get(&self, user_id: Uuid) -> AppResult<ProductUpdatePreferences>;
 
-    /// Store `frequency` and append its receipt, in one transaction, and
-    /// answer with the choice as it now stands. A `source` that answers the
+    /// Store `frequency` and append its receipt, in one transaction.
+    ///
+    /// Answers with the choice as it now stands. A `source` that answers the
     /// ask ([`ProductUpdateConsentSource::answers_the_ask`]) also records when
     /// it was answered, unless it already was.
     async fn set(
@@ -55,10 +56,12 @@ pub trait ProductUpdatesRepository: Send + Sync {
         locale: &str,
     ) -> AppResult<ProductUpdatePreferences>;
 
-    /// The person said "not now" to the ask on Home: record when, and append
-    /// an `off` receipt from `in_app_ask`, in one transaction. A person who
-    /// already chose an email in Settings keeps it: their ask is marked
-    /// answered and no receipt is appended, since nothing changed.
+    /// The person said "not now" to the ask on Home.
+    ///
+    /// Records when, and appends an `off` receipt from `in_app_ask`, in one
+    /// transaction. A person who already chose an email in Settings keeps it:
+    /// their ask is marked answered and no receipt is appended, since nothing
+    /// changed.
     async fn dismiss_ask(
         &self,
         user_id: Uuid,
@@ -155,8 +158,10 @@ where
 }
 
 /// Emit the whole [`ProductUpdatesRepository`] implementation for one backend
-/// type. `$ids` is the codec in [`super::uuid_columns`] for how that backend's
-/// id columns bind. The invoking shell must `use` every statement and helper
+/// type.
+///
+/// `$ids` is the codec in [`super::uuid_columns`] for how that backend's id
+/// columns bind. The invoking shell must `use` every statement and helper
 /// named here.
 macro_rules! impl_product_updates_repository {
     ($ty:ty, $ids:ident) => {

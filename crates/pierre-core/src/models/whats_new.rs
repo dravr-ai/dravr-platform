@@ -35,11 +35,11 @@ use crate::errors::{AppError, AppResult};
 /// it was given under, so a change to those words is a new version here.
 pub const PRODUCT_UPDATES_WORDING_VERSION: &str = "2026-12-06";
 
-/// Destinations a post's call to action may open: ids of the app's surface
-/// and settings-pane registry (`USER_SURFACES` and `SETTINGS_PANES` in
-/// `@pierre/shared-constants`), which every client turns into its own route.
+/// Destinations a post's call to action may open.
 ///
-/// The athlete-facing ones only: the admin console, the billing screen and the
+/// Ids of the app's surface and settings-pane registry (`USER_SURFACES` and
+/// `SETTINGS_PANES` in `@pierre/shared-constants`), which every client turns
+/// into its own route. The athlete-facing ones only: the admin console, the billing screen and the
 /// token panes are gated, so a link to them would open nothing for most
 /// readers.
 pub const WHATS_NEW_CTA_DESTINATIONS: &[&str] = &[
@@ -293,7 +293,7 @@ pub enum WhatsNewSurface {
     Web,
     /// The iPhone app.
     Iphone,
-    /// A linked chat (Telegram, WhatsApp, ...).
+    /// A linked chat (Telegram, `WhatsApp`, ...).
     Chat,
     /// Every surface.
     Everywhere,
@@ -502,7 +502,7 @@ impl WhatsNewContent {
 }
 
 /// A stored post.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WhatsNewPost {
     /// The post's id.
     pub id: Uuid,

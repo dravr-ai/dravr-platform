@@ -559,10 +559,10 @@ async fn send_notice(
     week: IsoWeek,
     content: &WhatsNewContent,
 ) -> NoticeReach {
-    match resources.common.notification_service.as_deref() {
-        Some(service) => audience.notify(service, week, content).await,
-        None => audience_unreached(audience),
-    }
+    let Some(service) = resources.common.notification_service.as_deref() else {
+        return audience_unreached(audience);
+    };
+    audience.notify(service, week, content).await
 }
 
 /// Without push notifications compiled in, [`notices_available`] refused the

@@ -214,8 +214,10 @@ pub(crate) fn page_of(mut posts: Vec<WhatsNewPost>, limit: usize) -> CursorPage<
 }
 
 /// Emit the whole [`WhatsNewPostsRepository`] implementation for one backend
-/// type. `$ids` is the codec in [`super::uuid_columns`] for how that backend's
-/// id columns bind. The invoking shell must `use` every statement and helper
+/// type.
+///
+/// `$ids` is the codec in [`super::uuid_columns`] for how that backend's id
+/// columns bind. The invoking shell must `use` every statement and helper
 /// named here.
 macro_rules! impl_whats_new_posts_repository {
     ($ty:ty, $ids:ident) => {

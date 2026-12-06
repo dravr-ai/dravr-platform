@@ -960,13 +960,16 @@ async fn an_account_reset_keeps_the_receipts_and_ends_them_on_off() {
 
 #[cfg(feature = "client-notifications")]
 mod in_app_notice {
-    use super::*;
+    use super::{admin_routes, admin_token, content, publication, publish, reader};
 
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
+    use axum::http::StatusCode;
     use dravr_tronc::dates::Timestamp;
-    use pierre_core::models::{Tenant, TenantId};
+    use pierre_core::models::{IsoWeek, Tenant, TenantId};
+    use pierre_database::backends::factory::DatabaseBackend;
+    use pierre_mcp_server::mcp::resources::ServerContext;
     use pierre_notifications::models::{
         Notification, NotificationCategory, UpsertNotificationPreferenceParams,
     };
@@ -974,6 +977,10 @@ mod in_app_notice {
         DispatchRequest, NotificationChannelSink, NotificationService, TenantId as CommTenantId,
     };
     use pierre_services::whats_new_notice::{NoticeAudience, NoticeReach};
+    use serde_json::{json, Value};
+    use uuid::Uuid;
+
+    use crate::common::create_test_server_resources;
 
     /// Stands in for a linked chat every person has, recording what reached
     /// it. A What's New notice is for the app alone, so it must stay empty.
