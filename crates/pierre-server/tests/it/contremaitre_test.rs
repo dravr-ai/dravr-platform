@@ -848,6 +848,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "query_activities",
     "recall_user_memory",
     "recommend_plan_flavour",
+    "record_session_done",
     "refresh_provider_data",
     "remember_fact",
     "save_recipe",

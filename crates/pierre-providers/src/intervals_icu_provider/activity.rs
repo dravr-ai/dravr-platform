@@ -1,4 +1,4 @@
-// ABOUTME: Intervals.icu activity payload and its mapping onto the domain Activity — sensor fields, self-report, sport labels
+// ABOUTME: Intervals.icu activity payload and its mapping onto the domain Activity — sensor fields, self-report, sport labels, Dravr's records of a session done
 // ABOUTME: Also the one parser for the timestamps Intervals.icu answers with, shared by the calendar and self-report readers
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -15,9 +15,12 @@ use dravr_tronc::dates::{CivilDateTime, Timestamp};
 use serde::Deserialize;
 
 use super::QUERY_DATETIME_FORMAT;
+use crate::intervals_icu_calendar::event_sport;
 use crate::intervals_icu_self_report::{feel_from_icu, rpe_from_icu};
 use crate::intervals_icu_source::upstream_source;
-use crate::models::{Activity, ActivityBuilder, ActivityComment, SportType, TimeSeriesData};
+use crate::models::{
+    Activity, ActivityBuilder, ActivityComment, CalendarKey, SportType, TimeSeriesData,
+};
 
 /// Intervals.icu activity payload shape (subset we map to `Activity`).
 ///
@@ -104,6 +107,11 @@ pub(super) struct IntervalsIcuActivity {
     /// [`upstream_source`] and carried on the activity.
     #[serde(default)]
     device_name: Option<String>,
+    /// The key the client that wrote the activity gave it. Dravr's record of
+    /// a planned session done carries one starting with
+    /// [`CalendarKey::DONE_PREFIX`]; read only through [`dravr_statement`].
+    #[serde(default)]
+    external_id: Option<String>,
     /// The athlete the activity belongs to: what keeps a delegated detail
     /// read inside its athlete.
     #[serde(default)]
@@ -113,17 +121,37 @@ pub(super) struct IntervalsIcuActivity {
 /// The activity carries intervals.icu's `device_name`, which names the
 /// Garmin device model its attribution shows, whichever service relayed it
 /// (carnet#521).
+///
+/// An activity Dravr wrote to record a planned session as done
+/// ([`dravr_statement`]) is a statement, not a recording: it starts at UTC
+/// midnight of the day its wall clock names, the start every row read
+/// date-only carries, so the day it was stated for holds wherever the athlete
+/// lives; it is the sport Dravr wrote it as ([`event_sport`]); and its key
+/// stands as its `source`. `merge_duplicates` then reads it as a copy of the
+/// same day's recording of that sport, which stays the session.
 pub(super) fn map_activity(
     raw: IntervalsIcuActivity,
     streams: Option<TimeSeriesData>,
     comments: Option<Vec<ActivityComment>>,
 ) -> Option<Activity> {
-    let start_date = start_instant(&raw)?;
-    let sport = sport_for(raw.activity_type.as_deref());
+    let statement = dravr_statement(raw.external_id.as_deref());
+    let (start_date, sport) = if statement.is_some() {
+        (
+            stated_day(&raw.start_date_local)?,
+            event_sport(raw.activity_type.as_deref()),
+        )
+    } else {
+        (
+            start_instant(&raw)?,
+            sport_for(raw.activity_type.as_deref()),
+        )
+    };
     let name = raw
         .name
         .unwrap_or_else(|| format!("Intervals.icu {}", raw.id));
-    let source = upstream_source(raw.source.as_deref(), raw.device_name.as_deref());
+    let source = statement
+        .map(str::to_owned)
+        .or_else(|| upstream_source(raw.source.as_deref(), raw.device_name.as_deref()));
     let mut builder = ActivityBuilder::new(
         raw.id,
         name,
@@ -186,6 +214,25 @@ pub(super) fn map_activity(
         .comments_opt(comments.filter(|c| !c.is_empty()))
         .time_series_data_opt(streams);
     Some(builder.build())
+}
+
+/// The key of an activity Dravr wrote to record a planned session as done:
+/// `external_id` when it starts with [`CalendarKey::DONE_PREFIX`], `None` for
+/// any other activity.
+fn dravr_statement(external_id: Option<&str>) -> Option<&str> {
+    external_id.filter(|key| key.starts_with(CalendarKey::DONE_PREFIX))
+}
+
+/// UTC midnight of the civil day the wall clock `start_date_local` names:
+/// the day a person stated, read as intervals.icu holds it. The UTC start of
+/// local midnight sits on the previous day for an athlete east of UTC.
+fn stated_day(start_date_local: &str) -> Option<Timestamp> {
+    CivilDateTime::parse_from_str(start_date_local, QUERY_DATETIME_FORMAT)
+        .ok()?
+        .date()
+        .at_midnight()
+        .and_utc()
+        .ok()
 }
 
 /// When the activity started, as a UTC instant.
@@ -413,6 +460,119 @@ mod tests {
             IntervalsIcuDescriptor.activity_fields(),
             &list_row,
             &detailed,
+        );
+    }
+
+    /// The manual activity Dravr writes to record a planned CrossFit class
+    /// done on 2026-12-05, as intervals.icu answers it for an athlete in
+    /// `timezone`, whose local midnight is the UTC instant `start_date`.
+    fn dravr_record(timezone: &str, start_date: &str) -> Value {
+        json!({
+            "id": "i900",
+            "name": "CrossFit class",
+            "type": "Crossfit",
+            "start_date": start_date,
+            "start_date_local": "2026-12-05T00:00:00",
+            "timezone": timezone,
+            "elapsed_time": 3_600,
+            "moving_time": 3_600,
+            "icu_rpe": 7,
+            "description": "Heavy squats",
+            "source": "OAUTH_CLIENT",
+            "external_id": "dravr:done:123",
+        })
+    }
+
+    fn midnight_utc_of_the_class_day() -> Timestamp {
+        Timestamp::parse_from_rfc3339("2026-12-05T00:00:00Z").unwrap()
+    }
+
+    /// Dravr's record of a session done names a day, never a time: it maps
+    /// to UTC midnight of the day the athlete's wall clock names, west of UTC
+    /// and east of it alike, keyed as Dravr's statement.
+    #[test]
+    fn dravrs_record_of_a_session_done_is_its_day_without_a_time() {
+        for (timezone, start_date) in [
+            ("America/Toronto", "2026-12-05T05:00:00Z"),
+            ("Europe/Paris", "2026-12-04T23:00:00Z"),
+        ] {
+            let activity = mapped(dravr_record(timezone, start_date));
+            assert_eq!(
+                activity.start_date(),
+                midnight_utc_of_the_class_day(),
+                "bug: in {timezone}, Dravr's record must start at UTC midnight of its local day"
+            );
+            assert_eq!(
+                activity.source(),
+                Some("dravr:done:123"),
+                "bug: in {timezone}, Dravr's record must carry its key as its source"
+            );
+            assert_eq!(
+                activity.sport_type(),
+                &SportType::Crossfit,
+                "bug: Dravr's record must read back as the sport Dravr wrote it as"
+            );
+            assert_eq!(
+                activity.perceived_exertion(),
+                Some(7.0),
+                "bug: the RPE the athlete stated was dropped"
+            );
+        }
+    }
+
+    /// Another client's key says nothing of Dravr: the activity maps as the
+    /// recording intervals.icu holds, at its instant.
+    #[test]
+    fn an_activity_another_client_keyed_maps_as_a_recording() {
+        let mut payload = dravr_record("America/Toronto", "2026-12-05T05:00:00Z");
+        payload["external_id"] = json!("trainerroad:42");
+        let activity = mapped(payload);
+        assert_eq!(
+            activity.start_date(),
+            Timestamp::parse_from_rfc3339("2026-12-05T05:00:00Z").unwrap(),
+            "bug: an activity Dravr did not write must start at its UTC instant"
+        );
+        assert_eq!(
+            activity.source(),
+            None,
+            "bug: an activity the athlete's client wrote has no upstream source"
+        );
+    }
+
+    /// Dravr's record, read back from intervals.icu, of a class Strava
+    /// recorded at 10:00 is one session with Strava's recording: the class
+    /// counts once, at Strava's time, with the RPE the athlete stated.
+    #[test]
+    fn dravrs_record_of_a_strava_class_merges_into_stravas_recording() {
+        let record = mapped(dravr_record("America/Toronto", "2026-12-05T05:00:00Z"));
+        let strava_start = Timestamp::parse_from_rfc3339("2026-12-05T15:00:00Z").unwrap();
+        let strava = ActivityBuilder::new(
+            "s-cf".to_owned(),
+            "Morning Crossfit".to_owned(),
+            SportType::Crossfit,
+            strava_start,
+            3_500,
+            "strava".to_owned(),
+        )
+        .build();
+
+        let (merged, _) =
+            deduplication::merge_duplicates(vec![record, strava], &DedupConfig::default());
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: Dravr's record counted Strava's class a second time: {merged:?}"
+        );
+        assert_eq!(
+            (merged[0].id(), merged[0].start_date()),
+            ("s-cf", strava_start),
+            "bug: Strava's recording must stand for the class, at its time"
+        );
+        assert_eq!(
+            merged[0].perceived_exertion(),
+            Some(7.0),
+            "bug: the RPE the athlete stated never reached the session"
         );
     }
 

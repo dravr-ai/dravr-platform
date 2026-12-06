@@ -98,7 +98,8 @@ use crate::delegation::{
 use crate::errors::{AppError, AppResult};
 use crate::http_client::{shared_client, SharedHttpClient, SharedHttpError, SharedRequestBuilder};
 use crate::intervals_icu_calendar::{
-    event_body, event_id_segment, CreatedEvent, DeleteEventsResponse, IntervalsIcuEvent,
+    completed_activity_body, event_body, event_id_segment, CreatedEvent, DeleteEventsResponse,
+    IntervalsIcuEvent, RecordedActivity,
 };
 use crate::intervals_icu_planned::PlannedReader;
 use crate::intervals_icu_roster::{check_athlete_id, coach_roster, IntervalsIcuRosterEntry};
@@ -108,8 +109,8 @@ use crate::intervals_icu_self_report::{
 use crate::intervals_icu_settings::thresholds_from_settings;
 use crate::intervals_icu_streams::{streams_to_time_series, IntervalsIcuStream};
 use crate::models::{
-    Activity, ActivityComment, Athlete, CalendarEventRef, LibraryWorkoutRef, PlannedCalendar,
-    PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TimeSeriesData,
+    Activity, ActivityComment, Athlete, CalendarEventRef, CompletedSession, LibraryWorkoutRef,
+    PlannedCalendar, PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TimeSeriesData,
 };
 use crate::pagination::{CursorPage, PaginationParams};
 use crate::request_budget;
@@ -478,6 +479,29 @@ impl IntervalsIcuProvider {
                 "This Intervals.icu calendar is read through the athlete's human coach's \
                  connection: only that coach writes to it, from Dravr, once the athlete allows it",
             ));
+        }
+        Ok(())
+    }
+
+    /// Pair activity `activity_id` with planned event `event_id`
+    /// (`PUT /api/v1/activity/{id}`), for a create that came back unpaired.
+    async fn pair_activity(
+        &self,
+        auth: &CallAuth,
+        activity_id: &str,
+        event_id: i64,
+    ) -> AppResult<()> {
+        let url = self.activity_url(activity_id, "");
+        let req = auth
+            .authorize(self.http.put(&url))?
+            .header("Accept", "application/json")
+            .json(&json!({ "paired_event_id": event_id }));
+        self.admit_request().await?;
+        let response = send_traced(req, "pair_activity", &url).await.map_err(|e| {
+            AppError::external_service("intervals_icu", format!("pair_activity: {e}"))
+        })?;
+        if !response.status().is_success() {
+            return Err(self.refusal("pair_activity", response.status(), Target::Calendar));
         }
         Ok(())
     }
@@ -1097,6 +1121,52 @@ impl FitnessProvider for IntervalsIcuProvider {
             AppError::external_service("intervals_icu", format!("push_planned_session decode: {e}"))
         })?;
         Ok(created.id.to_string())
+    }
+
+    /// One manual activity through the bulk create, which upserts on the
+    /// activity's `external_id`, paired with its planned event. When the
+    /// create comes back unpaired, a second call pairs it.
+    async fn record_completed_session(&self, session: &CompletedSession) -> AppResult<String> {
+        self.refuse_delegated_write()?;
+        let event_id = event_id_segment(&session.planned_event_id)?;
+        let auth = self.require_credentials().await?;
+        let url = self.athlete_url(&auth, "/activities/manual/bulk");
+        let req = auth
+            .authorize(self.http.post(&url))?
+            .header("Accept", "application/json")
+            .json(&json!([completed_activity_body(session, event_id)]));
+        self.admit_request().await?;
+        let response = send_traced(req, "record_completed_session", &url)
+            .await
+            .map_err(|e| {
+                AppError::external_service(
+                    "intervals_icu",
+                    format!("record_completed_session: {e}"),
+                )
+            })?;
+        if !response.status().is_success() {
+            return Err(self.refusal(
+                "record_completed_session",
+                response.status(),
+                Target::Calendar,
+            ));
+        }
+        let created: Vec<RecordedActivity> = response.json().await.map_err(|e| {
+            AppError::external_service(
+                "intervals_icu",
+                format!("record_completed_session decode: {e}"),
+            )
+        })?;
+        let activity = created.into_iter().next().ok_or_else(|| {
+            AppError::external_service(
+                "intervals_icu",
+                "record_completed_session: the create returned no activity",
+            )
+        })?;
+        if activity.paired_event_id != Some(event_id) {
+            self.pair_activity(&auth, &activity.id, event_id).await?;
+        }
+        Ok(activity.id)
     }
 
     async fn update_planned_session(
