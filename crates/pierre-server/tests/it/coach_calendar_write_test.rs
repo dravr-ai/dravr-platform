@@ -2599,7 +2599,7 @@ async fn a_consent_refused_push_still_publishes_and_an_external_publish_is_refus
 // record_session_done (carnet#2013)
 // ════════════════════════════════════════════════════════════════════════
 
-/// The coach's CrossFit on `date`, event 501, an hour long, on the athlete's
+/// The coach's `CrossFit` on `date`, event 501, an hour long, on the athlete's
 /// calendar.
 fn crossfit_on(date: CivilDate) -> Value {
     json!({ "id": 501, "category": "WORKOUT", "name": "CrossFit du jeudi", "type": "Crossfit",
