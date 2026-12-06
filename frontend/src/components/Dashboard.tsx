@@ -1833,9 +1833,11 @@ export default function Dashboard({
             above every tab rather than inside one card the athlete may never
             open. It sits outside the scrolling content so it never scrolls
             away. At the top of <main> it takes the notch's safe-area inset;
-            under the admin header or an App-level strip it gives it up
-            (`pad-safe-top`, index.css). */}
-        <ConnectProviderBanner kind="reconnect" onNavigate={applyRoute} />
+            under an App-level strip it gives it up (`pad-safe-top`,
+            index.css). The console is not where an admin trains: their own
+            connections are the athlete app's concern, so the strip is
+            mounted only there. */}
+        {!isAdminUser && <ConnectProviderBanner kind="reconnect" onNavigate={applyRoute} />}
 
         {/* The notch's safe-area inset for the page itself. Every tab — Home,
             Chat, Discover, Notifications, Settings and each admin pane —

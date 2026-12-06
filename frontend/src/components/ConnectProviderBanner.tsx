@@ -14,9 +14,10 @@ import { Button, ALERT_TONE } from './ui';
 /**
  * Which provider state a mount reports.
  *
- * - `reconnect`: mounted once in the app shell, above every tab. A connected
- *   provider flagged `needs_reauth` syncs nothing until the athlete reconnects
- *   it, so the strip names it on every screen and cannot be dismissed.
+ * - `reconnect`: mounted once in the athlete app's shell, above every tab
+ *   (never in the admin console). A connected provider flagged `needs_reauth`
+ *   syncs nothing until the athlete reconnects it, so the strip names it on
+ *   every screen and cannot be dismissed.
  * - `connect`: mounted over an open chat thread. It nudges an athlete with no
  *   provider at all and can be dismissed for the session.
  *
@@ -65,8 +66,8 @@ export function ConnectProviderBanner({ kind, onNavigate }: ConnectProviderBanne
  *
  * It is the first thing in the shell's <main> for an athlete, so on an
  * installed iOS PWA it is what sits under the notch: `pad-safe-top` pads it
- * past the inset, and gives that up when the offline strip or the admin
- * header is already above it.
+ * past the inset, and gives that up when an App-level strip (offline,
+ * install) is already above it.
  */
 function ReconnectStrip({ names, onNavigate }: { names: string[]; onNavigate: (route: string) => void }) {
   const { t, language } = useTranslation();

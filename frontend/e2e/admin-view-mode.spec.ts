@@ -133,6 +133,47 @@ test.describe('An admin chooses the app at sign-in', () => {
     await expect(page.getByTestId('view-mode-picker')).toBeVisible({ timeout: APP_SHELL_TIMEOUT_MS });
   });
 
+  test('the console never shows the admin’s own reconnect warning; the athlete app does', async ({ page }) => {
+    await signInAsAdminAndWaitForPicker(page);
+    // The admin's own Garmin needs reconnecting. Registered after the shared
+    // mocks, so this answer wins.
+    await page.route('**/api/providers', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          providers: [
+            {
+              provider: 'garmin',
+              display_name: 'Garmin',
+              requires_oauth: true,
+              connected: true,
+              needs_reauth: true,
+              capabilities: ['activities'],
+              consent_required: false,
+            },
+          ],
+        }),
+      }),
+    );
+    await page.getByTestId('view-mode-athlete').click();
+    await expect(page.getByTestId('home-page')).toBeVisible({ timeout: APP_SHELL_TIMEOUT_MS });
+
+    // In the athlete app the same account trains, so it is told.
+    const banner = page.getByTestId('provider-reconnect-banner');
+    await expect(banner).toContainText('Reconnect Garmin to see your new activities.');
+
+    // The console already holds that answer, so a strip mounted there would
+    // show at once: its absence is not a status still in flight.
+    await page.getByTestId('rail-account-menu').click();
+    await page.getByTestId('switch-view-mode').click();
+    await expect(page.locator('h1')).toContainText('Users', { timeout: APP_SHELL_TIMEOUT_MS });
+    await expect(banner).toHaveCount(0);
+    await page.locator('nav button').filter({ has: page.locator('span:text-is("Agents")') }).click();
+    await expect(page.locator('h1')).toContainText('Agents');
+    await expect(banner).toHaveCount(0);
+  });
+
   test('an athlete is never asked', async ({ page }) => {
     await setupDashboardMocks(page, { role: 'user', email: 'alice@acme.com', displayName: 'Alice' });
     await page.goto('/');
