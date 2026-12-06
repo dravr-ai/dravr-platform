@@ -62,7 +62,29 @@ cargo metadata --format-version 1 >"$WORK/metadata.json"
 # the target dir unless cargo's build-dir is configured.
 TARGET_ROOT="${CARGO_LLVM_COV_TARGET_DIR:-$(jq -r '.target_directory' "$WORK/metadata.json")/llvm-cov-target}"
 BUILD_ROOT="${CARGO_LLVM_COV_BUILD_DIR:-$(jq -r '.build_directory // .target_directory' "$WORK/metadata.json")/llvm-cov-target}"
-DEPS="$BUILD_ROOT/debug/deps"
+
+# The test executables a batch linked, under either build layout. Cargo 1.100
+# gives every unit its own directory, build/<package>/<hash>/out/, and names a
+# test executable <target>-<hash> after it; cargo before that put them all in
+# deps/. Only a name ending in its own directory's hash is taken: a bin there
+# is out/<name> with no hash, and a build script is out/build_script_build, so
+# both survive (in deps/, a bin is hard-linked where cargo uplifts it, link
+# count 2). Returns 1 when neither layout is there, so a layout that moves
+# again fails loudly instead of deleting nothing.
+test_executables() {
+    local debug="$BUILD_ROOT/debug" found=1
+    if [ -d "$debug/deps" ]; then
+        find "$debug/deps" -maxdepth 1 -type f -perm -u+x ! -name '*.*' -links 1
+        found=0
+    fi
+    if [ -d "$debug/build" ]; then
+        find "$debug/build" -mindepth 4 -maxdepth 4 -path '*/out/*' -type f -perm -u+x \
+            ! -name '*.*' -links 1 |
+            awk -F/ '{ hash = $(NF - 2); if ($NF ~ ("-" hash "$")) print }'
+        found=0
+    fi
+    return "$found"
+}
 
 # shellcheck disable=SC2016 # the $names are jq's variables, never the shell's
 MEMBER_TARGETS='
@@ -108,13 +130,14 @@ run_batch() {
     echo "::group::coverage batch ${label}"
     cargo llvm-cov --no-report --workspace "$@" -- ${TEST_ARGS[@]+"${TEST_ARGS[@]}"}
     cargo llvm-cov report --lcov --output-path "$WORK/lcov-${label}.info"
-    if [ ! -d "$DEPS" ]; then
-        echo "::error::${DEPS} does not exist — cargo's build layout moved; point DEPS at the test executables"
+    if ! test_executables >"$WORK/executables"; then
+        echo "::error::neither ${BUILD_ROOT}/debug/deps nor ${BUILD_ROOT}/debug/build exists — cargo's build layout moved; teach test_executables the new one"
         exit 1
     fi
     # An executable's split debuginfo and dep-info files share its name as a prefix.
-    find "$DEPS" -maxdepth 1 -type f -perm -u+x ! -name '*.*' -links 1 \
-        -exec sh -c 'rm -f -- "$1" "$1".*' _ {} \;
+    while IFS= read -r exe; do
+        rm -f -- "$exe" "$exe".*
+    done <"$WORK/executables"
     # Not `cargo llvm-cov clean --profraw-only`: 0.6.18 also removes the
     # workspace rlibs and fingerprints, so every batch would recompile them.
     find "$TARGET_ROOT" -maxdepth 1 -type f -name '*.profraw' -delete

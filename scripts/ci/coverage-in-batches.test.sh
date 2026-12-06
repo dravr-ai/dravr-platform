@@ -97,9 +97,20 @@ missing_hits() {
     echo "$missing"
 }
 
-# Test executables left in the deps dir under the build root $1.
+# Test executables left under the build root $1, in either cargo layout:
+# deps/ before cargo 1.100, build/<package>/<hash>/out/<target>-<hash> since.
 leftover_tests() {
-    find "$1/llvm-cov-target/debug/deps" -maxdepth 1 -type f -perm -u+x ! -name '*.*' -links 1 2>/dev/null
+    local debug="$1/llvm-cov-target/debug"
+    find "$debug/deps" -maxdepth 1 -type f -perm -u+x ! -name '*.*' -links 1 2>/dev/null
+    find "$debug/build" -mindepth 4 -maxdepth 4 -path '*/out/*' -type f -perm -u+x \
+        ! -name '*.*' -links 1 2>/dev/null |
+        awk -F/ '{ hash = $(NF - 2); if ($NF ~ ("-" hash "$")) print }'
+}
+
+# Whether the workspace library `a` was compiled under the build root $1, in
+# either layout.
+workspace_rlib() {
+    find "$1/llvm-cov-target/debug" -name 'liba-*.rlib' 2>/dev/null | grep -q .
 }
 
 echo "coverage-in-batches.test.sh"
@@ -149,7 +160,7 @@ fi
 
 # 5. What batches share survives them: the workspace library is compiled once,
 #    not cleaned away between batches and rebuilt by the next.
-if ls "$WORK/ws/target/llvm-cov-target/debug/deps"/liba-*.rlib >/dev/null 2>&1; then
+if workspace_rlib "$WORK/ws/target"; then
     pass "the workspace library outlives the batches that reuse it"
 else
     fail "liba-*.rlib is gone — something between batches cleaned the workspace artifacts"
@@ -175,7 +186,7 @@ OUT="$(cd "$WORK/ws" && CARGO_BUILD_BUILD_DIR="$WORK/bd" COVERAGE_BATCH_SIZE=2 "
 STATUS=$?
 MISSING="$(missing_hits "$WORK/lcov-bd.info" 2>/dev/null)"
 LEFT="$(leftover_tests "$WORK/bd")"
-if [ "$STATUS" -eq 0 ] && [ -z "$MISSING" ] && [ -z "$LEFT" ] && [ -d "$WORK/bd/llvm-cov-target/debug/deps" ]; then
+if [ "$STATUS" -eq 0 ] && [ -z "$MISSING" ] && [ -z "$LEFT" ] && workspace_rlib "$WORK/bd"; then
     pass "a configured build-dir is followed: full coverage, no executables left there"
 else
     fail "build-dir run: exit $STATUS, missing:${MISSING:- none}, left:${LEFT:- none}"
