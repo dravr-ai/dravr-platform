@@ -1,0 +1,23 @@
+// ABOUTME: SQLite-backed ProductUpdatesRepository, emitted from the shared body in repositories/product_updates.rs
+// ABOUTME: user_id and tenant_id are TEXT columns here, bound as hyphenated text
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 dravr.ai
+
+use dravr_tronc::dates::Timestamp;
+use pierre_core::errors::AppResult;
+use pierre_core::models::{
+    ProductUpdateConsentSource, ProductUpdateEmailFrequency, ProductUpdatePreferences,
+    ProductUpdateSurface, TenantId, PRODUCT_UPDATES_WORDING_VERSION,
+};
+use uuid::Uuid;
+
+use crate::database::Database;
+use crate::repositories::product_updates::{
+    impl_product_updates_repository, preferences_from_row, product_updates_error,
+    ProductUpdatesRepository, GET_PRODUCT_UPDATES_SQL, INSERT_PRODUCT_UPDATE_CONSENT_SQL,
+    MARK_ASK_SEEN_SQL, SET_PRODUCT_UPDATES_SQL,
+};
+use crate::repositories::uuid_columns::TextUuid;
+
+impl_product_updates_repository!(Database, TextUuid);
