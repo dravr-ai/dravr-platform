@@ -26,6 +26,10 @@ mod cutover_tests {
     const DELETE_AI_AND_REMINDERS_ROWS_MIGRATION_SQL: &str = include_str!(
         "../../../../migrations/20261106140000_delete_ai_and_reminders_notification_rows.sql"
     );
+    /// The What's New migration, which rebuilds the table a second time so
+    /// its CHECK admits `product_updates` (carnet#2016).
+    const WHATS_NEW_MIGRATION_SQL: &str =
+        include_str!("../../../../migrations/20261206140000_whats_new.sql");
     /// The name 20260826000007 gives the category CHECK, so a violation
     /// reports it.
     const CATEGORY_CHECK_CONSTRAINT: &str = "notification_preferences_category_check";
@@ -286,10 +290,11 @@ mod cutover_tests {
     }
 
     // The original CHECK admitted 'social' and never admitted 'group'. Run in
-    // order on the original schema, the cutover migrations leave a table whose
-    // constraint is the enum: the surviving row comes through the copy with
-    // every column intact, the unique key and the index are back, and only
-    // the enum's strings get in.
+    // order on the original schema, the cutover migrations and the What's New
+    // migration's second rebuild leave a table whose constraint is the enum:
+    // the surviving row comes through both copies with every column intact,
+    // the unique key and the index are back, and only the enum's strings get
+    // in.
     #[tokio::test]
     async fn test_migration_rebuilds_the_category_check_around_the_surviving_rows() {
         let pool = original_schema_pool().await;
@@ -330,6 +335,10 @@ mod cutover_tests {
             .await
             .unwrap();
         sqlx::raw_sql(CATEGORY_CHECK_MIGRATION_SQL)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(WHATS_NEW_MIGRATION_SQL)
             .execute(&pool)
             .await
             .unwrap();
