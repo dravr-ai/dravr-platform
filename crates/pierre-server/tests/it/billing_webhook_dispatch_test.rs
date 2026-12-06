@@ -513,3 +513,77 @@ async fn ignored_event_is_a_noop() {
     let user_after = repos.users.get_global(user_id).await.unwrap().unwrap();
     assert_eq!(user_after.tier, UserTier::Starter);
 }
+
+/// Subscribe the seeded user at Professional, then send one more upsert in
+/// `status`, a minute later by the provider's clock. Returns the user's tier,
+/// the tenant's plan and the stored status afterwards.
+async fn tier_after_status(status: &str) -> (UserTier, String, SubscriptionStatus) {
+    let db = create_test_db().await.unwrap();
+    let (user_id, tenant_id) = seed_starter_user_and_tenant(&db).await;
+    let repos = db.repositories();
+    let auth_repos = repos.auth_repos();
+    let usage_repos = repos.usage_repos();
+    let customer_id = format!("cus_test_{}", Uuid::new_v4().simple());
+    let subscription_id = format!("sub_test_{}", Uuid::new_v4().simple());
+    let first = Timestamp::now();
+
+    for (at, event_status) in [(first, "active"), (first + Elapsed::minutes(1), status)] {
+        let event = BillingEvent::SubscriptionUpserted(Box::new(upsert_payload(
+            tenant_id,
+            user_id,
+            &customer_id,
+            Some(&subscription_id),
+            "professional",
+            event_status,
+        )));
+        dispatch_billing_event(&auth_repos, &usage_repos, TEST_PROVIDER, at, &event)
+            .await
+            .expect("dispatch should succeed");
+    }
+
+    let user = repos.users.get_global(user_id).await.unwrap().unwrap();
+    let tenant = repos.tenants.get_by_id(tenant_id).await.unwrap();
+    let row = repos
+        .subscriptions
+        .get_subscription_by_user(user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    (user.tier, tenant.plan, row.status)
+}
+
+#[tokio::test]
+async fn a_subscription_that_stopped_paying_takes_the_tier_back() {
+    // Unpaid after the last retry, a trial paused without a card, a first
+    // payment that expired, a cancel sent as an update: each ends the tier.
+    for (status, stored) in [
+        ("unpaid", SubscriptionStatus::Unpaid),
+        ("paused", SubscriptionStatus::Paused),
+        ("incomplete_expired", SubscriptionStatus::IncompleteExpired),
+        ("canceled", SubscriptionStatus::Canceled),
+    ] {
+        let (tier, plan, row_status) = tier_after_status(status).await;
+        assert_eq!(tier, UserTier::Starter, "{status} must end the tier");
+        assert_eq!(plan, "starter", "{status} must end the tenant plan");
+        assert_eq!(row_status, stored, "{status} must be stored as such");
+    }
+}
+
+#[tokio::test]
+async fn past_due_keeps_the_tier_through_the_dunning_window() {
+    let (tier, plan, row_status) = tier_after_status("past_due").await;
+    assert_eq!(
+        tier,
+        UserTier::Professional,
+        "bug: past_due took the tier back inside the dunning window"
+    );
+    assert_eq!(
+        plan, "professional",
+        "bug: past_due took the tenant plan back inside the dunning window"
+    );
+    assert_eq!(
+        row_status,
+        SubscriptionStatus::PastDue,
+        "bug: past_due was not stored as such"
+    );
+}

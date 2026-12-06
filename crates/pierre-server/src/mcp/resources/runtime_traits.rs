@@ -77,6 +77,15 @@ impl pierre_runtime_context::BillingCtx for ServerContext {
     fn athlete_billing(&self) -> Option<&Arc<pierre_runtime_context::AthleteBilling>> {
         None
     }
+
+    fn billing_return_origins(&self) -> &[String] {
+        &self
+            .common
+            .config
+            .oauth2_server
+            .first_party_redirects
+            .web_origins
+    }
 }
 
 impl pierre_runtime_context::IdentityCtx for ServerContext {

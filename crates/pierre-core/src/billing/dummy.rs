@@ -55,9 +55,15 @@ impl BillingProvider for DummyProvider {
     }
 
     async fn start_checkout(&self, req: &CheckoutRequest) -> AppResult<CheckoutResponse> {
+        // The reused customer rides on the URL so a test can see which
+        // customer a checkout would bill.
+        let customer = req
+            .provider_customer_id
+            .as_deref()
+            .map_or_else(String::new, |id| format!("&customer={id}"));
         Ok(CheckoutResponse {
             checkout_url: format!(
-                "https://example.test/checkout?tier={}&tenant={}&user={}",
+                "https://example.test/checkout?tier={}&tenant={}&user={}{customer}",
                 req.tier, req.tenant_id, req.user_id
             ),
         })

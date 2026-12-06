@@ -36,7 +36,7 @@ fn provider() -> StripeProvider {
     let client = dravr_stripe::StripeClient::new("sk_test_dummy", WEBHOOK_SECRET);
     let prices = StripePriceConfig {
         professional: "price_pro".to_owned(),
-        enterprise: "price_ent".to_owned(),
+        enterprise: Some("price_ent".to_owned()),
         professional_extra_athlete: "price_athlete".to_owned(),
     };
     StripeProvider::new(client, prices)

@@ -10,15 +10,18 @@
 //! standalone `dravr-stripe` crate. It owns the platform-specific glue that
 //! `dravr-stripe` deliberately knows nothing about:
 //!
-//! - **Tier → price mapping** — the trait's [`CheckoutRequest::tier`] is a
+//! - **Tier ↔ price mapping** — the trait's [`CheckoutRequest::tier`] is a
 //!   logical plan name (`starter` / `professional` / `enterprise`); Stripe
 //!   needs a `price_…` id. The mapping is read from environment config
 //!   ([`StripePriceConfig::from_env`]), together with the per-athlete add-on
-//!   price the Professional plan bills above the athletes it includes.
+//!   price the Professional plan bills above the athletes it includes. It is
+//!   read both ways: a subscription event's tier is the tier of the price it
+//!   bills, so a plan changed in the Billing Portal moves the tier.
 //! - **Metadata round-trip** — `tenant_id`, `user_id`, and `plan_tier` are
 //!   attached to the checkout session so they survive onto the
 //!   `customer.subscription.*` webhooks and rebuild a
-//!   [`SubscriptionEventPayload`].
+//!   [`SubscriptionEventPayload`]. The metadata's `plan_tier` is only the
+//!   fallback for a subscription whose prices name no configured tier.
 //! - **Event normalization** — Stripe's `customer.subscription.created`,
 //!   `.updated`, `.deleted`, and `invoice.payment_failed` events map onto the
 //!   trait's [`BillingEvent`] variants.
@@ -58,16 +61,16 @@ const META_PLAN_TIER: &str = "plan_tier";
 
 /// Plan-tier → Stripe price id mapping, read from environment config.
 ///
-/// Each tier the platform sells must have a corresponding Stripe Price.
 /// `starter` is the free tier and has no price (no checkout is created for
-/// it), so only the paid tiers are required — plus the per-athlete add-on the
-/// Professional plan bills for every athlete above the ones it includes.
+/// it). `professional` is required, with the per-athlete add-on it bills for
+/// every athlete above the ones it includes. `enterprise` is sold by quote, so
+/// its price is optional: without one, an enterprise checkout is refused.
 #[derive(Debug, Clone)]
 pub struct StripePriceConfig {
     /// Stripe price id for the `professional` tier (the US$79/month plan).
     pub professional: String,
-    /// Stripe price id for the `enterprise` tier.
-    pub enterprise: String,
+    /// Stripe price id for the `enterprise` tier, when one is sold online.
+    pub enterprise: Option<String>,
     /// Stripe price id of the per-athlete add-on (US$5/month an athlete)
     /// billed for each athlete above the Professional plan's allowance. A
     /// recurring, per-unit price in the same currency and interval as
@@ -77,29 +80,48 @@ pub struct StripePriceConfig {
 
 impl StripePriceConfig {
     /// Read the price mapping from `STRIPE_PRICE_PROFESSIONAL`,
-    /// `STRIPE_PRICE_ENTERPRISE` and `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE`.
+    /// `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE` and, when set,
+    /// `STRIPE_PRICE_ENTERPRISE`.
     ///
     /// # Errors
     ///
-    /// Returns [`AppError::config`] if any variable is unset or empty.
+    /// Returns [`AppError::config`] if a required variable is unset or empty.
     pub fn from_env() -> AppResult<Self> {
         Ok(Self {
             professional: required_env("STRIPE_PRICE_PROFESSIONAL")?,
-            enterprise: required_env("STRIPE_PRICE_ENTERPRISE")?,
+            enterprise: optional_env("STRIPE_PRICE_ENTERPRISE"),
             professional_extra_athlete: required_env("STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE")?,
         })
     }
 
     /// Resolve a logical tier to its Stripe price id.
     fn price_for(&self, tier: &str) -> AppResult<&str> {
-        match tier {
-            "professional" => Ok(&self.professional),
-            "enterprise" => Ok(&self.enterprise),
-            other => Err(AppError::invalid_input(format!(
-                "no Stripe price configured for tier '{other}'"
-            ))),
+        let price = match tier {
+            "professional" => Some(self.professional.as_str()),
+            "enterprise" => self.enterprise.as_deref(),
+            _ => None,
+        };
+        price.ok_or_else(|| {
+            AppError::invalid_input(format!("no Stripe price configured for tier '{tier}'"))
+        })
+    }
+
+    /// The plan tier a Stripe price sells, or `None` for a price that is not
+    /// a plan (the per-athlete add-on, a metered price, an unknown price).
+    fn tier_for_price(&self, price_id: &str) -> Option<&'static str> {
+        if price_id == self.professional {
+            Some("professional")
+        } else if self.enterprise.as_deref() == Some(price_id) {
+            Some("enterprise")
+        } else {
+            None
         }
     }
+}
+
+/// An environment variable's value, or `None` when it is unset or blank.
+fn optional_env(key: &str) -> Option<String> {
+    env::var(key).ok().filter(|value| !value.trim().is_empty())
 }
 
 fn required_env(key: &str) -> AppResult<String> {
@@ -134,7 +156,8 @@ impl StripeProvider {
 
     /// Build a provider from environment configuration:
     /// `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PROFESSIONAL`,
-    /// `STRIPE_PRICE_ENTERPRISE`, `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE`.
+    /// `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE`, and optionally
+    /// `STRIPE_PRICE_ENTERPRISE`.
     ///
     /// # Errors
     ///
@@ -169,8 +192,12 @@ impl BillingProvider for StripeProvider {
                 price_id: price_id.to_owned(),
                 success_url: req.success_url.clone(),
                 cancel_url: req.cancel_url.clone(),
-                customer_id: None,
+                // The user's existing Stripe customer, so a returning
+                // subscriber keeps one customer and one portal.
+                customer_id: req.provider_customer_id.clone(),
+                client_reference_id: Some(req.user_id.clone()),
                 metadata,
+                ..CheckoutParams::default()
             })
             .await
             .map_err(map_stripe_err)?;
@@ -206,7 +233,7 @@ impl BillingProvider for StripeProvider {
             .construct_event(signature, payload.body)
             .map_err(map_stripe_err)?;
 
-        normalize_event(event)
+        normalize_event(event, &self.prices)
     }
 
     async fn list_invoices(&self, provider_customer_id: &str) -> AppResult<Vec<Invoice>> {
@@ -257,7 +284,8 @@ fn map_stripe_err(err: StripeError) -> AppError {
     }
 }
 
-/// Translate a verified [`StripeEvent`] into the trait's [`EventEnvelope`].
+/// Translate a verified [`StripeEvent`] into the trait's [`EventEnvelope`],
+/// reading a subscription's tier from the prices it bills through `prices`.
 ///
 /// Subscription events become `SubscriptionUpserted` (or `SubscriptionCanceled`
 /// for `customer.subscription.deleted`), a failed invoice with a subscription id
@@ -268,7 +296,7 @@ fn map_stripe_err(err: StripeError) -> AppError {
 ///
 /// Invalid input when the event's `created` time is not a representable
 /// instant: without it the event cannot be ordered against the others.
-fn normalize_event(event: StripeEvent) -> AppResult<EventEnvelope> {
+fn normalize_event(event: StripeEvent, prices: &StripePriceConfig) -> AppResult<EventEnvelope> {
     let occurred_at = unix_to_datetime(event.created).ok_or_else(|| {
         AppError::invalid_input(format!(
             "Stripe event {} has an invalid created time {}",
@@ -285,7 +313,7 @@ fn normalize_event(event: StripeEvent) -> AppResult<EventEnvelope> {
             }
         }
         (_, StripeEventData::Subscription(sub)) => {
-            BillingEvent::SubscriptionUpserted(Box::new(subscription_payload(*sub)))
+            BillingEvent::SubscriptionUpserted(Box::new(subscription_payload(*sub, prices)))
         }
         (_, StripeEventData::InvoicePaymentFailed { subscription_id }) => {
             subscription_id.map_or(BillingEvent::Ignored, |id| BillingEvent::PaymentFailed {
@@ -304,7 +332,15 @@ fn normalize_event(event: StripeEvent) -> AppResult<EventEnvelope> {
 }
 
 /// Build a [`SubscriptionEventPayload`] from a parsed Stripe subscription.
-fn subscription_payload(sub: SubscriptionEvent) -> SubscriptionEventPayload {
+///
+/// The tier is the one the subscription's own prices sell: the metadata
+/// written at checkout still names the first plan after a change in the
+/// Billing Portal. The metadata's tier is read only when no line item bills a
+/// configured plan price, and `starter` when neither names one.
+fn subscription_payload(
+    sub: SubscriptionEvent,
+    prices: &StripePriceConfig,
+) -> SubscriptionEventPayload {
     let tenant_id = sub
         .metadata
         .get(META_TENANT_ID)
@@ -312,9 +348,11 @@ fn subscription_payload(sub: SubscriptionEvent) -> SubscriptionEventPayload {
         .unwrap_or_default();
     let user_id = sub.metadata.get(META_USER_ID).cloned().unwrap_or_default();
     let plan_tier = sub
-        .metadata
-        .get(META_PLAN_TIER)
-        .cloned()
+        .items
+        .iter()
+        .find_map(|item| prices.tier_for_price(&item.price_id))
+        .map(str::to_owned)
+        .or_else(|| sub.metadata.get(META_PLAN_TIER).cloned())
         .unwrap_or_else(|| "starter".to_owned());
 
     let metadata = serde_json::to_value(&sub.metadata).ok();

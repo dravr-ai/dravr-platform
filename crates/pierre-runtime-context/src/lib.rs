@@ -236,6 +236,11 @@ pub trait BillingCtx: Send + Sync + 'static {
     /// re-applies whenever a subscription is created or changes. `None` in a
     /// build without group coaching, where no owner holds a group to bill.
     fn athlete_billing(&self) -> Option<&Arc<AthleteBilling>>;
+
+    /// The origins a checkout or portal may send the user back to: the ones
+    /// the web app is served from, the same list first-party sign-in accepts
+    /// (`FRONTEND_URL`, the issuer and `ALLOWED_MOBILE_REDIRECT_ORIGINS`).
+    fn billing_return_origins(&self) -> &[String];
 }
 
 /// Slice of runtime state the slash-command handler layer needs.

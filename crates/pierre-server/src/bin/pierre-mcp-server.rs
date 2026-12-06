@@ -444,38 +444,35 @@ async fn build_chat_provider_singleton(
 
 /// Build the production billing provider from environment configuration.
 ///
-/// When `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` are both present, wires
-/// the real `StripeProvider` (which also requires the `STRIPE_PRICE_PROFESSIONAL`,
-/// `STRIPE_PRICE_ENTERPRISE` and `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE` price ids). When the
-/// Stripe environment is absent, returns `None` so resources init falls back to
-/// the in-tree `DummyProvider` for local dev. A partial / malformed Stripe
-/// configuration is logged and also falls back rather than crashing startup.
-fn build_billing_provider() -> Option<Arc<dyn BillingProvider>> {
-    let stripe_configured = env::var("STRIPE_SECRET_KEY").is_ok_and(|v| !v.trim().is_empty())
-        && env::var("STRIPE_WEBHOOK_SECRET").is_ok_and(|v| !v.trim().is_empty());
-
-    if !stripe_configured {
+/// When `STRIPE_SECRET_KEY` or `STRIPE_WEBHOOK_SECRET` is present, wires the
+/// real `StripeProvider`, which also requires `STRIPE_PRICE_PROFESSIONAL` and
+/// `STRIPE_PRICE_PROFESSIONAL_EXTRA_ATHLETE` (`STRIPE_PRICE_ENTERPRISE` is
+/// optional). When the Stripe environment is absent, returns `None` so
+/// resources init falls back to the in-tree `DummyProvider` for local dev.
+///
+/// # Errors
+///
+/// A partial Stripe configuration stops the boot. Falling back to the
+/// `DummyProvider` there would send a paying user to its placeholder checkout
+/// page and refuse every real webhook.
+fn build_billing_provider() -> Result<Option<Arc<dyn BillingProvider>>> {
+    let set = |key: &str| env::var(key).is_ok_and(|v| !v.trim().is_empty());
+    if !set("STRIPE_SECRET_KEY") && !set("STRIPE_WEBHOOK_SECRET") {
         info!("Stripe billing not configured; using DummyProvider");
-        return None;
+        return Ok(None);
     }
 
-    match StripeProvider::from_env() {
-        Ok(provider) => {
-            // secret_fingerprint() is a SHA-256 prefix, never the raw key.
-            info!(
-                secret_fingerprint = %provider.client_fingerprint(),
-                "Stripe billing provider configured"
-            );
-            Some(Arc::new(provider))
-        }
-        Err(e) => {
-            error!(
-                error = %e,
-                "Stripe env partially configured but StripeProvider::from_env failed; falling back to DummyProvider"
-            );
-            None
-        }
-    }
+    let provider = StripeProvider::from_env().map_err(|e| {
+        AppError::config(format!(
+            "Stripe billing is partially configured, so the server will not start: {e}"
+        ))
+    })?;
+    // secret_fingerprint() is a SHA-256 prefix, never the raw key.
+    info!(
+        secret_fingerprint = %provider.client_fingerprint(),
+        "Stripe billing provider configured"
+    );
+    Ok(Some(Arc::new(provider)))
 }
 
 /// The process-wide chat provider, or none for an in-memory (test) database.
@@ -515,7 +512,7 @@ async fn create_server(
     }
 
     let chat_provider_singleton = startup_chat_provider(config).await;
-    let billing_provider = build_billing_provider();
+    let billing_provider = build_billing_provider()?;
     #[cfg(feature = "client-messaging")]
     let turn_runner = Some(select_turn_runner(&config.timeouts));
     #[cfg(not(feature = "client-messaging"))]

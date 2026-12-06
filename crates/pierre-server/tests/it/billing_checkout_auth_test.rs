@@ -125,11 +125,17 @@ impl Fixture {
     }
 }
 
+/// The origin the test server serves its web app from. With no `FRONTEND_URL`
+/// the first-party web origins hold only the issuer's, which
+/// `OAuth2ServerConfig::default` puts here; a billing return URL must land on
+/// one of them.
+const WEB_APP: &str = "http://localhost:8081";
+
 fn checkout_body() -> Value {
     json!({
         "tier": "professional",
-        "success_url": "https://app.example/billing?upgrade=success",
-        "cancel_url": "https://app.example/billing?upgrade=cancel"
+        "success_url": format!("{WEB_APP}/billing?upgrade=success"),
+        "cancel_url": format!("{WEB_APP}/billing?upgrade=cancel")
     })
 }
 
@@ -246,7 +252,7 @@ async fn portal_without_a_token_is_unauthorized() {
     let fx = Fixture::new().await;
     fx.seed_subscription().await;
     let resp = AxumTestRequest::post("/api/billing/portal")
-        .json(&json!({ "return_url": "https://app.example/billing" }))
+        .json(&json!({ "return_url": format!("{WEB_APP}/billing") }))
         .send(fx.router())
         .await;
     assert_eq!(
@@ -261,7 +267,7 @@ async fn portal_without_a_subscription_row_is_not_found() {
     let fx = Fixture::new().await;
     let resp = AxumTestRequest::post("/api/billing/portal")
         .header("Authorization", &fx.bearer)
-        .json(&json!({ "return_url": "https://app.example/billing" }))
+        .json(&json!({ "return_url": format!("{WEB_APP}/billing") }))
         .send(fx.router())
         .await;
     assert_eq!(
@@ -287,7 +293,7 @@ async fn portal_opens_the_callers_own_customer() {
     let resp = AxumTestRequest::post("/api/billing/portal")
         .header("Authorization", &fx.bearer)
         .json(&json!({
-            "return_url": "https://app.example/billing",
+            "return_url": format!("{WEB_APP}/billing"),
             "provider_customer_id": "cus_someone_else"
         }))
         .send(fx.router())
@@ -300,5 +306,106 @@ async fn portal_opens_the_callers_own_customer() {
         url,
         format!("https://example.test/portal?customer={customer_id}"),
         "the portal customer is the caller's own subscription row"
+    );
+}
+
+#[tokio::test]
+async fn checkout_is_refused_while_the_user_has_a_live_subscription() {
+    let fx = Fixture::new().await;
+    fx.seed_subscription().await;
+    let resp = AxumTestRequest::post("/api/billing/checkout")
+        .header("Authorization", &fx.bearer)
+        .json(&checkout_body())
+        .send(fx.router())
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::CONFLICT,
+        "a second checkout would bill the user twice"
+    );
+    // The 409's message is sanitized off the wire; the action is what a
+    // client reads to send the user to the portal.
+    let body: Value = resp.json();
+    assert_eq!(
+        body["details"]["action"], "open_billing_portal",
+        "bug: the refusal does not point at the portal: {body}"
+    );
+}
+
+#[tokio::test]
+async fn checkout_after_a_canceled_subscription_reuses_its_customer() {
+    let fx = Fixture::new().await;
+    let customer_id = fx.seed_subscription().await;
+    // End the seeded subscription, a minute later by the provider's clock.
+    let repos = &fx.resources.common.repos;
+    let mut row = repos
+        .subscriptions
+        .get_subscription_by_user(fx.user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    row.status = SubscriptionStatus::Canceled;
+    row.canceled_at = Some(Timestamp::now());
+    row.last_event_at = Some(Timestamp::now() + Elapsed::minutes(1));
+    repos
+        .subscriptions
+        .upsert_subscription(&row)
+        .await
+        .unwrap()
+        .expect("the cancel is applied");
+
+    let resp = AxumTestRequest::post("/api/billing/checkout")
+        .header("Authorization", &fx.bearer)
+        .json(&checkout_body())
+        .send(fx.router())
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::OK,
+        "bug: a canceled subscription still blocked a new checkout"
+    );
+    let body: Value = resp.json();
+    let url = body["checkout_url"].as_str().expect("checkout_url");
+    assert!(
+        url.contains(&format!("customer={customer_id}")),
+        "a returning subscriber keeps their customer: {url}"
+    );
+}
+
+/// A return URL off the origins the web app is served from is refused before
+/// anything reaches the provider, which would otherwise send the user there
+/// after paying.
+#[tokio::test]
+async fn a_return_url_off_the_web_app_is_refused() {
+    let fx = Fixture::new().await;
+    let off_app = "https://evil.test/billing";
+
+    let mut body = checkout_body();
+    body["success_url"] = json!(off_app);
+    let resp = AxumTestRequest::post("/api/billing/checkout")
+        .header("Authorization", &fx.bearer)
+        .json(&body)
+        .send(fx.router())
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::BAD_REQUEST,
+        "bug: a checkout returning to {off_app} was not refused"
+    );
+    let refusal: Value = resp.json();
+    assert_eq!(
+        refusal["code"], "InvalidInput",
+        "bug: the checkout was refused for another reason: {refusal}"
+    );
+
+    let resp = AxumTestRequest::post("/api/billing/portal")
+        .header("Authorization", &fx.bearer)
+        .json(&json!({ "return_url": off_app }))
+        .send(fx.router())
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::BAD_REQUEST,
+        "bug: a portal returning to {off_app} was not refused"
     );
 }
