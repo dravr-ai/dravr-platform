@@ -174,7 +174,8 @@ fn thread_link(frontend_url: &str, data: Option<&Value>) -> Option<String> {
         NotificationScreen::Activity
         | NotificationScreen::Activities
         | NotificationScreen::Connections
-        | NotificationScreen::Privacy => return None,
+        | NotificationScreen::Privacy
+        | NotificationScreen::WhatsNew => return None,
     };
     Some(format!(
         "{}/#chat/{id}{subview}",

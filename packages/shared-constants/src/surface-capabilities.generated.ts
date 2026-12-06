@@ -1,9 +1,9 @@
 // ABOUTME: Auto-generated catalogue of what every chat surface renders, from the running server
 // ABOUTME: Generated from GET /api/surfaces/capabilities - DO NOT EDIT MANUALLY
 //
-// Surfaces: 7 · Reply-block kinds: 11 · Notification screens: 6
+// Surfaces: 7 · Reply-block kinds: 11 · Notification screens: 7
 // capability-digest: 9670a07b7bb5be16
-// content-digest: c9b786a41a674538
+// content-digest: a2ff594189657159
 // To regenerate: bun run generate (from packages/shared-constants)
 
 /**
@@ -162,6 +162,7 @@ export const NOTIFICATION_SCREEN_SURFACES = {
   'connections': 'connections',
   'group_info': 'chat',
   'privacy': 'privacy',
+  'whats_new': 'whats-new',
 } as const;
 
 /** A screen name a notification's `data.screen` field can carry. */

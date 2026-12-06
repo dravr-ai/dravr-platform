@@ -167,6 +167,7 @@ async fn register_user(
             display_name,
             // The link page does not ask; the chat asks once linked.
             analytics_consent: None,
+            product_updates_email: None,
         })
         .await
         .map_err(|e| registration_refusal(&e))?;

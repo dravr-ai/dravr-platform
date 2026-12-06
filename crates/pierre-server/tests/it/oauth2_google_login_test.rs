@@ -2024,6 +2024,7 @@ async fn a_self_activating_account_not_yet_confirmed_is_told_to_confirm_its_emai
             password: SecretString::from("unconfirmed-pass-1057".to_owned()),
             display_name: None,
             analytics_consent: None,
+            product_updates_email: None,
         })
         .await
         .unwrap();

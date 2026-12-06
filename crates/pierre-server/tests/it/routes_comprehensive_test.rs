@@ -354,6 +354,7 @@ async fn test_user_registration_success() -> Result<()> {
 
     let request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "test@example.com".to_owned(),
         password: SecretString::from("securepassword123"),
         display_name: Some("Test User".to_owned()),
@@ -374,6 +375,7 @@ async fn test_user_registration_invalid_email() -> Result<()> {
 
     let request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "invalid-email".to_owned(),
         password: SecretString::from("securepassword123"),
         display_name: Some("Test User".to_owned()),
@@ -397,6 +399,7 @@ async fn test_user_registration_weak_password() -> Result<()> {
 
     let request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "test@example.com".to_owned(),
         password: SecretString::from("weak"), // Too short
         display_name: Some("Test User".to_owned()),
@@ -417,6 +420,7 @@ async fn test_user_registration_duplicate_email() -> Result<()> {
 
     let request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "duplicate@example.com".to_owned(),
         password: SecretString::from("securepassword123"),
         display_name: Some("Test User".to_owned()),
@@ -442,6 +446,7 @@ async fn test_user_registration_edge_cases() -> Result<()> {
     // Test with minimal valid input
     let minimal_request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "minimal@example.com".to_owned(),
         password: SecretString::from("12345678"), // Exactly 8 characters
         display_name: None,
@@ -453,6 +458,7 @@ async fn test_user_registration_edge_cases() -> Result<()> {
     // Test with very long valid email
     let long_email_request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "very.long.email.address.for.testing@example.com".to_owned(),
         password: SecretString::from("securepassword123"),
         display_name: Some("Very Long Display Name For Testing Purposes".to_owned()),
@@ -1388,6 +1394,7 @@ async fn test_email_validation_comprehensive() -> Result<()> {
     for email in invalid_emails {
         let request = RegisterRequest {
             analytics_consent: None,
+            product_updates_email: None,
             email: email.to_owned(),
             password: SecretString::from("validpassword123"),
             display_name: Some("Test User".to_owned()),
@@ -1409,6 +1416,7 @@ async fn test_email_validation_comprehensive() -> Result<()> {
     for (i, email) in valid_emails.iter().enumerate() {
         let request = RegisterRequest {
             analytics_consent: None,
+            product_updates_email: None,
             email: (*email).to_owned(),
             password: SecretString::from("validpassword123"),
             display_name: Some(format!("Test User {i}")),
@@ -1435,6 +1443,7 @@ async fn test_password_validation_comprehensive() -> Result<()> {
     for (i, password) in invalid_passwords.iter().enumerate() {
         let request = RegisterRequest {
             analytics_consent: None,
+            product_updates_email: None,
             email: format!("test{i}@example.com"),
             password: SecretString::from((*password).to_owned()),
             display_name: Some("Test User".to_owned()),
@@ -1457,6 +1466,7 @@ async fn test_password_validation_comprehensive() -> Result<()> {
     for (i, password) in valid_passwords.iter().enumerate() {
         let request = RegisterRequest {
             analytics_consent: None,
+            product_updates_email: None,
             email: format!("valid{i}@example.com"),
             password: SecretString::from((*password).to_owned()),
             display_name: Some("Test User".to_owned()),
@@ -1645,6 +1655,7 @@ async fn test_complete_auth_flow() -> Result<()> {
     // 1. Register user
     let register_request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "integration@example.com".to_owned(),
         password: SecretString::from("integrationpass123"),
         display_name: Some("Integration User".to_owned()),
@@ -1768,6 +1779,7 @@ async fn test_concurrent_registrations() -> Result<()> {
         handles.push(tokio::spawn(async move {
             let request = RegisterRequest {
                 analytics_consent: None,
+                product_updates_email: None,
                 email: format!("concurrent{i}@example.com"),
                 password: SecretString::from("concurrentpass123"),
                 display_name: Some(format!("Concurrent User {i}")),

@@ -147,6 +147,10 @@ pub enum NotificationEvent {
     /// their call (carnet#1856). Its words are lock-screen safe: how many
     /// proposals wait, never an athlete or what they reported.
     CoachDigest,
+    /// A What's New post was published (carnet#2016): its week number and its
+    /// one-line notice in the recipient's language. Sent to the app alone,
+    /// never to a linked chat.
+    WhatsNewPublished,
 }
 
 impl NotificationEvent {
@@ -188,6 +192,7 @@ impl NotificationEvent {
             Self::WatchPushFailedCoach => "watch_push_failed_coach",
             Self::SessionNotSynced => "session_not_synced",
             Self::CoachDigest => "coach_digest",
+            Self::WhatsNewPublished => "whats_new_published",
         }
     }
 
@@ -230,6 +235,7 @@ impl NotificationEvent {
             Self::WatchPushFailedCoach,
             Self::SessionNotSynced,
             Self::CoachDigest,
+            Self::WhatsNewPublished,
         ]
         .into_iter()
         .find(|event| event.wire() == wire)
@@ -282,6 +288,7 @@ impl NotificationEvent {
             Self::WatchPushFailedCoach => "notifications.event.watch_push_failed_coach.title",
             Self::SessionNotSynced => "notifications.event.session_not_synced.title",
             Self::CoachDigest => "humanCoach.digest.push_title",
+            Self::WhatsNewPublished => "notifications.event.whats_new_published.title",
         }
     }
 
@@ -335,6 +342,7 @@ impl NotificationEvent {
             Self::WatchPushFailedCoach => "notifications.event.watch_push_failed_coach.body",
             Self::SessionNotSynced => "notifications.event.session_not_synced.body",
             Self::CoachDigest => "humanCoach.digest.push_body",
+            Self::WhatsNewPublished => "notifications.event.whats_new_published.body",
         }
     }
 
@@ -364,6 +372,7 @@ impl NotificationEvent {
             Self::CoachPlanPublished | Self::CoachPlanPushed => self.body_params(),
             Self::CoachPhysiologySet | Self::PlanProposalCoachSilent => &["coach_name"],
             Self::PlanProposalApproved => &["coach_name", PROPOSAL_SESSION_PARAM],
+            Self::WhatsNewPublished => &[WHATS_NEW_WEEK_PARAM],
             _ => &[],
         }
     }
@@ -411,6 +420,7 @@ impl NotificationEvent {
             Self::PlanProposalCoachSilent => &["coach_name"],
             Self::WatchPushFailedCoach => &["athlete_name", "provider_name"],
             Self::CoachDigest => &["item_count"],
+            Self::WhatsNewPublished => &[WHATS_NEW_NOTICE_PARAM],
         }
     }
 
@@ -490,6 +500,13 @@ pub const AGENT_MESSAGE_PREVIEW_PARAM: &str = "preview";
 /// routine's own name, or the agent's.
 pub const AGENT_MESSAGE_PREVIEW_TITLE_PARAM: &str = "preview_title";
 
+/// The parameter a What's New notice carries its post's week number under
+/// (`49`), which the title names.
+pub const WHATS_NEW_WEEK_PARAM: &str = "week";
+/// The parameter a What's New notice carries its post's one-line notice under,
+/// already in the recipient's language: the body.
+pub const WHATS_NEW_NOTICE_PARAM: &str = "notice";
+
 /// The parameter a declined coach-access notice carries the admin's
 /// reason under, when one was given.
 pub const COACH_ACCESS_DECLINE_REASON_PARAM: &str = "reason";
@@ -511,6 +528,12 @@ pub fn data_access_request_route(request_id: Uuid) -> Value {
         "screen": NotificationScreen::Privacy.as_str(),
         "id": request_id.to_string(),
     })
+}
+
+/// The routing payload a What's New notice carries: the What's New page.
+#[must_use]
+pub fn whats_new_route() -> Value {
+    json!({ "screen": NotificationScreen::WhatsNew.as_str() })
 }
 
 /// The catalogue key naming an action button, or `None` for an id the
@@ -699,6 +722,36 @@ mod tests {
         assert_eq!(
             data[PARAMS_DATA_KEY][DATA_ACCESS_COMPANY_PARAM], "Acme",
             "bug: the route dropped the reminder's parameters: {data}"
+        );
+    }
+
+    #[test]
+    fn a_whats_new_notice_names_its_week_and_notice_and_opens_the_page() {
+        let event = NotificationEvent::WhatsNewPublished;
+        assert_eq!(
+            NotificationEvent::from_wire(event.wire()),
+            Some(event),
+            "bug: a stored whats_new_published row does not resolve back to its event"
+        );
+        assert_eq!(
+            event.title_params(),
+            &[WHATS_NEW_WEEK_PARAM],
+            "bug: the title's {{0}} is not the week number"
+        );
+        assert_eq!(
+            event.body_params(),
+            &[WHATS_NEW_NOTICE_PARAM],
+            "bug: the body's {{0}} is not the notice"
+        );
+        assert_eq!(
+            event.collapsed_keys(),
+            None,
+            "bug: the feed collapses What's New notices"
+        );
+        let data = event_data(whats_new_route(), json!({ WHATS_NEW_WEEK_PARAM: "49" }));
+        assert_eq!(
+            data["screen"], "whats_new",
+            "bug: the notice does not open the What's New page: {data}"
         );
     }
 

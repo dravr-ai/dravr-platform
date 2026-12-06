@@ -79,6 +79,7 @@ fn an_invitation_acceptance_never_prints_its_token_or_password() {
         password: "sentinel-password-7f3a".to_owned(),
         display_name: Some("Invited Athlete".to_owned()),
         analytics_consent: Some(true),
+        product_updates_email: Some(true),
     };
     let printed = printed_without(
         &request,
