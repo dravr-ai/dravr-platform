@@ -97,6 +97,10 @@ impl Athlete {
     }
 }
 
+/// The origin the test server's web app is served from: billing return URLs
+/// must land on one of the first-party web origins (carnet#2024).
+const WEB_APP: &str = "http://localhost:8081";
+
 fn refused(response: &AxumTestResponse, what: &str) {
     assert_support_refused(response.status(), &response.body_text(), what);
 }
@@ -277,10 +281,10 @@ async fn a_support_session_opens_no_billing_session() {
     };
     let checkout = json!({
         "tier": "professional",
-        "success_url": "https://app.example/billing?upgrade=success",
-        "cancel_url": "https://app.example/billing?upgrade=cancel",
+        "success_url": format!("{WEB_APP}/billing?upgrade=success"),
+        "cancel_url": format!("{WEB_APP}/billing?upgrade=cancel"),
     });
-    let portal = json!({ "return_url": "https://app.example/billing" });
+    let portal = json!({ "return_url": format!("{WEB_APP}/billing") });
 
     for (path, body, action) in [
         (
