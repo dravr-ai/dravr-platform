@@ -321,7 +321,10 @@ async fn normalize_basil_invoice_payment_failed_reads_the_parent_subscription() 
     else {
         unreachable!("expected PaymentFailed")
     };
-    assert_eq!(provider_subscription_id, "sub_basil");
+    assert_eq!(
+        provider_subscription_id, "sub_basil",
+        "bug: a basil failed invoice lost the subscription its parent names"
+    );
 }
 
 /// A basil-shaped subscription event: the period sits on the item, and the
@@ -358,15 +361,20 @@ async fn a_plan_changed_in_the_portal_takes_the_tier_of_the_price_it_bills() {
     let BillingEvent::SubscriptionUpserted(payload) = envelope.event else {
         unreachable!("expected SubscriptionUpserted")
     };
-    assert_eq!(payload.plan_tier, "enterprise");
+    assert_eq!(
+        payload.plan_tier, "enterprise",
+        "bug: the tier came from the checkout metadata, not the price the subscription bills"
+    );
     // The basil period, read from the item.
     assert_eq!(
         payload.current_period_start.map(Timestamp::epoch_seconds),
-        Some(1_765_000_000)
+        Some(1_765_000_000),
+        "bug: the period start was not read from the subscription item"
     );
     assert_eq!(
         payload.current_period_end.map(Timestamp::epoch_seconds),
-        Some(1_767_678_400)
+        Some(1_767_678_400),
+        "bug: the period end was not read from the subscription item"
     );
 }
 
@@ -376,7 +384,10 @@ async fn a_subscription_billing_no_plan_price_falls_back_to_its_metadata_tier() 
     let BillingEvent::SubscriptionUpserted(payload) = envelope.event else {
         unreachable!("expected SubscriptionUpserted")
     };
-    assert_eq!(payload.plan_tier, "professional");
+    assert_eq!(
+        payload.plan_tier, "professional",
+        "bug: a subscription billing no plan price lost its metadata tier"
+    );
 }
 
 #[tokio::test]

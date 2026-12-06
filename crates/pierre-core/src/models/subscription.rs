@@ -168,11 +168,17 @@ mod tests {
     #[test]
     fn every_status_round_trips_through_its_stored_string() -> Result<(), String> {
         for status in ALL {
-            assert_eq!(SubscriptionStatus::from_str(status.as_str())?, status);
+            assert_eq!(
+                SubscriptionStatus::from_str(status.as_str())?,
+                status,
+                "bug: {status:?} does not parse back from the string it is stored as"
+            );
         }
+        // `paused` is a wire value: the status string Stripe sends.
         assert_eq!(
             SubscriptionStatus::from_str("paused")?,
-            SubscriptionStatus::Paused
+            SubscriptionStatus::Paused,
+            "bug: the provider's `paused` status does not parse as Paused"
         );
         Ok(())
     }
@@ -190,11 +196,13 @@ mod tests {
                 SubscriptionStatus::IncompleteExpired,
                 SubscriptionStatus::Unpaid,
                 SubscriptionStatus::Paused,
-            ]
+            ],
+            "bug: past_due must keep the tier, the terminal states must end it"
         );
-        // A status never both grants the tier and ends it.
-        assert!(ALL
-            .into_iter()
-            .all(|status| !(status.is_entitled() && status.ends_entitlement())));
+        assert!(
+            ALL.into_iter()
+                .all(|status| !(status.is_entitled() && status.ends_entitlement())),
+            "bug: a status both grants the tier and ends it"
+        );
     }
 }

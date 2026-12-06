@@ -78,14 +78,13 @@ impl pierre_runtime_context::BillingCtx for ServerContext {
         None
     }
 
-    fn billing_return_origins(&self) -> Vec<String> {
-        let config = &self.common.config;
-        config
-            .frontend_url
-            .iter()
-            .chain(config.mcp.allowed_origins.iter())
-            .cloned()
-            .collect()
+    fn billing_return_origins(&self) -> &[String] {
+        &self
+            .common
+            .config
+            .oauth2_server
+            .first_party_redirects
+            .web_origins
     }
 }
 

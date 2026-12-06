@@ -4616,6 +4616,7 @@ dependencies = [
  "pierre-middleware",
  "pierre-runtime-context",
  "serde",
+ "serde_json",
  "tracing",
  "uuid",
 ]

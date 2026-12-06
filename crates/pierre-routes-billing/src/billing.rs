@@ -25,6 +25,7 @@ use pierre_database::views::{AuthRepos, UsageRepos};
 use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_runtime_context::{resolve_tenant, BillingCtx, MiddlewareCtx, TenantMode};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tracing::{error, field, info, instrument, Span};
 use uuid::Uuid;
 
@@ -263,8 +264,8 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
     )
     .await?;
     let origins = resources.billing_return_origins();
-    require_return_origin(&body.success_url, &origins)?;
-    require_return_origin(&body.cancel_url, &origins)?;
+    require_return_origin(&body.success_url, origins)?;
+    require_return_origin(&body.cancel_url, origins)?;
     let tenant_id = resolve_tenant_id(&resources, &auth).await?;
 
     // One live subscription per user: a second checkout would bill twice, so
@@ -276,10 +277,15 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
         .await?;
     if let Some(row) = &existing {
         if still_live(row.status) {
-            return Err(AppError::already_exists(format!(
-                "a {} subscription already exists; manage it in the billing portal",
+            // A 409's message is sanitized off the wire, so the pointer to
+            // the portal travels as `details.action`, as `connect_provider`
+            // does on the onboarding refusal.
+            let mut refusal = AppError::already_exists(format!(
+                "A subscription in status {}",
                 row.status.as_str()
-            )));
+            ));
+            refusal.details = Some(Box::new(json!({ "action": "open_billing_portal" })));
+            return Err(refusal);
         }
     }
     let provider_name = resources.billing_provider().name();
@@ -315,15 +321,16 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
 }
 
 /// Whether a subscription in `status` still exists at the provider, so a new
-/// checkout would open a second one: everything but a canceled, expired or
-/// never-completed subscription. An unpaid or paused one is fixed or resumed
-/// in the portal, not replaced.
+/// checkout would open a second one: everything but a canceled or expired
+/// subscription. An unpaid or paused one is fixed or resumed in the portal,
+/// not replaced. An `incomplete` one is still waiting on its first payment,
+/// which can yet succeed and bill; and a checkout reuses the customer, whose
+/// one `subscriptions` row the first subscription's later expiry would
+/// otherwise overwrite, taking the tier back from a user the second pays for.
 const fn still_live(status: SubscriptionStatus) -> bool {
     !matches!(
         status,
-        SubscriptionStatus::Canceled
-            | SubscriptionStatus::IncompleteExpired
-            | SubscriptionStatus::Incomplete
+        SubscriptionStatus::Canceled | SubscriptionStatus::IncompleteExpired
     )
 }
 
@@ -346,9 +353,9 @@ fn url_origin(url: &str) -> Option<String> {
 /// Refuse a redirect the provider would send the user to unless it lands on
 /// one of `origins`.
 ///
-/// A server with no frontend configured (a bare local run) has no origin to
-/// hold the redirect to, so it is not restricted there; a deployed server
-/// always configures its frontend.
+/// An empty list names no origin to hold the redirect to, so it is not
+/// restricted; the web-app origins a server configures always hold its
+/// issuer's whenever that parses.
 fn require_return_origin(url: &str, origins: &[String]) -> AppResult<()> {
     if origins.is_empty() {
         return Ok(());
@@ -382,7 +389,7 @@ async fn portal<C: BillingCtx + MiddlewareCtx>(
         "open the billing portal",
     )
     .await?;
-    require_return_origin(&body.return_url, &resources.billing_return_origins())?;
+    require_return_origin(&body.return_url, resources.billing_return_origins())?;
     let row = own_subscription(resources.as_ref(), auth.user_id).await?;
     let req = PortalRequest {
         provider_customer_id: row.provider_customer_id,
@@ -967,7 +974,10 @@ mod tests {
             "https://APP.dravr.ai",
             "https://dravr-frontend.example.run.app/settings#billing",
         ] {
-            assert!(require_return_origin(url, &origins()).is_ok(), "{url}");
+            assert!(
+                require_return_origin(url, &origins()).is_ok(),
+                "bug: {url} lands on a configured origin and was refused"
+            );
         }
     }
 
@@ -982,13 +992,19 @@ mod tests {
             "/billing",
             "",
         ] {
-            assert!(require_return_origin(url, &origins()).is_err(), "{url}");
+            assert!(
+                require_return_origin(url, &origins()).is_err(),
+                "bug: {url} leaves the configured origins and was accepted"
+            );
         }
     }
 
     #[test]
-    fn a_server_with_no_frontend_does_not_restrict_the_redirect() {
-        assert!(require_return_origin("https://app.example/billing", &[]).is_ok());
+    fn an_empty_origin_list_does_not_restrict_the_redirect() {
+        assert!(
+            require_return_origin("https://app.example/billing", &[]).is_ok(),
+            "bug: an empty origin list refused a redirect it has nothing to hold to"
+        );
     }
 
     #[test]
@@ -999,15 +1015,21 @@ mod tests {
             SubscriptionStatus::PastDue,
             SubscriptionStatus::Unpaid,
             SubscriptionStatus::Paused,
+            SubscriptionStatus::Incomplete,
         ] {
-            assert!(still_live(status), "{status:?} still bills at the provider");
+            assert!(
+                still_live(status),
+                "bug: {status:?} still exists at the provider and let a second checkout through"
+            );
         }
         for status in [
             SubscriptionStatus::Canceled,
             SubscriptionStatus::IncompleteExpired,
-            SubscriptionStatus::Incomplete,
         ] {
-            assert!(!still_live(status), "{status:?} leaves room for a checkout");
+            assert!(
+                !still_live(status),
+                "bug: {status:?} has ended and still blocked a new checkout"
+            );
         }
     }
 }

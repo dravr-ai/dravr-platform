@@ -572,7 +572,18 @@ async fn a_subscription_that_stopped_paying_takes_the_tier_back() {
 #[tokio::test]
 async fn past_due_keeps_the_tier_through_the_dunning_window() {
     let (tier, plan, row_status) = tier_after_status("past_due").await;
-    assert_eq!(tier, UserTier::Professional);
-    assert_eq!(plan, "professional");
-    assert_eq!(row_status, SubscriptionStatus::PastDue);
+    assert_eq!(
+        tier,
+        UserTier::Professional,
+        "bug: past_due took the tier back inside the dunning window"
+    );
+    assert_eq!(
+        plan, "professional",
+        "bug: past_due took the tenant plan back inside the dunning window"
+    );
+    assert_eq!(
+        row_status,
+        SubscriptionStatus::PastDue,
+        "bug: past_due was not stored as such"
+    );
 }
