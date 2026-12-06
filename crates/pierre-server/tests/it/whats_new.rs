@@ -723,10 +723,10 @@ async fn an_admin_publishes_a_post_once_and_a_taken_slug_is_a_conflict() {
     );
 }
 
-/// A post that would not draw, a token scoped to one tenant, and a delivery
-/// this build cannot make are all refused before anything is stored.
+/// A post that would not draw, a token scoped to one tenant, and an email this
+/// build cannot send are all refused before anything is stored.
 #[tokio::test]
-async fn a_bad_post_a_tenant_token_and_an_undeliverable_send_are_refused() {
+async fn a_bad_post_a_tenant_token_and_an_undeliverable_email_are_refused() {
     let resources = create_test_server_resources().await.unwrap();
     let router = admin_routes(&resources);
     let token = admin_token(&resources, None).await;
@@ -742,15 +742,12 @@ async fn a_bad_post_a_tenant_token_and_an_undeliverable_send_are_refused() {
         json!({ "label": "Ouvrir", "screen": "admin-console" });
     let mut email = publication("email", false);
     email["send_email"] = json!(true);
-    let mut notice = publication("notice", false);
-    notice["notify_in_app"] = json!(true);
     for (what, body) in [
         ("two headlines", two_headlines),
         ("a week past 53", bad_week),
         ("a slug with a space", bad_slug),
         ("a link to a gated screen", nowhere),
         ("an email send", email),
-        ("an in-app notice", notice),
     ] {
         let (status, answer) = publish(&router, &token, &body).await;
         assert_eq!(
@@ -955,4 +952,262 @@ async fn an_account_reset_keeps_the_receipts_and_ends_them_on_off() {
         stored[1].tenant_id, armed.tenant,
         "bug: the reset's receipt names another tenant"
     );
+}
+
+// ============================================================================
+// The in-app notice a publish sends
+// ============================================================================
+
+#[cfg(feature = "client-notifications")]
+mod in_app_notice {
+    use super::*;
+
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use dravr_tronc::dates::Timestamp;
+    use pierre_core::models::{Tenant, TenantId};
+    use pierre_notifications::models::{
+        Notification, NotificationCategory, UpsertNotificationPreferenceParams,
+    };
+    use pierre_notifications::{
+        DispatchRequest, NotificationChannelSink, NotificationService, TenantId as CommTenantId,
+    };
+    use pierre_services::whats_new_notice::{NoticeAudience, NoticeReach};
+
+    /// Stands in for a linked chat every person has, recording what reached
+    /// it. A What's New notice is for the app alone, so it must stay empty.
+    #[derive(Default)]
+    struct LinkedChat {
+        sent: Mutex<Vec<Uuid>>,
+    }
+
+    #[async_trait]
+    impl NotificationChannelSink for LinkedChat {
+        async fn deliver(&self, request: &DispatchRequest) -> usize {
+            self.sent.lock().unwrap().push(request.user_id);
+            1
+        }
+    }
+
+    /// The notification pipeline over the test database, with every person's
+    /// linked chat as its sink.
+    fn service_with_chat(resources: &ServerContext) -> (NotificationService, Arc<LinkedChat>) {
+        let chat = Arc::new(LinkedChat::default());
+        let service = match resources.agent.database.backend() {
+            DatabaseBackend::SQLite(db) => NotificationService::from_sqlite(db.pool().clone()),
+            #[cfg(feature = "postgresql")]
+            DatabaseBackend::PostgreSQL(db) => {
+                NotificationService::from_postgres(db.pool().clone())
+            }
+        }
+        .with_channel_sink(Arc::<LinkedChat>::clone(&chat));
+        (service, chat)
+    }
+
+    /// Every notification `user_id` holds in `tenant`.
+    async fn notifications(
+        service: &NotificationService,
+        user_id: Uuid,
+        tenant: &str,
+    ) -> Vec<Notification> {
+        let tenant = TenantId::parse_str(tenant).unwrap();
+        service
+            .list_notifications(user_id, CommTenantId(tenant.as_uuid()), 20, 0, None, false)
+            .await
+            .unwrap()
+            .0
+    }
+
+    /// A second tenant `owner` belongs to, beside their own.
+    async fn second_tenant(resources: &ServerContext, owner: Uuid) -> String {
+        let tenant_id = TenantId::generate();
+        resources
+            .common
+            .repos
+            .tenants
+            .create(&Tenant {
+                id: tenant_id,
+                name: "second tenant".to_owned(),
+                slug: format!("second-{tenant_id}"),
+                domain: None,
+                plan: "starter".to_owned(),
+                owner_user_id: owner,
+                created_at: Timestamp::now(),
+                updated_at: Timestamp::now(),
+            })
+            .await
+            .unwrap();
+        tenant_id.to_string()
+    }
+
+    /// The notice reaches every person What's New is on for, once even when
+    /// they belong to two tenants, in their own language and under the
+    /// product updates category; skips the person it is off for and the one
+    /// who switched product updates off; and never reaches a linked chat.
+    #[tokio::test]
+    async fn the_notice_reaches_who_it_is_on_for_once_and_never_a_linked_chat() {
+        let resources = create_test_server_resources().await.unwrap();
+        let armed = reader(&resources, "armed@notice.test", true).await;
+        let dark = reader(&resources, "dark@notice.test", false).await;
+        let muted = reader(&resources, "muted@notice.test", true).await;
+        let twice = reader(&resources, "twice@notice.test", true).await;
+        let other_tenant = second_tenant(&resources, twice.id).await;
+        resources
+            .common
+            .repos
+            .users
+            .update_locale(twice.id, "en")
+            .await
+            .unwrap();
+        let (service, chat) = service_with_chat(&resources);
+        let muted_tenant = TenantId::parse_str(&muted.tenant).unwrap();
+        service
+            .upsert_notification_preference(&UpsertNotificationPreferenceParams {
+                user_id: muted.id,
+                tenant_id: CommTenantId(muted_tenant.as_uuid()),
+                category: NotificationCategory::ProductUpdates.as_str().to_owned(),
+                enabled: false,
+                sub_preferences: None,
+                quiet_hours_start: None,
+                quiet_hours_end: None,
+                timezone: None,
+                max_per_day: None,
+            })
+            .await
+            .unwrap();
+
+        let audience = NoticeAudience::resolve(&resources.common.repos)
+            .await
+            .unwrap();
+        let would = audience.reach();
+        assert_eq!(
+            would.notified, 3,
+            "bug: the armed people are not each counted once: {would:?}"
+        );
+        let week = IsoWeek::parse("2026-W49").unwrap();
+        let reach = audience.notify(&service, week, &content("2026-W49")).await;
+        assert_eq!(
+            reach,
+            NoticeReach {
+                notified: 2,
+                skipped: would.skipped + 1,
+            },
+            "bug: the muted person was told, or someone was counted twice"
+        );
+        assert!(
+            chat.sent.lock().unwrap().is_empty(),
+            "bug: a What's New notice reached a linked chat"
+        );
+
+        let told = notifications(&service, armed.id, &armed.tenant).await;
+        assert_eq!(told.len(), 1, "bug: the armed person was not told once");
+        assert_eq!(
+            (told[0].category, told[0].notification_type.as_str()),
+            (NotificationCategory::ProductUpdates, "whats_new_published"),
+            "bug: the notice is not a product update"
+        );
+        let data = told[0].data.as_ref().expect("the notice carries its data");
+        assert_eq!(
+            (
+                &data["screen"],
+                &data["params"]["week"],
+                &data["params"]["notice"]
+            ),
+            (
+                &json!("whats_new"),
+                &json!("49"),
+                &json!("Semaine 2026-W49 notice")
+            ),
+            "bug: the notice does not open the page with the week and the French notice"
+        );
+        assert!(
+            notifications(&service, dark.id, &dark.tenant)
+                .await
+                .is_empty(),
+            "bug: a person What's New is off for was told"
+        );
+        assert!(
+            notifications(&service, muted.id, &muted.tenant)
+                .await
+                .is_empty(),
+            "bug: a person who switched product updates off was told"
+        );
+
+        let in_own = notifications(&service, twice.id, &twice.tenant).await;
+        let in_other = notifications(&service, twice.id, &other_tenant).await;
+        assert_eq!(
+            in_own.len() + in_other.len(),
+            1,
+            "bug: a person in two tenants was told twice, or not at all"
+        );
+        let notice = in_own.iter().chain(&in_other).next().unwrap();
+        assert_eq!(
+            notice.data.as_ref().unwrap()["params"]["notice"],
+            json!("Week 2026-W49 notice"),
+            "bug: an English reader was not told in English"
+        );
+    }
+
+    /// Through the admin route: a dry run counts who would be told and stores
+    /// and sends nothing; the publish stores the post and tells them.
+    #[tokio::test]
+    async fn a_dry_run_counts_the_notice_and_the_publish_sends_it() {
+        let resources = create_test_server_resources().await.unwrap();
+        let router = admin_routes(&resources);
+        let token = admin_token(&resources, None).await;
+        let armed = reader(&resources, "armed@publish.test", true).await;
+        reader(&resources, "dark@publish.test", false).await;
+        let (service, _) = service_with_chat(&resources);
+        let mut body = publication("2026-W49", true);
+        body["notify_in_app"] = json!(true);
+
+        let (status, dry) = publish(&router, &token, &body).await;
+        assert_eq!(status, StatusCode::OK, "{dry}");
+        assert_eq!(
+            (&dry["post_id"], &dry["notified"]),
+            (&Value::Null, &json!(1)),
+            "bug: the dry run did not count the one armed person: {dry}"
+        );
+        assert!(
+            dry["skipped"].as_u64().unwrap() >= 1,
+            "bug: the dry run did not count the dark person as skipped: {dry}"
+        );
+        assert!(
+            notifications(&service, armed.id, &armed.tenant)
+                .await
+                .is_empty(),
+            "bug: a dry run sent the notice"
+        );
+        assert!(
+            resources
+                .common
+                .repos
+                .whats_new_posts
+                .get_by_slug("2026-W49")
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: a dry run stored the post"
+        );
+
+        body["dry_run"] = json!(false);
+        let (status, published) = publish(&router, &token, &body).await;
+        assert_eq!(status, StatusCode::OK, "{published}");
+        assert_eq!(
+            (&published["notified"], &published["skipped"]),
+            (&dry["notified"], &dry["skipped"]),
+            "bug: the publish reached other people than its dry run counted: {published}"
+        );
+        assert!(
+            published["post_id"].is_string(),
+            "bug: the publish names no post: {published}"
+        );
+        let told = notifications(&service, armed.id, &armed.tenant).await;
+        assert_eq!(
+            told.len(),
+            1,
+            "bug: the publish did not tell the armed person once"
+        );
+    }
 }
