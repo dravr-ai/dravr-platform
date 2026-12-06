@@ -13,10 +13,11 @@ import { Radio, Section, useErrorToast } from '../ui';
 import { useProductUpdatesPreferences, useWhatsNewEnabled } from '../../hooks/useWhatsNew';
 
 /**
- * The email choice, a radio group read as rows (DESIGN.md "Segmented controls
- * and radio groups"): each option's name with what it means under it. The
- * picked row moves at once and the write follows; a refused write puts the
- * stored choice back and says why. Absent for an account without What's new.
+ * The email choice, a radio group read as rows
+ * (DESIGN.md "Segmented controls and radio groups"):
+ * each option's name with what it means under it. The picked row moves at
+ * once and the write follows; a refused write puts the stored choice back and
+ * says why. Absent for an account without What's new.
  */
 export default function ProductUpdatesEmailSettings() {
   const { t, language } = useTranslation();
