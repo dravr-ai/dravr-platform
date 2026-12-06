@@ -515,6 +515,10 @@ pub mod notification_localizer;
 /// per-session when a training session lands.
 pub mod notification_digest_scheduler;
 
+/// The in-app notice a published What's New post sends to every active
+/// person What's New is on for, once, never on a linked chat (carnet#2016).
+pub mod whats_new_notice;
+
 /// The usage-cap policy shared by chat turns and direct `/mcp` tool
 /// calls — one ladder, one tier resolution, one bypass rule.
 pub mod quota_policy;

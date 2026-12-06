@@ -29,8 +29,11 @@
 //!
 //! - `POST /admin/whats-new/posts` with `{ "kind", "slug", "week", "content",
 //!   "notify_in_app", "send_email", "dry_run" }` — validate and store a post;
-//!   a slug already taken answers 409. Answers `{ "post_id", "notified",
-//!   "skipped", "email": null }`; `dry_run` stores nothing and names no post.
+//!   a slug already taken answers 409. With `notify_in_app`, every active
+//!   person What's New is on for is told once, in the app alone
+//!   (`pierre_services::whats_new_notice`). Answers `{ "post_id",
+//!   "notified", "skipped", "email": null }`; `dry_run` stores and sends
+//!   nothing, names no post, and counts who the notice would reach.
 //! - `GET /admin/whats-new/posts?cursor=&limit=` — every post, newest first.
 //!
 //! Everything but the choice's read answers 404 while `FeatureKey::WhatsNew`
@@ -56,6 +59,7 @@ use pierre_middleware::extractors::AuthenticatedUser;
 use pierre_routes_admin::auth::middleware::admin_auth_middleware;
 use pierre_routes_admin::auth::service::AdminAuthService;
 use pierre_runtime_context::{require_tenant, resolve_tenant, TenantMode};
+use pierre_services::whats_new_notice::{NoticeAudience, NoticeReach};
 use pierre_tool_runtime::tool_access::is_human_coach;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -409,13 +413,26 @@ struct PublishRequest {
 struct PublishOutcome {
     /// The stored post; `null` on a dry run.
     post_id: Option<Uuid>,
-    /// People told in the app.
+    /// People told in the app (on a dry run, who would be); 0 without
+    /// `notify_in_app`.
     notified: usize,
-    /// Active people not told: What's New is off for them, or their own
-    /// notification settings held the notice back.
+    /// Active people not told: What's New is off for them, their own
+    /// notification settings held the notice back, or its send failed; 0
+    /// without `notify_in_app`.
     skipped: usize,
     /// What the email did: always `null` here.
     email: Option<Value>,
+}
+
+impl PublishOutcome {
+    const fn new(post_id: Option<Uuid>, reach: NoticeReach) -> Self {
+        Self {
+            post_id,
+            notified: reach.notified,
+            skipped: reach.skipped,
+            email: None,
+        }
+    }
 }
 
 /// Body of `GET /admin/whats-new/posts`.
@@ -480,9 +497,9 @@ async fn publish_post(
             "send_email: What's New by email is not available on this server (carnet#2017)",
         ));
     }
-    if request.notify_in_app {
+    if request.notify_in_app && !notices_available(&resources) {
         return Err(AppError::invalid_input(
-            "notify_in_app: the in-app notice needs the product_updates notification category, which this build does not carry",
+            "notify_in_app: this server runs no notification service",
         ));
     }
     let posts = &resources.common.repos.whats_new_posts;
@@ -492,13 +509,18 @@ async fn publish_post(
             request.slug
         )));
     }
+    // Resolved before the post is stored: a failed read refuses the publish
+    // rather than storing a post nobody is told about.
+    let audience = if request.notify_in_app {
+        Some(NoticeAudience::resolve(&resources.common.repos).await?)
+    } else {
+        None
+    };
     if request.dry_run {
-        return Ok(Json(PublishOutcome {
-            post_id: None,
-            notified: 0,
-            skipped: 0,
-            email: None,
-        }));
+        let would = audience
+            .as_ref()
+            .map_or_else(NoticeReach::default, NoticeAudience::reach);
+        return Ok(Json(PublishOutcome::new(None, would)));
     }
     let stored = posts
         .insert(&NewWhatsNewPost {
@@ -509,12 +531,59 @@ async fn publish_post(
             published_by: admin_token.operator_user_id,
         })
         .await?;
-    Ok(Json(PublishOutcome {
-        post_id: Some(stored.id),
+    let reach = match audience {
+        Some(audience) => send_notice(&resources, &audience, week, &request.content).await,
+        None => NoticeReach::default(),
+    };
+    Ok(Json(PublishOutcome::new(Some(stored.id), reach)))
+}
+
+/// Whether this server can send the in-app notice.
+#[cfg(feature = "client-notifications")]
+fn notices_available(resources: &ServerContext) -> bool {
+    resources.common.notification_service.is_some()
+}
+
+/// Without push notifications compiled in there is no notice to send.
+#[cfg(not(feature = "client-notifications"))]
+const fn notices_available(_resources: &ServerContext) -> bool {
+    false
+}
+
+/// Send `audience` the notice through the server's notification service,
+/// which [`notices_available`] checked before the post was stored.
+#[cfg(feature = "client-notifications")]
+async fn send_notice(
+    resources: &ServerContext,
+    audience: &NoticeAudience,
+    week: IsoWeek,
+    content: &WhatsNewContent,
+) -> NoticeReach {
+    match resources.common.notification_service.as_deref() {
+        Some(service) => audience.notify(service, week, content).await,
+        None => audience_unreached(audience),
+    }
+}
+
+/// Without push notifications compiled in, [`notices_available`] refused the
+/// notice before the post was stored.
+#[cfg(not(feature = "client-notifications"))]
+async fn send_notice(
+    _resources: &ServerContext,
+    audience: &NoticeAudience,
+    _week: IsoWeek,
+    _content: &WhatsNewContent,
+) -> NoticeReach {
+    audience_unreached(audience)
+}
+
+/// Everyone counted as skipped: no notification service took the notice.
+fn audience_unreached(audience: &NoticeAudience) -> NoticeReach {
+    let would = audience.reach();
+    NoticeReach {
         notified: 0,
-        skipped: 0,
-        email: None,
-    }))
+        skipped: would.notified + would.skipped,
+    }
 }
 
 /// `GET /admin/whats-new/posts`.
