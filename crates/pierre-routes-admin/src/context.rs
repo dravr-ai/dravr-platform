@@ -36,6 +36,7 @@ use pierre_groups::GroupService;
 use pierre_services::account_reset::AccountArchiveEraser;
 use pierre_services::coach_access::CoachAccessNotices;
 use pierre_services::live_activities::LiveActivityStore;
+use pierre_services::product_update_contacts::ProductUpdateContacts;
 use pierre_services::signed_in_session::SessionInstaller;
 use pierre_services::user_approval::UserApprovalNotifier;
 use pierre_services::user_removal::ProviderDisconnector;
@@ -132,6 +133,11 @@ pub struct AdminApiContext {
     /// composition root when Firebase is configured; `None` leaves it there
     /// and the delete reports so).
     pub firebase_identity: Option<Arc<FirebaseIdentityDeleter>>,
+    /// Each person's What's New contact at Resend, which a user delete
+    /// and an account reset both delete (carnet#2017; injected by
+    /// the composition root when the server sends What's New email; `None`
+    /// leaves them as they are).
+    pub product_update_contacts: Option<Arc<ProductUpdateContacts>>,
     /// The server's response cache, which a user delete evicts the deleted
     /// user's entries from (injected by the composition root; `None` leaves
     /// them to expire with their TTL, and the delete reports so).
@@ -202,6 +208,7 @@ impl fmt::Debug for AdminApiContext {
             .field("sign_in_links", &self.sign_in_links)
             .field("sign_in_limiter", &self.sign_in_limiter)
             .field("firebase_identity", &self.firebase_identity)
+            .field("product_update_contacts", &self.product_update_contacts)
             .field("cache", &self.cache)
             .field("harness_config_registry", &self.harness_config_registry)
             .field("prompt_registry", &self.prompt_registry)
@@ -336,6 +343,7 @@ impl AdminApiContext {
                 &RateLimitConfig::default(),
             )),
             firebase_identity: None,
+            product_update_contacts: None,
             cache: None,
             harness_config_registry: init.harness_config_registry,
             guardian_config_registry: init.guardian_config_registry,

@@ -27,11 +27,11 @@ export type NotificationCategoryColors = Record<NotificationCategory, string>;
 /**
  * Canonical category metadata for notification rendering.
  *
- * Notification categories (training/recovery/coach/achievement/system) are
- * their own taxonomy, not the four fitness pillars
+ * Notification categories (training/recovery/coach/achievement/system/
+ * product_updates) are their own taxonomy, not the four fitness pillars
  * (activity/nutrition/recovery/mobility) — `training` and `recovery` share a
- * name with a pillar but not a source: coach, achievement and system have no
- * pillar equivalent at all. These
+ * name with a pillar but not a source: coach, achievement, system and
+ * product_updates have no pillar equivalent at all. These
  * are this taxonomy's own swatches — not pulled from `PILLAR_COLORS`, and not
  * meant to be — but they follow its scheme-paired shape, for the reason that
  * shape exists.
@@ -46,6 +46,8 @@ export const NOTIFICATION_CATEGORY_META: Record<NotificationCategory, Notificati
   coach: { labelKey: 'notifPrefs.catCoach', iconName: 'message-circle' },
   achievement: { labelKey: 'notifPrefs.catAchievement', iconName: 'trophy' },
   system: { labelKey: 'notifPrefs.catSystem', iconName: 'settings' },
+  // What's new: a notice when a post is published (carnet#2016).
+  product_updates: { labelKey: 'notifPrefs.catProductUpdates', iconName: 'sparkles' },
 } as const;
 
 /**
@@ -70,6 +72,7 @@ export const NOTIFICATION_CATEGORY_COLORS: Record<ColorScheme, NotificationCateg
     coach: '#00241a',       // near-black forest green
     achievement: '#896429', // warm bronze
     system: '#5f6762',      // neutral grey
+    product_updates: '#255f4d', // sage forest, Dravr's own voice (6.88:1 on surface)
   },
   dark: {
     training: '#7fae9b',    // deep sage, lifted for dark surfaces
@@ -77,6 +80,7 @@ export const NOTIFICATION_CATEGORY_COLORS: Record<ColorScheme, NotificationCateg
     coach: '#5cc9a3',       // forest green, lifted
     achievement: '#d4a95e', // warm bronze, lifted
     system: '#a6aea8',      // neutral grey, lifted
+    product_updates: '#a3d0be', // sage forest, lifted (10.96:1 on surface)
   },
 } as const;
 
@@ -87,7 +91,33 @@ export const NOTIFICATION_CATEGORIES: readonly NotificationCategory[] = [
   'coach',
   'achievement',
   'system',
+  'product_updates',
 ] as const;
+
+/**
+ * The feature flag a category waits on, by the flag's storage string.
+ *
+ * What's new ships dark behind `whats_new` (carnet#2016): until an account has
+ * the flag, nothing is sent under `product_updates`, so a switch for it would
+ * govern notices that never come.
+ */
+const NOTIFICATION_CATEGORY_FLAG: Partial<Record<NotificationCategory, string>> = {
+  product_updates: 'whats_new',
+};
+
+/**
+ * Whether a surface offers this category to an account with these effective
+ * flags: always, unless the category waits on a flag the account does not
+ * have. A category this build has not heard of is offered, as the merge
+ * below appends it.
+ */
+export function isNotificationCategoryOffered(
+  category: string,
+  flags: Readonly<Record<string, boolean | undefined>>,
+): boolean {
+  const flag = NOTIFICATION_CATEGORY_FLAG[category as NotificationCategory];
+  return flag === undefined || flags[flag] === true;
+}
 
 /**
  * Categories no surface offers any more, which stored rows can still name.
@@ -242,6 +272,7 @@ export const NOTIFICATION_CATEGORY_BLURB_KEYS: Record<NotificationCategory, stri
   coach: 'notifPrefs.blurbCoach',
   achievement: 'notifPrefs.blurbAchievement',
   system: 'notifPrefs.blurbSystem',
+  product_updates: 'notifPrefs.blurbProductUpdates',
 };
 
 /**

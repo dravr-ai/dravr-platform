@@ -515,6 +515,17 @@ pub mod notification_localizer;
 /// per-session when a training session lands.
 pub mod notification_digest_scheduler;
 
+/// The in-app notice a published What's New post sends to every active
+/// person What's New is on for, once, never on a linked chat (carnet#2016).
+pub mod whats_new_notice;
+
+/// Each person's Resend contact, kept in line with their What's New email
+/// choice (carnet#2017).
+pub mod product_update_contacts;
+
+/// What's New by email: one Resend broadcast per segment (carnet#2017).
+pub mod whats_new_email;
+
 /// The usage-cap policy shared by chat turns and direct `/mcp` tool
 /// calls — one ladder, one tier resolution, one bypass rule.
 pub mod quota_policy;

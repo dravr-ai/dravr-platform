@@ -494,6 +494,7 @@ async fn a_suspended_account_or_a_deleted_accounts_address_cannot_redeem() {
         None,
         None,
         None,
+        None,
         &acting_on(
             repos,
             &AccountCaller::account_holder(deleted.id),
@@ -1294,6 +1295,7 @@ async fn a_code_at_a_deleted_accounts_address_waits_for_review_once_and_spends_n
     let deleted = account(&resources, "held@example.com").await;
     remove_user(
         repos,
+        None,
         None,
         None,
         None,

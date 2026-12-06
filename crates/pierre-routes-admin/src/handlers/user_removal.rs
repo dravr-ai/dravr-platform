@@ -56,6 +56,7 @@ use pierre_database::repositories::OnboardingResetScope;
 use pierre_services::account_reset::{self, AccountResetOutcome, OwnedGroups};
 use pierre_services::admin_ops::{self, AccountCaller, ActingOn, AdminStandingLost};
 use pierre_services::onboarding_reset::{self, OnboardingResetOutcome};
+use pierre_services::product_update_contacts::sync_contact_through;
 use pierre_services::user_removal::{
     self, HeldProvider, Interruption, ProviderDisconnection, UserRemoval,
 };
@@ -353,6 +354,7 @@ pub async fn handle_delete_user(
         &ctx.repos,
         ctx.provider_disconnector.as_deref(),
         ctx.firebase_identity.as_deref(),
+        ctx.product_update_contacts.as_deref(),
         ctx.cache.as_deref(),
         &acting,
     )
@@ -620,6 +622,14 @@ pub async fn handle_reset_user(
         }
         AccountResetOutcome::Reset(report) => report,
     };
+    // The reset wiped the What's New choice: the Resend contact follows it
+    // to unsubscribed (carnet#2017), best effort.
+    sync_contact_through(
+        ctx.product_update_contacts.as_deref(),
+        &ctx.repos,
+        user_uuid,
+    )
+    .await;
 
     info!(
         user_id = %user_uuid,

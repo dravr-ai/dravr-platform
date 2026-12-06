@@ -42,6 +42,7 @@ use pierre_email::ResendEmailService;
 use pierre_services::analytics::{analytics, cache_user_email, hash_id};
 use pierre_services::auth::AuthService;
 use pierre_services::link_token::{generate_link_token, split_link_token};
+use pierre_services::product_update_contacts::sync_reader_contact;
 use pierre_services::signup_policy::resolve_signup_policy;
 
 // ---------------------------------------------------------------------------
@@ -964,6 +965,9 @@ pub(crate) async fn handle_update_locale(
         .await?;
 
     info!(user_id = %user_id, locale = %locale, "User locale updated");
+    // A reader of What's New by email sits in their language's segment: the
+    // contact moves with the locale (carnet#2017).
+    sync_reader_contact(&resources.config, &resources.repos, user_id).await;
 
     Ok((
         StatusCode::OK,

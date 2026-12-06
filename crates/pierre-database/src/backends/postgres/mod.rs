@@ -151,6 +151,8 @@ pub mod playbooks;
 pub mod pre_approved_emails;
 /// Endurance `prescribed_workouts` audit-trail repository (Postgres)
 pub mod prescribed_workouts;
+/// Each person's What's New email choice and its consent receipts (Postgres)
+pub mod product_updates;
 /// Provider connections — the single source of truth for provider connectivity
 pub mod provider_connections;
 /// Provider data purge: disconnect and termination deletes (Postgres)
@@ -241,6 +243,8 @@ pub mod user_workout_preferences;
 pub mod weather_cache;
 /// dravr.ai docs sign-in link tokens (Postgres)
 pub mod website_sign_in_tokens;
+/// The published What's New posts (Postgres)
+pub mod whats_new_posts;
 /// The periodic-worker ledger, claimed in one statement so two instances tick once
 pub mod worker_runs;
 /// Endurance user-authored `workout_templates` repository (Postgres)

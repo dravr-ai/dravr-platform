@@ -58,6 +58,11 @@ pub enum FeatureKey {
     /// activity view, on web and mobile. Beta: disabled by default while the
     /// alpha cohort tries it; admins arm it per user.
     RouteKmMarkers,
+    /// What's New: the page of product updates, the ask on Home and the choice
+    /// in Settings for What's New by email, the sign-up box, and the in-app
+    /// notice when a post is published (carnet#2015, carnet#2016). Disabled by
+    /// default: it ships dark until the privacy policy names it.
+    WhatsNew,
     /// Credit Dravr in the name of a workout it writes to intervals.icu
     /// (" · Dravr" appended) for an athlete whose "Credit Dravr on my
     /// workouts" preference is on, and show that preference in Settings ›
@@ -74,6 +79,7 @@ impl FeatureKey {
         Self::PersonaNotificationPolicy,
         Self::ProviderExposureNotice,
         Self::RouteKmMarkers,
+        Self::WhatsNew,
         Self::DravrWorkoutCredit,
     ];
 
@@ -87,6 +93,7 @@ impl FeatureKey {
             Self::PersonaNotificationPolicy => "persona_notification_policy",
             Self::ProviderExposureNotice => "provider_exposure_notice",
             Self::RouteKmMarkers => "route_km_markers",
+            Self::WhatsNew => "whats_new",
             Self::DravrWorkoutCredit => "dravr_workout_credit",
         }
     }
@@ -101,6 +108,7 @@ impl FeatureKey {
             | Self::PersonaNotificationPolicy
             | Self::ProviderExposureNotice
             | Self::RouteKmMarkers
+            | Self::WhatsNew
             | Self::DravrWorkoutCredit => false,
         }
     }
@@ -123,6 +131,9 @@ impl FeatureKey {
             }
             Self::RouteKmMarkers => {
                 "Draw start, finish and distance markers on recorded run, trail run, walk and hike maps (Home's latest activity and the activity view)."
+            }
+            Self::WhatsNew => {
+                "Show What's New: the product-updates page, the email ask on Home and in Settings, the sign-up box, and the in-app notice when a post is published."
             }
             Self::DravrWorkoutCredit => {
                 "Append \" · Dravr\" to the names of workouts Dravr writes to intervals.icu for athletes who leave \"Credit Dravr on my workouts\" on, and show that switch in Settings › Connections."
@@ -160,6 +171,7 @@ impl FromStr for FeatureKey {
             "persona_notification_policy" => Ok(Self::PersonaNotificationPolicy),
             "provider_exposure_notice" => Ok(Self::ProviderExposureNotice),
             "route_km_markers" => Ok(Self::RouteKmMarkers),
+            "whats_new" => Ok(Self::WhatsNew),
             "dravr_workout_credit" => Ok(Self::DravrWorkoutCredit),
             other => Err(UnknownFeatureKey(other.to_owned())),
         }

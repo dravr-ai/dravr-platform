@@ -50,6 +50,7 @@ use pierre_core::errors::{AppError, AppResult, ErrorCode};
 use pierre_core::models::{normalize_email, User, UserReference, FEDERATED_ONLY_PASSWORD_HASH};
 use pierre_services::admin_ops::AccountCaller;
 use pierre_services::oauth_flow::OAuthService;
+use pierre_services::product_update_contacts::ProductUpdateContacts;
 use pierre_services::user_removal::{self, UserRemoval};
 
 use crate::password_attempts::meter_password_attempt;
@@ -250,11 +251,13 @@ pub(crate) async fn handle_delete_account(
 
     let oauth_service = OAuthService::new(resources.data.clone(), resources.config.clone());
     let firebase = FirebaseIdentityDeleter::from_config(&resources.config.firebase);
+    let contacts = ProductUpdateContacts::from_config(&resources.config);
     let holder = AccountCaller::account_holder(user_id);
     let outcome = user_removal::remove_user(
         &resources.repos,
         Some(&oauth_service),
         firebase.as_ref(),
+        contacts.as_ref(),
         Some(resources.cache.as_ref()),
         &holder.acting_on(user)?,
     )

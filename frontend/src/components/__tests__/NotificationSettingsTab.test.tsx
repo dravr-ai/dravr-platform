@@ -9,17 +9,22 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NOTIFICATION_CATEGORIES } from '@pierre/shared-constants';
+import { i18n } from '@pierre/i18n';
 import type { NotificationPreferenceItem } from '@pierre/shared-types';
 import NotificationSettingsTab from '../NotificationSettingsTab';
 import { ThemeProvider } from '../../hooks/useTheme';
 
 const getPreferences = vi.fn();
 const updatePreference = vi.fn();
+const getMyFeatures = vi.fn();
 
 vi.mock('../../services/api', () => ({
   notificationsApi: {
     getPreferences: (...args: unknown[]) => getPreferences(...args),
     updatePreference: (...args: unknown[]) => updatePreference(...args),
+  },
+  featureFlagsApi: {
+    getMyFeatures: () => getMyFeatures(),
   },
 }));
 
@@ -55,6 +60,8 @@ describe('NotificationSettingsTab', () => {
     getPreferences.mockReset();
     updatePreference.mockReset();
     updatePreference.mockResolvedValue(pref());
+    getMyFeatures.mockReset();
+    getMyFeatures.mockResolvedValue({ flags: {}, known: [] });
   });
 
   // Turns red if an account with no stored override renders nothing. The
@@ -67,12 +74,42 @@ describe('NotificationSettingsTab', () => {
     renderTab();
 
     await waitFor(() => expect(screen.getByTestId('notification-pref-training')).toBeTruthy());
-    for (const category of NOTIFICATION_CATEGORIES) {
+    // What's new waits on its flag, which this account does not have.
+    for (const category of NOTIFICATION_CATEGORIES.filter((c) => c !== 'product_updates')) {
       expect(screen.getByTestId(`notification-pref-${category}`)).toBeTruthy();
       expect(
         screen.getByTestId(`notification-pref-switch-${category}`).getAttribute('aria-checked'),
       ).toBe('true');
     }
+    expect(screen.queryByTestId('notification-pref-product_updates')).toBeNull();
+  });
+
+  // What's new ships dark (carnet#2016): its switch would govern notices that
+  // never come, until the account has the flag.
+  it('offers the What\'s new switch only to an account with the whats_new flag', async () => {
+    getMyFeatures.mockResolvedValue({ flags: { whats_new: true }, known: [] });
+    getPreferences.mockResolvedValue({ user_id: 'u1', tenant_id: 't1', preferences: [] });
+
+    renderTab();
+
+    const row = await screen.findByTestId('notification-pref-product_updates');
+    expect(row.textContent).toContain(i18n.t('notifPrefs.catProductUpdates'));
+    expect(
+      screen.getByTestId('notification-pref-switch-product_updates').getAttribute('aria-checked'),
+    ).toBe('true');
+  });
+
+  it('sends the What\'s new category when its switch is turned off', async () => {
+    getMyFeatures.mockResolvedValue({ flags: { whats_new: true }, known: [] });
+    getPreferences.mockResolvedValue({ user_id: 'u1', tenant_id: 't1', preferences: [] });
+    const user = userEvent.setup();
+
+    renderTab();
+
+    await user.click(await screen.findByTestId('notification-pref-switch-product_updates'));
+
+    await waitFor(() => expect(updatePreference).toHaveBeenCalledTimes(1));
+    expect(updatePreference.mock.calls[0][0]).toMatchObject({ category: 'product_updates', enabled: false });
   });
 
   // Turns red if the tab stops rendering the server's rows — the exact

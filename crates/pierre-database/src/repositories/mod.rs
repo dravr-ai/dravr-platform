@@ -220,6 +220,8 @@ pub mod playbooks;
 pub mod pre_approved_emails;
 /// `PrescribedWorkoutRepository`: the ledger of calendar entries Dravr wrote to a provider.
 pub mod prescribed_workouts;
+/// Repository trait, statements and shared body for each person's What's New email choice.
+pub mod product_updates;
 /// Shared statements, row decoder and body for provider connections and their reauth lifecycle.
 pub mod provider_connections;
 /// Deleting every row one provider contributed, per user on disconnect or platform-wide on termination.
@@ -342,6 +344,8 @@ pub mod uuid_columns;
 pub mod weather;
 /// Repository trait, statements and shared body for dravr.ai docs sign-in tokens.
 pub mod website_sign_in_tokens;
+/// Repository trait, statements and shared body for the published What's New posts.
+pub mod whats_new_posts;
 /// Repository trait for the periodic-worker ledger: last tick and current lease per worker.
 pub mod worker_runs;
 /// `WorkoutTemplateRepository`: user-authored Endurance workout templates.
@@ -463,6 +467,7 @@ pub use plan_change_events::{
 pub use platform_post_claims::{PlatformPostClaimRepository, UnpostedClaim};
 pub use playbooks::*;
 pub use prescribed_workouts::*;
+pub use product_updates::ProductUpdatesRepository;
 pub use provider_data::*;
 pub use provider_purge::ProviderPurge;
 pub use pushed_data::*;
@@ -534,6 +539,7 @@ pub use user_workout_preferences::{
 pub use users::*;
 pub use weather::*;
 pub use website_sign_in_tokens::WebsiteSignInTokenRepository;
+pub use whats_new_posts::{NewWhatsNewPost, WhatsNewPostsRepository};
 pub use worker_runs::*;
 pub use workout_templates::*;
 pub use workouts::*;

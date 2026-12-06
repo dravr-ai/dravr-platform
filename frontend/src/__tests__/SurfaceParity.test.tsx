@@ -37,6 +37,7 @@ const SERVED_BY: Record<string, string> = {
   chat: 'surface-chat',
   discover: 'surface-discover',
   notifications: 'surface-notifications',
+  'whats-new': 'surface-whats-new',
   usage: 'surface-usage',
   users: 'surface-users',
 };
@@ -60,6 +61,8 @@ vi.mock('../components/notifications/NotificationsPanel', () => ({
   default: () => <div data-testid="surface-notifications" />,
 }));
 vi.mock('../components/BillingPage', () => ({ default: () => <div data-testid="surface-usage" /> }));
+// What's new answers for its own flag (carnet#2016); here, only that the route reaches it.
+vi.mock('../components/whats-new/WhatsNewPage', () => ({ default: () => <div data-testid="surface-whats-new" /> }));
 vi.mock('../components/UserManagement', () => ({ default: () => <div data-testid="surface-users" /> }));
 
 // Usage is the registry's one build-gated row (on BILLING_ENABLED): the gate

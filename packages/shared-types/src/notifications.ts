@@ -9,7 +9,8 @@ export type NotificationCategory =
   | 'recovery'
   | 'coach'
   | 'achievement'
-  | 'system';
+  | 'system'
+  | 'product_updates';
 
 // ========== PREFERENCE TYPES ==========
 

@@ -45,6 +45,7 @@ const BLEED_ROUTES: ReadonlySet<string> = new Set([
   'notifications', // NotificationsPanel — sticky header over its own list scroller
   'coach-replies', // CoachReplies — TabHeader over its own reply scroller
   'settings', // SettingsShell — menu column beside the open section, own scrollers
+  'whats-new', // WhatsNewPage — its back header over its own reading-column scroller
 ]);
 
 /** The gutter the shell applies to a `padded` route. */

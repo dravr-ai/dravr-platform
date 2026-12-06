@@ -1238,6 +1238,7 @@ async fn a_deleted_account_is_erased_from_barrage() {
         None,
         None,
         None,
+        None,
         &acting_on(
             &resources.common.repos,
             &AccountCaller::account_holder(athlete.user_id),
@@ -1326,6 +1327,7 @@ async fn a_deleted_account_is_erased_where_imports_do_not_run() {
 
     let removal = remove_user(
         &resources.common.repos,
+        None,
         None,
         None,
         None,
@@ -1668,6 +1670,7 @@ async fn an_apple_sdnn_reading_keeps_its_own_series_and_goes_with_the_source() {
     );
     let removal = remove_user(
         repos,
+        None,
         None,
         None,
         None,

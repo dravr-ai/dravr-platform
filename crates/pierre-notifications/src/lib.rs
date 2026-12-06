@@ -767,7 +767,10 @@ impl NotificationService {
             });
         }
 
-        let chat = reach.chat && !posted_in_chat && fan_out == ChannelFanOut::ChannelSink;
+        let chat = reach.chat
+            && !posted_in_chat
+            && fan_out == ChannelFanOut::ChannelSink
+            && reaches_chats(request.category);
         let channels = match &self.channel_sink {
             Some(sink) if chat => sink.deliver(request).await,
             Some(_) | None => 0,
@@ -775,6 +778,16 @@ impl NotificationService {
 
         Ok(Delivery { outcome, channels })
     }
+}
+
+/// Whether a notification of `category` may reach a linked chat at all.
+///
+/// A product update never does (carnet#2016), whichever caller raised it and
+/// whatever the recipient's door says: `WhatsApp` and Messenger forbid
+/// promotion outside their 24-hour window, and the privacy policy promises
+/// product updates never come through a messaging app. It stays in the app.
+const fn reaches_chats(category: models::NotificationCategory) -> bool {
+    !matches!(category, models::NotificationCategory::ProductUpdates)
 }
 
 /// Convert a `CommereError` to an `AppError` with structured mapping
@@ -787,5 +800,31 @@ pub fn to_app_error(err: CommereError) -> AppError {
         }
         CommereError::Scheduling(msg) => AppError::invalid_input(msg),
         CommereError::NotFound { resource } => AppError::not_found(resource),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::models::NotificationCategory;
+    use super::reaches_chats;
+
+    #[test]
+    fn a_product_update_never_reaches_a_chat() {
+        assert!(
+            !reaches_chats(NotificationCategory::ProductUpdates),
+            "bug: a product update could reach a linked chat"
+        );
+    }
+
+    #[test]
+    fn every_other_category_still_reaches_chats() {
+        for category in NotificationCategory::all() {
+            if *category != NotificationCategory::ProductUpdates {
+                assert!(
+                    reaches_chats(*category),
+                    "bug: the product-update guard closed chats to {category:?}"
+                );
+            }
+        }
     }
 }

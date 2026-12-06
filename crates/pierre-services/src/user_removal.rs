@@ -64,6 +64,7 @@ use crate::admin_ops::{ActingOn, WithdrawnAdminCredentials};
 use crate::analytics::evict_user_email;
 use crate::firebase_identity_outbox;
 use crate::oauth_flow::OAuthService;
+use crate::product_update_contacts::ProductUpdateContacts;
 use crate::provider_revocation::{self, DisconnectReason, RevocationOutcome};
 
 /// How many blocking references a refusal names before summarising the rest.
@@ -488,6 +489,11 @@ pub fn providers_named(held: Vec<HeldProvider>, provider: &str) -> Vec<HeldProvi
 /// [`RemovalReport::firebase_identity`]. `firebase` is `None` when this server
 /// has no Firebase project configured; nothing is queued then.
 ///
+/// The account's What's New contact at Resend is deleted through
+/// `contacts` after the commit (carnet#2017), best effort: a failure is
+/// logged with the user id alone. `contacts` is `None` when this server sends
+/// no What's New email.
+///
 /// # Errors
 ///
 /// Returns a database error from the reads, an `InvalidInput` error for the
@@ -500,6 +506,7 @@ pub async fn remove_user(
     repos: &RepositoryRegistry,
     disconnector: Option<&dyn ProviderDisconnector>,
     firebase: Option<&FirebaseIdentityDeleter>,
+    contacts: Option<&ProductUpdateContacts>,
     cache: Option<&Cache>,
     acting: &ActingOn<'_>,
 ) -> AppResult<UserRemoval> {
@@ -522,6 +529,7 @@ pub async fn remove_user(
     if !blockers.is_empty() {
         return Ok(UserRemoval::Blocked(blockers));
     }
+    let email = user.as_ref().map(|user| user.email.clone());
     let firebase_uid = user.and_then(|user| user.firebase_uid);
     // The device logins the account approved, live or withdrawn: the delete
     // keeps their rows, and the receipt says so. Read here, where a failed
@@ -582,9 +590,11 @@ pub async fn remove_user(
 
     evict_after_commit(cache, user_id, &mut report.ledger).await;
     announce_disconnects(&report, user_id, actor);
-    if let Some(uid) = firebase_uid {
-        report.firebase_identity = delete_firebase_identity(repos, firebase, user_id, &uid).await;
-    }
+    let elsewhere = Elsewhere {
+        firebase_uid,
+        email,
+    };
+    forget_identities_elsewhere(repos, firebase, contacts, user_id, elsewhere, &mut report).await;
 
     info!(
         user_id = %user_id,
@@ -807,6 +817,36 @@ fn announce_disconnects(report: &RemovalReport, user_id: Uuid, actor: DeletionAc
             reason = reason.as_str(),
             "user disconnected fitness provider"
         );
+    }
+}
+
+/// Where the deleted account is still known outside this database.
+struct Elsewhere {
+    /// Its Firebase identity, when it signed in with one.
+    firebase_uid: Option<String>,
+    /// Its address, which names its What's New contact at Resend.
+    email: Option<String>,
+}
+
+/// Delete the just-deleted account's identities outside this database: its
+/// Firebase identity, reported in `report`, and its What's New contact at
+/// Resend (carnet#2017), best effort and logged with the user id alone.
+async fn forget_identities_elsewhere(
+    repos: &RepositoryRegistry,
+    firebase: Option<&FirebaseIdentityDeleter>,
+    contacts: Option<&ProductUpdateContacts>,
+    user_id: Uuid,
+    elsewhere: Elsewhere,
+    report: &mut RemovalReport,
+) {
+    if let Some(uid) = elsewhere.firebase_uid {
+        report.firebase_identity = delete_firebase_identity(repos, firebase, user_id, &uid).await;
+    }
+    let (Some(contacts), Some(email)) = (contacts, elsewhere.email) else {
+        return;
+    };
+    if let Err(e) = contacts.forget(&email).await {
+        warn!(user_id = %user_id, error = %e, "Account deleted; its What's New contact is still held at Resend");
     }
 }
 

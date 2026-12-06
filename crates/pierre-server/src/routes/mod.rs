@@ -208,6 +208,8 @@ pub mod request_support;
 /// The transport each HTTP request is served over, declared from its
 /// credential before any route runs (carnet#724).
 pub mod request_transport;
+/// Resend's webhook: an unsubscribe through a What's New email turns it off (carnet#2017).
+mod resend_webhook;
 /// The subscription check and per-owner debounce a Strava push event passes.
 #[cfg(feature = "health-sync")]
 pub mod strava_webhook_gate;
@@ -219,3 +221,5 @@ pub mod wahoo_webhook;
 /// Provider-pushed health-data webhook routes (WHOOP, Garmin, Oura).
 #[cfg(feature = "health-sync")]
 pub mod webhooks;
+/// What's New: a person's email choice, the posts in their language, and the admin publish (carnet#2015, carnet#2016).
+pub mod whats_new;

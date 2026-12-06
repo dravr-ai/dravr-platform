@@ -17,6 +17,8 @@ export const FEATURE_KEYS = {
   apiTokens: 'api_tokens',
   billingHeader: 'billing_header',
   routeKmMarkers: 'route_km_markers',
+  /** What's new: Home's question, the page, the Settings choice (carnet#2016). Ships dark. */
+  whatsNew: 'whats_new',
   dravrWorkoutCredit: 'dravr_workout_credit',
 } as const;
 
@@ -32,6 +34,7 @@ export const FALLBACK_FEATURE_FLAGS: FeatureFlagMap = {
   [FEATURE_KEYS.apiTokens]: false,
   [FEATURE_KEYS.billingHeader]: false,
   [FEATURE_KEYS.routeKmMarkers]: false,
+  [FEATURE_KEYS.whatsNew]: false,
   [FEATURE_KEYS.dravrWorkoutCredit]: false,
 };
 

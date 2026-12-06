@@ -936,6 +936,19 @@ fn refuse_what_leaves_the_machine(config: &mut ServerConfig) {
     refuse_unnamed_provider_endpoints(config);
     refuse_real_weather_origin(config);
     refuse_real_overpass_origin(config);
+    refuse_real_resend(config);
+}
+
+/// Take the Resend key out of `config` unless the test aimed What's New's
+/// Resend calls at a loopback stand-in (carnet#2017), which sends with it.
+/// Where the key stays, the transactional sender goes: that email service
+/// would send to the host fixed inside dravr-tronc, and needs both.
+fn refuse_real_resend(config: &mut ServerConfig) {
+    let origin = &config.product_updates_email.resend_api_origin;
+    if !origin.is_empty() && !leaves_the_machine(origin) {
+        config.resend_from_email = None;
+        return;
+    }
     config.resend_api_key = None;
 }
 

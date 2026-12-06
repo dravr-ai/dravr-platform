@@ -57,6 +57,8 @@ pub mod mcp;
 pub mod network;
 /// The nutrition admin parameters (`nutrition.*`) and the athlete protein override reader
 pub mod nutrition_params;
+/// What's New by email: sender, segments and mailing address (carnet#2017)
+pub mod product_updates_email;
 /// The typed value a configuration parameter takes
 pub mod runtime;
 /// The per-athlete session-read caps as admin parameters (`sciotte_reads.*`)

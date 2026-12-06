@@ -37,6 +37,7 @@ describe('createFeatureFlagsHook', () => {
       api_tokens: false,
       billing_header: false,
       route_km_markers: false,
+      whats_new: false,
       dravr_workout_credit: false,
     });
   });
@@ -91,6 +92,7 @@ describe('createFeatureFlagsHook', () => {
       api_tokens: false,
       billing_header: false,
       route_km_markers: false,
+      whats_new: false,
       dravr_workout_credit: false,
     });
   });

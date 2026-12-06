@@ -1078,6 +1078,8 @@ mod week_compliance_rail_test;
 mod week_readiness_rail_test;
 mod welcome_postback_test;
 mod wellness_read_chokepoint_test;
+mod whats_new;
+mod whats_new_email;
 mod whatsapp_delivery_status_test;
 mod whatsapp_sender_identity_test;
 mod whoop_own_app_connect_test;

@@ -430,6 +430,7 @@ async fn a_deletion_appends_a_receipt_chained_to_the_one_before() {
             Some(&ConfirmsRevocation),
             None,
             None,
+            None,
             &acting_on(repos, &AccountCaller::account_holder(first), first).await,
         )
         .await
@@ -438,6 +439,7 @@ async fn a_deletion_appends_a_receipt_chained_to_the_one_before() {
     let second_report = removed(
         remove_user(
             repos,
+            None,
             None,
             None,
             None,
@@ -553,6 +555,7 @@ async fn a_tampered_receipt_is_named_as_the_first_broken_link() {
                 None,
                 None,
                 None,
+                None,
                 &acting_on(repos, &AccountCaller::account_holder(user_id), user_id).await,
             )
             .await
@@ -616,6 +619,7 @@ async fn cache_entries_and_the_cached_email_are_gone_after_the_deletion() {
             repos,
             None,
             None,
+            None,
             Some(cache.as_ref()),
             &acting_on(repos, &AccountCaller::host_cli(None), user_id).await,
         )
@@ -649,6 +653,7 @@ async fn a_webhook_for_a_tombstoned_provider_account_is_dropped_until_cleared() 
         remove_user(
             repos,
             Some(&ConfirmsRevocation),
+            None,
             None,
             None,
             &acting_on(repos, &AccountCaller::account_holder(deleted), deleted).await,
@@ -697,6 +702,7 @@ async fn a_deleted_email_is_not_auto_approved_until_its_holder_clears_it() {
             None,
             None,
             None,
+            None,
             &acting_on(repos, &AccountCaller::account_holder(deleted), deleted).await,
         )
         .await
@@ -718,6 +724,7 @@ async fn a_deleted_email_is_not_auto_approved_until_its_holder_clears_it() {
     let registered = auth
         .self_register(RegisterRequest {
             analytics_consent: None,
+            product_updates_email: None,
             email: email.clone(),
             password: SecretString::from("CorrectHorse-482"),
             display_name: None,
@@ -891,6 +898,7 @@ async fn a_tombstone_is_keyed_and_a_legacy_unkeyed_one_still_refuses() {
             Some(&ConfirmsRevocation),
             None,
             None,
+            None,
             &acting_on(repos, &AccountCaller::account_holder(deleted), deleted).await,
         )
         .await
@@ -960,6 +968,7 @@ async fn a_checkpoint_anchors_the_receipt_chain_head() {
         removed(
             remove_user(
                 repos,
+                None,
                 None,
                 None,
                 None,
@@ -1122,6 +1131,7 @@ async fn the_well_known_documents_publish_a_checkpoint_its_key_verifies() {
     removed(
         remove_user(
             repos,
+            None,
             None,
             None,
             None,
@@ -1355,6 +1365,7 @@ async fn a_failed_anchor_write_is_repaired_on_the_next_tick() {
     removed(
         remove_user(
             repos,
+            None,
             None,
             None,
             None,

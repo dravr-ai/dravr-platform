@@ -41,6 +41,8 @@ pub use crate::chat_tools::ChatToolSettings;
 pub use crate::coach_home::CoachHomeConfig;
 // Inbound webhook secrets
 pub use crate::webhooks::WebhookSecrets;
+
+pub use crate::product_updates_email::ProductUpdatesEmailConfig;
 // Messaging channel credentials
 pub use crate::channels::ChannelCredentials;
 // Logging
@@ -142,6 +144,8 @@ pub struct ServerConfig {
     pub resend_api_key: Option<SecretString>,
     /// Sender email address for Resend (e.g., "Dravr <no-reply@dravr.ai>")
     pub resend_from_email: Option<String>,
+    /// What's New by email: its sender, segments and mailing address
+    pub product_updates_email: ProductUpdatesEmailConfig,
     /// The LLM provider chain (`PIERRE_LLM_CHAIN`), read once here at boot.
     ///
     /// Everything that needs the chain — the provider build, the model a turn
@@ -238,6 +242,7 @@ impl Default for ServerConfig {
             monitoring: MonitoringConfig::default(),
             resend_api_key: None,
             resend_from_email: None,
+            product_updates_email: ProductUpdatesEmailConfig::default(),
             llm_chain: LlmChain::default(),
             timeouts: ServerTimeouts::default(),
             chat_tools: ChatToolSettings::default(),
@@ -307,6 +312,7 @@ impl ServerConfig {
             monitoring: MonitoringConfig::from_env(),
             resend_api_key: env::var("RESEND_API_KEY").ok().map(SecretString::from),
             resend_from_email: env::var("RESEND_FROM_EMAIL").ok(),
+            product_updates_email: ProductUpdatesEmailConfig::from_env(),
             llm_chain: LlmChain::from_env(),
             timeouts: ServerTimeouts::from_env(),
             chat_tools: ChatToolSettings::from_env(),
@@ -469,6 +475,21 @@ impl ServerConfig {
         self.app_behavior.ci_mode
     }
 
+    /// The Resend API key mail goes out with: `None` when it is unset or
+    /// blank, or in CI mode, for the reason
+    /// [`Self::outbound_email_credentials`] gives. What's New by email
+    /// (carnet#2017) sends with it under its own sender.
+    #[must_use]
+    pub fn resend_sending_key(&self) -> Option<&str> {
+        if self.is_ci_mode() {
+            return None;
+        }
+        self.resend_api_key
+            .as_ref()
+            .map(ExposeSecret::expose_secret)
+            .filter(|s| !s.is_empty())
+    }
+
     /// Resolve the credentials for the outbound transactional email service.
     ///
     /// Returns `Some((api_key, from_email))` only when both Resend values are
@@ -485,14 +506,7 @@ impl ServerConfig {
     /// service that 401s on every send.
     #[must_use]
     pub fn outbound_email_credentials(&self) -> Option<(&str, &str)> {
-        if self.is_ci_mode() {
-            return None;
-        }
-        let api_key = self
-            .resend_api_key
-            .as_ref()
-            .map(ExposeSecret::expose_secret)
-            .filter(|s| !s.is_empty())?;
+        let api_key = self.resend_sending_key()?;
         let from_email = self
             .resend_from_email
             .as_deref()

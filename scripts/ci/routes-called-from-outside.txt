@@ -41,6 +41,7 @@
 /webhooks/wahoo/workouts                    Wahoo: workout events, as configured in its developer portal
 /webhooks/garmin/{token}/{summary_type}     Garmin: its push URL, one per summary type
 /webhooks/contremaitre                      GitHub: push events of the dravr-contremaitre repository
+/webhooks/resend                            Resend: Svix-signed contact events (an unsubscribe from a What's New email)
 /webhooks/{provider}                        The billing provider (Stripe): signed subscription events
 /api/messaging/webhook/{channel}            Messaging platforms (Slack, Discord, WhatsApp, Telegram, Messenger): inbound events
 /api/ops/slack/actions                      Slack: interactive actions (buttons, command postbacks)

@@ -970,6 +970,7 @@ async fn create_chat_originated_user(
             display_name: None,
             // Asked in the conversation once the account is linked.
             analytics_consent: None,
+            product_updates_email: None,
         })
         .await
         .map_err(|e| {

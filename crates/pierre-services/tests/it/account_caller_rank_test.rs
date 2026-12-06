@@ -161,7 +161,8 @@ impl Write {
                 OnboardingResetOutcome::Reset(_)
             ),
             Self::Remove => matches!(
-                user_removal::remove_user(repos, Some(chokepoint), None, None, acting).await?,
+                user_removal::remove_user(repos, Some(chokepoint), None, None, None, acting)
+                    .await?,
                 UserRemoval::Removed(_)
             ),
         })

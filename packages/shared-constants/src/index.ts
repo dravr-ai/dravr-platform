@@ -80,6 +80,7 @@ export {
   notificationPreferenceUpdate,
   formatNotificationTime,
   formatCollapsedCount,
+  isNotificationCategoryOffered,
 } from './notifications';
 
 export type { NotificationCategoryColors, NotificationCategoryMeta } from './notifications';
@@ -120,10 +121,23 @@ export {
   HELP_URL,
   LEGAL_URL,
   ANALYTICS_POLICY_URL,
+  productUpdatesPolicyUrl,
   SITE_URL,
   APP_VERSION,
 } from './surfaces';
 export type { SettingsPane, SettingsPaneId, SettingsSectionId } from './surfaces';
+
+// What's new: how a post is read on screen (carnet#2016)
+export {
+  WHATS_NEW_SURFACE_LABEL_KEY,
+  PRODUCT_UPDATES_FREQUENCY_CHOICES,
+  WHATS_NEW_PAGE_SIZE,
+  whatsNewWeekNumber,
+  whatsNewWeekDays,
+  whatsNewSections,
+  whatsNewCtaRoute,
+} from './whats-new';
+export type { WhatsNewSections } from './whats-new';
 
 // Generated from the server's own capability table: what each chat surface
 // renders, and the notification screen vocabulary. Never hand-edited —

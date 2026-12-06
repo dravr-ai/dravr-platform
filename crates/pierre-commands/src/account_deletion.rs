@@ -39,6 +39,7 @@ use pierre_core::errors::AppError;
 use pierre_core::models::{normalize_email, UserReference, UserReferenceKind};
 use pierre_services::admin_ops::AccountCaller;
 use pierre_services::oauth_flow::OAuthService;
+use pierre_services::product_update_contacts::ProductUpdateContacts;
 use pierre_services::user_removal::{self, UserRemoval};
 use std::collections::BTreeSet;
 use tracing::{info, warn};
@@ -151,12 +152,14 @@ impl CommandHandler for DeleteAccountHandler {
         let runtime = &ctx.tool_runtime;
         let disconnector = OAuthService::new(runtime.data(), runtime.config().clone());
         let firebase = FirebaseIdentityDeleter::from_config(&runtime.config().firebase);
+        let contacts = ProductUpdateContacts::from_config(runtime.config());
         let user_id = user.id;
         let holder = AccountCaller::account_holder_on_messaging(user_id);
         let outcome = user_removal::remove_user(
             repos,
             Some(&disconnector),
             firebase.as_ref(),
+            contacts.as_ref(),
             Some(runtime.data().cache().as_ref()),
             &holder.acting_on(user)?,
         )

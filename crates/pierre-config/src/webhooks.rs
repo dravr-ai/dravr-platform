@@ -1,5 +1,5 @@
 // ABOUTME: The secrets inbound provider and messaging webhooks are verified against, read once at startup
-// ABOUTME: Strava, Wahoo, Garmin and WHOOP webhook secrets, and Slack's signing secret, bot token and allowed bots
+// ABOUTME: Strava, Wahoo, Garmin, WHOOP and Resend webhook secrets, and Slack's signing secret, bot token and allowed bots
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -55,6 +55,11 @@ pub struct WebhookSecrets {
     /// integration bots; never the workspace's own Pierre bot). Empty when
     /// unset.
     pub slack_allowed_bot_ids: Vec<String>,
+    /// `RESEND_WEBHOOK_SECRET`: the `whsec_` signing secret Resend's webhooks
+    /// are verified against: an unsubscribe through a What's New email's link
+    /// (carnet#2017).
+    #[serde(skip)]
+    pub resend_secret: Option<SecretString>,
 }
 
 impl WebhookSecrets {
@@ -73,6 +78,7 @@ impl WebhookSecrets {
             slack_bot_token: configured_secret("SLACK_BOT_TOKEN").map(SecretString::from),
             slack_allowed_bot_ids: env::var("SLACK_ALLOWED_BOT_IDS")
                 .map_or_default(|raw| parse_allowed_bot_ids(&raw)),
+            resend_secret: configured_secret("RESEND_WEBHOOK_SECRET").map(SecretString::from),
         }
     }
 }

@@ -1598,8 +1598,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-commere"
-version = "0.14.0"
-source = "git+https://github.com/dravr-ai/dravr-commere.git?tag=v0.14.0#4703474e3789543aedc6d62c8ca37f8352f11c6c"
+version = "0.14.1"
+source = "git+https://github.com/dravr-ai/dravr-commere.git?tag=v0.14.1#8895987919dc23bf3bf53b55c785b1a33c109dac"
 dependencies = [
  "async-trait",
  "croner",
@@ -4268,6 +4268,7 @@ dependencies = [
  "pierre-core",
  "reqwest",
  "tracing",
+ "urlencoding",
 ]
 
 [[package]]

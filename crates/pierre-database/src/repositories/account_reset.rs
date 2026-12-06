@@ -271,6 +271,7 @@ account_reset_tables!(
     "user_configurations",
     "user_unit_preferences",
     "user_home_preferences",
+    "product_update_preferences",
     "user_workout_preferences",
     "user_check_in_preferences",
     "check_in_answers",
@@ -364,6 +365,8 @@ pub const RESET_KEEP: &[(&str, &str)] = &[
     ("user_llm_credentials", "bring-your-own LLM credentials: account configuration"),
     ("user_llm_credentials_audit", "the audit trail of those credentials"),
     ("provider_consent_events", "the append-only history of the account's answers to provider notices, which a provider may audit (carnet#1157); the reset clears the standing answers in provider_terms_consents and appends a withdrawal here for each one it cleared"),
+    ("product_update_consent_events", "the append-only receipts of each change to the What's New email choice, with how, where and under which wording it was given (carnet#2015): the proof of consent the anti-spam law asks for; the reset wipes the choice and appends an off receipt here first for one that was not off"),
+    ("whats_new_posts", "product-wide What's New posts, the same for every reader: published_by is the admin who published one (attribution)"),
     ("routine_consent_events", "the append-only receipts of each grant and withdrawal of the unusual-break routine, with the card text the athlete confirmed (carnet#1793, carnet#1797): proof that what was read between two dates was consented to; the reset wipes the routine and appends a withdrawal here first for one that was on"),
     ("user_oauth_app_credentials", "the account's own provider OAuth app configuration, not provider data"),
     ("user_oauth_tokens", "cleared only by the disconnect chokepoint, which ran first for every provider this build can revoke and proved its rows gone; what remains belongs to a provider this build cannot revoke, kept and reported so its grant is not orphaned at the provider"),
@@ -531,6 +534,30 @@ pub(crate) const RESET_RECORDS_ROUTINE_WITHDRAWALS_SQL: &str = r"
         SELECT tenant_id, owner_user_id, 'break_baseline', 'withdrawn', 'account_reset', $2
         FROM routines
         WHERE CAST(owner_user_id AS TEXT) = $1 AND kind = 'baseline_nudge' AND state = 'active'
+        ";
+
+/// Append an `off` receipt to the account's What's New consent history when
+/// the reset is about to wipe a choice that sends email (carnet#2015).
+///
+/// `$2` is now, `$3` the source (`account_reset`) and `$4` the surface
+/// (`server`). The receipt names the tenant of the account's latest one: a
+/// choice that sends email always has one, written with it. The receipts the
+/// reset keeps ([`RESET_KEEP`]) then end on what stands.
+///
+/// It reads `product_update_consent_events` by `user_id` alone, across
+/// tenants, by decision (Phil, 2026-12-06): the email choice belongs to the
+/// person, not to a tenant, so every receipt of that person counts, and the
+/// receipt's `tenant_id` only records where the choice was made. `user_id` is
+/// the narrower key.
+pub(crate) const RESET_RECORDS_PRODUCT_UPDATE_WITHDRAWALS_SQL: &str = r"
+        INSERT INTO product_update_consent_events (tenant_id, user_id, email_frequency, source,
+                                                   surface, occurred_at)
+        SELECT e.tenant_id, e.user_id, 'off', $3, $4, $2
+        FROM product_update_preferences p
+        JOIN product_update_consent_events e ON e.user_id = p.user_id
+        WHERE CAST(p.user_id AS TEXT) = $1 AND p.email_frequency <> 'off'
+          AND e.id = (SELECT MAX(l.id) FROM product_update_consent_events l
+                      WHERE l.user_id = p.user_id)
         ";
 
 /// Now, in epoch milliseconds: the stamp of the withdrawals a reset records.
@@ -708,6 +735,14 @@ macro_rules! impl_account_reset_repository {
                 sqlx::query(RESET_RECORDS_ROUTINE_WITHDRAWALS_SQL)
                     .bind(&owner)
                     .bind($crate::repositories::account_reset::reset_stamp())
+                    .execute(guard.executor()?)
+                    .await
+                    .map_err(|e| reset_error(user_id, &e))?;
+                sqlx::query(RESET_RECORDS_PRODUCT_UPDATE_WITHDRAWALS_SQL)
+                    .bind(&owner)
+                    .bind(Timestamp::now())
+                    .bind(ProductUpdateConsentSource::AccountReset.as_str())
+                    .bind(ProductUpdateSurface::Server.as_str())
                     .execute(guard.executor()?)
                     .await
                     .map_err(|e| reset_error(user_id, &e))?;

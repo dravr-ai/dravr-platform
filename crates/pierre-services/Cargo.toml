@@ -92,7 +92,7 @@ async-trait = "0.1"
 base64 = "0.22"
 bcrypt = "0.16"
 # `geo`: the great-circle distance own loops and place lookups measure with.
-dravr-tronc = { workspace = true, features = ["zones", "schemars1", "geo"] }
+dravr-tronc = { workspace = true, features = ["zones", "schemars1", "geo", "notifications"] }
 dashmap = "6.1"
 futures-util = "0.3"
 hex = "0.4"

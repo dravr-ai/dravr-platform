@@ -12,6 +12,8 @@
 
 /// HTML email templates for transactional and lifecycle emails
 pub mod templates;
+/// The What's New email: design B as table HTML and plain text (carnet#2017).
+pub mod whats_new;
 
 use dravr_tronc::notifications::{ResendBody, ResendClient, ResendEmail};
 use pierre_core::errors::{AppError, AppResult};

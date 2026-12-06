@@ -128,6 +128,13 @@ export interface RegisterCredentials extends SignupAttribution {
    */
   analytics_consent?: boolean;
   /**
+   * The answer to the form's What's new opt-in, sent only when the form
+   * showed the box: its presence tells the server not to ask again in the
+   * app, and `true` starts the weekly email with a `signup` consent event
+   * (carnet#2015). Its own unticked box, like the analytics one.
+   */
+  product_updates_email?: boolean;
+  /**
    * Asks for an authorization code when the account is active at once, so
    * the athlete is signed straight in. Prepared fresh for every submit by
    * `prepareRegistrationSignIn`.

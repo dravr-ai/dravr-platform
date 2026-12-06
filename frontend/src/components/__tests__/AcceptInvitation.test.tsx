@@ -68,6 +68,8 @@ describe('AcceptInvitation', () => {
         'StrongPass1',
         'Coach Phil',
         false,
+        // The What's new opt-in is not shown in this build, so none is sent.
+        undefined,
       ),
     );
     expect(await screen.findByRole('heading', { name: 'Account created' })).toBeTruthy();
@@ -97,6 +99,7 @@ describe('AcceptInvitation', () => {
         'StrongPass1',
         undefined,
         false,
+        undefined,
       ),
     );
   });
@@ -121,6 +124,7 @@ describe('AcceptInvitation', () => {
         'StrongPass1',
         undefined,
         true,
+        undefined,
       ),
     );
   });

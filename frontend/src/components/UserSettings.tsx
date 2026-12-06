@@ -50,6 +50,7 @@ import GearSettings from './settings/GearSettings';
 import PhysiologySettings from './settings/PhysiologySettings';
 import MessagingSettingsTab from './MessagingSettingsTab';
 import NotificationSettingsTab from './NotificationSettingsTab';
+import ProductUpdatesEmailSettings from './settings/ProductUpdatesEmailSettings';
 import PrivacySettingsTab from './PrivacySettingsTab';
 import MemoryPanel from './memory/MemoryPanel';
 import { PROVIDER_BRAND } from '@pierre/shared-constants';
@@ -1087,11 +1088,13 @@ Authorization: Bearer <your-token-here>`}
         {activeTab === 'messaging' && <MessagingSettingsTab />}
 
         {/* Routines first: what Dravr sends on its own, then the quiet hours
-            and limits every notification — a routine's post included — keeps. */}
+            and limits every notification — a routine's post included — keeps,
+            then What's new by email, which is mail rather than a notice. */}
         {activeTab === 'notifications' && (
           <>
             <RoutinesSettings />
             <NotificationSettingsTab />
+            <ProductUpdatesEmailSettings />
           </>
         )}
 
@@ -1111,6 +1114,24 @@ Authorization: Bearer <your-token-here>`}
             <div>
               {settingsPaneSections('about').map((section) => {
                 switch (section) {
+                  case 'whats-new':
+                    // The What's new page, for an account with the flag; the
+                    // Dashboard follows the hash like any other link.
+                    return featureFlags[FEATURE_KEYS.whatsNew] ? (
+                      <a
+                        key={section}
+                        data-testid="about-section-whats-new"
+                        href="#whats-new"
+                        className="group flex items-center gap-3 border-t ghost-border-faint py-3 first:border-t-0 transition-colors hover:text-primary"
+                      >
+                        <div className="flex-1">
+                          <p className="text-on-surface font-medium">{t('whatsNew.settings.aboutLink')}</p>
+                        </div>
+                        <svg aria-hidden="true" className="w-5 h-5 text-outline group-hover:text-on-surface transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                        </svg>
+                      </a>
+                    ) : null;
                   case 'version':
                     return (
                       <div

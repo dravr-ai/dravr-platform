@@ -78,6 +78,7 @@ vi.mock('../../hooks/useFeatureFlags', () => ({
   FEATURE_KEYS: {
     apiTokens: 'api_tokens',
     billingHeader: 'billing_header',
+    whatsNew: 'whats_new',
     dravrWorkoutCredit: 'dravr_workout_credit',
   },
 }));
@@ -475,6 +476,37 @@ describe('UserSettings Component', () => {
       expect(screen.queryByTestId('about-section-coach-model')).not.toBeInTheDocument();
       expect(screen.queryByText(/claude-sonnet-5/)).not.toBeInTheDocument();
       expect(screen.queryByLabelText('API Key')).not.toBeInTheDocument();
+    });
+
+    // What's new leads About for an account with its flag (carnet#2016), as a
+    // hash link the Dashboard follows to the page.
+    it('links the What\'s new page first, only for an account with the whats_new flag', async () => {
+      const user = userEvent.setup();
+      featureFlags.current = { ...DEFAULT_FLAGS, whats_new: true };
+      try {
+        await act(async () => {
+          renderUserSettings();
+        });
+        await user.click(screen.getByText('About'));
+
+        const link = await screen.findByTestId('about-section-whats-new');
+        expect(link).toHaveAttribute('href', '#whats-new');
+        expect(link.textContent).toContain(i18n.t('whatsNew.settings.aboutLink'));
+        expect(link.compareDocumentPosition(screen.getByTestId('about-section-version')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      } finally {
+        featureFlags.current = DEFAULT_FLAGS;
+      }
+    });
+
+    it('has no What\'s new row without the flag', async () => {
+      const user = userEvent.setup();
+      await act(async () => {
+        renderUserSettings();
+      });
+      await user.click(screen.getByText('About'));
+
+      await screen.findByTestId('about-section-version');
+      expect(screen.queryByTestId('about-section-whats-new')).toBeNull();
     });
 
     it('sends help and legal to a page that answers', async () => {

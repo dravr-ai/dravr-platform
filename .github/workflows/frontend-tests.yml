@@ -8,6 +8,8 @@ on:
       - 'packages/**'
       # The sign-in extension: its own bun tests, and the e2e that loads it.
       - 'extensions/**'
+      # The What's New collector and publish scripts and their bun tests.
+      - 'scripts/whats-new/**'
       - 'bun.lock'
       - 'crates/pierre-routes-auth/src/**'
       # The hosted sign-in pages' scripts run in src/__tests__/hostedLoginCodeStep.test.ts.
@@ -32,6 +34,8 @@ on:
       - 'packages/**'
       # The sign-in extension: its own bun tests, and the e2e that loads it.
       - 'extensions/**'
+      # The What's New collector and publish scripts and their bun tests.
+      - 'scripts/whats-new/**'
       - 'bun.lock'
       - 'crates/pierre-routes-auth/src/**'
       # The hosted sign-in pages' scripts run in src/__tests__/hostedLoginCodeStep.test.ts.
@@ -145,6 +149,17 @@ jobs:
             exit 1
           fi
           bun test extensions/dravr-signin
+
+      - name: Test the What's New collector and publish scripts
+        run: |
+          # The same guard as above: a selection that lost its suite must never report green.
+          WHATS_NEW_TEST_FILES=$(find scripts/whats-new -maxdepth 1 -name '*.test.ts' | wc -l | tr -d ' ')
+          echo "What's New script test files: $WHATS_NEW_TEST_FILES"
+          if [ "$WHATS_NEW_TEST_FILES" -lt 1 ]; then
+            echo "Expected the scripts/whats-new test file (whats-new.test.ts)."
+            exit 1
+          fi
+          bun test scripts/whats-new
 
   frontend-tests:
     name: Frontend Test Suite

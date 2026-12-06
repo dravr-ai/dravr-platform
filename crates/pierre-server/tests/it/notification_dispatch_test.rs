@@ -1559,12 +1559,19 @@ mod dispatch_tests {
     }
 
     /// The wire spelling of every category dravr-commere's enum parses, in its
-    /// own order, all five offered by the clients (`NOTIFICATION_CATEGORIES` in
+    /// own order, all six offered by the clients (`NOTIFICATION_CATEGORIES` in
     /// `@pierre/shared-constants`, asserted by `categories.test.ts` on web and on
     /// mobile). `ai` and `reminders` left commere in 0.8.0 (carnet#1436), after
-    /// migration 20261106140000 deleted every row that named them.
-    const CATEGORY_WIRE_STRINGS: [&str; 5] =
-        ["training", "recovery", "coach", "achievement", "system"];
+    /// migration 20261106140000 deleted every row that named them;
+    /// `product_updates`, What's New's notice, arrived in 0.14.1 (carnet#2016).
+    const CATEGORY_WIRE_STRINGS: [&str; 6] = [
+        "training",
+        "recovery",
+        "coach",
+        "achievement",
+        "system",
+        "product_updates",
+    ];
 
     // Every category serializes to its snake_case wire string and comes back
     // from it — through serde and through `from_str_opt` alike — while the

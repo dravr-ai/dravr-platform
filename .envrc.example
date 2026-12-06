@@ -267,6 +267,26 @@ export GARMIN_REDIRECT_URI=http://localhost:8081/api/oauth/callback/garmin
 # export OAUTH2_SATELLITE_RESOURCES="http://127.0.0.1:3200/mcp"
 
 # ============================================================================
+# WHAT'S NEW BY EMAIL (RESEND, carnet#2017)
+# ============================================================================
+# All optional. A publish with send_email needs RESEND_API_KEY,
+# RESEND_PRODUCT_UPDATES_FROM, RESEND_PRODUCT_UPDATES_SEGMENTS,
+# PRODUCT_UPDATES_MAILING_ADDRESS and FRONTEND_URL (the email's links), and
+# answers 400 naming what is missing; contacts sync once the key and the
+# segments are set. Everything else runs as before. CI mode sends nothing.
+# SEGMENTS maps each segment key to its Resend segment id. The mailing address
+# is the footer's postal address (CASL) and has no default.
+# RESEND_WEBHOOK_SECRET is the whsec_… signing secret of the Resend webhook
+# sent to the public host's /webhooks/resend (event contact.updated); unset,
+# every delivery is refused with 401.
+# export RESEND_API_KEY="re_..."
+# export RESEND_PRODUCT_UPDATES_FROM="Dravr <news@dravr.ai>"
+# export RESEND_PRODUCT_UPDATES_REPLY_TO="hello@dravr.ai"
+# export RESEND_PRODUCT_UPDATES_SEGMENTS='{"weekly-fr":"…","weekly-en":"…","launches-fr":"…","launches-en":"…"}'
+# export PRODUCT_UPDATES_MAILING_ADDRESS="Dravr Inc., street, city, province, postal code"
+# export RESEND_WEBHOOK_SECRET="whsec_..."
+
+# ============================================================================
 # LLM PROVIDER CONFIGURATION
 # ============================================================================
 # The chain: providers in order, comma-separated, each `provider` or

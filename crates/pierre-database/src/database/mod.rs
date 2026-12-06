@@ -149,6 +149,8 @@ pub mod playbooks;
 pub mod pre_approved_emails;
 /// Endurance `prescribed_workouts` audit-trail repository (`SQLite`)
 pub mod prescribed_workouts;
+/// Each person's What's New email choice and its consent receipts (`SQLite`)
+pub mod product_updates;
 /// Provider connections: unified connection tracking for all provider types
 pub mod provider_connections;
 /// Provider data purge: disconnect and termination deletes (`SQLite`)
@@ -243,6 +245,8 @@ pub mod users;
 pub mod weather_cache;
 /// dravr.ai docs sign-in link tokens (`SQLite`)
 pub mod website_sign_in_tokens;
+/// The published What's New posts (`SQLite`)
+pub mod whats_new_posts;
 /// The periodic-worker ledger, claimed in one statement so two instances tick once
 pub mod worker_runs;
 /// Endurance user-authored `workout_templates` repository (`SQLite`)

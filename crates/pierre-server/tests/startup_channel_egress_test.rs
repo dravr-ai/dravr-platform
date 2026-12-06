@@ -1684,10 +1684,15 @@ struct OnlyIn {
 /// Socket Mode, the status ones to the bridge's branch for a factory that
 /// names no base.
 ///
+/// dravr-tronc's `ResendClient` sends to Resend. The transactional sender
+/// builds it bare (its host is fixed inside dravr-tronc), and the What's New
+/// contacts and mailer build it at the origin the server configuration
+/// names, which only a test points at a loopback stand-in.
+///
 /// The check reads lines, not syntax: a constructor reached through a
 /// renamed import (`use … as`), split from its type by a line break, or
 /// written `<Type>::new` passes unseen.
-const SANCTIONED_CALLS: [OnlyIn; 18] = [
+const SANCTIONED_CALLS: [OnlyIn; 19] = [
     // dravr-enforme's sync providers come with a WHOOP and an Intervals.icu
     // reader on hosts of its own; `wellness_origin` is where both are
     // replaced by readers on the APIs the provider registry names.
@@ -1800,6 +1805,21 @@ const SANCTIONED_CALLS: [OnlyIn; 18] = [
             ("pierre-server/src/services/ops_slack.rs", 1),
         ],
         instead: "`ops_slack::client`, which takes the origin the context's adapter factory names",
+    },
+    OnlyIn {
+        // The transactional sender, and the What's New contacts and mailer.
+        calls: &[
+            concat!("ResendClient::", "new"),
+            concat!("ResendClient::", "with_api_origin"),
+        ],
+        sanctioned: &[
+            ("pierre-email/src/lib.rs", 1),
+            ("pierre-services/src/product_update_contacts.rs", 1),
+            ("pierre-services/src/whats_new_email.rs", 1),
+        ],
+        instead: "`ResendEmailService::try_new` for one email; \
+                  `ProductUpdateContacts::from_config` or `WhatsNewMailer::from_config` for What's \
+                  New",
     },
     // dravr-enforme's WHOOP and Intervals.icu modules, by path: their
     // readers' `new` is on the vendor's host, and `WhoopProvider` and
