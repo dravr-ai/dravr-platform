@@ -68,7 +68,10 @@ pub const STARTER: TierQuotaConfig = TierQuotaConfig {
     max_messages_per_agent_per_day: 25,
     max_active_agents: 3,
     daily_tool_calls: 200,
-    weekly_tool_calls: 500,
+    // Tool calls are capped per day only: the daily cap guards the shared
+    // provider rate limits and the server, and a weekly cap under seven
+    // days of it would only cut off a heavy week (carnet#2024 D7).
+    weekly_tool_calls: i64::MAX,
     // Starter is opt-in to upgrade — no overage billing.
     monthly_cost_cap_usd: f64::INFINITY,
 };
@@ -84,7 +87,9 @@ pub const PROFESSIONAL: TierQuotaConfig = TierQuotaConfig {
     max_messages_per_agent_per_day: 200,
     max_active_agents: 20,
     daily_tool_calls: 2_000,
-    weekly_tool_calls: 500,
+    // Daily cap only, as for Starter: every day of the week may spend the
+    // whole daily allowance (carnet#2024 D7).
+    weekly_tool_calls: i64::MAX,
     // $50/month included; spillover billed via Stripe Meters.
     monthly_cost_cap_usd: 50.0,
 };

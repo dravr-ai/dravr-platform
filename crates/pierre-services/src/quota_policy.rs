@@ -668,7 +668,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_enterprise_athlete_passes_the_tool_call_counts_that_refuse_every_other_tier() {
+    async fn only_the_daily_cap_refuses_tool_calls() {
         let db = create_test_db().await.expect("test database");
         let repos = db.repositories();
         let tenant_id = TenantId::from_uuid(Uuid::new_v4());
@@ -680,20 +680,28 @@ mod tests {
         let usage = UsageCounterService::new(repos.usage_counters.as_ref(), default_admin_config());
 
         let (events, _guard) = capture_notify();
-        for (tier, refused_on) in [
-            (UserTier::Starter, Some("daily_tool_calls")),
-            (UserTier::Professional, Some("weekly_tool_calls")),
-            (UserTier::Enterprise, None),
+        // No tier caps tool calls by the week: a week spent at the daily cap
+        // every day passes, and only the daily burst (1.5 x the daily cap:
+        // Starter 300, Professional 3000) refuses, once the day's count reaches it.
+        for (tier, daily, weekly, refused_on) in [
+            (UserTier::Starter, 200, 1_400, None),
+            (UserTier::Starter, 300, 1_400, Some("daily_tool_calls")),
+            (UserTier::Professional, 2_000, 14_000, None),
+            (
+                UserTier::Professional,
+                3_000,
+                14_000,
+                Some("daily_tool_calls"),
+            ),
+            (UserTier::Enterprise, 3_000, 21_000, None),
         ] {
             let mut athlete = create_test_user(&format!("{}@quota.test", Uuid::new_v4()), None);
             athlete.tier = tier.clone();
             let user_id = repos.users.create(&athlete).await.expect("user row");
             let user = user_id.to_string();
-            // Past the Starter daily burst (300) and the Starter and Professional
-            // weekly burst (750), within Professional's daily one (3000).
-            for counter in ["daily_tool_calls", "weekly_tool_calls"] {
+            for (counter, count) in [("daily_tool_calls", daily), ("weekly_tool_calls", weekly)] {
                 usage
-                    .increment(&tenant, &user, counter, 800)
+                    .increment(&tenant, &user, counter, count)
                     .await
                     .expect("counter write");
             }
@@ -714,7 +722,7 @@ mod tests {
             } else {
                 assert!(
                     outcome.is_ok(),
-                    "Enterprise has no tool-call cap, daily or weekly: {outcome:?}"
+                    "{tier:?} at {daily} calls today and {weekly} this week is under its daily burst and has no weekly cap: {outcome:?}"
                 );
                 assert!(reported.is_empty(), "{tier:?}: {reported:?}");
             }

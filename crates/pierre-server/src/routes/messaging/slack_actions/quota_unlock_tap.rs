@@ -274,11 +274,18 @@ mod tests {
                 "Professional's own cap",
             ),
             (
-                "weekly_tool_calls",
-                "500",
+                "daily_tool_calls",
+                "200",
                 "starter",
                 true,
                 "tier-keyed, unbounded for Enterprise",
+            ),
+            (
+                "weekly_tool_calls",
+                "500",
+                "starter",
+                false,
+                "no tier caps the week, so only an override refuses",
             ),
             (
                 "daily_messages",

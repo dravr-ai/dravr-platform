@@ -1025,7 +1025,7 @@ pub fn register_usage_quotas<S: BuildHasher>(defs: &mut HashMap<String, Paramete
         ParameterDefinition {
             key: "usage_quotas.weekly_tool_call_limit".to_owned(),
             display_name: "Weekly Tool Call Limit".to_owned(),
-            description: "Maximum MCP tool calls a user can trigger per week".to_owned(),
+            description: "Maximum MCP tool calls a user can trigger per week. Applies only when set here: no tier caps tool calls by the week, the daily limit is the guard".to_owned(),
             category: "usage_quotas".to_owned(),
             data_type: ConfigDataType::Integer,
             default_value: serde_json::json!(500),
