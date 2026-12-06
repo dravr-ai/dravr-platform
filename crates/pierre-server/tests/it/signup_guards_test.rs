@@ -249,6 +249,7 @@ async fn a_closed_switch_closes_the_stranger_doors_but_not_an_admins_invitation(
     let refused = service
         .self_register(RegisterRequest {
             analytics_consent: None,
+            product_updates_email: None,
             email: "stranger@example.com".to_owned(),
             password: SecretString::from(PASSWORD.to_owned()),
             display_name: None,
@@ -270,7 +271,7 @@ async fn a_closed_switch_closes_the_stranger_doors_but_not_an_admins_invitation(
         other => panic!("the address has no account and a fresh budget: {other:?}"),
     };
     let (response, _) = service
-        .accept_invitation(&issued.token, PASSWORD.to_owned(), None, None)
+        .accept_invitation(&issued.token, PASSWORD.to_owned(), None, None, None)
         .await
         .expect("an admin's invitation is not a self-serve sign-up");
     assert_eq!(response.user_status, UserStatus::Active);

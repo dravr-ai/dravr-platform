@@ -29,7 +29,8 @@ use pierre_core::error_helpers::{user_state_error, validation_error};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::agents::first_athlete_facing;
 use pierre_core::models::{
-    normalize_email, InvitationKind, PreApprovedEmail, SessionRefreshToken, Tenant, TenantId, User,
+    normalize_email, InvitationKind, PreApprovedEmail, ProductUpdateConsentSource,
+    ProductUpdateEmailFrequency, ProductUpdateSurface, SessionRefreshToken, Tenant, TenantId, User,
     UserStatus,
 };
 use pierre_database::repositories::user_invitations::invalid_invitation;
@@ -239,6 +240,14 @@ impl AuthService {
                 request.analytics_consent,
             )
             .await?;
+        self.record_product_updates_answer(
+            user_id,
+            &user,
+            tenant_id,
+            request.product_updates_email,
+            ProductUpdateConsentSource::Signup,
+        )
+        .await;
 
         info!(user_id = %user_id, "User registered successfully");
 
@@ -282,7 +291,8 @@ impl AuthService {
     /// cannot be created.
     ///
     /// `analytics_consent` is the form's answer to the usage-analytics opt-in,
-    /// recorded as a registration records it.
+    /// recorded as a registration records it, and `product_updates_email` its
+    /// answer to the What's New box, recorded from `invitation`.
     ///
     /// A coach-seat invitation also settles coach access and the coach role
     /// for the new account ([`crate::invitation::settle_coach_seat`]), with
@@ -295,6 +305,7 @@ impl AuthService {
         password: String,
         display_name: Option<String>,
         analytics_consent: Option<bool>,
+        product_updates_email: Option<bool>,
     ) -> AppResult<(RegisterResponse, InvitationKind)> {
         if !Self::is_valid_password(&password) {
             return Err(validation_error(error_messages::PASSWORD_TOO_WEAK));
@@ -327,6 +338,14 @@ impl AuthService {
                 analytics_consent,
             )
             .await?;
+        self.record_product_updates_answer(
+            user_id,
+            &user,
+            tenant_id,
+            product_updates_email,
+            ProductUpdateConsentSource::Invitation,
+        )
+        .await;
 
         // Best-effort: the account exists and is active either way, and an
         // unconfirmed address only offers the confirmation mail again.
@@ -432,6 +451,44 @@ impl AuthService {
         Self::announce_if_pending(&user, tenant_id, self_activates);
 
         Ok((user_id, user, tenant_id))
+    }
+
+    /// Record a sign-up form's answer to the What's New box on the account it
+    /// just created (carnet#2015): `Some` marks the ask answered, so Home does
+    /// not ask again, and `Some(true)` turns the weekly email on with its
+    /// consent receipt from `source`. `None` is a door with no box, and the
+    /// account is asked on Home instead.
+    ///
+    /// Only the web forms show the box, so the receipt names the web. A failed
+    /// write is logged rather than failing the sign-up: the account exists
+    /// either way, and an unrecorded answer leaves Home asking.
+    async fn record_product_updates_answer(
+        &self,
+        user_id: uuid::Uuid,
+        user: &User,
+        tenant_id: TenantId,
+        answer: Option<bool>,
+        source: ProductUpdateConsentSource,
+    ) {
+        let product_updates = &self.data.repos().product_updates;
+        let recorded = match answer {
+            None => return,
+            Some(true) => product_updates
+                .set(
+                    user_id,
+                    tenant_id,
+                    ProductUpdateEmailFrequency::Weekly,
+                    source,
+                    ProductUpdateSurface::Web,
+                    &user.locale,
+                )
+                .await
+                .map(|_| ()),
+            Some(false) => product_updates.mark_ask_seen(user_id).await,
+        };
+        if let Err(e) = recorded {
+            error!(user_id = %user_id, error = %e, "Account created but its What's New answer not recorded");
+        }
     }
 
     /// Handle user login with email/password credentials

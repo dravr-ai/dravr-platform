@@ -718,6 +718,7 @@ async fn a_deleted_email_is_not_auto_approved_until_its_holder_clears_it() {
     let registered = auth
         .self_register(RegisterRequest {
             analytics_consent: None,
+            product_updates_email: None,
             email: email.clone(),
             password: SecretString::from("CorrectHorse-482"),
             display_name: None,

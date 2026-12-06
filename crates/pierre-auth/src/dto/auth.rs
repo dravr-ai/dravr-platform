@@ -30,6 +30,12 @@ pub struct RegisterRequest {
     /// (carnet#1366).
     #[serde(default)]
     pub analytics_consent: Option<bool>,
+    /// The answer to the sign-up form's What's New box (carnet#2015). `Some`
+    /// says the form showed it, so Home does not ask again; `Some(true)` also
+    /// turns the weekly email on, with its consent receipt. `None` is a door
+    /// that does not show the box, whose account Home asks instead.
+    #[serde(default)]
+    pub product_updates_email: Option<bool>,
 }
 
 /// What a new account waits on before it can be used.
@@ -396,6 +402,10 @@ pub struct AcceptInvitationRequest {
     /// [`RegisterRequest::analytics_consent`]
     #[serde(default)]
     pub analytics_consent: Option<bool>,
+    /// The answer to the form's What's New box, as on
+    /// [`RegisterRequest::product_updates_email`]
+    #[serde(default)]
+    pub product_updates_email: Option<bool>,
 }
 
 impl fmt::Debug for AcceptInvitationRequest {
@@ -405,6 +415,7 @@ impl fmt::Debug for AcceptInvitationRequest {
             .field("password", &"[REDACTED]")
             .field("display_name", &self.display_name)
             .field("analytics_consent", &self.analytics_consent)
+            .field("product_updates_email", &self.product_updates_email)
             .finish()
     }
 }

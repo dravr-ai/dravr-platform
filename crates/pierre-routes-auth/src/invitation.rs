@@ -66,6 +66,7 @@ pub(crate) async fn handle_accept_invitation(
             request.password,
             request.display_name,
             request.analytics_consent,
+            request.product_updates_email,
         )
         .await
     {

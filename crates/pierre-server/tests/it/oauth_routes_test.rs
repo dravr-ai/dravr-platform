@@ -181,6 +181,7 @@ async fn test_email_validation() {
     for email in valid_emails {
         let request = RegisterRequest {
             analytics_consent: None,
+            product_updates_email: None,
             email: email.to_owned(),
             password: SecretString::from("password123"),
             display_name: None,
@@ -211,6 +212,7 @@ async fn test_email_validation() {
     for email in invalid_emails {
         let request = RegisterRequest {
             analytics_consent: None,
+            product_updates_email: None,
             email: email.to_owned(),
             password: SecretString::from("password123"),
             display_name: None,
@@ -370,6 +372,7 @@ async fn test_password_validation() {
     // Test short password
     let request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "test@example.com".to_owned(),
         password: SecretString::from("short"),
         display_name: None,
@@ -385,6 +388,7 @@ async fn test_password_validation() {
     // Test valid password
     let request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "test2@example.com".to_owned(),
         password: SecretString::from("validpassword123"),
         display_name: None,
@@ -538,6 +542,7 @@ async fn test_duplicate_user_registration() {
 
     let request = RegisterRequest {
         analytics_consent: None,
+        product_updates_email: None,
         email: "duplicate@example.com".to_owned(),
         password: SecretString::from("password123"),
         display_name: Some("Test User".to_owned()),
