@@ -41,6 +41,7 @@
 
 mod config;
 mod detection;
+mod disjoint_sets;
 mod garmin_sessions;
 mod identity;
 

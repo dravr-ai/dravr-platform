@@ -95,11 +95,10 @@ use crate::delegation::{
     athlete_off_roster, coach_credential_expired, coach_write_refused, settings_not_shared,
     CoachRoster,
 };
-use crate::errors::{AppError, AppResult, ErrorCode};
+use crate::errors::{AppError, AppResult};
 use crate::http_client::{shared_client, SharedHttpClient, SharedHttpError, SharedRequestBuilder};
 use crate::intervals_icu_calendar::{
-    completed_activity_body, event_body, event_id_segment, CreatedEvent, DeleteEventsResponse,
-    IntervalsIcuEvent, RecordedActivity,
+    event_body, event_id_segment, CreatedEvent, DeleteEventsResponse, IntervalsIcuEvent,
 };
 use crate::intervals_icu_planned::PlannedReader;
 use crate::intervals_icu_roster::{check_athlete_id, coach_roster, IntervalsIcuRosterEntry};
@@ -119,6 +118,9 @@ use crate::utils::auth_error_for_status;
 
 /// The activity payload and its mapping onto [`Activity`].
 mod activity;
+/// A planned session recorded as done: the manual-activity create, then its
+/// pairing when the create came back unpaired.
+mod completion;
 /// The factory the registry builds the provider with, and the coach-key
 /// builders fixed to one coached athlete.
 mod factory;
@@ -479,52 +481,6 @@ impl IntervalsIcuProvider {
                 "This Intervals.icu calendar is read through the athlete's human coach's \
                  connection: only that coach writes to it, from Dravr, once the athlete allows it",
             ));
-        }
-        Ok(())
-    }
-
-    /// A refused record of a session done. A 403 to the athlete's own OAuth
-    /// grant is Dravr's grant asking no permission to write activities
-    /// (`INTERVALS_ICU_DEFAULT_SCOPES` holds no `ACTIVITY:WRITE`), which
-    /// reconnecting does not change: the athlete is told who can record it.
-    /// Anything else is [`Self::refusal`].
-    fn record_refusal(&self, auth: &CallAuth, status: StatusCode) -> AppError {
-        if self.subject.is_none()
-            && status == StatusCode::FORBIDDEN
-            && matches!(auth.kind, CredentialKind::OAuthBearer)
-        {
-            let brand = brand();
-            return AppError::new(
-                ErrorCode::PermissionDenied,
-                format!(
-                    "{brand} kept Dravr from adding an activity: Dravr's {brand} connection does \
-                     not ask to write activities. Your coach can record the session, or connect \
-                     {brand} with your API key"
-                ),
-            );
-        }
-        self.refusal("record_completed_session", status, Target::Calendar)
-    }
-
-    /// Pair activity `activity_id` with planned event `event_id`
-    /// (`PUT /api/v1/activity/{id}`), for a create that came back unpaired.
-    async fn pair_activity(
-        &self,
-        auth: &CallAuth,
-        activity_id: &str,
-        event_id: i64,
-    ) -> AppResult<()> {
-        let url = self.activity_url(activity_id, "");
-        let req = auth
-            .authorize(self.http.put(&url))?
-            .header("Accept", "application/json")
-            .json(&json!({ "paired_event_id": event_id }));
-        self.admit_request().await?;
-        let response = send_traced(req, "pair_activity", &url).await.map_err(|e| {
-            AppError::external_service("intervals_icu", format!("pair_activity: {e}"))
-        })?;
-        if !response.status().is_success() {
-            return Err(self.refusal("pair_activity", response.status(), Target::Calendar));
         }
         Ok(())
     }
@@ -1146,46 +1102,8 @@ impl FitnessProvider for IntervalsIcuProvider {
         Ok(created.id.to_string())
     }
 
-    /// One manual activity through the bulk create, which upserts on the
-    /// activity's `external_id`, paired with its planned event. When the
-    /// create comes back unpaired, a second call pairs it.
     async fn record_completed_session(&self, session: &CompletedSession) -> AppResult<String> {
-        self.refuse_delegated_write()?;
-        let event_id = event_id_segment(&session.planned_event_id)?;
-        let auth = self.require_credentials().await?;
-        let url = self.athlete_url(&auth, "/activities/manual/bulk");
-        let req = auth
-            .authorize(self.http.post(&url))?
-            .header("Accept", "application/json")
-            .json(&json!([completed_activity_body(session, event_id)]));
-        self.admit_request().await?;
-        let response = send_traced(req, "record_completed_session", &url)
-            .await
-            .map_err(|e| {
-                AppError::external_service(
-                    "intervals_icu",
-                    format!("record_completed_session: {e}"),
-                )
-            })?;
-        if !response.status().is_success() {
-            return Err(self.record_refusal(&auth, response.status()));
-        }
-        let created: Vec<RecordedActivity> = response.json().await.map_err(|e| {
-            AppError::external_service(
-                "intervals_icu",
-                format!("record_completed_session decode: {e}"),
-            )
-        })?;
-        let activity = created.into_iter().next().ok_or_else(|| {
-            AppError::external_service(
-                "intervals_icu",
-                "record_completed_session: the create returned no activity",
-            )
-        })?;
-        if activity.paired_event_id != Some(event_id) {
-            self.pair_activity(&auth, &activity.id, event_id).await?;
-        }
-        Ok(activity.id)
+        self.record_completed(session).await
     }
 
     async fn update_planned_session(
