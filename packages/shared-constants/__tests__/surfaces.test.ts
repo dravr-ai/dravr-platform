@@ -51,6 +51,7 @@ describe('settings destinations', () => {
       'chat',
       'discover',
       'notification-center',
+      'whats-new',
       'usage',
       'admin-console',
     ]);

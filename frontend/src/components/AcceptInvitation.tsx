@@ -9,6 +9,8 @@ import { invitationsApi } from '../services/api';
 import { Button, Input, RevealButton, Alert } from './ui';
 import { DravrLogo } from './DravrLogo';
 import AnalyticsConsentOptIn from './AnalyticsConsentOptIn';
+import ProductUpdatesOptIn from './ProductUpdatesOptIn';
+import { WHATS_NEW_SIGNUP_OPT_IN } from '../constants/features';
 import { useTranslation } from '@pierre/i18n';
 import { isPasswordLongEnough } from '@pierre/ui-logic';
 import type { InvitationLinkKind } from '../utils/tokenLink';
@@ -55,6 +57,8 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
   const [error, setError] = useState('');
   // The usage-analytics opt-in, unticked until ticked (carnet#1366).
   const [analyticsConsent, setAnalyticsConsent] = useState(false);
+  // The What's new opt-in, unticked until ticked, sent only while shown (carnet#2015).
+  const [productUpdatesEmail, setProductUpdatesEmail] = useState(false);
   // The address the account signs in with: the invitee never typed it, so the
   // done screen names it before they reach the sign-in form.
   const [email, setEmail] = useState('');
@@ -82,6 +86,7 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
         password,
         displayName.trim() || undefined,
         analyticsConsent,
+        WHATS_NEW_SIGNUP_OPT_IN ? productUpdatesEmail : undefined,
       );
       setEmail(account.email);
       setStage('accepted');
@@ -230,6 +235,10 @@ export default function AcceptInvitation({ token, kind = 'account', onSignIn, on
               </div>
 
               <AnalyticsConsentOptIn checked={analyticsConsent} onChange={setAnalyticsConsent} />
+
+              {WHATS_NEW_SIGNUP_OPT_IN && (
+                <ProductUpdatesOptIn checked={productUpdatesEmail} onChange={setProductUpdatesEmail} />
+              )}
 
               <Button size="lg" type="submit" variant="gradient" loading={isLoading} className="w-full">
                 {isLoading ? t('auth.creatingAccount') : t('auth.createAccountButton')}

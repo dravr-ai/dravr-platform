@@ -43,6 +43,11 @@ export interface ChatThreadProps {
    */
   offer?: ReactNode;
   /**
+   * Drawn between the transcript and the composer, in the composer's column —
+   * Home's one quiet question, such as What's new by email.
+   */
+  aboveComposer?: ReactNode;
+  /**
    * Whether the transcript scrolls to its latest message when a thread
    * opens. An embedded thread leaves the page where the athlete put it.
    */
@@ -87,6 +92,7 @@ export default function ChatThread({
   conversationTitle,
   banner,
   offer,
+  aboveComposer,
   followOnOpen,
   focusComposerOnOpen,
   onTranscriptScroll,
@@ -367,6 +373,8 @@ export default function ChatThread({
           />
         </div>
       </div>
+
+      {aboveComposer}
 
       <MessageInput
         value={thread.composerText}

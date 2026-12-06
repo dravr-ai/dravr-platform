@@ -638,6 +638,16 @@ export const ENDPOINTS = {
     /** Effective feature flags for the calling user, plus the known-flag registry */
     ME: '/api/me/features',
   },
+  // ==================== WHAT'S NEW ====================
+  /** Product updates: the email choice, Home's one question, and the published posts (carnet#2015, #2016) */
+  WHATS_NEW: {
+    /** The caller's email choice and whether Home still asks (`GET`), or a change to it (`PUT`) */
+    PREFERENCES: '/api/me/product-updates',
+    /** « Pas maintenant » on Home's question (`POST`, body `{ surface }`) */
+    DISMISS_ASK: '/api/me/product-updates/ask/dismiss',
+    /** The published posts, newest first, in the caller's language (`GET`, `?cursor=&limit=`) */
+    POSTS: '/api/whats-new',
+  },
 
   /** End-user messaging channel linking (onboarding) — not the admin channel-config surface */
   MESSAGING: {

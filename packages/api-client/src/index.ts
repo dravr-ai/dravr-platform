@@ -270,6 +270,9 @@ import { createI18nApi } from './domains/i18n';
 export { createUsageApi } from './domains/usage';
 export type { UsageApi, LimitCheckResult, UsageStatusResponse } from './domains/usage';
 import { createUsageApi } from './domains/usage';
+export { createWhatsNewApi } from './domains/whatsNew';
+export type { WhatsNewApi } from './domains/whatsNew';
+import { createWhatsNewApi } from './domains/whatsNew';
 export { createBillingApi } from './domains/billing';
 export type {
   BillingApi,
@@ -336,6 +339,8 @@ export interface PierreApiService {
   i18n: ReturnType<typeof createI18nApi>;
   /** The calling user's quota counters, read by the chat banner and the settings usage cards */
   usage: ReturnType<typeof createUsageApi>;
+  /** What's new: the email choice, Home's one question, and the published posts */
+  whatsNew: ReturnType<typeof createWhatsNewApi>;
   /** Subscription, invoices, plans, the quota snapshot, hosted checkout and portal */
   billing: ReturnType<typeof createBillingApi>;
   /** Underlying axios instance for custom requests */
@@ -387,6 +392,7 @@ export function createPierreApi(adapter: PlatformAdapter): PierreApiService {
     personas: createPersonasApi(axios),
     i18n: createI18nApi(axios),
     usage: createUsageApi(axios),
+    whatsNew: createWhatsNewApi(axios),
     billing: createBillingApi(axios),
     axios,
     adapter,

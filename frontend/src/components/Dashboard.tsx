@@ -85,6 +85,7 @@ const DRAWN_TABS: ReadonlySet<string> = new Set([
   FEEDBACK_TAB,
   "notifications",
   "coach-replies",
+  "whats-new",
 ]);
 
 /**
@@ -192,6 +193,8 @@ const NotificationsPanel = lazy(
 );
 // A coach's review of what Dravr sent their athletes (carnet#847).
 const CoachReplies = lazy(() => import("./coach/CoachReplies"));
+// What changed in Dravr, week by week (carnet#2016); behind the whats_new flag.
+const WhatsNewPage = lazy(() => import("./whats-new/WhatsNewPage"));
 // A coach's Home: À traiter, the team table and the season, behind the switch to their own training.
 const CoachHome = lazy(() => import("./coach-home/CoachHome"));
 // A coach's Home while their coach access is pending: « Préparer ton coaching » (carnet#1529).
@@ -712,6 +715,15 @@ export default function Dashboard({
       applyRoute(window.location.hash.replace(/^#/, ""));
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
+  }, [applyRoute]);
+
+  // An account without What's new that reaches `#whats-new` — a bookmark, a
+  // notice read on another device — is taken home in place of the entry, so
+  // Back never walks into the page again. Only the page can tell: the flag is
+  // read after the first paint.
+  const leaveWhatsNew = useCallback(() => {
+    if (typeof window !== "undefined") writeSessionRoute("home", "replace");
+    applyRoute("home");
   }, [applyRoute]);
 
   // A held invite's join opens the room it joined, as a notification's link
@@ -2283,6 +2295,21 @@ export default function Dashboard({
               }
             >
               <NotificationsPanel onNavigate={applyRoute} />
+            </Suspense>
+          )}
+          {activeTab === "whats-new" && (
+            <Suspense
+              fallback={
+                <div className="flex justify-center py-8">
+                  <div className="pierre-spinner"></div>
+                </div>
+              }
+            >
+              <WhatsNewPage
+                onBack={() => applyRoute("home")}
+                onNavigate={applyRoute}
+                onUnavailable={leaveWhatsNew}
+              />
             </Suspense>
           )}
           {teamPickerOpen && (

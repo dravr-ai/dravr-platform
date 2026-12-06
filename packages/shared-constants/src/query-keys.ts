@@ -573,6 +573,15 @@ export const QUERY_KEYS = {
     suggestions: () => ['prompt-suggestions'] as const,
   },
 
+  // ==================== WHAT'S NEW (carnet#2015, #2016) ====================
+  whatsNew: {
+    all: ['whats-new'] as const,
+    /** The email choice and whether Home still asks. */
+    preferences: () => ['whats-new', 'preferences'] as const,
+    /** The published posts, every page; in the reader's language, so the language is in the key. */
+    posts: (locale: string) => ['whats-new', 'posts', locale] as const,
+  },
+
   // ==================== FEATURE FLAGS ====================
   featureFlags: {
     all: ['feature-flags'] as const,

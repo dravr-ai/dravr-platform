@@ -18,6 +18,8 @@ import { Button, Input, RevealButton, Alert } from './ui';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { TurnstileWidget, type TurnstileWidgetHandle } from './TurnstileWidget';
 import AnalyticsConsentOptIn from './AnalyticsConsentOptIn';
+import ProductUpdatesOptIn from './ProductUpdatesOptIn';
+import { WHATS_NEW_SIGNUP_OPT_IN } from '../constants/features';
 import { QUERY_KEYS } from '@pierre/shared-constants';
 
 import { DravrLogo } from './DravrLogo';
@@ -62,6 +64,9 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
   // Unticked until the person ticks it: sent either way, so the account
   // arrives answered and onboarding does not ask again (carnet#1366).
   const [analyticsConsent, setAnalyticsConsent] = useState(false);
+  // The What's new opt-in, the same way: unticked, and sent only while the
+  // build shows it, since its presence tells the server the question was asked.
+  const [productUpdatesEmail, setProductUpdatesEmail] = useState(false);
   const turnstileRef = useRef<TurnstileWidgetHandle>(null);
 
   // Whether sign-up is open and which bot check to render. A server that does
@@ -111,6 +116,7 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
         display_name: displayName || undefined,
         turnstile_token: turnstileToken ?? undefined,
         analytics_consent: analyticsConsent,
+        ...(WHATS_NEW_SIGNUP_OPT_IN ? { product_updates_email: productUpdatesEmail } : {}),
         ...(trimmedCode ? { signup_code: trimmedCode } : {}),
         ...(groupInviteCode ? { group_invite_code: groupInviteCode } : {}),
         ...(signIn ? { sign_in: signIn.request } : {}),
@@ -287,6 +293,10 @@ export default function Register({ onNavigateToLogin, onRegistrationSuccess, ini
               )}
 
               <AnalyticsConsentOptIn checked={analyticsConsent} onChange={setAnalyticsConsent} />
+
+              {WHATS_NEW_SIGNUP_OPT_IN && (
+                <ProductUpdatesOptIn checked={productUpdatesEmail} onChange={setProductUpdatesEmail} />
+              )}
 
               {turnstileSiteKey && (
                 <TurnstileWidget

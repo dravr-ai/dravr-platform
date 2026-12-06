@@ -11,6 +11,7 @@ describe('notification categories', () => {
   // In display order. Social left with commere 0.2.0 when the Chat-First Cutover
   // retired Insights and Friends; AI Insights and Reminders left on carnet#1436,
   // the first having no writer and the second only a route no client called.
+  // What's new joined on carnet#2016, offered only with its flag.
   it('offers exactly the live categories, each with metadata', () => {
     expect(NOTIFICATION_CATEGORIES).toEqual([
       'training',
@@ -18,6 +19,7 @@ describe('notification categories', () => {
       'coach',
       'achievement',
       'system',
+      'product_updates',
     ]);
     expect(Object.keys(NOTIFICATION_CATEGORY_META).sort()).toEqual(
       [...NOTIFICATION_CATEGORIES].sort(),
