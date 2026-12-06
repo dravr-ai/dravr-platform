@@ -481,6 +481,14 @@ pub struct PlannedDay {
     pub sport: String,
     /// What to do, in agent voice ("2h endurance, low HR on climbs").
     pub workout: String,
+    /// The session's title on the athlete's calendar, when the agent gives
+    /// one: at most 30 characters, in the athlete's language, shaped
+    /// "<session type> <key structure>" ("Endurance 2h Z2", "VO2 5×4'",
+    /// "Long Run 1h45"), with no emoji and no coaching cue — the detail rides
+    /// `workout`. Absent, the calendar title is derived from the day's
+    /// structure or its `workout`. Dravr's own plan views do not show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// Planned duration in minutes; `None` for rest days.
     #[serde(
         default,

@@ -271,6 +271,7 @@ account_reset_tables!(
     "user_configurations",
     "user_unit_preferences",
     "user_home_preferences",
+    "user_workout_preferences",
     "user_check_in_preferences",
     "check_in_answers",
     "notification_doors",

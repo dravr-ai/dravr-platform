@@ -10,6 +10,7 @@ import {
   parseHomePreferences,
   parsePhysiologyResponse,
   parseUnitPreferences,
+  parseWorkoutPreferences,
   parsePreferredCalendar,
   parseCheckInPreference,
   parseActivityDetailResponse,
@@ -34,6 +35,8 @@ import {
   type SportAnchorName,
   type SportFamily,
   type UnitPreferences,
+  type WorkoutPreferences,
+  type WorkoutPreferencesUpdate,
   type PreferredCalendar,
   type UnitSystem,
   type CheckInCadence,
@@ -299,6 +302,25 @@ export function createAthleteApi(axios: AxiosInstance) {
     async updateUnitPreferences(units: UnitSystem): Promise<UnitPreferences> {
       const response = await axios.put<unknown>(ENDPOINTS.ATHLETE.UNITS, { units });
       return requireShape(parseUnitPreferences(response.data), ENDPOINTS.ATHLETE.UNITS);
+    },
+
+    /**
+     * What the athlete chose about the workouts Dravr writes to their
+     * provider calendar. An athlete who chose nothing reads the defaults:
+     * Dravr credits itself in their names.
+     */
+    async getWorkoutPreferences(): Promise<WorkoutPreferences> {
+      const response = await axios.get<unknown>(ENDPOINTS.ATHLETE.WORKOUT_PREFERENCES);
+      return requireShape(parseWorkoutPreferences(response.data), ENDPOINTS.ATHLETE.WORKOUT_PREFERENCES);
+    },
+
+    /**
+     * Change some of the athlete's workout choices; a field left out keeps
+     * what is stored. Answers with every choice as it now stands.
+     */
+    async updateWorkoutPreferences(change: WorkoutPreferencesUpdate): Promise<WorkoutPreferences> {
+      const response = await axios.put<unknown>(ENDPOINTS.ATHLETE.WORKOUT_PREFERENCES, change);
+      return requireShape(parseWorkoutPreferences(response.data), ENDPOINTS.ATHLETE.WORKOUT_PREFERENCES);
     },
 
     /**

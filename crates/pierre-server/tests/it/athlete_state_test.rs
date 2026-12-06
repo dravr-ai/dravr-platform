@@ -174,6 +174,7 @@ async fn season(
         date: week_start.to_string(),
         sport: "ride".to_owned(),
         workout: "endurance".to_owned(),
+        title: None,
         duration_min: Some(90),
         intensity: "Z2".to_owned(),
         steps: Vec::new(),

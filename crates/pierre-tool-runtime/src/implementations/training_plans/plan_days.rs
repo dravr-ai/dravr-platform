@@ -10,6 +10,7 @@ use dravr_cageux::nutrition_calculator::MAX_PLAUSIBLE_CARBOHYDRATE_G_PER_HOUR;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::WorkoutStep;
 use pierre_memory::training_plans::{session_positions, PlannedDay, MAX_SESSIONS_PER_DATE};
+use pierre_providers::session_title::MAX_TITLE_CHARS;
 
 use super::{plan_date, WeekPayload, MAX_DURATION_MIN, MAX_TEXT_LEN};
 use crate::implementations::calendar::{
@@ -95,13 +96,13 @@ pub(crate) fn validate_date_entries(days: &[PlannedDay]) -> AppResult<()> {
     Ok(())
 }
 
-/// Validate one day of a plan (workout, text bounds, duration, fuelling,
-/// template reference, step bounds), and complete a structured day's
-/// `duration_min` from its steps when the writer left it out — the stored day
-/// never contradicts its own structure, and a stated duration that does is
-/// refused. Its messages name the session at `position` on its date. The
-/// agent's week save and the coach's hand-written day (carnet#1714) both hold
-/// a day to these bounds.
+/// Validate one day of a plan (workout, text bounds, title, duration,
+/// fuelling, template reference, step bounds), drop a blank title, and
+/// complete a structured day's `duration_min` from its steps when the writer
+/// left it out — the stored day never contradicts its own structure, and a
+/// stated duration that does is refused. Its messages name the session at
+/// `position` on its date. The agent's week save and the coach's hand-written
+/// day (carnet#1714) both hold a day to these bounds.
 pub(crate) fn validate_day(day: &mut PlannedDay, position: u32) -> AppResult<()> {
     let session = session_label(&day.date, position);
     if day.workout.trim().is_empty() {
@@ -112,6 +113,16 @@ pub(crate) fn validate_day(day: &mut PlannedDay, position: u32) -> AppResult<()>
     bounded("day.sport", &day.sport, MAX_SHORT_TEXT_LEN)?;
     bounded("day.workout", &day.workout, MAX_TEXT_LEN)?;
     bounded("day.intensity", &day.intensity, MAX_SHORT_TEXT_LEN)?;
+    // A blank title is no title: the calendar push derives one from the
+    // day's structure or its workout, as it does for a day saved without.
+    day.title = day
+        .title
+        .take()
+        .map(|title| title.trim().to_owned())
+        .filter(|title| !title.is_empty());
+    if let Some(title) = day.title.as_deref() {
+        bounded(&format!("{session} title"), title, MAX_TITLE_CHARS)?;
+    }
     if let Some(mins) = day.duration_min {
         if mins > MAX_DURATION_MIN {
             return Err(AppError::invalid_input(format!(
@@ -246,6 +257,50 @@ mod tests {
         assert_eq!(
             payload.days[0].workout, "Easy 50 min",
             "bug: the save keeps the day the payload wrote"
+        );
+    }
+
+    #[test]
+    fn a_title_is_trimmed_a_blank_one_dropped_and_one_past_thirty_chars_refused() {
+        let titled = |title: &str| {
+            let mut day = entry(
+                "2026-11-24",
+                "ride",
+                "2h endurance, low cadence on the climbs",
+            );
+            day["title"] = json!(title);
+            payload(&json!([day]))
+        };
+        let mut week = titled("  Endurance 2h Z2 ");
+        validate_week(&mut week).unwrap();
+        assert_eq!(
+            week.days[0].title.as_deref(),
+            Some("Endurance 2h Z2"),
+            "bug: a title is not stored trimmed"
+        );
+
+        let mut blank = titled("   ");
+        validate_week(&mut blank).unwrap();
+        assert_eq!(
+            blank.days[0].title, None,
+            "bug: a blank title is kept instead of read as no title"
+        );
+
+        let mut untitled = payload(&json!([entry("2026-11-24", "ride", "Spin")]));
+        validate_week(&mut untitled).unwrap();
+        assert_eq!(
+            untitled.days[0].title, None,
+            "bug: a day saved without a title gained one"
+        );
+
+        assert!(
+            validate_week(&mut titled(&"é".repeat(MAX_TITLE_CHARS))).is_ok(),
+            "bug: the bound counts characters, not bytes"
+        );
+        assert_eq!(
+            message(validate_week(&mut titled(&"a".repeat(MAX_TITLE_CHARS + 1)))),
+            "day 2026-11-24 session 1 title is too long (31 chars; max 30)",
+            "bug: a title past 30 characters is refused, naming the session"
         );
     }
 

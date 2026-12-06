@@ -314,6 +314,20 @@ pub(crate) fn render_description(session: &PlannedSession) -> String {
     }
 }
 
+/// What a workout's title ends with when the athlete credits Dravr on it
+/// (carnet#2019). Zwift copies the event name, and Strava shows it.
+const DRAVR_CREDIT_SUFFIX: &str = " · Dravr";
+
+/// The event name for a workout: its title, with Dravr's credit appended when
+/// the session carries it. Week notes never carry it.
+fn workout_name(session: &PlannedSession) -> String {
+    if session.credit_dravr {
+        format!("{}{DRAVR_CREDIT_SUFFIX}", session.name)
+    } else {
+        session.name.clone()
+    }
+}
+
 /// The `EventEx` body Intervals.icu expects for a session.
 pub(crate) fn event_body(session: &PlannedSession) -> serde_json::Value {
     let start_date_local = format!("{}T00:00:00", session.date);
@@ -323,7 +337,7 @@ pub(crate) fn event_body(session: &PlannedSession) -> serde_json::Value {
                 "category": EVENT_CATEGORY_WORKOUT,
                 "start_date_local": start_date_local,
                 "type": intervals_event_type(&session.sport),
-                "name": session.name,
+                "name": workout_name(session),
                 "description": render_description(session),
                 "external_id": session.external_id,
             });
@@ -477,5 +491,46 @@ mod tests {
         assert_eq!(event_sport(Some(" Ride ")), SportType::Ride);
         assert_eq!(event_sport(None), SportType::Workout);
         assert_eq!(event_sport(Some("")), SportType::Workout);
+    }
+
+    fn titled(kind: PlannedSessionKind, credit_dravr: bool) -> PlannedSession {
+        PlannedSession {
+            external_id: "dravr:rx:k".to_owned(),
+            kind,
+            date: CivilDate::from_ymd(2026, 12, 7).ok().unwrap_or_default(),
+            sport: SportType::VirtualRide,
+            name: "Endurance 1h + sprints".to_owned(),
+            duration_seconds: Some(3600),
+            notes: String::new(),
+            steps: Vec::new(),
+            credit_dravr,
+        }
+    }
+
+    #[test]
+    fn a_credited_workout_ends_its_name_with_dravr() {
+        let body = event_body(&titled(PlannedSessionKind::Workout, true));
+        assert_eq!(
+            body["name"], "Endurance 1h + sprints · Dravr",
+            "bug: a credited workout's name does not end with the credit"
+        );
+    }
+
+    #[test]
+    fn an_uncredited_workout_keeps_its_title_as_written() {
+        let body = event_body(&titled(PlannedSessionKind::Workout, false));
+        assert_eq!(
+            body["name"], "Endurance 1h + sprints",
+            "bug: an uncredited workout's name was changed"
+        );
+    }
+
+    #[test]
+    fn a_week_note_never_carries_the_credit() {
+        let body = event_body(&titled(PlannedSessionKind::WeekNote, true));
+        assert_eq!(
+            body["name"], "Endurance 1h + sprints",
+            "bug: a week note carries the credit"
+        );
     }
 }

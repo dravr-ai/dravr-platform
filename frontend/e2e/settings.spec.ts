@@ -558,6 +558,41 @@ test.describe('Settings Page - User Mode', () => {
 
     await expect(page.getByRole('heading', { name: 'Fitness Providers' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Custom API Credentials' })).toBeVisible();
+    // The Dravr credit switch stays out while its flag is dark (carnet#2019).
+    await expect(page.getByTestId('workout-credit-settings')).toHaveCount(0);
+  });
+
+  test('data providers tab carries the Dravr credit switch once its flag is armed, and turning it off stores the choice (carnet#2019)', async ({ page }) => {
+    await setupAuthenticatedMocks(page);
+    // Registered after the shared stubs, so this answer is the one served: an
+    // account the credit is armed for. The preference is the shared stub's,
+    // which reads on and merges a PUT as the server does.
+    await page.route('**/api/me/features', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          flags: { api_tokens: true, billing_header: true, dravr_workout_credit: true },
+          known: [],
+        }),
+      });
+    });
+    await page.goto('/');
+    await signInThroughHostedPage(page);
+    await expect(page.locator(SIGN_IN_BUTTON)).not.toBeVisible({ timeout: 10000 });
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Data Providers' }).click();
+
+    const toggle = page.getByTestId('workout-credit-switch');
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    const put = page.waitForRequest(
+      (request) => request.url().includes('/api/me/workout-preferences') && request.method() === 'PUT',
+    );
+    await toggle.click();
+    expect((await put).postDataJSON()).toEqual({ credit_dravr: false });
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
   });
 
   test('tokens tab shows create new token button', async ({ page }) => {

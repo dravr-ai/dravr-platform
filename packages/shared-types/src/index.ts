@@ -534,6 +534,10 @@ export { parsePreferredCalendar } from './preferred-calendar.js';
 export type { UnitPreferences, UnitSystem } from './units.js';
 export { parseUnitPreferences } from './units.js';
 
+// The athlete's workout preferences: whether Dravr credits itself in the workouts it writes, on unless turned off (carnet#2019)
+export type { WorkoutPreferences, WorkoutPreferencesUpdate } from './workout-preferences.js';
+export { DEFAULT_WORKOUT_PREFERENCES, parseWorkoutPreferences } from './workout-preferences.js';
+
 // The athlete's physiology: each anchor per sport family with its range, source, date and confidence (carnet#1516)
 export type {
   AnchorConfidence,

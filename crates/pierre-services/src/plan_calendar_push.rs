@@ -9,15 +9,18 @@
 //! A saved plan lives in Dravr's own tables; this module is what puts it on
 //! the athlete's calendar and keeps it there as the agent adjusts it.
 //!
-//! **Rendering.** Every non-rest [`PlannedDay`] on or after the push date
-//! becomes one [`PlannedSession`] keyed by [`CalendarKey::plan_day`]; a plan
-//! week with a focus becomes one week note keyed by
+//! **Rendering** ([`render`]). Every non-rest
+//! [`PlannedDay`](pierre_memory::training_plans::PlannedDay) on or after the
+//! push date becomes one [`PlannedSession`] keyed by [`CalendarKey::plan_day`];
+//! a plan week with a focus becomes one week note keyed by
 //! [`CalendarKey::plan_week_note`]. The mapping is deterministic and holds no
 //! model in the loop: the agent's prose goes out verbatim, and the structure
-//! beside it is only what the agent stated — a day's `steps` when it has
-//! them, else a single step when its `intensity` is inside
-//! [`RelativeIntensity`]'s grammar, else a timed entry carrying the agent's
-//! words, never a step the agent did not state.
+//! beside it is only what the agent stated — a day's `steps` when it has them,
+//! else a single step when its `intensity` is inside
+//! [`RelativeIntensity`](pierre_core::models::RelativeIntensity)'s grammar,
+//! else a timed entry carrying the agent's words, never a step the agent did
+//! not state. A day's title is its gist of at most 30 characters: the day's own
+//! `title`, else one its structure or its prose gives.
 //!
 //! **Reconciling.** Desired sessions are diffed against the ledger's live rows
 //! for the same provider and against what the provider's calendar actually
@@ -46,46 +49,81 @@ use pierre_core::transport::TransportPolicy;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use dravr_cageux::models::sport_alias::resolve_sport_type;
 use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
     CalendarEventRef, CalendarEventSource, CalendarKey, PlannedSession, PlannedSessionKind,
-    PrescribedWorkout, RelativeIntensity, SportType, TenantId, WorkoutStep,
+    PrescribedWorkout, TenantId,
 };
 use pierre_database::RepositoryRegistry;
-use pierre_memory::training_plans::{parse_plan_date, PlanWeek, PlannedDay, TrainingPlan};
+use pierre_memory::training_plans::{parse_plan_date, PlanWeek, TrainingPlan};
 use pierre_providers::ai_scope;
 use pierre_providers::core::FitnessProvider;
+use pierre_providers::ProviderRegistry;
 use serde::Serialize;
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::plan_fueling::FuelingDisclosure;
+use crate::workout_credit::credits_dravr;
 
 mod diff;
 mod failure;
+mod render;
 mod target;
 pub use diff::{diff_against_ledger, edited_on_calendar, KeyChange, KeyDiff, LedgerDiff};
 pub use failure::FailureCause;
+pub use render::{plan_day_session, plan_sport, week_note_session};
 pub use target::{
-    calendar_holds_week_notes, calendar_read_target, chosen_calendar, connected_calendars,
-    named_calendar, resolve_calendar_target, writes_a_calendar, CalendarCandidates,
-    CalendarResolution, CalendarTarget, CALENDAR_WRITE_CAPABILITY,
+    calendar_holds_week_notes, calendar_read_target, calendar_shows_session_titles,
+    chosen_calendar, connected_calendars, named_calendar, resolve_calendar_target,
+    writes_a_calendar, CalendarCandidates, CalendarResolution, CalendarTarget,
+    CALENDAR_WRITE_CAPABILITY,
 };
 
-/// The entries a calendar can hold: every session, and the week notes only
-/// when it holds them — a calendar of workouts is never sent a note it would
-/// refuse on every push, nor counted as behind for one.
+/// The entries a calendar can hold, as that calendar is sent them.
+///
+/// Every session goes, and the week notes only when the calendar holds them:
+/// a calendar of workouts is never sent a note it would refuse on every push,
+/// nor counted as behind for one. With `credit_dravr`, every workout carries
+/// Dravr's credit in its title (carnet#2019).
+///
+/// The push and the send review both read the desired entries through here,
+/// so the hash the ledger stores and the hash the review compares agree on
+/// the credit: one set only by the push would read as « changed » forever.
 #[must_use]
-pub fn for_calendar(desired: Vec<DesiredEntry>, week_notes: bool) -> Vec<DesiredEntry> {
-    if week_notes {
-        return desired;
-    }
+pub fn for_calendar(
+    desired: Vec<DesiredEntry>,
+    week_notes: bool,
+    credit_dravr: bool,
+) -> Vec<DesiredEntry> {
     desired
         .into_iter()
-        .filter(|entry| entry.session.kind != PlannedSessionKind::WeekNote)
+        .filter(|entry| week_notes || entry.session.kind != PlannedSessionKind::WeekNote)
+        .map(|mut entry| {
+            if entry.session.kind == PlannedSessionKind::Workout {
+                entry.session.credit_dravr = credit_dravr;
+            }
+            entry
+        })
         .collect()
+}
+
+/// Whether the workouts Dravr writes to `backend` for this athlete carry
+/// Dravr's credit (carnet#2019).
+///
+/// They do when the calendar shows the titles Dravr writes
+/// ([`calendar_shows_session_titles`]), and the athlete's preference and its
+/// feature flag are both on ([`credits_dravr`]). A calendar that generates
+/// its own titles (Garmin, Wahoo) never does, so its entries hash as before.
+pub async fn credits_dravr_on(
+    repos: &RepositoryRegistry,
+    registry: &ProviderRegistry,
+    tenant: TenantId,
+    user_id: Uuid,
+    backend: &str,
+) -> bool {
+    calendar_shows_session_titles(registry, backend) && credits_dravr(repos, tenant, user_id).await
 }
 
 /// Seconds a provider-side `updated` stamp must trail the ledger's own write
@@ -93,160 +131,6 @@ pub fn for_calendar(desired: Vec<DesiredEntry>, week_notes: bool) -> Vec<Desired
 /// between this server and the provider, plus the provider stamping the change
 /// a moment after it accepted ours.
 const PROVIDER_EDIT_SLACK_SECONDS: i64 = 300;
-
-/// Longest title a plan day gets on the calendar.
-const MAX_TITLE_CHARS: usize = 60;
-
-/// Sport for a plan day's free-text sport label.
-///
-/// Coaches write sports the way they say them, in French or English. The
-/// words are read by the one alias table the activity filters read too
-/// ([`resolve_sport_type`]), then the canonical snake-case names
-/// [`SportType::from_internal_string`] knows. An unknown label is kept as
-/// [`SportType::Other`] so the provider files it as a generic workout
-/// rather than guessing a discipline.
-#[must_use]
-pub fn plan_sport(label: &str) -> SportType {
-    resolve_sport_type(label).unwrap_or_else(|| {
-        SportType::from_internal_string(&label.trim().to_lowercase().replace(' ', "_"))
-    })
-}
-
-/// Truncate to `max` characters, marking the cut with an ellipsis.
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
-}
-
-/// The calendar title of a plan day: the first clause of the agent's
-/// prescription, or the sport when the prescription is empty.
-fn day_title(workout: &str, sport: &SportType) -> String {
-    let clause = workout
-        .split(['.', ';', ':', '\n'])
-        .next()
-        .unwrap_or_default();
-    let clause = clause.split(" — ").next().unwrap_or(clause);
-    let clause = clause.split(" – ").next().unwrap_or(clause).trim();
-    if clause.is_empty() {
-        return sport.display_name().to_owned();
-    }
-    truncate_chars(clause, MAX_TITLE_CHARS)
-}
-
-/// Render one plan day as a calendar session, or `None` for a rest day or a
-/// day whose date is not a plan date.
-///
-/// A day with `steps` is the structured case: the steps go out as they are
-/// and the session lasts as long as they add up to, which is what lets the
-/// provider build the workout and compute its planned load. A day without
-/// them gets one structured step only when the agent stated an intensity
-/// Dravr can express as a target; the sport name is the cue because a cue
-/// drawn from the prose could carry a "2h" the provider's parser would read
-/// as a duration.
-///
-/// `fueling` decides whether the note carries the day's fuelling rates or the
-/// statement that a clinician sets them.
-#[must_use]
-pub fn plan_day_session(
-    user_id: Uuid,
-    day: &PlannedDay,
-    ordinal: usize,
-    fueling: &FuelingDisclosure,
-) -> Option<PlannedSession> {
-    if day.is_rest() {
-        return None;
-    }
-    let date = parse_plan_date(&day.date)?;
-    let sport = plan_sport(&day.sport);
-    let name = day_title(&day.workout, &sport);
-    let intensity = day.intensity.trim();
-    let mut notes = day.workout.trim().to_owned();
-    if !intensity.is_empty() {
-        if !notes.is_empty() {
-            notes.push('\n');
-        }
-        notes.push_str(intensity);
-    }
-    // The fuelling line rides the note because that is the field every
-    // provider calendar renders. A protocol the agent prescribed and the
-    // athlete cannot see on the day is the same as no protocol at all — and
-    // for an athlete whose clinician sets the amounts, the line says so in
-    // place of the rates.
-    if let Some(protocol) = day.fueling.as_ref() {
-        if !notes.is_empty() {
-            notes.push('\n');
-        }
-        notes.push_str(&fueling.clause(protocol));
-    }
-    let (duration_seconds, steps) = if day.steps.is_empty() {
-        let duration_seconds = day
-            .duration_min
-            .filter(|minutes| *minutes > 0)
-            .map(|minutes| minutes.saturating_mul(60));
-        let steps = match (duration_seconds, RelativeIntensity::parse(intensity)) {
-            (Some(seconds), Some(_)) => vec![WorkoutStep {
-                label: sport.display_name().to_owned(),
-                duration_seconds: seconds,
-                distance_meters: None,
-                target_zone: intensity.to_owned(),
-                repeat: 1,
-                repeat_group: None,
-                note: None,
-            }],
-            _ => Vec::new(),
-        };
-        (duration_seconds, steps)
-    } else {
-        // The save bounds a day at 24 hours, so the total fits; saturating
-        // is the honest answer for a row that somehow does not.
-        let total = u32::try_from(WorkoutStep::total_seconds(&day.steps)).unwrap_or(u32::MAX);
-        (Some(total), day.steps.clone())
-    };
-    Some(PlannedSession {
-        external_id: CalendarKey::plan_day(user_id, date, ordinal),
-        kind: PlannedSessionKind::Workout,
-        date,
-        sport,
-        name,
-        duration_seconds,
-        notes,
-        steps,
-    })
-}
-
-/// Render a plan week's focus as a week note, or `None` when the week has
-/// no focus to pin.
-#[must_use]
-pub fn week_note_session(
-    user_id: Uuid,
-    week: &PlanWeek,
-    week_start: CivilDate,
-) -> Option<PlannedSession> {
-    let focus = week.focus.trim();
-    if focus.is_empty() {
-        return None;
-    }
-    let mut notes = focus.to_owned();
-    let reason = week.adjustment_reason.trim();
-    if !reason.is_empty() {
-        notes.push('\n');
-        notes.push_str(reason);
-    }
-    Some(PlannedSession {
-        external_id: CalendarKey::plan_week_note(user_id, week_start),
-        kind: PlannedSessionKind::WeekNote,
-        date: week_start,
-        sport: SportType::Workout,
-        name: truncate_chars(focus, MAX_TITLE_CHARS),
-        duration_seconds: None,
-        notes,
-        steps: Vec::new(),
-    })
-}
 
 /// One calendar entry the plan wants, with the week it came from.
 #[derive(Debug, Clone, PartialEq)]
@@ -455,6 +339,9 @@ pub struct PushPlanParams<'a> {
     /// Whether the provider's calendar holds week notes
     /// ([`calendar_holds_week_notes`]); without them only sessions are pushed.
     pub week_notes: bool,
+    /// Whether every workout's title carries Dravr's credit
+    /// ([`credits_dravr_on`]).
+    pub credit_dravr: bool,
     /// Cooperative cancel flag, observed between entries. `None` for callers
     /// with no cancellation channel (the push runs to completion).
     pub cancel: Option<&'a AtomicBool>,
@@ -523,6 +410,7 @@ pub async fn push_active_plan(
     let desired = for_calendar(
         desired_entries(params.user_id, &weeks, params.from, &fueling),
         params.week_notes,
+        params.credit_dravr,
     );
     let all_live_rows = repos
         .prescribed_workouts
@@ -1098,40 +986,84 @@ impl LedgerWrite<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pierre_core::models::SportType;
     use std::slice;
 
+    fn entry(kind: PlannedSessionKind) -> DesiredEntry {
+        let session = PlannedSession {
+            external_id: format!("dravr:plan:{kind:?}"),
+            kind,
+            date: CivilDate::from_ymd(2026, 12, 7).ok().unwrap_or_default(),
+            sport: SportType::Ride,
+            name: "Endurance 2h Z2".to_owned(),
+            duration_seconds: None,
+            notes: String::new(),
+            steps: Vec::new(),
+            credit_dravr: false,
+        };
+        let source = match kind {
+            PlannedSessionKind::Workout => CalendarEventSource::PlanDay,
+            PlannedSessionKind::WeekNote => CalendarEventSource::PlanWeekNote,
+        };
+        DesiredEntry {
+            session,
+            plan_week_id: "w".to_owned(),
+            source,
+        }
+    }
+
     #[test]
-    fn the_coach_editors_one_tap_sports_file_as_their_discipline() {
+    fn the_credit_goes_on_workouts_only() {
+        let sent = for_calendar(
+            vec![
+                entry(PlannedSessionKind::Workout),
+                entry(PlannedSessionKind::WeekNote),
+            ],
+            true,
+            true,
+        );
+        let credited: Vec<(PlannedSessionKind, bool)> = sent
+            .iter()
+            .map(|e| (e.session.kind, e.session.credit_dravr))
+            .collect();
         assert_eq!(
-            plan_sport("strength"),
-            SportType::StrengthTraining,
-            "bug: the Strength chip's word files as strength training"
+            credited,
+            vec![
+                (PlannedSessionKind::Workout, true),
+                (PlannedSessionKind::WeekNote, false)
+            ],
+            "bug: the credit reached a week note, or missed a workout"
+        );
+    }
+
+    #[test]
+    fn without_the_credit_no_entry_carries_it() {
+        let sent = for_calendar(vec![entry(PlannedSessionKind::Workout)], false, false);
+        assert!(
+            sent.iter().all(|e| !e.session.credit_dravr),
+            "bug: an entry carries the credit the athlete is not given"
+        );
+    }
+
+    #[test]
+    fn a_calendar_without_week_notes_is_sent_sessions_only() {
+        let sent = for_calendar(
+            vec![
+                entry(PlannedSessionKind::Workout),
+                entry(PlannedSessionKind::WeekNote),
+            ],
+            false,
+            true,
         );
         assert_eq!(
-            plan_sport("crossfit"),
-            SportType::Crossfit,
-            "bug: the CrossFit chip's word files as CrossFit"
+            sent.len(),
+            1,
+            "bug: a calendar without week notes was sent one"
         );
         assert_eq!(
-            plan_sport("yoga"),
-            SportType::Yoga,
-            "bug: the Yoga chip's word files as yoga"
-        );
-        // Mobility has no discipline of its own on any calendar.
-        assert_eq!(
-            plan_sport("mobility"),
-            SportType::Workout,
-            "bug: the Mobility chip's word files as a generic workout"
-        );
-        assert_eq!(
-            plan_sport("Étirements"),
-            SportType::Workout,
-            "bug: the French word for stretching, capitalised, files as a generic workout"
-        );
-        assert_eq!(
-            plan_sport("stretching"),
-            SportType::Workout,
-            "bug: stretching files as a generic workout"
+            sent[0].session.kind,
+            PlannedSessionKind::Workout,
+            "bug: the workout was dropped instead of the week note"
         );
     }
 

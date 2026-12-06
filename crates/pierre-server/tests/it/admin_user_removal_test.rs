@@ -1399,6 +1399,7 @@ async fn delete_of_a_coach_clears_their_plan_drafts_and_keeps_the_athletes_seaso
         date: "2026-11-02".to_owned(),
         sport: "run".to_owned(),
         workout: "easy 40min".to_owned(),
+        title: None,
         duration_min: Some(40),
         intensity: "Z1".to_owned(),
         steps: Vec::new(),

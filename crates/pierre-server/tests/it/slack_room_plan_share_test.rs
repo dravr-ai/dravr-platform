@@ -200,6 +200,7 @@ mod slack_room {
             date: date(offset),
             sport: sport.to_owned(),
             workout: workout.to_owned(),
+            title: None,
             duration_min: minutes,
             intensity: "Z2".to_owned(),
             steps: Vec::new(),

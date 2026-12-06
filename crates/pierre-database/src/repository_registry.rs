@@ -47,7 +47,8 @@ use crate::repositories::{
     UserExportRepository, UserInvitationRepository, UserMcpTokenRepository,
     UserOnboardingRepository, UserPhysiologicalProfileRepository, UserRateLimitOverrideRepository,
     UserRepository, UserTierOverrideRepository, UserToolOverrideRepository, WeatherCacheRepository,
-    WebsiteSignInTokenRepository, WorkerRunRepository, WorkoutTemplateRepository,
+    WebsiteSignInTokenRepository, WorkerRunRepository, WorkoutPreferencesRepository,
+    WorkoutTemplateRepository,
 };
 use dravr_riviere::TimeSeriesStore;
 
@@ -276,6 +277,9 @@ pub struct RepositoryRegistry {
     pub user_export: Arc<dyn UserExportRepository>,
     /// The unit system each athlete chose in Settings; metric when none (carnet#835, carnet#1044)
     pub unit_preferences: Arc<dyn UnitPreferencesRepository>,
+    /// Per-user choices about the workouts Dravr writes to a provider calendar;
+    /// the Dravr credit on when none (carnet#2019)
+    pub workout_preferences: Arc<dyn WorkoutPreferencesRepository>,
     /// The athlete's gear ledger: declared shoes and per-activity attribution
     pub athlete_gear: Arc<dyn AthleteGearRepository>,
     /// Per-user admin tool override. Row presence force-enables/disables a
@@ -465,6 +469,7 @@ impl RepositoryRegistry {
             home_preferences: db.clone(),
             user_export: db.clone(),
             unit_preferences: db.clone(),
+            workout_preferences: db.clone(),
             athlete_gear: db.clone(),
             user_tool_overrides: db.clone(),
             activity_cache: db.clone(),
@@ -596,6 +601,7 @@ impl RepositoryRegistry {
             home_preferences: db.clone(),
             user_export: db.clone(),
             unit_preferences: db.clone(),
+            workout_preferences: db.clone(),
             athlete_gear: db.clone(),
             user_tool_overrides: db.clone(),
             activity_cache: db.clone(),

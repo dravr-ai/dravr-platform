@@ -317,6 +317,24 @@ export async function applyTestStubs(page: Page) {
       body: JSON.stringify({ units: update?.units === 'imperial' ? 'imperial' : 'metric' }),
     });
   });
+  // The athlete's workout preferences (carnet#2019): Dravr credits itself on
+  // the workouts it writes until a PUT turns it off; a PUT merges the choices
+  // it names, as the server does, and answers with every choice as it stands.
+  // Settings asks only while the dravr_workout_credit flag is on.
+  let workoutPreferences = { credit_dravr: true };
+  await page.route('**/api/me/workout-preferences', async (route) => {
+    if (route.request().method() === 'PUT') {
+      workoutPreferences = {
+        ...workoutPreferences,
+        ...(route.request().postDataJSON() as Partial<typeof workoutPreferences>),
+      };
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(workoutPreferences),
+    });
+  });
   // The Routines section of Settings (carnet#1793): no routine until a spec
   // serves its own list with `mockRoutines`.
   await page.route('**/api/routines', async (route) => {

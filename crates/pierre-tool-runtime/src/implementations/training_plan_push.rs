@@ -25,8 +25,9 @@ use pierre_services::coach_plan_draft::{draft_state, CoachDraftTarget};
 use pierre_services::coach_plan_notice::{tell_plan_pushed, CoachCalendarPush};
 use pierre_services::own_plan::clear_sent_marks;
 use pierre_services::plan_calendar_push::{
-    calendar_holds_week_notes, desired_entries, diff_against_ledger, edited_on_calendar,
-    for_calendar, push_active_plan, KeyDiff, LedgerDiff, PushPlanParams, PushReport,
+    calendar_holds_week_notes, credits_dravr_on, desired_entries, diff_against_ledger,
+    edited_on_calendar, for_calendar, push_active_plan, KeyDiff, LedgerDiff, PushPlanParams,
+    PushReport,
 };
 use pierre_services::plan_change_history::{record_plan_change, PlanChange};
 use pierre_services::plan_fueling::FuelingDisclosure;
@@ -108,9 +109,11 @@ pub async fn ledger_diff(
     // An entry pushed from first-party-only data is withheld from an external
     // caller; the rest are served (carnet#769).
     ai_scope::retain_admitted(&mut live, |row| row.transport_policy);
+    let registry = context.resources.provider_registry();
     let desired = for_calendar(
         desired_entries(user_id, weeks, today, &fueling),
-        calendar_holds_week_notes(context.resources.provider_registry(), backend),
+        calendar_holds_week_notes(registry, backend),
+        credits_dravr_on(repos, registry, tenant, user_id, backend).await,
     );
     let diff = diff_against_ledger(&desired, &live)?;
     Ok(LedgerRead { live, diff })
@@ -816,6 +819,8 @@ pub(super) async fn push_active_plan_for(
         // lets tasks/cancel stop the calendar writes between entries. An
         // inline call has no flag and pushes to completion.
         let cancel_flag = current_task_cancel_flag();
+        let registry = context.resources.provider_registry();
+        let credit_dravr = credits_dravr_on(repos, registry, tenant, user_id, &target).await;
         let pushed = push_active_plan(
             repos,
             provider.as_ref(),
@@ -824,10 +829,8 @@ pub(super) async fn push_active_plan_for(
                 user_id,
                 provider: &target,
                 from,
-                week_notes: calendar_holds_week_notes(
-                    context.resources.provider_registry(),
-                    &target,
-                ),
+                week_notes: calendar_holds_week_notes(registry, &target),
+                credit_dravr,
                 cancel: cancel_flag.as_deref(),
                 replace_edited,
             },

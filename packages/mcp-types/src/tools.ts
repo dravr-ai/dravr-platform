@@ -1188,7 +1188,7 @@ export interface PrescribeWorkoutParams {
   /** One of: polarized, threshold, vo2max, recovery, pyramid. */
   intensity_distribution: string;
 
-  /** Session name, as the athlete's calendar entry shows it. */
+  /** Session name; also its calendar title, so keep it to 30 chars. */
   name: string;
 
   /** What the session is for, one of: recovery, endurance, endurance_long, tempo, sweet_spot, threshold, vo2max_long, vo2max_short, sprint, neuromuscular, race_specific, brick, strength_aa, strength_max, strength_maint, plyometric, mobility, uphill, downhill, anaerobic_capacity, race_prep. Omitted, it follows from intensity_distribution. */
@@ -1709,6 +1709,9 @@ export interface SaveTrainingPlanParams {
 
   /** The catalogue template this day instantiates (a list_workout_templates slug). */
   template_slug?: string;
+
+  /** Calendar title, max 30 chars, athlete's language: session type + key structure ('Endurance 2h Z2', 'VO2 5×4 min'). No cues. */
+  title?: string;
 
   /** What the athlete does in the session. */
   workout: string;

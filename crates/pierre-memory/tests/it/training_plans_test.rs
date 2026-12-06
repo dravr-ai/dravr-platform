@@ -87,6 +87,7 @@ fn rest_day_detection_and_optional_fields() {
         date: "2026-07-13".to_owned(),
         sport: "Rest".to_owned(),
         workout: "off — legs up".to_owned(),
+        title: None,
         duration_min: None,
         intensity: String::new(),
         steps: Vec::new(),

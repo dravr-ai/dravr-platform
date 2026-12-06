@@ -1040,6 +1040,16 @@ pub const KEY_PLATFORM_POST_BASELINE_NUDGE_RATE_ONE: &str = "platform_post.basel
 /// stop. No placeholders.
 pub const KEY_PLATFORM_POST_BASELINE_NUDGE_CLOSE: &str = "platform_post.baseline_nudge.close";
 
+/// Key: the one-time announcement to an athlete with an intervals.icu
+/// calendar connected: the workouts Dravr writes there will end in
+/// " · Dravr" (carnet#2019). No placeholders.
+pub const KEY_PLATFORM_POST_ANNOUNCEMENT_WORKOUT_CREDIT: &str =
+    "platform_post.announcement.workout_credit";
+/// Key: the same announcement to a coach, about the workouts Dravr writes
+/// to their athletes' calendars (carnet#2019). No placeholders.
+pub const KEY_HUMAN_COACH_ANNOUNCEMENT_WORKOUT_CREDIT: &str =
+    "humanCoach.announcement.workoutCredit";
+
 /// Key: the days phrase of a routine that fires every day. No placeholders.
 pub const KEY_ROUTINES_DAYS_EVERY_DAY: &str = "routines.days.every_day";
 /// Key: the days phrase of a routine that fires Monday to Friday. No

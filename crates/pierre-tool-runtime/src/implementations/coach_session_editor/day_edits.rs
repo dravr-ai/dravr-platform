@@ -188,6 +188,7 @@ pub(super) fn hand_day(
         date: date.to_string(),
         sport,
         workout,
+        title: None,
         duration_min,
         intensity,
         steps,

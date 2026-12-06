@@ -185,6 +185,7 @@ fn day(date: CivilDate, sport: &str, workout: &str, minutes: Option<u32>) -> Pla
         date: date.to_string(),
         sport: sport.to_owned(),
         workout: workout.to_owned(),
+        title: None,
         duration_min: minutes,
         intensity: "Z2".to_owned(),
         steps: Vec::new(),

@@ -178,6 +178,12 @@ enum Command {
         action: AuthCommand,
     },
 
+    /// Send a one-time announcement from a remote server, once per person
+    Announce {
+        #[command(subcommand)]
+        action: commands::announce::AnnounceCommand,
+    },
+
     /// Manage the Strava shared-app OAuth pool on a remote server
     StravaPool {
         #[command(subcommand)]
@@ -785,7 +791,7 @@ async fn main() -> Result<()> {
         return commands::key::dispatch(action, &database_url).await;
     }
 
-    // Auth + StravaPool are gcloud-style *remote* commands: they talk to a
+    // Auth, StravaPool and Announce are gcloud-style *remote* commands: they talk to a
     // pierre-server over HTTP with the cached device-login token and never touch
     // the local database, so they dispatch before the KeyManager/DB bootstrap.
     if let Command::Auth { action } = cli.command {
@@ -793,6 +799,9 @@ async fn main() -> Result<()> {
     }
     if let Command::StravaPool { action } = cli.command {
         return dispatch::dispatch_strava_pool(action).await;
+    }
+    if let Command::Announce { action } = cli.command {
+        return commands::announce::dispatch(action).await;
     }
     // The canary talks only to the session-read service: no database, no keys.
     if let Command::Canary { action } = cli.command {
@@ -909,6 +918,9 @@ async fn main() -> Result<()> {
                 unreachable!("CheckDrift is handled in the early return above")
             }
             Command::Canary { .. } => unreachable!("Canary is handled in the early return above"),
+            Command::Announce { .. } => {
+                unreachable!("Announce is handled in the early return above")
+            }
             Command::Key { .. } => unreachable!("Key is handled in the early return above"),
             Command::Auth { .. } => unreachable!("Auth is handled in the early return above"),
             Command::StravaPool { .. } => {

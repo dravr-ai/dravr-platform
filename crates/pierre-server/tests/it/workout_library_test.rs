@@ -243,6 +243,7 @@ impl Fixture {
             duration_seconds: Some(SWIM_SECONDS),
             notes: String::new(),
             steps: swim_steps(),
+            credit_dravr: false,
         };
         let now = Timestamp::now();
         self.executor
@@ -332,6 +333,7 @@ fn day(date: CivilDate, sport: &str, workout: &str, minutes: u32) -> PlannedDay 
         date: date.to_string(),
         sport: sport.to_owned(),
         workout: workout.to_owned(),
+        title: None,
         duration_min: Some(minutes),
         intensity: "Z2".to_owned(),
         steps: Vec::new(),

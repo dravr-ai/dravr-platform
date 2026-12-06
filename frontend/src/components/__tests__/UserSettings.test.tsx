@@ -63,15 +63,29 @@ vi.mock('../../hooks/useUsageStatus', () => ({
 }));
 
 // Default: API Tokens flag enabled so existing assertions still find the tab.
-// Specific tests can re-mock with `vi.doMock` if they want the flag off.
+// A test that arms another flag sets it on `featureFlags.current` and puts the
+// default back after itself.
+const DEFAULT_FLAGS: Record<string, boolean> = { api_tokens: true, billing_header: false };
+const featureFlags = vi.hoisted(() => ({ current: {} as Record<string, boolean> }));
+featureFlags.current = DEFAULT_FLAGS;
 vi.mock('../../hooks/useFeatureFlags', () => ({
   useFeatureFlags: () => ({
-    flags: { api_tokens: true, billing_header: false },
+    flags: featureFlags.current,
     known: [],
     isLoading: false,
     isError: false,
   }),
-  FEATURE_KEYS: { apiTokens: 'api_tokens', billingHeader: 'billing_header' },
+  FEATURE_KEYS: {
+    apiTokens: 'api_tokens',
+    billingHeader: 'billing_header',
+    dravrWorkoutCredit: 'dravr_workout_credit',
+  },
+}));
+
+// The Dravr credit switch reads the athlete API this spec does not mock; its
+// own behaviour is pinned in settings/__tests__/WorkoutCreditSettings.test.tsx.
+vi.mock('../settings/WorkoutCreditSettings', () => ({
+  default: () => <div data-testid="workout-credit-settings">Workout credit</div>,
 }));
 
 // Mock auth context
@@ -772,6 +786,30 @@ describe('UserSettings Component', () => {
         expect(screen.getByText('Fitness Providers')).toBeInTheDocument();
         expect(screen.getByText('Custom API Credentials')).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('Data Providers — the Dravr credit switch (carnet#2019)', () => {
+    afterEach(() => {
+      featureFlags.current = DEFAULT_FLAGS;
+    });
+
+    it('stays out of Connections while the dravr_workout_credit flag is off', async () => {
+      await act(async () => {
+        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
+      });
+
+      expect(await screen.findByText('Fitness Providers')).toBeInTheDocument();
+      expect(screen.queryByTestId('workout-credit-settings')).not.toBeInTheDocument();
+    });
+
+    it('shows in Connections once the flag arms the account', async () => {
+      featureFlags.current = { ...DEFAULT_FLAGS, dravr_workout_credit: true };
+      await act(async () => {
+        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
+      });
+
+      expect(await screen.findByTestId('workout-credit-settings')).toBeInTheDocument();
     });
   });
 

@@ -268,6 +268,7 @@ async fn season_authored_by(
         date: "2027-04-05".to_owned(),
         sport: "run".to_owned(),
         workout: "long trail run".to_owned(),
+        title: None,
         duration_min: Some(120),
         intensity: "Z2".to_owned(),
         steps: Vec::new(),

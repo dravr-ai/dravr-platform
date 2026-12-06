@@ -186,6 +186,7 @@ fn session() -> PlannedSession {
             step("Off", 4, "Z1", 3),
             step("Cool-down", 9, "Z1", 1),
         ],
+        credit_dravr: false,
     }
 }
 
@@ -548,6 +549,10 @@ fn wahoo_is_registered_with_its_calendar_and_its_terms() {
     assert!(
         !caps.supports_calendar_week_notes(),
         "a workout calendar holds no notes"
+    );
+    assert!(
+        !caps.shows_calendar_session_titles(),
+        "bug: Wahoo's terms take rights over what Dravr writes; it gets neutral titles"
     );
     let descriptor = registry.get_descriptor("wahoo").expect("descriptor");
     assert!(descriptor.refused_refresh_is_revocation());

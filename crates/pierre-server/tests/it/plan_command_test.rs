@@ -70,6 +70,7 @@ fn day(
         date: date.to_owned(),
         sport: sport.to_owned(),
         workout: workout.to_owned(),
+        title: None,
         duration_min: minutes,
         intensity: intensity.to_owned(),
         steps: Vec::new(),

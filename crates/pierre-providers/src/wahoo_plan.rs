@@ -39,9 +39,8 @@ use serde_json::{json, Value};
 
 use crate::models::periodization::ThresholdBasis;
 use crate::models::{PlannedSession, RelativeIntensity, SportType, WorkoutStep};
-use crate::neutral_session::{
-    is_power_sport, neutral_title, session_seconds, StepClass, SWEET_SPOT,
-};
+use crate::neutral_session::{is_power_sport, StepClass, SWEET_SPOT};
+use crate::session_title::{neutral_title, session_seconds};
 use dravr_tronc::dates::SecondsFormat;
 
 /// Prefix of every id Dravr writes into Wahoo, so a listing tells Dravr's
@@ -494,6 +493,7 @@ mod tests {
                 step("Easy spin", 4, "Z1", 4, None),
                 step("Cool-down", 22, "Z1", 1, Some("sleep 5 h")),
             ],
+            credit_dravr: false,
         }
     }
 

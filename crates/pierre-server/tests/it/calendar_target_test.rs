@@ -369,6 +369,7 @@ impl Fixture {
             date: iso(offset),
             sport: sport.to_owned(),
             workout: workout.to_owned(),
+            title: None,
             duration_min: (sport != "rest").then_some(60),
             intensity: String::new(),
             steps: Vec::new(),

@@ -402,6 +402,7 @@ fn week_days(week_start: CivilDate, key_session: &str, key_intensity: &str) -> V
         date: ymd(week_start + Elapsed::days(offset)),
         sport: "run".to_owned(),
         workout: workout.to_owned(),
+        title: None,
         duration_min: Some(minutes),
         intensity: intensity.to_owned(),
         steps: vec![],

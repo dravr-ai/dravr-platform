@@ -554,6 +554,7 @@ fn sample_session() -> PlannedSession {
         duration_seconds: Some(1800),
         notes: String::new(),
         steps: Vec::new(),
+        credit_dravr: false,
     }
 }
 

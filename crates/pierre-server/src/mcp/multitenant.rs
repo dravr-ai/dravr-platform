@@ -436,6 +436,8 @@ impl ProviderToolRouter {
             use crate::routes::admin::diagnostics::{
                 routes as diagnostics_routes, DiagnosticsContext,
             };
+            #[cfg(feature = "client-messaging")]
+            use crate::routes::announcements;
             use crate::routes::coach_access::coach_access_notices;
             use crate::routes::website_sign_in_link;
             use crate::services::archive_import::sweeps::ServerArchiveEraser;
@@ -547,10 +549,18 @@ impl ProviderToolRouter {
                 runtime: resources.clone(), // Safe: Arc clone coerced into the trait object
             };
             // The routine engine's reconcile, which the 3-hourly capture cron
-            // calls (ADR-036).
+            // calls (ADR-036), and the admin's one-time announcements
+            // (carnet#2019).
             #[cfg(feature = "client-messaging")]
             let diagnostics_router = diagnostics_routes(diagnostics_ctx, auth_service.clone())
-                .merge(routines::admin_routes(Arc::clone(resources), auth_service));
+                .merge(routines::admin_routes(
+                    Arc::clone(resources),
+                    auth_service.clone(),
+                ))
+                .merge(announcements::admin_routes(
+                    Arc::clone(resources),
+                    auth_service,
+                ));
             #[cfg(not(feature = "client-messaging"))]
             let diagnostics_router = diagnostics_routes(diagnostics_ctx, auth_service);
 

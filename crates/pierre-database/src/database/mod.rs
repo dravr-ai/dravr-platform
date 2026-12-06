@@ -235,6 +235,8 @@ pub mod user_tier_overrides;
 pub mod user_tool_overrides;
 /// Per-user unit preference inputs (`SQLite`) backing `UnitPreferencesRepository`.
 pub mod user_unit_preferences;
+/// Per-user workout preferences (`SQLite`) backing `WorkoutPreferencesRepository`.
+pub mod user_workout_preferences;
 /// User account management and authentication
 pub mod users;
 /// dravr-meteo persistent weather cache (geographic + hourly buckets)

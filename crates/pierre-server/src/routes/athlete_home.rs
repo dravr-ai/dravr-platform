@@ -95,6 +95,9 @@
 //!   [`home_preferences`]).
 //! - `GET`/`PUT /api/me/units` — the unit system the athlete reads distances
 //!   in, chosen in Settings (see [`units`]).
+//! - `GET`/`PUT /api/me/workout-preferences` — the athlete's choices about
+//!   the workouts Dravr writes to a provider calendar: whether Dravr credits
+//!   itself in their names, on until turned off (see [`workout_preferences`]).
 //! - `GET /api/me/physiology?locale=xx` — the athlete's own anchors per sport
 //!   family, each with its range, source and date, worded as the envelope
 //!   notice words an anchor.
@@ -121,6 +124,9 @@ pub mod units;
 pub mod upload;
 /// The weekly training volume read.
 mod volume;
+/// The athlete's workout preferences: whether Dravr credits itself in the
+/// names of the workouts it writes.
+pub mod workout_preferences;
 
 use pierre_core::ai_policy::first_party_only;
 use pierre_core::transport::TransportPolicy;
@@ -563,6 +569,11 @@ pub fn athlete_home_routes() -> Router<Arc<ServerContext>> {
             get(home_preferences::get_home_preferences).put(home_preferences::put_home_preferences),
         )
         .route("/api/me/units", get(units::get_units).put(units::put_units))
+        .route(
+            "/api/me/workout-preferences",
+            get(workout_preferences::get_workout_preferences)
+                .put(workout_preferences::put_workout_preferences),
+        )
         .route("/api/me/physiology", get(physiology::get_physiology));
     // The edit saves through the physiology writer, which `tools-config`
     // builds: without it the route does not exist and the read still serves.

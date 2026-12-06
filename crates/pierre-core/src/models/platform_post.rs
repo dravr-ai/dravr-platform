@@ -36,6 +36,12 @@ pub enum PostPurpose {
     /// for each athlete by its own claim, and the coach's daily cap leaves
     /// it out of its count.
     RoutineAboutAthlete,
+    /// A one-time announcement the platform words itself, sent by an
+    /// admin's sweep to everyone it concerns (carnet#2019). Claimed under
+    /// the announcement's subject, so each person is told once however many
+    /// times the sweep runs; the routine engine's daily cap leaves it out of
+    /// its count.
+    Announcement,
 }
 
 impl PostPurpose {
@@ -55,6 +61,7 @@ impl PostPurpose {
             Self::ScienceNote => "science_note",
             Self::Routine => "routine",
             Self::RoutineAboutAthlete => "routine_about_athlete",
+            Self::Announcement => "announcement",
         }
     }
 }

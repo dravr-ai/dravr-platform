@@ -462,6 +462,7 @@ fn build_day(
         date: date.to_string(),
         sport: sport_label,
         workout: String::new(),
+        title: None,
         duration_min: None,
         intensity: String::new(),
         steps: Vec::new(),

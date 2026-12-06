@@ -62,6 +62,7 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 import UnitsSettings from './settings/UnitsSettings';
 import RoutinesSettings from './settings/RoutinesSettings';
 import PreferredCalendarSettings from './settings/PreferredCalendarSettings';
+import WorkoutCreditSettings from './settings/WorkoutCreditSettings';
 import { describeApiError, MIN_PASSWORD_LENGTH, isPasswordLongEnough } from '@pierre/ui-logic';
 
 // BYO-OAuth-app credentials are only collected for WHOOP. Strava and Garmin
@@ -677,6 +678,9 @@ export default function UserSettings({
 
               {/* Which connected calendar the plan goes on (carnet#1393) */}
               <PreferredCalendarSettings connected={connectedProviders} />
+
+              {/* Whether Dravr credits itself on the workouts it writes, while the flag is armed (carnet#2019) */}
+              {featureFlags[FEATURE_KEYS.dravrWorkoutCredit] && <WorkoutCreditSettings />}
 
               {/* Privacy note */}
               <p className="mt-4 text-xs text-outline">{t('providers.privacyNote')}</p>

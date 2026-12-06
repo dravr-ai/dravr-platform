@@ -465,6 +465,8 @@ export {
   createUnitPreferencesHook,
   useDistanceUnit,
 } from './unitsHook';
+// The athlete's workout preferences: whether Dravr credits itself in the workouts it writes (carnet#2019).
+export { type UseWorkoutPreferencesResult, createWorkoutPreferencesHook } from './workoutPreferencesHook';
 // Settings › Physiology: the read of the athlete's anchors and the facts under each one (carnet#1516).
 export { type PhysiologyPlatform, createPhysiologyHook, physiologyAnchorFacts } from './physiology';
 // Setting one anchor, the athlete's own or a coached athlete's from Group info (carnet#1561).

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+pub(crate) mod announce;
 pub(crate) mod api_key;
 /// `pierre-cli audit`: the admin audit trail of a remote server.
 pub(crate) mod audit;

@@ -24,6 +24,7 @@ use crate::common;
 use crate::common::{offline_provider_config, offline_provider_registry};
 use secrecy::SecretString;
 
+use pierre_core::feature_flags::FeatureKey;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::{Transport, TransportPolicy};
 use std::collections::BTreeMap;
@@ -43,12 +44,13 @@ use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::training_plans::PlanAuthor;
 use pierre_database::repositories::{
     PlanChangeKind, PlanChangeQuery, PlanChangeSource, PlanOutlineInput, PlanWeekInput,
-    SavePlanBundleParams,
+    SavePlanBundleParams, WorkoutPreferencesUpdate,
 };
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_memory::training_plans::{GoalRace, PlanPhase, PlanWeek, PlannedDay, RacePriority};
 use pierre_providers::ai_scope;
 use pierre_services::parq;
+use pierre_services::plan_calendar_push::calendar_shows_session_titles;
 use pierre_services::plan_fueling::FUELING_WITHHELD_CLAUSE;
 use pierre_tool_runtime::context::{AuthMethod, ToolExecutionContext, TurnAsk, TURN_ASK};
 use pierre_tool_runtime::guardian::{CallFate, TurnKey, TurnState};
@@ -724,6 +726,7 @@ fn planned(
         date: date.to_string(),
         sport: sport.to_owned(),
         workout: workout.to_owned(),
+        title: None,
         duration_min: minutes,
         intensity: intensity.to_owned(),
         steps: Vec::new(),
@@ -966,6 +969,24 @@ async fn an_inline_session_is_stored_and_pushed_with_its_coaching_cue() -> Resul
     assert_eq!(stored.structure.len(), 1);
     assert!(!stored.is_compiled_in);
     assert_eq!(stored.tenant_id, Some(fixture.tenant.as_uuid()));
+    assert_eq!(
+        stored.name, "Trail technique — montées 55 min",
+        "bug: the saved session keeps the full name the agent gave it"
+    );
+
+    // The calendar title is the name cut to 30 characters between words:
+    // Zwift copies the title, and Strava shows it after its own prefix.
+    let names: Vec<String> = stub
+        .events()
+        .await
+        .iter()
+        .filter_map(|event| event.body["name"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        names,
+        ["Trail technique — montées 55"],
+        "bug: an authored session's calendar title is its name cut between words"
+    );
 
     // The agent's cue reaches the athlete's calendar as prose, and the step
     // reaches it as structure: 3300 s is 55 m in the DSL.
@@ -2331,6 +2352,173 @@ async fn an_athletes_own_save_waits_for_their_send() -> Result<()> {
         fixture.live().await.len(),
         2,
         "bug: the send recorded no live ledger row per written day"
+    );
+    Ok(())
+}
+
+/// A day's own title is its calendar title, through the save and the send,
+/// while its prose rides the notes; a day without one keeps a title drawn
+/// from its words. A title past 30 characters is refused at the save, before
+/// anything reaches the calendar (carnet#2019).
+#[tokio::test]
+async fn a_saved_days_title_is_its_calendar_title() -> Result<()> {
+    let stub = stub_live(6100).await;
+    let fixture = Box::pin(fixture(&stub.base_url, true)).await?;
+    let monday = next_plan_monday();
+    lay_season(&fixture, monday).await;
+
+    let prose = "Footing facile de 40 min en aisance respiratoire, cadence haute";
+    let mut too_long = two_runs(monday);
+    too_long["weeks"][0]["days"][0]["title"] = json!("Footing facile en aisance respiratoire");
+    let refused = match fixture.execute("save_training_plan", too_long).await {
+        Err(error) => error.to_string(),
+        Ok(response) => {
+            assert!(
+                !response.success,
+                "bug: a title past 30 characters was saved"
+            );
+            format!("{:?}", response.error)
+        }
+    };
+    assert!(
+        refused.contains("title is too long"),
+        "bug: the refusal names the title: {refused}"
+    );
+    assert!(
+        stub.requests().await.is_empty(),
+        "bug: a refused save reached the calendar"
+    );
+
+    let mut titled = two_runs(monday);
+    titled["weeks"][0]["days"][0]["workout"] = json!(prose);
+    titled["weeks"][0]["days"][0]["title"] = json!("Footing 40' Z1");
+    fixture.ok("save_training_plan", titled).await?;
+    let pushed = fixture.ok("push_training_plan", json!({})).await?;
+    assert_eq!(pushed["created"].as_u64(), Some(2), "got: {pushed}");
+    let events = stub.events().await;
+    let names: HashSet<String> = events
+        .iter()
+        .filter_map(|event| event.body["name"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        names,
+        HashSet::from(["Footing 40' Z1".to_owned(), "Steady 50".to_owned()]),
+        "bug: the day's own title is the calendar title"
+    );
+    let titled_event = events
+        .iter()
+        .find(|event| event.body["name"] == "Footing 40' Z1")
+        .expect("the titled day is on the calendar");
+    assert!(
+        titled_event.body.to_string().contains(prose),
+        "bug: the day's prose rides the entry: {}",
+        titled_event.body
+    );
+    Ok(())
+}
+
+/// An athlete whose account the credit is armed for, with the preference
+/// left on, gets « · Dravr » at the end of every workout name on their
+/// intervals.icu calendar (carnet#2019). Switching the preference off
+/// rewrites those entries on the next push, and a push after that writes
+/// nothing: the send review and the push agree on the credit.
+#[tokio::test]
+async fn a_credited_athletes_workouts_end_with_dravr_until_they_switch_it_off() -> Result<()> {
+    let stub = stub_live(6200).await;
+    let fixture = Box::pin(fixture(&stub.base_url, true)).await?;
+    let repos = fixture.executor.resources.repos();
+    repos
+        .feature_flags
+        .set_user_override(fixture.user_id, FeatureKey::DravrWorkoutCredit, true, None)
+        .await?;
+    assert!(
+        calendar_shows_session_titles(
+            fixture.executor.resources.provider_registry(),
+            INTERVALS_ICU
+        ),
+        "bug: intervals.icu shows the titles Dravr writes"
+    );
+    let monday = next_plan_monday();
+    lay_season(&fixture, monday).await;
+    let mut titled = two_runs(monday);
+    titled["weeks"][0]["days"][0]["title"] = json!("Footing 40' Z1");
+    fixture.ok("save_training_plan", titled).await?;
+
+    let pushed = fixture.ok("push_training_plan", json!({})).await?;
+    assert_eq!(pushed["created"].as_u64(), Some(2), "got: {pushed}");
+    let names = |events: Vec<FakeEvent>| -> HashSet<String> {
+        events
+            .iter()
+            .filter_map(|event| event.body["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(
+        names(stub.events().await),
+        HashSet::from([
+            "Footing 40' Z1 · Dravr".to_owned(),
+            "Steady 50 · Dravr".to_owned()
+        ]),
+        "bug: a credited athlete's workouts end with the credit"
+    );
+    let plan = fixture.ok("get_training_plan", json!({})).await?;
+    assert_eq!(
+        plan["calendar"]["stale"].as_bool(),
+        Some(false),
+        "bug: the review reads the credited entries as written: {}",
+        plan["calendar"]
+    );
+
+    repos
+        .workout_preferences
+        .set_workout_preferences(
+            fixture.user_id,
+            WorkoutPreferencesUpdate {
+                credit_dravr: Some(false),
+            },
+        )
+        .await?;
+    let off = fixture.ok("push_training_plan", json!({})).await?;
+    assert_eq!(off["updated"].as_u64(), Some(2), "got: {off}");
+    assert_eq!(
+        names(stub.events().await),
+        HashSet::from(["Footing 40' Z1".to_owned(), "Steady 50".to_owned()]),
+        "bug: switching the credit off takes it off the calendar"
+    );
+
+    let again = fixture.ok("push_training_plan", json!({})).await?;
+    assert_eq!(again["unchanged"].as_u64(), Some(2), "got: {again}");
+    assert_eq!(again["updated"].as_u64(), Some(0), "got: {again}");
+    Ok(())
+}
+
+/// A single prescription for a credited athlete carries the credit too, after
+/// its title is cut to the gist.
+#[tokio::test]
+async fn a_credited_athletes_prescription_ends_with_dravr() -> Result<()> {
+    let stub = stub_live(6300).await;
+    let fixture = Box::pin(fixture(&stub.base_url, true)).await?;
+    fixture
+        .executor
+        .resources
+        .repos()
+        .feature_flags
+        .set_user_override(fixture.user_id, FeatureKey::DravrWorkoutCredit, true, None)
+        .await?;
+
+    let resp = fixture
+        .prescribe(json!({ "session": trail_session(), "date": "2026-09-17" }))
+        .await?;
+    assert!(resp.success, "session push must succeed: {:?}", resp.error);
+    let names: Vec<String> = stub
+        .events()
+        .await
+        .iter()
+        .filter_map(|event| event.body["name"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        names,
+        ["Trail technique — montées 55 · Dravr"],
+        "bug: a credited prescription's title ends with the credit"
     );
     Ok(())
 }

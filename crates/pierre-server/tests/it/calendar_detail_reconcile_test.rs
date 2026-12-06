@@ -310,6 +310,7 @@ impl Fixture {
                 date: iso(*offset),
                 sport: (*sport).to_owned(),
                 workout: (*workout).to_owned(),
+                title: None,
                 duration_min: Some(60),
                 intensity: String::new(),
                 steps: Vec::new(),
@@ -390,6 +391,7 @@ impl Fixture {
                 from: Timestamp::now().utc_date(),
                 week_notes: false,
                 cancel: None,
+                credit_dravr: false,
             },
         )
         .await

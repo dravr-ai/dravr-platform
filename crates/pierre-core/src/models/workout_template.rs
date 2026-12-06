@@ -54,6 +54,13 @@ pub struct PlannedSession {
     /// carrying only the prose.
     #[serde(default)]
     pub steps: Vec<WorkoutStep>,
+    /// Whether a calendar that shows this title appends Dravr's credit to it
+    /// (`" · Dravr"`, carnet#2019): set for a workout when the athlete's
+    /// preference and its feature flag are both on and the calendar shows
+    /// session titles. Left out of the JSON when false, so an entry written
+    /// without the credit hashes as it did before the field existed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub credit_dravr: bool,
 }
 
 impl PlannedSession {
@@ -69,6 +76,7 @@ impl PlannedSession {
             duration_seconds: Some(template.duration_minutes.saturating_mul(60)),
             notes: String::new(),
             steps: template.structure.clone(),
+            credit_dravr: false,
         }
     }
 
@@ -334,9 +342,50 @@ impl PrescribedWorkout {
 
 #[cfg(test)]
 mod tests {
-    use super::CalendarKey;
-    use dravr_tronc::dates::Timestamp;
+    use super::{CalendarKey, PlannedSession, PlannedSessionKind};
+    use crate::models::SportType;
+    use dravr_tronc::dates::{CivilDate, Timestamp};
     use uuid::Uuid;
+
+    fn workout(credit_dravr: bool) -> PlannedSession {
+        PlannedSession {
+            external_id: "dravr:rx:k".to_owned(),
+            kind: PlannedSessionKind::Workout,
+            date: CivilDate::from_ymd(2026, 12, 7).ok().unwrap_or_default(),
+            sport: SportType::Ride,
+            name: "Endurance 2h Z2".to_owned(),
+            duration_seconds: Some(7200),
+            notes: String::new(),
+            steps: Vec::new(),
+            credit_dravr,
+        }
+    }
+
+    #[test]
+    fn an_uncredited_entry_serializes_as_it_did_before_the_credit_existed(
+    ) -> Result<(), serde_json::Error> {
+        let json = serde_json::to_value(workout(false))?;
+        assert!(
+            json.get("credit_dravr").is_none(),
+            "an uncredited entry's JSON, and so its hash, must not move: {json}"
+        );
+        let old: PlannedSession = serde_json::from_value(json)?;
+        assert!(
+            !old.credit_dravr,
+            "a payload stored before the field reads as uncredited"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn crediting_an_entry_changes_its_hash() -> Result<(), serde_json::Error> {
+        assert_ne!(
+            workout(false).payload_hash()?,
+            workout(true).payload_hash()?,
+            "turning the credit on or off must reach the calendar on the next push"
+        );
+        Ok(())
+    }
 
     #[test]
     fn every_key_dravr_writes_is_told_apart_from_anyone_elses() {

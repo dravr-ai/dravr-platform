@@ -193,6 +193,12 @@ pub(crate) mod coach_routine;
 #[cfg(feature = "client-messaging")]
 pub(crate) mod baseline_nudge;
 
+/// The one-time notice that Dravr credits itself in the workout names it
+/// writes, swept over every user it concerns (carnet#2019). Started only by
+/// its admin route, so it is built with the admin API.
+#[cfg(all(feature = "client-messaging", feature = "client-admin-api"))]
+pub(crate) mod workout_credit_announcement;
+
 /// A coaching group's weekly digest as a routine: its clock, its firing, and
 /// the row kept in step with the group's digest mode (carnet#1795).
 #[cfg(all(feature = "client-messaging", feature = "client-groups"))]

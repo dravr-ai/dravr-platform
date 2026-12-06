@@ -242,6 +242,13 @@ bitflags::bitflags! {
         /// date, and it is always the connected account's own, never a
         /// coached athlete's.
         const WORKOUT_LIBRARY = 0b0010_0000_0000_0000;
+        /// Provider's training calendar shows each session under the title
+        /// Dravr wrote for it, so that title can carry Dravr's credit
+        /// (carnet#2019). A calendar whose terms take rights over what Dravr
+        /// writes is sent a title generated from the session's structure
+        /// instead (Garmin, Wahoo: `session_title::neutral_title`), and does
+        /// not declare this.
+        const CALENDAR_SESSION_TITLES = 0b0100_0000_0000_0000;
     }
 }
 
@@ -339,6 +346,13 @@ impl ProviderCapabilities {
     #[must_use]
     pub const fn supports_calendar_week_notes(&self) -> bool {
         self.contains(Self::CALENDAR_WEEK_NOTES)
+    }
+
+    /// Check if the provider's calendar shows the title Dravr wrote for a
+    /// session, rather than one generated from its structure
+    #[must_use]
+    pub const fn shows_calendar_session_titles(&self) -> bool {
+        self.contains(Self::CALENDAR_SESSION_TITLES)
     }
 
     /// Check if the provider only pushes its data: a read of it is served
@@ -1048,6 +1062,8 @@ impl ProviderDescriptor for IntervalsIcuDescriptor {
         // the workouts and races planned on it, and the activity that
         // completed each (`list_planned_workouts`). The account's own workout
         // library takes a plan session as a template (`save_library_workout`).
+        // Its calendar shows each session under the title Dravr wrote, the
+        // name Zwift then carries to Strava.
         ProviderCapabilities::OAUTH
             .union(ProviderCapabilities::ACTIVITIES)
             .union(ProviderCapabilities::RECORDED_ACTIVITIES)
@@ -1058,6 +1074,7 @@ impl ProviderDescriptor for IntervalsIcuDescriptor {
             .union(ProviderCapabilities::COACH_ROSTER)
             .union(ProviderCapabilities::CALENDAR_WRITE)
             .union(ProviderCapabilities::CALENDAR_WEEK_NOTES)
+            .union(ProviderCapabilities::CALENDAR_SESSION_TITLES)
             .union(ProviderCapabilities::WORKOUT_LIBRARY)
             .union(ProviderCapabilities::PLANNED_WORKOUTS)
     }

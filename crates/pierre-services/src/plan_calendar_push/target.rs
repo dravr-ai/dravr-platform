@@ -318,6 +318,16 @@ pub fn calendar_holds_week_notes(registry: &ProviderRegistry, backend: &str) -> 
         .is_some_and(|caps| caps.supports_calendar_week_notes())
 }
 
+/// Whether `backend`'s calendar shows the title Dravr writes for a session
+/// ([`CALENDAR_SESSION_TITLES`](pierre_providers::spi::ProviderCapabilities::CALENDAR_SESSION_TITLES)),
+/// rather than one generated from the session's structure.
+#[must_use]
+pub fn calendar_shows_session_titles(registry: &ProviderRegistry, backend: &str) -> bool {
+    registry
+        .get_capabilities(backend)
+        .is_some_and(|caps| caps.shows_calendar_session_titles())
+}
+
 fn calendar_write_names(registry: &ProviderRegistry) -> String {
     registry.calendar_write_providers().join(", ")
 }

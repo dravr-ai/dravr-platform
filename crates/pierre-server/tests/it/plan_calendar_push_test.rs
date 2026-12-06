@@ -22,8 +22,8 @@ use pierre_memory::training_plans::{
     GoalRace, PlanStatus, PlanWeek, PlannedDay, RacePriority, TrainingPlan, WeekStatus,
 };
 use pierre_services::plan_calendar_push::{
-    desired_entries, diff_against_ledger, entry_author, plan_day_session, plan_sport, DesiredEntry,
-    KeyChange,
+    desired_entries, diff_against_ledger, entry_author, plan_day_session, plan_sport,
+    week_note_session, DesiredEntry, KeyChange,
 };
 use pierre_services::plan_fueling::FuelingDisclosure;
 use uuid::Uuid;
@@ -43,6 +43,7 @@ fn day(
         date: date.to_owned(),
         sport: sport.to_owned(),
         workout: workout.to_owned(),
+        title: None,
         duration_min: minutes,
         intensity: intensity.to_owned(),
         steps: Vec::new(),
@@ -245,7 +246,10 @@ fn a_structured_day_renders_its_steps_and_sums_its_duration() {
         "15 + 3×8 + 3×4 + 10 minutes, from the steps"
     );
     assert_eq!(session.notes, format!("{workout}\nZ4"));
-    assert_eq!(session.name, "Threshold 3x8");
+    assert_eq!(
+        session.name, "Ride 1 h 01 · 3×8 min",
+        "a day with a main set and no title of its own is titled by its structure"
+    );
     assert_eq!(session.sport, SportType::Ride);
 
     // Structure is content: the same day pushed as prose has a different
@@ -277,8 +281,11 @@ fn titles_are_bounded_and_fall_back_to_the_sport() {
         &FuelingDisclosure::Shown,
     )
     .unwrap();
-    assert_eq!(session.name.chars().count(), 60);
-    assert!(session.name.ends_with('…'));
+    assert_eq!(
+        session.name,
+        "a".repeat(30),
+        "a first word past 30 characters is cut at 30, with no ellipsis"
+    );
     let blank = plan_day_session(
         user,
         &day("2026-09-07", "swim", "   ", Some(30), ""),
@@ -287,6 +294,120 @@ fn titles_are_bounded_and_fall_back_to_the_sport() {
     )
     .unwrap();
     assert_eq!(blank.name, SportType::Swim.display_name());
+}
+
+/// The prose of the day that surfaced carnet#2019: Zwift copied the whole
+/// first clause into its title, and Strava showed it after its own prefix.
+const ZWIFT_PROSE: &str = "Zwift 1 h en endurance facile avec 5 sprints de 12 s, puis 10 min \
+                           de retour au calme";
+
+#[test]
+fn a_days_own_title_goes_out_as_written_and_a_blank_one_is_no_title() {
+    let user = Uuid::new_v4();
+    let mut titled = day("2026-09-08", "vélo", ZWIFT_PROSE, Some(61), "Z4");
+    titled.steps = threshold_steps();
+    titled.title = Some("Seuil 3×8'".to_owned());
+    let session = plan_day_session(user, &titled, 0, &FuelingDisclosure::Shown).unwrap();
+    assert_eq!(
+        session.name, "Seuil 3×8'",
+        "bug: the day's own title is the calendar title, ahead of its structure"
+    );
+    assert_eq!(
+        session.notes,
+        format!("{ZWIFT_PROSE}\nZ4"),
+        "the detail rides the notes, unchanged"
+    );
+
+    titled.title = Some("   ".to_owned());
+    let blank = plan_day_session(user, &titled, 0, &FuelingDisclosure::Shown).unwrap();
+    assert_eq!(
+        blank.name, "Ride 1 h 01 · 3×8 min",
+        "bug: a blank title is read as no title, and the structure titles the day"
+    );
+
+    let mut prose = day("2026-09-09", "vélo", ZWIFT_PROSE, Some(60), "Z2");
+    prose.title = Some("  Endurance 1h + sprints ".to_owned());
+    let trimmed = plan_day_session(user, &prose, 0, &FuelingDisclosure::Shown).unwrap();
+    assert_eq!(
+        trimmed.name, "Endurance 1h + sprints",
+        "bug: the day's own title is not trimmed"
+    );
+}
+
+#[test]
+fn an_untitled_day_without_a_main_set_takes_its_first_clause_cut_between_words() {
+    let user = Uuid::new_v4();
+    // A zoned day goes out as one timed step, which is no main set.
+    let zoned = plan_day_session(
+        user,
+        &day("2026-09-07", "vélo", ZWIFT_PROSE, Some(60), "Z2"),
+        0,
+        &FuelingDisclosure::Shown,
+    )
+    .unwrap();
+    assert_eq!(
+        zoned.steps.len(),
+        1,
+        "premise: a zoned day goes out as one timed step"
+    );
+    assert_eq!(
+        zoned.name, "Zwift 1 h en endurance facile",
+        "bug: the first clause is cut to 30 characters between words, with no ellipsis"
+    );
+    assert!(
+        zoned.name.chars().count() <= 30,
+        "bug: a derived title runs past 30 characters"
+    );
+
+    // Steps without a repeated step are no main set either: the structure
+    // would name only the sport and length.
+    let steady_steps = vec![WorkoutStep {
+        label: "Steady".to_owned(),
+        duration_seconds: 3600,
+        distance_meters: None,
+        target_zone: "Z2".to_owned(),
+        repeat: 1,
+        repeat_group: None,
+        note: None,
+    }];
+    let mut steady = day(
+        "2026-09-08",
+        "run",
+        "Footing souple en aisance respiratoire. Garde le cardio bas",
+        None,
+        "Z2",
+    );
+    steady.steps = steady_steps;
+    let session = plan_day_session(user, &steady, 0, &FuelingDisclosure::Shown).unwrap();
+    assert_eq!(
+        session.name, "Footing souple en aisance",
+        "bug: steps with no repeat titled the day instead of its first clause"
+    );
+}
+
+#[test]
+fn a_week_note_keeps_its_sixty_character_title() {
+    let user = Uuid::new_v4();
+    let focus =
+        "Bloc de seuil : trois séances clés, volume stable et récupération active le dimanche";
+    let monday = date("2026-09-07");
+    let note = week_note_session(user, &week("w", "2026-09-07", focus, Vec::new()), monday)
+        .expect("a week with a focus pins a note");
+    assert_eq!(
+        note.name.chars().count(),
+        60,
+        "bug: a week note's title is not held to 60 characters"
+    );
+    assert!(
+        note.name.ends_with('…'),
+        "a week note marks its cut: {}",
+        note.name
+    );
+    assert!(
+        focus.starts_with(note.name.trim_end_matches('…')),
+        "bug: a week note's title is not the start of its focus: {}",
+        note.name
+    );
 }
 
 #[test]

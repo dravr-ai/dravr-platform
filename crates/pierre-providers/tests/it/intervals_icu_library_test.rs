@@ -55,6 +55,7 @@ fn session() -> PlannedSession {
                 note: None,
             },
         ],
+        credit_dravr: false,
     }
 }
 

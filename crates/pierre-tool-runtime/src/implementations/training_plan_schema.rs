@@ -349,6 +349,12 @@ fn day_schema() -> PropertySchema {
         string_prop("What the athlete does in the session."),
     );
     p.insert(
+        "title".to_owned(),
+        string_prop(
+            "Calendar title, max 30 chars, athlete's language: session type + key structure ('Endurance 2h Z2', 'VO2 5×4 min'). No cues.",
+        ),
+    );
+    p.insert(
         "duration_min".to_owned(),
         integer_prop(
             "Planned minutes; omit for rest days and when steps are given (summed from them).",

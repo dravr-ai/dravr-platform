@@ -235,6 +235,8 @@ pub mod user_tier_overrides;
 pub mod user_tool_overrides;
 /// Per-user unit preference inputs (`Postgres`) backing `UnitPreferencesRepository`.
 pub mod user_unit_preferences;
+/// Per-user workout preferences (`Postgres`) backing `WorkoutPreferencesRepository`.
+pub mod user_workout_preferences;
 /// dravr-meteo persistent weather cache (geographic + hourly buckets)
 pub mod weather_cache;
 /// dravr.ai docs sign-in link tokens (Postgres)

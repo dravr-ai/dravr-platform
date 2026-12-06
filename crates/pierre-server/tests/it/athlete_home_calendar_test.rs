@@ -184,6 +184,7 @@ fn week_days(start: CivilDate) -> Vec<PlannedDay> {
                 date: ymd(date),
                 sport: "run".to_owned(),
                 workout: format!("session {}", ymd(date)),
+                title: None,
                 duration_min: Some(45),
                 intensity: "Z2".to_owned(),
                 steps: Vec::new(),

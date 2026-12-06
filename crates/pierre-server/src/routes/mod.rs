@@ -126,6 +126,10 @@ pub mod api_keys;
 #[cfg(feature = "client-mcp-tokens")]
 pub mod user_mcp_tokens;
 
+/// One-time announcements an admin sends to everyone they concern
+/// (carnet#2019)
+#[cfg(all(feature = "client-messaging", feature = "client-admin-api"))]
+pub mod announcements;
 /// An Intervals.icu key link's roster probe, as Cloud Tasks delivers it (carnet#1920)
 #[cfg(all(feature = "client-messaging", feature = "protocol-rest"))]
 pub(crate) mod coach_access_probe;

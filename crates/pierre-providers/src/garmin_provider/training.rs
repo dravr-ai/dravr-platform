@@ -46,7 +46,8 @@ use crate::errors::{AppError, AppResult};
 use crate::models::periodization::ThresholdBasis;
 use crate::models::sport_family;
 use crate::models::{PlannedSession, RelativeIntensity, SportType, WorkoutStep};
-use crate::neutral_session::{format_extent, is_power_sport, neutral_title, StepClass, SWEET_SPOT};
+use crate::neutral_session::{is_power_sport, StepClass, SWEET_SPOT};
+use crate::session_title::{format_extent, neutral_title};
 
 /// The workout provider Garmin Connect shows the athlete, and the source it
 /// files Dravr's workouts under.
@@ -758,6 +759,7 @@ mod tests {
                 step("Easy spin", 4, "Z1", 4, None),
                 step("Cool-down", 22, "Z1", 1, Some("sleep 5 h")),
             ],
+            credit_dravr: false,
         }
     }
 

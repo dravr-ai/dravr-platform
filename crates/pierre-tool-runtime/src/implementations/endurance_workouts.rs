@@ -9,6 +9,7 @@ use crate::read_subject::DataClass;
 use crate::tool_data::{ToolData, WriteKind};
 use dravr_barrage::Stream;
 use pierre_providers::ai_scope;
+use pierre_providers::session_title::short_title;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::slice;
@@ -60,6 +61,7 @@ use pierre_contremaitre::ResolvedWorkout;
 use pierre_mcp_schema::PropertySchema;
 use pierre_services::agent_package::{load_agent_package, PackagedCatalogue};
 use pierre_services::athlete_anchors::stored_athlete_anchors;
+use pierre_services::plan_calendar_push::credits_dravr_on;
 use pierre_tools_core::ToolResult;
 
 /// Tool names, as the notify events name the trigger.
@@ -591,7 +593,9 @@ fn session_schema() -> PropertySchema {
         "name".to_owned(),
         PropertySchema {
             property_type: "string".to_owned(),
-            description: Some("Session name, as the athlete's calendar entry shows it.".to_owned()),
+            description: Some(
+                "Session name; also its calendar title, so keep it to 30 chars.".to_owned(),
+            ),
             ..Default::default()
         },
     );
@@ -841,11 +845,29 @@ impl McpTool<dyn ToolRuntime> for PrescribeWorkoutTool {
                     .get("template_slug")
                     .and_then(Value::as_str)
                     .map_or_else(|| template.slug.clone(), str::to_owned);
-                let session = PlannedSession::from_template(
+                let mut session = PlannedSession::from_template(
                     &template,
                     date,
                     CalendarKey::prescription(prescription_id),
                 );
+                // An authored session's name is the agent's words, so the
+                // calendar gets them cut short between words, the gist
+                // Zwift and Strava show; the saved session keeps its full
+                // name. A stored template's name goes out as its author
+                // wrote it.
+                if authored {
+                    session.name = short_title(&session.name);
+                }
+                // Before the hash: the ledger records the entry as the
+                // calendar is sent it, credit included (carnet#2019).
+                session.credit_dravr = credits_dravr_on(
+                    context.resources.repos(),
+                    context.resources.provider_registry(),
+                    tenant_id,
+                    user_id,
+                    &target,
+                )
+                .await;
                 let payload_json = serde_json::to_string(&session)
                     .map_err(|e| AppError::internal(format!("serialize session: {e}")))?;
                 let payload_hash = session

@@ -12,6 +12,7 @@ use pierre_providers::garmin_provider::GarminProvider;
 use pierre_providers::models::{
     CalendarEventRef, PlannedSession, PlannedSessionKind, SportType, WorkoutStep,
 };
+use pierre_providers::ProviderRegistry;
 use pierre_test_support::providers::offline_provider_config;
 use secrecy::SecretString;
 use serde_json::Value;
@@ -163,6 +164,7 @@ fn session() -> PlannedSession {
             step("Off", 4, "Z1", 3),
             step("Cool-down", 9, "Z1", 1),
         ],
+        credit_dravr: false,
     }
 }
 
@@ -664,4 +666,20 @@ async fn every_dravr_key_is_stored_as_the_one_tag_garmin_files_it_under() {
         "bug: an id Garmin never gave was not refused as one: {err}"
     );
     assert!(stub.await.unwrap().is_empty(), "nothing was sent");
+}
+
+/// Garmin is sent a title generated from the session's structure, so it never
+/// shows the title Dravr wrote, nor Dravr's credit (carnet#2019).
+#[test]
+fn garmins_calendar_never_shows_dravrs_own_titles() {
+    let registry = ProviderRegistry::new();
+    let caps = registry.get_capabilities("garmin").expect("registered");
+    assert!(
+        caps.supports_calendar_write(),
+        "premise: Garmin is a calendar Dravr writes"
+    );
+    assert!(
+        !caps.shows_calendar_session_titles(),
+        "bug: Garmin's terms take rights over what Dravr writes; it gets neutral titles"
+    );
 }

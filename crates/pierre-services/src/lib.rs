@@ -543,6 +543,9 @@ pub mod locale;
 /// The unit system an athlete reads distances in, resolved once for every surface
 pub mod units;
 
+/// Whether Dravr credits itself in the names of the workouts it writes for an athlete
+pub mod workout_credit;
+
 /// One tick loop for every background worker
 pub mod periodic;
 

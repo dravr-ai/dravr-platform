@@ -332,6 +332,8 @@ pub mod user_tier_overrides;
 pub mod user_tool_overrides;
 /// Repository trait and shared body for the inputs that decide each athlete's unit system (carnet#835).
 pub mod user_unit_preferences;
+/// Repository trait and shared body for the per-user choices about the workouts Dravr writes (carnet#2019).
+pub mod user_workout_preferences;
 /// Repository traits for user accounts, profiles, password resets, physiological profile.
 pub mod users;
 /// The per-backend uuid column codec shared repository bodies take as an argument.
@@ -526,6 +528,9 @@ pub use user_references::{
 pub use user_tier_overrides::*;
 pub use user_tool_overrides::*;
 pub use user_unit_preferences::UnitPreferencesRepository;
+pub use user_workout_preferences::{
+    WorkoutPreferences, WorkoutPreferencesRepository, WorkoutPreferencesUpdate,
+};
 pub use users::*;
 pub use weather::*;
 pub use website_sign_in_tokens::WebsiteSignInTokenRepository;

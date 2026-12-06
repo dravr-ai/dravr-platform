@@ -20782,6 +20782,13 @@
                 ],
                 "description": "Which tier `template_slug` resolved in when the day was saved —\nstamped by the save, never taken from the payload. Absent when the\nday names no template."
               },
+              "title": {
+                "description": "The session's title on the athlete's calendar, when the agent gives\none: at most 30 characters, in the athlete's language, shaped\n\"<session type> <key structure>\" (\"Endurance 2h Z2\", \"VO2 5×4'\",\n\"Long Run 1h45\"), with no emoji and no coaching cue — the detail rides\n`workout`. Absent, the calendar title is derived from the day's\nstructure or its `workout`. Dravr's own plan views do not show it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "workout": {
                 "description": "What to do, in agent voice (\"2h endurance, low HR on climbs\").",
                 "type": "string"
@@ -22094,7 +22101,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:64c8cba2aeda33adc5334dee96869736f31ab3ae3f4be8b9ee344ca08be78949"
+          "def_hash": "sha256:5849c4924c95369663e89e9d654c2b86dcf679dfa9379feb5abc439a3ca9d5b5"
         }
       }
     },
@@ -28470,7 +28477,7 @@
                 "type": "string"
               },
               "name": {
-                "description": "Session name, as the athlete's calendar entry shows it.",
+                "description": "Session name; also its calendar title, so keep it to 30 chars.",
                 "type": "string"
               },
               "purpose": {
@@ -29692,7 +29699,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:56a0b549ff31ce3a0870078f38ac0bf0248253b11b50d9ec6f596179b2a42c45"
+          "def_hash": "sha256:ef65adc1e6c31fc8236c77827e329f9a5de6db45475c99121da3629195789e23"
         }
       }
     },
@@ -33093,6 +33100,10 @@
                         "description": "The catalogue template this day instantiates (a list_workout_templates slug).",
                         "type": "string"
                       },
+                      "title": {
+                        "description": "Calendar title, max 30 chars, athlete's language: session type + key structure ('Endurance 2h Z2', 'VO2 5×4 min'). No cues.",
+                        "type": "string"
+                      },
                       "workout": {
                         "description": "What the athlete does in the session.",
                         "type": "string"
@@ -34096,7 +34107,7 @@
       },
       "_meta": {
         "ai.dravr.vault/tool": {
-          "def_hash": "sha256:e948aede801aa316bd19eed1e4b51ae0accffed51542e09b9c39269c3702a724"
+          "def_hash": "sha256:8be574bc57078a7b2a6980fc6ccbb6354a37bea0a0aa560606d3d16b62d085a9"
         }
       }
     },

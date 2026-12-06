@@ -59,6 +59,8 @@ pub mod provider_terms;
 pub mod registry;
 /// Provider request budgets per OAuth app, admitted before every provider call
 pub mod request_budget;
+/// A planned session's calendar title: from its structure alone, or free text cut short
+pub mod session_title;
 /// Service Provider Interface for external providers
 pub mod spi;
 /// The one write-back of a token a provider refreshed or rotated on its own, over the row it was read from

@@ -117,6 +117,7 @@ fn planned(date: &str) -> PlannedDay {
         date: date.to_owned(),
         sport: "run".to_owned(),
         workout: "easy run".to_owned(),
+        title: None,
         duration_min: Some(45),
         intensity: "Z2".to_owned(),
         steps: Vec::new(),

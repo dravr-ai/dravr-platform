@@ -36,6 +36,8 @@ export const QUERY_KEYS = {
     coachAccessRequest: () => ['user-coach-access-request'] as const,
     /** The units the athlete reads, and the Settings choice behind them. */
     units: () => ['user-units'] as const,
+    /** Whether Dravr credits itself in the names of the workouts it writes (carnet#2019). */
+    workoutPreferences: () => ['user-workout-preferences'] as const,
     /**
      * The athlete's anchors per sport family (carnet#1516). The server writes
      * their words in the app's language and the athlete's units, so both are

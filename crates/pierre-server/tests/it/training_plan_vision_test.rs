@@ -132,6 +132,7 @@ fn day(
         date: date.to_owned(),
         sport: sport.to_owned(),
         workout: workout.to_owned(),
+        title: None,
         duration_min: Some(60),
         intensity: "Z2".to_owned(),
         steps: Vec::new(),

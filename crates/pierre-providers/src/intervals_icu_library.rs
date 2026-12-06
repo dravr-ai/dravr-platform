@@ -150,6 +150,7 @@ mod tests {
                 repeat_group: None,
                 note: None,
             }],
+            credit_dravr: false,
         }
     }
 

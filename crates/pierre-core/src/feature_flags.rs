@@ -58,6 +58,12 @@ pub enum FeatureKey {
     /// activity view, on web and mobile. Beta: disabled by default while the
     /// alpha cohort tries it; admins arm it per user.
     RouteKmMarkers,
+    /// Credit Dravr in the name of a workout it writes to intervals.icu
+    /// (" · Dravr" appended) for an athlete whose "Credit Dravr on my
+    /// workouts" preference is on, and show that preference in Settings ›
+    /// Connections. Disabled by default until athletes and coaches have been
+    /// told; then armed by tenant default.
+    DravrWorkoutCredit,
 }
 
 impl FeatureKey {
@@ -68,6 +74,7 @@ impl FeatureKey {
         Self::PersonaNotificationPolicy,
         Self::ProviderExposureNotice,
         Self::RouteKmMarkers,
+        Self::DravrWorkoutCredit,
     ];
 
     /// Storage key (matches the `feature_key` column and the JSON field
@@ -80,6 +87,7 @@ impl FeatureKey {
             Self::PersonaNotificationPolicy => "persona_notification_policy",
             Self::ProviderExposureNotice => "provider_exposure_notice",
             Self::RouteKmMarkers => "route_km_markers",
+            Self::DravrWorkoutCredit => "dravr_workout_credit",
         }
     }
 
@@ -92,7 +100,8 @@ impl FeatureKey {
             | Self::BillingHeader
             | Self::PersonaNotificationPolicy
             | Self::ProviderExposureNotice
-            | Self::RouteKmMarkers => false,
+            | Self::RouteKmMarkers
+            | Self::DravrWorkoutCredit => false,
         }
     }
 
@@ -114,6 +123,9 @@ impl FeatureKey {
             }
             Self::RouteKmMarkers => {
                 "Draw start, finish and distance markers on recorded run, trail run, walk and hike maps (Home's latest activity and the activity view)."
+            }
+            Self::DravrWorkoutCredit => {
+                "Append \" · Dravr\" to the names of workouts Dravr writes to intervals.icu for athletes who leave \"Credit Dravr on my workouts\" on, and show that switch in Settings › Connections."
             }
         }
     }
@@ -148,6 +160,7 @@ impl FromStr for FeatureKey {
             "persona_notification_policy" => Ok(Self::PersonaNotificationPolicy),
             "provider_exposure_notice" => Ok(Self::ProviderExposureNotice),
             "route_km_markers" => Ok(Self::RouteKmMarkers),
+            "dravr_workout_credit" => Ok(Self::DravrWorkoutCredit),
             other => Err(UnknownFeatureKey(other.to_owned())),
         }
     }
