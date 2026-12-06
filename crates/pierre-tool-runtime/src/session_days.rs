@@ -1,5 +1,5 @@
 // ABOUTME: An athlete's recorded training days, read once for the checks that score them, with no coach in the read
-// ABOUTME: A read that was cut or that a gate held back answers nothing, so a missing session never reads as a break
+// ABOUTME: A read that was cut or that a gate held back says so, so a missing session never reads as a break or a miss
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -25,6 +25,7 @@ use pierre_config::coach_home::CoachHomeConfig;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
 use pierre_providers::ai_scope;
+use pierre_providers::deduplication::{self, DedupConfig};
 use pierre_services::break_baseline;
 use pierre_services::missed_sessions::DoneActivity;
 use uuid::Uuid;
@@ -35,19 +36,46 @@ use crate::runtime::ToolRuntime;
 /// day.
 pub(crate) const BASELINE_ACTIVITY_LIMIT: i64 = 800;
 
+/// The athlete's recorded activities over a window, and whether the read
+/// holds all of them.
+pub(crate) struct ActivityRead {
+    /// One per workout, every source's recordings of it merged, on the
+    /// athlete's own calendar days.
+    pub(crate) activities: Vec<DoneActivity>,
+    /// No gate held any back and the read did not stop at its limit.
+    pub(crate) complete: bool,
+}
+
 /// The athlete's recorded activities over `[first, last]`, a day either side.
 ///
 /// On their own calendar days; `None` when the gates in force hold any of
 /// them back, or the read stopped at `limit` (newest first, so the window's
 /// oldest days may be cut), since a session left out and read as absent
 /// would be a miss, or a break, that did not happen.
-pub(crate) async fn recorded_activities(
+async fn recorded_activities(
+    resources: &Arc<dyn ToolRuntime>,
+    who: (Uuid, TenantId),
+    zone: &Zone,
+    window: (CivilDate, CivilDate),
+    limit: i64,
+) -> AppResult<Option<Vec<DoneActivity>>> {
+    let read = read_activities(resources, who, zone, window, limit).await?;
+    Ok(read.complete.then_some(read.activities))
+}
+
+/// The athlete's recorded activities over `[first, last]`, a day either side,
+/// whatever the gates in force let through, and whether that is all of them.
+///
+/// A caller that may read a left-out session as absent takes the read only
+/// when it is complete ([`recorded_activities`]); one an absent activity can
+/// only leave unmatched takes it as it is.
+pub(crate) async fn read_activities(
     resources: &Arc<dyn ToolRuntime>,
     (athlete, tenant): (Uuid, TenantId),
     zone: &Zone,
     (first, last): (CivilDate, CivilDate),
     limit: i64,
-) -> AppResult<Option<Vec<DoneActivity>>> {
+) -> AppResult<ActivityRead> {
     // A day either side of the window, in UTC: the zone moves the edges by
     // less than a day, and the days are read back in the athlete's zone.
     let start = midnight_utc(first.checked_sub_days(1).unwrap_or(first))?;
@@ -58,22 +86,21 @@ pub(crate) async fn recorded_activities(
         .get_cached_activities(athlete, &tenant, None, start, end, limit)
         .await?;
     let read = rows.len();
-    if i64::try_from(read).unwrap_or(i64::MAX) >= limit {
-        return Ok(None);
-    }
+    let cut = i64::try_from(read).unwrap_or(i64::MAX) >= limit;
     let terms = resources.provider_registry();
     let kept = ai_scope::filter_activities(terms.as_ref(), rows);
-    if kept.len() < read {
-        return Ok(None);
-    }
-    Ok(Some(
-        kept.iter()
+    let complete = !cut && kept.len() == read;
+    let (sessions, _) = deduplication::merge_duplicates(kept, &DedupConfig::from_env());
+    Ok(ActivityRead {
+        activities: sessions
+            .iter()
             .map(|activity| DoneActivity {
                 date: civil_clock::local_date(activity.start_date(), zone),
                 sport: activity.sport_type().clone(),
             })
             .collect(),
-    ))
+        complete,
+    })
 }
 
 /// The athlete's current break scored against their own training days over

@@ -18,19 +18,25 @@
 //! 2. **The athlete's Dravr plan days**, when the coaching gate let the coach
 //!    read the plan: a day pushed to a calendar that pairs it is judged by
 //!    that pairing; any other by an activity of its sport within a day.
-//! 3. **Their recorded activities**, only when a plan day needs them.
+//! 3. **Their recorded activities**, from every source Dravr holds, only
+//!    when a plan day or a calendar session the calendar did not pair needs
+//!    them: a session done on a source that never reaches the calendar
+//!    (`PowerWatts` rides that sync only to Strava) is done all the same
+//!    (carnet#2012). A plan day needs the complete read; a calendar session
+//!    takes what the gates let through, since a missing activity can only
+//!    leave it as its calendar paired it.
 //! 4. **With nothing planned in the window**, and only under the athlete's
 //!    routine-detection grant to the coach, their training days over the
 //!    baseline's window, scored by dravr-cageux's `training_gap`.
 //!
 //! What the check cannot read, it does not judge. A calendar the coach
-//! reaches but cannot read, or activities the reader's gates hold back,
-//! make the check [`PlannedVsDone::Unreadable`]: an absent completion is
-//! never the answer to a read that did not happen. An athlete who switched
-//! the check off for this coach is [`PlannedVsDone::Off`]; one who never
-//! granted routine detection is [`BreakCheck::NotGranted`]. Nothing of theirs
-//! is read for a check they turned off or never granted; the calendars are
-//! read once for both.
+//! reaches but cannot read, or, with a plan day to judge, activities the
+//! reader's gates hold back, make the check [`PlannedVsDone::Unreadable`]:
+//! an absent completion is never the answer to a read that did not happen.
+//! An athlete who switched the check off for this coach is
+//! [`PlannedVsDone::Off`]; one who never granted routine detection is
+//! [`BreakCheck::NotGranted`]. Nothing of theirs is read for a check they
+//! turned off or never granted; the calendars are read once for both.
 //!
 //! With a run of missed planned days or an unusual break, and only under the
 //! athlete's wellness grant to the coach, their last wellness note is read
@@ -61,7 +67,7 @@ use uuid::Uuid;
 use crate::implementations::planned_workouts::{read_coached_calendars, CoachedCalendars};
 use crate::read_subject::record_coach_read;
 use crate::runtime::ToolRuntime;
-use crate::session_days::{midnight_utc, recorded_activities, score_breaks};
+use crate::session_days::{self, midnight_utc, score_breaks};
 
 /// The most activities the missed-session check reads: two weeks of several
 /// a day.
@@ -191,19 +197,31 @@ async fn judge_missed(
 ) -> AppResult<PlannedVsDone> {
     let access = request.access;
     let today = request.today;
-    let activities = if sessions.iter().any(|s| s.pairing == Pairing::Activity) {
-        match recorded_activities(
+    let plan_days = sessions.iter().any(|s| s.pairing == Pairing::Activity);
+    let unpaired = sessions.iter().any(|s| {
+        matches!(
+            s.pairing,
+            Pairing::Provider {
+                completed: false,
+                ..
+            }
+        )
+    });
+    let activities = if plan_days || unpaired {
+        let read = session_days::read_activities(
             resources,
             (access.athlete_user_id, access.tenant),
             request.zone,
             (first, today),
             ACTIVITY_LIMIT,
         )
-        .await?
-        {
-            Some(activities) => activities,
-            None => return Ok(PlannedVsDone::Unreadable),
+        .await?;
+        // A plan day read against a partial read could be a miss that did
+        // not happen; a calendar's session only ever gains a match from it.
+        if plan_days && !read.complete {
+            return Ok(PlannedVsDone::Unreadable);
         }
+        read.activities
     } else {
         Vec::new()
     };

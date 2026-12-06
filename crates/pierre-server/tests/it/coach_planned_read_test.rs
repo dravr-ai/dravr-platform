@@ -42,7 +42,7 @@ use axum::{Json, Router};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use common::{create_test_server_resources, create_test_user_with_plan, in_web_turn};
-use dravr_tronc::dates::{CivilDate, Timestamp, Zone};
+use dravr_tronc::dates::{CivilDate, Elapsed, Timestamp, Zone};
 use dravr_tronc::mcp::tool::{McpTool, ToolContext};
 use pierre_config::coach_home::CoachHomeConfig;
 use pierre_core::constants::oauth::providers::INTERVALS_ICU;
@@ -50,8 +50,8 @@ use pierre_core::models::groups::{
     CoachConsents, CoachingGroup, GroupDigestMode, GroupMember, GroupRespondMode, GroupRole,
 };
 use pierre_core::models::{
-    ConnectionStatus, ConnectionType, DataSource, DelegatedConnection, DeviceType, RosterAthlete,
-    StoredRecoveryMetrics, TenantId, UserOAuthToken, API_KEY_TOKEN_TYPE,
+    ActivityBuilder, ConnectionStatus, ConnectionType, DataSource, DelegatedConnection, DeviceType,
+    RosterAthlete, SportType, StoredRecoveryMetrics, TenantId, UserOAuthToken, API_KEY_TOKEN_TYPE,
 };
 use pierre_core::transport::Transport;
 use pierre_database::repositories::{CoachReadClass, WellnessWriteMode};
@@ -915,7 +915,8 @@ async fn missed_check(w: &World, member: Person) -> PlannedVsDone {
 }
 
 /// The coach's missed-session check of `member` on [`check_day`], read for a
-/// model (the morning brief's) when `for_model`.
+/// model (the morning brief's, over its platform-job transport) when
+/// `for_model`.
 async fn checked_for(w: &World, member: Person, for_model: bool) -> PlannedVsDone {
     let access = coached_athlete_access(w.repos(), w.coach.id, member.id, w.group.id)
         .await
@@ -939,7 +940,11 @@ async fn checked_for(w: &World, member: Person, for_model: bool) -> PlannedVsDon
         },
     ));
     let checks = if for_model {
-        ai_scope::for_model(check).await.unwrap()
+        // The brief's own transport, as `morning_brief` declares it: a model
+        // read that declared none is treated as external.
+        serve_over(Transport::PlatformJob, ai_scope::for_model(check))
+            .await
+            .unwrap()
     } else {
         ai_scope::for_human_coach(check).await.unwrap()
     };
@@ -1168,4 +1173,84 @@ async fn a_check_a_model_reads_never_fetches_the_note() {
         0,
         "bug: a wellness read nobody was shown went on the athlete's record"
     );
+}
+
+/// A week of the coach's sessions the calendar paired with nothing: a ride
+/// on the 26th and `CrossFit` on the 28th, both done on a source that never
+/// reaches the calendar.
+fn strava_only_week() -> (Value, Value) {
+    (
+        json!([
+            { "id": 71, "category": "WORKOUT", "name": "PowerWatts", "type": "Ride",
+              "start_date_local": "2026-09-26T00:00:00" },
+            { "id": 72, "category": "WORKOUT", "name": "CrossFit", "type": "Crossfit",
+              "start_date_local": "2026-09-28T00:00:00" }
+        ]),
+        json!([]),
+    )
+}
+
+/// `member`'s Strava activity `id` of `sport`, at 18:00 UTC on `day`, in
+/// their activity cache as a sync lands it.
+async fn on_strava(w: &World, member: Person, id: &str, sport: SportType, day: CivilDate) {
+    let start = day.at_midnight().and_utc().unwrap() + Elapsed::hours(18);
+    let activity = ActivityBuilder::new(
+        id.to_owned(),
+        id.to_owned(),
+        sport,
+        start,
+        3_600,
+        "strava".to_owned(),
+    )
+    .build();
+    w.repos()
+        .activity_cache
+        .upsert_activities(member.id, &member.tenant, "strava", &[activity])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn sessions_the_calendar_never_paired_are_done_by_the_athletes_strava_activities() {
+    // carnet#2012: PowerWatts rides sync only to Strava, so intervals.icu
+    // pairs none of them; the athlete did them all the same.
+    let w = World::new().await;
+    let hana = own_connection(&w, "Hana Stravaonly", "i250", true).await;
+    *w.api.week.lock().unwrap() = Some(strava_only_week());
+
+    let PlannedVsDone::Read { run: Some(run), .. } = missed_check(&w, hana).await else {
+        panic!("test setup bug: two unpaired sessions with nothing recorded raised no run");
+    };
+    assert_eq!(
+        run.days.len(),
+        2,
+        "test setup bug: the run is not the two unpaired sessions: {run:?}"
+    );
+
+    on_strava(
+        &w,
+        hana,
+        "s-ride",
+        SportType::VirtualRide,
+        CivilDate::from_ymd(2026, 9, 26).unwrap(),
+    )
+    .await;
+    on_strava(
+        &w,
+        hana,
+        "s-crossfit",
+        SportType::Crossfit,
+        CivilDate::from_ymd(2026, 9, 28).unwrap(),
+    )
+    .await;
+
+    for for_model in [false, true] {
+        let PlannedVsDone::Read { run, .. } = checked_for(&w, hana, for_model).await else {
+            panic!("bug: the check did not read (for a model: {for_model})");
+        };
+        assert_eq!(
+            run, None,
+            "bug: sessions done on Strava were judged missed (for a model: {for_model})"
+        );
+    }
 }
