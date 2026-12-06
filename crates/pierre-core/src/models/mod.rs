@@ -226,8 +226,8 @@ pub use season::{SeasonConditions, SeasonTopic};
 pub use sport_family::SportFamily;
 pub use training_history::{DailyTrainingKey, DailyTrainingState};
 pub use workout_template::{
-    CalendarEventRef, CalendarEventSource, CalendarKey, LibraryWorkoutRef, PlannedCalendar,
-    PlannedSession, PlannedSessionKind, PrescribedWorkout, PushedEventPairing,
+    CalendarEventRef, CalendarEventSource, CalendarKey, CompletedSession, LibraryWorkoutRef,
+    PlannedCalendar, PlannedSession, PlannedSessionKind, PrescribedWorkout, PushedEventPairing,
 };
 pub use zones::{HrZoneSet, PowerZoneSet, ZoneDistribution};
 

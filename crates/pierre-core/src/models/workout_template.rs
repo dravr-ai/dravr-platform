@@ -112,6 +112,10 @@ impl CalendarKey {
     pub const PLAN_PREFIX: &'static str = "dravr:plan:";
     /// Prefix of every single-prescription key.
     pub const PRESCRIPTION_PREFIX: &'static str = "dravr:rx:";
+    /// Prefix of the key on an activity Dravr wrote to record a planned
+    /// session as done ([`CompletedSession::record_key`]). It keys an
+    /// activity, never a calendar entry.
+    pub const DONE_PREFIX: &'static str = "dravr:done:";
 
     /// Whether `external_id` is one of Dravr's own keys: an entry Dravr
     /// pushed, as opposed to one the athlete, a human coach or another
@@ -206,6 +210,45 @@ pub struct LibraryWorkoutRef {
     /// The folder already held this workout, name and content alike, so
     /// nothing was written.
     pub already_saved: bool,
+}
+
+/// A planned session recorded as done, as a provider write sees it
+/// (carnet#2013).
+///
+/// Only what a person stated: the planned session it completes, its day and
+/// sport, how long and how hard, and what was done. Never a figure read from
+/// another provider: Strava API Policy §5.16 bars passing Strava data on to a
+/// third party, and the provider written to is one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletedSession {
+    /// The provider's id for the planned session this completes.
+    pub planned_event_id: String,
+    /// The athlete's calendar day it was done on: the planned session's day.
+    pub date: CivilDate,
+    /// The planned session's sport.
+    pub sport: SportType,
+    /// The activity's name: the planned session's title.
+    pub name: String,
+    /// How long it lasted, as stated, or the planned duration.
+    pub duration_seconds: u32,
+    /// The athlete's perceived exertion, 1 to 10, when stated.
+    pub rpe: Option<u8>,
+    /// What was done, as the coach or athlete wrote it.
+    pub description: Option<String>,
+}
+
+impl CompletedSession {
+    /// The key Dravr writes on the activity that records this session: the
+    /// same session recorded again updates that activity instead of adding a
+    /// second one.
+    #[must_use]
+    pub fn record_key(&self) -> String {
+        format!(
+            "{}{}",
+            CalendarKey::DONE_PREFIX,
+            self.planned_event_id.trim()
+        )
+    }
 }
 
 /// Which write path produced a calendar ledger row.

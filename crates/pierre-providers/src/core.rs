@@ -127,8 +127,9 @@ use crate::models::provider_context::{
     ProviderGear, ProviderPersonalRecord, ProviderWeight,
 };
 use crate::models::{
-    Activity, Athlete, CalendarEventRef, LibraryWorkoutRef, PlannedCalendar, PlannedSession,
-    PlannedWorkout, ProviderThresholds, SportType, TenantId, TimeSeriesData, API_KEY_TOKEN_TYPE,
+    Activity, Athlete, CalendarEventRef, CompletedSession, LibraryWorkoutRef, PlannedCalendar,
+    PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TenantId, TimeSeriesData,
+    API_KEY_TOKEN_TYPE,
 };
 use crate::pagination::{CursorPage, PaginationParams};
 use crate::provider_context::unsupported as context_unsupported;
@@ -802,6 +803,22 @@ pub trait FitnessProvider: Send + Sync {
         Err(AppError::invalid_input(format!(
             "{} does not support deleting planned workouts",
             self.name()
+        )))
+    }
+
+    /// Record the planned session `session` names as done: one activity
+    /// carrying what a person stated, paired with that session. Returns the
+    /// provider's id for the activity. The same session recorded again
+    /// updates that activity ([`CompletedSession::record_key`]).
+    ///
+    /// A provider whose calendar pairs planned sessions with activities and
+    /// takes a manual activity (Intervals.icu) overrides this. Every other
+    /// provider inherits the refusal.
+    async fn record_completed_session(&self, session: &CompletedSession) -> AppResult<String> {
+        let _ = session;
+        Err(AppError::invalid_input(format!(
+            "{} does not record a planned session as done",
+            user_facing_name(self.name())
         )))
     }
 

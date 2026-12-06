@@ -190,6 +190,11 @@ pub mod endurance_workouts;
 /// plan, read through the `PLANNED_WORKOUTS` capability (`tools-data` feature).
 #[cfg(feature = "tools-data")]
 pub mod planned_workouts;
+/// `record_session_done` — a past planned session recorded as done on the
+/// athlete's calendar with what a person stated (`tools-data` feature,
+/// carnet#2013).
+#[cfg(feature = "tools-data")]
+pub mod record_session_done;
 
 /// Argument parsing and the summary row for the endurance workout tools.
 #[cfg(feature = "tools-data")]

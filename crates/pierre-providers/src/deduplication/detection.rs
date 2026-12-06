@@ -14,17 +14,18 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::{iter, mem};
+use std::iter;
 
-use dravr_tronc::dates::{CivilTime, Elapsed, Timestamp};
+use dravr_tronc::dates::{CivilDate, CivilTime, Elapsed, Timestamp};
 use pierre_core::constants::oauth::providers as oauth_providers;
-use pierre_core::models::{Activity, SportType};
+use pierre_core::models::{Activity, CalendarKey, SportType};
 use serde::Serialize;
 
 use dravr_barrage::authored;
 use dravr_barrage::strava_edit::{edited_on_strava, StravaFigures};
 
 use super::config::DedupConfig;
+use super::disjoint_sets::DisjointSets;
 use crate::backend_resolver;
 use crate::precedence::{
     activity_source, rank, two_recorders_of_one_relay, Ingress, Kind, Service, Source,
@@ -194,14 +195,24 @@ impl FragmentReport {
 /// recorder: a twin naming none (Strava's list row) stands as the one another
 /// twin names ([`copy_sources`]).
 ///
-/// The canonical row is the copy the one precedence rule puts first
-/// ([`rank_activity_copy`], Athlete Data Consolidation §3.4): the recording
-/// service's own copy (a Garmin watch's run: Garmin's row) over a relay of it
-/// (Strava's, intervals.icu's), a recording device over Strava's app and a
-/// wrist tracker's guess, a service's API over its export over its capture;
-/// then — when the sources tie — the API row over a service's export over its
-/// capture, then the copy carrying a GPS trace ([`carries_gps_trace`]), then
-/// a distance, then the longest, then the farthest, then the lowest id.
+/// A row Dravr wrote to record a planned session as done
+/// ([`is_dravr_statement`]) states the day, the sport and the athlete's
+/// report of a session another source usually recorded. It is a provider
+/// apart from every other row, the relay holding it included, and two such
+/// rows are two sessions: so it pairs date-only with one recording of its
+/// sport on its day, the recording's day read on the clock it was recorded on
+/// ([`pairing_day`]), and alone it stands as the session.
+///
+/// The canonical row is never a Dravr statement while the group holds
+/// another copy; among the others it is the copy the one precedence rule
+/// puts first ([`rank_activity_copy`], Athlete Data Consolidation §3.4): the
+/// recording service's own copy (a Garmin watch's run: Garmin's row) over a
+/// relay of it (Strava's, intervals.icu's), a recording device over Strava's
+/// app and a wrist tracker's guess, a service's API over its export over its
+/// capture; then — when the sources tie — the API row over a service's export
+/// over its capture, then the copy carrying a GPS trace
+/// ([`carries_gps_trace`]), then a distance, then the longest, then the
+/// farthest, then the lowest id.
 ///
 /// Except when the athlete edited the activity on Strava (carnet#1274, JF
 /// 2026-10-30: "the original source, unless edited on Strava"): when
@@ -651,12 +662,14 @@ fn path_rank(activity: &Activity) -> u8 {
     }
 }
 
-/// The order the copies of one workout stand in, best first: the one
-/// precedence rule over each copy's source (`dravr_equilibre::precedence::rank`
-/// for [`Kind::Activity`], each source as [`copy_sources`] reads it), then
-/// the path the copy came in by ([`path_rank`]: a service's API over its
-/// export over its capture, for twins whose sources tie), then
-/// [`canonical_order`].
+/// The order the copies of one workout stand in, best first: every copy
+/// before a Dravr statement ([`is_dravr_statement`]), whose day and report
+/// fill what the recording lacks but never stand over its start and figures;
+/// then the one precedence rule over each copy's source
+/// (`dravr_equilibre::precedence::rank` for [`Kind::Activity`], each source as
+/// [`copy_sources`] reads it), then the path the copy came in by
+/// ([`path_rank`]: a service's API over its export over its capture, for twins
+/// whose sources tie), then [`canonical_order`].
 ///
 /// Each step is a total order over its rows, so this is one too: the pick is
 /// deterministic whatever order the copies arrived in.
@@ -667,9 +680,33 @@ fn rank_activity_copy(
     (a, a_source): (&Activity, &Source),
     (b, b_source): (&Activity, &Source),
 ) -> Ordering {
-    rank(Kind::Activity, a_source, b_source)
+    is_dravr_statement(a)
+        .cmp(&is_dravr_statement(b))
+        .then_with(|| rank(Kind::Activity, a_source, b_source))
         .then_with(|| path_rank(a).cmp(&path_rank(b)))
         .then_with(|| canonical_order(a, b))
+}
+
+/// Whether `activity` is a row Dravr wrote to record a planned session as
+/// done: its `source` is the key Dravr gave it, which starts with
+/// [`CalendarKey::DONE_PREFIX`]. It carries the day the session was stated
+/// for, at UTC midnight, never a time.
+fn is_dravr_statement(activity: &Activity) -> bool {
+    activity
+        .source()
+        .is_some_and(|source| source.starts_with(CalendarKey::DONE_PREFIX))
+}
+
+/// Whether two rows come from two sources, as the matching rules read
+/// providers: two provider keys, two recorders writing into one relay
+/// ([`two_recorders_of_one_relay`]), or a Dravr statement beside any row that
+/// is not one. Two Dravr statements are one source, Dravr, stating two
+/// sessions.
+fn two_sources(a: &Activity, b: &Activity) -> bool {
+    match (is_dravr_statement(a), is_dravr_statement(b)) {
+        (false, false) => a.provider() != b.provider() || two_recorders_of_one_relay(a, b),
+        (stated_a, stated_b) => stated_a != stated_b,
+    }
 }
 
 /// Move the copy Strava holds of the canonical row's recording ahead of it
@@ -882,16 +919,32 @@ fn group_members(activities: &[Activity], config: &DedupConfig) -> Vec<Vec<usize
     // the recording it describes rather than on whichever came first.
     let mut start_window: Vec<(f64, usize, usize)> = Vec::new();
     let mut date_only: Vec<(f64, usize, usize)> = Vec::new();
+    let holds_statement = activities.iter().any(is_dravr_statement);
     for (pos, &i) in order.iter().enumerate() {
         let a = &activities[i];
         let horizon = activity_end(a) + slack;
+        let a_day = a.start_date().utc_date();
+        let statement_reach = a_day.succ().unwrap_or(a_day);
         for &j in &order[pos + 1..] {
             let b = &activities[j];
             // Sorted by start: once `b` starts past `a`'s horizon on a later
             // calendar day, no later row can match `a` either. Same-day rows
             // stay in reach for the date-only session-read match.
-            if b.start_date() > horizon && b.start_date().utc_date() > a.start_date().utc_date() {
-                break;
+            //
+            // A Dravr statement pairs by the recording's local day
+            // ([`pairing_day`]), which can be the UTC day after the
+            // statement's (an evening west of UTC) or before it (a night just
+            // past midnight east of UTC, which sorts first): a pair holding
+            // one stays in reach one UTC day further. Every other pair stops
+            // where it always did.
+            let b_day = b.start_date().utc_date();
+            if b.start_date() > horizon && b_day > a_day {
+                if !holds_statement || b_day > statement_reach {
+                    break;
+                }
+                if !(is_dravr_statement(a) || is_dravr_statement(b)) {
+                    continue;
+                }
             }
             match workout_match(a, b, config) {
                 Match::Timed => sets.union(i, j),
@@ -925,8 +978,8 @@ fn join_unless_two_workouts(
         if root_i != root_j
             && !holds_two_workouts(
                 activities,
-                &sets.members[root_i],
-                &sets.members[root_j],
+                sets.members_of(root_i),
+                sets.members_of(root_j),
                 config,
             )
         {
@@ -950,9 +1003,10 @@ enum Match {
     DateOnly,
 }
 
-/// The matching rules documented on [`merge_duplicates`].
+/// The matching rules documented on [`merge_duplicates`], "two providers"
+/// read as [`two_sources`].
 fn workout_match(a: &Activity, b: &Activity, config: &DedupConfig) -> Match {
-    let two_providers = a.provider() != b.provider() || two_recorders_of_one_relay(a, b);
+    let two_providers = two_sources(a, b);
     let both_timed = has_known_time(a) && has_known_time(b);
     if sport_key(a.sport_type()) != sport_key(b.sport_type()) {
         return if two_providers && both_timed && overlaps_substantially(a, b) {
@@ -1019,8 +1073,12 @@ fn are_two_workouts(a: &Activity, b: &Activity, config: &DedupConfig) -> bool {
 /// Whether two rows are one provider's activities: the same key, or two timed
 /// rows one service keys by its own id ([`native_activity_id`]). A date-only
 /// capture has no clock to say a second ride from a copy of the first.
+///
+/// A Dravr statement and a row of the relay holding it are not: the
+/// statement is Dravr's copy of a session, not one of the relay's own
+/// ([`two_sources`]). Two Dravr statements are, as two sessions Dravr stated.
 fn one_provider(a: &Activity, b: &Activity) -> bool {
-    a.provider() == b.provider()
+    (a.provider() == b.provider() && is_dravr_statement(a) == is_dravr_statement(b))
         || (has_known_time(a)
             && has_known_time(b)
             && matches!(
@@ -1036,13 +1094,13 @@ fn windows_touch(a: &Activity, b: &Activity, tolerance_secs: u64) -> bool {
 }
 
 /// Two providers' records of one sport: starts close (or the same day when
-/// either is a date-only session read) and distances within tolerance when both
-/// carry one.
+/// either is a date-only session read, each on its [`pairing_day`]) and
+/// distances within tolerance when both carry one.
 fn starts_and_distances_agree(a: &Activity, b: &Activity, config: &DedupConfig) -> bool {
     let starts_agree = if has_known_time(a) && has_known_time(b) {
         (a.start_date() - b.start_date()).num_minutes().abs() <= config.time_window_minutes
     } else {
-        a.start_date().utc_date() == b.start_date().utc_date()
+        pairing_day(a, b) == pairing_day(b, a)
     };
     if !starts_agree {
         return false;
@@ -1054,6 +1112,23 @@ fn starts_and_distances_agree(a: &Activity, b: &Activity, config: &DedupConfig) 
         }
         _ => true,
     }
+}
+
+/// The day `row` falls on when it is matched date-only against `other`: its
+/// UTC date, except for a timed row matched against a Dravr statement.
+///
+/// A statement sits at UTC midnight of the day the athlete stated, their own
+/// day; a timed row then falls on its local day, its start on the clock it was
+/// recorded on (`utc_offset_seconds`), or on its UTC date when it carries no
+/// offset. A 19:30 class in Montréal is 00:30 UTC the next day, yet it is the
+/// class of the day the athlete stated. A date-only capture keeps the UTC date
+/// on both sides.
+fn pairing_day(row: &Activity, other: &Activity) -> CivilDate {
+    let offset = row
+        .utc_offset_seconds()
+        .filter(|_| is_dravr_statement(other) && has_known_time(row))
+        .map_or(0, i64::from);
+    (row.start_date() + Elapsed::seconds(offset)).utc_date()
 }
 
 /// Wall-clock overlap covers at least [`CROSS_SPORT_OVERLAP_FRACTION`] of the
@@ -1098,91 +1173,4 @@ fn sport_key(sport: &SportType) -> String {
 fn activity_end(activity: &Activity) -> Timestamp {
     let duration = Elapsed::seconds(i64::try_from(activity.duration_seconds()).unwrap_or(i64::MAX));
     activity.start_date() + duration
-}
-
-/// Minimal union-find over activity indices, path-halving on `find`, that
-/// also keeps each root's members (what a start-window or date-only pairing
-/// is checked against).
-struct DisjointSets {
-    parent: Vec<usize>,
-    members: Vec<Vec<usize>>,
-}
-
-impl DisjointSets {
-    fn new(len: usize) -> Self {
-        Self {
-            parent: (0..len).collect(),
-            members: (0..len).map(|index| vec![index]).collect(),
-        }
-    }
-
-    fn find(&mut self, mut index: usize) -> usize {
-        while self.parent[index] != index {
-            self.parent[index] = self.parent[self.parent[index]];
-            index = self.parent[index];
-        }
-        index
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let (root_a, root_b) = (self.find(a), self.find(b));
-        if root_a != root_b {
-            let (root, child) = (root_a.min(root_b), root_a.max(root_b));
-            self.parent[child] = root;
-            let moved = mem::take(&mut self.members[child]);
-            self.members[root].extend(moved);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use dravr_tronc::dates::Timestamp;
-    use pierre_core::constants::oauth::providers as oauth_providers;
-    use pierre_core::models::{Activity, ActivityBuilder, SportType};
-
-    use super::native_activity_key;
-
-    fn row(id: &str, provider: &str, source: Option<&str>) -> Activity {
-        let start = Timestamp::parse_from_rfc3339("2026-11-07T13:00:00Z").unwrap();
-        let builder = ActivityBuilder::new(id, "Ride", SportType::Ride, start, 3_600, provider);
-        match source {
-            Some(source) => builder.source(source).build(),
-            None => builder.build(),
-        }
-    }
-
-    /// Strava's API row, its session capture and the athlete's export of one
-    /// activity share Strava's id, so they are one activity; a row of a
-    /// service with no such pair names nothing in common.
-    #[test]
-    fn copies_of_one_strava_activity_share_its_native_key() {
-        let api = row("16101", oauth_providers::STRAVA, None);
-        let session = row(
-            "16101",
-            oauth_providers::SCIOTTE,
-            Some(oauth_providers::STRAVA),
-        );
-        let export = row("16101", oauth_providers::STRAVA_ARCHIVE, None);
-        assert_eq!(
-            native_activity_key(&api),
-            Some(("strava", "16101")),
-            "bug: an API row is keyed by Strava's own activity id"
-        );
-        assert_eq!(
-            native_activity_key(&session),
-            native_activity_key(&api),
-            "bug: a session row shares its API copy's key"
-        );
-        assert_eq!(
-            native_activity_key(&export),
-            native_activity_key(&api),
-            "bug: an export row shares its API copy's key"
-        );
-        assert_eq!(
-            native_activity_key(&row("w1", oauth_providers::WHOOP, None)),
-            None,
-            "bug: a WHOOP row's id names nothing a Strava row shares"
-        );
-    }
 }

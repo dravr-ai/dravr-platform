@@ -108,8 +108,8 @@ use crate::intervals_icu_self_report::{
 use crate::intervals_icu_settings::thresholds_from_settings;
 use crate::intervals_icu_streams::{streams_to_time_series, IntervalsIcuStream};
 use crate::models::{
-    Activity, ActivityComment, Athlete, CalendarEventRef, LibraryWorkoutRef, PlannedCalendar,
-    PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TimeSeriesData,
+    Activity, ActivityComment, Athlete, CalendarEventRef, CompletedSession, LibraryWorkoutRef,
+    PlannedCalendar, PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TimeSeriesData,
 };
 use crate::pagination::{CursorPage, PaginationParams};
 use crate::request_budget;
@@ -118,6 +118,9 @@ use crate::utils::auth_error_for_status;
 
 /// The activity payload and its mapping onto [`Activity`].
 mod activity;
+/// A planned session recorded as done: the manual-activity create, then its
+/// pairing when the create came back unpaired.
+mod completion;
 /// The factory the registry builds the provider with, and the coach-key
 /// builders fixed to one coached athlete.
 mod factory;
@@ -1097,6 +1100,10 @@ impl FitnessProvider for IntervalsIcuProvider {
             AppError::external_service("intervals_icu", format!("push_planned_session decode: {e}"))
         })?;
         Ok(created.id.to_string())
+    }
+
+    async fn record_completed_session(&self, session: &CompletedSession) -> AppResult<String> {
+        self.record_completed(session).await
     }
 
     async fn update_planned_session(

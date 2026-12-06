@@ -1,4 +1,4 @@
-// ABOUTME: A human coach writes a coached athlete's Intervals.icu calendar with athlete= — push, prescribe, withdraw and publish
+// ABOUTME: A human coach writes a coached athlete's Intervals.icu calendar with athlete= — push, prescribe, withdraw, publish, record done
 // ABOUTME: Pins the coach's key at the athlete's path, the ledger under the athlete, each refusal before any write, and the turn budget
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -9,13 +9,14 @@
 #![allow(missing_docs)]
 
 //! A group's human coach names a coached athlete with `athlete=` on
-//! `push_training_plan`, `prescribe_workout` or `withdraw_prescribed_workout`
-//! and writes that athlete's Intervals.icu calendar through the coach's own
-//! API key, at the athlete's path, once the athlete allowed their coach
-//! calendar writes (on their coach relationship, carnet#1055) and
-//! Intervals.icu lists the coach as their coach. The athlete's path is the
-//! one their confirmed link names, or their own Intervals.icu id when they
-//! connect it themselves: no link stands behind that write.
+//! `push_training_plan`, `prescribe_workout`, `withdraw_prescribed_workout` or
+//! `record_session_done` and writes that athlete's Intervals.icu calendar
+//! through the coach's own API key, at the athlete's path, once the athlete
+//! allowed their coach calendar writes (on their coach relationship,
+//! carnet#1055) and Intervals.icu lists the coach as their coach. The
+//! athlete's path is the one their confirmed link names, or their own
+//! Intervals.icu id when they connect it themselves: no link stands behind
+//! that write.
 //!
 //! Intervals.icu is a loopback stand-in (a test double, per the repo's mock
 //! rule: the real provider's wire shape is pinned by
@@ -75,6 +76,7 @@ use pierre_tool_runtime::guardian::GuardianConfigDocument;
 use pierre_tool_runtime::implementations::endurance_workouts::{
     PrescribeWorkoutTool, WithdrawPrescribedWorkoutTool,
 };
+use pierre_tool_runtime::implementations::record_session_done::RecordSessionDoneTool;
 use pierre_tool_runtime::implementations::training_plan_drafts::PublishTrainingPlanTool;
 use pierre_tool_runtime::implementations::training_plan_push::PushTrainingPlanTool;
 use pierre_tool_runtime::implementations::training_plans::{
@@ -116,6 +118,20 @@ struct Api {
     /// does: every request is then refused as unauthenticated.
     dead: Arc<AtomicBool>,
     next_id: Arc<AtomicI64>,
+    /// The events every athlete's calendar lists; none unless a test sets
+    /// them.
+    events: Arc<Mutex<Vec<Value>>>,
+    /// The pairing the activity listing answers (`{id, paired_event_id}`).
+    pairing: Arc<Mutex<Vec<Value>>>,
+    /// Every manual activity a bulk create received, in order.
+    manual: Arc<Mutex<Vec<Value>>>,
+    /// The activity id each manual `external_id` holds: the bulk create
+    /// upserts on it, so a second create under one key answers the first's
+    /// activity, as Intervals.icu does.
+    manual_ids: Arc<Mutex<BTreeMap<String, String>>>,
+    /// Whether a manual create answers already paired with its event, or
+    /// unpaired so a second call pairs it.
+    pairs_on_create: Arc<AtomicBool>,
 }
 
 impl Api {
@@ -207,7 +223,84 @@ async fn list_events(
     ) {
         return unauthorized();
     }
-    (StatusCode::OK, Json(json!([])))
+    (
+        StatusCode::OK,
+        Json(Value::Array(api.events.lock().unwrap().clone())),
+    )
+}
+
+/// The activity listing the planned read takes each event's pairing from.
+async fn list_activities(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Path(athlete): Path<String>,
+) -> Answer {
+    if !api.record(
+        "GET",
+        &format!("/api/v1/athlete/{athlete}/activities"),
+        &headers,
+    ) {
+        return unauthorized();
+    }
+    (
+        StatusCode::OK,
+        Json(Value::Array(api.pairing.lock().unwrap().clone())),
+    )
+}
+
+/// A bulk manual-activity create, answered with one activity per item: a new
+/// one per `external_id` it has not seen, the same one for a key it has.
+async fn create_manual_activities(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Path(athlete): Path<String>,
+    Json(items): Json<Vec<Value>>,
+) -> Answer {
+    if !api.record(
+        "POST",
+        &format!("/api/v1/athlete/{athlete}/activities/manual/bulk"),
+        &headers,
+    ) {
+        return unauthorized();
+    }
+    if api.write_refused.lock().unwrap().contains(&athlete) {
+        return (StatusCode::FORBIDDEN, Json(json!({})));
+    }
+    let paired = api.pairs_on_create.load(Ordering::SeqCst);
+    let mut ids = api.manual_ids.lock().unwrap();
+    let created: Vec<Value> = items
+        .iter()
+        .map(|item| {
+            let key = item["external_id"].as_str().unwrap_or_default().to_owned();
+            let id = ids
+                .entry(key)
+                .or_insert_with(|| {
+                    format!("i{}", api.next_id.fetch_add(1, Ordering::SeqCst) + 9001)
+                })
+                .clone();
+            let event = if paired {
+                item["paired_event_id"].clone()
+            } else {
+                Value::Null
+            };
+            json!({ "id": id, "paired_event_id": event })
+        })
+        .collect();
+    api.manual.lock().unwrap().extend(items);
+    (StatusCode::OK, Json(Value::Array(created)))
+}
+
+/// An activity update: the pairing a record makes when its create came back
+/// unpaired.
+async fn update_activity(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Path(activity): Path<String>,
+) -> Answer {
+    if !api.record("PUT", &format!("/api/v1/activity/{activity}"), &headers) {
+        return unauthorized();
+    }
+    (StatusCode::OK, Json(json!({})))
 }
 
 async fn create_event(
@@ -311,6 +404,12 @@ async fn spawn_api(api: Api) -> String {
             "/api/v1/athlete/{athlete}/events/{event}",
             put(update_event),
         )
+        .route("/api/v1/athlete/{athlete}/activities", get(list_activities))
+        .route(
+            "/api/v1/athlete/{athlete}/activities/manual/bulk",
+            post(create_manual_activities),
+        )
+        .route("/api/v1/activity/{activity}", put(update_activity))
         .with_state(api);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -2494,5 +2593,227 @@ async fn a_consent_refused_push_still_publishes_and_an_external_publish_is_refus
     assert!(
         w.live(alex).await.is_empty(),
         "bug: a push refused over an external transport left a live ledger row"
+    );
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// record_session_done (carnet#2013)
+// ════════════════════════════════════════════════════════════════════════
+
+/// The coach's `CrossFit` on `date`, event 501, an hour long, on the athlete's
+/// calendar.
+fn crossfit_on(date: CivilDate) -> Value {
+    json!({ "id": 501, "category": "WORKOUT", "name": "CrossFit du jeudi", "type": "Crossfit",
+            "start_date_local": format!("{date}T00:00:00"), "moving_time": 3600 })
+}
+
+/// Three days ago, a day every record may name.
+fn three_days_ago() -> CivilDate {
+    Timestamp::now().utc_date() - Elapsed::days(3)
+}
+
+/// What a record may carry: what a person stated and the session it pairs,
+/// never a figure another provider recorded (distance, power, heart rate).
+const STATED_FIELDS: &[&str] = &[
+    "start_date_local",
+    "type",
+    "name",
+    "moving_time",
+    "elapsed_time",
+    "paired_event_id",
+    "external_id",
+    "icu_rpe",
+    "description",
+];
+
+/// Every write the stand-in received, as `METHOD path`, each asserted to
+/// carry the coach's key.
+fn writes(api: &Api) -> Vec<String> {
+    let hits = api.hits();
+    hits.iter()
+        .filter(|h| h.method != "GET")
+        .map(|h| {
+            assert_eq!(
+                h.key, COACH_KEY,
+                "bug: a write went through another key: {hits:?}"
+            );
+            format!("{} {}", h.method, h.path)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_coach_records_an_athletes_session_done_with_only_what_was_stated() {
+    let w = World::new().await;
+    w.athlete("Alex Athlete", "i301", Some(json!("WRITE")), true)
+        .await;
+    let day = three_days_ago();
+    *w.api.events.lock().unwrap() = vec![crossfit_on(day)];
+    let notes = "5 rounds: goblet good morning, KB front rack squat, cal bike";
+
+    let (recorded, refused) = w
+        .in_dm(
+            &RecordSessionDoneTool,
+            json!({ "athlete": "Alex", "event_id": "501", "date": day.to_string(),
+                    "rpe": 7, "notes": notes }),
+        )
+        .await;
+    assert!(!refused, "{recorded}");
+    assert_eq!(
+        (
+            &recorded["activity_id"],
+            &recorded["duration_minutes"],
+            &recorded["duration_from_plan"]
+        ),
+        (&json!("i9001"), &json!(60), &json!(true)),
+        "bug: the reply does not name the activity and the planned hour: {recorded}"
+    );
+
+    let manual = w.api.manual.lock().unwrap().clone();
+    assert_eq!(manual.len(), 1, "bug: not one manual activity: {manual:?}");
+    let body = &manual[0];
+    assert_eq!(
+        (
+            &body["paired_event_id"],
+            &body["external_id"],
+            &body["start_date_local"],
+            &body["type"],
+            &body["name"],
+        ),
+        (
+            &json!(501),
+            &json!("dravr:done:501"),
+            &json!(format!("{day}T00:00:00")),
+            &json!("Crossfit"),
+            &json!("CrossFit du jeudi"),
+        ),
+        "bug: the record does not pair the session on its day: {body}"
+    );
+    assert_eq!(
+        (&body["moving_time"], &body["icu_rpe"], &body["description"]),
+        (&json!(3600), &json!(7), &json!(notes)),
+        "bug: the record does not carry what was stated: {body}"
+    );
+    let fields: Vec<&str> = body
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert!(
+        fields.iter().all(|field| STATED_FIELDS.contains(field)),
+        "bug: the record carries a field nobody stated: {fields:?}"
+    );
+    // The stand-in answers the create unpaired, so a second call pairs it.
+    assert_eq!(
+        writes(&w.api),
+        [
+            "POST /api/v1/athlete/i301/activities/manual/bulk",
+            "PUT /api/v1/activity/i9001",
+        ],
+        "bug: the record is not one create at the athlete's path and its pairing"
+    );
+}
+
+#[tokio::test]
+async fn a_create_that_comes_back_paired_is_not_paired_again() {
+    let w = World::new().await;
+    w.athlete("Alex Athlete", "i302", Some(json!("WRITE")), true)
+        .await;
+    let day = three_days_ago();
+    *w.api.events.lock().unwrap() = vec![crossfit_on(day)];
+    w.api.pairs_on_create.store(true, Ordering::SeqCst);
+
+    let args = json!({ "athlete": "Alex", "event_id": "501", "date": day.to_string(),
+                       "duration_minutes": 45 });
+    let (recorded, refused) = w.in_dm(&RecordSessionDoneTool, args.clone()).await;
+    assert!(!refused, "{recorded}");
+    assert_eq!(
+        (
+            &recorded["duration_minutes"],
+            &recorded["duration_from_plan"]
+        ),
+        (&json!(45), &json!(false)),
+        "bug: the stated duration did not stand: {recorded}"
+    );
+    // Recorded again, it carries the same key: the bulk create's upsert
+    // replaces the first activity rather than adding a second.
+    let (again, refused) = w.in_dm(&RecordSessionDoneTool, args).await;
+    assert!(!refused, "{again}");
+    assert_eq!(
+        writes(&w.api),
+        [
+            "POST /api/v1/athlete/i302/activities/manual/bulk",
+            "POST /api/v1/athlete/i302/activities/manual/bulk",
+        ],
+        "bug: a create that came back paired was paired again"
+    );
+    let keys: Vec<Value> = w
+        .api
+        .manual
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|item| item["external_id"].clone())
+        .collect();
+    assert_eq!(
+        keys,
+        [json!("dravr:done:501"), json!("dravr:done:501")],
+        "bug: a second record of one session carries another key"
+    );
+    assert_eq!(
+        (&recorded["activity_id"], &again["activity_id"]),
+        (&json!("i9001"), &json!("i9001")),
+        "bug: a second record of one session is not the one activity the upsert keeps"
+    );
+}
+
+#[tokio::test]
+async fn a_record_is_refused_by_name_before_anything_is_written() {
+    let w = World::new().await;
+    w.athlete("Alex Athlete", "i303", Some(json!("WRITE")), true)
+        .await;
+    w.athlete("Bea Blocked", "i304", Some(json!("WRITE")), false)
+        .await;
+    let day = three_days_ago();
+    *w.api.events.lock().unwrap() = vec![crossfit_on(day)];
+    let ahead = (Timestamp::now().utc_date() + Elapsed::days(3)).to_string();
+
+    for (args, expected) in [
+        (
+            json!({ "athlete": "Alex", "event_id": "501", "date": ahead }),
+            "session_in_future",
+        ),
+        (
+            json!({ "athlete": "Alex", "event_id": "999", "date": day.to_string() }),
+            "session_not_found",
+        ),
+        (
+            json!({ "athlete": "Bea", "event_id": "501", "date": day.to_string() }),
+            "no_calendar_write_consent",
+        ),
+    ] {
+        let (payload, refused) = w.in_dm(&RecordSessionDoneTool, args).await;
+        assert!(refused, "bug: {expected} was not refused: {payload}");
+        assert_eq!(reason(&payload), expected, "{payload}");
+    }
+
+    *w.api.pairing.lock().unwrap() = vec![json!({ "id": "i777", "paired_event_id": 501 })];
+    let (payload, refused) = w
+        .in_dm(
+            &RecordSessionDoneTool,
+            json!({ "athlete": "Alex", "event_id": "501", "date": day.to_string() }),
+        )
+        .await;
+    assert!(
+        refused,
+        "bug: a session already paired was recorded again: {payload}"
+    );
+    assert_eq!(reason(&payload), "session_already_done", "{payload}");
+
+    assert!(
+        writes(&w.api).is_empty(),
+        "bug: a refused record wrote to a calendar: {:?}",
+        w.api.hits()
     );
 }

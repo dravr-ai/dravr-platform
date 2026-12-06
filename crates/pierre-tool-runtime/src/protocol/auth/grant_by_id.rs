@@ -37,8 +37,8 @@ use pierre_core::models::provider_context::{
     ProviderGear, ProviderPersonalRecord, ProviderWeight,
 };
 use pierre_core::models::{
-    Activity, Athlete, CalendarEventRef, LibraryWorkoutRef, PlannedCalendar, PlannedSession,
-    PlannedWorkout, ProviderThresholds, SportType, TenantId, TimeSeriesData,
+    Activity, Athlete, CalendarEventRef, CompletedSession, LibraryWorkoutRef, PlannedCalendar,
+    PlannedSession, PlannedWorkout, ProviderThresholds, SportType, TenantId, TimeSeriesData,
 };
 use pierre_core::pagination::{CursorPage, PaginationParams};
 use pierre_providers::core::{
@@ -412,6 +412,10 @@ impl FitnessProvider for GrantByIdFallback {
 
     async fn push_planned_session(&self, session: &PlannedSession) -> AppResult<String> {
         self.session.push_planned_session(session).await
+    }
+
+    async fn record_completed_session(&self, session: &CompletedSession) -> AppResult<String> {
+        self.session.record_completed_session(session).await
     }
 
     async fn update_planned_session(

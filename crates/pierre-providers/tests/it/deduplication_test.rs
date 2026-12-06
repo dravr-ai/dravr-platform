@@ -3145,3 +3145,578 @@ fn one_recorders_or_unnamed_copies_under_one_relay_key_stay_apart_across_sports(
         "bug: a copy naming no recorder is no evidence of a second one"
     );
 }
+
+/// Dravr's own record of a planned session done (carnet#2013): an
+/// intervals.icu manual activity keyed `dravr:done:<event>`, read back as a
+/// date-only statement that joins the recording of its day and never stands
+/// over it.
+mod dravr_statements {
+    use dravr_tronc::dates::Timestamp;
+    use pierre_core::constants::oauth::providers as oauth_providers;
+    use pierre_core::models::{Activity, ActivityBuilder, CalendarKey, SportType};
+
+    use pierre_providers::deduplication::{
+        merge_duplicates, native_activity_key, DedupConfig, FilledField,
+    };
+
+    /// 10:00 in Montréal (EST, UTC−5) on 2026-12-05.
+    fn ten_am_montreal() -> Timestamp {
+        Timestamp::parse_from_rfc3339("2026-12-05T15:00:00Z").unwrap()
+    }
+
+    /// A one-hour session of `sport` on 2026-12-05 starting at `start`.
+    fn session(id: &str, sport: SportType, start: Timestamp, provider: &str) -> ActivityBuilder {
+        ActivityBuilder::new(id, "Morning Crossfit", sport, start, 3_600, provider)
+    }
+
+    /// Dravr's record, on intervals.icu, of a `CrossFit` class done on
+    /// 2026-12-05, for planned event `event_id`: the day, no time, the
+    /// athlete's RPE and notes.
+    fn dravr_statement(id: &str, event_id: &str) -> Activity {
+        dravr_statement_on(id, event_id, "2026-12-05")
+    }
+
+    /// [`dravr_statement`] for a class done on `day` (`YYYY-MM-DD`).
+    fn dravr_statement_on(id: &str, event_id: &str, day: &str) -> Activity {
+        let day = Timestamp::parse_from_rfc3339(&format!("{day}T00:00:00Z")).unwrap();
+        ActivityBuilder::new(
+            id,
+            "CrossFit class",
+            SportType::Crossfit,
+            day,
+            3_600,
+            oauth_providers::INTERVALS_ICU,
+        )
+        .source(format!("{}{event_id}", CalendarKey::DONE_PREFIX))
+        .perceived_exertion(7.0)
+        .description("Heavy squats".to_owned())
+        .build()
+    }
+
+    /// The athlete's `CrossFit` on Strava at 10:00 and Dravr's record of the
+    /// same class are one session: Strava's recording stands, its id and
+    /// start, and takes the RPE and notes only the record carries.
+    #[test]
+    fn a_dravr_statement_of_a_strava_session_adds_its_report_and_no_session() {
+        let strava = session(
+            "s-cf",
+            SportType::Crossfit,
+            ten_am_montreal(),
+            oauth_providers::STRAVA,
+        )
+        .build();
+        let statement = dravr_statement("i900", "123");
+
+        let (merged, report) = merge_duplicates(vec![statement, strava], &DedupConfig::default());
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: Dravr's record of the class counted it a second time: {merged:?}"
+        );
+        let class = &merged[0];
+        assert_eq!(
+            class.id(),
+            "s-cf",
+            "bug: Dravr's record stood over Strava's recording of the class"
+        );
+        assert_eq!(
+            class.start_date(),
+            ten_am_montreal(),
+            "bug: the session lost the time Strava recorded"
+        );
+        assert_eq!(
+            class.perceived_exertion(),
+            Some(7.0),
+            "bug: the RPE only Dravr's record carries never reached the session"
+        );
+        assert_eq!(
+            class.description(),
+            Some("Heavy squats"),
+            "bug: the notes only Dravr's record carries never reached the session"
+        );
+        assert_eq!(
+            report.groups.len(),
+            1,
+            "bug: one session held twice is one group: {report:?}"
+        );
+        let group = &report.groups[0];
+        assert_eq!(
+            group.fragment_ids,
+            vec!["s-cf", "i900"],
+            "bug: the group is not Strava's recording, then Dravr's record"
+        );
+        assert!(
+            group.filled_fields.contains(&FilledField {
+                field: "perceived_exertion",
+                provider: oauth_providers::INTERVALS_ICU.to_owned(),
+            }),
+            "bug: the report does not name the RPE the record filled: {group:?}"
+        );
+    }
+
+    /// A wrist tracker's guess ranks below intervals.icu's own entries in the
+    /// service table, yet it is a recording and Dravr's record is not: the
+    /// recording stands.
+    #[test]
+    fn a_dravr_statement_stands_after_every_recording_whatever_its_service() {
+        let whoop = session(
+            "w-cf",
+            SportType::Crossfit,
+            ten_am_montreal(),
+            oauth_providers::WHOOP,
+        )
+        .build();
+
+        let (merged, _) = merge_duplicates(
+            vec![dravr_statement("i900", "123"), whoop],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: Dravr's record of the class counted it a second time: {merged:?}"
+        );
+        assert_eq!(
+            merged[0].id(),
+            "w-cf",
+            "bug: Dravr's record stood over WHOOP's recording of the class"
+        );
+        assert_eq!(
+            merged[0].start_date(),
+            ten_am_montreal(),
+            "bug: the session lost the time WHOOP recorded"
+        );
+    }
+
+    /// intervals.icu holds both its copy of Strava's recording and Dravr's
+    /// record: two rows of one relay, yet not two of its activities. All
+    /// three copies are one session.
+    #[test]
+    fn a_dravr_statement_joins_the_recording_its_own_relay_holds() {
+        let strava = session(
+            "s-cf",
+            SportType::Crossfit,
+            ten_am_montreal(),
+            oauth_providers::STRAVA,
+        )
+        .build();
+        let relayed = session(
+            "i800",
+            SportType::Crossfit,
+            ten_am_montreal(),
+            oauth_providers::INTERVALS_ICU,
+        )
+        .source(oauth_providers::STRAVA)
+        .build();
+
+        let (merged, report) = merge_duplicates(
+            vec![relayed, dravr_statement("i900", "123"), strava],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: one class held by Strava, intervals.icu and Dravr's record is not one session: {merged:?}"
+        );
+        assert_eq!(
+            merged[0].id(),
+            "s-cf",
+            "bug: Strava's own copy of its recording does not stand for the session"
+        );
+        assert_eq!(
+            report.groups[0].fragment_ids.len(),
+            3,
+            "bug: a copy of the class was left out of its group: {report:?}"
+        );
+    }
+
+    /// A class no device recorded: Dravr's record is the session.
+    #[test]
+    fn a_dravr_statement_alone_stands_as_the_session() {
+        let (merged, report) = merge_duplicates(
+            vec![dravr_statement("i900", "123")],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: the record of a class no device recorded was dropped: {merged:?}"
+        );
+        assert_eq!(merged[0].id(), "i900", "bug: the session is not the record");
+        assert!(
+            report.groups.is_empty(),
+            "bug: a row alone was reported merged: {report:?}"
+        );
+    }
+
+    /// A ride on the day of the class is another session, not the class.
+    #[test]
+    fn a_dravr_statement_never_joins_a_session_of_another_sport() {
+        let ride = session(
+            "s-ride",
+            SportType::Ride,
+            ten_am_montreal(),
+            oauth_providers::STRAVA,
+        )
+        .distance_meters(30_000.0)
+        .build();
+
+        let (merged, report) = merge_duplicates(
+            vec![dravr_statement("i900", "123"), ride],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            2,
+            "bug: the class merged into a ride of the same day: {merged:?}"
+        );
+        assert!(
+            report.groups.is_empty(),
+            "bug: a ride and a class were reported one session: {report:?}"
+        );
+    }
+
+    /// Two classes recorded done on one day, one of them on Strava: the
+    /// recorded one is one session with its record, the other stands alone.
+    #[test]
+    fn two_dravr_statements_of_one_day_stay_two_sessions() {
+        let strava = session(
+            "s-cf",
+            SportType::Crossfit,
+            ten_am_montreal(),
+            oauth_providers::STRAVA,
+        )
+        .build();
+
+        let (merged, report) = merge_duplicates(
+            vec![
+                dravr_statement("i900", "123"),
+                dravr_statement("i901", "124"),
+                strava,
+            ],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            2,
+            "bug: two classes stated done on one day are not two sessions: {merged:?}"
+        );
+        assert_eq!(
+            report.groups.len(),
+            1,
+            "bug: only Strava's recording has a copy to merge: {report:?}"
+        );
+        assert_eq!(
+            report.groups[0].fragment_ids.len(),
+            2,
+            "bug: both records joined the one recording: {report:?}"
+        );
+        assert_eq!(
+            report.groups[0].canonical_id, "s-cf",
+            "bug: a record stood over Strava's recording"
+        );
+    }
+
+    /// Only Dravr's record ranks last: a date-only capture of Strava stands
+    /// over WHOOP's guess at the same session, by the service table.
+    #[test]
+    fn a_date_only_capture_keeps_its_rank_over_a_wrist_tracker() {
+        let day = Timestamp::parse_from_rfc3339("2026-12-05T00:00:00Z").unwrap();
+        let capture = session("16101", SportType::Crossfit, day, oauth_providers::SCIOTTE)
+            .source(oauth_providers::STRAVA)
+            .build();
+        let whoop = session(
+            "w-cf",
+            SportType::Crossfit,
+            ten_am_montreal(),
+            oauth_providers::WHOOP,
+        )
+        .build();
+
+        let (merged, _) = merge_duplicates(vec![whoop, capture], &DedupConfig::default());
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: the capture and WHOOP's copy of one session did not merge: {merged:?}"
+        );
+        assert_eq!(
+            merged[0].id(),
+            "16101",
+            "bug: a date-only capture of Strava lost its rank over WHOOP's guess"
+        );
+    }
+
+    /// Montréal (EST) is UTC−5: 19:30 on 2026-12-05 is 00:30 UTC on 2026-12-06.
+    fn half_past_seven_pm_montreal() -> Timestamp {
+        Timestamp::parse_from_rfc3339("2026-12-06T00:30:00Z").unwrap()
+    }
+
+    /// Strava's recording of an evening class in Montréal, 19:30 local on
+    /// 2026-12-05, on the clock it was recorded on.
+    fn montreal_evening_class() -> Activity {
+        session(
+            "s-cf",
+            SportType::Crossfit,
+            half_past_seven_pm_montreal(),
+            oauth_providers::STRAVA,
+        )
+        .utc_offset_seconds(-18_000)
+        .build()
+    }
+
+    /// A class at 19:30 in Montréal falls on the next UTC day, yet it is the
+    /// class the athlete stated done on its local day: one session, the
+    /// recording standing.
+    #[test]
+    fn a_montreal_evening_recording_joins_the_statement_of_its_local_day() {
+        let (merged, report) = merge_duplicates(
+            vec![dravr_statement("i905", "123"), montreal_evening_class()],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: an evening class west of UTC counted twice beside its statement: {merged:?}"
+        );
+        assert_eq!(
+            (merged[0].id(), merged[0].start_date()),
+            ("s-cf", half_past_seven_pm_montreal()),
+            "bug: the recording must stand for the class, at its time"
+        );
+        assert_eq!(
+            report.groups[0].fragment_ids,
+            vec!["s-cf", "i905"],
+            "bug: the group is not the recording, then its statement: {report:?}"
+        );
+    }
+
+    /// The same evening class shares its UTC day with the statement of the
+    /// next local day, which is another class.
+    #[test]
+    fn a_montreal_evening_recording_never_joins_the_next_days_statement() {
+        let (merged, report) = merge_duplicates(
+            vec![
+                dravr_statement_on("i906", "124", "2026-12-06"),
+                montreal_evening_class(),
+            ],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            2,
+            "bug: a class of 2026-12-05 merged into the statement of 2026-12-06: {merged:?}"
+        );
+        assert!(
+            report.groups.is_empty(),
+            "bug: two days' classes were reported one session: {report:?}"
+        );
+    }
+
+    /// Paris (CET) is UTC+1: 00:30 on 2026-12-05 is 23:30 UTC on 2026-12-04,
+    /// sorting before the statement of 2026-12-05. It joins that statement,
+    /// never the statement of 2026-12-04 it shares its UTC day with.
+    #[test]
+    fn a_paris_after_midnight_recording_joins_the_statement_of_its_local_day() {
+        let recording = session(
+            "s-cf",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-04T23:30:00Z").unwrap(),
+            oauth_providers::STRAVA,
+        )
+        .utc_offset_seconds(3_600)
+        .build();
+
+        let (merged, report) = merge_duplicates(
+            vec![
+                dravr_statement_on("i904", "122", "2026-12-04"),
+                recording,
+                dravr_statement_on("i905", "123", "2026-12-05"),
+            ],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            2,
+            "bug: two days' statements and one class are not two sessions: {merged:?}"
+        );
+        assert_eq!(
+            report.groups.len(),
+            1,
+            "bug: only the class has a copy to merge: {report:?}"
+        );
+        assert_eq!(
+            report.groups[0].fragment_ids,
+            vec!["s-cf", "i905"],
+            "bug: the class just past midnight in Paris did not join its local day's statement: {report:?}"
+        );
+    }
+
+    /// Tokyo (JST) is UTC+9: a 06:00 class on 2026-12-05 is 21:00 UTC on
+    /// 2026-12-04, hours before the statement's UTC midnight and past the
+    /// start window: the scan still reaches the statement.
+    #[test]
+    fn a_tokyo_morning_recording_joins_the_statement_of_its_local_day() {
+        let recording = session(
+            "s-cf",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-04T21:00:00Z").unwrap(),
+            oauth_providers::STRAVA,
+        )
+        .utc_offset_seconds(32_400)
+        .build();
+
+        let (merged, _) = merge_duplicates(
+            vec![recording, dravr_statement("i905", "123")],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: a morning class east of UTC counted twice beside its statement: {merged:?}"
+        );
+        assert_eq!(
+            merged[0].id(),
+            "s-cf",
+            "bug: the recording must stand for the class"
+        );
+    }
+
+    /// The local day is a statement's rule alone. A date-only capture keeps
+    /// pairing by UTC date, a statement elsewhere in the window included: the
+    /// capture of 2026-12-05 stays apart from Garmin's 19:30 Montréal run,
+    /// which sits on the next UTC day.
+    #[test]
+    fn a_date_only_capture_keeps_pairing_by_utc_date_beside_a_statement() {
+        let capture = session(
+            "16101",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-05T00:00:00Z").unwrap(),
+            oauth_providers::SCIOTTE,
+        )
+        .source(oauth_providers::STRAVA)
+        .build();
+        let garmin = session(
+            "g-cf",
+            SportType::Crossfit,
+            half_past_seven_pm_montreal(),
+            oauth_providers::GARMIN,
+        )
+        .utc_offset_seconds(-18_000)
+        .build();
+
+        let (merged, report) = merge_duplicates(
+            vec![
+                capture,
+                garmin,
+                dravr_statement_on("i903", "120", "2026-12-03"),
+            ],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            3,
+            "bug: a date-only capture paired by the local day only a statement reads: {merged:?}"
+        );
+        assert!(
+            report.groups.is_empty(),
+            "bug: the capture and a run of another UTC day were reported one session: {report:?}"
+        );
+    }
+
+    /// The other side of the same rule: a date-only capture still pairs with
+    /// a timed row of its UTC day, as it did, though that row's local day
+    /// (22:00 on 2026-12-04 in Montréal) is the day before.
+    #[test]
+    fn a_date_only_capture_still_pairs_with_a_row_of_its_utc_day() {
+        let capture = session(
+            "16101",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-05T00:00:00Z").unwrap(),
+            oauth_providers::SCIOTTE,
+        )
+        .source(oauth_providers::STRAVA)
+        .build();
+        let garmin = session(
+            "g-cf",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-05T03:00:00Z").unwrap(),
+            oauth_providers::GARMIN,
+        )
+        .utc_offset_seconds(-18_000)
+        .build();
+
+        let (merged, _) = merge_duplicates(
+            vec![
+                capture,
+                garmin,
+                dravr_statement_on("i903", "120", "2026-12-03"),
+            ],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            2,
+            "bug: a date-only capture stopped pairing by UTC date: {merged:?}"
+        );
+        assert!(
+            merged.iter().any(|row| row.id() == "i903"),
+            "bug: the statement of another day was folded into the capture's session"
+        );
+    }
+
+    fn row(id: &str, provider: &str, source: Option<&str>) -> Activity {
+        let start = Timestamp::parse_from_rfc3339("2026-11-07T13:00:00Z").unwrap();
+        let builder = ActivityBuilder::new(id, "Ride", SportType::Ride, start, 3_600, provider);
+        match source {
+            Some(source) => builder.source(source).build(),
+            None => builder.build(),
+        }
+    }
+
+    /// Strava's API row, its session capture and the athlete's export of one
+    /// activity share Strava's id, so they are one activity; a row of a
+    /// service with no such pair names nothing in common.
+    #[test]
+    fn copies_of_one_strava_activity_share_its_native_key() {
+        let api = row("16101", oauth_providers::STRAVA, None);
+        let session = row(
+            "16101",
+            oauth_providers::SCIOTTE,
+            Some(oauth_providers::STRAVA),
+        );
+        let export = row("16101", oauth_providers::STRAVA_ARCHIVE, None);
+        assert_eq!(
+            native_activity_key(&api),
+            Some(("strava", "16101")),
+            "bug: an API row is keyed by Strava's own activity id"
+        );
+        assert_eq!(
+            native_activity_key(&session),
+            native_activity_key(&api),
+            "bug: a session row shares its API copy's key"
+        );
+        assert_eq!(
+            native_activity_key(&export),
+            native_activity_key(&api),
+            "bug: an export row shares its API copy's key"
+        );
+        assert_eq!(
+            native_activity_key(&row("w1", oauth_providers::WHOOP, None)),
+            None,
+            "bug: a WHOOP row's id names nothing a Strava row shares"
+        );
+    }
+}

@@ -24,7 +24,8 @@ use crate::errors::{AppError, AppResult};
 use crate::intervals_icu_provider::parse_local_dt;
 use crate::models::periodization::ThresholdBasis;
 use crate::models::{
-    CalendarEventRef, PlannedSession, PlannedSessionKind, RelativeIntensity, SportType, WorkoutStep,
+    CalendarEventRef, CompletedSession, PlannedSession, PlannedSessionKind, RelativeIntensity,
+    SportType, WorkoutStep,
 };
 
 /// Map a [`SportType`] to the Intervals.icu calendar event `type` string
@@ -45,6 +46,7 @@ pub(crate) fn intervals_event_type(sport: &SportType) -> &'static str {
         SportType::Hike => "Hike",
         SportType::Yoga => "Yoga",
         SportType::StrengthTraining => "WeightTraining",
+        SportType::Crossfit => "Crossfit",
         SportType::Rowing => "Rowing",
         SportType::CrossCountrySkiing => "NordicSki",
         SportType::AlpineSkiing => "AlpineSki",
@@ -355,6 +357,45 @@ pub(crate) fn event_body(session: &PlannedSession) -> serde_json::Value {
             "for_week": true,
         }),
     }
+}
+
+/// The manual-activity body that records `session` as done, paired with its
+/// planned event `event_id` (carnet#2013).
+///
+/// It starts at midnight on the session's day: a person stated the day, not
+/// the time. `external_id` makes a second record of the session update the
+/// first through the bulk endpoint's upsert.
+pub(crate) fn completed_activity_body(
+    session: &CompletedSession,
+    event_id: i64,
+) -> serde_json::Value {
+    let mut body = json!({
+        "start_date_local": format!("{}T00:00:00", session.date),
+        "type": intervals_event_type(&session.sport),
+        "name": session.name,
+        "moving_time": session.duration_seconds,
+        "elapsed_time": session.duration_seconds,
+        "paired_event_id": event_id,
+        "external_id": session.record_key(),
+    });
+    if let Some(rpe) = session.rpe {
+        body["icu_rpe"] = json!(rpe);
+    }
+    if let Some(description) = &session.description {
+        body["description"] = json!(description);
+    }
+    body
+}
+
+/// The fields of an activity the manual-activity create returns that a
+/// record of a completed session reads back.
+#[derive(Debug, Deserialize)]
+pub(crate) struct RecordedActivity {
+    /// The activity's id (`i…`).
+    pub id: String,
+    /// The planned event intervals.icu paired it with, when it did.
+    #[serde(default)]
+    pub paired_event_id: Option<i64>,
 }
 
 /// An Intervals.icu event id as it appears in a URL path. Provider ids are the
