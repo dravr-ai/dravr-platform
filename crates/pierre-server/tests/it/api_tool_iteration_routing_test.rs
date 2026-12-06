@@ -496,6 +496,17 @@ async fn a_text_tool_call_from_the_iteration_model_is_a_tool_call() {
     );
     assert_eq!(turn.result.tools_called, vec![ROUND_TRIP_TOOL.to_owned()]);
     assert_eq!(turn.result.content, "Connecté.");
+    // The usage row is where the admin tool-usage view and the live incident
+    // corpus read what a turn called, so a text call is named on it too
+    // (carnet#2003).
+    assert_eq!(
+        turn.rows
+            .iter()
+            .map(|r| r.tools_called.clone())
+            .collect::<Vec<_>>(),
+        vec![vec![ROUND_TRIP_TOOL.to_owned()], Vec::new(), Vec::new()],
+        "the call that wrote the <tool_call> block records the tool it asked for"
+    );
 }
 
 /// (d) A turn with one iteration whose iteration model answers still gets its

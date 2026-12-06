@@ -215,8 +215,25 @@ async fn re_ask_after_answer(
     Ok(response)
 }
 
-/// Every tool `response` asks for: its structured calls, then each
-/// `<tool_call>` block in its text, which the loop executes the same way.
+/// The tools the loop runs for `response`: its structured calls when it has
+/// any, otherwise each `<tool_call>` block in its text (`tool_execution.rs`
+/// parses the text only for a response with no structured call).
+fn tools_the_loop_runs(response: &ChatResponseWithTools) -> Vec<String> {
+    match response.function_calls.as_deref() {
+        Some(calls) if !calls.is_empty() => calls.iter().map(|call| call.name.clone()).collect(),
+        _ => response
+            .content
+            .as_deref()
+            .map_or_default(parse_lenient_tool_call_blocks)
+            .into_iter()
+            .map(|call| call.name)
+            .collect(),
+    }
+}
+
+/// Every tool `response` asks for, in either form: its structured calls, then
+/// each `<tool_call>` block in its text. A routing decision reads this wider
+/// set, so a write written as text is never taken for a read.
 pub(crate) fn requested_tools(response: &ChatResponseWithTools) -> Vec<String> {
     let structured = response
         .function_calls
@@ -374,10 +391,7 @@ impl CallFacts<'_> {
         let tools_in_response = if discarded_write {
             Vec::new()
         } else {
-            response
-                .function_calls
-                .as_ref()
-                .map_or_default(|fcs| fcs.iter().map(|c| c.name.clone()).collect())
+            tools_the_loop_runs(response)
         };
         emit_call_record(CallRecordInputs {
             recorder: self.params.call_recorder.as_ref(),
