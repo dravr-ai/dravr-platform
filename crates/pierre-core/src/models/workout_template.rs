@@ -211,7 +211,7 @@ pub struct LibraryWorkoutRef {
 /// sport, how long and how hard, and what was done. Never a figure read from
 /// another provider: Strava API Policy §5.16 bars passing Strava data on to a
 /// third party, and the provider written to is one.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompletedSession {
     /// The provider's id for the planned session this completes.
     pub planned_event_id: String,
