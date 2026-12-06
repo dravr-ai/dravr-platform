@@ -125,6 +125,10 @@ struct Api {
     pairing: Arc<Mutex<Vec<Value>>>,
     /// Every manual activity a bulk create received, in order.
     manual: Arc<Mutex<Vec<Value>>>,
+    /// The activity id each manual `external_id` holds: the bulk create
+    /// upserts on it, so a second create under one key answers the first's
+    /// activity, as Intervals.icu does.
+    manual_ids: Arc<Mutex<BTreeMap<String, String>>>,
     /// Whether a manual create answers already paired with its event, or
     /// unpaired so a second call pairs it.
     pairs_on_create: Arc<AtomicBool>,
@@ -244,7 +248,8 @@ async fn list_activities(
     )
 }
 
-/// A bulk manual-activity create, answered with one activity per item.
+/// A bulk manual-activity create, answered with one activity per item: a new
+/// one per `external_id` it has not seen, the same one for a key it has.
 async fn create_manual_activities(
     State(api): State<Api>,
     headers: HeaderMap,
@@ -262,16 +267,23 @@ async fn create_manual_activities(
         return (StatusCode::FORBIDDEN, Json(json!({})));
     }
     let paired = api.pairs_on_create.load(Ordering::SeqCst);
+    let mut ids = api.manual_ids.lock().unwrap();
     let created: Vec<Value> = items
         .iter()
         .map(|item| {
-            let id = api.next_id.fetch_add(1, Ordering::SeqCst) + 9001;
+            let key = item["external_id"].as_str().unwrap_or_default().to_owned();
+            let id = ids
+                .entry(key)
+                .or_insert_with(|| {
+                    format!("i{}", api.next_id.fetch_add(1, Ordering::SeqCst) + 9001)
+                })
+                .clone();
             let event = if paired {
                 item["paired_event_id"].clone()
             } else {
                 Value::Null
             };
-            json!({ "id": format!("i{id}"), "paired_event_id": event })
+            json!({ "id": id, "paired_event_id": event })
         })
         .collect();
     api.manual.lock().unwrap().extend(items);
@@ -2747,6 +2759,11 @@ async fn a_create_that_comes_back_paired_is_not_paired_again() {
         keys,
         [json!("dravr:done:501"), json!("dravr:done:501")],
         "bug: a second record of one session carries another key"
+    );
+    assert_eq!(
+        (&recorded["activity_id"], &again["activity_id"]),
+        (&json!("i9001"), &json!("i9001")),
+        "bug: a second record of one session is not the one activity the upsert keeps"
     );
 }
 

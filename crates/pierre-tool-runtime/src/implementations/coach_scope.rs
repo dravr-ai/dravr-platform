@@ -6,7 +6,7 @@
 
 //! # Calendar scope
 //!
-//! The three tools that write a training calendar write the caller's own by
+//! The tools that write a training calendar write the caller's own by
 //! default. A group's human coach names a coached athlete with `athlete=`
 //! and writes that athlete's calendar instead, through the coach's own
 //! account on the athlete's coaching platform. That path:
@@ -67,7 +67,7 @@ use crate::context::ToolExecutionContext;
 use crate::protocol::auth::AuthService;
 use crate::protocol::coach_calendar::CoachSeat;
 
-/// The `athlete` property the three calendar-write tools share.
+/// The `athlete` property the calendar-write tools share.
 pub(super) fn athlete_property() -> PropertySchema {
     PropertySchema {
         property_type: "string".to_owned(),

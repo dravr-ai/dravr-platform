@@ -16,7 +16,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::{iter, mem};
 
-use dravr_tronc::dates::{CivilTime, Elapsed, Timestamp};
+use dravr_tronc::dates::{CivilDate, CivilTime, Elapsed, Timestamp};
 use pierre_core::constants::oauth::providers as oauth_providers;
 use pierre_core::models::{Activity, CalendarKey, SportType};
 use serde::Serialize;
@@ -199,7 +199,8 @@ impl FragmentReport {
 /// report of a session another source usually recorded. It is a provider
 /// apart from every other row, the relay holding it included, and two such
 /// rows are two sessions: so it pairs date-only with one recording of its
-/// sport on its day, and alone it stands as the session.
+/// sport on its day, the recording's day read on the clock it was recorded on
+/// ([`pairing_day`]), and alone it stands as the session.
 ///
 /// The canonical row is never a Dravr statement while the group holds
 /// another copy; among the others it is the copy the one precedence rule
@@ -917,16 +918,32 @@ fn group_members(activities: &[Activity], config: &DedupConfig) -> Vec<Vec<usize
     // the recording it describes rather than on whichever came first.
     let mut start_window: Vec<(f64, usize, usize)> = Vec::new();
     let mut date_only: Vec<(f64, usize, usize)> = Vec::new();
+    let holds_statement = activities.iter().any(is_dravr_statement);
     for (pos, &i) in order.iter().enumerate() {
         let a = &activities[i];
         let horizon = activity_end(a) + slack;
+        let a_day = a.start_date().utc_date();
+        let statement_reach = a_day.succ().unwrap_or(a_day);
         for &j in &order[pos + 1..] {
             let b = &activities[j];
             // Sorted by start: once `b` starts past `a`'s horizon on a later
             // calendar day, no later row can match `a` either. Same-day rows
             // stay in reach for the date-only session-read match.
-            if b.start_date() > horizon && b.start_date().utc_date() > a.start_date().utc_date() {
-                break;
+            //
+            // A Dravr statement pairs by the recording's local day
+            // ([`pairing_day`]), which can be the UTC day after the
+            // statement's (an evening west of UTC) or before it (a night just
+            // past midnight east of UTC, which sorts first): a pair holding
+            // one stays in reach one UTC day further. Every other pair stops
+            // where it always did.
+            let b_day = b.start_date().utc_date();
+            if b.start_date() > horizon && b_day > a_day {
+                if !holds_statement || b_day > statement_reach {
+                    break;
+                }
+                if !(is_dravr_statement(a) || is_dravr_statement(b)) {
+                    continue;
+                }
             }
             match workout_match(a, b, config) {
                 Match::Timed => sets.union(i, j),
@@ -1076,13 +1093,13 @@ fn windows_touch(a: &Activity, b: &Activity, tolerance_secs: u64) -> bool {
 }
 
 /// Two providers' records of one sport: starts close (or the same day when
-/// either is a date-only session read) and distances within tolerance when both
-/// carry one.
+/// either is a date-only session read, each on its [`pairing_day`]) and
+/// distances within tolerance when both carry one.
 fn starts_and_distances_agree(a: &Activity, b: &Activity, config: &DedupConfig) -> bool {
     let starts_agree = if has_known_time(a) && has_known_time(b) {
         (a.start_date() - b.start_date()).num_minutes().abs() <= config.time_window_minutes
     } else {
-        a.start_date().utc_date() == b.start_date().utc_date()
+        pairing_day(a, b) == pairing_day(b, a)
     };
     if !starts_agree {
         return false;
@@ -1094,6 +1111,23 @@ fn starts_and_distances_agree(a: &Activity, b: &Activity, config: &DedupConfig) 
         }
         _ => true,
     }
+}
+
+/// The day `row` falls on when it is matched date-only against `other`: its
+/// UTC date, except for a timed row matched against a Dravr statement.
+///
+/// A statement sits at UTC midnight of the day the athlete stated, their own
+/// day; a timed row then falls on its local day, its start on the clock it was
+/// recorded on (`utc_offset_seconds`), or on its UTC date when it carries no
+/// offset. A 19:30 class in Montréal is 00:30 UTC the next day, yet it is the
+/// class of the day the athlete stated. A date-only capture keeps the UTC date
+/// on both sides.
+fn pairing_day(row: &Activity, other: &Activity) -> CivilDate {
+    let offset = row
+        .utc_offset_seconds()
+        .filter(|_| is_dravr_statement(other) && has_known_time(row))
+        .map_or(0, i64::from);
+    (row.start_date() + Elapsed::seconds(offset)).utc_date()
 }
 
 /// Wall-clock overlap covers at least [`CROSS_SPORT_OVERLAP_FRACTION`] of the
@@ -1198,7 +1232,12 @@ mod tests {
     /// 2026-12-05, for planned event `event_id`: the day, no time, the
     /// athlete's RPE and notes.
     fn dravr_statement(id: &str, event_id: &str) -> Activity {
-        let day = Timestamp::parse_from_rfc3339("2026-12-05T00:00:00Z").unwrap();
+        dravr_statement_on(id, event_id, "2026-12-05")
+    }
+
+    /// [`dravr_statement`] for a class done on `day` (`YYYY-MM-DD`).
+    fn dravr_statement_on(id: &str, event_id: &str, day: &str) -> Activity {
+        let day = Timestamp::parse_from_rfc3339(&format!("{day}T00:00:00Z")).unwrap();
         ActivityBuilder::new(
             id,
             "CrossFit class",
@@ -1443,8 +1482,8 @@ mod tests {
         );
     }
 
-    /// Only Dravr's record ranks last: a date-only capture of Strava still
-    /// stands over WHOOP's guess at the same session, as it did.
+    /// Only Dravr's record ranks last: a date-only capture of Strava stands
+    /// over WHOOP's guess at the same session, by the service table.
     #[test]
     fn a_date_only_capture_keeps_its_rank_over_a_wrist_tracker() {
         let day = Timestamp::parse_from_rfc3339("2026-12-05T00:00:00Z").unwrap();
@@ -1470,6 +1509,230 @@ mod tests {
             merged[0].id(),
             "16101",
             "bug: a date-only capture of Strava lost its rank over WHOOP's guess"
+        );
+    }
+
+    /// Montréal (EST) is UTC−5: 19:30 on 2026-12-05 is 00:30 UTC on 2026-12-06.
+    fn half_past_seven_pm_montreal() -> Timestamp {
+        Timestamp::parse_from_rfc3339("2026-12-06T00:30:00Z").unwrap()
+    }
+
+    /// Strava's recording of an evening class in Montréal, 19:30 local on
+    /// 2026-12-05, on the clock it was recorded on.
+    fn montreal_evening_class() -> Activity {
+        session(
+            "s-cf",
+            SportType::Crossfit,
+            half_past_seven_pm_montreal(),
+            oauth_providers::STRAVA,
+        )
+        .utc_offset_seconds(-18_000)
+        .build()
+    }
+
+    /// A class at 19:30 in Montréal falls on the next UTC day, yet it is the
+    /// class the athlete stated done on its local day: one session, the
+    /// recording standing.
+    #[test]
+    fn a_montreal_evening_recording_joins_the_statement_of_its_local_day() {
+        let (merged, report) = merge_duplicates(
+            vec![dravr_statement("i905", "123"), montreal_evening_class()],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: an evening class west of UTC counted twice beside its statement: {merged:?}"
+        );
+        assert_eq!(
+            (merged[0].id(), merged[0].start_date()),
+            ("s-cf", half_past_seven_pm_montreal()),
+            "bug: the recording must stand for the class, at its time"
+        );
+        assert_eq!(
+            report.groups[0].fragment_ids,
+            vec!["s-cf", "i905"],
+            "bug: the group is not the recording, then its statement: {report:?}"
+        );
+    }
+
+    /// The same evening class shares its UTC day with the statement of the
+    /// next local day, which is another class.
+    #[test]
+    fn a_montreal_evening_recording_never_joins_the_next_days_statement() {
+        let (merged, report) = merge_duplicates(
+            vec![
+                dravr_statement_on("i906", "124", "2026-12-06"),
+                montreal_evening_class(),
+            ],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            2,
+            "bug: a class of 2026-12-05 merged into the statement of 2026-12-06: {merged:?}"
+        );
+        assert!(
+            report.groups.is_empty(),
+            "bug: two days' classes were reported one session: {report:?}"
+        );
+    }
+
+    /// Paris (CET) is UTC+1: 00:30 on 2026-12-05 is 23:30 UTC on 2026-12-04,
+    /// sorting before the statement of 2026-12-05. It joins that statement,
+    /// never the statement of 2026-12-04 it shares its UTC day with.
+    #[test]
+    fn a_paris_after_midnight_recording_joins_the_statement_of_its_local_day() {
+        let recording = session(
+            "s-cf",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-04T23:30:00Z").unwrap(),
+            oauth_providers::STRAVA,
+        )
+        .utc_offset_seconds(3_600)
+        .build();
+
+        let (merged, report) = merge_duplicates(
+            vec![
+                dravr_statement_on("i904", "122", "2026-12-04"),
+                recording,
+                dravr_statement_on("i905", "123", "2026-12-05"),
+            ],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            2,
+            "bug: two days' statements and one class are not two sessions: {merged:?}"
+        );
+        assert_eq!(
+            report.groups.len(),
+            1,
+            "bug: only the class has a copy to merge: {report:?}"
+        );
+        assert_eq!(
+            report.groups[0].fragment_ids,
+            vec!["s-cf", "i905"],
+            "bug: the class just past midnight in Paris did not join its local day's statement: {report:?}"
+        );
+    }
+
+    /// Tokyo (JST) is UTC+9: a 06:00 class on 2026-12-05 is 21:00 UTC on
+    /// 2026-12-04, hours before the statement's UTC midnight and past the
+    /// start window: the scan still reaches the statement.
+    #[test]
+    fn a_tokyo_morning_recording_joins_the_statement_of_its_local_day() {
+        let recording = session(
+            "s-cf",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-04T21:00:00Z").unwrap(),
+            oauth_providers::STRAVA,
+        )
+        .utc_offset_seconds(32_400)
+        .build();
+
+        let (merged, _) = merge_duplicates(
+            vec![recording, dravr_statement("i905", "123")],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            1,
+            "bug: a morning class east of UTC counted twice beside its statement: {merged:?}"
+        );
+        assert_eq!(
+            merged[0].id(),
+            "s-cf",
+            "bug: the recording must stand for the class"
+        );
+    }
+
+    /// The local day is a statement's rule alone. A date-only capture keeps
+    /// pairing by UTC date, a statement elsewhere in the window included: the
+    /// capture of 2026-12-05 stays apart from Garmin's 19:30 Montréal run,
+    /// which sits on the next UTC day.
+    #[test]
+    fn a_date_only_capture_keeps_pairing_by_utc_date_beside_a_statement() {
+        let capture = session(
+            "16101",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-05T00:00:00Z").unwrap(),
+            oauth_providers::SCIOTTE,
+        )
+        .source(oauth_providers::STRAVA)
+        .build();
+        let garmin = session(
+            "g-cf",
+            SportType::Crossfit,
+            half_past_seven_pm_montreal(),
+            oauth_providers::GARMIN,
+        )
+        .utc_offset_seconds(-18_000)
+        .build();
+
+        let (merged, report) = merge_duplicates(
+            vec![
+                capture,
+                garmin,
+                dravr_statement_on("i903", "120", "2026-12-03"),
+            ],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            3,
+            "bug: a date-only capture paired by the local day only a statement reads: {merged:?}"
+        );
+        assert!(
+            report.groups.is_empty(),
+            "bug: the capture and a run of another UTC day were reported one session: {report:?}"
+        );
+    }
+
+    /// The other side of the same rule: a date-only capture still pairs with
+    /// a timed row of its UTC day, as it did, though that row's local day
+    /// (22:00 on 2026-12-04 in Montréal) is the day before.
+    #[test]
+    fn a_date_only_capture_still_pairs_with_a_row_of_its_utc_day() {
+        let capture = session(
+            "16101",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-05T00:00:00Z").unwrap(),
+            oauth_providers::SCIOTTE,
+        )
+        .source(oauth_providers::STRAVA)
+        .build();
+        let garmin = session(
+            "g-cf",
+            SportType::Crossfit,
+            Timestamp::parse_from_rfc3339("2026-12-05T03:00:00Z").unwrap(),
+            oauth_providers::GARMIN,
+        )
+        .utc_offset_seconds(-18_000)
+        .build();
+
+        let (merged, _) = merge_duplicates(
+            vec![
+                capture,
+                garmin,
+                dravr_statement_on("i903", "120", "2026-12-03"),
+            ],
+            &DedupConfig::default(),
+        );
+
+        assert_eq!(
+            merged.len(),
+            2,
+            "bug: a date-only capture stopped pairing by UTC date: {merged:?}"
+        );
+        assert!(
+            merged.iter().any(|row| row.id() == "i903"),
+            "bug: the statement of another day was folded into the capture's session"
         );
     }
 

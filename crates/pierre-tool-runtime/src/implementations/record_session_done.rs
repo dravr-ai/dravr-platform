@@ -32,6 +32,7 @@ use dravr_tronc::mcp::schema::{Tool, ToolResponse};
 use dravr_tronc::mcp::tool::{McpTool, ToolCapabilities, ToolContext};
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::CompletedSession;
+use pierre_core::untrusted::{self, ACTIVITY_NAME_MAX_CHARS};
 use pierre_mcp_schema::PropertySchema;
 use pierre_memory::training_plans::parse_plan_date;
 use pierre_services::athlete_clock;
@@ -54,7 +55,7 @@ use crate::tool_data::{ToolData, WriteKind};
 const TOOL: &str = "record_session_done";
 
 /// The longest session a record takes, in minutes: a day.
-const MAX_DURATION_MINUTES: u64 = 24 * 60;
+const MAX_DURATION_MINUTES: u32 = 24 * 60;
 
 /// The longest note a record carries, in characters.
 const MAX_NOTES_CHARS: usize = 4_000;
@@ -86,7 +87,7 @@ pub struct RecordSessionDoneResult {
 struct Stated {
     event_id: String,
     date: CivilDate,
-    duration_minutes: Option<u64>,
+    duration_minutes: Option<u32>,
     rpe: Option<u8>,
     notes: Option<String>,
 }
@@ -214,36 +215,44 @@ impl McpTool<dyn ToolRuntime> for RecordSessionDoneTool {
                         ),
                     ));
                 };
+                // The title whoever planned the session typed, as the model
+                // reads it: flattened, defanged and capped, as the planned
+                // read serves it. The activity itself carries it unchanged.
+                let title = untrusted::display_line(planned.title(), ACTIVITY_NAME_MAX_CHARS);
                 if planned.completed_activity_id().is_some() {
                     return Ok(refusal(
                         "session_already_done",
                         &format!(
-                            "\u{ab} {} \u{bb} on {} is already paired with an activity: it is \
-                             done on the calendar.",
-                            planned.title(),
+                            "\u{ab} {title} \u{bb} on {} is already paired with an activity: it \
+                             is done on the calendar.",
                             stated.date
                         ),
                     ));
                 }
-                let (duration_minutes, duration_from_plan) = match stated.duration_minutes {
-                    Some(minutes) => (minutes, false),
-                    None => match planned.planned_duration_seconds() {
-                        Some(seconds) if seconds > 0 => (seconds.div_ceil(60), true),
-                        _ => {
+                // The planned duration stands, to the second, when nobody
+                // stated one, within the same day a stated one is held to.
+                let planned_seconds = planned
+                    .planned_duration_seconds()
+                    .and_then(|seconds| u32::try_from(seconds).ok())
+                    .filter(|seconds| (1..=MAX_DURATION_MINUTES * 60).contains(seconds));
+                let (duration_seconds, duration_from_plan) =
+                    match (stated.duration_minutes, planned_seconds) {
+                        (Some(minutes), _) => (minutes * 60, false),
+                        (None, Some(seconds)) => (seconds, true),
+                        (None, None) => {
                             return Ok(refusal(
                                 "duration_needed",
-                                "The session has no planned duration: say how long it lasted.",
+                                "The session has no planned duration to record: say how long \
+                                 it lasted.",
                             ))
                         }
-                    },
-                };
+                    };
                 let session = CompletedSession {
                     planned_event_id: stated.event_id.clone(),
                     date: stated.date,
                     sport: planned.sport_type().clone(),
                     name: planned.title().to_owned(),
-                    duration_seconds: u32::try_from(duration_minutes.saturating_mul(60))
-                        .unwrap_or(u32::MAX),
+                    duration_seconds,
                     rpe: stated.rpe,
                     description: stated.notes.clone(),
                 };
@@ -259,8 +268,8 @@ impl McpTool<dyn ToolRuntime> for RecordSessionDoneTool {
                         event_id: stated.event_id,
                         activity_id,
                         date: stated.date.to_string(),
-                        title: session.name,
-                        duration_minutes,
+                        title,
+                        duration_minutes: u64::from(duration_seconds.div_ceil(60)),
                         duration_from_plan,
                         rpe: stated.rpe,
                         notes_recorded: stated.notes.is_some(),
@@ -305,6 +314,7 @@ fn stated(args: &Value) -> AppResult<Stated> {
         Some(value) => Some(
             value
                 .as_u64()
+                .and_then(|minutes| u32::try_from(minutes).ok())
                 .filter(|minutes| (1..=MAX_DURATION_MINUTES).contains(minutes))
                 .ok_or_else(|| {
                     AppError::invalid_input(format!(
@@ -352,10 +362,13 @@ fn stated(args: &Value) -> AppResult<Stated> {
 }
 
 // A record lands on the athlete's calendar as one activity the same session's
-// next record replaces, so it charges no destructive budget.
+// next record replaces, so it charges no destructive budget. Its reply quotes
+// the planned session's title, which whoever planned it typed.
 crate::declare_security!(
     RecordSessionDoneTool => empty,
-    reads: ToolData::own(&[Stream::Workout]).writes(WriteKind::FreeText),
+    reads: ToolData::own(&[Stream::Workout])
+        .with_athlete_text()
+        .writes(WriteKind::FreeText),
 );
 
 #[cfg(test)]

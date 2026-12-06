@@ -95,7 +95,7 @@ use crate::delegation::{
     athlete_off_roster, coach_credential_expired, coach_write_refused, settings_not_shared,
     CoachRoster,
 };
-use crate::errors::{AppError, AppResult};
+use crate::errors::{AppError, AppResult, ErrorCode};
 use crate::http_client::{shared_client, SharedHttpClient, SharedHttpError, SharedRequestBuilder};
 use crate::intervals_icu_calendar::{
     completed_activity_body, event_body, event_id_segment, CreatedEvent, DeleteEventsResponse,
@@ -481,6 +481,29 @@ impl IntervalsIcuProvider {
             ));
         }
         Ok(())
+    }
+
+    /// A refused record of a session done. A 403 to the athlete's own OAuth
+    /// grant is Dravr's grant asking no permission to write activities
+    /// (`INTERVALS_ICU_DEFAULT_SCOPES` holds no `ACTIVITY:WRITE`), which
+    /// reconnecting does not change: the athlete is told who can record it.
+    /// Anything else is [`Self::refusal`].
+    fn record_refusal(&self, auth: &CallAuth, status: StatusCode) -> AppError {
+        if self.subject.is_none()
+            && status == StatusCode::FORBIDDEN
+            && matches!(auth.kind, CredentialKind::OAuthBearer)
+        {
+            let brand = brand();
+            return AppError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "{brand} kept Dravr from adding an activity: Dravr's {brand} connection does \
+                     not ask to write activities. Your coach can record the session, or connect \
+                     {brand} with your API key"
+                ),
+            );
+        }
+        self.refusal("record_completed_session", status, Target::Calendar)
     }
 
     /// Pair activity `activity_id` with planned event `event_id`
@@ -1145,11 +1168,7 @@ impl FitnessProvider for IntervalsIcuProvider {
                 )
             })?;
         if !response.status().is_success() {
-            return Err(self.refusal(
-                "record_completed_session",
-                response.status(),
-                Target::Calendar,
-            ));
+            return Err(self.record_refusal(&auth, response.status()));
         }
         let created: Vec<RecordedActivity> = response.json().await.map_err(|e| {
             AppError::external_service(
