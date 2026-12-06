@@ -3717,6 +3717,7 @@
         "propose_health_records": "Propose health records",
         "publish_training_plan": "Publish training plan",
         "push_training_plan": "Push training plan to calendar",
+        "record_session_done": "Record session as done",
         "refresh_provider_data": "Refresh provider data",
         "remember_fact": "Remember fact",
         "save_recipe": "Save recipe",

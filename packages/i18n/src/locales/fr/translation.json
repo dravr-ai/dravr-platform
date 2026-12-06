@@ -3717,6 +3717,7 @@
         "propose_health_records": "Proposer des dossiers de santé",
         "publish_training_plan": "Publier le plan d'entraînement",
         "push_training_plan": "Envoyer le plan d'entraînement au calendrier",
+        "record_session_done": "Marquer la séance comme faite",
         "refresh_provider_data": "Actualiser les données du service",
         "remember_fact": "Retenir une information",
         "save_recipe": "Enregistrer la recette",

@@ -712,6 +712,7 @@ messaging.guardian.action_title.propose_athlete_link
 messaging.guardian.action_title.propose_health_records
 messaging.guardian.action_title.publish_training_plan
 messaging.guardian.action_title.push_training_plan
+messaging.guardian.action_title.record_session_done
 messaging.guardian.action_title.refresh_provider_data
 messaging.guardian.action_title.remember_fact
 messaging.guardian.action_title.save_recipe
