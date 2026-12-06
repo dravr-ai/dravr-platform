@@ -262,13 +262,38 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
         "start a billing checkout",
     )
     .await?;
+    let origins = resources.billing_return_origins();
+    require_return_origin(&body.success_url, &origins)?;
+    require_return_origin(&body.cancel_url, &origins)?;
     let tenant_id = resolve_tenant_id(&resources, &auth).await?;
+
+    // One live subscription per user: a second checkout would bill twice, so
+    // a user whose subscription still exists at the provider manages it in
+    // the portal instead. A returning subscriber keeps their customer.
+    let existing = BillingCtx::repos(resources.as_ref())
+        .subscriptions
+        .get_subscription_by_user(auth.user_id)
+        .await?;
+    if let Some(row) = &existing {
+        if still_live(row.status) {
+            return Err(AppError::already_exists(format!(
+                "a {} subscription already exists; manage it in the billing portal",
+                row.status.as_str()
+            )));
+        }
+    }
+    let provider_name = resources.billing_provider().name();
+    let provider_customer_id = existing
+        .filter(|row| row.provider == provider_name)
+        .map(|row| row.provider_customer_id);
+
     let req = CheckoutRequest {
         tier: body.tier,
         tenant_id,
         user_id: auth.user_id.to_string(),
         success_url: body.success_url,
         cancel_url: body.cancel_url,
+        provider_customer_id,
     };
 
     // Record the requesting user/tenant/tier on the span so the NotifyLayer
@@ -289,6 +314,60 @@ async fn checkout<C: BillingCtx + MiddlewareCtx>(
     Ok(Json(resp))
 }
 
+/// Whether a subscription in `status` still exists at the provider, so a new
+/// checkout would open a second one: everything but a canceled, expired or
+/// never-completed subscription. An unpaid or paused one is fixed or resumed
+/// in the portal, not replaced.
+const fn still_live(status: SubscriptionStatus) -> bool {
+    !matches!(
+        status,
+        SubscriptionStatus::Canceled
+            | SubscriptionStatus::IncompleteExpired
+            | SubscriptionStatus::Incomplete
+    )
+}
+
+/// The `scheme://host[:port]` a URL starts with, lowercased, or `None` for
+/// anything that is not an absolute `http` or `https` URL.
+fn url_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // userinfo would let `https://app.dravr.ai@evil.test` read as the app.
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    Some(format!("{scheme}://{}", authority.to_ascii_lowercase()))
+}
+
+/// Refuse a redirect the provider would send the user to unless it lands on
+/// one of `origins`.
+///
+/// A server with no frontend configured (a bare local run) has no origin to
+/// hold the redirect to, so it is not restricted there; a deployed server
+/// always configures its frontend.
+fn require_return_origin(url: &str, origins: &[String]) -> AppResult<()> {
+    if origins.is_empty() {
+        return Ok(());
+    }
+    let allowed = url_origin(url).is_some_and(|origin| {
+        origins
+            .iter()
+            .filter_map(|allowed| url_origin(allowed.trim_end_matches('/')))
+            .any(|allowed| allowed == origin)
+    });
+    if allowed {
+        Ok(())
+    } else {
+        Err(AppError::invalid_input(
+            "the return URL must point at this app",
+        ))
+    }
+}
+
 /// `POST /api/billing/portal` — create a hosted-portal session for the
 /// customer on the authenticated user's own subscription row.
 async fn portal<C: BillingCtx + MiddlewareCtx>(
@@ -303,6 +382,7 @@ async fn portal<C: BillingCtx + MiddlewareCtx>(
         "open the billing portal",
     )
     .await?;
+    require_return_origin(&body.return_url, &resources.billing_return_origins())?;
     let row = own_subscription(resources.as_ref(), auth.user_id).await?;
     let req = PortalRequest {
         provider_customer_id: row.provider_customer_id,
@@ -638,8 +718,10 @@ fn notify_entitlement(stored: &Subscription, prior: Option<&Subscription>) {
 }
 
 /// Apply (or skip) the tier flip for an upserted subscription: entitled
-/// subscriptions push their `plan_tier` onto the user and tenant; others
-/// only log the status update.
+/// subscriptions push their `plan_tier` onto the user and tenant; one that has
+/// stopped paying for good (canceled, unpaid, expired, paused) takes the user
+/// and tenant back to Starter; any other status (the `past_due` grace window,
+/// an `incomplete` first payment) only logs the update.
 ///
 /// `prior` is the user's subscription row before this upsert (`None` when
 /// no prior subscription existed). It drives the notify events: an upsert
@@ -669,12 +751,53 @@ async fn apply_entitled_tier(
             "billing webhook applied tier change",
         );
         notify_entitlement(stored, prior);
+    } else if stored.status.ends_entitlement() {
+        let had_tier = prior.is_some_and(Subscription::is_entitled);
+        downgrade_to_starter(auth_repos, provider, stored, had_tier).await?;
     } else {
         tracing::info!(
             billing_provider = provider,
             user_id = %stored.user_id,
             status = stored.status.as_str(),
             "billing webhook updated subscription status without tier flip",
+        );
+    }
+    Ok(())
+}
+
+/// Take the subscriber and their tenant back to Starter, the end of a paid
+/// tier. `had_tier` says the subscription was entitled before this event, so
+/// the tier really moved and `tier_changed` is emitted.
+async fn downgrade_to_starter(
+    auth_repos: &AuthRepos,
+    provider: &str,
+    stored: &Subscription,
+    had_tier: bool,
+) -> AppResult<()> {
+    auth_repos
+        .users
+        .set_tier(stored.user_id, UserTier::Starter)
+        .await?;
+    auth_repos
+        .tenants
+        .set_plan(stored.tenant_id, UserTier::Starter.as_str())
+        .await?;
+    tracing::info!(
+        billing_provider = provider,
+        user_id = %stored.user_id,
+        tenant_id = %stored.tenant_id,
+        status = stored.status.as_str(),
+        "billing subscription ended — downgraded to starter",
+    );
+    if had_tier && stored.plan_tier != UserTier::Starter {
+        info!(
+            target: "notify",
+            event = "tier_changed",
+            user_id = %stored.user_id,
+            tenant_id = %stored.tenant_id,
+            from = %stored.plan_tier.as_str(),
+            to = %UserTier::Starter.as_str(),
+            "subscription tier changed"
         );
     }
     Ok(())
@@ -764,6 +887,7 @@ async fn handle_subscription_canceled(
                 "subscription {provider_subscription_id} not found for cancel event",
             ))
         })?;
+    let had_tier = existing.is_entitled();
     existing.status = SubscriptionStatus::Canceled;
     existing.canceled_at = canceled_at
         .or(existing.canceled_at)
@@ -785,20 +909,7 @@ async fn handle_subscription_canceled(
         return Ok(EventOutcome::Applied);
     }
 
-    auth_repos
-        .users
-        .set_tier(stored.user_id, UserTier::Starter)
-        .await?;
-    auth_repos
-        .tenants
-        .set_plan(stored.tenant_id, UserTier::Starter.as_str())
-        .await?;
-    tracing::info!(
-        billing_provider = provider,
-        user_id = %stored.user_id,
-        tenant_id = %stored.tenant_id,
-        "billing subscription canceled — downgraded to starter",
-    );
+    downgrade_to_starter(auth_repos, provider, &stored, had_tier).await?;
     Ok(EventOutcome::Applied)
 }
 
@@ -836,4 +947,67 @@ async fn handle_payment_failed(
         "billing payment failed — subscription marked past_due",
     );
     Ok(EventOutcome::Applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn origins() -> Vec<String> {
+        vec![
+            "https://app.dravr.ai/".to_owned(),
+            "https://dravr-frontend.example.run.app".to_owned(),
+        ]
+    }
+
+    #[test]
+    fn a_return_url_on_a_configured_origin_is_accepted() {
+        for url in [
+            "https://app.dravr.ai/billing?upgrade=success",
+            "https://APP.dravr.ai",
+            "https://dravr-frontend.example.run.app/settings#billing",
+        ] {
+            assert!(require_return_origin(url, &origins()).is_ok(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_return_url_elsewhere_is_refused() {
+        for url in [
+            "https://evil.test/billing",
+            "https://app.dravr.ai.evil.test/billing",
+            "https://app.dravr.ai@evil.test/billing",
+            "http://app.dravr.ai/billing",
+            "javascript:alert(1)",
+            "/billing",
+            "",
+        ] {
+            assert!(require_return_origin(url, &origins()).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_server_with_no_frontend_does_not_restrict_the_redirect() {
+        assert!(require_return_origin("https://app.example/billing", &[]).is_ok());
+    }
+
+    #[test]
+    fn only_an_ended_subscription_lets_a_new_checkout_through() {
+        for status in [
+            SubscriptionStatus::Trialing,
+            SubscriptionStatus::Active,
+            SubscriptionStatus::PastDue,
+            SubscriptionStatus::Unpaid,
+            SubscriptionStatus::Paused,
+        ] {
+            assert!(still_live(status), "{status:?} still bills at the provider");
+        }
+        for status in [
+            SubscriptionStatus::Canceled,
+            SubscriptionStatus::IncompleteExpired,
+            SubscriptionStatus::Incomplete,
+        ] {
+            assert!(!still_live(status), "{status:?} leaves room for a checkout");
+        }
+    }
 }

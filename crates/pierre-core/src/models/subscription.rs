@@ -33,6 +33,9 @@ pub enum SubscriptionStatus {
     IncompleteExpired,
     /// Past dunning, never recovered.
     Unpaid,
+    /// A trial ended with no payment method, so the provider paused the
+    /// subscription instead of invoicing it.
+    Paused,
 }
 
 impl SubscriptionStatus {
@@ -47,6 +50,7 @@ impl SubscriptionStatus {
             Self::Incomplete => "incomplete",
             Self::IncompleteExpired => "incomplete_expired",
             Self::Unpaid => "unpaid",
+            Self::Paused => "paused",
         }
     }
 
@@ -54,6 +58,20 @@ impl SubscriptionStatus {
     #[must_use]
     pub const fn is_entitled(self) -> bool {
         matches!(self, Self::Trialing | Self::Active)
+    }
+
+    /// True when the subscription has stopped paying for its tier for good,
+    /// so the tier it granted is taken back.
+    ///
+    /// `past_due` is not one: it is the dunning grace window, which keeps the
+    /// tier while the provider retries the payment. `incomplete` is not one
+    /// either: it never granted the tier in the first place.
+    #[must_use]
+    pub const fn ends_entitlement(self) -> bool {
+        matches!(
+            self,
+            Self::Canceled | Self::Unpaid | Self::IncompleteExpired | Self::Paused
+        )
     }
 }
 
@@ -69,6 +87,7 @@ impl FromStr for SubscriptionStatus {
             "incomplete" => Ok(Self::Incomplete),
             "incomplete_expired" => Ok(Self::IncompleteExpired),
             "unpaid" => Ok(Self::Unpaid),
+            "paused" => Ok(Self::Paused),
             other => Err(format!("unknown subscription status: {other}")),
         }
     }
@@ -128,5 +147,54 @@ impl Subscription {
     #[must_use]
     pub const fn is_entitled(&self) -> bool {
         self.status.is_entitled()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [SubscriptionStatus; 8] = [
+        SubscriptionStatus::Trialing,
+        SubscriptionStatus::Active,
+        SubscriptionStatus::PastDue,
+        SubscriptionStatus::Canceled,
+        SubscriptionStatus::Incomplete,
+        SubscriptionStatus::IncompleteExpired,
+        SubscriptionStatus::Unpaid,
+        SubscriptionStatus::Paused,
+    ];
+
+    #[test]
+    fn every_status_round_trips_through_its_stored_string() -> Result<(), String> {
+        for status in ALL {
+            assert_eq!(SubscriptionStatus::from_str(status.as_str())?, status);
+        }
+        assert_eq!(
+            SubscriptionStatus::from_str("paused")?,
+            SubscriptionStatus::Paused
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_grace_window_keeps_the_tier_and_the_terminal_states_end_it() {
+        let ending: Vec<SubscriptionStatus> = ALL
+            .into_iter()
+            .filter(|status| status.ends_entitlement())
+            .collect();
+        assert_eq!(
+            ending,
+            [
+                SubscriptionStatus::Canceled,
+                SubscriptionStatus::IncompleteExpired,
+                SubscriptionStatus::Unpaid,
+                SubscriptionStatus::Paused,
+            ]
+        );
+        // A status never both grants the tier and ends it.
+        assert!(ALL
+            .into_iter()
+            .all(|status| !(status.is_entitled() && status.ends_entitlement())));
     }
 }

@@ -227,12 +227,14 @@ impl AthleteBilling {
 }
 
 /// Whether the provider still invoices a subscription in this status, so a
-/// charge set on it lands on an invoice. A canceled or expired subscription
-/// has no further invoice.
+/// charge set on it lands on an invoice. A canceled, expired or paused
+/// subscription has no further invoice.
 const fn still_billing(status: SubscriptionStatus) -> bool {
     !matches!(
         status,
-        SubscriptionStatus::Canceled | SubscriptionStatus::IncompleteExpired
+        SubscriptionStatus::Canceled
+            | SubscriptionStatus::IncompleteExpired
+            | SubscriptionStatus::Paused
     )
 }
 
@@ -265,6 +267,7 @@ mod tests {
         assert!(still_billing(SubscriptionStatus::Incomplete));
         assert!(!still_billing(SubscriptionStatus::Canceled));
         assert!(!still_billing(SubscriptionStatus::IncompleteExpired));
+        assert!(!still_billing(SubscriptionStatus::Paused));
     }
 
     /// A refused group creation is logged with the owner, the groups they

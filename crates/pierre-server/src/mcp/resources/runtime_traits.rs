@@ -77,6 +77,16 @@ impl pierre_runtime_context::BillingCtx for ServerContext {
     fn athlete_billing(&self) -> Option<&Arc<pierre_runtime_context::AthleteBilling>> {
         None
     }
+
+    fn billing_return_origins(&self) -> Vec<String> {
+        let config = &self.common.config;
+        config
+            .frontend_url
+            .iter()
+            .chain(config.mcp.allowed_origins.iter())
+            .cloned()
+            .collect()
+    }
 }
 
 impl pierre_runtime_context::IdentityCtx for ServerContext {

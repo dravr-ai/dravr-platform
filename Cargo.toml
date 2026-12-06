@@ -78,7 +78,7 @@ dravr-riviere = { git = "https://github.com/dravr-ai/dravr-riviere.git", tag = "
 dravr-sciotte = { git = "https://github.com/dravr-ai/dravr-sciotte.git", tag = "v5.2.1", default-features = false }
 
 # Billing capability, gated behind the billing-stripe feature.
-dravr-stripe = { git = "https://github.com/dravr-ai/dravr-stripe.git", tag = "v0.13.0" }
+dravr-stripe = { git = "https://github.com/dravr-ai/dravr-stripe.git", tag = "v0.14.0" }
 
 # Secret-holding config fields: Debug prints a redaction and reading the value
 # takes an explicit expose_secret(), so no format of a config struct leaks one.

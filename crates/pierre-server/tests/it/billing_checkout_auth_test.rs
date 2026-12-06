@@ -302,3 +302,60 @@ async fn portal_opens_the_callers_own_customer() {
         "the portal customer is the caller's own subscription row"
     );
 }
+
+#[tokio::test]
+async fn checkout_is_refused_while_the_user_has_a_live_subscription() {
+    let fx = Fixture::new().await;
+    fx.seed_subscription().await;
+    let resp = AxumTestRequest::post("/api/billing/checkout")
+        .header("Authorization", &fx.bearer)
+        .json(&checkout_body())
+        .send(fx.router())
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        StatusCode::CONFLICT,
+        "a second checkout would bill the user twice"
+    );
+    let body: Value = resp.json();
+    assert!(
+        body.to_string().contains("billing portal"),
+        "the refusal points at the portal: {body}"
+    );
+}
+
+#[tokio::test]
+async fn checkout_after_a_canceled_subscription_reuses_its_customer() {
+    let fx = Fixture::new().await;
+    let customer_id = fx.seed_subscription().await;
+    // End the seeded subscription, a minute later by the provider's clock.
+    let repos = &fx.resources.common.repos;
+    let mut row = repos
+        .subscriptions
+        .get_subscription_by_user(fx.user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    row.status = SubscriptionStatus::Canceled;
+    row.canceled_at = Some(Timestamp::now());
+    row.last_event_at = Some(Timestamp::now() + Elapsed::minutes(1));
+    repos
+        .subscriptions
+        .upsert_subscription(&row)
+        .await
+        .unwrap()
+        .expect("the cancel is applied");
+
+    let resp = AxumTestRequest::post("/api/billing/checkout")
+        .header("Authorization", &fx.bearer)
+        .json(&checkout_body())
+        .send(fx.router())
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::OK);
+    let body: Value = resp.json();
+    let url = body["checkout_url"].as_str().expect("checkout_url");
+    assert!(
+        url.contains(&format!("customer={customer_id}")),
+        "a returning subscriber keeps their customer: {url}"
+    );
+}

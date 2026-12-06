@@ -49,6 +49,10 @@ pub struct CheckoutRequest {
     pub success_url: String,
     /// Where the provider redirects when the user cancels checkout.
     pub cancel_url: String,
+    /// The provider customer this user already has, read from their own
+    /// `subscriptions` row for this provider. Passing it keeps one provider
+    /// customer per user instead of a new one on every checkout.
+    pub provider_customer_id: Option<String>,
 }
 
 /// Output of [`BillingProvider::start_checkout`].

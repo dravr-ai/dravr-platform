@@ -101,7 +101,7 @@ fn provider(base_url: &str) -> StripeProvider {
         StripeClient::new("sk_test_stub", WEBHOOK_SECRET).with_base_url(base_url),
         StripePriceConfig {
             professional: "price_pro".to_owned(),
-            enterprise: "price_ent".to_owned(),
+            enterprise: Some("price_ent".to_owned()),
             professional_extra_athlete: "price_athlete".to_owned(),
         },
     )
@@ -114,6 +114,7 @@ fn checkout(tier: &str) -> CheckoutRequest {
         user_id: "user-1".to_owned(),
         success_url: "https://app.test/ok".to_owned(),
         cancel_url: "https://app.test/cancel".to_owned(),
+        provider_customer_id: None,
     }
 }
 
@@ -295,6 +296,124 @@ async fn invoice_payment_failed_without_subscription_is_ignored() {
     }))
     .await;
     assert!(matches!(envelope.event, BillingEvent::Ignored));
+}
+
+#[tokio::test]
+async fn normalize_basil_invoice_payment_failed_reads_the_parent_subscription() {
+    // From 2025-03-31.basil a failed invoice names its subscription under
+    // parent.subscription_details, not invoice.subscription.
+    let envelope = deliver(&json!({
+        "id": "evt_basil_1",
+        "type": "invoice.payment_failed",
+        "created": EVENT_CREATED,
+        "data": { "object": {
+            "id": "in_basil",
+            "parent": {
+                "type": "subscription_details",
+                "subscription_details": { "subscription": "sub_basil" }
+            }
+        }}
+    }))
+    .await;
+    let BillingEvent::PaymentFailed {
+        provider_subscription_id,
+    } = envelope.event
+    else {
+        unreachable!("expected PaymentFailed")
+    };
+    assert_eq!(provider_subscription_id, "sub_basil");
+}
+
+/// A basil-shaped subscription event: the period sits on the item, and the
+/// item bills `price_id` while the checkout metadata still says `professional`.
+fn basil_subscription_event(price_id: &str) -> Value {
+    json!({
+        "id": "evt_basil_2",
+        "type": "customer.subscription.updated",
+        "created": EVENT_CREATED,
+        "data": { "object": {
+            "id": "sub_1",
+            "customer": "cus_1",
+            "status": "active",
+            "cancel_at_period_end": false,
+            "metadata": {
+                "tenant_id": "ten-1",
+                "user_id": "user-1",
+                "plan_tier": "professional"
+            },
+            "items": { "object": "list", "data": [{
+                "id": "si_1",
+                "quantity": 1,
+                "current_period_start": 1_765_000_000,
+                "current_period_end": 1_767_678_400,
+                "price": { "id": price_id }
+            }]}
+        }}
+    })
+}
+
+#[tokio::test]
+async fn a_plan_changed_in_the_portal_takes_the_tier_of_the_price_it_bills() {
+    let envelope = deliver(&basil_subscription_event("price_ent")).await;
+    let BillingEvent::SubscriptionUpserted(payload) = envelope.event else {
+        unreachable!("expected SubscriptionUpserted")
+    };
+    assert_eq!(payload.plan_tier, "enterprise");
+    // The basil period, read from the item.
+    assert_eq!(
+        payload.current_period_start.map(Timestamp::epoch_seconds),
+        Some(1_765_000_000)
+    );
+    assert_eq!(
+        payload.current_period_end.map(Timestamp::epoch_seconds),
+        Some(1_767_678_400)
+    );
+}
+
+#[tokio::test]
+async fn a_subscription_billing_no_plan_price_falls_back_to_its_metadata_tier() {
+    let envelope = deliver(&basil_subscription_event("price_unknown")).await;
+    let BillingEvent::SubscriptionUpserted(payload) = envelope.event else {
+        unreachable!("expected SubscriptionUpserted")
+    };
+    assert_eq!(payload.plan_tier, "professional");
+}
+
+#[tokio::test]
+async fn checkout_reuses_the_customer_and_names_the_buyer() {
+    let (base_url, stub) = stub_stripe(200, SESSION_OK).await;
+    let mut request = checkout("professional");
+    request.provider_customer_id = Some("cus_existing".to_owned());
+    provider(&base_url).start_checkout(&request).await.unwrap();
+    let posted = stub.await.unwrap();
+    assert!(posted.contains("customer=cus_existing"), "{posted}");
+    assert!(posted.contains("client_reference_id=user-1"), "{posted}");
+    // Every request pins the API version the parser reads.
+    assert!(
+        posted.to_ascii_lowercase().contains(&format!(
+            "stripe-version: {}",
+            dravr_stripe::STRIPE_API_VERSION
+        )),
+        "{posted}"
+    );
+}
+
+#[tokio::test]
+async fn enterprise_checkout_is_refused_when_no_enterprise_price_is_sold() {
+    let (base_url, _stub) = stub_stripe(200, SESSION_OK).await;
+    let provider = StripeProvider::new(
+        StripeClient::new("sk_test_stub", WEBHOOK_SECRET).with_base_url(&base_url),
+        StripePriceConfig {
+            professional: "price_pro".to_owned(),
+            enterprise: None,
+            professional_extra_athlete: "price_athlete".to_owned(),
+        },
+    );
+    let err = provider
+        .start_checkout(&checkout("enterprise"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
 }
 
 #[tokio::test]
