@@ -915,7 +915,8 @@ async fn missed_check(w: &World, member: Person) -> PlannedVsDone {
 }
 
 /// The coach's missed-session check of `member` on [`check_day`], read for a
-/// model (the morning brief's) when `for_model`.
+/// model (the morning brief's, over its platform-job transport) when
+/// `for_model`.
 async fn checked_for(w: &World, member: Person, for_model: bool) -> PlannedVsDone {
     let access = coached_athlete_access(w.repos(), w.coach.id, member.id, w.group.id)
         .await
@@ -939,7 +940,11 @@ async fn checked_for(w: &World, member: Person, for_model: bool) -> PlannedVsDon
         },
     ));
     let checks = if for_model {
-        ai_scope::for_model(check).await.unwrap()
+        // The brief's own transport, as `morning_brief` declares it: a model
+        // read that declared none is treated as external.
+        serve_over(Transport::PlatformJob, ai_scope::for_model(check))
+            .await
+            .unwrap()
     } else {
         ai_scope::for_human_coach(check).await.unwrap()
     };
