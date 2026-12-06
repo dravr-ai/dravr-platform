@@ -59,7 +59,7 @@ use crate::routes::{
 use crate::routes::{
     calendar_preference::CalendarPreferenceRoutes, check_in::CheckInRoutes,
     coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes, onboarding::OnboardingRoutes,
-    session_landings::internal_landing_routes, viz::VizRoutes,
+    session_landings::internal_landing_routes, viz::VizRoutes, whats_new::WhatsNewRoutes,
 };
 use crate::services::settings_freshness::{settings_freshness_middleware, SettingsFreshness};
 #[cfg(feature = "client-messaging")]
@@ -536,6 +536,12 @@ impl ProviderToolRouter {
             // arrives with the admin token its device login minted.
             let admin_auth_for_config = admin_context.auth_service.clone();
             let audit_admin_auth = admin_context.auth_service.clone();
+            // What's New publishing: `pierre-cli`-style admin tokens, as the
+            // reconcile route takes them.
+            let whats_new_admin_routes = WhatsNewRoutes::admin_routes(
+                Arc::clone(resources),
+                admin_context.auth_service.clone(),
+            );
             let tool_selection_context = ToolSelectionContext {
                 tool_selection: resources.mcp.tool_selection.clone(),
             };
@@ -582,6 +588,7 @@ impl ProviderToolRouter {
                 .merge(admin_routes)
                 .merge(console_tool_selection_routes)
                 .merge(diagnostics_router)
+                .merge(whats_new_admin_routes)
                 .merge(cookie_admin_routes)
                 .nest("/api/admin/config", admin_config_routes)
                 .layer(from_fn_with_state(
@@ -740,6 +747,8 @@ impl ProviderToolRouter {
         let app = app.merge(CheckInAnswerRoutes::routes(Arc::clone(resources)));
         // The calendar Dravr's pushes go to: chosen in Connections settings.
         let app = app.merge(CalendarPreferenceRoutes::routes(Arc::clone(resources)));
+        // What's New: the email choice, its ask, and the posts (dark behind its flag).
+        let app = app.merge(WhatsNewRoutes::routes(Arc::clone(resources)));
         // A coach's own coach-access request, decided in the admin console.
         let app = app.merge(CoachAccessRoutes::routes(Arc::clone(resources)));
         // A coach's review of the agent's group replies: flag, correct, count.

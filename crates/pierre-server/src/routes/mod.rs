@@ -215,3 +215,5 @@ pub mod wahoo_webhook;
 /// Provider-pushed health-data webhook routes (WHOOP, Garmin, Oura).
 #[cfg(feature = "health-sync")]
 pub mod webhooks;
+/// What's New: a person's email choice, the posts in their language, and the admin publish (carnet#2015, carnet#2016).
+pub mod whats_new;
