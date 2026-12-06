@@ -30,7 +30,7 @@
 //!    baseline's window, scored by dravr-cageux's `training_gap`.
 //!
 //! What the check cannot read, it does not judge. A calendar the coach
-//! reaches but cannot read, or with a plan day to judge activities the
+//! reaches but cannot read, or, with a plan day to judge, activities the
 //! reader's gates hold back, make the check [`PlannedVsDone::Unreadable`]:
 //! an absent completion is never the answer to a read that did not happen.
 //! An athlete who switched the check off for this coach is
@@ -67,7 +67,7 @@ use uuid::Uuid;
 use crate::implementations::planned_workouts::{read_coached_calendars, CoachedCalendars};
 use crate::read_subject::record_coach_read;
 use crate::runtime::ToolRuntime;
-use crate::session_days::{midnight_utc, read_activities, score_breaks};
+use crate::session_days::{self, midnight_utc, score_breaks};
 
 /// The most activities the missed-session check reads: two weeks of several
 /// a day.
@@ -208,7 +208,7 @@ async fn judge_missed(
         )
     });
     let activities = if plan_days || unpaired {
-        let read = read_activities(
+        let read = session_days::read_activities(
             resources,
             (access.athlete_user_id, access.tenant),
             request.zone,

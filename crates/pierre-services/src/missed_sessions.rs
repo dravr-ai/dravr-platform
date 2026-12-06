@@ -98,8 +98,8 @@ pub struct JudgedSession {
     pub date: CivilDate,
     /// Its sport.
     pub sport: SportType,
-    /// The calendar that paired it, when a provider did; `None` for a Dravr
-    /// plan day judged on recorded activities.
+    /// The calendar it was planned on or pushed to, whose pairing is read
+    /// first; `None` for a Dravr plan day no calendar pairs.
     pub provider: Option<String>,
     /// What it came to.
     pub verdict: Verdict,
@@ -177,8 +177,10 @@ fn grace_over(date: CivilDate, today: CivilDate) -> bool {
 ///
 /// A session its provider paired is done. Each activity does for one
 /// session, so such a session first takes one recorded activity of its sport
-/// around its day: the activity the provider paired, or that activity's copy
-/// from another source, which must not also do for a second session. Then a
+/// on its own day, the day intervals.icu and TrainingPeaks pair on: the
+/// activity the provider paired, or that activity's copy from another source,
+/// which must not also do for a second session. One on another day is never
+/// its, so it stays free for a Dravr plan day a day away. Then a
 /// Dravr plan day, and a calendar session its provider did not pair, is
 /// matched to a recorded activity of its sport still free: the same day
 /// first, then a day either side, the earliest session first.
@@ -206,11 +208,11 @@ pub fn judge(
     let paired: Vec<usize> = (0..sessions.len())
         .filter(|i| provider_done(&sessions[*i]))
         .collect();
-    take_activities(sessions, paired, activities, &mut used);
+    take_activities(sessions, paired, activities, &mut used, SAME_DAY);
     let unpaired: Vec<usize> = (0..sessions.len())
         .filter(|i| !provider_done(&sessions[*i]))
         .collect();
-    let matched = take_activities(sessions, unpaired, activities, &mut used);
+    let matched = take_activities(sessions, unpaired, activities, &mut used, MOVED_BY_A_DAY);
     sessions
         .iter()
         .enumerate()
@@ -237,18 +239,27 @@ pub fn judge(
         .collect()
 }
 
+/// How far from its day a session takes an activity: on the day only.
+const SAME_DAY: &[i64] = &[0];
+
+/// How far from its day a session takes an activity: on the day first, then a
+/// day either side, so a session moved by a day is not a miss.
+const MOVED_BY_A_DAY: &[i64] = &[0, 1];
+
 /// The sessions of `order` that took an activity still free in `used`, each
-/// an activity of its sport: the same day first, then a day either side, the
-/// earliest session first. Every activity taken is marked used.
+/// an activity of its sport at each distance of `reaches` in turn (in days
+/// from the session's own), the earliest session first. Every activity taken
+/// is marked used.
 fn take_activities(
     sessions: &[PlannedSession],
     mut order: Vec<usize>,
     activities: &[DoneActivity],
     used: &mut [bool],
+    reaches: &[i64],
 ) -> BTreeSet<usize> {
     let mut matched: BTreeSet<usize> = BTreeSet::new();
     order.sort_by_key(|i| sessions[*i].date);
-    for reach in [0_i64, 1] {
+    for &reach in reaches {
         for &i in &order {
             if matched.contains(&i) {
                 continue;
@@ -597,6 +608,38 @@ mod tests {
             judged[1].verdict,
             Verdict::Done,
             "bug: the session the calendar paired was not done"
+        );
+    }
+
+    #[test]
+    fn a_session_the_calendar_paired_stays_done_with_no_activity_left_for_it() {
+        // Two rides on the 23rd and one on the 21st, all three paired by the
+        // calendar; the read holds one ride (a gate held the others back).
+        let sessions = [
+            on_calendar("2026-11-23", SportType::Ride, true),
+            on_calendar("2026-11-23", SportType::Ride, true),
+            on_calendar("2026-11-21", SportType::Ride, true),
+        ];
+        let judged = judge(&sessions, &[did("2026-11-23", SportType::Ride)], today());
+        assert!(
+            judged.iter().all(|s| s.verdict == Verdict::Done),
+            "bug: the fallback undid a pairing the calendar made: {judged:?}"
+        );
+    }
+
+    #[test]
+    fn a_paired_session_never_takes_a_plan_days_activity_a_day_away() {
+        // The calendar paired Saturday's run with an activity Dravr does not
+        // hold; Sunday's Dravr plan day was run on Sunday.
+        let sessions = [
+            on_calendar("2026-11-21", SportType::Run, true),
+            plan_day("2026-11-22", SportType::Run),
+        ];
+        let judged = judge(&sessions, &[did("2026-11-22", SportType::Run)], today());
+        assert_eq!(
+            judged[1].verdict,
+            Verdict::Done,
+            "bug: a paired session took the next day's activity from a plan day: {judged:?}"
         );
     }
 

@@ -1,5 +1,5 @@
 // ABOUTME: An athlete's recorded training days, read once for the checks that score them, with no coach in the read
-// ABOUTME: A read that was cut or that a gate held back answers nothing, so a missing session never reads as a break
+// ABOUTME: A read that was cut or that a gate held back says so, so a missing session never reads as a break or a miss
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -25,7 +25,7 @@ use pierre_config::coach_home::CoachHomeConfig;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
 use pierre_providers::ai_scope;
-use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
+use pierre_providers::deduplication::{self, DedupConfig};
 use pierre_services::break_baseline;
 use pierre_services::missed_sessions::DoneActivity;
 use uuid::Uuid;
@@ -90,7 +90,7 @@ pub(crate) async fn read_activities(
     let terms = resources.provider_registry();
     let kept = ai_scope::filter_activities(terms.as_ref(), rows);
     let complete = !cut && kept.len() == read;
-    let (sessions, _) = merge_duplicates(kept, &DedupConfig::from_env());
+    let (sessions, _) = deduplication::merge_duplicates(kept, &DedupConfig::from_env());
     Ok(ActivityRead {
         activities: sessions
             .iter()
