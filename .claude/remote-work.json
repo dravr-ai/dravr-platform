@@ -1,9 +1,8 @@
 {
   "$comment": "Which work runs in a Claude Code on the web session instead of on this machine. Read by the remote-work skill's guard hook and by remote-work.sh prepare (dravr-savoir platform/skills/remote-work/policy.sh). An entry names a command by 'match' (words at a command position) or 'pattern' (an extended regex matched anywhere). Overrides for one developer go in .claude/remote-work.local.json (git-ignored), deep-merged over this file; a list there replaces the list here.",
   "pressure": {
-    "$comment": "A permitted entry with remote_when_busy goes remote while either threshold is crossed: 1-minute load per core, or swap in use in GB. macOS grows swap on demand, so a swap percentage reads near 100% whenever anything is swapped; GB is the meaningful unit.",
-    "load_per_core": 1.5,
-    "swap_used_gb": 12
+    "$comment": "A permitted entry with remote_when_busy goes remote while the 1-minute load per core is crossed. Swap is not a threshold (JF 2026-12-06): macOS keeps swap in use long after the pressure that grew it has passed, so it held local tests remote for hours on an idle Mac.",
+    "load_per_core": 1.5
   },
   "forced": [
     {
