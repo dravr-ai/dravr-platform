@@ -49,6 +49,9 @@ pub enum NotificationScreen {
     /// named by the notification's `id`: where a due-soon or overdue
     /// reminder's request, its letter and its steps live (carnet#1659).
     Privacy,
+    /// What's New, the page of product updates: where a published post's
+    /// notice lands (carnet#2016).
+    WhatsNew,
 }
 
 impl NotificationScreen {
@@ -62,6 +65,7 @@ impl NotificationScreen {
             Self::Connections,
             Self::GroupInfo,
             Self::Privacy,
+            Self::WhatsNew,
         ]
     }
 
@@ -75,6 +79,7 @@ impl NotificationScreen {
             Self::Connections => "connections",
             Self::GroupInfo => "group_info",
             Self::Privacy => "privacy",
+            Self::WhatsNew => "whats_new",
         }
     }
 
@@ -101,6 +106,9 @@ impl NotificationScreen {
             // clients open the one a payload names in `id`, and the pane
             // alone for a payload that names none.
             Self::Privacy => "privacy",
+            // The page of product updates, a surface of its own that is not
+            // on the rail: Home and Settings link to it.
+            Self::WhatsNew => "whats-new",
         }
     }
 }
@@ -156,6 +164,26 @@ mod tests {
             NotificationScreen::Privacy.surface(),
             "privacy",
             "bug: the privacy screen does not open the privacy surface"
+        );
+    }
+
+    #[test]
+    fn a_whats_new_notice_opens_the_whats_new_page() {
+        // `whats_new` is a wire value every client parses from a delivered
+        // notification, and `whats-new` the registry id of the page.
+        assert!(
+            NotificationScreen::all().contains(&NotificationScreen::WhatsNew),
+            "bug: the whats_new screen is missing from all(), so the catalogue omits it"
+        );
+        assert_eq!(
+            NotificationScreen::WhatsNew.as_str(),
+            "whats_new",
+            "bug: the whats_new screen's wire token moved"
+        );
+        assert_eq!(
+            NotificationScreen::WhatsNew.surface(),
+            "whats-new",
+            "bug: the whats_new screen does not open the What's New page"
         );
     }
 }

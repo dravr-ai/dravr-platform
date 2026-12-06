@@ -423,3 +423,12 @@ pub use groups::{
     OvertrainingRiskLevel, SummaryDetailLevel, TranscriptSpeaker, UpdateGroupRequest,
 };
 pub use notifications::NotificationScreen;
+
+/// What's New: the product-updates email choice and the posts it announces (carnet#2015, carnet#2016)
+pub mod whats_new;
+pub use whats_new::{
+    validate_whats_new_slug, IsoWeek, ProductUpdateConsentSource, ProductUpdateEmailFrequency,
+    ProductUpdatePreferences, ProductUpdateSurface, WhatsNewAudience, WhatsNewContent, WhatsNewCta,
+    WhatsNewEntry, WhatsNewLocaleContent, WhatsNewPost, WhatsNewPostKind, WhatsNewSurface,
+    WhatsNewWeight, PRODUCT_UPDATES_WORDING_VERSION, WHATS_NEW_CTA_DESTINATIONS,
+};
