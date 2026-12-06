@@ -498,6 +498,12 @@ pub(crate) fn names_an_athlete(args: &Value) -> bool {
 /// can: dispatch takes it only naming someone. Every other tool is offered
 /// as it is. Applying it twice changes nothing, so a set built under these
 /// reads stays byte-stable when they are applied again.
+///
+/// LIMITATION(registre#2033): `offer_after_member_read` withholds free-text
+/// writes to the caller's own account on every turn after a member read
+/// since the newest divider, because every reply re-records the reads; and a
+/// tool withheld here gives the model no refusal to relay, where a dispatch
+/// refusal ([`after_member_read_message`]) names a new topic as the way back.
 #[must_use]
 pub(crate) fn offer_after_member_read(
     registry: &ToolRegistry,
