@@ -448,3 +448,67 @@ fn next_reset_time(counter_type: &str) -> String {
     let reset_date = (now + Elapsed::days(i64::from(days_ahead))).utc_date();
     format!("{reset_date}T00:00:00Z")
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use pierre_config::admin_definitions::register_usage_quotas;
+    use pierre_core::models::UserTier;
+
+    use super::{counter_type_to_config_key, default_limit};
+
+    #[test]
+    fn the_catalog_shows_the_caps_a_starter_account_without_an_override_gets() {
+        let mut definitions = HashMap::new();
+        register_usage_quotas(&mut definitions);
+        for counter in [
+            "daily_messages",
+            "daily_tokens",
+            "weekly_tokens",
+            "daily_tool_calls",
+            "weekly_tool_calls",
+        ] {
+            let key = counter_type_to_config_key(counter);
+            let shown = definitions
+                .get(&key)
+                .and_then(|definition| definition.default_value.as_i64());
+            assert_eq!(
+                shown,
+                Some(default_limit(counter, &UserTier::Starter)),
+                "catalog bug: the admin console shows {key}'s default as the current value, so it must be the cap a Starter account with no override is held to"
+            );
+        }
+    }
+
+    #[test]
+    fn the_daily_tool_call_description_names_the_cap_each_tier_is_held_to() {
+        let mut definitions = HashMap::new();
+        register_usage_quotas(&mut definitions);
+        let key = counter_type_to_config_key("daily_tool_calls");
+        let description = definitions
+            .get(&key)
+            .map_or("", |definition| definition.description.as_str());
+        for (name, tier) in [
+            ("Starter", UserTier::Starter),
+            ("Professional", UserTier::Professional),
+            ("Enterprise", UserTier::Enterprise),
+        ] {
+            let limit = default_limit("daily_tool_calls", &tier);
+            let cap = if limit == i64::MAX {
+                "none".to_owned()
+            } else {
+                limit.to_string()
+            };
+            let named = format!("{name} {cap}");
+            // Each item must end on the cap, so "Professional 200" cannot pass
+            // on a description that names "Professional 2000".
+            assert!(
+                description
+                    .split(", ")
+                    .any(|item| item.ends_with(named.as_str())),
+                "catalog bug: {key}'s description must name \"{named}\", the cap a {name} account with no override is held to; it reads: {description}"
+            );
+        }
+    }
+}
