@@ -65,10 +65,14 @@ export type {
   SciotteTarget,
   ProvidersStatusResponse,
   AiConsentStateResponse,
+  AgentConsentPromptAnswer,
+  AgentConsentPromptState,
   OAuthApp,
   OAuthAppCredentials,
   OAuthProvider,
   OAuthGrant,
+  OAuthGrantStepUp,
+  OAuthHostProfileBasis,
   OAuthGrantActor,
   OAuthGrantEventKind,
   OAuthGrantReceipt,
@@ -412,6 +416,22 @@ export {
   parseLabDocumentView,
   parseLabRecord,
 } from './health-records.js';
+
+// What outside apps proposed for the athlete to review (owl Data Model §2.5)
+export type {
+  AgentProposal,
+  AgentReviewAnswer,
+  AgentReviewDecision,
+  AgentReviewState,
+} from './agent-proposals.js';
+export {
+  AGENT_REVIEW_STATES,
+  AGENT_STREAM_PREFIX,
+  agentStreamName,
+  parseAgentProposal,
+  parseAgentProposalList,
+  parseAgentReviewAnswer,
+} from './agent-proposals.js';
 
 // The athlete's originals bundle: the files the data export leaves out, built on request
 export type {

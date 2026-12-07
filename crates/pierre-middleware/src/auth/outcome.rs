@@ -34,12 +34,17 @@ pub(super) enum Refused {
         error: AppError,
         caller: Option<Uuid>,
     },
+    /// Refused by the `DPoP` binding rules (RFC 9449 §7): answered with a
+    /// `DPoP` challenge naming `code` beside the Bearer one.
+    Dpop { error: AppError, code: &'static str },
 }
 
 impl Refused {
     pub(super) const fn error(&self) -> &AppError {
         match self {
-            Self::OverBudget { error, .. } | Self::Failed { error, .. } => error,
+            Self::OverBudget { error, .. }
+            | Self::Failed { error, .. }
+            | Self::Dpop { error, .. } => error,
         }
     }
 
@@ -80,6 +85,10 @@ pub struct AuthRefusal {
     pub caller: Option<Uuid>,
     /// The refusal the request is answered with.
     pub error: AppError,
+    /// The RFC 9449 error code when the `DPoP` binding rules refused the
+    /// request, which a resource server answers with a `DPoP` challenge;
+    /// `None` for every other refusal.
+    pub dpop_error: Option<&'static str>,
 }
 
 impl From<AppError> for AuthRefusal {
@@ -87,6 +96,7 @@ impl From<AppError> for AuthRefusal {
         Self {
             caller: None,
             error,
+            dpop_error: None,
         }
     }
 }
@@ -109,17 +119,35 @@ pub(super) fn settle(checked: Checked) -> Result<AuthResult, AuthRefusal> {
             report_request_budget(budget);
             Ok(auth)
         }
-        Err(Refused::OverBudget {
+        Err(refused) => Err(refusal(refused)),
+    }
+}
+
+/// A refusal as the request's answer, reporting the budget that decided it
+/// when one did (a spent budget's 429).
+pub(super) fn refusal(refused: Refused) -> AuthRefusal {
+    match refused {
+        Refused::OverBudget {
             budget,
             error,
             caller,
-        }) => {
+        } => {
             report_request_budget(budget);
-            Err(AuthRefusal {
+            AuthRefusal {
                 caller: Some(caller),
                 error,
-            })
+                dpop_error: None,
+            }
         }
-        Err(Refused::Failed { error, caller }) => Err(AuthRefusal { caller, error }),
+        Refused::Failed { error, caller } => AuthRefusal {
+            caller,
+            error,
+            dpop_error: None,
+        },
+        Refused::Dpop { error, code } => AuthRefusal {
+            caller: None,
+            error,
+            dpop_error: Some(code),
+        },
     }
 }

@@ -22,6 +22,7 @@ use std::sync::Arc;
 use tracing::{debug, warn};
 
 use pierre_mcp_schema::{JsonSchema, ToolSchema};
+use serde_json::Value;
 
 use crate::chat_catalogue;
 use crate::read_subject::{athlete_property, strip_athlete_argument, DataClass};
@@ -214,6 +215,13 @@ impl ToolRegistry {
     #[must_use]
     pub(crate) fn tool_data(&self, name: &str) -> Option<&ToolData> {
         self.tool_data.get(name)
+    }
+
+    /// What one call to `name` with `args` reads: the declaration, narrowed
+    /// to the streams its arguments pick ([`ToolData::for_call`]).
+    #[must_use]
+    pub(crate) fn call_data(&self, name: &str, args: &Value) -> Option<ToolData> {
+        self.tool_data(name).map(|data| data.for_call(args))
     }
 
     /// What a tool that writes stores, as it declared ([`WriteKind`],

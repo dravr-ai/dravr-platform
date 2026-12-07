@@ -184,7 +184,9 @@ pub(crate) fn cached_activity_rows_sql(keys: usize, ids: usize, below: bool) -> 
 // A row's place (slice 6, carnet#1484), written here with every other
 // cached_activities write (check-one-writer.sh, G1). The places service
 // writes it through `AthletePlaceRepository::replace_clustering` and
-// `create_athlete_place`.
+// `create_athlete_place`; a record that replaces another carries the
+// replaced row's place over ([`CARRY_REPLACED_ROW_SQL`]) until the places
+// service next clusters the athlete.
 
 /// Set one cached row's place (`$5`, NULL to clear), by the table's
 /// uniqueness key.
@@ -202,6 +204,35 @@ pub(crate) const CLEAR_DANGLING_PLACES_SQL: &str = r"
       AND place_id NOT IN (
           SELECT ap.id FROM athlete_places ap WHERE ap.tenant_id = $1 AND ap.user_id = $2
       )";
+
+/// Carry onto the row of activity `$5` what the row of the activity `$4` it
+/// replaces holds and its own projection never writes: its place and its
+/// stored detail read with that read's recheck instant, both under one user
+/// (`$1`), tenant (`$2`) and key (`$3`). Run by the move of a replaced
+/// activity's rows (`ProviderDataRepository::move_replaced_activities`)
+/// before the replaced row is retracted.
+///
+/// A value the row already holds is kept, and the row is written only while
+/// the replaced row stands, so a projection of the record long after the
+/// replaced row went (the replaced id stays on the record as its alias)
+/// touches nothing. The recheck instant follows the detail it belongs to. Every right-hand side
+/// reads the row as it was before the statement, on both engines.
+pub(crate) const CARRY_REPLACED_ROW_SQL: &str = r"
+    UPDATE cached_activities
+    SET place_id = COALESCE(place_id, (
+            SELECT r.place_id FROM cached_activities r
+            WHERE r.user_id = $1 AND r.tenant_id = $2 AND r.provider = $3 AND r.activity_id = $4)),
+        detail_recheck_at = CASE WHEN detail_json IS NULL THEN (
+            SELECT r.detail_recheck_at FROM cached_activities r
+            WHERE r.user_id = $1 AND r.tenant_id = $2 AND r.provider = $3 AND r.activity_id = $4)
+            ELSE detail_recheck_at END,
+        detail_json = COALESCE(detail_json, (
+            SELECT r.detail_json FROM cached_activities r
+            WHERE r.user_id = $1 AND r.tenant_id = $2 AND r.provider = $3 AND r.activity_id = $4))
+    WHERE user_id = $1 AND tenant_id = $2 AND provider = $3 AND activity_id = $5
+      AND EXISTS (
+          SELECT 1 FROM cached_activities r
+          WHERE r.user_id = $1 AND r.tenant_id = $2 AND r.provider = $3 AND r.activity_id = $4)";
 
 /// One cached activity, by the table's uniqueness key.
 pub(crate) const GET_CACHED_ACTIVITY_SQL: &str = r"

@@ -22,11 +22,15 @@
 //!   back what PUT and DELETE set. Export carries the new columns.
 //!
 //! Slice 1b (JF 2026-11-20, "Gate for third parties") added `sensitive_t3`
-//! for outside clients; JF 2026-11-25 ("Owl: never", carnet#1966) closes it:
-//! T3 never goes to an outside client, so the memory tools, which declare the
-//! T3 `RestrictedNotes` stream, and the athlete's daily note stay off MCP
-//! whatever the athlete gave. Dravr's own agent and the human coach read both
-//! as before, and T2 stays off an outside client whatever the athlete gave.
+//! for outside clients; slice 4b and JF 2026-11-25 ("Owl: never",
+//! carnet#1966) close it: T3 never goes to an outside client, so the memory
+//! tools, which declare the T3 `RestrictedNotes` stream, and the athlete's
+//! daily note stay off MCP whatever the athlete gave. T2 stays off an outside
+//! client whatever the athlete gave, unless a step-up child grant opens its
+//! stream (slice 4b). JF 2026-11-25 ("Gate on tier consent") holds Dravr's
+//! own agent, the athlete's and their coach's, to the athlete's
+//! `sensitive_t3`; the coach's own screen is unchanged. Its prompt paths are
+//! `agent_tier_consent_test`'s.
 //!
 //! Slice 2 adds `get_health_records`: the coach's agent reads a T2 lab
 //! result under the same three conditions as glucose, as its stripped copy,
@@ -159,7 +163,7 @@ async fn athlete_sets(f: &Fixture, class: &str, allowed: bool) {
 
 /// The athlete shares (`true`) or stops sharing their health records with
 /// the coach, lapsing at `until` (`None`: until revoked).
-async fn coach_flag(f: &Fixture, shared: bool, until: Option<Timestamp>) {
+pub(crate) async fn coach_flag(f: &Fixture, shared: bool, until: Option<Timestamp>) {
     f.repos()
         .groups
         .set_coach_sensitive_reads(
@@ -461,11 +465,13 @@ async fn the_export_carries_the_coach_health_records_flag() {
     assert!(row["coach_sensitive_t2_read_until"].is_string(), "{row}");
 }
 
-/// `user` gives `sensitive_t3`, which an outside client (MCP, A2A, an API
-/// key) is still never served under: T3 never goes outside (JF 2026-11-25,
-/// carnet#1966). The setup of every suite proving a memory tool stays off an
-/// outside client even with the consent given (carnet#1544).
-pub(crate) async fn allow_outside_memory(repos: &RepositoryRegistry, tenant: Uuid, user: Uuid) {
+/// `user` gives `sensitive_t3`, so Dravr's own agent reads their notes and
+/// their agent's memory, while an outside client (MCP, A2A, an API key) is
+/// still never served them under it: T3 never goes outside (JF 2026-11-25,
+/// carnet#1966). The setup of every suite that reads the memory through a
+/// model, and of every suite proving a memory tool stays off an outside
+/// client even with the consent given (carnet#1544, slices 1b and 4b).
+pub(crate) async fn allow_memory_to_ai(repos: &RepositoryRegistry, tenant: Uuid, user: Uuid) {
     grant_consent(
         repos,
         tenant,
@@ -607,21 +613,42 @@ async fn an_mcp_client_never_reads_memory_or_the_dossier_even_under_sensitive_t3
 }
 
 #[tokio::test]
-async fn the_in_app_agent_reads_its_memory_without_the_tier_consent() {
+async fn the_in_app_agent_reads_its_memory_only_under_sensitive_t3() {
     let f = world().await;
     remember(&f).await;
+    // JF 2026-11-25 ("Gate on tier consent") replaced directive 2: Dravr's
+    // own agent is held to the athlete's tier consent too. The tools still
+    // answer, with the training they read and the withheld note for the
+    // memory, so the agent works on and is told why.
+    for tool in ["recall_user_memory", "export_dossier"] {
+        let own = f.own_read(f.athlete, tool, json!({})).await;
+        assert!(
+            !mentions(&own, REMEMBERED),
+            "bug: no memory reaches the agent without sensitive_t3: {tool}: {own}"
+        );
+        assert_eq!(
+            own["_withheld"]["reason"], "sensitive_tier",
+            "bug: the result says the athlete's choice withheld it: {tool}: {own}"
+        );
+        assert_eq!(
+            own["_withheld"]["sensitive_withheld"], 1,
+            "bug: the one remembered fact is tallied once: {tool}: {own}"
+        );
+    }
+
+    athlete_sets(&f, SENSITIVE_T3, true).await;
     for tool in ["recall_user_memory", "export_dossier"] {
         let own = f.own_read(f.athlete, tool, json!({})).await;
         assert!(
             mentions(&own, REMEMBERED),
-            "bug: the first-party agent keeps its memory (directive 2): {tool}: {own}"
+            "sensitive_t3 given: the agent reads its memory: {tool}: {own}"
         );
         assert!(own.get("_withheld").is_none(), "{tool}: {own}");
     }
 }
 
 #[tokio::test]
-async fn a_human_coachs_agent_is_unchanged() {
+async fn a_human_coachs_agent_reads_the_note_under_the_athletes_sensitive_t3() {
     let f = world().await;
     file_note(&f).await;
     f.share_wellness(true).await;
@@ -641,15 +668,46 @@ async fn a_human_coachs_agent_is_unchanged() {
         seat.result
     );
 
-    // The athlete's daily note, named by the wellness grant: read without
-    // sensitive_t3.
+    // The athlete's daily note, named by the wellness grant: the coach's
+    // agent reads it under the athlete's sensitive_t3 alone (JF 2026-11-25),
+    // the coach rules unchanged beside it.
     let recovery = ok(
         f.in_thread("get_recovery_metrics", json!({})).await,
         "recovery",
     );
     assert!(
-        mentions(&recovery, NOTE),
-        "bug: E3 keeps the note for the coach: {recovery}"
+        !mentions(&recovery, NOTE),
+        "bug: the coach's agent needs the athlete's sensitive_t3: {recovery}"
+    );
+    assert_eq!(
+        recovery["_withheld"]["reason"], "sensitive_tier",
+        "bug: the result says the athlete's choice withheld the note: {recovery}"
+    );
+    assert!(
+        mentions(&recovery, "61.5"),
+        "the rest of the morning is served: {recovery}"
+    );
+
+    athlete_sets(&f, SENSITIVE_T3, true).await;
+    let given = ok(
+        f.in_thread("get_recovery_metrics", json!({})).await,
+        "recovery",
+    );
+    assert!(
+        mentions(&given, NOTE),
+        "the athlete's sensitive_t3 given: the coach's agent reads the note: {given}"
+    );
+
+    // Without the wellness grant the consent opens nothing for the coach.
+    f.share_wellness(false).await;
+    let unshared = f.in_thread("get_recovery_metrics", json!({})).await;
+    assert!(
+        !unshared
+            .result
+            .as_ref()
+            .is_some_and(|result| mentions(result, NOTE)),
+        "bug: the coach rules still hold: {:?}",
+        unshared.result
     );
 }
 
@@ -745,13 +803,17 @@ async fn the_daily_note_never_reaches_an_mcp_client_even_under_sensitive_t3() {
     );
     assert!(!mentions(&coach_withheld, NOTE), "{coach_withheld}");
 
-    // The in-app agent reads it without the consent.
+    // Nor does the in-app agent (JF 2026-11-25, "Gate on tier consent").
     let in_app = f
         .own_read(f.athlete, "get_recovery_metrics", json!({}))
         .await;
     assert!(
-        mentions(&in_app, NOTE),
-        "bug: E3 keeps the note in-app: {in_app}"
+        !mentions(&in_app, NOTE),
+        "bug: the in-app agent needs sensitive_t3 too: {in_app}"
+    );
+    assert_eq!(
+        in_app["_withheld"]["reason"], "sensitive_tier",
+        "bug: the result says the athlete's choice withheld the note: {in_app}"
     );
 
     // sensitive_t3 given: still never outside, for the athlete's client or
@@ -766,6 +828,13 @@ async fn the_daily_note_never_reaches_an_mcp_client_even_under_sensitive_t3() {
         "bug: sensitive_t3 opened T3 to MCP: {given}"
     );
     assert!(mentions(&given, "61.5"), "the rest is served: {given}");
+    let in_app = f
+        .own_read(f.athlete, "get_recovery_metrics", json!({}))
+        .await;
+    assert!(
+        mentions(&in_app, NOTE),
+        "sensitive_t3 given, in-app: {in_app}"
+    );
     let coach_given = ok(
         recovery_over_mcp(&f, f.coach, naming_mira(json!({}))).await,
         "the coach's recovery over MCP",

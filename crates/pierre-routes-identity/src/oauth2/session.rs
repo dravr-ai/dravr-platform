@@ -8,6 +8,7 @@ use pierre_auth::dto::auth::LoginResponse;
 use pierre_auth::security::cookies::{host_cookie_name, SameSitePolicy, SecureCookieConfig};
 use pierre_core::constants::timeouts;
 use pierre_core::errors::{AppError, AppResult};
+use pierre_core::models::User;
 
 use super::{OAuth2Context, OAuth2Routes};
 
@@ -60,23 +61,53 @@ impl OAuth2Routes {
     /// the cookie off, so what it hands back is a token whose audience only
     /// `/oauth2/authorize` and its consent form accept. Chat, REST, MCP and A2A
     /// refuse it.
+    ///
+    /// The token records the sign-in as made now: the password form checked
+    /// the credential on this request.
     pub(super) async fn authorization_session(
         context: &OAuth2Context,
         login: &LoginResponse,
     ) -> AppResult<String> {
-        let user_id = uuid::Uuid::parse_str(&login.user.user_id)
-            .map_err(|e| AppError::internal(format!("Login named a malformed user id: {e}")))?;
-        // SECURITY: Global lookup — the account the login rules just admitted.
-        let user = context
-            .users
-            .get_global(user_id)
-            .await?
-            .ok_or_else(|| AppError::not_found(format!("User {user_id}")))?;
+        let user = Self::admitted_user(context, login).await?;
         context.auth_manager.generate_authorization_session_token(
             &user,
             &context.jwks_manager,
             login.user.tenant_id.clone(),
         )
+    }
+
+    /// [`Self::authorization_session`] for a sign-in an upstream identity
+    /// provider vouched for: the token records `auth_time`, when that
+    /// provider says it authenticated the athlete (Unix seconds), or no
+    /// sign-in time at all when it said nothing. Never this callback's time,
+    /// which would let an upstream session of any age pass for a fresh
+    /// sign-in ([`super::step_up`]).
+    pub(super) async fn authorization_session_at(
+        context: &OAuth2Context,
+        login: &LoginResponse,
+        auth_time: Option<i64>,
+    ) -> AppResult<String> {
+        let user = Self::admitted_user(context, login).await?;
+        context
+            .auth_manager
+            .generate_authorization_session_token_at(
+                &user,
+                &context.jwks_manager,
+                login.user.tenant_id.clone(),
+                auth_time,
+            )
+    }
+
+    /// The account the login rules just admitted.
+    async fn admitted_user(context: &OAuth2Context, login: &LoginResponse) -> AppResult<User> {
+        let user_id = uuid::Uuid::parse_str(&login.user.user_id)
+            .map_err(|e| AppError::internal(format!("Login named a malformed user id: {e}")))?;
+        // SECURITY: Global lookup — the account the login rules just admitted.
+        context
+            .users
+            .get_global(user_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(format!("User {user_id}")))
     }
 
     /// The `Set-Cookie` value carrying the authorization server's sign-in token, the same for the

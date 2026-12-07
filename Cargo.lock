@@ -1472,8 +1472,8 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "dravr-arpenteur"
-version = "0.2.2"
-source = "git+https://github.com/dravr-ai/dravr-arpenteur.git?tag=v0.2.2#d8d8667201fbf72c7693e845682022d2bba07e3e"
+version = "0.2.3"
+source = "git+https://github.com/dravr-ai/dravr-arpenteur.git?tag=v0.2.3#469770d254b2e4d64e3db772e4f1c4b7ed40fe55"
 dependencies = [
  "dravr-cageux",
  "dravr-tronc",
@@ -1492,8 +1492,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-barrage"
-version = "0.36.1"
-source = "git+https://github.com/dravr-ai/dravr-barrage.git?tag=v0.36.1#25c4925e815e90a5154a47b374cb0e6f2215972b"
+version = "0.37.3"
+source = "git+https://github.com/dravr-ai/dravr-barrage.git?tag=v0.37.3#7f60a2f730121f8bab9c2a5ee0d37d9c0bec11f7"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1538,8 +1538,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-cageux"
-version = "0.63.0"
-source = "git+https://github.com/dravr-ai/dravr-cageux.git?tag=v0.63.0#de6aba5fe38be95c41b2e256b3beef849009af21"
+version = "0.63.1"
+source = "git+https://github.com/dravr-ai/dravr-cageux.git?tag=v0.63.1#5af0bebbef27c8658cb5bb0e48f148b587e5f94b"
 dependencies = [
  "async-trait",
  "dravr-tronc",
@@ -1582,8 +1582,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-colleur"
-version = "0.3.2"
-source = "git+https://github.com/dravr-ai/dravr-colleur.git?tag=v0.3.2#352a144932c3d28aae871caf995b7ee976b4e370"
+version = "0.3.3"
+source = "git+https://github.com/dravr-ai/dravr-colleur.git?tag=v0.3.3#657a2fa8c24ad1857c06e2034bcd40f561095eee"
 dependencies = [
  "async-trait",
  "dravr-cageux",
@@ -1621,8 +1621,8 @@ source = "git+https://github.com/dravr-ai/dravr-contremaitre.git?rev=83e29bb06b3
 
 [[package]]
 name = "dravr-enforme"
-version = "0.24.5"
-source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.24.5#183a3b8206394927e29f47056c12243dfe5a6773"
+version = "0.24.7"
+source = "git+https://github.com/dravr-ai/dravr-enforme.git?tag=v0.24.7#22c680affa4f3f6d724720b8abb71a51b6c08fa1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1643,8 +1643,8 @@ dependencies = [
 
 [[package]]
 name = "dravr-equilibre"
-version = "0.12.0"
-source = "git+https://github.com/dravr-ai/dravr-equilibre.git?tag=v0.12.0#75c9036fa43725440030b7bea83a5b35733c9a29"
+version = "0.12.1"
+source = "git+https://github.com/dravr-ai/dravr-equilibre.git?tag=v0.12.1#a7b1c2af65700d725c5d25eac2dcfc01a69306ad"
 dependencies = [
  "dravr-tronc",
  "schemars 1.2.3",
@@ -4151,6 +4151,7 @@ dependencies = [
  "base64 0.22.1",
  "brotli",
  "brotli-decompressor",
+ "dravr-barrage",
  "dravr-cageux",
  "dravr-colleur",
  "dravr-contremaitre",
@@ -4421,6 +4422,7 @@ dependencies = [
  "proptest",
  "regex",
  "serde",
+ "serde_json",
  "tokio",
  "tower-http",
  "tracing",
@@ -4665,6 +4667,7 @@ version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "dravr-barrage",
  "dravr-tronc",
  "hex",
  "pierre-auth",
@@ -4834,6 +4837,7 @@ version = "0.3.0"
 dependencies = [
  "dravr-tronc",
  "futures-util",
+ "jsonwebtoken",
  "log",
  "pierre-config",
  "pierre-contremaitre",
@@ -5315,7 +5319,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash 2.1.3",
  "rustls",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5353,7 +5357,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "tracing",
  "windows-sys 0.61.2",
 ]

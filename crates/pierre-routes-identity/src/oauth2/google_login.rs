@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
 use super::consent_text::ConsentText;
+use super::step_up::{asks_fresh_sign_in, within_step_up_window};
 use super::{OAuth2Context, OAuth2Routes};
 use crate::authorize_redirect::rejection_response;
 use crate::oauth2_rate_limited::page_refusal;
@@ -76,6 +77,15 @@ pub(super) const SIGN_IN_REFUSED: &str = "Google sign-in could not be completed 
 /// too long ago
 pub(super) const TRANSACTION_REFUSED: &str =
     "This Google sign-in expired or was started in another browser. Start again from the app you are connecting.";
+
+/// The refusal of a fresh-sign-in request Google gave no proof for.
+///
+/// A step-up or an agent-write grant came back from Google naming no
+/// `auth_time`, or one older than
+/// [`STEP_UP_MAX_AGE_SECS`](pierre_core::models::STEP_UP_MAX_AGE_SECS). Google does not
+/// support re-authentication requests, so the page names the ways that work.
+pub(super) const GOOGLE_SIGN_IN_NOT_FRESH: &str =
+    "Approving this needs a sign-in within the last five minutes, and Google did not confirm one. Sign in with your Dravr password instead, or sign out of Google and back in, then try again.";
 
 /// Google sign-in on the hosted login page, as the routes hold it.
 #[derive(Clone)]
@@ -194,20 +204,30 @@ impl OAuth2Routes {
         // Only a request this server would authorize is carried to Google
         // and back: an unknown client or unregistered redirect_uri is refused
         // here, before the athlete chooses an account.
-        if let Err(rejection) = Self::authorization_server(&context)
+        let checked = match Self::authorization_server(&context)
             .check_authorize_request(&request)
             .await
         {
-            return no_store(rejection_response(
-                &context.config.issuer_url,
-                rejection,
-                &request,
-                &text,
-            ));
-        }
+            Ok(checked) => checked,
+            Err(rejection) => {
+                return no_store(rejection_response(
+                    &context.config.issuer_url,
+                    rejection,
+                    &request,
+                    &text,
+                ));
+            }
+        };
 
+        // A request that needs a fresh sign-in asks Google when the athlete
+        // last authenticated; the callback refuses it without that proof.
         let redirect_uri = google_callback_url(&context.config.issuer_url);
-        let start = match google.oidc.begin(&redirect_uri) {
+        let begun = if asks_fresh_sign_in(&checked) {
+            google.oidc.begin_with_auth_time(&redirect_uri)
+        } else {
+            google.oidc.begin(&redirect_uri)
+        };
+        let start = match begun {
             Ok(start) => start,
             Err(e) => return no_store(Self::google_refusal(&e, &text)),
         };
@@ -321,12 +341,15 @@ impl OAuth2Routes {
         };
 
         // The client may have been deleted while the athlete was at Google.
-        if let Err(rejection) = Self::authorization_server(context)
+        let checked = match Self::authorization_server(context)
             .check_authorize_request(request)
             .await
         {
-            return rejection_response(&context.config.issuer_url, rejection, request, text);
-        }
+            Ok(checked) => checked,
+            Err(rejection) => {
+                return rejection_response(&context.config.issuer_url, rejection, request, text);
+            }
+        };
 
         let redirect_uri = google_callback_url(&context.config.issuer_url);
         let identity =
@@ -335,6 +358,25 @@ impl OAuth2Routes {
                 Err(e) => return Self::google_refusal(&e, text),
             };
 
+        // The session records when Google says the athlete authenticated,
+        // never this callback's time: an account signed in to Google weeks
+        // ago is not a fresh sign-in. A request that needs one is refused
+        // here, before any account is touched, without Google's proof.
+        let now = Timestamp::now().epoch_seconds();
+        let auth_time = identity.authenticated_at(now);
+        if asks_fresh_sign_in(&checked)
+            && !auth_time.is_some_and(|at| within_step_up_window(at, now))
+        {
+            warn!(
+                auth_time_named = auth_time.is_some(),
+                "Google sign-in refused for a fresh-sign-in request: Google confirmed no sign-in in the step-up window"
+            );
+            return Self::render_oauth_error_response(
+                &OAuth2Error::access_denied(GOOGLE_SIGN_IN_NOT_FRESH),
+                text,
+            );
+        }
+
         // An account born in a third party's flow reads its consent next, so a
         // browser that names its languages starts it in the one that consent
         // would be in. Dravr's own apps set theirs, and a request naming none
@@ -342,10 +384,11 @@ impl OAuth2Routes {
         let new_account_locale = (!is_first_party(&request.client_id)
             && headers.contains_key(header::ACCEPT_LANGUAGE))
         .then(|| text.lang());
-        let token = match Self::google_session(context, &identity, new_account_locale).await {
-            Ok(token) => token,
-            Err(e) => return Self::google_refusal(&e, text),
-        };
+        let token =
+            match Self::google_session(context, &identity, auth_time, new_account_locale).await {
+                Ok(token) => token,
+                Err(e) => return Self::google_refusal(&e, text),
+            };
 
         info!(
             "User {} signed in with Google for OAuth, redirecting to authorization",
@@ -389,10 +432,12 @@ impl OAuth2Routes {
     }
 
     /// Sign the proven Google identity in by the account rules the web app
-    /// follows, and return the authorization server's sign-in token for it.
+    /// follows, and return the authorization server's sign-in token for it,
+    /// recording `auth_time`, when Google says the athlete authenticated.
     async fn google_session(
         context: &OAuth2Context,
         identity: &GoogleIdentity,
+        auth_time: Option<i64>,
         new_account_locale: Option<&str>,
     ) -> AppResult<String> {
         let login = context
@@ -408,7 +453,7 @@ impl OAuth2Routes {
                 locale: new_account_locale,
             })
             .await?;
-        Self::authorization_session(context, &login).await
+        Self::authorization_session_at(context, &login, auth_time).await
     }
 
     /// Exchange the code over the back channel and verify the ID token it

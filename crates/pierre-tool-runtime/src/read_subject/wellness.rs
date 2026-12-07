@@ -59,7 +59,8 @@ use crate::protocols::ProtocolError;
 mod named;
 #[cfg(feature = "tools-data")]
 pub(crate) use named::{
-    health_records_named, readable_wellness, unnamed_refusal, unnamed_wellness_note,
+    health_records_named, readable_agent_row, readable_wellness, unnamed_refusal,
+    unnamed_wellness_note,
 };
 
 /// What an athlete's wellness grant shares with their coach, as the consent

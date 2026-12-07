@@ -82,3 +82,13 @@ shell.intervalsCoachKeyAction
 shell.intervalsConnectAction
 shell.intervalsCredentialsHelp
 shell.sciotteCodeRejected
+
+# The stream labels of the step-up screen, which Connected apps and the access
+# feed repeat under a one-off look (packages/ui-logic/src/grantHistory.ts,
+# stepUpLines).
+oauth.stepUp.stream.*
+
+# The field labels of a record an outside app proposed: the owner's review
+# names each field the agent wrote (packages/ui-logic/src/agentProposalsHook.ts),
+# with the same words the consent screen's agent-write section shows.
+healthFields.*

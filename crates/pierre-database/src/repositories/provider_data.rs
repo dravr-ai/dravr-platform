@@ -1,5 +1,5 @@
 // ABOUTME: Deletes every row one provider contributed: for one user in one tenant, or across every tenant
-// ABOUTME: One transaction per purge, each with its attestation row; the retention sweep expires wellness the same way
+// ABOUTME: One transaction per purge, each with its attestation row; also re-files a replaced activity's rows, or deletes an erased one's
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -72,6 +72,18 @@
 //! a cursor over an emptied history. The provider's activities expire in the
 //! activity store (dravr-barrage) under the same policy.
 //!
+//! The same per-activity tables follow an activity a later record of its
+//! source replaced under another id (an import that re-keys what an older
+//! one stored, the one-time Apple re-key):
+//! [`ProviderDataRepository::move_replaced_activities`] re-files the rows
+//! kept beside the replaced id under the replacing one, in one transaction,
+//! before the activity store retracts the replaced activity, whose
+//! retraction would otherwise leave them on an id nothing serves. An
+//! activity the athlete erased takes the same rows with it
+//! ([`ProviderDataRepository::erase_provider_activities`]), with the
+//! personal bests its run set: a best on an erased run stops being served,
+//! and the athlete's other runs are measured again to set it.
+//!
 //! A caller purges through [`super::ProviderPurge`], not this repository:
 //! the activity store keeps a record of each activity a live provider served,
 //! and that port deletes it with the rows (carnet#1482).
@@ -94,10 +106,24 @@ mod statements;
 pub(crate) use statements::{
     EXPIRED_WELLNESS_SCOPES_SQL, INSERT_PURGE_RECORD_SQL, LIST_PURGE_RECORDS_SQL,
     PROVIDER_PURGE_SQL, PROVIDER_WALK_PHASE_RESET_SQL, PURGE_REASONS_SINCE_SQL,
-    USER_ACTIVITY_ROWS_SQL, USER_ACTIVITY_SYNC_STATE_SQL, USER_EXPIRED_ROUTE_TRACK_SQL,
-    USER_EXPIRED_WELLNESS_SQL, USER_SOURCE_WELLNESS_ROWS_SQL, USER_SYNC_CURSORS_SQL,
-    USER_SYNC_STATE_SQL, USER_WALK_PHASE_RESET_SQL, USER_WELLNESS_ROWS_SQL,
+    USER_ACTIVITY_ROWS_SQL, USER_ACTIVITY_SYNC_STATE_SQL, USER_BEST_EFFORTS_REMEASURE_SQL,
+    USER_ERASED_ACTIVITY_BEST_SQL, USER_ERASED_CACHED_ROW_SQL, USER_EXPIRED_ROUTE_TRACK_SQL,
+    USER_EXPIRED_WELLNESS_SQL, USER_REPLACED_ACTIVITY_LEFTOVER_SQL,
+    USER_REPLACED_ACTIVITY_MOVE_SQL, USER_REPLACED_ACTIVITY_YIELD_SQL,
+    USER_SOURCE_WELLNESS_ROWS_SQL, USER_SYNC_CURSORS_SQL, USER_SYNC_STATE_SQL,
+    USER_WALK_PHASE_RESET_SQL, USER_WELLNESS_ROWS_SQL,
 };
+
+/// An activity a later record of the same source replaced under another id,
+/// and the id of the record that replaced it: what
+/// [`ProviderDataRepository::move_replaced_activities`] re-files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplacedActivity<'a> {
+    /// The id the replaced activity's rows are filed under.
+    pub replaced_id: &'a str,
+    /// The id of the activity that replaced it.
+    pub replacing_id: &'a str,
+}
 
 /// The statements one user's purge runs, in order.
 pub(crate) struct PurgeStatements<'purge> {
@@ -125,6 +151,14 @@ impl ProviderDataPurge {
     pub fn record(&mut self, table: &str, removed: u64) {
         if removed > 0 {
             self.rows_removed.insert(table.to_owned(), removed);
+        }
+    }
+
+    /// Add `removed` rows to what `table` already recorded; zero adds
+    /// nothing.
+    pub(crate) fn add(&mut self, table: &str, removed: u64) {
+        if removed > 0 {
+            *self.rows_removed.entry(table.to_owned()).or_insert(0) += removed;
         }
     }
 
@@ -381,6 +415,60 @@ pub trait ProviderDataRepository: Send + Sync {
         activity_ids: &[&str],
     ) -> AppResult<ProviderDataPurge>;
 
+    /// Delete each of `activity_ids`, the user's `provider` activities that
+    /// were deleted, and what the platform keeps beside it, in one
+    /// transaction: its cached row, samples, route read, pushed file,
+    /// conversation link (never the conversation, which is the athlete's),
+    /// route summary (unless another provider's activity of the same id may
+    /// own it), and the best-effort scan and personal bests naming its id
+    /// under any of `best_keys` (the keys the run's service records it
+    /// under), unless another key's cached copy of the run (a mirror's, the
+    /// grant's and the imported export's share the id) still stands. When a
+    /// best went, every run of the athlete in `tenant_id` is measured again:
+    /// their scans are deleted and the walk of each provider's history starts
+    /// over, so the next best at that distance is set from the runs that
+    /// stand. The row's gear is released before
+    /// (`activity_cache_sink::erase_activities`), since the release reads the
+    /// row. Erasing again changes nothing.
+    ///
+    /// # Errors
+    /// Returns a database error when any statement fails; nothing is deleted
+    /// then, the cached row included, so the activity is still served whole
+    /// and a repeated erasure finds it.
+    async fn erase_provider_activities(
+        &self,
+        user_id: Uuid,
+        tenant_id: &TenantId,
+        provider: &str,
+        activity_ids: &[&str],
+        best_keys: &[&str],
+    ) -> AppResult<ProviderDataPurge>;
+
+    /// Re-file under each replacing activity what the platform keeps beside
+    /// the activity it replaced, for `user_id` under `tenant_id` and
+    /// `provider`, in one transaction: its samples, route read, pushed file,
+    /// conversation link, best-effort scan and route summary, each moved
+    /// unless the replacing activity holds its own (what stays under the
+    /// replaced id is then deleted; a route read that drew no line yields to
+    /// a drawn one and a conversation link to an older one); the personal
+    /// bests it set, re-pointed;
+    /// and the replaced cached row's place and stored detail, carried onto
+    /// the replacing row where it holds none. The replaced cached row and its
+    /// gear are left to its retraction. A pair whose replaced activity holds
+    /// nothing any more changes nothing, so projecting a record again is
+    /// harmless. Answers how many rows were re-filed or carried.
+    ///
+    /// # Errors
+    /// Returns a database error when any statement fails; nothing is moved
+    /// then.
+    async fn move_replaced_activities(
+        &self,
+        user_id: Uuid,
+        tenant_id: &TenantId,
+        provider: &str,
+        replaced: &[ReplacedActivity<'_>],
+    ) -> AppResult<u64>;
+
     /// The newest `limit` attestation rows for `provider`, across every
     /// tenant.
     ///
@@ -498,6 +586,15 @@ macro_rules! impl_provider_data_repository {
                     ordered.extend(set.iter().map(|&(table, sql)| (table, sql, None)));
                 }
                 for (table, statement, source) in ordered {
+                    if table == $crate::repositories::activity_conversations::LINKS_TABLE {
+                        $crate::repositories::activity_conversations::raise_link_marks!(
+                            tx,
+                            $crate::repositories::activity_conversations::RAISE_USER_LINK_MARKS_SQL,
+                            &user,
+                            &tenant,
+                            provider,
+                        )?;
+                    }
                     let mut query = sqlx::query(statement)
                         .bind(&user)
                         .bind(&tenant)
@@ -665,6 +762,13 @@ macro_rules! impl_provider_data_repository {
                 })?;
                 let mut purge = ProviderDataPurge::default();
                 for (table, statement) in PROVIDER_PURGE_SQL {
+                    if table == $crate::repositories::activity_conversations::LINKS_TABLE {
+                        $crate::repositories::activity_conversations::raise_link_marks!(
+                            tx,
+                            $crate::repositories::activity_conversations::RAISE_PROVIDER_LINK_MARKS_SQL,
+                            provider,
+                        )?;
+                    }
                     let removed = sqlx::query(statement)
                         .bind(provider)
                         .execute(&mut *tx)
@@ -837,6 +941,219 @@ macro_rules! impl_provider_data_repository {
                     AppError::database(format!("Failed to commit the activity expiry: {e}"))
                 })?;
                 Ok(expired)
+            }
+
+            async fn erase_provider_activities(
+                &self,
+                user_id: Uuid,
+                tenant_id: &TenantId,
+                provider: &str,
+                activity_ids: &[&str],
+                best_keys: &[&str],
+            ) -> AppResult<ProviderDataPurge> {
+                let mut removed = ProviderDataPurge::default();
+                if activity_ids.is_empty() {
+                    return Ok(removed);
+                }
+                let user = user_id.to_string();
+                let tenant = tenant_id.to_string();
+                let mut tx = self.pool().begin().await.map_err(|e| {
+                    AppError::database(format!("Failed to begin the activity erasure: {e}"))
+                })?;
+                for &activity_id in activity_ids {
+                    // The cached row first, in the same transaction as what
+                    // is kept beside it: a failure below leaves it served
+                    // whole, never gone with its best still standing.
+                    let (table, statement) =
+                        $crate::repositories::provider_data::USER_ERASED_CACHED_ROW_SQL;
+                    let n = sqlx::query(statement)
+                        .bind(&user)
+                        .bind(&tenant)
+                        .bind(provider)
+                        .bind(activity_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| {
+                            AppError::database(format!(
+                                "Failed to erase {provider} rows from {table}: {e}"
+                            ))
+                        })?
+                        .rows_affected();
+                    removed.add(table, n);
+                    // The scan is the run's, kept while another copy of the
+                    // run is served: the best list below deletes it, never
+                    // the leftover list's cache-keyed statement, which would
+                    // drop the scan of a grant's copy whose mirror copy still
+                    // stands.
+                    for (table, statement) in
+                        $crate::repositories::provider_data::USER_REPLACED_ACTIVITY_LEFTOVER_SQL
+                            .iter()
+                            .filter(|(table, _)| *table != "best_effort_scans")
+                    {
+                        if *table == $crate::repositories::activity_conversations::LINKS_TABLE {
+                            $crate::repositories::activity_conversations::raise_link_marks!(
+                                tx,
+                                $crate::repositories::activity_conversations::RAISE_ACTIVITY_LINK_MARKS_SQL,
+                                &user,
+                                &tenant,
+                                provider,
+                                activity_id,
+                            )?;
+                        }
+                        let n = sqlx::query(statement)
+                            .bind(&user)
+                            .bind(&tenant)
+                            .bind(provider)
+                            .bind(activity_id)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|e| {
+                                AppError::database(format!(
+                                    "Failed to erase {provider} rows from {table}: {e}"
+                                ))
+                            })?
+                            .rows_affected();
+                        removed.add(table, n);
+                    }
+                    for &best_key in best_keys {
+                        for (table, statement) in
+                            $crate::repositories::provider_data::USER_ERASED_ACTIVITY_BEST_SQL
+                        {
+                            let n = sqlx::query(statement)
+                                .bind(&user)
+                                .bind(&tenant)
+                                .bind(activity_id)
+                                .bind(provider)
+                                .bind(best_key)
+                                .execute(&mut *tx)
+                                .await
+                                .map_err(|e| {
+                                    AppError::database(format!(
+                                        "Failed to erase {best_key} rows from {table}: {e}"
+                                    ))
+                                })?
+                                .rows_affected();
+                            removed.add(table, n);
+                        }
+                    }
+                }
+                if removed.removed_from("personal_best_efforts") > 0 {
+                    for (table, statement) in
+                        $crate::repositories::provider_data::USER_BEST_EFFORTS_REMEASURE_SQL
+                    {
+                        let n = sqlx::query(statement)
+                            .bind(&user)
+                            .bind(&tenant)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|e| {
+                                AppError::database(format!(
+                                    "Failed to reopen the best-effort measuring in {table}: {e}"
+                                ))
+                            })?
+                            .rows_affected();
+                        removed.add(table, n);
+                    }
+                }
+                tx.commit().await.map_err(|e| {
+                    AppError::database(format!("Failed to commit the activity erasure: {e}"))
+                })?;
+                Ok(removed)
+            }
+
+            async fn move_replaced_activities(
+                &self,
+                user_id: Uuid,
+                tenant_id: &TenantId,
+                provider: &str,
+                replaced: &[$crate::repositories::provider_data::ReplacedActivity<'_>],
+            ) -> AppResult<u64> {
+                if replaced.is_empty() {
+                    return Ok(0);
+                }
+                let user = user_id.to_string();
+                let tenant = tenant_id.to_string();
+                let mut tx = self.pool().begin().await.map_err(|e| {
+                    AppError::database(format!("Failed to begin the replaced activity move: {e}"))
+                })?;
+                let mut moved = 0_u64;
+                for pair in replaced {
+                    for (table, statement) in
+                        $crate::repositories::provider_data::USER_REPLACED_ACTIVITY_YIELD_SQL
+                    {
+                        if table == $crate::repositories::activity_conversations::LINKS_TABLE {
+                            $crate::repositories::activity_conversations::raise_link_marks!(
+                                tx,
+                                $crate::repositories::activity_conversations::RAISE_ACTIVITY_LINK_MARKS_SQL,
+                                &user,
+                                &tenant,
+                                provider,
+                                pair.replacing_id,
+                            )?;
+                        }
+                        sqlx::query(statement)
+                            .bind(&user)
+                            .bind(&tenant)
+                            .bind(provider)
+                            .bind(pair.replaced_id)
+                            .bind(pair.replacing_id)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|e| {
+                                AppError::database(format!(
+                                    "Failed to yield the replacing {provider} row in {table}: {e}"
+                                ))
+                            })?;
+                    }
+                    for (table, statement) in
+                        $crate::repositories::provider_data::USER_REPLACED_ACTIVITY_MOVE_SQL
+                    {
+                        moved += sqlx::query(statement)
+                            .bind(&user)
+                            .bind(&tenant)
+                            .bind(provider)
+                            .bind(pair.replaced_id)
+                            .bind(pair.replacing_id)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|e| {
+                                AppError::database(format!(
+                                    "Failed to move {provider} rows in {table} to the replacing activity: {e}"
+                                ))
+                            })?
+                            .rows_affected();
+                    }
+                    for (table, statement) in
+                        $crate::repositories::provider_data::USER_REPLACED_ACTIVITY_LEFTOVER_SQL
+                    {
+                        if table == $crate::repositories::activity_conversations::LINKS_TABLE {
+                            $crate::repositories::activity_conversations::raise_link_marks!(
+                                tx,
+                                $crate::repositories::activity_conversations::RAISE_ACTIVITY_LINK_MARKS_SQL,
+                                &user,
+                                &tenant,
+                                provider,
+                                pair.replaced_id,
+                            )?;
+                        }
+                        sqlx::query(statement)
+                            .bind(&user)
+                            .bind(&tenant)
+                            .bind(provider)
+                            .bind(pair.replaced_id)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|e| {
+                                AppError::database(format!(
+                                    "Failed to delete the replaced {provider} rows left in {table}: {e}"
+                                ))
+                            })?;
+                    }
+                }
+                tx.commit().await.map_err(|e| {
+                    AppError::database(format!("Failed to commit the replaced activity move: {e}"))
+                })?;
+                Ok(moved)
             }
 
             async fn list_provider_data_purges(

@@ -36,6 +36,8 @@ pub mod admin_audit;
 pub mod agent_artefacts;
 /// Parked agent drafts (`Postgres`) backing `AgentDraftsRepository`.
 pub mod agent_drafts;
+/// Outside clients' proposed records and their record-log outbox (Postgres)
+pub mod agent_written_records;
 /// Coaches repository implementation
 pub mod agents;
 /// Usage tracking repository implementation: API-key and JWT usage, request logs, top tools
@@ -106,6 +108,8 @@ pub mod grant_member_reads;
 pub mod health_persistence;
 /// Health records: self-reports, clinical records and lab documents (carnet#1544).
 pub mod health_records;
+/// The per-request Host Profile claims a step-up stands on (PostgreSQL) backing `HostProfileClaimRepository`.
+pub mod host_profile_claims;
 /// Admin impersonation session audit records.
 pub mod impersonation;
 /// Import tombstones (`Postgres`) backing `ImportTombstoneRepository`.

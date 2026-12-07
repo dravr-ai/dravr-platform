@@ -33,6 +33,7 @@ use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::{AxumTestRequest, AxumTestResponse};
 use jsonwebtoken::dangerous::insecure_decode;
 use jsonwebtoken::{encode, Algorithm, Header};
+use pierre_auth::auth::OAUTH_ACCESS_TOKEN_LIFETIME_SECS;
 use pierre_auth::auth::{Claims, DelegatedGrant};
 use pierre_auth::config::{resolve_issuer_url, resolve_mcp_resource_url, OAuth2ServerConfig};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
@@ -91,6 +92,7 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
         database: resources.agent.database.clone(),
         oauth2_server: resources.common.repos.oauth2_server.clone(),
         standing_policies: resources.common.repos.oauth_standing_policies.clone(),
+        host_profile_claims: resources.common.repos.host_profile_claims.clone(),
         tenants: resources.common.repos.tenants.clone(),
         users: resources.common.repos.users.clone(),
         auth_manager: resources.auth.auth_manager.clone(),
@@ -101,6 +103,7 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
             OAuth2RateLimiter::local_window_store(),
             &resources.common.config.rate_limiting,
         )),
+        dpop_proofs: resources.auth.dpop_proofs.clone(),
         refresh_token_expiry_days: 30,
         session_cookie_max_age_secs: 86_400,
         csrf_manager: resources.auth.csrf_manager.clone(),
@@ -1199,7 +1202,10 @@ async fn validate_and_refresh_rotates_a_bound_grant_into_a_token_still_bound() {
     let refreshed = validate_and_refresh(&resources, &stale, Some(&refresh_token)).await;
     assert_eq!(refreshed["status"], "refreshed", "{refreshed}");
     assert_eq!(refreshed["token_type"], "Bearer");
-    assert_eq!(refreshed["expires_in"], 3600);
+    assert_eq!(
+        refreshed["expires_in"], OAUTH_ACCESS_TOKEN_LIFETIME_SECS,
+        "a third-party client's token lives an hour"
+    );
     let rotated = refreshed["refresh_token"].as_str().unwrap().to_owned();
     assert_ne!(rotated, refresh_token, "the refresh token is rotated");
     let claims = resources
@@ -1250,7 +1256,7 @@ async fn a_refused_login_links_back_with_every_oauth_parameter_and_the_resource(
     assert!(page.contains("Invalid email or password"), "{page}");
     assert!(!page.contains("{{"), "every placeholder is filled: {page}");
     let retry = format!(
-        "href=\"/oauth2/login?client_id=client%20%22quoted%22%20%3Cid%3E&redirect_uri={}&response_type=code&state={}&scope=fitness%3Aread&code_challenge={challenge}&code_challenge_method=S256&resource={}&ui_locales=en\"",
+        "href=\"/oauth2/login?client_id=client%20%22quoted%22%20%3Cid%3E&redirect_uri={}&response_type=code&state={}&scope=fitness%3Aread&code_challenge={challenge}&code_challenge_method=S256&resource={}&dpop_jkt=&ui_locales=en\"",
         urlencoding::encode(REDIRECT),
         urlencoding::encode(STATE),
         urlencoding::encode(MCP_RESOURCE),

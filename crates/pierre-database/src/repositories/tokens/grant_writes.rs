@@ -28,20 +28,41 @@
 //! end a grant the same way: the row is revoked, and with it the client's
 //! refresh tokens and unredeemed codes for the user in the tenant, and the
 //! support sessions bound to those families (carnet#1511). The body is written
-//! once here, in the caller's transaction, so the two cannot drift.
+//! once here, in the caller's transaction, so the two cannot drift. Only a
+//! revoke also ends the athlete's standing policies for the client: a
+//! replace is a re-consent or a policy's own renewal, and keeps them.
 //!
 //! An approval leaves the client one live grant: storing or replacing a grant
 //! revokes, in its own transaction, every other live grant of the same user,
 //! tenant and client, whatever its scope, so narrowing to a preset never
 //! leaves an older plain grant standing beside it.
 //!
+//! A step-up child (carnet#1544 slice 4b) is written by its own statements:
+//! [`store_child_grant`](crate::repositories::OAuth2ServerRepository::store_child_grant)
+//! revokes the parent's live child and inserts the new one, with its
+//! `step_up` receipt, in one transaction, and never touches the parent or
+//! the client's tokens; revoking a parent, by id or by withdrawing the
+//! client, revokes its child with it, and a single-use child is consumed by
+//! [`consume_child_grant`](crate::repositories::OAuth2ServerRepository::consume_child_grant)
+//! (a `consume` receipt). Every receipt of a child states its step-up.
+//! Ending a child never revokes the client's refresh tokens: they ride on
+//! the parent.
+//!
 //! The hard deletes, the expire pass and the baseline select across
 //! tenants: they are system sweeps. Every event they write is keyed by the
 //! `(tenant_id, user_id, id)` of the row they read.
 
-/// Record a consent. The active partial-unique index keeps one live grant:
-/// the conflict target names that index, which both engines resolve. A
-/// re-consent to the same grant keeps its row and records the consent text
+/// Record a consent. The live-parent partial-unique index keeps one live
+/// grant: the conflict target names that index, which both engines resolve.
+/// PostgreSQL also takes `idx_oauth_client_grants_active` (the same four
+/// columns, children included) as an arbiter, so an insert can conflict with
+/// a live step-up or write child a concurrent approval committed after this
+/// transaction ended the client's children. The `DO UPDATE` is guarded to a
+/// parent row: a child is never taken over as the re-consented grant, the
+/// statement returns no row, and the approval fails instead (SQLite fails the
+/// insert on that index outright).
+/// A re-consent to the same grant keeps its row (and ends its step-up child)
+/// and records the consent text
 /// it was given under (and the standing policy that renewed it, if any), so
 /// a screen asked again because its text changed is not asked again on the
 /// next authorization. The details and expiry are written with the row and
@@ -54,32 +75,39 @@ pub(crate) const STORE_CLIENT_GRANT_SQL: &str = r"
                  consent_version, consent_locale, authorization_details, expires_at,
                  standing_policy_id)
             VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, NULL, $6, $7, $8, $9, $10)
-            ON CONFLICT (user_id, tenant_id, client_id, scope) WHERE revoked_at IS NULL
+            ON CONFLICT (user_id, tenant_id, client_id, scope)
+                WHERE revoked_at IS NULL AND parent_grant_id IS NULL
             DO UPDATE SET consent_version = excluded.consent_version,
                           consent_locale = excluded.consent_locale,
                           standing_policy_id = excluded.standing_policy_id
+                WHERE oauth_client_grants.parent_grant_id IS NULL
             RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
                       consent_version, consent_locale, authorization_details, expires_at,
                       CURRENT_TIMESTAMP AS event_at
             ";
 
-/// Soft-delete a grant; `user_id` + `tenant_id` in the filter is the
+/// Soft-delete a parent grant; `user_id` + `tenant_id` in the filter is the
 /// ownership check. Returns the revoked row, so the same transaction can
-/// retire its client's refresh tokens and write its receipt.
+/// retire its client's refresh tokens, its child and write its receipt. A
+/// child is revoked by [`CONSUME_CHILD_GRANT_SQL`]'s statement instead, which
+/// leaves the client's tokens alone.
 pub(crate) const REVOKE_CLIENT_GRANT_SQL: &str = r"
             UPDATE oauth_client_grants
             SET revoked_at = CURRENT_TIMESTAMP
             WHERE id = $1 AND user_id = $2 AND tenant_id = $3 AND revoked_at IS NULL
+              AND parent_grant_id IS NULL
             RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
                       consent_version, consent_locale, authorization_details, expires_at
             ";
 
-/// Soft-delete every active grant a user gave one client in one tenant;
-/// returns the rows revoked.
+/// Soft-delete every active parent grant a user gave one client in one
+/// tenant; returns the rows revoked. Their children go next
+/// ([`REVOKE_CLIENT_CHILD_GRANTS_SQL`]), once the parents are locked.
 pub(crate) const WITHDRAW_CLIENT_GRANTS_SQL: &str = r"
             UPDATE oauth_client_grants
             SET revoked_at = CURRENT_TIMESTAMP
             WHERE user_id = $1 AND tenant_id = $2 AND client_id = $3 AND revoked_at IS NULL
+              AND parent_grant_id IS NULL
             RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
                       consent_version, consent_locale, authorization_details, expires_at
             ";
@@ -95,10 +123,13 @@ pub(crate) const STORE_WITHDRAWN_CLIENT_GRANT_SQL: &str = r"
             ";
 
 /// The live grants naming client `$1`, in every tenant, with the
-/// statement's time (`event_at`): what deleting the client ends.
+/// statement's time (`event_at`): what deleting the client ends. A step-up
+/// child comes with its step-up columns, so its receipt states its step-up.
 pub(crate) const LIST_LIVE_CLIENT_GRANTS_FOR_CLIENT_SQL: &str = r"
             SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
                    consent_version, consent_locale, authorization_details, expires_at,
+                   parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                   host_profile_tier,
                    CURRENT_TIMESTAMP AS event_at
             FROM oauth_client_grants
             WHERE client_id = $1 AND revoked_at IS NULL
@@ -111,10 +142,13 @@ pub(crate) const DELETE_CLIENT_GRANTS_FOR_CLIENT_SQL: &str = r"
             ";
 
 /// The live grants naming a client that no longer exists, with the
-/// statement's time (`event_at`): what the orphan delete ends.
+/// statement's time (`event_at`): what the orphan delete ends. A step-up
+/// child comes with its step-up columns, as above.
 pub(crate) const LIST_LIVE_ORPHANED_CLIENT_GRANTS_SQL: &str = r"
             SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
                    consent_version, consent_locale, authorization_details, expires_at,
+                   parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                   host_profile_tier,
                    CURRENT_TIMESTAMP AS event_at
             FROM oauth_client_grants
             WHERE revoked_at IS NULL
@@ -133,13 +167,13 @@ pub(crate) const DELETE_ORPHANED_CLIENT_GRANTS_SQL: &str = r"
             )
             ";
 
-/// Grants still un-revoked whose expiry is at or before `$1` and that have
-/// no terminal event yet, in every tenant: what the expire pass ends.
+/// Parent grants still un-revoked whose expiry is at or before `$1` and that
+/// have no terminal event yet, in every tenant: what the expire pass ends.
 pub(crate) const LIST_EXPIRED_UNENDED_CLIENT_GRANTS_SQL: &str = r"
             SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
                    consent_version, consent_locale, authorization_details, expires_at
             FROM oauth_client_grants g
-            WHERE g.revoked_at IS NULL
+            WHERE g.revoked_at IS NULL AND g.parent_grant_id IS NULL
               AND g.expires_at IS NOT NULL AND g.expires_at <= $1
               AND NOT EXISTS (
                 SELECT 1 FROM oauth_grant_events e
@@ -148,7 +182,25 @@ pub(crate) const LIST_EXPIRED_UNENDED_CLIENT_GRANTS_SQL: &str = r"
             )
             ";
 
-/// Un-revoked grants, live or past their expiry, with no `issue` event,
+/// The step-up children [`LIST_EXPIRED_UNENDED_CLIENT_GRANTS_SQL`] leaves
+/// out, with their step-up columns, so each `expire` receipt states its
+/// step-up as every other receipt of a child does.
+pub(crate) const LIST_EXPIRED_UNENDED_CHILD_GRANTS_SQL: &str = r"
+            SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                   consent_version, consent_locale, authorization_details, expires_at,
+                   parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                   host_profile_tier
+            FROM oauth_client_grants g
+            WHERE g.revoked_at IS NULL AND g.parent_grant_id IS NOT NULL
+              AND g.expires_at IS NOT NULL AND g.expires_at <= $1
+              AND NOT EXISTS (
+                SELECT 1 FROM oauth_grant_events e
+                WHERE e.tenant_id = g.tenant_id AND e.user_id = g.user_id
+                  AND e.client_grant_id = g.id AND e.event IN ('revoke', 'expire')
+            )
+            ";
+
+/// Un-revoked parent grants, live or past their expiry, with no `issue` event,
 /// oldest first, at most `$1`: the grants given before receipts were, which
 /// the baseline gives an `issue`. A grant the expire pass already ended
 /// before the baseline reached it holds an `expire` and no `issue`, and is
@@ -157,7 +209,7 @@ pub(crate) const LIST_UNRECEIPTED_LIVE_CLIENT_GRANTS_SQL: &str = r"
             SELECT id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
                    consent_version, consent_locale, authorization_details, expires_at
             FROM oauth_client_grants g
-            WHERE g.revoked_at IS NULL
+            WHERE g.revoked_at IS NULL AND g.parent_grant_id IS NULL
               AND NOT EXISTS (
                 SELECT 1 FROM oauth_grant_events e
                 WHERE e.tenant_id = g.tenant_id AND e.user_id = g.user_id
@@ -165,6 +217,103 @@ pub(crate) const LIST_UNRECEIPTED_LIVE_CLIENT_GRANTS_SQL: &str = r"
             )
             ORDER BY g.granted_at, g.id
             LIMIT $1
+            ";
+
+/// Record a step-up child of grant `$12`; returns it, with its step-up
+/// columns.
+pub(crate) const STORE_CHILD_GRANT_SQL: &str = r"
+            INSERT INTO oauth_client_grants
+                (id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                 consent_version, consent_locale, authorization_details, expires_at,
+                 parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                 host_profile_tier)
+            VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, NULL, $6, $7, $8, $9, $10, $11, $12,
+                    $13, $14)
+            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                      consent_version, consent_locale, authorization_details, expires_at,
+                      parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                      host_profile_tier
+            ";
+
+/// Soft-delete the live child of parent `$1` of one kind, held by `$2` in `$3`.
+///
+/// Its agent-write child when `$4` is true, its step-up child otherwise. Storing a child of one
+/// kind never ends the other (plan revision 21 §21.4). Returns it, with its step-up columns.
+pub(crate) const REVOKE_LIVE_CHILD_GRANTS_OF_KIND_SQL: &str = r"
+            UPDATE oauth_client_grants
+            SET revoked_at = CURRENT_TIMESTAMP
+            WHERE parent_grant_id = $1 AND user_id = $2 AND tenant_id = $3 AND revoked_at IS NULL
+              AND (scope = 'pdpp:agent_write') = $4
+            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                      consent_version, consent_locale, authorization_details, expires_at,
+                      parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                      host_profile_tier
+            ";
+
+/// Soft-delete every live child of parent `$1`, held by `$2` in `$3`, of either kind.
+///
+/// The parent's end, or a re-consent that renews it, ends its whole package (owl PDPP §7.7).
+/// Returns them, with their step-up columns.
+pub(crate) const REVOKE_LIVE_CHILD_GRANTS_SQL: &str = r"
+            UPDATE oauth_client_grants
+            SET revoked_at = CURRENT_TIMESTAMP
+            WHERE parent_grant_id = $1 AND user_id = $2 AND tenant_id = $3 AND revoked_at IS NULL
+            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                      consent_version, consent_locale, authorization_details, expires_at,
+                      parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                      host_profile_tier
+            ";
+
+/// Soft-delete every live child a user's grants to one client hold in one
+/// tenant; returns them, with their step-up columns.
+pub(crate) const REVOKE_CLIENT_CHILD_GRANTS_SQL: &str = r"
+            UPDATE oauth_client_grants
+            SET revoked_at = CURRENT_TIMESTAMP
+            WHERE user_id = $1 AND tenant_id = $2 AND client_id = $3 AND revoked_at IS NULL
+              AND parent_grant_id IS NOT NULL
+            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                      consent_version, consent_locale, authorization_details, expires_at,
+                      parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                      host_profile_tier
+            ";
+
+/// Consume live child `$1`, held by `$2` in `$3`: one statement, so two
+/// calls racing for a single-use child consume it once. Returns it, with its
+/// step-up columns, when this statement consumed it.
+pub(crate) const CONSUME_CHILD_GRANT_SQL: &str = r"
+            UPDATE oauth_client_grants
+            SET revoked_at = CURRENT_TIMESTAMP
+            WHERE id = $1 AND user_id = $2 AND tenant_id = $3 AND revoked_at IS NULL
+              AND parent_grant_id IS NOT NULL
+            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                      consent_version, consent_locale, authorization_details, expires_at,
+                      parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                      host_profile_tier
+            ";
+
+/// Record an agent-write child of grant `$10`; its step-up and Host Profile
+/// columns stay NULL. Returns it.
+pub(crate) const STORE_WRITE_CHILD_GRANT_SQL: &str = r"
+            INSERT INTO oauth_client_grants
+                (id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                 consent_version, consent_locale, authorization_details, expires_at,
+                 parent_grant_id)
+            VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, NULL, $6, $7, $8, $9, $10)
+            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                      consent_version, consent_locale, authorization_details, expires_at
+            ";
+
+/// Soft-delete the live agent-write children a user's grants to client `$3`
+/// hold in tenant `$2`; returns them.
+pub(crate) const REVOKE_CLIENT_WRITE_CHILDREN_SQL: &str = r"
+            UPDATE oauth_client_grants
+            SET revoked_at = CURRENT_TIMESTAMP
+            WHERE user_id = $1 AND tenant_id = $2 AND client_id = $3 AND revoked_at IS NULL
+              AND parent_grant_id IS NOT NULL AND scope = 'pdpp:agent_write'
+            RETURNING id, user_id, tenant_id, client_id, scope, granted_at, revoked_at,
+                      consent_version, consent_locale, authorization_details, expires_at,
+                      parent_grant_id, step_up_auth_time, step_up_acr, host_profile_basis,
+                      host_profile_tier
             ";
 
 /// Write one grant event. A second terminal event for the same grant
@@ -177,18 +326,12 @@ pub(crate) const INSERT_GRANT_EVENT_SQL: &str = r"
             ON CONFLICT DO NOTHING
             ";
 
-/// The latest `issue` event of grant `$3`, held by `$2` in `$1`.
-pub(crate) const LATEST_ISSUE_RECEIPT_SQL: &str = r"
-            SELECT id FROM oauth_grant_events
-            WHERE tenant_id = $1 AND user_id = $2 AND client_grant_id = $3 AND event = 'issue'
-            ORDER BY at DESC, id DESC
-            LIMIT 1
-            ";
-
 /// Emit the grant-writing helpers for one backend type, `$row` being its row
-/// type (the transaction's connection is named through it).
+/// type (the transaction's connection is named through it). `$begin` opens
+/// the step-up's transaction (`BEGIN IMMEDIATE` on `SQLite`) and `$row_lock`
+/// locks its parent ([`find_live_parent_grant_sql`]).
 macro_rules! impl_client_grant_writes {
-    ($ty:ty, $row:ty) => {
+    ($ty:ty, $row:ty, $begin:literal, $row_lock:literal) => {
         impl $ty {
             /// Write `event` of `grant` at `at`, caused as `approval` says,
             /// in `conn`'s transaction: its payload is built and hashed now.
@@ -202,9 +345,8 @@ macro_rules! impl_client_grant_writes {
                 approval: ReceiptApproval<'_>,
                 at: Timestamp,
             ) -> AppResult<bool> {
-                use $crate::repositories::tokens::grant_writes::{
-                    INSERT_GRANT_EVENT_SQL, LATEST_ISSUE_RECEIPT_SQL,
-                };
+                use $crate::repositories::tokens::grant_reads::LATEST_ISSUE_RECEIPT_SQL;
+                use $crate::repositories::tokens::grant_writes::INSERT_GRANT_EVENT_SQL;
                 let event_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to record an OAuth grant event: {e}"))
                 };
@@ -277,12 +419,13 @@ macro_rules! impl_client_grant_writes {
                 user_id: &str,
                 tenant_id: &str,
                 actor: GrantActor,
-            ) -> AppResult<Option<String>> {
+            ) -> AppResult<Option<(String, bool)>> {
                 use $crate::repositories::tokens::grant_writes::REVOKE_CLIENT_GRANT_SQL;
                 use $crate::repositories::tokens::{
-                    client_grant_from_row, REVOKE_CLIENT_OAUTH2_AUTH_CODES_SQL,
-                    REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_SQL,
+                    client_grant_from_row, REVOKE_CLIENT_OAUTH2_AUTH_CODES_OF_KIND_SQL,
+                    REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_OF_KIND_SQL,
                 };
+                use pierre_core::models::AGENT_WRITE_SCOPE;
                 let revoke_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to revoke OAuth client grant: {e}"))
                 };
@@ -299,49 +442,66 @@ macro_rules! impl_client_grant_writes {
                 let grant = client_grant_from_row(&row)?;
                 let ended_at = grant.revoked_at.unwrap_or(grant.granted_at);
                 Self::end_grant_in(conn, &grant, actor, ended_at).await?;
+                Self::end_children_in(
+                    conn,
+                    $crate::repositories::tokens::grant_writes::REVOKE_LIVE_CHILD_GRANTS_SQL,
+                    [grant.id.as_str(), user_id, tenant_id],
+                    None,
+                    actor,
+                )
+                .await?;
+                let agent_write = grant.scope == AGENT_WRITE_SCOPE;
                 let client_id = grant.client_id;
 
                 // The grant is the consent the client's refresh tokens ride
                 // on: revoking it without them would leave the client
-                // refreshing indefinitely.
-                sqlx::query(REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_SQL)
+                // refreshing indefinitely. Only its own kind's: an
+                // agent-write grant and the client's read grant each keep
+                // their own lifecycle (plan revision 21 §21.4).
+                sqlx::query(REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_OF_KIND_SQL)
                     .bind(tenant_id)
                     .bind(user_id)
                     .bind(&client_id)
+                    .bind(agent_write)
                     .execute(&mut *conn)
                     .await
                     .map_err(revoke_error)?;
-                sqlx::query(REVOKE_CLIENT_OAUTH2_AUTH_CODES_SQL)
+                sqlx::query(REVOKE_CLIENT_OAUTH2_AUTH_CODES_OF_KIND_SQL)
                     .bind(tenant_id)
                     .bind(user_id)
                     .bind(&client_id)
+                    .bind(agent_write)
                     .execute(&mut *conn)
                     .await
                     .map_err(revoke_error)?;
                 let families =
-                    $crate::repositories::support_binding::RevokedCredential::ClientFamilies {
+                    $crate::repositories::support_binding::RevokedCredential::ClientFamiliesOfKind {
                         tenant_id,
                         user_id,
                         client_id: &client_id,
+                        agent_write,
                     };
                 Self::end_sessions_of_revoked(conn, families).await?;
-                Ok(Some(client_id))
+                Ok(Some((client_id, agent_write)))
             }
 
             /// Revoke the refresh tokens the client's refresh may have written
             /// after the transaction's snapshot. A refresh checks the grant
             /// after writing its successor, and this runs once the revocation
-            /// is visible, so one of the two always sees the other.
+            /// is visible, so one of the two always sees the other. Only the
+            /// tokens of the ended grant's kind (`agent_write`).
             async fn revoke_late_refresh_tokens(
                 &self,
                 user_id: &str,
                 tenant_id: &str,
                 client_id: &str,
+                agent_write: bool,
             ) -> AppResult<()> {
-                sqlx::query($crate::repositories::tokens::REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_SQL)
+                sqlx::query($crate::repositories::tokens::REVOKE_CLIENT_OAUTH2_REFRESH_TOKENS_OF_KIND_SQL)
                     .bind(tenant_id)
                     .bind(user_id)
                     .bind(client_id)
+                    .bind(agent_write)
                     .execute(self.pool())
                     .await
                     .map_err(|e| {
@@ -360,6 +520,7 @@ macro_rules! impl_client_grant_writes {
                 grant: &OAuthClientGrant,
                 actor: GrantActor,
             ) -> AppResult<bool> {
+                use pierre_core::models::AGENT_WRITE_SCOPE;
                 let others = sqlx::query_scalar::<_, String>(
                     $crate::repositories::tokens::LIST_OTHER_LIVE_CLIENT_GRANTS_SQL,
                 )
@@ -367,6 +528,7 @@ macro_rules! impl_client_grant_writes {
                 .bind(&grant.tenant_id)
                 .bind(&grant.client_id)
                 .bind(keep_id)
+                .bind(grant.scope == AGENT_WRITE_SCOPE)
                 .fetch_all(&mut *conn)
                 .await
                 .map_err(|e| {
@@ -395,6 +557,7 @@ macro_rules! impl_client_grant_writes {
                 grant: &OAuthClientGrant,
                 approval: &GrantApproval,
             ) -> AppResult<String> {
+                use pierre_core::models::AGENT_WRITE_SCOPE;
                 let store_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to store OAuth client grant: {e}"))
                 };
@@ -408,6 +571,7 @@ macro_rules! impl_client_grant_writes {
                         &grant.user_id,
                         &grant.tenant_id,
                         &grant.client_id,
+                        grant.scope == AGENT_WRITE_SCOPE,
                     )
                     .await?;
                 }
@@ -427,6 +591,16 @@ macro_rules! impl_client_grant_writes {
                 let store_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to store OAuth client grant: {e}"))
                 };
+                // One live agent-write grant per client: a profile grant ends
+                // the client's write children (write_child.rs) BEFORE it is
+                // inserted. A child shares its `(user, tenant, client, scope)`
+                // on `idx_oauth_client_grants_active`, so a live one left in
+                // place is the row the upsert conflicts with: PostgreSQL takes
+                // that index as an arbiter too, SQLite fails the insert. A
+                // child a concurrent approval commits after this revoke is
+                // that same conflict: the guarded upsert returns no row for
+                // it, and the approval fails rather than take the child over.
+                Self::end_client_write_children_in(conn, grant, approval.actor).await?;
                 let row = sqlx::query($crate::repositories::tokens::grant_writes::STORE_CLIENT_GRANT_SQL)
                     .bind(&grant.id)
                     .bind(&grant.user_id)
@@ -438,13 +612,29 @@ macro_rules! impl_client_grant_writes {
                     .bind(&grant.authorization_details)
                     .bind(grant.expires_at)
                     .bind(approval.standing_policy.as_ref().map(|policy| policy.id.as_str()))
-                    .fetch_one(&mut *conn)
+                    .fetch_optional(&mut *conn)
                     .await
-                    .map_err(store_error)?;
+                    .map_err(store_error)?
+                    .ok_or_else(|| {
+                        AppError::database(
+                            "Failed to store OAuth client grant: a step-up or write child \
+                             committed concurrently holds its scope; approve again",
+                        )
+                    })?;
                 let stored = $crate::repositories::tokens::client_grant_from_row(&row)?;
                 let at = if stored.id == grant.id {
                     stored.granted_at
                 } else {
+                    // A re-consent in place ends the one-off question approved
+                    // under the consent it renews (plan revision 16, R-N1).
+                    Self::end_children_in(
+                        conn,
+                        $crate::repositories::tokens::grant_writes::REVOKE_LIVE_CHILD_GRANTS_SQL,
+                        [stored.id.as_str(), &grant.user_id, &grant.tenant_id],
+                        None,
+                        approval.actor,
+                    )
+                    .await?;
                     row.try_get::<Timestamp, _>("event_at").map_err(store_error)?
                 };
                 Self::record_grant_event_in(
@@ -458,7 +648,9 @@ macro_rules! impl_client_grant_writes {
                 Ok(stored.id)
             }
 
-            /// `revoke_client_grant`: one grant and what rides on it.
+            /// `revoke_client_grant`: one grant and what rides on it. A
+            /// step-up child ends alone: its parent and the client's tokens
+            /// stand.
             async fn revoke_grant_rows(
                 &self,
                 id: &str,
@@ -466,18 +658,60 @@ macro_rules! impl_client_grant_writes {
                 tenant_id: &str,
                 actor: GrantActor,
             ) -> AppResult<bool> {
-                let mut tx = self.pool().begin().await.map_err(|e| {
+                let revoke_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to revoke OAuth client grant: {e}"))
-                })?;
-                let Some(client_id) =
+                };
+                let mut tx = self.pool().begin().await.map_err(revoke_error)?;
+                let Some((client_id, agent_write)) =
                     Self::revoke_grant_in(&mut tx, id, user_id, tenant_id, actor).await?
                 else {
-                    return Ok(false);
+                    let child = sqlx::query(
+                        $crate::repositories::tokens::grant_writes::CONSUME_CHILD_GRANT_SQL,
+                    )
+                    .bind(id)
+                    .bind(user_id)
+                    .bind(tenant_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(revoke_error)?;
+                    let Some(row) = child else {
+                        return Ok(false);
+                    };
+                    // A child of either kind: an agent-write child records no
+                    // step-up.
+                    let (grant, terms) = $crate::repositories::tokens::ended_child_from_row(&row)?;
+                    let ended_at = grant.revoked_at.unwrap_or(grant.granted_at);
+                    let (event, actor, at) = GrantEvent::ending(&grant, actor, ended_at);
+                    let approval = ReceiptApproval::by(actor);
+                    let approval = match &terms {
+                        Some(terms) => approval.stepped_up(terms),
+                        None => approval,
+                    };
+                    Self::record_grant_event_in(&mut tx, &grant, event, approval, at).await?;
+                    tx.commit().await.map_err(revoke_error)?;
+                    return Ok(true);
                 };
-                tx.commit().await.map_err(|e| {
-                    AppError::database(format!("Failed to revoke OAuth client grant: {e}"))
+                // A revoke of a read grant also ends the athlete's standing
+                // policies for the client, so nothing renews the grant behind
+                // the revoke. No policy ever renews an agent-write grant.
+                if !agent_write {
+                sqlx::query(
+                    $crate::repositories::standing_policies::REVOKE_USER_CLIENT_STANDING_POLICIES_SQL,
+                )
+                .bind(tenant_id)
+                .bind(user_id)
+                .bind(&client_id)
+                .bind(Timestamp::now())
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| {
+                    AppError::database(format!(
+                        "Failed to revoke the client's standing policies: {e}"
+                    ))
                 })?;
-                self.revoke_late_refresh_tokens(user_id, tenant_id, &client_id)
+                }
+                tx.commit().await.map_err(revoke_error)?;
+                self.revoke_late_refresh_tokens(user_id, tenant_id, &client_id, agent_write)
                     .await?;
                 Ok(true)
             }
@@ -494,6 +728,7 @@ macro_rules! impl_client_grant_writes {
                 grant: &OAuthClientGrant,
                 approval: &GrantApproval,
             ) -> AppResult<String> {
+                use pierre_core::models::AGENT_WRITE_SCOPE;
                 let replace_error = |e: sqlx::Error| {
                     AppError::database(format!("Failed to replace OAuth client grant: {e}"))
                 };
@@ -516,6 +751,7 @@ macro_rules! impl_client_grant_writes {
                         &grant.user_id,
                         &grant.tenant_id,
                         &grant.client_id,
+                        grant.scope == AGENT_WRITE_SCOPE,
                     )
                     .await?;
                 }
@@ -544,6 +780,9 @@ macro_rules! impl_client_grant_writes {
                     AppError::database(format!("Failed to withdraw OAuth client access: {e}"))
                 };
                 let client = GrantActor::Client;
+                // The parents first: revoking them takes their row locks, so a
+                // step-up holding one ([`Self::store_child_rows`]) commits its
+                // child before the children are read, and is ended with them.
                 let withdrawn = sqlx::query(WITHDRAW_CLIENT_GRANTS_SQL)
                     .bind(user_id)
                     .bind(tenant_id)
@@ -556,6 +795,14 @@ macro_rules! impl_client_grant_writes {
                     let ended_at = grant.revoked_at.unwrap_or(grant.granted_at);
                     Self::end_grant_in(conn, &grant, client, ended_at).await?;
                 }
+                Self::end_children_in(
+                    conn,
+                    $crate::repositories::tokens::grant_writes::REVOKE_CLIENT_CHILD_GRANTS_SQL,
+                    [user_id, tenant_id, client_id],
+                    None,
+                    client,
+                )
+                .await?;
                 if !withdrawn.is_empty() {
                     return Ok(());
                 }
@@ -663,13 +910,34 @@ macro_rules! impl_client_grant_writes {
             ) -> AppResult<()> {
                 use sqlx::Row as _;
                 for row in rows {
-                    let grant = $crate::repositories::tokens::client_grant_from_row(row)?;
                     let ended_at = row.try_get::<Timestamp, _>("event_at").map_err(|e| {
                         AppError::database(format!(
                             "Failed to read oauth_client_grants.event_at: {e}"
                         ))
                     })?;
-                    Self::end_grant_in(conn, &grant, actor, ended_at).await?;
+                    let parent = row
+                        .try_get::<Option<String>, _>("parent_grant_id")
+                        .map_err(|e| {
+                            AppError::database(format!(
+                                "Failed to read oauth_client_grants.parent_grant_id: {e}"
+                            ))
+                        })?;
+                    if parent.is_none() {
+                        let grant = $crate::repositories::tokens::client_grant_from_row(row)?;
+                        Self::end_grant_in(conn, &grant, actor, ended_at).await?;
+                        continue;
+                    }
+                    // A step-up child's ending states its step-up, as every
+                    // other receipt of a child does; an agent-write child
+                    // records none.
+                    let (grant, terms) = $crate::repositories::tokens::ended_child_from_row(row)?;
+                    let (event, actor, at) = GrantEvent::ending(&grant, actor, ended_at);
+                    let approval = ReceiptApproval::by(actor);
+                    let approval = match &terms {
+                        Some(terms) => approval.stepped_up(terms),
+                        None => approval,
+                    };
+                    Self::record_grant_event_in(conn, &grant, event, approval, at).await?;
                 }
                 Ok(())
             }
@@ -704,7 +972,182 @@ macro_rules! impl_client_grant_writes {
                         written += 1;
                     }
                 }
+                let children = sqlx::query(
+                    $crate::repositories::tokens::grant_writes::LIST_EXPIRED_UNENDED_CHILD_GRANTS_SQL,
+                )
+                .bind(now)
+                .fetch_all(&mut *conn)
+                .await
+                .map_err(|e| AppError::database(format!("Failed to list expired step-up grants: {e}")))?;
+                for row in &children {
+                    let (grant, terms) = $crate::repositories::tokens::ended_child_from_row(row)?;
+                    let (event, actor, at) = GrantEvent::ending(&grant, GrantActor::Auto, now);
+                    let approval = ReceiptApproval::by(actor);
+                    let approval = match &terms {
+                        Some(terms) => approval.stepped_up(terms),
+                        None => approval,
+                    };
+                    if Self::record_grant_event_in(conn, &grant, event, approval, at)
+                        .await?
+                    {
+                        written += 1;
+                    }
+                }
                 Ok(written)
+            }
+
+            /// Run `sql`, which revokes child grants and returns them, with
+            /// `binds`, in `conn`'s transaction, and write each child's
+            /// ending caused by `actor`, stating its step-up. The client's
+            /// refresh tokens are not touched: they ride on the parent.
+            async fn end_children_in(
+                conn: &mut <<$row as sqlx::Row>::Database as sqlx::Database>::Connection,
+                sql: &str,
+                binds: [&str; 3],
+                agent_write: Option<bool>,
+                actor: GrantActor,
+            ) -> AppResult<()> {
+                let [first, second, third] = binds;
+                let mut query = sqlx::query(sql).bind(first).bind(second).bind(third);
+                if let Some(agent_write) = agent_write {
+                    query = query.bind(agent_write);
+                }
+                let rows = query
+                    .fetch_all(&mut *conn)
+                    .await
+                    .map_err(|e| {
+                        AppError::database(format!("Failed to revoke a step-up grant: {e}"))
+                    })?;
+                for row in &rows {
+                    let (grant, terms) = $crate::repositories::tokens::ended_child_from_row(row)?;
+                    let ended_at = grant.revoked_at.unwrap_or(grant.granted_at);
+                    let (event, actor, at) = GrantEvent::ending(&grant, actor, ended_at);
+                    let approval = ReceiptApproval::by(actor);
+                    let approval = match &terms {
+                        Some(terms) => approval.stepped_up(terms),
+                        None => approval,
+                    };
+                    Self::record_grant_event_in(conn, &grant, event, approval, at).await?;
+                }
+                Ok(())
+            }
+
+            /// `store_child_grant`: under the live parent the child names,
+            /// revoke its live child and insert this one, with its `step_up`
+            /// receipt, in one transaction. Returns the child's id, or
+            /// `None`, storing nothing, when the parent is no longer a live
+            /// grant of the same user, tenant and client.
+            ///
+            /// The parent is read locked, so a revoke or a withdrawal of it
+            /// racing this write never leaves the child live under an ended
+            /// parent: whichever commits first, the other sees it.
+            async fn store_child_rows(
+                &self,
+                child: &ChildGrant,
+                approval: &GrantApproval,
+            ) -> AppResult<Option<String>> {
+                use $crate::repositories::tokens::grant_reads::find_live_parent_grant_sql;
+                use $crate::repositories::tokens::grant_writes::{
+                    REVOKE_LIVE_CHILD_GRANTS_OF_KIND_SQL,
+                    STORE_CHILD_GRANT_SQL,
+                };
+                use pierre_core::models::AGENT_WRITE_SCOPE;
+                let store_error = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to store a step-up grant: {e}"))
+                };
+                let grant = &child.grant;
+                let terms = &child.terms;
+                let mut tx = self.pool().begin_with($begin).await.map_err(store_error)?;
+                let parent = sqlx::query(find_live_parent_grant_sql!($row_lock))
+                    .bind(&terms.parent_grant_id)
+                    .bind(&grant.user_id)
+                    .bind(&grant.tenant_id)
+                    .bind(&grant.client_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(store_error)?
+                    .map(|row| $crate::repositories::tokens::client_grant_from_row(&row))
+                    .transpose()?;
+                if !parent.is_some_and(|parent| parent.is_live_at(Timestamp::now())) {
+                    return Ok(None);
+                }
+                Self::end_children_in(
+                    &mut tx,
+                    REVOKE_LIVE_CHILD_GRANTS_OF_KIND_SQL,
+                    [terms.parent_grant_id.as_str(), &grant.user_id, &grant.tenant_id],
+                    Some(grant.scope == AGENT_WRITE_SCOPE),
+                    approval.actor,
+                )
+                .await?;
+                let row = sqlx::query(STORE_CHILD_GRANT_SQL)
+                    .bind(&grant.id)
+                    .bind(&grant.user_id)
+                    .bind(&grant.tenant_id)
+                    .bind(&grant.client_id)
+                    .bind(&grant.scope)
+                    .bind(&grant.consent_version)
+                    .bind(&grant.consent_locale)
+                    .bind(&grant.authorization_details)
+                    .bind(grant.expires_at)
+                    .bind(&terms.parent_grant_id)
+                    .bind(terms.auth_time.epoch_seconds())
+                    .bind(&terms.acr)
+                    .bind(terms.host_profile_basis.as_str())
+                    .bind(&terms.host_profile_tier)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(store_error)?;
+                let stored = $crate::repositories::tokens::child_grant_from_row(&row)?;
+                Self::record_grant_event_in(
+                    &mut tx,
+                    &stored.grant,
+                    GrantEvent::StepUp,
+                    ReceiptApproval::from_approval(approval).stepped_up(&stored.terms),
+                    stored.grant.granted_at,
+                )
+                .await?;
+                tx.commit().await.map_err(store_error)?;
+                Ok(Some(stored.grant.id))
+            }
+
+            /// `consume_child_grant`: consume live child `id` and write its
+            /// `consume` receipt, by the client whose read consumed it, in one
+            /// transaction. Returns whether this call consumed it: a second
+            /// call, or a child already ended, consumes nothing.
+            async fn consume_child_rows(
+                &self,
+                id: &str,
+                user_id: &str,
+                tenant_id: &str,
+            ) -> AppResult<bool> {
+                let consume_error = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to consume a step-up grant: {e}"))
+                };
+                let mut tx = self.pool().begin().await.map_err(consume_error)?;
+                let row = sqlx::query(
+                    $crate::repositories::tokens::grant_writes::CONSUME_CHILD_GRANT_SQL,
+                )
+                .bind(id)
+                .bind(user_id)
+                .bind(tenant_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(consume_error)?;
+                let Some(row) = row else {
+                    return Ok(false);
+                };
+                let child = $crate::repositories::tokens::child_grant_from_row(&row)?;
+                let at = child.grant.revoked_at.unwrap_or(child.grant.granted_at);
+                Self::record_grant_event_in(
+                    &mut tx,
+                    &child.grant,
+                    GrantEvent::Consume,
+                    ReceiptApproval::by(GrantActor::Client).stepped_up(&child.terms),
+                    at,
+                )
+                .await?;
+                tx.commit().await.map_err(consume_error)?;
+                Ok(true)
             }
 
             /// The baseline: up to `limit` un-revoked grants with no `issue`
@@ -730,6 +1173,7 @@ macro_rules! impl_client_grant_writes {
                         actor: GrantActor::Auto,
                         standing_policy: None,
                         baseline: true,
+                        step_up: None,
                     };
                     if Self::record_grant_event_in(
                         &mut tx,

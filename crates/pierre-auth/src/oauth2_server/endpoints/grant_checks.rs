@@ -10,10 +10,13 @@ use uuid::Uuid;
 
 use super::details::granted_details;
 use super::OAuth2AuthorizationServer;
-use crate::oauth2_server::authorization_details::ResolvedDetails;
+use crate::dpop::{BEARER_SCHEME, DPOP_SCHEME};
+use crate::oauth2_server::authorization_details::{GrantDocument, AGENT_WRITE_SCOPE};
 use crate::oauth2_server::models::{OAuth2Error, OAuth2RefreshToken};
 use crate::oauth2_server::resource::{token_audience, ResourceServers};
+use crate::oauth2_server::step_up_echo::StepUpEcho;
 use crate::rate_limiting::OAuth2Endpoint;
+use pierre_core::errors::AppError;
 
 /// Whose consent, to which client and in which tenant, a token rides on.
 #[derive(Debug, Clone)]
@@ -28,7 +31,78 @@ pub struct TokenGrant {
     pub scope: String,
 }
 
+/// The `token_type` a token response names: `DPoP` for a token bound to the
+/// key `dpop_jkt` names (RFC 9449 §5), `Bearer` otherwise.
+pub(super) const fn token_type(dpop_jkt: Option<&str>) -> &'static str {
+    if dpop_jkt.is_some() {
+        DPOP_SCHEME
+    } else {
+        BEARER_SCHEME
+    }
+}
+
+/// Whether a grant bound to `bound` may mint for a request whose verified
+/// proof was signed by `presented`: always for an unbound grant, and only with
+/// a proof by the bound key otherwise.
+fn dpop_binding_holds(bound: Option<&str>, presented: Option<&str>) -> Result<(), OAuth2Error> {
+    match (bound, presented) {
+        (None, _) => Ok(()),
+        (Some(_), None) => Err(OAuth2Error::invalid_dpop_proof(
+            "This grant is bound to a DPoP key; a DPoP proof signed by it is required",
+        )),
+        (Some(bound), Some(presented)) if bound == presented => Ok(()),
+        (Some(_), Some(_)) => Err(OAuth2Error::invalid_dpop_proof(
+            "The DPoP proof is not signed by the key this grant is bound to",
+        )),
+    }
+}
+
+/// Refuse to rotate a refresh family bound to a `DPoP` key without a proof by
+/// that key (RFC 9449 §5). `grant` is the presented token's row, read before
+/// rotation; `None` (unknown or revoked) is left to the rotation to refuse.
+///
+/// # Errors
+/// `invalid_dpop_proof` when the proof is missing or signed by another key.
+pub(super) fn require_refresh_dpop_binding(
+    grant: Option<&OAuth2RefreshToken>,
+    dpop_jkt: Option<&str>,
+) -> Result<(), OAuth2Error> {
+    let bound = grant.and_then(|grant| grant.dpop_jkt.as_deref());
+    dpop_binding_holds(bound, dpop_jkt).inspect_err(|_| {
+        warn!("Refresh refused: the family is DPoP-bound and the proof is missing or mismatched");
+    })
+}
+
 impl OAuth2AuthorizationServer {
+    /// Refuse to redeem a code bound to a `DPoP` key (RFC 9449 §10) without a
+    /// proof by that key, before the code is spent: the client holding the
+    /// key can still redeem it. A code that no longer matches (spent,
+    /// expired, another client's) is left to the exchange to refuse.
+    ///
+    /// # Errors
+    /// `invalid_dpop_proof` when the proof is missing or signed by another
+    /// key; `server_error` when the code cannot be read.
+    pub(super) async fn require_code_dpop_binding(
+        &self,
+        code: &str,
+        client_id: &str,
+        redirect_uri: &str,
+        dpop_jkt: Option<&str>,
+    ) -> Result<(), OAuth2Error> {
+        let live = self
+            .oauth2_server
+            .peek_auth_code(code, client_id, redirect_uri, Timestamp::now())
+            .await
+            .map_err(|e| {
+                error!(client_id, error = %e, "Could not read the authorization code's DPoP binding");
+                OAuth2Error::server_error("Failed to read the authorization code")
+            })?;
+        let bound = live.as_ref().and_then(|live| live.dpop_jkt.as_deref());
+        dpop_binding_holds(bound, dpop_jkt).inspect_err(|_| {
+            warn!(client_id, "Code exchange refused: the code is DPoP-bound and the proof is missing or mismatched");
+        })
+    }
+
     /// The audience of a token minted from a grant bound to `granted`, when
     /// the request names `requested`: [`token_audience`] over the platform's
     /// MCP and A2A identifiers and the satellites'.
@@ -42,11 +116,17 @@ impl OAuth2AuthorizationServer {
     ) -> Result<Option<String>, OAuth2Error> {
         let platform: Vec<&str> = self.resources.iter().map(String::as_str).collect();
         let a2a: Vec<&str> = self.a2a_resources.iter().map(String::as_str).collect();
+        let agent_write: Vec<&str> = self
+            .agent_write_resources
+            .iter()
+            .map(String::as_str)
+            .collect();
         let satellites: Vec<&str> = self.satellites.iter().map(String::as_str).collect();
         token_audience(
             &ResourceServers {
                 platform: &platform,
                 a2a: &a2a,
+                agent_write: &agent_write,
                 satellites: &satellites,
             },
             requested,
@@ -132,7 +212,7 @@ impl OAuth2AuthorizationServer {
         &self,
         presented: &str,
         requested: Option<&str>,
-    ) -> Result<(Option<OAuth2RefreshToken>, Option<ResolvedDetails>), OAuth2Error> {
+    ) -> Result<(Option<OAuth2RefreshToken>, Option<GrantDocument>), OAuth2Error> {
         let grant = self
             .oauth2_server
             .get_refresh_token_by_value(presented)
@@ -186,7 +266,7 @@ impl OAuth2AuthorizationServer {
         tenant_id: &str,
         client_id: &str,
         client_grant_id: Option<&str>,
-    ) -> Result<Option<ResolvedDetails>, OAuth2Error> {
+    ) -> Result<Option<GrantDocument>, OAuth2Error> {
         let Some(client_grant_id) = client_grant_id else {
             return Ok(None);
         };
@@ -207,6 +287,43 @@ impl OAuth2AuthorizationServer {
         Err(OAuth2Error::invalid_grant(
             "The athlete's consent to this application was revoked or has expired; authorize it again",
         ))
+    }
+
+    /// The live step-up child of grant `client_grant_id`, as the token
+    /// response states it; `None` for a token naming no grant, or a grant
+    /// with no live child. A child past its expiry is not live, consumed or
+    /// not, as introspection and the resource server read it.
+    ///
+    /// # Errors
+    /// `server_error` when the children, or the child's details, cannot be
+    /// read.
+    pub(super) async fn step_up_echo(
+        &self,
+        user_id: Uuid,
+        tenant_id: &str,
+        client_grant_id: Option<&str>,
+    ) -> Result<Option<StepUpEcho>, OAuth2Error> {
+        let Some(parent) = client_grant_id else {
+            return Ok(None);
+        };
+        let failed = |e: AppError| {
+            error!(%user_id, client_grant_id = parent, error = %e, "Could not read a grant's step-up child");
+            OAuth2Error::server_error("Failed to read the consent grant")
+        };
+        let now = Timestamp::now();
+        self.oauth2_server
+            .list_live_child_grants(&user_id.to_string(), tenant_id)
+            .await
+            .map_err(failed)?
+            .iter()
+            .find(|child| {
+                child.terms.parent_grant_id == parent
+                    && child.grant.scope != AGENT_WRITE_SCOPE
+                    && child.grant.is_live_at(now)
+            })
+            .map(StepUpEcho::of_child)
+            .transpose()
+            .map_err(failed)
     }
 
     /// Count a refresh in its user's window, before the token is rotated away.

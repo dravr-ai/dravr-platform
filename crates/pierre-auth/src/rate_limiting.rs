@@ -24,8 +24,11 @@ use crate::config::rate_limit::RateLimitConfig;
 use pierre_core::constants::oauth_rate_limiting::{
     INVITE_PREVIEW_ATTEMPTS, KNOWN_DEVICE_FAILURES, SIGNUP_CODE_ATTEMPTS,
 };
-use pierre_core::models::{A2AClient, JwtMonthlyUsage, User, WindowUsage};
+use pierre_core::errors::AppResult;
+use pierre_core::models::{A2AClient, JwtMonthlyUsage, JwtUsage, User, WindowUsage};
 use pierre_database::repositories::analytics::next_utc_month_start;
+use pierre_database::repositories::UsageRepository;
+use uuid::Uuid;
 
 /// What a principal may still spend in its current rate-limit window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +143,51 @@ pub fn calculate_grant_budget(
         usage,
         now,
     )
+}
+
+/// Admit one request to propose records under agent-write grant
+/// `client_grant_id`, of its `requests_per_hour` over the sliding hour.
+///
+/// The one meter of both agent-write bindings: the endpoint's (binding A,
+/// `endpoint` `http:agent_write`) and an MCP package write child's (binding
+/// B, `mcp:propose_health_records`), so an app meets the same budget on
+/// either. The request is counted as it is admitted, in one step
+/// ([`UsageRepository::admit_grant_request`]), so requests arriving
+/// together cannot all take the hour's last one. Returns the hour as it
+/// stood before this request: the request was refused, and nothing counted,
+/// when that budget [`is_exceeded`](RequestBudget::is_exceeded).
+///
+/// # Errors
+///
+/// A database error when the hour cannot be read or the request cannot be
+/// counted. Every caller refuses the request on it: a request is never
+/// admitted uncounted.
+pub async fn admit_agent_write_request(
+    usage: &dyn UsageRepository,
+    user_id: Uuid,
+    client_grant_id: &str,
+    endpoint: &str,
+    requests_per_hour: u32,
+    now: Timestamp,
+) -> AppResult<RequestBudget> {
+    let request = JwtUsage {
+        id: None,
+        user_id,
+        timestamp: now,
+        endpoint: endpoint.to_owned(),
+        method: "AGENT_WRITE".to_owned(),
+        status_code: 200,
+        response_time_ms: None,
+        request_size_bytes: None,
+        response_size_bytes: None,
+        ip_address: None,
+        user_agent: None,
+        client_grant_id: Some(client_grant_id.to_owned()),
+    };
+    let window = usage
+        .admit_grant_request(&request, requests_per_hour, grant_window_start(now))
+        .await?;
+    Ok(calculate_grant_budget(requests_per_hour, &window, now))
 }
 
 /// The first instant an API key's sliding window covers at `now`: its calls

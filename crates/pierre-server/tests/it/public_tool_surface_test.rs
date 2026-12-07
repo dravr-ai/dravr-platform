@@ -16,7 +16,7 @@
 //! without the change it pins.
 
 use crate::common;
-use crate::tier_consent_test::allow_outside_memory;
+use crate::tier_consent_test::allow_memory_to_ai;
 use pierre_core::constants::oauth_providers::NoticeKind;
 
 use std::collections::BTreeSet;
@@ -193,6 +193,21 @@ async fn seed_parq(res: &ServerContext, who: &Athlete) {
     assert_eq!(raised, 2);
 }
 
+/// The athlete gives their health records' AI use (`sensitive_t2`): Dravr's
+/// own agent then reads their PAR-Q facts (JF 2026-11-25, carnet#1544).
+async fn allow_health_records(res: &ServerContext, who: &Athlete) {
+    grant_consent(
+        &res.common.repos,
+        who.tenant.as_uuid(),
+        who.id,
+        SENSITIVE_T2,
+        NoticeKind::AiConsent,
+        "Health records",
+    )
+    .await
+    .unwrap();
+}
+
 fn assert_no_medical_fact(answer: &Value) {
     let text = answer.to_string();
     for leak in ["heart_condition", "medication", "parq_yes"] {
@@ -204,7 +219,7 @@ fn assert_no_medical_fact(answer: &Value) {
 async fn recall_over_mcp_never_returns_a_medical_fact() {
     let res = common::create_test_server_resources().await.unwrap();
     let who = athlete(&res).await;
-    allow_outside_memory(&res.common.repos, who.tenant.as_uuid(), who.id).await;
+    allow_memory_to_ai(&res.common.repos, who.tenant.as_uuid(), who.id).await;
     seed_parq(&res, &who).await;
     let app = ProviderToolRouter::build_http_app(&res);
     let authorization = grant(&res, &who);
@@ -224,7 +239,12 @@ async fn recall_over_mcp_never_returns_a_medical_fact() {
         assert_no_medical_fact(&answer);
     }
 
-    // The first-party path still reads them, or this would pass on an empty row.
+    // Dravr's own agent reads them only under sensitive_t2 (JF 2026-11-25).
+    let withheld = in_app(&res, &who, "recall_user_memory", json!({})).await;
+    assert_no_medical_fact(withheld.result.as_ref().unwrap());
+
+    // With it the first-party path reads them, or this would pass on an empty row.
+    allow_health_records(&res, &who).await;
     let own = in_app(&res, &who, "recall_user_memory", json!({})).await;
     assert!(own.success, "{own:?}");
     let body = own.result.unwrap().to_string();
@@ -236,7 +256,7 @@ async fn recall_over_mcp_never_returns_a_medical_fact() {
 async fn export_dossier_over_mcp_has_no_medical_bucket() {
     let res = common::create_test_server_resources().await.unwrap();
     let who = athlete(&res).await;
-    allow_outside_memory(&res.common.repos, who.tenant.as_uuid(), who.id).await;
+    allow_memory_to_ai(&res.common.repos, who.tenant.as_uuid(), who.id).await;
     seed_parq(&res, &who).await;
     let app = ProviderToolRouter::build_http_app(&res);
 
@@ -256,6 +276,10 @@ async fn export_dossier_over_mcp_has_no_medical_bucket() {
     );
     assert_no_medical_fact(&answer);
 
+    let withheld = in_app(&res, &who, "export_dossier", json!({})).await;
+    assert_no_medical_fact(withheld.result.as_ref().unwrap());
+
+    allow_health_records(&res, &who).await;
     let own = in_app(&res, &who, "export_dossier", json!({})).await;
     assert!(own.success, "{own:?}");
     let body = own.result.unwrap();
@@ -285,7 +309,7 @@ async fn every_external_read_of_the_fact_lists_leaves_medical_rows_out() {
                     who.id,
                     ai_scope::readable_policy(),
                     &ai_scope::admit_derived,
-                    &ai_scope::admit_memory,
+                    &ai_scope::admit_memory_by_stamp,
                 )
                 .await
                 .unwrap()
@@ -411,8 +435,10 @@ async fn the_first_party_tools_are_neither_listed_nor_run_over_mcp() {
 
     let names = listed(&app, &authorization).await;
     assert!(names.contains("verify_claim"), "D14 keeps it: {names:?}");
-    assert!(names.contains("recall_user_memory"), "{names:?}");
-    assert!(names.contains("export_dossier"), "{names:?}");
+    // Every call of these reads T3, which never goes to an outside client:
+    // the tier gate would refuse each, so they are not offered (carnet#1544).
+    assert!(!names.contains("recall_user_memory"), "{names:?}");
+    assert!(!names.contains("export_dossier"), "{names:?}");
     for hidden in HIDDEN_TOOLS {
         assert!(!names.contains(hidden), "{hidden} is listed");
         let refused = mcp_call(&app, &authorization, hidden, json!({})).await;
@@ -513,10 +539,18 @@ async fn a_global_admins_list_follows_the_grant_on_mcp() {
         with_key.iter().any(|name| name.starts_with("admin_")),
         "{with_key:?}"
     );
+    // Every call of these reads T3, which no outside client is served,
+    // an admin's key included (carnet#1544): the rest are listed to it.
+    let read_t3 = [
+        "remember_fact",
+        "forget_playbook",
+        "list_coaching_playbooks",
+    ];
     for hidden in HIDDEN_TOOLS {
-        assert!(
+        assert_eq!(
             with_key.contains(hidden),
-            "{hidden} is listed to an admin's key"
+            !read_t3.contains(&hidden),
+            "{hidden}: listed to an admin's key exactly when some call of it reads below T3"
         );
     }
     assert!(!with_key.contains("publish_training_plan"), "{with_key:?}");
@@ -708,7 +742,7 @@ async fn a_deep_upload_history_reads_its_rows_over_mcp() {
 async fn an_mcp_client_is_refused_every_kind_of_health_record() {
     let res = common::create_test_server_resources().await.unwrap();
     let who = athlete(&res).await;
-    allow_outside_memory(&res.common.repos, who.tenant.as_uuid(), who.id).await;
+    allow_memory_to_ai(&res.common.repos, who.tenant.as_uuid(), who.id).await;
     grant_consent(
         &res.common.repos,
         who.tenant.as_uuid(),

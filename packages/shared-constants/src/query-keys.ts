@@ -89,6 +89,14 @@ export const QUERY_KEYS = {
     documents: () => ['health-records', 'documents'] as const,
   },
 
+  // ==================== AGENT PROPOSALS ====================
+  agentProposals: {
+    /** Every key below; invalidated after any decision, since each moves records between states. */
+    all: ['agent-proposals'] as const,
+    /** The proposed records in one state. */
+    list: (state: string) => ['agent-proposals', state] as const,
+  },
+
   // ==================== DATA ACCESS REQUESTS ====================
   dataAccessRequests: {
     /** Every key below; invalidated after any write, since a step moves a request's state and letter. */
@@ -116,6 +124,8 @@ export const QUERY_KEYS = {
     connectedAppReceipts: (grantId: string) => ['oauth', 'connected-apps', grantId, 'receipts'] as const,
     /** Every receipt of the athlete's grants (`GET /api/me/oauth-grant-receipts`), one page. */
     grantReceipts: (limit: number, offset: number) => ['oauth', 'grant-receipts', limit, offset] as const,
+    /** Every page of [`grantReceipts`], reread after a revoke writes its receipt. */
+    allGrantReceipts: () => ['oauth', 'grant-receipts'] as const,
     /** The athlete's standing policies (`GET /api/me/oauth-standing-policies`), reread after a removal. */
     standingPolicies: () => ['oauth', 'standing-policies'] as const,
   },
@@ -132,6 +142,8 @@ export const QUERY_KEYS = {
     status: () => ['providers-status'] as const,
     /** The account's answer to one consent to AI use (`GET …/ai-consent`). */
     aiConsent: (provider: string) => ['providers-ai-consent', provider] as const,
+    /** The one-time question about the agent's tier consents (`GET /api/consents/agent-prompt`). */
+    agentConsentPrompt: () => ['agent-consent-prompt'] as const,
   },
 
   // ==================== HOME ====================

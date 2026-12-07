@@ -405,7 +405,6 @@ pub(crate) async fn scope_history(
     let thread = derived_content::thread_policy(
         ctx.tool_runtime.as_ref(),
         &input.conversation_tenant_id,
-        parse_uuid(&input.user_id)?,
         &input.conversation_id,
     )
     .await?;

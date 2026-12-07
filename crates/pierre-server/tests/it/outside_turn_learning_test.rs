@@ -75,6 +75,7 @@ fn outside_callers() -> Vec<Outside> {
                 kind: CredentialKind::OAuthGrant,
                 client_id: Some("a2a-agent".to_owned()),
                 binding: None,
+                package_grant_id: None,
             },
             message: "My resting heart rate is 44 and I ride to work every day.",
         },
@@ -85,6 +86,7 @@ fn outside_callers() -> Vec<Outside> {
                 kind: CredentialKind::ApiKey,
                 client_id: None,
                 binding: None,
+                package_grant_id: None,
             },
             message: "My resting heart rate is 47 and I swim on Tuesday mornings.",
         },
@@ -98,6 +100,7 @@ fn outside_callers() -> Vec<Outside> {
                 kind: CredentialKind::OAuthGrant,
                 client_id: Some("third-party-app".to_owned()),
                 binding: None,
+                package_grant_id: None,
             },
             message: "My resting heart rate is 49 and I climb on Thursday evenings.",
         },
@@ -269,6 +272,7 @@ async fn an_outside_turn_extracts_no_fact_and_captures_no_advice() {
             kind: CredentialKind::FirstPartySession,
             client_id: None,
             binding: None,
+            package_grant_id: None,
         }),
     )
     .await;

@@ -416,6 +416,7 @@ async fn an_admin_tool_call_mcp_refuses_before_the_executor_is_one_refused_row()
         kind: CredentialKind::ApiKey,
         client_id: None,
         binding: None,
+        package_grant_id: None,
     };
     let refused = CALLER_CREDENTIAL
         .scope(

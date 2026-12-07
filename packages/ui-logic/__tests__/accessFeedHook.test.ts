@@ -98,7 +98,7 @@ describe('createConnectedAppsHook', () => {
 describe('createRevokeConnectedAppsHook', () => {
   beforeEach(() => revokeConnectedApp.mockReset());
 
-  it('revokes every grant it is given and rereads the Connected-apps list and the feed', async () => {
+  it('revokes every grant it is given and rereads the Connected-apps list, the feed, the policies it ended and the consent history', async () => {
     revokeConnectedApp.mockResolvedValue(undefined);
     const { invalidate, wrapper } = setup();
     const { result } = renderHook(() => useRevokeConnectedApps(), { wrapper });
@@ -109,10 +109,12 @@ describe('createRevokeConnectedAppsHook', () => {
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       ['oauth', 'connected-apps'],
       ['access-feed'],
+      ['oauth', 'standing-policies'],
+      ['oauth', 'grant-receipts'],
     ]);
   });
 
-  it('rereads both after a refused revoke too, since part of it may have gone through', async () => {
+  it('rereads all four after a refused revoke too, since part of it may have gone through', async () => {
     revokeConnectedApp.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('refused'));
     const { invalidate, wrapper } = setup();
     const { result } = renderHook(() => useRevokeConnectedApps(), { wrapper });
@@ -120,7 +122,7 @@ describe('createRevokeConnectedAppsHook', () => {
     act(() => result.current.mutate(['g1', 'g2']));
 
     await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledTimes(4);
   });
 });
 
@@ -134,6 +136,17 @@ describe('groupAccessFeedApps', () => {
     expect(groups).toHaveLength(1);
     expect(groups[0]).toMatchObject({ kind: 'app', name: 'Claude', host: 'claude.ai', revokeGrantIds: ['g1', 'g2'] });
     expect(groups[0].reads.map((r) => r.tool)).toEqual(['get_activities', 'get_athlete']);
+  });
+
+  it('carries a Connected app\'s live one-off look, and only for its OAuth grant reads', () => {
+    const stepUp = { id: 'child', expires_at: null, streams: ['labs.summary'], host_profile_basis: 'declared_request' as const };
+    const grants = [grant('g1', 'client-claude'), { ...grant('g2', 'client-claude', 'fitness:write'), step_up: stepUp }];
+    const [app] = groupAccessFeedApps([read()], grants);
+    expect(app.stepUp).toEqual(stepUp);
+    const [key] = groupAccessFeedApps([read({ credential: 'api_key' })], grants);
+    expect(key.stepUp).toBeNull();
+    const [none] = groupAccessFeedApps([read()], [grant('g1', 'client-claude')]);
+    expect(none.stepUp).toBeNull();
   });
 
   it('keeps clients apart, in the order of their newest read', () => {

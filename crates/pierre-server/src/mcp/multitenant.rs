@@ -53,15 +53,16 @@ use crate::routes::request_transport::declare_request_transport;
 use crate::routes::routines;
 #[cfg(feature = "client-messaging")]
 use crate::routes::user_routines::UserRoutinesRoutes;
+use crate::routes::{
+    agent_proposals, agent_write, calendar_preference::CalendarPreferenceRoutes,
+    check_in::CheckInRoutes, coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes,
+    onboarding::OnboardingRoutes, session_landings::internal_landing_routes, viz::VizRoutes,
+    whats_new::WhatsNewRoutes,
+};
 #[cfg(feature = "client-settings")]
 use crate::routes::{
     athlete_gear, athlete_home, device_health, health_records, imports,
     user_profile::routes as user_profile_routes,
-};
-use crate::routes::{
-    calendar_preference::CalendarPreferenceRoutes, check_in::CheckInRoutes,
-    coach_access::CoachAccessRoutes, coach_replies::CoachReplyRoutes, onboarding::OnboardingRoutes,
-    session_landings::internal_landing_routes, viz::VizRoutes, whats_new::WhatsNewRoutes,
 };
 use crate::services::settings_freshness::{settings_freshness_middleware, SettingsFreshness};
 #[cfg(feature = "client-messaging")]
@@ -628,6 +629,7 @@ impl ProviderToolRouter {
                 database: resources.agent.database.clone(),
                 oauth2_server: resources.common.repos.oauth2_server.clone(),
                 standing_policies: resources.common.repos.oauth_standing_policies.clone(),
+                host_profile_claims: resources.common.repos.host_profile_claims.clone(),
                 tenants: resources.common.repos.tenants.clone(),
                 users: resources.common.repos.users.clone(),
                 auth_manager: resources.auth.auth_manager.clone(),
@@ -637,6 +639,7 @@ impl ProviderToolRouter {
                 // OAuth2ServerConfig so the leaf crate has no pierre-server import.
                 config: Arc::new(resources.common.config.oauth2_server.clone()),
                 rate_limiter: resources.auth.oauth2_rate_limiter.clone(),
+                dpop_proofs: resources.auth.dpop_proofs.clone(),
                 refresh_token_expiry_days: resources.common.config.auth.refresh_token_expiry_days,
                 session_cookie_max_age_secs: resources.common.config.session_cookie.max_age_secs,
                 csrf_manager: resources.auth.csrf_manager.clone(),
@@ -695,6 +698,12 @@ impl ProviderToolRouter {
             .merge(imports::internal_import_routes(resources).with_state(Arc::clone(resources)))
             .merge(device_health::device_health_routes().with_state(Arc::clone(resources)))
             .merge(user_profile_routes().with_state(Arc::clone(resources)));
+
+        // Binding A's agent-write endpoint (owl PDPP §5.3): an outside
+        // client's proposals, admitted by its own door, never a session's.
+        let app = app
+            .merge(agent_write::agent_write_routes().with_state(Arc::clone(resources)))
+            .merge(agent_proposals::agent_proposal_routes().with_state(Arc::clone(resources)));
 
         // Webhook routes for provider-pushed health data (WHOOP, Garmin, Oura)
         #[cfg(feature = "health-sync")]

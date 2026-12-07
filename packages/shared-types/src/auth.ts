@@ -783,6 +783,26 @@ export interface AiConsentStateResponse {
   ai_consent: boolean | null;
 }
 
+/**
+ * `GET` and `POST /api/consents/agent-prompt`: the one-time question asking
+ * the athlete to let Dravr's own agent read its memory and their notes
+ * (`sensitive_t3`, `memory`) and their health records (`sensitive_t2`,
+ * `medical`). `due` while not yet answered and one of them is not given
+ * (carnet#1544).
+ */
+export interface AgentConsentPromptState {
+  due: boolean;
+  memory: boolean;
+  medical: boolean;
+}
+
+/**
+ * The athlete's answer: give each ticked consent (one left unticked is not
+ * withdrawn), or dismiss, which gives neither. Either way it is not asked
+ * again.
+ */
+export type AgentConsentPromptAnswer = { memory: boolean; medical: boolean } | { dismissed: true };
+
 /** OAuth app credentials (user-provided) */
 export interface OAuthApp {
   provider: string;
@@ -841,7 +861,35 @@ export interface OAuthGrant {
   max_tier: 'T0' | 'T1' | 'T2' | 'T3' | null;
   /** When the grant stops admitting a token (RFC 3339); `null` never expires. A past value is an expired grant. */
   expires_at: string | null;
+  /**
+   * The grant's live one-off T2 question (a step-up child): listed under its app and revocable on its
+   * own, by its own id; `null` when it has none. Absent from a server that predates it.
+   */
+  step_up?: OAuthGrantStepUp | null;
+  /**
+   * Whether the app may propose records for the athlete to review: an agent-write grant, or one
+   * holding a live write child. Absent from a server that predates it.
+   */
+  agent_write?: boolean;
 }
+
+/** A connected app's live one-off T2 question, approved after a fresh sign-in on Dravr's page. */
+export interface OAuthGrantStepUp {
+  /** The child grant's id — pass to the revoke endpoint to end it alone. */
+  id: string;
+  /** When it ends (RFC 3339). */
+  expires_at: string | null;
+  /**
+   * How the app satisfied Host Profile T2: its published metadata (`declared_cimd`), only its own
+   * requests (`declared_request`), or Dravr's assessment. Absent from a server that predates it.
+   */
+  host_profile_basis?: OAuthHostProfileBasis;
+  /** The streams the athlete left ticked on the step-up screen (`labs.summary`): all it reads. Absent from a server that predates it. */
+  streams?: string[];
+}
+
+/** How an app satisfied Host Profile T2 for a one-off question (owl §6.2). */
+export type OAuthHostProfileBasis = 'declared_cimd' | 'declared_request' | 'assessed';
 
 /**
  * One of the athlete's standing policies (`GET /api/me/oauth-standing-policies`):
@@ -864,8 +912,12 @@ export interface OAuthStandingPolicy {
   created_at: string;
 }
 
-/** What happened to a grant: given (or re-consented to), ended early, or reached its expiry. */
-export type OAuthGrantEventKind = 'issue' | 'revoke' | 'expire';
+/**
+ * What happened to a grant: given (or re-consented to), ended early, reached its expiry, used by the one
+ * call a single-use grant allows (`consume`), or approved as a one-off question after a fresh sign-in
+ * (`step_up`).
+ */
+export type OAuthGrantEventKind = 'issue' | 'revoke' | 'expire' | 'consume' | 'step_up';
 
 /** Who caused a grant event: the athlete, the client (RFC 7009, its owner deleting it), or Dravr itself (a standing policy, a sweep). */
 export type OAuthGrantActor = 'user' | 'client' | 'auto';
@@ -886,6 +938,12 @@ export interface OAuthGrantReceipt {
   at: string;
   /** The receipt payload, as signed. */
   payload: Record<string, unknown>;
+  /**
+   * The name the receipt's client registered, read when listed, so a revoked
+   * app's history still names it; `null` when it registered none or is deleted.
+   * Not part of what was signed.
+   */
+  client_name?: string | null;
   /** Hex SHA-256 of the stored payload bytes: the athlete's record_log entry names it. */
   payload_sha256: string;
   /** The compact JWS over the payload; `null` until it is signed. */

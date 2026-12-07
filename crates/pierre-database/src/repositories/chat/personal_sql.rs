@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use crate::repositories::activity_conversations::opened_from_activity_thread;
 use crate::repositories::user_onboarding::personal_conversation;
 
 /// No messaging session but a direct message's writes into the
@@ -23,10 +24,13 @@ macro_rules! written_by_no_room {
 }
 
 /// The newest active conversation that is the user's alone in a tenant and
-/// about no single activity — the thread a personal one is adopted from. The
-/// predicate addresses `chat_conversations` unaliased, so it runs in a
-/// subquery of its own and the outer read projects the usual columns. `$1` is
-/// the user id as text, `$2` the tenant.
+/// about no single activity — the thread a personal one is adopted from. A
+/// thread an activity's view opened never is: its mark says so once its
+/// activity's link is gone, and a live link says so when its writer left no
+/// mark (`opened_from_activity_thread!`, carnet#769). The predicate
+/// addresses `chat_conversations` unaliased, so it runs in a subquery of its
+/// own and the outer read projects the usual columns. `$1` is the user id as
+/// text, `$2` the tenant.
 pub(crate) const LATEST_PERSONAL_CONVERSATION_SQL: &str = concat!(
     "SELECT ",
     conversation_columns!(),
@@ -37,9 +41,9 @@ pub(crate) const LATEST_PERSONAL_CONVERSATION_SQL: &str = concat!(
     personal_conversation!(),
     " AND tenant_id = $2 AND archived_at IS NULL AND ",
     written_by_no_room!(),
-    " AND NOT EXISTS (SELECT 1 FROM activity_conversations l \
-         WHERE l.conversation_id = chat_conversations.id) \
-       ORDER BY updated_at DESC \
+    " AND NOT ",
+    opened_from_activity_thread!("chat_conversations"),
+    " ORDER BY updated_at DESC \
        LIMIT 1 \
      )"
 );

@@ -33,7 +33,8 @@ use pierre_core::errors::{AppError, AppResult};
 use pierre_core::http_client::api_inner_client;
 use pierre_core::models::normalize_email;
 use ring::rand::{SecureRandom, SystemRandom};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 use tracing::debug;
 
 use crate::config::GoogleSignInConfig;
@@ -60,6 +61,20 @@ const GOOGLE_CALLBACK_PATH: &str = "/oauth2/login/google/callback";
 
 /// Random bytes behind each `state` and `nonce`.
 const RANDOM_TOKEN_BYTES: usize = 32;
+
+/// The `claims` request (OIDC Core §5.5) asking Google to put `auth_time` in
+/// the ID token: when the athlete last authenticated to Google.
+///
+/// Google documents neither `max_age` nor `prompt=login` and says it does
+/// not support re-authentication requests; it names `auth_time` when asked
+/// this way and the client's "Session age claims" setting is on (Sign in with
+/// Google security bundle). A sign-in that must be fresh therefore reads the
+/// claim and refuses a token without one.
+const AUTH_TIME_CLAIMS_REQUEST: &str = r#"{"id_token":{"auth_time":{"essential":true}}}"#;
+
+/// How far ahead of this server's clock Google's `auth_time` may be and
+/// still be read, as now: the decoder's own leeway on `exp`.
+const AUTH_TIME_LEEWAY_SECS: i64 = 60;
 
 /// The redirect URI Google returns to for an issuer, the one to register on
 /// the Google client. A trailing `/` on the issuer is not doubled.
@@ -101,6 +116,23 @@ pub struct GoogleIdentity {
     pub email: String,
     /// The account's display name, when it shares one
     pub name: Option<String>,
+    /// When Google last authenticated the account (`auth_time`, Unix
+    /// seconds), when the token says; Google says only when asked
+    /// ([`GoogleOidcClient::begin_with_auth_time`])
+    pub auth_time: Option<i64>,
+}
+
+impl GoogleIdentity {
+    /// When Google authenticated the account, as of `now` (Unix seconds):
+    /// the token's `auth_time`, a time slightly ahead of `now` read as `now`;
+    /// `None` when the token names none, or one further ahead than clock
+    /// skew explains.
+    #[must_use]
+    pub fn authenticated_at(&self, now: i64) -> Option<i64> {
+        self.auth_time
+            .filter(|at| *at <= now.saturating_add(AUTH_TIME_LEEWAY_SECS))
+            .map(|at| at.min(now))
+    }
 }
 
 /// The ID token claims the sign-in reads. `iss`, `aud` and `exp` are checked
@@ -118,6 +150,19 @@ struct GoogleIdTokenClaims {
     azp: Option<String>,
     #[serde(default)]
     name: Option<String>,
+    /// Read leniently: any value but an integer reads as none, so an
+    /// ordinary sign-in never fails on a claim it does not need, and a
+    /// fresh-sign-in request is refused for want of it.
+    #[serde(default, deserialize_with = "lenient_epoch_seconds")]
+    auth_time: Option<i64>,
+}
+
+/// An integer claim as Unix seconds; any other JSON value as `None`.
+fn lenient_epoch_seconds<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Value::deserialize(deserializer)?.as_i64())
 }
 
 /// What Google's token endpoint answers; only the fields the sign-in reads.
@@ -158,10 +203,27 @@ impl GoogleOidcClient {
     ///
     /// Returns an internal error when the system random source fails.
     pub fn begin(&self, redirect_uri: &str) -> AppResult<GoogleSignInStart> {
+        self.start(redirect_uri, None)
+    }
+
+    /// [`Self::begin`] for a sign-in that must be fresh (a step-up): it also
+    /// asks Google for the account's `auth_time` with a `claims` request,
+    /// which the callback reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error when the system random source fails.
+    pub fn begin_with_auth_time(&self, redirect_uri: &str) -> AppResult<GoogleSignInStart> {
+        self.start(redirect_uri, Some(AUTH_TIME_CLAIMS_REQUEST))
+    }
+
+    /// The sign-in [`Self::begin`] and [`Self::begin_with_auth_time`] make,
+    /// naming `claims` (OIDC Core §5.5) when given.
+    fn start(&self, redirect_uri: &str, claims: Option<&str>) -> AppResult<GoogleSignInStart> {
         let state = random_token()?;
         let nonce = random_token()?;
         let pkce = PkceParams::generate();
-        let query = [
+        let mut params = vec![
             ("response_type", "code"),
             ("client_id", self.config.client_id.as_str()),
             ("redirect_uri", redirect_uri),
@@ -171,11 +233,15 @@ impl GoogleOidcClient {
             ("code_challenge", pkce.code_challenge.as_str()),
             ("code_challenge_method", pkce.code_challenge_method.as_str()),
             ("prompt", "select_account"),
-        ]
-        .iter()
-        .map(|(name, value)| format!("{name}={}", urlencoding::encode(value)))
-        .collect::<Vec<_>>()
-        .join("&");
+        ];
+        if let Some(claims) = claims {
+            params.push(("claims", claims));
+        }
+        let query = params
+            .iter()
+            .map(|(name, value)| format!("{name}={}", urlencoding::encode(value)))
+            .collect::<Vec<_>>()
+            .join("&");
         let authorization_url = format!("{}?{query}", self.config.authorization_endpoint);
         Ok(GoogleSignInStart {
             state,
@@ -302,6 +368,7 @@ impl GoogleOidcClient {
             subject: claims.sub,
             email,
             name: claims.name.filter(|name| !name.trim().is_empty()),
+            auth_time: claims.auth_time,
         })
     }
 }
@@ -319,4 +386,69 @@ fn random_token() -> AppResult<String> {
         .fill(&mut bytes)
         .map_err(|_| AppError::internal("System random source failed"))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GoogleIdTokenClaims, GoogleIdentity, AUTH_TIME_LEEWAY_SECS};
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn identity(auth_time: Option<i64>) -> GoogleIdentity {
+        GoogleIdentity {
+            subject: "108000000000000000001".to_owned(),
+            email: "runner@gmail.com".to_owned(),
+            name: None,
+            auth_time,
+        }
+    }
+
+    #[test]
+    fn a_token_naming_no_auth_time_says_nothing_of_when_the_athlete_signed_in() {
+        assert_eq!(identity(None).authenticated_at(NOW), None);
+    }
+
+    #[test]
+    fn the_auth_time_google_names_is_read_as_is_however_old() {
+        let weeks_ago = NOW - 21 * 24 * 3600;
+        assert_eq!(
+            identity(Some(weeks_ago)).authenticated_at(NOW),
+            Some(weeks_ago)
+        );
+        assert_eq!(
+            identity(Some(NOW - 10)).authenticated_at(NOW),
+            Some(NOW - 10)
+        );
+    }
+
+    #[test]
+    fn an_auth_time_within_clock_skew_ahead_reads_as_now_and_further_ahead_as_none() {
+        assert_eq!(
+            identity(Some(NOW + AUTH_TIME_LEEWAY_SECS)).authenticated_at(NOW),
+            Some(NOW)
+        );
+        assert_eq!(
+            identity(Some(NOW + AUTH_TIME_LEEWAY_SECS + 1)).authenticated_at(NOW),
+            None
+        );
+    }
+
+    fn claims_with(auth_time: &str) -> Result<GoogleIdTokenClaims, serde_json::Error> {
+        serde_json::from_str(&format!(
+            r#"{{"sub":"108000000000000000001","auth_time":{auth_time}}}"#
+        ))
+    }
+
+    #[test]
+    fn an_auth_time_that_is_not_an_integer_reads_as_none_and_never_fails_the_token() {
+        for malformed in [r#""1800000000""#, "1800000000.5", "null", "true", "{}"] {
+            let claims = claims_with(malformed)
+                .unwrap_or_else(|e| panic!("bug: auth_time {malformed} failed the token: {e}"));
+            assert_eq!(claims.auth_time, None, "auth_time {malformed}");
+        }
+        assert_eq!(claims_with("1800000000").unwrap().auth_time, Some(NOW));
+        let absent: GoogleIdTokenClaims =
+            serde_json::from_str(r#"{"sub":"108000000000000000001"}"#).unwrap();
+        assert_eq!(absent.auth_time, None);
+    }
 }

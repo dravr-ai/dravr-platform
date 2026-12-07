@@ -73,7 +73,7 @@ const STATE: &str = "google-login-client-state";
 const VERIFIER: &str = "google-login-pkce-verifier-0123456789-abcdefghijklmnopqrstuv";
 const CLIENT_NAME: &str = "Google login client";
 /// The Set-Cookie name of the session on an HTTPS issuer.
-const SESSION: &str = "__Host-pierre_session";
+pub(crate) const SESSION: &str = "__Host-pierre_session";
 /// The Set-Cookie name of the sign-in transaction on an HTTPS issuer.
 const TRANSACTION: &str = "__Host-pierre_google_sign_in";
 /// What the page says to a sign-in refused for its account.
@@ -82,15 +82,15 @@ const REFUSED_PAGE: &str = "Google sign-in could not be completed for this accou
 const SENTINEL: &str = "sentinel-google-body-9f2c";
 
 /// One deployment with Google sign-in pointed at a local Google.
-struct Fixture {
-    resources: Arc<ServerContext>,
-    google: GoogleStub,
-    signer: TestSigner,
-    client_id: String,
+pub(crate) struct Fixture {
+    pub(crate) resources: Arc<ServerContext>,
+    pub(crate) google: GoogleStub,
+    pub(crate) signer: TestSigner,
+    pub(crate) client_id: String,
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         Self::with(ISSUER, |config| config).await
     }
 
@@ -159,7 +159,7 @@ impl Fixture {
         self.callback(&started, &fresh_code()).await
     }
 
-    async fn allow(&self, email: &str) {
+    pub(crate) async fn allow(&self, email: &str) {
         self.resources
             .common
             .repos
@@ -219,17 +219,17 @@ impl Fixture {
 }
 
 /// What the start answered: the redirect to Google and the cookie.
-struct Started {
-    location: Url,
-    state: String,
-    nonce: String,
+pub(crate) struct Started {
+    pub(crate) location: Url,
+    pub(crate) state: String,
+    pub(crate) nonce: String,
     /// `name=value` of the transaction cookie, as a browser sends it back
-    cookie: String,
+    pub(crate) cookie: String,
     /// The full `Set-Cookie` value
     set_cookie: String,
 }
 
-fn started(response: &AxumTestResponse) -> Started {
+pub(crate) fn started(response: &AxumTestResponse) -> Started {
     assert_eq!(response.status(), 303, "{}", response.body_text());
     let location = response.header("location").expect("a redirect to Google");
     assert!(location.starts_with(GOOGLE_CHOOSER), "{location}");
@@ -248,7 +248,7 @@ fn started(response: &AxumTestResponse) -> Started {
     }
 }
 
-fn query_param(url: &Url, name: &str) -> Option<String> {
+pub(crate) fn query_param(url: &Url, name: &str) -> Option<String> {
     url.query_pairs()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.into_owned())
@@ -264,7 +264,7 @@ fn cookie_parts(set_cookie: &str) -> (String, Vec<String>) {
 }
 
 /// The session cookie a response sets, if any: its JWT.
-fn session(response: &AxumTestResponse) -> Option<String> {
+pub(crate) fn session(response: &AxumTestResponse) -> Option<String> {
     response
         .header_all("set-cookie")
         .into_iter()
@@ -281,7 +281,7 @@ fn clears_transaction(response: &AxumTestResponse) -> bool {
         .any(|c| c.starts_with(&format!("{TRANSACTION}=;")) && c.contains("Max-Age=0"))
 }
 
-fn fresh_code() -> String {
+pub(crate) fn fresh_code() -> String {
     format!("4/0A-test-code-{}", Uuid::new_v4().simple())
 }
 
@@ -289,7 +289,7 @@ fn pkce_challenge() -> String {
     general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes()))
 }
 
-fn authorize_query(client_id: &str) -> String {
+pub(crate) fn authorize_query(client_id: &str) -> String {
     format!(
         "response_type=code&client_id={}&redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256",
         urlencoding::encode(client_id),
@@ -326,6 +326,7 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
         database: resources.agent.database.clone(),
         oauth2_server: resources.common.repos.oauth2_server.clone(),
         standing_policies: resources.common.repos.oauth_standing_policies.clone(),
+        host_profile_claims: resources.common.repos.host_profile_claims.clone(),
         tenants: resources.common.repos.tenants.clone(),
         users: resources.common.repos.users.clone(),
         auth_manager: resources.auth.auth_manager.clone(),
@@ -336,6 +337,7 @@ fn oauth2_routes(resources: &Arc<ServerContext>) -> axum::Router {
             OAuth2RateLimiter::local_window_store(),
             &resources.common.config.rate_limiting,
         )),
+        dpop_proofs: resources.auth.dpop_proofs.clone(),
         refresh_token_expiry_days: 30,
         session_cookie_max_age_secs: 86_400,
         csrf_manager: resources.auth.csrf_manager.clone(),
@@ -373,7 +375,7 @@ async fn authorize_page(f: &Fixture, location: &str, jwt: &str) -> AxumTestRespo
         .await
 }
 
-fn refused_without_session(response: &AxumTestResponse) {
+pub(crate) fn refused_without_session(response: &AxumTestResponse) {
     assert!(
         response.status() >= 400,
         "refused: {} {}",
@@ -1458,6 +1460,7 @@ async fn proving_an_unverified_accounts_email_retires_every_credential_it_held()
             family_created_at: None,
             resource: None,
             client_grant_id: None,
+            dpop_jkt: None,
         })
         .await
         .unwrap();

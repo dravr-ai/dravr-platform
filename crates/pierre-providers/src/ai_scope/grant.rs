@@ -17,7 +17,9 @@
 //!   sessions are served without their start coordinates, city and segment
 //!   efforts ([`without_route`]);
 //! - [`window_since`] is the grant's window floor: a reader serves no row
-//!   dated before it ([`retain_in_window`], [`in_window`]);
+//!   dated before it ([`retain_in_window`], [`in_window`]); a stored read
+//!   binds the coarser [`window_floor`] into its query, and decides each
+//!   row above it with [`Dated::Stored`];
 //! - each reader that passes rows on counts them ([`note_rows`],
 //!   [`note_raw_rows`]) into the innermost [`counting_rows`] tally, which the
 //!   executor levies against the grant's daily row budgets.
@@ -90,6 +92,10 @@ pub enum Dated {
     At(Timestamp),
     /// On a day, in the athlete's zone
     Day(CivilDate),
+    /// At a stored instant that is a moment, or a day alone stored at its
+    /// UTC midnight (a FHIR date with no time):
+    /// [`GrantCeiling::admits_stored`]
+    Stored(Timestamp),
 }
 
 /// The ceiling whose window floors a read made now: under a ceiling and
@@ -108,6 +114,18 @@ pub fn window_since() -> Option<Timestamp> {
     flooring().map(|ceiling| ceiling.since)
 }
 
+/// The earliest stored instant a row served now may carry.
+///
+/// Under a ceiling and outside a cache write ([`GrantCeiling::floor`]): the
+/// coarse bound a stored read binds into its query, so no row below the
+/// window fills its page and an undated row is not served under it. Which
+/// rows above it are inside the window, [`Dated::Stored`] decides. `None`
+/// when no window applies.
+#[must_use]
+pub fn window_floor() -> Option<Timestamp> {
+    flooring().map(|ceiling| ceiling.floor())
+}
+
 /// Whether a row `dated` so may be served now: always, when no window
 /// applies.
 #[must_use]
@@ -115,6 +133,7 @@ pub fn in_window(dated: Dated) -> bool {
     flooring().is_none_or(|ceiling| match dated {
         Dated::At(at) => ceiling.admits_moment(at),
         Dated::Day(day) => ceiling.admits_day(day),
+        Dated::Stored(at) => ceiling.admits_stored(at),
     })
 }
 
@@ -225,6 +244,7 @@ mod tests {
     fn ceiling(since: Timestamp) -> GrantCeiling {
         let details = preset_defaults(Preset::SleepCoach, "https://mcp.example.test/mcp");
         let mut ceiling = GrantCeiling::of_details(
+            "tenant",
             "g",
             &details.freeze(Timestamp::now(), &Zone::utc()).unwrap().0,
             &Zone::utc(),

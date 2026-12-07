@@ -14,7 +14,7 @@
 //! refused ([`admit_consent_sources`]); so is a memory fact or a compaction
 //! summary naming a key kept out of the agent's memory
 //! ([`KEPT_OUT_OF_AI_MEMORY`]). A row of the agent's memory never reaches an
-//! outside client at all, consent or not: it is T3 ([`admit_memory`],
+//! outside client at all, consent or not: it is T3 ([`admit_memory_by_stamp`],
 //! carnet#1966). The athlete's own reads cross no gate, so they always see
 //! their own rows. The parent module re-exports the public surface.
 
@@ -33,7 +33,7 @@ use pierre_core::constants::oauth_providers::KEPT_OUT_OF_AI_MEMORY;
 
 use super::{
     admit_derived, current_provenance, exposure, flag, mark_members_only_served,
-    names_members_only, record_withheld, serving_group_chat, tier_withheld_outside,
+    names_members_only, record_withheld, serving_external, serving_group_chat, tier_readable,
     withheld_providers, withhold_tier, DISPLAY, FOR_MODEL, PROVENANCE, UNFILTERED,
 };
 
@@ -154,7 +154,7 @@ pub fn retain_consented<T>(
 /// `policy` and naming `sources` may be read here.
 ///
 /// The agent's memory is T3: an outside client (MCP, A2A, an API key) never
-/// reads it, `sensitive_t3` given or not ([`tier_withheld_outside`];
+/// reads it, `sensitive_t3` given or not ([`memory_withheld_outside`];
 /// JF 2026-11-25, carnet#1966), so over an external transport every row is
 /// refused, before its consents or its stamp are asked, and tallied as data
 /// not served over this interface. Anywhere else its consents come first
@@ -162,8 +162,11 @@ pub fn retain_consented<T>(
 /// stamp ([`admit_derived`]).
 ///
 /// The gate a dossier hands its fact reads, and every prompt's memory read.
+/// It is not the athlete's tier consent: Dravr's own agent reads the memory
+/// only under `sensitive_t3`, which `pierre_services::memory_tier::MemoryReach`
+/// asks after it (carnet#1544).
 #[must_use]
-pub fn admit_memory(policy: TransportPolicy, sources: &[String]) -> bool {
+pub fn admit_memory_by_stamp(policy: TransportPolicy, sources: &[String]) -> bool {
     if memory_withheld_outside() {
         withhold_tier(Tier::T3);
         return false;
@@ -171,24 +174,28 @@ pub fn admit_memory(policy: TransportPolicy, sources: &[String]) -> bool {
     admit_consent_sources(sources, true) && admit_derived(policy)
 }
 
-/// Whether the agent's memory is kept from the read made now: it is served to
-/// an outside client, which never reads T3 ([`tier_withheld_outside`]).
+/// Whether the agent's memory is kept from the read made now.
+///
+/// It is when the read is served to an outside client, which never reads T3
+/// by the one tier rule ([`tier_readable`]): no step-up grant opens T3
+/// (carnet#1544 slice 4b).
 ///
 /// For a caller that decides from the memory rather than reading it — whether
 /// the athlete's pillar walk still owes a topic — and must not take memory
 /// it cannot read for memory that is absent. Nothing is tallied.
 #[must_use]
 pub fn memory_withheld_outside() -> bool {
-    tier_withheld_outside(Tier::T3)
+    serving_external() && !tier_readable(Tier::T3)
 }
 
-/// Keep only the rows of the agent's memory [`admit_memory`] admits here.
-pub fn retain_memory<T>(
+/// Keep only the rows of the agent's memory [`admit_memory_by_stamp`] admits here;
+/// the tier consent is `MemoryReach::retain_memory`'s, asked after it.
+pub fn retain_memory_by_stamp<T>(
     items: &mut Vec<T>,
     policy: impl Fn(&T) -> TransportPolicy,
     sources: impl Fn(&T) -> &[String],
 ) {
-    items.retain(|item| admit_memory(policy(item), sources(item)));
+    items.retain(|item| admit_memory_by_stamp(policy(item), sources(item)));
 }
 
 #[cfg(test)]
@@ -449,7 +456,7 @@ mod tests {
                 for_model(with_ai_consent(consented_to_all(), async {
                     tallied(async {
                         (
-                            admit_memory(TransportPolicy::AnyTransport, &[]),
+                            admit_memory_by_stamp(TransportPolicy::AnyTransport, &[]),
                             memory_withheld_outside(),
                         )
                     })
@@ -486,7 +493,7 @@ mod tests {
         let withheld_outside = serve_over(
             Transport::WebApp,
             for_model(with_ai_consent(t3_withheld, async {
-                retain_memory(&mut facts, |fact| fact.0, |fact| &fact.1);
+                retain_memory_by_stamp(&mut facts, |fact| fact.0, |fact| &fact.1);
                 memory_withheld_outside()
             })),
         )

@@ -29,6 +29,9 @@ use crate::repositories::UsageRepository;
 impl_usage_repository!(
     PostgresDatabase,
     NativeUuid,
+    db = sqlx::Postgres,
     usage_id = "DEFAULT",
-    inet = "::inet"
+    inet = "::inet",
+    begin = "BEGIN",
+    grant_lock = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
 );

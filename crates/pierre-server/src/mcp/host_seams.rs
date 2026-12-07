@@ -29,6 +29,7 @@ use async_trait::async_trait;
 use dravr_tronc::mcp::auth::{AuthError, AuthHook};
 use dravr_tronc::mcp::canonical::to_canonical_value;
 use dravr_tronc::mcp::host::{CallToolOutcome, ToolDispatcher};
+use dravr_tronc::mcp::modern::meta_keys;
 use dravr_tronc::mcp::protocol::JsonRpcRequest;
 use dravr_tronc::mcp::schema::{
     OAuth2Capability, PromptsCapability, ResourcesCapability, ServerCapabilities, TaskSupport,
@@ -40,20 +41,24 @@ use dravr_tronc::mcp::tasks::{
 };
 use dravr_tronc::mcp::tool::{ToolCapabilities, ToolContext, ToolRegistry};
 use pierre_auth::auth::AuthResult;
-use pierre_auth::config::{www_authenticate_challenge, DIALED_HOST_HEADERS};
+use pierre_auth::config::www_authenticate_challenge;
 use pierre_auth::oauth2_server::first_party::names_third_party;
+use pierre_auth::oauth2_server::host_profile::{self, CurableCall};
+use pierre_auth::oauth2_server::step_up_scope;
 use pierre_config::timeouts::ServerTimeouts;
-use pierre_core::auth_header::is_api_key_format;
+use pierre_contremaitre::consent_strings;
 use pierre_core::models::TenantId;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::Transport;
 use pierre_mcp_transport::tenant_isolation::{extract_tenant_context_internal, log_tenant_failure};
+use pierre_middleware::dpop_request;
 use pierre_middleware::rate_limiting::{
     report_request_ceiling, report_request_credential, report_request_operation,
 };
 use pierre_providers::ai_scope;
 use pierre_tool_runtime::context::{AuthMethod, SUPPORT_SESSION};
 use pierre_tool_runtime::deployment_tools;
+use pierre_tool_runtime::protocol::executor::agent_write::offered_package;
 use pierre_tool_runtime::protocol::provider_offer::accept_no_provider_answer;
 use pierre_tool_runtime::protocol::{record_refused_admin_call, RefusedAdminCall};
 use pierre_tool_runtime::registry::ToolRegistry as RuntimeToolRegistry;
@@ -77,6 +82,8 @@ use crate::constants::errors::ERROR_INTERNAL_ERROR;
 use crate::constants::get_server_config;
 use crate::constants::protocol::{server_name_multitenant, SERVER_VERSION};
 
+/// `/mcp`'s 403 for an agent-write call no write child covers (carnet#1544 slice 4c)
+mod agent_write_challenge;
 /// RFC 6750 / RFC 9728 challenges and the transport refusal an auth failure maps to
 mod auth_challenge;
 /// The handler for the methods the engine leaves open: `resources/*` and `prompts/*`
@@ -269,8 +276,69 @@ impl PierreAuthHook {
         granted: &[OAuthScope],
     ) -> Option<OAuthScope> {
         let name = called_tool(request)?;
+        if self.calls_agent_write_tool(request) {
+            return None;
+        }
         let capabilities = self.resources.mcp.tool_registry.get(name)?.capabilities();
         missing_scope(granted, capabilities)
+    }
+
+    /// The step-up scope a `tools/call` in `request` is challenged with.
+    ///
+    /// A call under a consent grant's ceiling that the ceiling refuses and a
+    /// one-off question would open ([`tool_access::step_up_cure`]), while the
+    /// step-up screen is worded, from a client that can complete a step-up
+    /// ([`host_profile::may_step_up`]: its metadata document declares a Host
+    /// Profile T2, or, with no metadata document, this request does); `None`
+    /// for every other request, which the dispatch chokepoint refuses in band.
+    async fn step_up_scope_for(
+        &self,
+        request: &JsonRpcRequest,
+        auth: &AuthResult,
+    ) -> Option<String> {
+        let ceiling = auth.ceiling.as_ref()?;
+        let name = called_tool(request)?;
+        if !consent_strings::step_up_worded(&self.resources.mcp.messaging_strings_registry) {
+            return None;
+        }
+        let args = request
+            .params
+            .as_ref()
+            .and_then(|params| params.get("arguments"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let streams = tool_access::step_up_cure(
+            &self.resources.mcp.tool_registry,
+            (name, &args),
+            &auth.scopes,
+            ceiling,
+        )?;
+        let repos = &self.resources.common.repos;
+        let call = CurableCall {
+            tenant_id: &ceiling.tenant_id,
+            client_id: auth.client_id.as_deref()?,
+            user_id: &auth.user_id.to_string(),
+            client_grant_id: &ceiling.client_grant_id,
+            request_tier: request
+                .params
+                .as_ref()
+                .and_then(|params| params.get("_meta"))
+                .and_then(|meta| meta.get(meta_keys::CLIENT_CAPABILITIES))
+                .and_then(host_profile::request_host_tier),
+        };
+        if !host_profile::may_step_up(
+            repos.oauth2_server.as_ref(),
+            repos.host_profile_claims.as_ref(),
+            call,
+        )
+        .await
+        {
+            return None;
+        }
+        Some(step_up_scope::challenge_scope(
+            &OAuthScope::render_granted(&auth.scopes),
+            &streams,
+        ))
     }
 
     /// Put the call `request` names on the admin audit trail as `refused`
@@ -316,14 +384,9 @@ fn mcp_operation(request: &JsonRpcRequest) -> &str {
     called_tool(request).unwrap_or(&request.method)
 }
 
-/// The authority the client dialed, from the headers the transport forwards:
-/// the first `X-Forwarded-Host` entry the frontend proxy writes, else `Host`.
-fn dialed_host(request: &JsonRpcRequest) -> Option<&str> {
-    let headers = request.headers.as_ref()?;
-    DIALED_HOST_HEADERS
-        .iter()
-        .find_map(|name| headers.get(*name).and_then(Value::as_str))
-}
+/// The path the MCP engine is mounted at, which a `DPoP` proof's `htu` names
+/// for a request the engine built.
+const MCP_PATH: &str = "/mcp";
 
 #[async_trait]
 impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
@@ -337,7 +400,7 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
         // has a client refuse metadata naming any other). The 401 challenges
         // point at it; a bound token may name any of the server's identifiers.
         let oauth2_server = &self.resources.common.config.oauth2_server;
-        let resource_url = oauth2_server.mcp_resource_for_host(dialed_host(request));
+        let resource_url = oauth2_server.mcp_resource_for_host(dpop_request::dialed_host(request));
         let resources = oauth2_server.mcp_resources();
 
         let Some(token) = request.auth_token.as_deref() else {
@@ -346,15 +409,10 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
             });
         };
 
-        // The transport strips the `Bearer ` prefix; the auth middleware expects
-        // the HTTP header form — `Bearer <jwt>` for JWTs, or a bare API key — so
-        // reconstruct it from the stripped token with the classifier the
-        // middleware itself uses, so `/mcp` accepts every key format REST does.
-        let auth_header = if is_api_key_format(token) {
-            token.to_owned()
-        } else {
-            format!("Bearer {token}")
-        };
+        // The header form the middleware reads, under the scheme presented.
+        let auth_header = dpop_request::authorization_value(request, token);
+        let htu = dpop_request::dialed_uri(request, oauth2_server, MCP_PATH);
+        let dpop = dpop_request::dpop_context(request, htu.as_deref());
 
         // The scoped entry point: a delegated OAuth grant authenticates here,
         // because this hook refuses any `tools/call` its scopes do not cover
@@ -363,7 +421,7 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
             .resources
             .auth
             .auth_middleware
-            .authenticate_scoped_request_naming_caller(Some(&auth_header), &resources)
+            .authenticate_scoped_request_naming_caller(Some(&auth_header), &resources, Some(&dpop))
             .await
         {
             Ok(result) => result,
@@ -375,7 +433,7 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
                 if let Some(caller) = refusal.caller {
                     self.record_refusal(request, caller, None).await;
                 }
-                return Err(auth_refusal(&refusal.error, resource_url));
+                return Err(auth_refusal(&refusal, resource_url));
             }
         };
         // The usage row an API key's request writes names the tool it
@@ -438,10 +496,35 @@ impl AuthHook<dyn ToolRuntime> for PierreAuthHook {
                     self.record_refusal(request, auth_result.user_id, Some(&tenant))
                         .await;
                     return Err(AuthError::InsufficientScope {
-                        www_authenticate: insufficient_scope_challenge(resource_url, missing),
+                        www_authenticate: insufficient_scope_challenge(
+                            resource_url,
+                            &missing.to_string(),
+                        ),
                         reason: format!(
                             "The grant does not cover this tool; '{missing}' is required"
                         ),
+                    });
+                }
+
+                // A call a step-up would cure, rendered here for the reason
+                // the scope refusal is: the dispatch chokepoint answers the
+                // same call in band, from the same predicate.
+                // Boxed: the hook's future rides in every request's.
+                let tenant = tenant_ctx.tenant_id.to_string();
+                let write_scope =
+                    Box::pin(self.write_step_up_scope_for(request, &auth_result, &tenant)).await;
+                let scope = match write_scope {
+                    Some(scope) => Some(scope),
+                    None => Box::pin(self.step_up_scope_for(request, &auth_result)).await,
+                };
+                if let Some(scope) = scope {
+                    debug!(
+                        scope,
+                        "MCP request rejected: a step-up would open what this tool reads"
+                    );
+                    return Err(AuthError::InsufficientScope {
+                        www_authenticate: insufficient_scope_challenge(resource_url, &scope),
+                        reason: "The athlete's one-off approval is needed for this tool".to_owned(),
                     });
                 }
 
@@ -801,6 +884,10 @@ impl ToolDispatcher<dyn ToolRuntime> for PierreToolDispatcher {
                 transport: Some(Transport::McpHttp),
                 support_session: support.is_some(),
                 ceiling: ceiling.as_ref(),
+                package: offered_package(
+                    credential.as_ref(),
+                    &self.resources.mcp.messaging_strings_registry,
+                ),
             };
             tool_access::retain_offered(&self.resources.mcp.tool_registry, &mut schemas, &caller);
         }
@@ -867,8 +954,10 @@ impl ToolDispatcher<dyn ToolRuntime> for PierreToolDispatcher {
         };
         let ctx = &call_ctx;
         // Captured by value, as the credential is: a task-local does not
-        // cross the spawn of a call converted into a task.
-        let ceiling = support::ceiling();
+        // cross the spawn of a call converted into a task. With this
+        // request's own Host Profile claim, which a step-up child's T2 asks
+        // on every call (carnet#1544 slice 4b).
+        let ceiling = support::call_ceiling(ctx);
         let dispatch = |resources: Arc<ServerContext>, state: Arc<dyn ToolRuntime>| {
             CALLER_CREDENTIAL.scope(
                 credential.clone(),
@@ -1050,6 +1139,8 @@ pub fn build_mcp_server(resources: Arc<ServerContext>) -> Arc<McpServer<dyn Tool
     .with_instructions_source(instructions)
     .with_supported_versions(supported)
     .with_allowed_origins(allowed_origins)
+    // A key-bound token arrives as `Authorization: DPoP` (RFC 9449 §7.1).
+    .with_dpop_scheme()
     .with_auth_hook(Arc::new(PierreAuthHook {
         resources: resources.clone(),
     }))

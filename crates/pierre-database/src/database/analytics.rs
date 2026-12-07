@@ -29,6 +29,8 @@ use crate::repositories::UsageRepository;
 impl_usage_repository!(
     Database,
     TextUuid,
+    db = sqlx::Sqlite,
     usage_id = "lower(hex(randomblob(16)))",
-    inet = ""
+    inet = "",
+    begin = "BEGIN IMMEDIATE"
 );

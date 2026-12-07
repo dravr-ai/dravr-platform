@@ -40,7 +40,6 @@ use crate::read_subject::{
 use crate::reconnect::{RECONNECT_BACKEND_KEY, RECONNECT_REQUIRED_KEY};
 use crate::runtime::ToolRuntime;
 use crate::tool_data::ToolData;
-use dravr_barrage::Tier;
 
 /// Who a call is for and whose data it reads.
 ///
@@ -375,26 +374,21 @@ pub(super) async fn build_tool_context(
 }
 
 impl UniversalExecutor {
-    /// The tiers `tool_name` reads, and the coach's read of the athlete
-    /// `subject` names through it.
-    ///
-    /// The read carries the class and tiers the tool reads, and whether it
-    /// reads their activities alone, what their peer sharing covers
-    /// (carnet#1511 calls 19 and 23). An outside client never reaches a tool
-    /// reading T2/T3 streams, consent or not (`tier_gate`, carnet#1544,
-    /// carnet#1966).
+    /// The coach's read of the athlete `subject` names through `tool_name`:
+    /// with the class and tiers the tool reads, and whether it reads their
+    /// activities alone, what their peer sharing covers (carnet#1511 calls
+    /// 19 and 23).
     pub(super) fn coach_read(
         &self,
         tool_name: &str,
         subject: Option<&ReadSubject>,
-    ) -> (Vec<Tier>, Option<(CarriedRead, Arc<AtomicBool>)>) {
+    ) -> Option<(CarriedRead, Arc<AtomicBool>)> {
         let registry = self.resources.tool_registry();
         let tiers = registry
             .tool_data(tool_name)
             .map_or_else(Vec::new, ToolData::tiers);
         let activities_only = registry.reads_activities_only(tool_name);
-        let member_read = subject.and_then(|subject| subject.carried_read(&tiers, activities_only));
-        (tiers, member_read)
+        subject.and_then(|subject| subject.carried_read(&tiers, activities_only))
     }
 }
 

@@ -75,6 +75,7 @@ use pierre_providers::deduplication::{merge_duplicates, DedupConfig};
 use pierre_providers::registry::global_registry;
 use pierre_services::activity_sports::activity_sport_label_key;
 use pierre_services::athlete_clock::athlete_zone;
+use pierre_services::memory_tier::MemoryReach;
 use pierre_services::notification_text;
 use pierre_services::provider_history;
 use tracing::warn;
@@ -442,12 +443,24 @@ pub(crate) async fn read_about_you(
         }
     };
     // The answers are the agent's memory, T3: a welcome sent to an outside
-    // client quotes none of them (carnet#1966).
-    ai_scope::retain_memory(
+    // client quotes none of them (carnet#1966). The welcome stays in the
+    // thread every later turn sends the model, so on Dravr's own surfaces it
+    // quotes them only under the athlete's `sensitive_t3`, as `/season`'s
+    // opener does (JF 2026-11-25, "Gate on tier consent", carnet#1544). A
+    // user id that does not parse quotes nothing.
+    ai_scope::retain_memory_by_stamp(
         &mut facts,
         |fact| fact.transport_policy,
         |fact| &fact.ai_consent_sources,
     );
+    match Uuid::parse_str(user) {
+        Ok(user_id) => {
+            MemoryReach::for_agent(repos, tenant.as_uuid(), user_id)
+                .await
+                .retain_facts(&mut facts);
+        }
+        Err(_) => facts.clear(),
+    }
     let answer = |code: PredicateCode| {
         facts
             .iter()

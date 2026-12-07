@@ -37,6 +37,7 @@ use pierre_services::agent_generation::resolve_chat_provider;
 use pierre_services::agent_selection::{record_agent_selection, AgentSelectionSource};
 use pierre_services::agents as agents_service;
 use pierre_services::locale::resolve_user_locale;
+use pierre_services::memory_tier::MemoryReach;
 use pierre_services::stored_health;
 use pierre_services::team_rules::{self, pick_members, TeamPick, TeamRule, TeamSignals};
 use pierre_tool_runtime::activity_fetch::fetch_recent_activities_all_providers;
@@ -374,11 +375,26 @@ pub async fn build_agent_proposal<C: AgentsCtx + MiddlewareCtx + ToolRuntime>(
             user_id,
             ai_scope::readable_policy(),
             &ai_scope::admit_derived,
-            &ai_scope::admit_memory,
+            &ai_scope::admit_memory_by_stamp,
         )
         .await
         .ok();
-    let pillar_context = dossier.as_ref().and_then(pillar_context_prompt);
+    // The re-rank is a model call: its pillar context is the agent's memory
+    // (T3), sent only under the athlete's `sensitive_t3` (carnet#1544). The
+    // team rules beside it read the whole dossier, as the platform's own
+    // logic, and a goal one of them found is named to the model only under
+    // the same consent.
+    let reach = MemoryReach::for_agent(
+        MiddlewareCtx::repos(ctx.as_ref()),
+        tenant_id.as_uuid(),
+        user_id,
+    )
+    .await;
+    let pillar_context = dossier.as_ref().and_then(|dossier| {
+        let mut readable = dossier.clone();
+        reach.withhold_from_dossier(&mut readable);
+        pillar_context_prompt(&readable)
+    });
     if let Some(context) = &pillar_context {
         profile_view.prompt_text = format!("{}\n\n{context}", profile_view.prompt_text);
     }
@@ -466,6 +482,7 @@ pub async fn build_agent_proposal<C: AgentsCtx + MiddlewareCtx + ToolRuntime>(
             max: rec_config.max_recommended,
             use_llm: sport_profile.is_some() || pillar_context.is_some(),
             cold_start,
+            reads_memory: reach.reads_memory(),
         },
         locale,
     )
@@ -644,6 +661,10 @@ struct RerankOptions {
     /// No usable profile: RED-S never leads, an agent for the declared sport
     /// does when there is one (a coach tool never leads at all).
     cold_start: bool,
+    /// Whether the athlete's memory may reach the model (`sensitive_t3`): a
+    /// member the Goal rule picked, from the Goal fact, is named to it only
+    /// then, and otherwise takes its deterministic reason (carnet#1544).
+    reads_memory: bool,
 }
 
 /// Re-rank `eligible` candidates into the final proposal list, and collect
@@ -699,6 +720,7 @@ async fn rerank_candidates<C: AgentsCtx>(
         .collect();
     let member_context: Vec<team_rules::MemberContext> = members
         .iter()
+        .filter(|(_, pick)| options.reads_memory || pick.rule != TeamRule::Goal)
         .map(|(item, pick)| team_rules::MemberContext {
             id: item.agent.id.to_string(),
             title: item.agent.title.clone(),

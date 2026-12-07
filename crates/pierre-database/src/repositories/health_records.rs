@@ -197,6 +197,29 @@ pub enum ClinicalSelection {
     Served {
         /// Observations, or every other resource type, or both.
         observations: Option<bool>,
+        /// The coarse floor of the consent grant's window the read is made
+        /// under (`GrantCeiling::floor`): only the records stored at or
+        /// after it, an undated record left out. Which of them are inside
+        /// the window the caller decides; `None` outside a grant's window.
+        dated_since: Option<Timestamp>,
+        /// A tier, as barrage serializes it, whose records the read leaves
+        /// out: those it could never serve, so they never fill its page.
+        without_tier: Option<&'static str>,
+        /// How many rows of the order to skip: the rows earlier pages of
+        /// the same read took.
+        skip: u32,
+    },
+    /// The records that may be served, as [`Self::Served`], of either of two
+    /// FHIR resource types (the same one twice for a single type): a
+    /// medication's `MedicationStatement` and `MedicationRequest`.
+    ServedOfTypes {
+        /// The resource types read.
+        resource_types: [&'static str; 2],
+        /// How many rows of the order to skip: the rows earlier pages of
+        /// the same read took.
+        skip: u32,
+        /// The grant window's coarse floor, as [`Self::Served`]'s.
+        dated_since: Option<Timestamp>,
     },
     /// The records waiting for the athlete, undecided.
     Pending,
@@ -552,8 +575,12 @@ macro_rules! clinical_columns {
 }
 
 /// The athlete's servable clinical records effective in a window: read as
-/// they are, or confirmed. `$5` selects Observations (TRUE), every other
-/// type (FALSE), or both (NULL).
+/// they are, or confirmed, after skipping the first `$9` of that order.
+/// `$5` selects Observations (TRUE), every other type (FALSE), or both
+/// (NULL); `$6`, a grant window's coarse floor, keeps only the records
+/// stored at or after it, an undated one, which compares NULL, left out (the
+/// caller keeps those inside the window, paging on until it has its limit);
+/// `$7` leaves out the records of one tier.
 pub(crate) const LIST_SERVED_CLINICAL_SQL: &str = concat!(
     "SELECT ",
     clinical_columns!(),
@@ -563,8 +590,29 @@ pub(crate) const LIST_SERVED_CLINICAL_SQL: &str = concat!(
        AND ($3 IS NULL OR effective_at IS NULL OR effective_at >= $3) \
        AND ($4 IS NULL OR effective_at IS NULL OR effective_at < $4) \
        AND ($5 IS NULL OR (resource_type = 'Observation') = $5) \
+       AND ($6 IS NULL OR effective_at >= $6) \
+       AND ($7 IS NULL OR tier <> $7) \
      ORDER BY effective_at DESC, id \
-     LIMIT $6"
+     LIMIT $8 OFFSET $9"
+);
+
+/// The athlete's servable clinical records of either of two resource types
+/// (`$5`, `$6`) effective in a window, floored at `$7` as
+/// [`LIST_SERVED_CLINICAL_SQL`] floors at its `$6`, after skipping the first
+/// `$9` of that order: a read that keeps only some of them pages on until it
+/// has its limit.
+pub(crate) const LIST_SERVED_CLINICAL_OF_TYPES_SQL: &str = concat!(
+    "SELECT ",
+    clinical_columns!(),
+    " FROM clinical_records \
+     WHERE tenant_id = $1 AND user_id = $2 \
+       AND ((review_state = 'none' AND review_decision IS NULL) OR review_decision = 'confirmed') \
+       AND ($3 IS NULL OR effective_at IS NULL OR effective_at >= $3) \
+       AND ($4 IS NULL OR effective_at IS NULL OR effective_at < $4) \
+       AND resource_type IN ($5, $6) \
+       AND ($7 IS NULL OR effective_at >= $7) \
+     ORDER BY effective_at DESC, id \
+     LIMIT $8 OFFSET $9"
 );
 
 /// The athlete's records waiting for them, undecided, newest first.
@@ -896,15 +944,35 @@ macro_rules! impl_health_record_repository {
                 window: RecordWindow,
             ) -> AppResult<Vec<StoredClinicalRecord>> {
                 let query = match selection {
-                    ClinicalSelection::Served { observations } => {
-                        sqlx::query(LIST_SERVED_CLINICAL_SQL)
-                            .bind($ids::bind(tenant_id.as_uuid()))
-                            .bind($ids::bind(user_id))
-                            .bind(window.since)
-                            .bind(window.until)
-                            .bind(observations)
-                            .bind(window.bound_limit())
-                    }
+                    ClinicalSelection::Served {
+                        observations,
+                        dated_since,
+                        without_tier,
+                        skip,
+                    } => sqlx::query(LIST_SERVED_CLINICAL_SQL)
+                        .bind($ids::bind(tenant_id.as_uuid()))
+                        .bind($ids::bind(user_id))
+                        .bind(window.since)
+                        .bind(window.until)
+                        .bind(observations)
+                        .bind(dated_since)
+                        .bind(without_tier)
+                        .bind(window.bound_limit())
+                        .bind(i64::from(skip)),
+                    ClinicalSelection::ServedOfTypes {
+                        resource_types: [first, second],
+                        skip,
+                        dated_since,
+                    } => sqlx::query(LIST_SERVED_CLINICAL_OF_TYPES_SQL)
+                        .bind($ids::bind(tenant_id.as_uuid()))
+                        .bind($ids::bind(user_id))
+                        .bind(window.since)
+                        .bind(window.until)
+                        .bind(first)
+                        .bind(second)
+                        .bind(dated_since)
+                        .bind(window.bound_limit())
+                        .bind(i64::from(skip)),
                     ClinicalSelection::Pending => sqlx::query(LIST_PENDING_CLINICAL_SQL)
                         .bind($ids::bind(tenant_id.as_uuid()))
                         .bind($ids::bind(user_id))

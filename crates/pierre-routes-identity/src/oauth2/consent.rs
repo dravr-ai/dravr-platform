@@ -21,9 +21,11 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use super::admin_access;
+use super::agent_write::WriteApproval;
 use super::consent_text::ConsentText;
 use super::consent_version::ConsentSubject;
 use super::picker;
+use super::step_up::{self, StepUpApproval};
 use super::{OAuth2Context, OAuth2Routes};
 use crate::authorize_redirect::{error_redirect, rejection_response};
 
@@ -130,35 +132,26 @@ impl OAuth2Routes {
                 .into_response();
         };
 
-        let approved = form
-            .get("decision")
-            .is_some_and(|decision| decision == "approve");
-        if !approved {
-            return error_redirect(
-                &context.config.issuer_url,
-                &redirect_uri,
-                request.state.as_deref(),
-                &OAuth2Error::access_denied("The user denied the authorization request"),
-            );
-        }
-
-        // An approval must come from the consent screen this server rendered
-        // for this user, not a form another site posts with the user's cookie;
-        // a denial needs no proof, and must reach the client (RFC 6749 §4.1.2.1).
-        let form_token = form.get("csrf_token").map_or("", String::as_str);
-        if let Err(e) = context.csrf_manager.validate_token(form_token, user_id) {
-            warn!(user_id = %user_id, "OAuth consent refused: {e}");
-            let text = Self::reader_text(&context, &headers).await;
-            return Self::render_oauth_error_response(
-                &OAuth2Error::access_denied(CONSENT_EXPIRED),
-                &text,
-            );
-        }
-
-        // The account may have been suspended since the screen was rendered.
-        let user = match Self::account_gate(&context, user_id, &headers).await {
+        let user = match Self::approving_user(&context, &headers, &form, &request, user_id).await {
             Ok(user) => user,
-            Err(refused) => return *refused,
+            Err(answer) => return *answer,
+        };
+        // The write step-up's detail the screen showed: over the client's
+        // live write child, as the screen resolved it.
+        let checked = match Self::over_live_write_child(
+            &context,
+            checked,
+            &request,
+            user_id,
+            tenant_id.clone(),
+        )
+        .await
+        {
+            Ok(checked) => checked,
+            Err(error) => {
+                let text = Self::reader_text(&context, &headers).await;
+                return Self::render_oauth_error_response(&error, &text);
+            }
         };
         // The text the screen was rendered in for this user, which the
         // approval is recorded under.
@@ -170,6 +163,29 @@ impl OAuth2Routes {
             redirect_uri: &redirect_uri,
             first_party_only_sources: &context.first_party_only_sources,
         };
+        // An agent-write request is its own approval: a fresh sign-in, no
+        // Admin access, no standing policy, and a grant of its binding's
+        // shape (carnet#1544 slice 4c).
+        if let Some(write) = checked.agent_write.as_ref() {
+            let approval = WriteApproval {
+                checked: &checked,
+                write,
+                client_id: &request.client_id,
+                text: &text,
+                subject,
+                zone: athlete_zone(user.timezone.as_deref()),
+            };
+            let recorded = Self::approve_agent_write(
+                &context,
+                &headers,
+                &form,
+                approval,
+                user_id,
+                tenant_id.clone(),
+            )
+            .await;
+            return Self::step_up_answer(&context, recorded, request, user_id, tenant_id).await;
+        }
         let (details, digest_field) = picker::chosen(&form, &checked, &context.strings);
         let review_digest = match picker::check_review_digest(
             &form,
@@ -191,7 +207,7 @@ impl OAuth2Routes {
         };
         let scope = OAuth2AuthorizationServer::granted_scope(&checked, access);
         // The standing-policy box, read only where the screen offered it:
-        // beside a preset, to anyone but an admin, while it is switched on.
+        // beside a preset, to anyone but an admin.
         let standing_policy = picker::standing_policy_ticked(
             &form,
             &checked,
@@ -207,6 +223,31 @@ impl OAuth2Routes {
                 request.state.as_deref(),
                 &error,
             );
+        }
+
+        // A step-up records a child of the client's live grant, after a
+        // sign-in on this server's page at most five minutes old; its code
+        // names the parent (carnet#1544 slice 4b).
+        if let Some(one_off) = details
+            .as_ref()
+            .filter(|details| step_up::asks_step_up(Some(details)))
+        {
+            // The screen read as rendered (the digest above); the child holds
+            // the streams the athlete left ticked, under a digest of them.
+            let approval = picker::step_up_selection(&form, one_off, &text, subject).map(
+                |(details, review_digest)| StepUpApproval {
+                    client_id: &request.client_id,
+                    scope: &scope,
+                    details,
+                    review_digest,
+                    consent_locale: text.lang().to_owned(),
+                    zone: athlete_zone(user.timezone.as_deref()),
+                },
+            );
+            let recorded =
+                Self::approve_step_up(&context, &headers, approval, user_id, tenant_id.clone())
+                    .await;
+            return Self::step_up_answer(&context, recorded, request, user_id, tenant_id).await;
         }
 
         // No record, no code: the athlete can neither see nor revoke a grant
@@ -250,6 +291,103 @@ impl OAuth2Routes {
             Some(client_grant_id),
         )
         .await
+    }
+
+    /// The account approving `request`, once the form says approve, came
+    /// from the screen this server rendered for `user_id`, and the account
+    /// still stands; otherwise the answer to send.
+    async fn approving_user(
+        context: &OAuth2Context,
+        headers: &HeaderMap,
+        form: &HashMap<String, String>,
+        request: &AuthorizeRequest,
+        user_id: Uuid,
+    ) -> Result<User, Box<Response>> {
+        let approved = form
+            .get("decision")
+            .is_some_and(|decision| decision == "approve");
+        if !approved {
+            return Err(Box::new(error_redirect(
+                &context.config.issuer_url,
+                &request.redirect_uri,
+                request.state.as_deref(),
+                &OAuth2Error::access_denied("The user denied the authorization request"),
+            )));
+        }
+        // An approval must come from the consent screen this server rendered
+        // for this user, not a form another site posts with the user's cookie;
+        // a denial needs no proof, and must reach the client (RFC 6749 §4.1.2.1).
+        let form_token = form.get("csrf_token").map_or("", String::as_str);
+        if let Err(e) = context.csrf_manager.validate_token(form_token, user_id) {
+            warn!(user_id = %user_id, "OAuth consent refused: {e}");
+            let text = Self::reader_text(context, headers).await;
+            return Err(Box::new(Self::render_oauth_error_response(
+                &OAuth2Error::access_denied(CONSENT_EXPIRED),
+                &text,
+            )));
+        }
+        // The account may have been suspended since the screen was rendered.
+        Self::account_gate(context, user_id, headers).await
+    }
+
+    /// The answer to a step-up or agent-write approval `recorded`: a code
+    /// naming the grant it returned (Admin access withheld), or the refusal
+    /// sent back to the client.
+    pub(super) async fn step_up_answer(
+        context: &OAuth2Context,
+        recorded: Result<String, OAuth2Error>,
+        request: AuthorizeRequest,
+        user_id: Uuid,
+        tenant_id: Option<String>,
+    ) -> Response {
+        let redirect_uri = request.redirect_uri.clone();
+        match recorded {
+            Ok(parent_grant_id) => {
+                Self::mint_authorization_code(
+                    context,
+                    request,
+                    user_id,
+                    tenant_id,
+                    redirect_uri,
+                    AdminAccess::Withheld,
+                    Some(parent_grant_id),
+                )
+                .await
+            }
+            Err(error) => error_redirect(
+                &context.config.issuer_url,
+                &redirect_uri,
+                request.state.as_deref(),
+                &error,
+            ),
+        }
+    }
+
+    /// Approve a step-up for `user_id`: the sign-in cookie `headers` carry
+    /// must be this server's own, at most five minutes old, and the grant's
+    /// tenant resolve. Returns the parent grant's id.
+    ///
+    /// # Errors
+    /// `access_denied` for a stale sign-in, and as
+    /// [`Self::record_step_up`] refuses; `server_error` when the tenant
+    /// cannot be resolved.
+    async fn approve_step_up(
+        context: &OAuth2Context,
+        headers: &HeaderMap,
+        approval: Result<StepUpApproval<'_>, OAuth2Error>,
+        user_id: Uuid,
+        tenant_id: Option<String>,
+    ) -> Result<String, OAuth2Error> {
+        let approval = approval?;
+        let Some(auth_time) = Self::fresh_sign_in(headers, context, Timestamp::now()).await else {
+            warn!(user_id = %user_id, "Step-up refused: no sign-in on this page in the last five minutes");
+            return Err(OAuth2Error::access_denied(step_up::STEP_UP_SIGN_IN_STALE));
+        };
+        let Some(tid) = Self::resolve_grant_tenant(context, user_id, tenant_id).await else {
+            error!(user_id = %user_id, "Step-up not recorded: the grant has no tenant");
+            return Err(OAuth2Error::server_error(CONSENT_NOT_RECORDED));
+        };
+        Self::record_step_up(context, approval, auth_time, user_id, &tid).await
     }
 
     /// Record the athlete's approval of `scope` on the consent screen, the
@@ -350,54 +488,24 @@ impl OAuth2Routes {
         user_id: Uuid,
         tenant_id: &str,
     ) -> AppResult<String> {
-        let ApprovedGrant {
-            client_id,
-            scope,
-            details,
-            consent_version,
-            consent_locale,
-            zone,
-            approval,
-        } = approved;
-        let granted_at = Timestamp::now();
-        let (document, expires_at) = match details {
-            Some(details) => {
-                let (frozen, expires_at) = details.freeze(granted_at, &zone)?;
-                (Some(frozen.to_document()?), Some(expires_at))
-            }
-            None => (None, None),
-        };
-        let grant = OAuthClientGrant {
-            id: Uuid::new_v4().to_string(),
-            user_id: user_id.to_string(),
-            tenant_id: tenant_id.to_owned(),
-            client_id: client_id.to_owned(),
-            scope: scope.to_owned(),
-            granted_at,
-            revoked_at: None,
-            consent_version: Some(consent_version),
-            consent_locale: Some(consent_locale),
-            authorization_details: document,
-            expires_at,
-        };
-        let live = context
-            .oauth2_server
-            .find_active_client_grant(&grant.user_id, tenant_id, client_id, scope)
-            .await?;
-        let client_grant_id = match live {
-            Some(live) if !same_terms(&live, details) || !live.is_live_at(grant.granted_at) => {
-                context
-                    .oauth2_server
-                    .replace_client_grant(&live.id, &grant, &approval)
-                    .await?
-            }
-            _ => {
-                context
-                    .oauth2_server
-                    .store_client_grant(&grant, &approval)
-                    .await?
-            }
-        };
+        let grant = read_grant_row(&approved, user_id, tenant_id, Timestamp::now())?;
+        let approval = approved.approval;
+        let client_grant_id =
+            match Self::grant_to_replace(context, &grant, approved.details).await? {
+                Some(live_id) => {
+                    context
+                        .oauth2_server
+                        .replace_client_grant(&live_id, &grant, &approval)
+                        .await?
+                }
+                None => {
+                    context
+                        .oauth2_server
+                        .store_client_grant(&grant, &approval)
+                        .await?
+                }
+            };
+        let client_id = grant.client_id.as_str();
         // A resource server may hold this client as withdrawn from before: the
         // token this approval is about to mint must not be refused on that.
         context
@@ -406,6 +514,32 @@ impl OAuth2Routes {
             .forget(user_id, tenant_id, client_id)
             .await;
         Ok(client_grant_id)
+    }
+
+    /// The live grant `grant` replaces rather than re-consents onto: the
+    /// client's live grant of its scope when it grants other terms than
+    /// `details`, or is past its expiry. `None` when there is none, or the
+    /// approval renews it in place.
+    ///
+    /// # Errors
+    /// A database error when the live grant cannot be read.
+    pub(super) async fn grant_to_replace(
+        context: &OAuth2Context,
+        grant: &OAuthClientGrant,
+        details: Option<&ResolvedDetails>,
+    ) -> AppResult<Option<String>> {
+        let live = context
+            .oauth2_server
+            .find_active_client_grant(
+                &grant.user_id,
+                &grant.tenant_id,
+                &grant.client_id,
+                &grant.scope,
+            )
+            .await?;
+        Ok(live
+            .filter(|live| !same_terms(live, details) || !live.is_live_at(grant.granted_at))
+            .map(|live| live.id))
     }
 
     /// The signed-in account, when it may authorize a client: it exists and
@@ -530,6 +664,41 @@ impl OAuth2Routes {
             }
         }
     }
+}
+
+/// The row `approved` stores for `user_id` in `tenant_id` at `granted_at`:
+/// its details frozen now, their window from the athlete's local midnight,
+/// and expiring their lifetime from now.
+///
+/// # Errors
+/// An internal error when its dates fall outside the calendar, or its
+/// details cannot be serialized.
+pub(super) fn read_grant_row(
+    approved: &ApprovedGrant<'_>,
+    user_id: Uuid,
+    tenant_id: &str,
+    granted_at: Timestamp,
+) -> AppResult<OAuthClientGrant> {
+    let (document, expires_at) = match approved.details {
+        Some(details) => {
+            let (frozen, expires_at) = details.freeze(granted_at, &approved.zone)?;
+            (Some(frozen.to_document()?), Some(expires_at))
+        }
+        None => (None, None),
+    };
+    Ok(OAuthClientGrant {
+        id: Uuid::new_v4().to_string(),
+        user_id: user_id.to_string(),
+        tenant_id: tenant_id.to_owned(),
+        client_id: approved.client_id.to_owned(),
+        scope: approved.scope.to_owned(),
+        granted_at,
+        revoked_at: None,
+        consent_version: Some(approved.consent_version.clone()),
+        consent_locale: Some(approved.consent_locale.clone()),
+        authorization_details: document,
+        expires_at,
+    })
 }
 
 /// The approval a standing policy is made from: the preset grant the

@@ -127,7 +127,7 @@ pub trait DossierRepository: Send + Sync {
     ///
     /// `admit` decides, per stored fact, whether one stamped with a policy
     /// and naming AI-consent keys may be served to this caller (carnet#769,
-    /// carnet#1157, carnet#1966): the caller passes `ai_scope::admit_memory`,
+    /// carnet#1157, carnet#1966): the caller passes `ai_scope::admit_memory_by_stamp`,
     /// so no fact reaches an outside client — the agent's memory is T3 — a
     /// first-party-only one never reaches an external caller, and one naming
     /// a withdrawn or kept-out key never reaches a model. A fact it refuses is

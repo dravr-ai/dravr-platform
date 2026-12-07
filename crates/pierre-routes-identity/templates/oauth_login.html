@@ -17,6 +17,7 @@
     <main class="card">
         <div class="lockup" role="img" aria-label="Dravr"></div>
         <h1>{{T_SIGN_IN}}</h1>
+        {{STEP_UP_REASON}}
         <form method="post" action="/oauth2/login">
             <input type="hidden" name="client_id" value="{{CLIENT_ID}}">
             <input type="hidden" name="redirect_uri" value="{{REDIRECT_URI}}">
@@ -26,9 +27,11 @@
             <input type="hidden" name="code_challenge" value="{{CODE_CHALLENGE}}">
             <input type="hidden" name="code_challenge_method" value="{{CODE_CHALLENGE_METHOD}}">
             <input type="hidden" name="resource" value="{{RESOURCE}}">
+            <input type="hidden" name="dpop_jkt" value="{{DPOP_JKT}}">
             <input type="hidden" name="request_uri" value="{{REQUEST_URI}}">
             <input type="hidden" name="authorization_details" value="{{AUTHORIZATION_DETAILS}}">
             <input type="hidden" name="ui_locales" value="{{LANG}}">
+            {{STEP_UP_FIELD}}
             <div class="field">
                 <label for="email">{{T_EMAIL}}</label>
                 <input type="email" id="email" name="email" value="{{DEFAULT_EMAIL}}" required autocomplete="email">

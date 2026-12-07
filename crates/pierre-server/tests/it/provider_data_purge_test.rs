@@ -91,12 +91,13 @@ const SEEDED_POINTS: u64 = 2;
 /// Tables one seeded scope holds exactly one row in. `activity_backfill_jobs`
 /// is apart: it is unique per `(user, provider)` across tenants, so an
 /// athlete holds at most one WHOOP job wherever they are.
-const ONE_ROW_TABLES: [&str; 16] = [
+const ONE_ROW_TABLES: [&str; 17] = [
     "sleep_sessions",
     "recovery_metrics",
     "health_snapshots",
     "daily_activity",
     "data_sources",
+    "route_summaries",
     "cached_activities",
     "activity_route_tracks",
     "activity_streams",
@@ -389,91 +390,7 @@ async fn seed_provider_rows(
         .await
         .unwrap();
 
-    let run_id = format!("{provider}-run-{user_id}-{tenant}");
-    let run = ActivityBuilder::new(
-        run_id.clone(),
-        format!("{provider} run"),
-        SportType::Run,
-        night_start() + Elapsed::hours(13),
-        3_600,
-        provider.to_owned(),
-    )
-    .distance_meters(10_000.0)
-    .build();
-    repos
-        .activity_cache
-        .upsert_activities(user_id, &tenant, provider, &[run])
-        .await
-        .unwrap();
-    // The route the Home page read for that run and the samples the provider
-    // pushed for it, filed under the same key.
-    seed_run_reads(repos, tenant, user_id, provider, &run_id).await;
-    // The thread the run's view opened, linked under the same key. The
-    // conversation is the athlete's and outlives the purge; the link does not.
-    let thread = repos
-        .chat
-        .create_conversation(
-            &user_id.to_string(),
-            tenant,
-            &format!("{provider} run"),
-            "gemini-2.0-flash",
-            None,
-            None,
-        )
-        .await
-        .unwrap()
-        .id;
-    assert!(repos
-        .activity_conversations
-        .link_activity_conversation(
-            &tenant,
-            user_id,
-            provider,
-            &run_id,
-            &thread,
-            TransportPolicy::AnyTransport
-        )
-        .await
-        .unwrap());
-    // The run was measured for best efforts and holds a personal best. Bests
-    // are one per distance whichever provider set them, so each provider's
-    // run holds its own distance and neither replaces the other's row.
-    repos
-        .personal_bests
-        .record_activity_scan(user_id, tenant, provider, &run_id, now)
-        .await
-        .unwrap();
-    let distance = if provider == "whoop" { "5k" } else { "10k" };
-    let stored = repos
-        .personal_bests
-        .record_personal_best(
-            user_id,
-            tenant,
-            &PersonalBest {
-                distance: distance.to_owned(),
-                elapsed_seconds: 1_500.0,
-                provider: provider.to_owned(),
-                activity_id: run_id.clone(),
-                achieved_at: night_start() + Elapsed::hours(13),
-            },
-        )
-        .await
-        .unwrap();
-    assert!(stored, "the {provider} run's best is stored");
-    // The walk of the provider's history for those bests is under way.
-    repos
-        .personal_bests
-        .save_personal_best_seed(
-            user_id,
-            tenant,
-            provider,
-            &PersonalBestSeed {
-                cursor_before: Some((night_start() + Elapsed::hours(13)).epoch_seconds()),
-                completed_at: None,
-            },
-        )
-        .await
-        .unwrap();
+    seed_run_rows(repos, (user_id, tenant), provider, now).await;
     repos
         .sync_cursors
         .upsert_sync_cursor(&SyncCursorRow {
@@ -555,6 +472,110 @@ async fn seed_provider_rows(
         assert!(recorded, "the {provider} backfill job is recorded");
     }
     ds
+}
+
+/// The run `provider` recorded for the scope and every row kept beside it:
+/// its cached row, the route and samples read for it, its route summary, the
+/// thread its view opened, its best-effort scan and personal best, and the
+/// walk of the provider's history for bests.
+async fn seed_run_rows(
+    repos: &Arc<RepositoryRegistry>,
+    (user_id, tenant): (Uuid, TenantId),
+    provider: &str,
+    now: Timestamp,
+) {
+    let run_id = format!("{provider}-run-{user_id}-{tenant}");
+    let run = ActivityBuilder::new(
+        run_id.clone(),
+        format!("{provider} run"),
+        SportType::Run,
+        night_start() + Elapsed::hours(13),
+        3_600,
+        provider.to_owned(),
+    )
+    .distance_meters(10_000.0)
+    .build();
+    repos
+        .activity_cache
+        .upsert_activities(user_id, &tenant, provider, &[run])
+        .await
+        .unwrap();
+    // The route the Home page read for that run and the samples the provider
+    // pushed for it, filed under the same key.
+    seed_run_reads(repos, tenant, user_id, provider, &run_id).await;
+    // The terrain the run's route was read into, which keeps no provider
+    // column: the run's id alone names it.
+    repos
+        .route_summaries
+        .upsert_route_summary(tenant, user_id, &run_id, "gpx-hash", "{}", "[]")
+        .await
+        .unwrap();
+    // The thread the run's view opened, linked under the same key. The
+    // conversation is the athlete's and outlives the purge; the link does not.
+    let thread = repos
+        .chat
+        .create_conversation(
+            &user_id.to_string(),
+            tenant,
+            &format!("{provider} run"),
+            "gemini-2.0-flash",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+    assert!(repos
+        .activity_conversations
+        .link_activity_conversation(
+            &tenant,
+            user_id,
+            provider,
+            &run_id,
+            &thread,
+            TransportPolicy::AnyTransport
+        )
+        .await
+        .unwrap());
+    // The run was measured for best efforts and holds a personal best. Bests
+    // are one per distance whichever provider set them, so each provider's
+    // run holds its own distance and neither replaces the other's row.
+    repos
+        .personal_bests
+        .record_activity_scan(user_id, tenant, provider, &run_id, now)
+        .await
+        .unwrap();
+    let distance = if provider == "whoop" { "5k" } else { "10k" };
+    let stored = repos
+        .personal_bests
+        .record_personal_best(
+            user_id,
+            tenant,
+            &PersonalBest {
+                distance: distance.to_owned(),
+                elapsed_seconds: 1_500.0,
+                provider: provider.to_owned(),
+                activity_id: run_id.clone(),
+                achieved_at: night_start() + Elapsed::hours(13),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(stored, "the {provider} run's best is stored");
+    // The walk of the provider's history for those bests is under way.
+    repos
+        .personal_bests
+        .save_personal_best_seed(
+            user_id,
+            tenant,
+            provider,
+            &PersonalBestSeed {
+                cursor_before: Some((night_start() + Elapsed::hours(13)).epoch_seconds()),
+                completed_at: None,
+            },
+        )
+        .await
+        .unwrap();
 }
 
 /// The rows the fixture writes in SQL: a day of steps and energy.

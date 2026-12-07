@@ -7,15 +7,24 @@
 //! The request side: [`parse_authorization_details`] reads the parameter a
 //! client sends into [`RequestedDetails`], refusing whatever this server does
 //! not resolve, so [`super::resolve`] only ever narrows checked values.
+//!
+//! A step-up preset (`one_off_question`, owl §3.1) is the one detail that may
+//! name its streams, their `time_range`, `single_use`, `total_rows`,
+//! `max_tier: T2`, a step-up and a Host Profile requirement. Every other
+//! preset is refused them as before.
 
+use dravr_barrage::Stream;
+use dravr_tronc::dates::Timestamp;
+use pierre_core::models::OWNER_VERIFIED_ACR as OWNER_VERIFIED;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use super::agent_write::{ResolvedAgentWrite, SenderConstraint, AGENT_WRITE_TYPE};
 use super::duration::parse_seconds;
 use super::{
     refused, ClientClaims, Preset, Representation, Retention, Source, Tier, DATA_ACCESS_TYPE,
-    HEALTH_CONSTRAINTS_TYPE, MAX_AUTHORIZATION_DETAILS_BYTES,
+    HEALTH_CONSTRAINTS_TYPE, MAX_AUTHORIZATION_DETAILS_BYTES, STREAM_NAME_PREFIX,
 };
 use crate::oauth2_server::models::OAuth2Error;
 
@@ -36,18 +45,6 @@ const MAX_SOURCE_CHARS: usize = 2_048;
 
 /// Members only the authorization server sets (owl §4.2 "AS-set").
 const AS_SET_MEMBERS: [&str; 3] = ["host_profile", "standing_policy_ref", "step_up_result"];
-
-/// Members of a data-access detail this server cannot enforce yet, and why.
-const REFUSED_ACCESS_MEMBERS: [(&str, &str); 2] = [
-    (
-        "streams",
-        "explicit streams are not granted; ask for a selection_preset",
-    ),
-    (
-        "time_range",
-        "time_range is not granted; a preset's data window is set by the server",
-    ),
-];
 
 /// Members of a health-constraints detail this server cannot enforce yet,
 /// and why.
@@ -73,6 +70,24 @@ pub(super) struct DataAccessRequest {
     pub(super) purpose_description: Option<String>,
     pub(super) client_claims: Option<ClientClaims>,
     pub(super) retention: Option<Retention>,
+    streams: Option<Vec<StreamRequest>>,
+    time_range: Option<TimeRangeRequest>,
+}
+
+/// One stream a step-up preset's request names (owl §4.2 `streams[]`).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamRequest {
+    name: String,
+    necessity: Option<String>,
+    time_range: Option<TimeRangeRequest>,
+}
+
+/// The data window a request asks for: from `since` on, never past now.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimeRangeRequest {
+    since: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -95,6 +110,7 @@ pub(super) struct BudgetsRequest {
     pub(super) requests_per_hour: Option<u32>,
     pub(super) rows_per_day: Option<u32>,
     pub(super) raw_rows_per_day: Option<u32>,
+    pub(super) total_rows: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,6 +127,40 @@ pub struct RequestedDetails {
     pub(super) access: DataAccessRequest,
     pub(super) preset: Preset,
     pub(super) constraints: Option<CheckedConstraints>,
+    /// The streams a picking preset's request named, each among the preset's
+    /// own, in the order first named; empty for every other preset
+    pub(super) streams: Vec<Stream>,
+    /// The earliest moment the request asks rows from; `None` when it names
+    /// no `time_range`
+    pub(super) from: Option<Timestamp>,
+}
+
+impl RequestedDetails {
+    /// The preset the request names.
+    #[must_use]
+    pub const fn preset(&self) -> Preset {
+        self.preset
+    }
+
+    /// Whether granting the request needs the owner's step-up: a child grant
+    /// of a live grant, approved after a fresh sign-in (owl §6.1).
+    #[must_use]
+    pub const fn requires_step_up(&self) -> bool {
+        self.preset.requires_step_up()
+    }
+}
+
+/// A request's `authorization_details`, split by what each detail grants.
+///
+/// Reading (a data-access detail, perhaps narrowed), proposing records (an agent-write detail),
+/// or both in one request (owl PDPP §4.1).
+#[derive(Debug)]
+pub struct ParsedDetails {
+    /// The read grant asked for; `None` for an agent-write detail alone, a
+    /// profile grant with no read authority
+    pub data_access: Option<RequestedDetails>,
+    /// The records the client asks to propose; `None` for a read alone
+    pub agent_write: Option<ResolvedAgentWrite>,
 }
 
 /// A health-constraints detail whose values passed their checks.
@@ -123,16 +173,20 @@ pub(super) struct CheckedConstraints {
     pub(super) budgets: Option<BudgetsRequest>,
 }
 
-/// Parse an `authorization_details` parameter (RFC 9396 §2): a JSON array
-/// of exactly one data-access detail naming a preset and at most one
-/// health-constraints detail applying to it.
+/// Parse an `authorization_details` parameter (RFC 9396 §2).
+///
+/// A JSON array of at most one data-access detail naming a preset, at most one
+/// health-constraints detail applying to it, and at most one agent-write detail. An agent-write
+/// detail alone is a profile grant (owl PDPP §4.1); beside a data-access detail it is bound by
+/// the MCP package (`sender_constraint: none`), since no one token serves both a profile
+/// endpoint and `/mcp` (PDPP §5.1).
 ///
 /// # Errors
 /// `invalid_authorization_details` for anything this server does not
 /// resolve: a malformed or oversized value, an unknown type or member, an
 /// AS-set member, a value it cannot enforce, or a detail the profile's rules
 /// refuse.
-pub fn parse_authorization_details(raw: &str) -> Result<RequestedDetails, OAuth2Error> {
+pub fn parse_authorization_details(raw: &str) -> Result<ParsedDetails, OAuth2Error> {
     if raw.len() > MAX_AUTHORIZATION_DETAILS_BYTES {
         return Err(refused(&format!(
             "authorization_details must not exceed {MAX_AUTHORIZATION_DETAILS_BYTES} bytes"
@@ -145,6 +199,7 @@ pub fn parse_authorization_details(raw: &str) -> Result<RequestedDetails, OAuth2
     }
     let mut accesses = Vec::new();
     let mut constraints = Vec::new();
+    let mut agent_writes = Vec::new();
     for (index, detail) in details.into_iter().enumerate() {
         let Value::Object(mut members) = detail else {
             return Err(refused(&format!(
@@ -159,20 +214,39 @@ pub fn parse_authorization_details(raw: &str) -> Result<RequestedDetails, OAuth2
         refuse_members(index, &members, &AS_SET_MEMBERS.map(|m| (m, "")), true)?;
         match kind.as_str() {
             DATA_ACCESS_TYPE => {
-                refuse_members(index, &members, &REFUSED_ACCESS_MEMBERS, false)?;
                 accesses.push((index, typed::<DataAccessRequest>(index, members)?));
             }
             HEALTH_CONSTRAINTS_TYPE => {
                 refuse_members(index, &members, &REFUSED_CONSTRAINT_MEMBERS, false)?;
-                refuse_total_rows(index, &members)?;
                 constraints.push(typed::<ConstraintsRequest>(index, members)?);
             }
+            AGENT_WRITE_TYPE => agent_writes.push(ResolvedAgentWrite::parse(index, members)?),
             other => {
                 return Err(refused(&format!(
                     "authorization_details[{index}] has type {other}, which this server does not support"
                 )));
             }
         }
+    }
+    if agent_writes.len() > 1 {
+        return Err(refused(
+            "authorization_details may carry at most one agent-write detail",
+        ));
+    }
+    let agent_write = agent_writes.pop();
+    if accesses.is_empty() && constraints.is_empty() && agent_write.is_some() {
+        return Ok(ParsedDetails {
+            data_access: None,
+            agent_write,
+        });
+    }
+    if agent_write
+        .as_ref()
+        .is_some_and(|write| write.sender_constraint() == SenderConstraint::Dpop)
+    {
+        return Err(refused(
+            "an agent-write grant bound by DPoP is its own grant; request it alone",
+        ));
     }
     let Ok([(access_index, access)]) = <[_; 1]>::try_from(accesses) else {
         return Err(refused(
@@ -185,14 +259,20 @@ pub fn parse_authorization_details(raw: &str) -> Result<RequestedDetails, OAuth2
         ));
     }
     let preset = check_access(&access)?;
+    let (streams, from) = check_streams(&access, preset)?;
     let constraints = constraints
         .pop()
-        .map(|constraint| check_constraints(constraint, access_index))
+        .map(|constraint| check_constraints(constraint, access_index, preset))
         .transpose()?;
-    Ok(RequestedDetails {
-        access,
-        preset,
-        constraints,
+    Ok(ParsedDetails {
+        data_access: Some(RequestedDetails {
+            access,
+            preset,
+            constraints,
+            streams,
+            from,
+        }),
+        agent_write,
     })
 }
 
@@ -215,20 +295,6 @@ fn refuse_members(
                 "authorization_details[{index}].{member}: {why}"
             )));
         }
-    }
-    Ok(())
-}
-
-/// Refuse a `total_rows` budget: it belongs to single-use grants.
-fn refuse_total_rows(index: usize, members: &Map<String, Value>) -> Result<(), OAuth2Error> {
-    let total_rows = members
-        .get("budgets")
-        .and_then(Value::as_object)
-        .is_some_and(|budgets| budgets.contains_key("total_rows"));
-    if total_rows {
-        return Err(refused(&format!(
-            "authorization_details[{index}].budgets.total_rows belongs to single-use grants, which are not granted yet"
-        )));
     }
     Ok(())
 }
@@ -257,14 +323,17 @@ fn check_access(access: &DataAccessRequest) -> Result<Preset, OAuth2Error> {
         .selection_preset
         .as_deref()
         .ok_or_else(|| refused("the data-access detail must name a selection_preset"))?;
-    let preset = Preset::from_name(preset)
-        .ok_or_else(|| refused("selection_preset must be training_coach or sleep_coach"))?;
-    match access.access_mode.as_deref() {
-        None | Some("continuous") => {}
-        Some("single_use") => {
-            return Err(refused("single_use grants are not granted yet"));
+    // LIMITATION(registre#1850): `Preset::from_name` reads no `clinician_summary`; barrage serves one of its streams.
+    let preset = Preset::from_name(preset).ok_or_else(|| {
+        refused("selection_preset must be training_coach, sleep_coach or one_off_question")
+    })?;
+    match (access.access_mode.as_deref(), preset.requires_step_up()) {
+        (None | Some("continuous"), false) | (None | Some("single_use"), true) => {}
+        (Some("single_use"), false) => {
+            return Err(refused("single_use is granted only to one_off_question"));
         }
-        Some(_) => return Err(refused("access_mode must be continuous")),
+        (Some(_), true) => return Err(refused("one_off_question is single_use")),
+        (Some(_), false) => return Err(refused("access_mode must be continuous")),
     }
     if access
         .purpose_code
@@ -313,11 +382,76 @@ fn check_access(access: &DataAccessRequest) -> Result<Preset, OAuth2Error> {
     Ok(preset)
 }
 
+/// Check the streams and time ranges a data-access detail names: only a
+/// picking preset names any, each among its own, and it must name one. The
+/// request's window starts at the latest `since` it names, so no stream is
+/// read from before what it asked (a window only narrows).
+fn check_streams(
+    access: &DataAccessRequest,
+    preset: Preset,
+) -> Result<(Vec<Stream>, Option<Timestamp>), OAuth2Error> {
+    if !preset.picks_streams() {
+        if access.streams.is_some() {
+            return Err(refused(
+                "explicit streams are not granted; ask for a selection_preset",
+            ));
+        }
+        if access.time_range.is_some() {
+            return Err(refused(
+                "time_range is not granted; a preset's data window is set by the server",
+            ));
+        }
+        return Ok((Vec::new(), None));
+    }
+    let requested = access.streams.as_deref().unwrap_or_default();
+    if requested.is_empty() {
+        return Err(refused(&format!(
+            "{} must name the streams it reads",
+            preset.name()
+        )));
+    }
+    let mut streams = Vec::new();
+    let mut from = access.time_range.as_ref().map(since).transpose()?;
+    for request in requested {
+        let name = request
+            .name
+            .strip_prefix(STREAM_NAME_PREFIX)
+            .unwrap_or(&request.name);
+        let stream = Stream::from_name(name)
+            .filter(|stream| preset.streams().contains(stream))
+            .ok_or_else(|| {
+                refused(&format!(
+                    "{} reads only the summary streams of tiers T0 to T2",
+                    preset.name()
+                ))
+            })?;
+        match request.necessity.as_deref() {
+            None | Some("required" | "optional") => {}
+            Some(_) => return Err(refused("necessity must be required or optional")),
+        }
+        if let Some(range) = &request.time_range {
+            let asked = since(range)?;
+            from = Some(from.map_or(asked, |from| from.max(asked)));
+        }
+        if !streams.contains(&stream) {
+            streams.push(stream);
+        }
+    }
+    Ok((streams, from))
+}
+
+/// The moment a `time_range` asks rows from.
+fn since(range: &TimeRangeRequest) -> Result<Timestamp, OAuth2Error> {
+    Timestamp::parse_from_rfc3339(&range.since)
+        .map_err(|_| refused("time_range.since must be an RFC 3339 date-time"))
+}
+
 /// Check a health-constraints detail applying to the data-access detail at
-/// `access_index`.
+/// `access_index`, which names `preset`.
 fn check_constraints(
     constraint: ConstraintsRequest,
     access_index: usize,
+    preset: Preset,
 ) -> Result<CheckedConstraints, OAuth2Error> {
     if constraint.critical != Some(true) {
         return Err(refused(
@@ -329,8 +463,18 @@ fn check_constraints(
             "applies_to must be the index of the data-access detail it narrows",
         ));
     }
-    if matches!(constraint.max_tier, Some(Tier::T2 | Tier::T3)) {
-        return Err(refused("max_tier above T1 is not granted yet"));
+    match constraint.max_tier {
+        Some(Tier::T3) => {
+            return Err(refused("max_tier T3 is never granted to an outside client"));
+        }
+        Some(tier) if tier > preset.max_tier() => {
+            return Err(refused(&format!(
+                "max_tier above {} is not granted for {}",
+                tier_name(preset.max_tier()),
+                preset.name()
+            )));
+        }
+        _ => {}
     }
     let lifetime_seconds = constraint
         .lifetime
@@ -347,10 +491,16 @@ fn check_constraints(
         }
     }
     if let Some(budgets) = &constraint.budgets {
+        if budgets.total_rows.is_some() && preset.total_rows().is_none() {
+            return Err(refused(
+                "budgets.total_rows belongs to single-use grants (one_off_question)",
+            ));
+        }
         let values = [
             budgets.requests_per_hour,
             budgets.rows_per_day,
             budgets.raw_rows_per_day,
+            budgets.total_rows,
         ];
         if values.iter().all(Option::is_none) {
             return Err(refused("budgets must name at least one budget"));
@@ -360,13 +510,26 @@ fn check_constraints(
         }
     }
     if let Some(step_up) = &constraint.step_up {
-        if step_up.required || step_up.acr.is_some() {
-            return Err(refused("step-up is not offered yet"));
+        if step_up
+            .acr
+            .as_deref()
+            .is_some_and(|acr| acr != OWNER_VERIFIED)
+        {
+            return Err(refused("step_up.acr must be owner_verified"));
+        }
+        if !preset.requires_step_up() && (step_up.required || step_up.acr.is_some()) {
+            return Err(refused("step-up is granted only to one_off_question"));
         }
     }
     match constraint.host_profile_required.as_deref() {
         None | Some("none") => {}
-        Some(_) => return Err(refused("a Host Profile requirement is not offered yet")),
+        Some("t2" | "T2") if preset.requires_host_profile() => {}
+        Some("t2" | "T2") => {
+            return Err(refused(
+                "a Host Profile requirement is granted only to one_off_question",
+            ));
+        }
+        Some(_) => return Err(refused("host_profile_required must be none or t2")),
     }
     Ok(CheckedConstraints {
         max_tier: constraint.max_tier,
@@ -375,6 +538,16 @@ fn check_constraints(
         purpose_dpv: constraint.purpose_dpv,
         budgets: constraint.budgets,
     })
+}
+
+/// owl's spelling of `tier`.
+const fn tier_name(tier: Tier) -> &'static str {
+    match tier {
+        Tier::T0 => "T0",
+        Tier::T1 => "T1",
+        Tier::T2 => "T2",
+        Tier::T3 => "T3",
+    }
 }
 
 #[cfg(test)]
@@ -480,10 +653,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_presets_are_granted() {
+    fn only_the_three_presets_are_granted() {
         assert_refused(
             &json!([access(&json!({"selection_preset": "clinician_summary"}))]),
-            "training_coach or sleep_coach",
+            "training_coach, sleep_coach or one_off_question",
         );
         let mut none = access(&json!({}));
         if let Value::Object(members) = &mut none {
@@ -536,14 +709,176 @@ mod tests {
         );
     }
 
+    /// owl §4.2 example B, in barrage's stream names.
+    fn one_off(extra: &Value) -> Value {
+        let mut detail = access(&json!({
+            "selection_preset": "one_off_question",
+            "access_mode": "single_use",
+            "streams": [{"name": "health.vault.labs.summary", "necessity": "required"}],
+        }));
+        if let (Value::Object(detail), Value::Object(extra)) = (&mut detail, extra) {
+            detail.extend(extra.clone());
+        }
+        detail
+    }
+
+    fn step_up_constraints(extra: &Value) -> Value {
+        let mut detail = constraints(&json!({
+            "max_tier": "T2",
+            "representation": "summary",
+            "lifetime": "PT1H",
+            "step_up": {"required": true, "acr": "owner_verified"},
+            "budgets": {"total_rows": 200},
+            "host_profile_required": "t2",
+        }));
+        if let (Value::Object(detail), Value::Object(extra)) = (&mut detail, extra) {
+            detail.extend(extra.clone());
+        }
+        detail
+    }
+
     #[test]
-    fn a_tier_above_t1_is_refused() {
+    fn a_one_off_question_names_its_streams_tier_step_up_and_host_profile() {
+        let requested = parse_authorization_details(
+            &json!([one_off(&json!({})), step_up_constraints(&json!({}))]).to_string(),
+        )
+        .unwrap()
+        .data_access
+        .unwrap();
+        assert!(
+            requested.requires_step_up(),
+            "bug: a one-off question does not need step-up"
+        );
+        assert_eq!(
+            requested.streams,
+            [Stream::Labs],
+            "bug: the picked stream was not read"
+        );
+        assert_eq!(requested.from, None, "bug: a window nobody asked for");
+    }
+
+    /// The summary streams barrage holds for agent writes have no reader
+    /// yet: a question cannot pick one, though owl's T0–T2 rule would allow it.
+    #[test]
+    fn a_one_off_question_cannot_pick_a_stream_only_agents_write() {
+        for name in [
+            "vitals.summary",
+            "reports.summary",
+            "medications.summary",
+            "conditions.summary",
+            "allergies.summary",
+            "immunizations.summary",
+            "procedures.summary",
+        ] {
+            assert!(
+                Stream::from_name(name).is_some(),
+                "bug: barrage does not name {name}"
+            );
+            assert_refused(
+                &json!([one_off(&json!({"streams": [{"name": name}]}))]),
+                "summary streams of tiers T0 to T2",
+            );
+        }
+    }
+
+    #[test]
+    fn a_one_off_question_must_name_streams_among_its_own() {
+        let none = access(&json!({"selection_preset": "one_off_question"}));
+        assert_refused(&json!([none]), "must name the streams");
+        for name in [
+            "workout.raw",
+            "workout.route.raw",
+            "clinical.raw",
+            "restricted.notes.summary",
+            "no.such.stream",
+        ] {
+            assert_refused(
+                &json!([one_off(&json!({"streams": [{"name": name}]}))]),
+                "summary streams of tiers T0 to T2",
+            );
+        }
+        assert_refused(
+            &json!([one_off(
+                &json!({"streams": [{"name": "labs.summary", "fields": ["code"]}]})
+            )]),
+            "unknown field",
+        );
+    }
+
+    #[test]
+    fn a_one_off_question_reads_from_its_latest_asked_since() {
+        let requested = parse_authorization_details(
+            &json!([one_off(&json!({
+                "time_range": {"since": "2025-01-01T00:00:00Z"},
+                "streams": [
+                    {"name": "labs.summary", "time_range": {"since": "2025-10-02T04:00:00Z"}},
+                    {"name": "sleep.summary"},
+                ],
+            }))])
+            .to_string(),
+        )
+        .unwrap()
+        .data_access
+        .unwrap();
+        assert_eq!(
+            requested.from,
+            Some(Timestamp::parse_from_rfc3339("2025-10-02T04:00:00Z").unwrap()),
+            "bug: the window was not the narrowest asked"
+        );
+        assert_refused(
+            &json!([one_off(&json!({"time_range": {"since": "last year"}}))]),
+            "RFC 3339",
+        );
+    }
+
+    #[test]
+    fn a_one_off_question_is_single_use() {
+        assert_refused(
+            &json!([one_off(&json!({"access_mode": "continuous"}))]),
+            "one_off_question is single_use",
+        );
+    }
+
+    #[test]
+    fn a_step_up_needs_owner_verified_and_a_one_off_question() {
+        assert_refused(
+            &json!([
+                one_off(&json!({})),
+                step_up_constraints(&json!({"step_up": {"required": true, "acr": "password"}}))
+            ]),
+            "owner_verified",
+        );
+        assert_refused(
+            &json!([
+                access(&json!({})),
+                constraints(&json!({"step_up": {"required": true, "acr": "owner_verified"}}))
+            ]),
+            "only to one_off_question",
+        );
+        assert_refused(
+            &json!([
+                one_off(&json!({})),
+                step_up_constraints(&json!({"host_profile_required": "t3"}))
+            ]),
+            "none or t2",
+        );
+    }
+
+    #[test]
+    fn a_tier_above_the_presets_is_refused_and_t3_always() {
         for tier in ["T2", "T3"] {
             assert_refused(
                 &json!([access(&json!({})), constraints(&json!({"max_tier": tier}))]),
-                "max_tier above T1",
+                "max_tier",
             );
         }
+        assert_refused(
+            &json!([
+                one_off(&json!({})),
+                step_up_constraints(&json!({"max_tier": "T3"}))
+            ]),
+            "never granted to an outside client",
+        );
         assert_refused(
             &json!([access(&json!({})), constraints(&json!({"max_tier": "T9"}))]),
             "authorization_details[1]",
@@ -564,13 +899,20 @@ mod tests {
     }
 
     #[test]
-    fn total_rows_and_empty_or_zero_budgets_are_refused() {
+    fn total_rows_outside_a_one_off_question_and_empty_or_zero_budgets_are_refused() {
         assert_refused(
             &json!([
                 access(&json!({})),
                 constraints(&json!({"budgets": {"total_rows": 200}}))
             ]),
             "total_rows",
+        );
+        assert_refused(
+            &json!([
+                one_off(&json!({})),
+                step_up_constraints(&json!({"budgets": {"total_rows": 0}}))
+            ]),
+            "at least 1",
         );
         assert_refused(
             &json!([access(&json!({})), constraints(&json!({"budgets": {}}))]),
@@ -605,6 +947,7 @@ mod tests {
                 "step-up",
             ),
             (json!({"host_profile_required": "t2"}), "Host Profile"),
+            (json!({"host_profile_required": "t2"}), "one_off_question"),
             (json!({"egress": "typed_only"}), "egress"),
         ];
         for (extra, why) in cases {
@@ -683,6 +1026,87 @@ mod tests {
                 constraints(&json!({"purpose_dpv": "https://example.test/purpose"}))
             ]),
             "purpose_dpv",
+        );
+    }
+
+    /// An agent-write detail bound by `sender`.
+    fn write(sender: &str) -> Value {
+        json!({
+            "type": AGENT_WRITE_TYPE,
+            "critical": true,
+            "token_kind": "agent_write",
+            "targets": [{"stream": "health.vault.labs.summary",
+                "fields": ["effective_at", "code_system", "code", "value", "unit"]}],
+            "max_tier": "T2",
+            "rate": {"records_per_day": 20},
+            "lifetime": "P2W",
+            "review": "owner_confirm",
+            "sender_constraint": sender,
+        })
+    }
+
+    #[test]
+    fn an_agent_write_alone_is_a_profile_grant_either_binding() {
+        for sender in ["dpop", "none"] {
+            let parsed = parse_authorization_details(&json!([write(sender)]).to_string()).unwrap();
+            assert!(parsed.data_access.is_none(), "bug: {sender} read authority");
+            assert!(parsed.agent_write.is_some(), "bug: {sender} write lost");
+        }
+    }
+
+    #[test]
+    fn a_combined_request_is_bound_by_the_package_only() {
+        let combined = |sender: &str| {
+            parse_authorization_details(&json!([access(&json!({})), write(sender)]).to_string())
+        };
+        let parsed = combined("none").expect("bug: combined none refused");
+        assert!(
+            parsed.data_access.is_some() && parsed.agent_write.is_some(),
+            "bug: a combined request lost one of its details"
+        );
+        let error = combined("dpop").expect_err("bug: combined dpop accepted");
+        assert!(
+            error
+                .error_description
+                .unwrap_or_default()
+                .contains("request it alone"),
+            "bug: combined dpop refused for another reason"
+        );
+        // A constraint index still counts the write detail's place.
+        let parsed = parse_authorization_details(
+            &json!([
+                write("none"),
+                access(&json!({})),
+                constraints(&json!({"applies_to": 1}))
+            ])
+            .to_string(),
+        );
+        assert!(parsed.is_ok(), "bug: {parsed:?}");
+    }
+
+    #[test]
+    fn two_agent_writes_or_a_write_with_bare_constraints_are_refused() {
+        for details in [
+            json!([write("none"), write("none")]),
+            json!([write("none"), constraints(&json!({}))]),
+        ] {
+            let error =
+                parse_authorization_details(&details.to_string()).expect_err("bug: accepted");
+            assert_eq!(
+                error.error, "invalid_authorization_details",
+                "bug: {details} refused with another error"
+            );
+        }
+        let mut as_set = write("dpop");
+        as_set["step_up_result"] = json!({"satisfied_at": "2026-01-01T00:00:00Z", "acr": "x"});
+        let error = parse_authorization_details(&json!([as_set]).to_string())
+            .expect_err("bug: a client set step_up_result");
+        assert!(
+            error
+                .error_description
+                .unwrap_or_default()
+                .contains("set by the authorization server"),
+            "bug: a client's step_up_result refused for another reason"
         );
     }
 }

@@ -1,5 +1,5 @@
 // ABOUTME: The derived content an activity's own thread carries, held to the terms of the provider it is about
-// ABOUTME: Rows carry their own provenance stamp; a thread opened from an activity carries it on the link to that activity
+// ABOUTME: Rows carry their own provenance stamp; a thread opened from an activity carries it on the conversation itself
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -16,41 +16,43 @@
 //! One kind of content carries its provenance on a link rather than on its
 //! rows: a conversation opened from an activity's view is about that activity
 //! (`activity_conversations`). Its first question names the activity, its
-//! title may too, and every turn in it reasons over it — so the link is
-//! stamped with the activity's terms when it is written, and the whole thread
-//! is held to them.
+//! title may too, and every turn in it reasons over it — so writing the link
+//! marks the conversation with the activity's terms, and the whole thread is
+//! held to them. The mark is the conversation's and outlives the link: an
+//! erased, replaced, unlinked or purged activity leaves its thread no more
+//! widely read than when it was opened. A live first-party-only link holds
+//! the thread too, so a link whose writer left no mark (one that predates
+//! the marks) never reads it more widely either: the thread takes the
+//! stricter of the two.
 
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::TenantId;
 use pierre_core::transport::TransportPolicy;
 use pierre_providers::ai_scope;
-use uuid::Uuid;
 
 use crate::runtime::ToolRuntime;
 
-/// The stamp a thread carries through its activity links: the strictest of
-/// them, [`TransportPolicy::AnyTransport`] for a thread no activity opened.
+/// The terms a thread of `tenant_id` is held to.
+///
+/// First-party-only once a first-party-only activity's view opened it,
+/// whatever became of that activity's link since, and while a live
+/// first-party-only link names it, whether or not its writer marked it;
+/// [`TransportPolicy::AnyTransport`] for a thread no such activity opened.
 ///
 /// # Errors
 ///
-/// The repository error when the links cannot be read.
+/// The repository error when the conversation's mark or links cannot be
+/// read.
 pub async fn thread_policy(
     runtime: &dyn ToolRuntime,
     tenant_id: &TenantId,
-    user_id: Uuid,
     conversation_id: &str,
 ) -> AppResult<TransportPolicy> {
-    let links = runtime
+    runtime
         .repos()
         .activity_conversations
-        .list_activity_conversation_links(tenant_id, user_id)
-        .await?;
-    Ok(TransportPolicy::strictest_of(
-        links
-            .iter()
-            .filter(|link| link.conversation_id == conversation_id)
-            .map(|link| link.transport_policy),
-    ))
+        .conversation_transport_policy(tenant_id, conversation_id)
+        .await
 }
 
 /// Refuse an external caller a thread opened from a first-party-only
@@ -59,18 +61,17 @@ pub async fn thread_policy(
 /// # Errors
 ///
 /// [`ErrorCode::UnavailableOverTransport`](pierre_core::errors::ErrorCode::UnavailableOverTransport)
-/// when the thread is withheld here, and the repository error when the links
-/// cannot be read.
+/// when the thread is withheld here, and the repository error when the
+/// conversation's mark or links cannot be read.
 pub async fn refuse_withheld_thread(
     runtime: &dyn ToolRuntime,
     tenant_id: &TenantId,
-    user_id: Uuid,
     conversation_id: &str,
 ) -> AppResult<()> {
     if !ai_scope::serving_external() {
         return Ok(());
     }
-    let policy = thread_policy(runtime, tenant_id, user_id, conversation_id).await?;
+    let policy = thread_policy(runtime, tenant_id, conversation_id).await?;
     if policy.is_first_party_only() {
         return Err(withheld_thread_refusal());
     }

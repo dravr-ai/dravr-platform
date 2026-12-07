@@ -905,6 +905,15 @@ ${glyphRules}
   font-weight: 600;
 }
 
+/* An agent-write target: its stream on one line, the fields it may hold
+   under it, so a long field list never squeezes the stream's name. */
+.agent-write-fields {
+  display: block;
+  color: rgb(var(--color-on-surface-variant));
+  font-size: 13px;
+  line-height: 18px;
+}
+
 .grant-hint {
   margin: 4px 0 0 28px;
   font-size: 13px;
@@ -913,6 +922,16 @@ ${glyphRules}
 
 .grant-option .callout {
   margin: 12px 0 0 28px;
+}
+
+/* The standing-policy box under a preset: indented with its hint, read as
+   body text rather than a second heading. */
+.grant-option .standing-policy,
+.grant-requested .standing-policy {
+  margin: 10px 0 0 28px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
 }
 
 /* A request's own details: the same neutral frame, information rather than a warning. */

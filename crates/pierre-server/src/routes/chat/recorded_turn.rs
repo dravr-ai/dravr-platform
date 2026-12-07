@@ -662,6 +662,7 @@ mod delivery {
                     kind: CredentialKind::FirstPartySession,
                     client_id: None,
                     binding: None,
+                    package_grant_id: None,
                 },
             },
             profile,

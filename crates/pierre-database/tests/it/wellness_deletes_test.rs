@@ -500,7 +500,12 @@ async fn clinical_count(repos: &RepositoryRegistry, tenant: &TenantId, user: Uui
         .list_clinical_records(
             tenant,
             user,
-            ClinicalSelection::Served { observations: None },
+            ClinicalSelection::Served {
+                observations: None,
+                dated_since: None,
+                without_tier: None,
+                skip: 0,
+            },
             WIDE,
         )
         .await

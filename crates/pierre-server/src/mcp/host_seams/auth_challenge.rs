@@ -6,8 +6,9 @@
 
 use dravr_tronc::mcp::auth::AuthError;
 use pierre_auth::config::{protected_resource_metadata_url, www_authenticate_challenge};
+use pierre_auth::dpop::dpop_challenge;
 use pierre_core::errors::{AppError, ErrorCode};
-use pierre_core::permissions::scopes::OAuthScope;
+use pierre_middleware::auth::AuthRefusal;
 use tracing::{debug, error};
 
 /// Build the RFC 6750 §3.1 `insufficient_scope` challenge naming the grant the
@@ -17,10 +18,15 @@ use tracing::{debug, error};
 /// reads it knows exactly which grant to re-request and can recover, where a
 /// bare 403 tells it only that it lost. `resource_metadata` rides along so the
 /// client also knows *which* authorization server to ask.
-pub(super) fn insufficient_scope_challenge(resource_url: &str, missing: OAuthScope) -> String {
+///
+/// For a call a step-up would cure (owl §7.6), `scope` is the step-up scope
+/// ([`pierre_auth::oauth2_server::step_up_scope::challenge_scope`]): the
+/// token's own grant and the one-off question over the streams it needs,
+/// which a host following MCP's step-up flow re-authorizes with.
+pub(super) fn insufficient_scope_challenge(resource_url: &str, scope: &str) -> String {
     let metadata_url = protected_resource_metadata_url(resource_url);
     format!(
-        "Bearer resource_metadata=\"{metadata_url}\", error=\"insufficient_scope\", scope=\"{missing}\""
+        "Bearer resource_metadata=\"{metadata_url}\", error=\"insufficient_scope\", scope=\"{scope}\""
     )
 }
 
@@ -34,10 +40,14 @@ pub(super) fn insufficient_scope_challenge(resource_url: &str, missing: OAuthSco
 /// for either loops the client through re-authorization only to be refused
 /// again. An account the status gate refused (pending approval, suspended) is
 /// a 403 naming that state, for the same reason: the token authenticated.
-/// Mirrors [`AppError::into_auth_refusal`] on the REST routes.
-pub(super) fn auth_refusal(error: &AppError, resource_url: &str) -> AuthError {
-    if let Some(refusal) = credential_kept_refusal(error) {
-        return refusal;
+/// Mirrors `AppError::into_auth_refusal` on the REST routes.
+///
+/// A refusal of the `DPoP` binding rules adds the `DPoP` challenge naming its
+/// code and the accepted algorithms beside the Bearer one (RFC 9449 §7.1).
+pub(super) fn auth_refusal(refusal: &AuthRefusal, resource_url: &str) -> AuthError {
+    let error = &refusal.error;
+    if let Some(kept) = credential_kept_refusal(error) {
+        return kept;
     }
     if error.is_server_fault() {
         error!(error = %error, "MCP request failed: authentication could not complete");
@@ -46,9 +56,12 @@ pub(super) fn auth_refusal(error: &AppError, resource_url: &str) -> AuthError {
         };
     }
     debug!(error = %error, "MCP request rejected: bearer token failed validation");
-    AuthError::Unauthorized {
-        www_authenticate: www_authenticate_challenge(resource_url, Some("invalid_token")),
-    }
+    let bearer = www_authenticate_challenge(resource_url, Some("invalid_token"));
+    let www_authenticate = match refusal.dpop_error {
+        Some(code) => format!("{}, {bearer}", dpop_challenge(Some(code))),
+        None => bearer,
+    };
+    AuthError::Unauthorized { www_authenticate }
 }
 
 /// The refusal for a credential that authenticated.

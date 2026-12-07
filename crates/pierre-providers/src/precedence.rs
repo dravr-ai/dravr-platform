@@ -73,44 +73,93 @@ pub fn service_named(name: &str) -> Option<Service> {
     .map(|(_, service)| service)
 }
 
-/// The source of a row filed under `key` before anything the row names is
-/// read, `None` for a key no row is filed under.
+/// The source of each key a row is filed under, mirrors aside: the one table
+/// [`key_source`] reads, and [`same_service_keys`] reads backwards.
 ///
 /// Every key a connection, an import, an upload or a manual entry writes is
 /// listed here, so a new key cannot be ranked by accident: guard G5 holds
 /// every registered key, every user-provided key and [`ATHLETE`] to it.
+const KEY_SOURCES: [(&str, Source); 19] = [
+    (ATHLETE, Source::new(Service::Athlete, Ingress::Manual)),
+    (GARMIN, Source::new(Service::Garmin, Ingress::Api)),
+    (
+        GARMIN_ARCHIVE,
+        Source::new(Service::Garmin, Ingress::Export),
+    ),
+    (
+        APPLE_HEALTH_ARCHIVE,
+        Source::new(Service::Apple, Ingress::Export),
+    ),
+    (COROS_ARCHIVE, Source::new(Service::Coros, Ingress::Export)),
+    (WHOOP_ARCHIVE, Source::new(Service::Whoop, Ingress::Export)),
+    (STRAVA, Source::new(Service::Strava, Ingress::Api)),
+    (
+        STRAVA_ARCHIVE,
+        Source::new(Service::Strava, Ingress::Export),
+    ),
+    (WHOOP, Source::new(Service::Whoop, Ingress::Api)),
+    (COROS, Source::new(Service::Coros, Ingress::Api)),
+    (WAHOO, Source::new(Service::Wahoo, Ingress::Api)),
+    (
+        INTERVALS_ICU,
+        Source::new(Service::IntervalsIcu, Ingress::Api),
+    ),
+    (
+        TRAININGPEAKS,
+        Source::new(Service::TrainingPeaks, Ingress::Api),
+    ),
+    (UPLOAD, Source::new(Service::Upload, Ingress::Upload)),
+    // An aggregator, and Android's health store, which is no service's:
+    // what each holds is its devices' and apps' (a relay), never its own.
+    (TERRA, Source::new(Service::Other, Ingress::Relay)),
+    (HEALTH_CONNECT, Source::new(Service::Other, Ingress::Relay)),
+    // Apple's health store, holding what the athlete's watch and apps wrote
+    // into it.
+    (APPLE_HEALTH, Source::new(Service::Apple, Ingress::Relay)),
+    // Fixture data, generated on the spot.
+    (SYNTHETIC, Source::new(Service::Other, Ingress::Api)),
+    (SYNTHETIC_SLEEP, Source::new(Service::Other, Ingress::Api)),
+];
+
+/// The source of a row filed under `key`, read before anything the row names.
+///
+/// A listed key's comes from the module's one table of keys; a mirror
+/// backend's is the service it signed in to, captured. `None` for a key no
+/// row is filed under.
 #[must_use]
 pub fn key_source(key: &str) -> Option<Source> {
-    let source = |service, ingress| Some(Source::new(service, ingress));
-    match key {
-        ATHLETE => source(Service::Athlete, Ingress::Manual),
-        GARMIN => source(Service::Garmin, Ingress::Api),
-        GARMIN_ARCHIVE => source(Service::Garmin, Ingress::Export),
-        APPLE_HEALTH_ARCHIVE => source(Service::Apple, Ingress::Export),
-        COROS_ARCHIVE => source(Service::Coros, Ingress::Export),
-        WHOOP_ARCHIVE => source(Service::Whoop, Ingress::Export),
-        STRAVA => source(Service::Strava, Ingress::Api),
-        STRAVA_ARCHIVE => source(Service::Strava, Ingress::Export),
-        WHOOP => source(Service::Whoop, Ingress::Api),
-        COROS => source(Service::Coros, Ingress::Api),
-        WAHOO => source(Service::Wahoo, Ingress::Api),
-        INTERVALS_ICU => source(Service::IntervalsIcu, Ingress::Api),
-        TRAININGPEAKS => source(Service::TrainingPeaks, Ingress::Api),
-        UPLOAD => source(Service::Upload, Ingress::Upload),
-        // An aggregator, and Android's health store, which is no service's:
-        // what each holds is its devices' and apps' (a relay), never its own.
-        TERRA | HEALTH_CONNECT => source(Service::Other, Ingress::Relay),
-        // Apple's health store, holding what the athlete's watch and apps
-        // wrote into it.
-        APPLE_HEALTH => source(Service::Apple, Ingress::Relay),
-        // Fixture data, generated on the spot.
-        SYNTHETIC | SYNTHETIC_SLEEP => source(Service::Other, Ingress::Api),
-        mirror if backend_resolver::is_mirror_backend(mirror) => {
-            let service = service_named(backend_resolver::user_facing_name(mirror))?;
-            source(service, Ingress::Capture)
-        }
-        _ => None,
+    if let Some((_, source)) = KEY_SOURCES.iter().find(|(listed, _)| *listed == key) {
+        return Some(*source);
     }
+    if backend_resolver::is_mirror_backend(key) {
+        let service = service_named(backend_resolver::user_facing_name(key))?;
+        return Some(Source::new(service, Ingress::Capture));
+    }
+    None
+}
+
+/// The keys one service's copies of a run are filed under.
+///
+/// As the run's origin names them (`backend_resolver::activity_origin`): the
+/// key itself and every other listed key of the same service (the table
+/// [`key_source`] reads), so `strava` and `strava_archive` answer each other,
+/// and a mirror backend answers its service's keys. A copy of one service's
+/// run shares its id with that service's other copies only, so what names the
+/// run by id is bounded to these keys.
+///
+/// A key of no service of its own (an aggregator, Android's health store,
+/// fixture data, an unknown key) answers itself alone.
+#[must_use]
+pub fn same_service_keys(key: &str) -> Vec<&str> {
+    let service = match key_source(key) {
+        Some(source) if source.service != Service::Other => source.service,
+        _ => return vec![key],
+    };
+    KEY_SOURCES
+        .iter()
+        .filter(|(_, source)| source.service == service)
+        .map(|(listed, _)| *listed)
+        .collect()
 }
 
 /// [`key_source`], an unknown key ranking as another service's own data.
@@ -532,5 +581,30 @@ mod tests {
             Source::new(Service::Apple, Ingress::Export),
             "bug: an Apple Watch recording is Apple's own"
         );
+    }
+
+    #[test]
+    fn a_services_keys_are_its_own_and_no_other_services() {
+        for key in [STRAVA, STRAVA_ARCHIVE, SCIOTTE] {
+            assert_eq!(
+                same_service_keys(key),
+                [STRAVA, STRAVA_ARCHIVE],
+                "bug: {key} does not answer Strava's own keys alone"
+            );
+        }
+        for key in [GARMIN, GARMIN_ARCHIVE] {
+            assert_eq!(
+                same_service_keys(key),
+                [GARMIN, GARMIN_ARCHIVE],
+                "bug: {key} does not answer Garmin's own keys alone"
+            );
+        }
+        for key in [TERRA, HEALTH_CONNECT, UPLOAD, "unknown_key"] {
+            assert_eq!(
+                same_service_keys(key),
+                [key],
+                "bug: {key}, a service of its own or none, answered another key"
+            );
+        }
     }
 }

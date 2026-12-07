@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -52,6 +53,11 @@ impl CacheEntry {
 #[derive(Clone, Debug)]
 pub struct InMemoryCache {
     store: Arc<RwLock<LruCache<String, CacheEntry>>>,
+    /// When each key a [`CacheProvider::set_if_absent`] stored stops holding
+    /// it. Kept beside the LRU, which may evict a live entry to make room:
+    /// a one-time token's burn must hold for its whole TTL, or a replay
+    /// after the eviction would be taken as a first use.
+    held_until: Arc<RwLock<HashMap<String, Instant>>>,
     shutdown_tx: Option<Arc<mpsc::Sender<()>>>,
 }
 
@@ -100,7 +106,11 @@ impl InMemoryCache {
             None
         };
 
-        Self { store, shutdown_tx }
+        Self {
+            store,
+            held_until: Arc::new(RwLock::new(HashMap::new())),
+            shutdown_tx,
+        }
     }
 
     /// Remove all expired entries from cache
@@ -152,6 +162,41 @@ impl CacheProvider for InMemoryCache {
         self.store.write().await.push(key.to_string(), entry);
 
         Ok(())
+    }
+
+    async fn set_if_absent<T: Serialize + Send + Sync>(
+        &self,
+        key: &CacheKey,
+        value: &T,
+        ttl: Duration,
+    ) -> AppResult<bool> {
+        let serialized = serde_json::to_vec(value)
+            .map_err(|e| AppError::internal(format!("Cache serialization failed: {e}")))?;
+        let key = key.to_string();
+        let now = Instant::now();
+        let mut held_until = self.held_until.write().await;
+
+        // One write guard covers the test and the write, so of two concurrent
+        // callers in this process exactly one stores. The test reads the
+        // hold, never the LRU alone, which may have evicted a live entry.
+        held_until.retain(|_, until| now < *until);
+        let live_in_store = self
+            .store
+            .read()
+            .await
+            .peek(&key)
+            .is_some_and(|entry| !entry.is_expired());
+        if live_in_store || held_until.contains_key(&key) {
+            drop(held_until);
+            return Ok(false);
+        }
+        held_until.insert(key.clone(), now + ttl);
+        self.store
+            .write()
+            .await
+            .push(key, CacheEntry::new(serialized, ttl));
+        drop(held_until);
+        Ok(true)
     }
 
     async fn get<T: for<'de> Deserialize<'de>>(&self, key: &CacheKey) -> AppResult<Option<T>> {
@@ -314,5 +359,131 @@ impl Drop for InMemoryCache {
                 debug!(error = ?e, "Cache shutdown signal send failed (channel likely closed)");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use tokio::{task, time};
+    use uuid::Uuid;
+
+    use super::InMemoryCache;
+    use crate::models::TenantId;
+    use crate::{CacheConfig, CacheKey, CacheProvider, CacheResource};
+
+    fn cache() -> InMemoryCache {
+        InMemoryCache::new_with_config(&CacheConfig {
+            enable_background_cleanup: false,
+            ..CacheConfig::default()
+        })
+    }
+
+    fn key(name: &str) -> CacheKey {
+        CacheKey::new(
+            TenantId::nil(),
+            Uuid::nil(),
+            "test".to_owned(),
+            CacheResource::Custom(name.to_owned()),
+        )
+    }
+
+    #[tokio::test]
+    async fn set_if_absent_stores_once_and_leaves_the_first_value() {
+        let cache = cache();
+        let key = key("once");
+        assert!(
+            cache
+                .set_if_absent(&key, &"first", Duration::from_secs(60))
+                .await
+                .unwrap(),
+            "bug: an absent key must take the first write"
+        );
+        assert!(
+            !cache
+                .set_if_absent(&key, &"second", Duration::from_secs(60))
+                .await
+                .unwrap(),
+            "bug: a live entry must refuse the second write"
+        );
+        let held: Option<String> = cache.get(&key).await.unwrap();
+        assert_eq!(
+            held.as_deref(),
+            Some("first"),
+            "bug: a refused write must leave the first value in place"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_if_absent_takes_a_key_whose_entry_expired() {
+        let cache = cache();
+        let key = key("expired");
+        assert!(
+            cache
+                .set_if_absent(&key, &1_u8, Duration::from_millis(1))
+                .await
+                .unwrap(),
+            "bug: an absent key must take the first write"
+        );
+        time::sleep(Duration::from_millis(5)).await;
+        assert!(
+            cache
+                .set_if_absent(&key, &2_u8, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            "bug: an expired entry no longer holds its key"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_entry_the_lru_evicted_still_holds_its_key() {
+        let cache = InMemoryCache::new_with_config(&CacheConfig {
+            max_entries: 1,
+            enable_background_cleanup: false,
+            ..CacheConfig::default()
+        });
+        let burned = key("burned");
+        assert!(
+            cache
+                .set_if_absent(&burned, &true, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            "bug: an absent key must take the first write"
+        );
+        cache
+            .set(&key("other"), &1_u8, Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert!(
+            !cache
+                .set_if_absent(&burned, &true, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            "bug: a burn evicted from the LRU was taken as a first use"
+        );
+    }
+
+    #[tokio::test]
+    async fn exactly_one_of_many_concurrent_callers_stores() {
+        let cache = Arc::new(cache());
+        let mut tasks = Vec::new();
+        for _ in 0..16 {
+            let cache = Arc::clone(&cache);
+            tasks.push(task::spawn(async move {
+                cache
+                    .set_if_absent(&key("race"), &true, Duration::from_secs(60))
+                    .await
+                    .unwrap()
+            }));
+        }
+        let mut stored = 0;
+        for task in tasks {
+            if task.await.unwrap() {
+                stored += 1;
+            }
+        }
+        assert_eq!(stored, 1, "bug: the test and the write must be atomic");
     }
 }

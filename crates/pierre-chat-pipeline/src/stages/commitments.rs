@@ -21,6 +21,7 @@
 //! the prompt calls Monday is worse than no block at all.
 
 use pierre_providers::ai_scope;
+use pierre_services::memory_tier::MemoryReach;
 use std::fmt::Write as _;
 
 use dravr_tronc::date_pattern;
@@ -127,9 +128,11 @@ pub async fn inject_commitments(
             // conversation: its memory (T3), which never reaches an outside
             // app, `sensitive_t3` given or not (carnet#1966). Over an outside
             // transport the memory gate refuses every one and tallies it; on
-            // Dravr's own surfaces the reads below decide.
+            // Dravr's own surfaces the reads below decide, and none reaches
+            // the prompt without the athlete's `sensitive_t3` (JF 2026-11-25,
+            // "Gate on tier consent", carnet#1544).
             if ai_scope::memory_withheld_outside() {
-                ai_scope::retain_memory(
+                ai_scope::retain_memory_by_stamp(
                     &mut list,
                     |commitment| commitment.transport_policy,
                     |commitment| &commitment.ai_consent_sources,
@@ -141,6 +144,7 @@ pub async fn inject_commitments(
                 |commitment| &commitment.ai_consent_sources,
                 false,
             );
+            MemoryReach::now().retain_memory(&mut list);
             list
         }
         Err(e) => {

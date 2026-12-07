@@ -47,6 +47,11 @@ pub fn register_builtin_tools(registry: &mut ToolRegistry) {
     #[cfg(feature = "tools-data")]
     register_data_tools(registry);
 
+    // Binding B's write tool, an outside app's package's alone (carnet#1544
+    // slice 4c): its own category, never chat-callable
+    #[cfg(feature = "tools-data")]
+    register_agent_write_tools(registry);
+
     // Endurance Phase 1 export tools
     #[cfg(feature = "tools-data")]
     register_endurance_export_tools(registry);
@@ -508,6 +513,16 @@ fn register_config_tools(registry: &mut ToolRegistry) {
         "Registered configuration tools (registry now has {} tools)",
         registry.len()
     );
+}
+
+/// Register `propose_health_records` under its own `agent_write` category:
+/// no chat surface offers it, and the data tools stay read-only.
+#[cfg(feature = "tools-data")]
+fn register_agent_write_tools(registry: &mut ToolRegistry) {
+    use pierre_tool_runtime::implementations::agent_write::ProposeHealthRecordsTool;
+    use std::sync::Arc;
+
+    registry.register_with_category(Arc::new(ProposeHealthRecordsTool), "agent_write");
 }
 
 /// Register the athlete physiology write tool.

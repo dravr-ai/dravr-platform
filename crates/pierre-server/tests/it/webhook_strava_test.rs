@@ -42,6 +42,7 @@ use pierre_core::models::{
     GearDeclaration, GearKind, RosterAthlete, SportType, TenantId, UserOAuthToken,
     DEFAULT_SHOE_WARN_DISTANCE_METERS,
 };
+use pierre_database::backends::factory::DatabaseBackend;
 use pierre_database::repositories::{GearDeletion, PersonalBest, PersonalBestSeed};
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::strava_webhook_gate::{FetchTiming, OwnerFetchGate};
@@ -1407,5 +1408,391 @@ async fn a_new_run_beating_the_stored_5k_is_told_once() {
         best[0].activity_id,
         RUN_ID.to_string(),
         "the new run holds the 5 km"
+    );
+}
+
+/// A run deleted on Strava goes from every key Strava's runs are read under:
+/// the session's copy of it, read under the same id, stops being served too,
+/// and with the run's last copy gone its personal best goes. A session row
+/// another service recorded under that id is not Strava's run and stays.
+#[tokio::test]
+#[serial]
+async fn delete_aspect_erases_the_sessions_copy_of_the_run_and_its_best() {
+    let (api_base, _mock) = mock_strava().await;
+    let resources = context_pointed_at(&api_base).await;
+    let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+    let repos = &resources.common.repos;
+    let run = |id: &str, key: &str, source: &str| {
+        ActivityBuilder::new(
+            id,
+            "Tempo",
+            SportType::Run,
+            Timestamp::now() - Elapsed::hours(5),
+            1_500,
+            key,
+        )
+        .distance_meters(5_000.0)
+        .source(source)
+        .build()
+    };
+    for key in ["strava", "sciotte"] {
+        repos
+            .activity_cache
+            .upsert_activities(user_id, &tenant_id, key, &[run("9001", key, "strava")])
+            .await
+            .unwrap();
+    }
+    // Another service's run the bare session stamp carries, under an id of
+    // its own that a Strava delete must not reach.
+    repos
+        .activity_cache
+        .upsert_activities(
+            user_id,
+            &tenant_id,
+            "sciotte",
+            &[run("9002", "sciotte", "garmin")],
+        )
+        .await
+        .unwrap();
+    repos
+        .personal_bests
+        .record_personal_best(
+            user_id,
+            tenant_id,
+            &PersonalBest {
+                distance: "5k".to_owned(),
+                elapsed_seconds: 1_500.0,
+                provider: "strava".to_owned(),
+                activity_id: "9001".to_owned(),
+                achieved_at: Timestamp::now() - Elapsed::hours(5),
+            },
+        )
+        .await
+        .unwrap();
+
+    let status = post_event(
+        &resources,
+        &strava_event("delete", OWNER_ID, Timestamp::now().epoch_seconds()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "bug: the delete event was refused");
+
+    for key in ["strava", "sciotte"] {
+        assert!(
+            repos
+                .activity_cache
+                .get_cached_activity(user_id, &tenant_id, key, "9001")
+                .await
+                .unwrap()
+                .is_none(),
+            "bug: the deleted run is still served under {key}"
+        );
+    }
+    assert!(
+        !repos
+            .personal_bests
+            .personal_bests(user_id, tenant_id)
+            .await
+            .unwrap()
+            .iter()
+            .any(|best| best.activity_id == "9001"),
+        "bug: the deleted run's personal best is still served"
+    );
+    assert!(
+        repos
+            .activity_cache
+            .get_cached_activity(user_id, &tenant_id, "sciotte", "9002")
+            .await
+            .unwrap()
+            .is_some(),
+        "bug: a Strava delete erased another service's session row"
+    );
+}
+
+/// Run `statement` on the test database itself.
+async fn on_database(resources: &ServerContext, statement: &'static str) {
+    match resources.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => {
+            sqlx::query(statement).execute(db.pool()).await.unwrap();
+        }
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => {
+            sqlx::query(statement).execute(db.pool()).await.unwrap();
+        }
+    }
+}
+
+/// A delete whose erasure fails is answered 503, never 200: Strava pushes an
+/// event again only when it is not answered 200, and the erasure takes the
+/// cached row with its best in one transaction, so the run is still served
+/// whole for the redelivery, which erases it.
+#[tokio::test]
+#[serial]
+async fn a_delete_that_cannot_be_erased_is_refused_so_strava_pushes_it_again() {
+    let (api_base, _mock) = mock_strava().await;
+    let resources = context_pointed_at(&api_base).await;
+    let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+    let repos = &resources.common.repos;
+    let run = ActivityBuilder::new(
+        "9001",
+        "Tempo",
+        SportType::Run,
+        Timestamp::now() - Elapsed::hours(5),
+        1_500,
+        "strava",
+    )
+    .distance_meters(5_000.0)
+    .build();
+    repos
+        .activity_cache
+        .upsert_activities(user_id, &tenant_id, "strava", slice::from_ref(&run))
+        .await
+        .unwrap();
+    repos
+        .personal_bests
+        .record_personal_best(
+            user_id,
+            tenant_id,
+            &PersonalBest {
+                distance: "5k".to_owned(),
+                elapsed_seconds: 1_500.0,
+                provider: "strava".to_owned(),
+                activity_id: "9001".to_owned(),
+                achieved_at: Timestamp::now() - Elapsed::hours(5),
+            },
+        )
+        .await
+        .unwrap();
+    let served = move || async move {
+        let cached = repos
+            .activity_cache
+            .get_cached_activity(user_id, &tenant_id, "strava", "9001")
+            .await
+            .unwrap()
+            .is_some();
+        let best = repos
+            .personal_bests
+            .personal_bests(user_id, tenant_id)
+            .await
+            .unwrap()
+            .iter()
+            .any(|best| best.activity_id == "9001");
+        (cached, best)
+    };
+    let delete = strava_event("delete", OWNER_ID, Timestamp::now().epoch_seconds());
+
+    // The erasure's transaction reaches route_summaries after the cached
+    // row's delete: renamed away, that statement fails, as a store failure
+    // would.
+    on_database(
+        &resources,
+        "ALTER TABLE route_summaries RENAME TO route_summaries_held",
+    )
+    .await;
+    let refused = post_event(&resources, &delete).await;
+    on_database(
+        &resources,
+        "ALTER TABLE route_summaries_held RENAME TO route_summaries",
+    )
+    .await;
+    assert_eq!(
+        refused,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "bug: a delete that could not be erased was answered as done, so Strava never pushes it again"
+    );
+    assert_eq!(
+        served().await,
+        (true, true),
+        "bug: the failed erasure left the run's row gone or its best stripped"
+    );
+
+    let redelivered = post_event(&resources, &delete).await;
+    assert_eq!(
+        redelivered,
+        StatusCode::OK,
+        "bug: the redelivered delete was refused"
+    );
+    assert_eq!(
+        served().await,
+        (false, false),
+        "bug: the redelivered delete left the run or its best served"
+    );
+}
+
+/// Cache a Strava run as `9001` under the grant's key, with the 5 km best it
+/// set.
+async fn seed_run_with_best(resources: &Arc<ServerContext>, user_id: Uuid, tenant_id: TenantId) {
+    let repos = &resources.common.repos;
+    let run = ActivityBuilder::new(
+        "9001",
+        "Tempo",
+        SportType::Run,
+        Timestamp::now() - Elapsed::hours(5),
+        1_500,
+        "strava",
+    )
+    .distance_meters(5_000.0)
+    .build();
+    repos
+        .activity_cache
+        .upsert_activities(user_id, &tenant_id, "strava", slice::from_ref(&run))
+        .await
+        .unwrap();
+    repos
+        .personal_bests
+        .record_personal_best(
+            user_id,
+            tenant_id,
+            &PersonalBest {
+                distance: "5k".to_owned(),
+                elapsed_seconds: 1_500.0,
+                provider: "strava".to_owned(),
+                activity_id: "9001".to_owned(),
+                achieved_at: Timestamp::now() - Elapsed::hours(5),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+/// Whether the run `9001` is still cached under the grant's key, counted
+/// without decoding the row, and whether its best is still served.
+async fn run_served(resources: &ServerContext, user_id: Uuid, tenant_id: TenantId) -> (bool, bool) {
+    const ROWS: &str = "SELECT COUNT(*) FROM cached_activities \
+         WHERE user_id = $1 AND tenant_id = $2 AND provider = 'strava' AND activity_id = '9001'";
+    let rows: i64 = match resources.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => sqlx::query_scalar(ROWS)
+            .bind(user_id.to_string())
+            .bind(tenant_id.to_string())
+            .fetch_one(db.pool())
+            .await
+            .unwrap(),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => sqlx::query_scalar(ROWS)
+            .bind(user_id.to_string())
+            .bind(tenant_id.to_string())
+            .fetch_one(db.pool())
+            .await
+            .unwrap(),
+    };
+    let best = resources
+        .common
+        .repos
+        .personal_bests
+        .personal_bests(user_id, tenant_id)
+        .await
+        .unwrap()
+        .iter()
+        .any(|best| best.activity_id == "9001");
+    (rows > 0, best)
+}
+
+/// A provider's deletion never needs the row it deletes to decode: a cached
+/// row whose stored JSON no longer reads as an activity is erased with its
+/// best, and the delete answered 200, never refused until Strava gives up
+/// with the row still served.
+#[tokio::test]
+#[serial]
+async fn a_delete_whose_cached_row_no_longer_decodes_is_erased_all_the_same() {
+    let (api_base, _mock) = mock_strava().await;
+    let resources = context_pointed_at(&api_base).await;
+    let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+    seed_run_with_best(&resources, user_id, tenant_id).await;
+    on_database(
+        &resources,
+        "UPDATE cached_activities SET data_json = '[]', detail_json = NULL \
+         WHERE provider = 'strava' AND activity_id = '9001'",
+    )
+    .await;
+    assert!(
+        resources
+            .common
+            .repos
+            .activity_cache
+            .get_cached_activity(user_id, &tenant_id, "strava", "9001")
+            .await
+            .is_err(),
+        "premise: the cached row no longer decodes"
+    );
+    assert_eq!(
+        run_served(&resources, user_id, tenant_id).await,
+        (true, true),
+        "premise: the run and its best are served"
+    );
+
+    let status = post_event(
+        &resources,
+        &strava_event("delete", OWNER_ID, Timestamp::now().epoch_seconds()),
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "bug: a delete whose cached row no longer decodes was refused"
+    );
+    assert_eq!(
+        run_served(&resources, user_id, tenant_id).await,
+        (false, false),
+        "bug: the deleted run's undecodable row or its best is still served"
+    );
+}
+
+/// A delete whose owner cannot be looked up (the store failed) is answered
+/// 503, so Strava pushes it again, never 200 as though it named nobody; the
+/// redelivery finds the owner and erases the run. A delete that genuinely
+/// names no owner here is answered 200.
+#[tokio::test]
+#[serial]
+async fn a_delete_whose_owner_cannot_be_looked_up_is_refused_so_strava_pushes_it_again() {
+    let (api_base, _mock) = mock_strava().await;
+    let resources = context_pointed_at(&api_base).await;
+    let (user_id, tenant_id) = seed_linked_athlete(&resources).await;
+    seed_run_with_best(&resources, user_id, tenant_id).await;
+    let delete = strava_event("delete", OWNER_ID, Timestamp::now().epoch_seconds());
+
+    // The owner lookup reads the provider-account tombstones first: renamed
+    // away, that read fails, as a store failure would.
+    on_database(
+        &resources,
+        "ALTER TABLE import_tombstones RENAME TO import_tombstones_held",
+    )
+    .await;
+    let refused = post_event(&resources, &delete).await;
+    on_database(
+        &resources,
+        "ALTER TABLE import_tombstones_held RENAME TO import_tombstones",
+    )
+    .await;
+    assert_eq!(
+        refused,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "bug: a delete whose owner could not be looked up was answered as done, so Strava never pushes it again"
+    );
+    assert_eq!(
+        run_served(&resources, user_id, tenant_id).await,
+        (true, true),
+        "premise: nothing was erased while the owner could not be found"
+    );
+
+    assert_eq!(
+        post_event(&resources, &delete).await,
+        StatusCode::OK,
+        "bug: the redelivered delete was refused"
+    );
+    assert_eq!(
+        run_served(&resources, user_id, tenant_id).await,
+        (false, false),
+        "bug: the redelivered delete left the run or its best served"
+    );
+
+    assert_eq!(
+        post_event(
+            &resources,
+            &strava_event("delete", OWNER_ID + 1, Timestamp::now().epoch_seconds()),
+        )
+        .await,
+        StatusCode::OK,
+        "bug: a delete naming no owner here was refused"
     );
 }

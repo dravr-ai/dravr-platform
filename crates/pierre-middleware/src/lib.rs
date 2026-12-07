@@ -23,6 +23,8 @@ pub mod auth;
 pub mod cors;
 /// CSRF validation middleware
 pub mod csrf;
+/// How a protocol request presented its credential, and its `DPoP` context (RFC 9449)
+pub mod dpop_request;
 /// Axum extractors for common authentication patterns
 pub mod extractors;
 /// Short-lived signed link-tokens for channel-initiated provider connection flows
@@ -53,7 +55,7 @@ pub use admin_guard::require_admin;
 // Authentication middleware
 
 /// MCP authentication middleware
-pub use auth::{AuthRefusal, McpAuthMiddleware};
+pub use auth::{AgentWriteAdmission, AuthRefusal, McpAuthMiddleware};
 /// CSRF protection layer for Axum router (validates cookie-auth state-changing requests)
 pub use csrf::csrf_protection_layer;
 /// Pure-function CSRF validator (header extraction + method-class check + token verification)

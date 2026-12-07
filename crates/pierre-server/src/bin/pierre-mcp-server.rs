@@ -19,6 +19,7 @@
 use clap::{error::ErrorKind, Parser};
 use dravr_barrage::blob::BlobStore;
 use dravr_barrage::keyed::Signer;
+use dravr_tronc::dates::Timestamp;
 use dravr_tronc::mcp::transport::stdio;
 use pierre_auth::auth::AuthManager;
 use pierre_auth::firebase_identity::FirebaseIdentityDeleter;
@@ -611,7 +612,66 @@ fn select_turn_runner(timeouts: &ServerTimeouts) -> Arc<TurnRunner> {
     Arc::new(runner)
 }
 
-/// Spawn background workers (messaging outbound, Discord, Slack), returning shared resources
+/// Log the live refresh-token families that name no grant (carnet#1550).
+///
+/// Each tenant is read on its own: one line per tenant, client and user, with
+/// how many families each holds; never a token or family id.
+async fn report_ungranted_refresh_families(repos: &RepositoryRegistry) {
+    let tenants = match repos.tenants.get_all().await {
+        Ok(tenants) => tenants,
+        Err(e) => {
+            warn!(error = %e, "Could not list the tenants to read refresh tokens without a grant");
+            return;
+        }
+    };
+    let now = Timestamp::now();
+    let mut groups = 0_usize;
+    for tenant in &tenants {
+        groups +=
+            report_tenant_ungranted_refresh_families(repos, &tenant.id.to_string(), now).await;
+    }
+    info!(
+        groups,
+        tenants = tenants.len(),
+        "Refresh-token grant backfill: groups left without a grant"
+    );
+}
+
+/// Log `tenant_id`'s live refresh-token families that name no grant, one
+/// line per client and user; returns how many such groups it logged (0 when
+/// the read fails, which is logged instead).
+async fn report_tenant_ungranted_refresh_families(
+    repos: &RepositoryRegistry,
+    tenant_id: &str,
+    now: Timestamp,
+) -> usize {
+    let left = match repos
+        .oauth2_server
+        .refresh_families_without_grant(tenant_id, now)
+        .await
+    {
+        Ok(left) => left,
+        Err(e) => {
+            warn!(
+                tenant_id = %tenant_id,
+                error = %e,
+                "Could not read refresh tokens without a grant"
+            );
+            return 0;
+        }
+    };
+    for group in &left {
+        info!(
+            tenant_id = %group.tenant_id,
+            client_id = %group.client_id,
+            user_id = %group.user_id,
+            families = group.families,
+            "Live refresh-token families with no named grant: the grant backfill matched none, or several"
+        );
+    }
+    left.len()
+}
+
 /// The deployment's blob store, which keeps every original file (an import's
 /// recordings and the files athletes upload), and the archive imports on it.
 async fn select_original_stores(
@@ -679,6 +739,7 @@ async fn probe_llm_before_bind(resources: &ServerContext) {
     .await;
 }
 
+/// Spawn background workers (messaging outbound, Discord, Slack), returning shared resources
 fn spawn_background_workers(
     resources_instance: ServerContext,
     barrage: &RecordStores,
@@ -794,6 +855,22 @@ fn spawn_background_workers(
         start_retention_sweep_worker(&resources, Arc::clone(&barrage.records), blobs.clone());
     }
 
+    // Name, once per boot, the live refresh-token families the one-time grant
+    // backfill (migration 20261126001550, carnet#1550) left without a grant:
+    // no live grant matched their tenant, client and user, or several did.
+    // They keep being admitted as before; the log says who they are, by
+    // tenant, client and user only. Detached, as nothing waits on it; a
+    // panic in the report is logged rather than lost with its handle.
+    {
+        let repos = resources.common.repos.clone();
+        let report = tokio::spawn(async move { report_ungranted_refresh_families(&repos).await });
+        tokio::spawn(async move {
+            if let Err(e) = report.await {
+                error!(error = %e, "The refresh-token grant report task failed");
+            }
+        });
+    }
+
     // Start the record_log worker (carnet#1542): keys erasures and
     // tombstones, baselines unlogged records, renames content-named
     // originals and uploaded files to their keyed names where a blob store
@@ -802,28 +879,40 @@ fn spawn_background_workers(
     // and (with a signer) signs consent grant receipts (carnet#1544).
     // Skipped for an in-memory database like the other ledger workers.
     if !resources.common.config.database.url.is_memory() {
+        use pierre_mcp_server::services::archive_import::ops;
         use pierre_services::record_log_worker::{
             start_record_log_worker, GrantReceiptOutbox, KeyedNameStores, RecordLogWorker,
         };
         let repos = &resources.common.repos;
         start_record_log_worker(
-            Arc::new(RecordLogWorker::new(
-                Arc::clone(&barrage.records),
-                Arc::clone(&repos.import_tombstones),
-                Arc::clone(&repos.account_deletion),
-                Arc::clone(&repos.users),
-                // The issuer `/.well-known/did.json` names the key under, so a
-                // receipt's `kid` resolves to the published key.
-                GrantReceiptOutbox {
-                    events: Arc::clone(&repos.oauth_grant_events),
-                    issuer_url: resources.common.config.oauth2_server.issuer_url.clone(),
-                },
-                checkpoint_signer,
-                blobs.map(|blobs| KeyedNameStores {
-                    originals: barrage.with_blobs(blobs),
-                    uploads: Arc::clone(&resources.common.originals),
-                }),
-            )),
+            Arc::new(
+                RecordLogWorker::new(
+                    Arc::clone(&barrage.records),
+                    Arc::clone(&repos.import_tombstones),
+                    Arc::clone(&repos.account_deletion),
+                    Arc::clone(&repos.users),
+                    // The issuer `/.well-known/did.json` names the key under, so a
+                    // receipt's `kid` resolves to the published key.
+                    GrantReceiptOutbox {
+                        events: Arc::clone(&repos.oauth_grant_events),
+                        issuer_url: resources.common.config.oauth2_server.issuer_url.clone(),
+                    },
+                    checkpoint_signer,
+                    blobs.map(|blobs| {
+                        let originals = barrage.with_blobs(blobs);
+                        KeyedNameStores {
+                            // Re-keys pre-v0.28 Apple ids and projects them as an
+                            // import does, whether or not imports run here
+                            // (carnet#1550).
+                            apple_rekey: Some(ops::importer_over(&resources, originals.clone())),
+                            originals,
+                            uploads: Arc::clone(&resources.common.originals),
+                        }
+                    }),
+                )
+                // Outside clients' proposals: their ingest and review entries.
+                .with_agent_records(Arc::clone(&repos.agent_written_records)),
+            ),
             Arc::clone(&repos.worker_runs),
         );
     }

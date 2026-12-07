@@ -153,13 +153,19 @@ impl ProviderNotice {
 ///   provider: each is the athlete's consent to AI use of every record of
 ///   one sensitivity tier, owl's T2 (labs, clinical records, self-measured
 ///   glucose) and T3 (cycle tracking, mental and reproductive health),
-///   whichever provider or import holds it (J2, 2026-11-12). No class opens
-///   T2 or T3 to an outside AI client: the athlete's notes and their agent's
+///   whichever provider or import holds it (J2, 2026-11-12). Neither opens
+///   T3 to an outside AI client: the athlete's notes and their agent's
 ///   memory never go to one, [`SENSITIVE_T3`] given or not (JF 2026-11-25,
-///   carnet#1966); Dravr's own agent and the human coach read those either
-///   way (JF 2026-11-20, carnet#1544). A class guards no connect, since nothing
-///   connects under it; it rides this table only so the one AI-consent set
-///   withholds it until given, exactly like WHOOP's authorization, and so one
+///   carnet#1966, closing JF 2026-11-20's path), and T2 reaches one only
+///   through a step-up grant opening its stream (carnet#1544 slice 4b), never
+///   by the class alone. Dravr's own agent reads the athlete's notes and
+///   its memory only under
+///   [`SENSITIVE_T3`], and their PAR-Q and injury facts only under
+///   [`SENSITIVE_T2`] (JF 2026-11-25, "Gate on tier consent"); the human
+///   coach's own screen reads the notes either way. A class guards no
+///   connect, since nothing connects under it; it rides this table only so
+///   the one AI-consent set withholds it until given, exactly like WHOOP's
+///   authorization, and so one
 ///   acceptance record holds every consent to AI use. Asked of every account
 ///   ([`NoticeAudience::EveryAccount`]) as a [`NoticeKind::AiConsent`]: given
 ///   and withdrawn from the privacy settings. No provider descriptor is
@@ -402,12 +408,12 @@ pub const SENSITIVE_T2: &str = "sensitive_t2";
 ///
 /// Cycle tracking, mental, reproductive and substance records, whichever
 /// provider or import holds them: while it is not given, no model and no
-/// human coach reads one. It never opens a T3 record to an outside AI
-/// client (MCP, A2A, an API key): the athlete's notes and their agent's
-/// memory never go to one, given or not (JF 2026-11-25), while Dravr's own
-/// agent and the human coach read those without it ([`PROVIDER_NOTICES`]).
-/// Its acceptance is a row of
-/// `provider_terms_consents` under this key.
+/// human coach reads one. No outside AI client (MCP, A2A, an API key) reads
+/// a T3 record or the athlete's notes and their agent's memory, given or not
+/// (JF 2026-11-25, carnet#1966). Dravr's own agent reads the notes and its memory only
+/// while it is given (JF 2026-11-25, "Gate on tier consent"); the human
+/// coach's own screen reads the notes without it ([`PROVIDER_NOTICES`]). Its
+/// acceptance is a row of `provider_terms_consents` under this key.
 pub const SENSITIVE_T3: &str = "sensitive_t3";
 
 /// Every consent class [`PROVIDER_NOTICES`] carries.

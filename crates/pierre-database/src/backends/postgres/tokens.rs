@@ -7,9 +7,9 @@
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::{
-    ClientGrantStanding, DeviceAuthorization, GrantActor, GrantApproval, GrantEvent, GrantReceipt,
-    OAuth2AuthCode, OAuth2Client, OAuth2ClientSweep, OAuth2PushedRequest, OAuth2RefreshToken,
-    OAuth2State, OAuthClientGrant, ReceiptApproval,
+    ChildGrant, ClientGrantStanding, DeviceAuthorization, GrantActor, GrantApproval, GrantEvent,
+    GrantReceipt, OAuth2AuthCode, OAuth2Client, OAuth2ClientSweep, OAuth2PushedRequest,
+    OAuth2RefreshToken, OAuth2State, OAuthClientGrant, ReceiptApproval, WriteChildGrant,
 };
 use secrecy::ExposeSecret;
 use sqlx::postgres::PgRow;
@@ -19,7 +19,8 @@ use crate::backends::postgres::PostgresDatabase;
 use crate::backends::shared::encryption::HasEncryption;
 use crate::repositories::tokens::{
     client_grant_from_row, device_authorization_from_row, impl_client_grant_writes,
-    impl_oauth2_server_repository, impl_pushed_request_store, oauth2_auth_code_from_row,
+    impl_client_host_profile, impl_oauth2_server_repository, impl_pushed_request_store,
+    impl_ungranted_refresh_families, impl_write_child_grant_writes, oauth2_auth_code_from_row,
     oauth2_client_from_row, oauth2_refresh_token_from_row, oauth2_state_from_row,
     APPROVE_DEVICE_AUTHORIZATION_SQL, CONSUME_OAUTH2_AUTH_CODE_SQL,
     CONSUME_OAUTH2_REFRESH_TOKEN_SQL, CONSUME_OAUTH2_STATE_SQL, CREATE_DEVICE_AUTHORIZATION_SQL,
@@ -38,5 +39,8 @@ use crate::repositories::tokens::{
 use crate::repositories::OAuth2ServerRepository;
 
 impl_oauth2_server_repository!(PostgresDatabase);
-impl_client_grant_writes!(PostgresDatabase, PgRow);
+impl_client_grant_writes!(PostgresDatabase, PgRow, "BEGIN", "FOR UPDATE");
+impl_write_child_grant_writes!(PostgresDatabase, PgRow, "BEGIN", "FOR UPDATE");
 impl_pushed_request_store!(PostgresDatabase);
+impl_ungranted_refresh_families!(PostgresDatabase);
+impl_client_host_profile!(PostgresDatabase);

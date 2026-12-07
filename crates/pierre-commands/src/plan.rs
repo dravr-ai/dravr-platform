@@ -21,6 +21,7 @@ use pierre_contremaitre::messaging_strings::{
 use pierre_core::errors::AppError;
 use pierre_core::models::{TenantId, User};
 use pierre_database::repositories::CoachReadSurface;
+use pierre_database::RepositoryRegistry;
 use pierre_memory::training_plans::{
     parse_plan_date, PlanPhase, PlanWeek, PlannedDay, TrainingPlan,
 };
@@ -28,6 +29,7 @@ use pierre_providers::ai_scope;
 use pierre_services::athlete_clock;
 use pierre_services::coach_roster::{roster_access, RosterAccess};
 use pierre_services::coached_athlete::CoachedAthleteRefusal;
+use pierre_services::memory_tier::MemoryReach;
 use pierre_services::training_plan_render::{
     plan_goal_is_stale, select_active_weeks, SelectedWeek, ACTIVE_WEEKS,
 };
@@ -96,8 +98,12 @@ impl PlanRequest {
 /// Who reads a rendered plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlanReader {
-    /// The athlete whose plan it is.
+    /// The athlete whose plan it is, answered to them alone.
     Owner,
+    /// The athlete posting their own plan into a messaging room (`/plan
+    /// share`): every member reads the reply, and the room's transcript
+    /// carries it into the prompts of later turns there.
+    Room,
     /// A group's human coach reading a coached athlete's plan: lines
     /// addressed to the athlete stay off their reply.
     Coach,
@@ -119,6 +125,14 @@ impl PlanOwner {
             tenant: ctx.tenant_id,
             user_id: ctx.user_id,
             reader: PlanReader::Owner,
+        }
+    }
+
+    /// The caller's own plan, posted into the room they typed in.
+    const fn shared(ctx: &PlatformCommandContext) -> Self {
+        Self {
+            reader: PlanReader::Room,
+            ..Self::caller(ctx)
         }
     }
 }
@@ -519,17 +533,36 @@ async fn render_plan_reply(
 
     // Flag a plan whose goal fact has since been superseded, using the same
     // predicate `get_training_plan` reports `goal_stale` from. The note asks
-    // the athlete to have their agent refresh it, so it reaches the athlete
-    // alone, and never over an outside transport: the predicate reads the
-    // Goal fact, the agent's memory, which is first-party only (carnet#1982).
-    if owner.reader == PlanReader::Owner && !ai_scope::memory_withheld_outside() {
-        if let Some(fact_id) = plan.goal_fact_id.as_deref() {
-            if plan_goal_is_stale(repos, owner.tenant, &user, fact_id).await? {
-                body.push_str(&reg.render(KEY_PLAN_STALE_GOAL, &ctx.locale, &[]));
-            }
+    // the athlete to have their agent refresh it, and never goes over an
+    // outside transport: the predicate reads the Goal fact, the agent's
+    // memory, which is first-party only (carnet#1982).
+    if let Some(fact_id) = plan.goal_fact_id.as_deref() {
+        if !ai_scope::memory_withheld_outside()
+            && stale_note_reaches(repos, owner).await
+            && plan_goal_is_stale(repos, owner.tenant, &user, fact_id).await?
+        {
+            body.push_str(&reg.render(KEY_PLAN_STALE_GOAL, &ctx.locale, &[]));
         }
     }
     Ok(Some(body))
+}
+
+/// Whether the stale-goal note may go to `owner.reader` (carnet#1544).
+///
+/// Bare `/plan` answers the athlete alone, and its rows carry the command
+/// stamp that keeps them out of every later prompt, so no AI reads the note
+/// there. `/plan share` posts it to a room, whose transcript the ambient block
+/// of a later turn sends the model, so there it is said only under the
+/// athlete's `sensitive_t3`, as `get_training_plan`'s `goal_stale` is. A
+/// group's human coach is never asked to refresh the athlete's goal.
+async fn stale_note_reaches(repos: &RepositoryRegistry, owner: PlanOwner) -> bool {
+    match owner.reader {
+        PlanReader::Owner => true,
+        PlanReader::Room => MemoryReach::for_agent(repos, owner.tenant.as_uuid(), owner.user_id)
+            .await
+            .reads_memory(),
+        PlanReader::Coach => false,
+    }
 }
 
 /// What the caller asked for, from the arguments.
@@ -715,6 +748,16 @@ impl CommandHandler for PlanShowHandler {
     }
 }
 
+/// Who reads a `/plan share` reply: the room when it is posted to one, the
+/// athlete alone otherwise (a DM, an in-app thread), as bare `/plan`.
+const fn share_owner(ctx: &PlatformCommandContext, posts_to_room: bool) -> PlanOwner {
+    if posts_to_room {
+        PlanOwner::shared(ctx)
+    } else {
+        PlanOwner::caller(ctx)
+    }
+}
+
 #[async_trait]
 impl CommandHandler for PlanShareHandler {
     async fn execute(&self, ctx: &PlatformCommandContext) -> Result<CommandResponse, AppError> {
@@ -733,7 +776,7 @@ impl CommandHandler for PlanShareHandler {
         let posts_to_room = !ctx.is_direct_message && ctx.sender_id.is_some();
         let Some(body) = ai_scope::for_group_chat(
             posts_to_room,
-            render_plan_reply(ctx, PlanOwner::caller(ctx), view, today),
+            render_plan_reply(ctx, share_owner(ctx, posts_to_room), view, today),
         )
         .await?
         else {

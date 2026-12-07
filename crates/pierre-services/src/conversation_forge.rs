@@ -831,7 +831,7 @@ pub async fn maybe_start_pillar_walk(
             user_uuid,
             ai_scope::readable_policy(),
             &ai_scope::admit_derived,
-            &ai_scope::admit_memory,
+            &ai_scope::admit_memory_by_stamp,
         )
         .await
     else {

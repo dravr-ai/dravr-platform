@@ -39,11 +39,13 @@ use axum::{
     Json,
 };
 use dravr_tronc::dates::Timestamp;
-use pierre_auth::auth::{Claims, JwtValidationError};
-use pierre_auth::oauth2_server::authorization_details::ResolvedDetails;
+use pierre_auth::auth::{Claims, Confirmation, JwtValidationError};
+use pierre_auth::dpop::{BEARER_SCHEME, DPOP_SCHEME};
+use pierre_auth::oauth2_server::authorization_details::GrantDocument;
 use pierre_auth::oauth2_server::client_auth::{is_basic_authorization, resolve_client_credentials};
 use pierre_auth::oauth2_server::client_registration::ClientRegistrationManager;
 use pierre_auth::oauth2_server::models::OAuth2Error;
+use pierre_auth::oauth2_server::step_up_echo::StepUpEcho;
 use pierre_auth::rate_limiting::OAuth2Endpoint;
 use pierre_core::errors::AppError;
 use secrecy::ExposeSecret;
@@ -86,18 +88,33 @@ pub(super) struct Introspection {
     exp: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     iat: Option<i64>,
+    /// `DPoP` for a key-bound token, `Bearer` otherwise (RFC 9449 §6.2)
     #[serde(skip_serializing_if = "Option::is_none")]
     token_type: Option<&'static str>,
+    /// The key a bound token is confirmed by (RFC 9449 §6.2, RFC 7800)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cnf: Option<Confirmation>,
+    /// The token's PDPP kind (owl §5.1), derived from its claims
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pdpp_token_kind: Option<&'static str>,
     /// The consent grant the token was minted under (`client_grant_id`)
     #[serde(skip_serializing_if = "Option::is_none")]
     grant_id: Option<String>,
     /// What a preset grant was approved for (RFC 9396 §9.1); absent for a
     /// plain grant
     #[serde(skip_serializing_if = "Option::is_none")]
-    authorization_details: Option<ResolvedDetails>,
+    authorization_details: Option<GrantDocument>,
+    /// The live step-up child the token reads beside its grant (owl §7.6):
+    /// its details and `step_up_result`; absent when the grant has none
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_up: Option<StepUpEcho>,
     #[serde(skip_serializing_if = "Option::is_none")]
     health_inactive_cause: Option<InactiveCause>,
 }
+
+/// What a delegated token's standing grant was approved for: its details
+/// (`None` for a plain grant) and its live step-up child.
+type Admitted = (Option<GrantDocument>, Option<StepUpEcho>);
 
 impl Introspection {
     /// The answer for an inactive token.
@@ -110,7 +127,13 @@ impl Introspection {
 
     /// The answer for an active token, from its verified claims and the
     /// details its grant was approved for.
-    fn active(claims: Claims, authorization_details: Option<ResolvedDetails>) -> Self {
+    fn active(claims: Claims, (authorization_details, step_up): Admitted) -> Self {
+        let token_type = if claims.cnf.is_some() {
+            DPOP_SCHEME
+        } else {
+            BEARER_SCHEME
+        };
+        let pdpp_token_kind = claims.pdpp_token_kind();
         Self {
             active: true,
             scope: Some(claims.scope),
@@ -120,9 +143,12 @@ impl Introspection {
             iss: Some(claims.iss),
             exp: Some(claims.exp),
             iat: Some(claims.iat),
-            token_type: Some("Bearer"),
+            token_type: Some(token_type),
+            cnf: claims.cnf,
+            pdpp_token_kind,
             grant_id: claims.client_grant_id,
             authorization_details,
+            step_up,
             health_inactive_cause: None,
         }
     }
@@ -233,11 +259,14 @@ impl OAuth2Routes {
         token: &str,
     ) -> Result<Introspection, AppError> {
         let a2a = context.config.a2a_resources();
+        // The agent-write resource's tokens too: binding A's (owl PDPP §5.1).
+        let agent_write = context.config.agent_write_resources();
         let served: Vec<&str> = context
             .config
             .mcp_resources()
             .into_iter()
             .chain(a2a.iter().map(String::as_str))
+            .chain(agent_write.iter().map(String::as_str))
             .chain(
                 context
                     .config
@@ -260,7 +289,7 @@ impl OAuth2Routes {
         let standing = if let Some(client_id) = claims.client_credentials_client() {
             Self::client_standing(context, client_id)
                 .await?
-                .map_or(Ok(None), Err)
+                .map_or(Ok((None, None)), Err)
         } else if claims.is_delegated() {
             Self::grant_standing(context, &claims).await?
         } else {
@@ -291,11 +320,11 @@ impl OAuth2Routes {
 
     /// Whether a delegated token's consent grant stands, read as `/mcp` reads
     /// it: the details the grant was approved for when it does (`None` for a
-    /// plain grant), else why not.
+    /// plain grant) and its live step-up child, else why not.
     async fn grant_standing(
         context: &OAuth2Context,
         claims: &Claims,
-    ) -> Result<Result<Option<ResolvedDetails>, InactiveCause>, AppError> {
+    ) -> Result<Result<Admitted, InactiveCause>, AppError> {
         let (Some(client_id), Ok(user_id)) =
             (claims.client_id.as_deref(), Uuid::parse_str(&claims.sub))
         else {
@@ -316,17 +345,18 @@ impl OAuth2Routes {
             .await?;
         let client_grant_id = claims.client_grant_id.as_deref();
         if standing.admits_token(claims.iat, client_grant_id, now) {
-            let document = client_grant_id.and_then(|id| {
-                standing
-                    .grants
-                    .iter()
-                    .find(|grant| grant.id == id)
-                    .and_then(|grant| grant.authorization_details.as_deref())
-            });
-            return document
-                .map(ResolvedDetails::from_document)
-                .transpose()
-                .map(Ok);
+            let held =
+                client_grant_id.and_then(|id| standing.grants.iter().find(|grant| grant.id == id));
+            let details = held
+                .and_then(|grant| grant.authorization_details.as_deref())
+                .map(GrantDocument::from_document)
+                .transpose()?;
+            let step_up = held
+                .and_then(|grant| grant.child.as_ref())
+                .filter(|child| child.expires_at.is_none_or(|expires_at| now < expires_at))
+                .map(StepUpEcho::of_standing)
+                .transpose()?;
+            return Ok(Ok((details, step_up)));
         }
         let Some(client_grant_id) = client_grant_id else {
             return Ok(Err(InactiveCause::Revoked));

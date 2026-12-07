@@ -399,6 +399,8 @@ export {
   createAiConsentStateHook,
   createTransferConsentHook,
 } from './aiConsentHook';
+// The one-time question letting the athlete's agent read its memory and their health records (carnet#1544).
+export { createAgentConsentPromptHooks } from './agentConsentPromptHook';
 // The "Who read your data" feed, and the one Connected-apps key and revoke it shares with both Connected-apps screens (carnet#1543).
 export {
   type AccessFeedApiKeyGroup,
@@ -418,6 +420,20 @@ export {
   createStandingPoliciesHook,
   GRANT_RECEIPT_PAGE,
 } from './grantHistoryHooks';
+export {
+  type GrantReceiptOutcome,
+  GRANT_RECEIPT_OUTCOME_KEYS,
+  STEP_UP_BASIS_KEYS,
+  STEP_UP_STREAM_KEYS,
+  alwaysAllowedClients,
+  clientNames,
+  connectedAppPresetLabel,
+  grantReceiptAppName,
+  grantReceiptClientId,
+  grantReceiptOutcome,
+  grantReceiptProposes,
+  stepUpLines,
+} from './grantHistory';
 // Statutory access requests to a company: the letter the athlete sends and its legal deadline (carnet#1646).
 export {
   type DataAccessAction,
@@ -528,6 +544,18 @@ export {
   selfReportValue,
   selfReportValueLabel,
 } from './healthRecordsHook';
+
+export {
+  type AgentDecision,
+  type AgentProposalGroup,
+  type AgentProposalsHooks,
+  AGENT_PROPOSALS_KEYS,
+  agentFieldLabel,
+  agentFieldValue,
+  agentStreamLabelKey,
+  createAgentProposalsHooks,
+  groupByApp,
+} from './agentProposalsHook';
 
 // Composer palettes. Platform-free: each composer reads its own key event and
 // hands the palette the key's name.

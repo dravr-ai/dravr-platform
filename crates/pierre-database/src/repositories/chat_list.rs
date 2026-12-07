@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use super::activity_conversations::first_party_only_thread;
 use super::chat::row_unread;
 
 /// Whether row `c`, a conversation, is listed under the subject rule: `$n`,
@@ -153,10 +154,9 @@ pub(crate) const LIST_CONVERSATIONS_SQL: &str = concat!(
     WHERE p.user_id = $1
       AND p.tenant_id = c.tenant_id
       AND (c.tenant_id = $2 OR c.group_id IS NOT NULL)
-      AND ($6 OR NOT EXISTS (
-        SELECT 1 FROM activity_conversations l
-        WHERE l.conversation_id = c.id AND l.first_party_only = TRUE
-      ))
+      AND ($6 OR NOT ",
+    first_party_only_thread!("c"),
+    r")
       AND ",
     subject_shared!("$7"),
     r"
@@ -174,10 +174,9 @@ pub(crate) const COUNT_PARTICIPATING_SQL: &str = concat!(
     WHERE p.user_id = $1
       AND p.tenant_id = c.tenant_id
       AND (c.tenant_id = $2 OR c.group_id IS NOT NULL)
-      AND ($3 OR NOT EXISTS (
-        SELECT 1 FROM activity_conversations l
-        WHERE l.conversation_id = c.id AND l.first_party_only = TRUE
-      ))
+      AND ($3 OR NOT ",
+    first_party_only_thread!("c"),
+    r")
       AND ",
     subject_shared!("$4"),
 );

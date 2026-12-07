@@ -86,7 +86,8 @@ pub use coach_read_log::{record_coach_read, record_daily_coach_read};
 pub use peer_read::{record_daily_peer_read, record_peer_read};
 #[cfg(feature = "tools-data")]
 pub(crate) use wellness::{
-    health_records_named, readable_wellness, unnamed_refusal, unnamed_wellness_note,
+    health_records_named, readable_agent_row, readable_wellness, unnamed_refusal,
+    unnamed_wellness_note,
 };
 #[cfg(feature = "tools-config")]
 pub(crate) use wellness::{readable_anchors, readable_physiology, wellness_readable};

@@ -4,14 +4,21 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
+use dravr_barrage::Stream;
 use dravr_tronc::mcp::tool::ToolCapabilities;
+use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
+use pierre_auth::oauth2_server::host_profile::{self, CurableCall};
+use pierre_contremaitre::consent_strings;
+use pierre_core::ai_policy::{self, ConsentPointer};
 use pierre_core::transport::Transport;
 use pierre_providers::ai_scope;
-use serde_json::Value as JsonValue;
+use serde_json::Value;
 use tracing::warn;
 use uuid::Uuid;
 
-use super::{grant_ceiling_refusal, UniversalExecutor};
+use super::agent_write::offered_package;
+use super::{grant_ceiling_refusal, tier_gate, UniversalExecutor};
+use crate::ai_view;
 use crate::coach_seat;
 use crate::first_party_tools;
 use crate::protocol::types::UniversalResponse;
@@ -20,11 +27,11 @@ use crate::read_subject::{declares_athlete_argument, requires_athlete_argument};
 use crate::registry::chat_withholds;
 use crate::security::{Audience, RuntimeTool};
 use crate::tool_access::{
-    coach_role_refusal, is_human_coach, withheld, Caller, CallerRole, Withheld,
+    coach_role_refusal, is_human_coach, withheld_call, Caller, CallerRole, Withheld,
 };
 
 impl UniversalExecutor {
-    /// What [`withheld`] answers for this call, rendered
+    /// What [`withheld_call`] answers for this call with `args`, rendered
     /// ([`render_withheld`]): `None` when the call may run.
     ///
     /// The role comes from one of two places:
@@ -58,9 +65,10 @@ impl UniversalExecutor {
     pub(super) async fn access_refusal(
         &self,
         tool: &dyn RuntimeTool,
-        tool_name: &str,
+        (tool_name, args): (&str, &Value),
         user_id: Uuid,
         is_admin: bool,
+        ceiling: Option<&GrantCeiling>,
     ) -> Result<Option<UniversalResponse>, ProtocolError> {
         if self.turn_role.is_some() && chat_withholds(tool) {
             return render_withheld(tool_name, Withheld::Role(Audience::Admin)).map(Some);
@@ -87,10 +95,16 @@ impl UniversalExecutor {
             grant: &self.scopes,
             transport,
             support_session: self.support_session.is_some(),
-            ceiling: self.ceiling.as_ref(),
+            ceiling,
+            // A chat turn is Dravr's own agent, whatever credential reached it.
+            package: offered_package(
+                self.credential.as_ref(),
+                self.resources.messaging_strings_registry(),
+            )
+            .filter(|_| self.turn_role.is_none()),
         };
         let registry = self.resources.tool_registry();
-        let answer = withheld(registry, tool_name, tool, &caller).or_else(|| {
+        let answer = withheld_call(registry, tool_name, tool, &caller, args).or_else(|| {
             if self.caller_writes_reply || self.turn_role.is_some() {
                 return None;
             }
@@ -99,21 +113,83 @@ impl UniversalExecutor {
                 ..caller
             };
             let live_coach_rule = !external && tool.audience() == Audience::Coach;
-            withheld(registry, tool_name, tool, &role_less).filter(|why| {
+            withheld_call(registry, tool_name, tool, &role_less, args).filter(|why| {
                 *why != Withheld::Role(Audience::Admin)
                     && !(live_coach_rule && *why == Withheld::Role(Audience::Coach))
             })
         });
-        answer
-            .map(|answer| render_withheld(tool_name, answer))
-            .transpose()
+        // A tier or stream refusal the athlete's step-up would cure says so,
+        // once the step-up screen is worded (carnet#1544 slice 4b), to a
+        // client that can complete one, as `/mcp`'s 403 challenge is given.
+        if let (Some(Withheld::Tier(_) | Withheld::Stream), Some(ceiling)) = (answer, ceiling) {
+            let streams: Vec<Stream> = registry
+                .call_data(tool_name, args)
+                .map_or_default(|data| data.required_streams().collect());
+            if ceiling.step_up_cures(&streams)
+                && consent_strings::step_up_worded(self.resources.messaging_strings_registry())
+                && self.client_can_step_up(user_id, ceiling).await
+            {
+                return Ok(Some(grant_ceiling_refusal::step_up(tool_name, &streams)));
+            }
+        }
+        let Some(answer) = answer else {
+            return Ok(None);
+        };
+        let mut refusal = render_withheld(tool_name, answer)?;
+        if answer == Withheld::NeverExternal {
+            // Refused before the tier gate runs, so its tally is this one:
+            // the record counted once under the interface's ceiling, never
+            // as the athlete's choice, and noted as the executor notes the
+            // tier gate's own refusal (carnet#1966).
+            ai_view::withhold_from_caller(
+                self.resources.provider_registry().as_ref(),
+                &mut refusal,
+                ai_policy::Withheld {
+                    off_interface: 1,
+                    off_interface_tier: 1,
+                    ..ai_policy::Withheld::default()
+                },
+                ai_scope::result_exposure(transport, self.group_chat),
+                ConsentPointer::None,
+            );
+        }
+        Ok(Some(refusal))
+    }
+
+    /// Whether the calling client may be told to step up, by the rule
+    /// `/mcp`'s 403 challenge follows ([`host_profile::may_step_up`]), for a
+    /// call of `user_id` under `ceiling` and the Host Profile claim its own
+    /// request declares. A call with no OAuth client (an API key, a
+    /// session) may not.
+    async fn client_can_step_up(&self, user_id: Uuid, ceiling: &GrantCeiling) -> bool {
+        let Some(client_id) = self
+            .credential
+            .as_ref()
+            .and_then(|credential| credential.client_id.as_deref())
+        else {
+            return false;
+        };
+        let repos = self.resources.repos();
+        let call = CurableCall {
+            tenant_id: &ceiling.tenant_id,
+            client_id,
+            user_id: &user_id.to_string(),
+            client_grant_id: &ceiling.client_grant_id,
+            request_tier: ceiling.request_host_tier,
+        };
+        host_profile::may_step_up(
+            repos.oauth2_server.as_ref(),
+            repos.host_profile_claims.as_ref(),
+            call,
+        )
+        .await
     }
 }
 
 impl UniversalExecutor {
     /// Every refusal a call meets before anything it reads is looked up, in
-    /// order, the first that applies: the scope, transport and role gate
-    /// ([`Self::access_refusal`]); a write naming an athlete over an
+    /// order, the first that applies: the scope, transport, role and tier gate
+    /// under `ceiling`, the call's grant ([`Self::access_refusal`]); a write naming an athlete over an
     /// external transport; the coach's seat; a write after a member read
     /// (carnet#1422, carnet#1511 call 16); and last, an /mcp or A2A
     /// free-text write by a grant that read another member (call 30).
@@ -121,12 +197,13 @@ impl UniversalExecutor {
         &self,
         tool: &dyn RuntimeTool,
         tool_name: &str,
-        args: &JsonValue,
+        args: &Value,
         user_uuid: Uuid,
         is_admin: bool,
+        ceiling: Option<&GrantCeiling>,
     ) -> Result<Option<UniversalResponse>, ProtocolError> {
         let refusal = self
-            .access_refusal(tool, tool_name, user_uuid, is_admin)
+            .access_refusal(tool, (tool_name, args), user_uuid, is_admin, ceiling)
             .await?
             .or_else(|| self.external_athlete_write_refusal(tool, tool_name, args))
             .or_else(|| self.seat.refusal(self.resources.tool_registry(), tool_name))
@@ -170,7 +247,7 @@ impl UniversalExecutor {
         &self,
         tool: &dyn RuntimeTool,
         tool_name: &str,
-        args: &JsonValue,
+        args: &Value,
     ) -> Option<UniversalResponse> {
         // External as the tool bodies read it (`ai_scope::serving_external`):
         // a named transport that is not first-party. An executor serving no
@@ -242,6 +319,8 @@ fn render_withheld(
         Withheld::Tier(tier) => Ok(grant_ceiling_refusal::tier(tool_name, tier)),
         Withheld::Stream => Ok(grant_ceiling_refusal::stream(tool_name)),
         Withheld::Window => Ok(grant_ceiling_refusal::window(tool_name)),
+        Withheld::NeverExternal => Ok(tier_gate::never_external(tool_name)),
+        Withheld::NoPackage => Ok(super::agent_write::no_package(tool_name)),
         Withheld::SupportSession => {
             warn!(
                 tool_name = %tool_name,

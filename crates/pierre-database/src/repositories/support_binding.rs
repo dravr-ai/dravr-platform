@@ -53,6 +53,18 @@ pub(crate) enum RevokedCredential<'a> {
         /// The OAuth application.
         client_id: &'a str,
     },
+    /// The refresh families of one grant kind a user holds through one client in one tenant: an
+    /// agent-write grant's when `agent_write`, a read grant's otherwise.
+    ClientFamiliesOfKind {
+        /// The tenant, as `oauth2_refresh_tokens.tenant_id` stores it.
+        tenant_id: &'a str,
+        /// The user, as `oauth2_refresh_tokens.user_id` stores it.
+        user_id: &'a str,
+        /// The OAuth application.
+        client_id: &'a str,
+        /// Whether the families are an agent-write grant's.
+        agent_write: bool,
+    },
     /// Every refresh family a user holds in one tenant, through any client.
     UserFamilies {
         /// The tenant, as `oauth2_refresh_tokens.tenant_id` stores it.
@@ -94,6 +106,14 @@ pub(crate) const END_FAMILY_OF_TOKEN_SESSIONS_SQL: &str =
 pub(crate) const END_CLIENT_FAMILY_SESSIONS_SQL: &str = end_grant_sessions_sql!(
     "SELECT family_id FROM oauth2_refresh_tokens \
      WHERE tenant_id = $2 AND user_id = $3 AND client_id = $4"
+);
+
+/// The sessions bound to the families of one grant kind (`$5`: an agent-write grant's) one user
+/// (`$3`) holds through one client (`$4`) in one tenant (`$2`).
+pub(crate) const END_CLIENT_KIND_FAMILY_SESSIONS_SQL: &str = end_grant_sessions_sql!(
+    "SELECT family_id FROM oauth2_refresh_tokens \
+     WHERE tenant_id = $2 AND user_id = $3 AND client_id = $4 \
+       AND (COALESCE(scope, '') = 'pdpp:agent_write') = $5"
 );
 
 /// The sessions bound to any family of one user (`$3`) in one tenant (`$2`).
@@ -186,7 +206,8 @@ pub(crate) fn revoked_end_event(
     revoked: RevokedCredential<'_>,
 ) -> NewAuditEvent {
     let client_id = match revoked {
-        RevokedCredential::ClientFamilies { client_id, .. } => Some(client_id),
+        RevokedCredential::ClientFamilies { client_id, .. }
+        | RevokedCredential::ClientFamiliesOfKind { client_id, .. } => Some(client_id),
         RevokedCredential::FamilyOfToken(_)
         | RevokedCredential::UserFamilies { .. }
         | RevokedCredential::DeletedFamilies
@@ -227,8 +248,8 @@ macro_rules! impl_support_binding_ends {
             ) -> AppResult<Vec<ImpersonationSession>> {
                 use $crate::repositories::support_binding::{
                     RevokedCredential, END_API_KEY_SESSIONS_SQL, END_CLIENT_FAMILY_SESSIONS_SQL,
-                    END_DELETED_FAMILY_SESSIONS_SQL, END_FAMILY_OF_TOKEN_SESSIONS_SQL,
-                    END_USER_FAMILY_SESSIONS_SQL,
+                    END_CLIENT_KIND_FAMILY_SESSIONS_SQL, END_DELETED_FAMILY_SESSIONS_SQL,
+                    END_FAMILY_OF_TOKEN_SESSIONS_SQL, END_USER_FAMILY_SESSIONS_SQL,
                 };
                 let failed = |e: sqlx::Error| {
                     AppError::database(format!(
@@ -252,6 +273,17 @@ macro_rules! impl_support_binding_ends {
                         .bind(tenant_id)
                         .bind(user_id)
                         .bind(client_id),
+                    RevokedCredential::ClientFamiliesOfKind {
+                        tenant_id,
+                        user_id,
+                        client_id,
+                        agent_write,
+                    } => sqlx::query(END_CLIENT_KIND_FAMILY_SESSIONS_SQL)
+                        .bind(now)
+                        .bind(tenant_id)
+                        .bind(user_id)
+                        .bind(client_id)
+                        .bind(agent_write),
                     RevokedCredential::UserFamilies { tenant_id, user_id } => {
                         sqlx::query(END_USER_FAMILY_SESSIONS_SQL)
                             .bind(now)

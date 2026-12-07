@@ -9,6 +9,7 @@
 
 use crate::common;
 use crate::helpers;
+use crate::tier_consent_test::allow_memory_to_ai;
 
 use common::{
     create_test_server_resources, create_test_server_resources_with_llm, create_test_user,
@@ -19,8 +20,9 @@ use helpers::axum_test::AxumTestRequest;
 use helpers::contremaitre_checkout::contremaitre_tree;
 use helpers::recording_llm::RecordingProvider;
 use pierre_agent_parser::{parse_frontmatter, AgentFrontmatter};
+use pierre_cache::{CacheKey, CacheResource};
 use pierre_core::models::agents::{Agent, AgentCategory, CreateAgentRequest};
-use pierre_core::models::{TenantId, UserOAuthToken};
+use pierre_core::models::{SportProfile, TenantId, UserOAuthToken};
 use pierre_database::seed_models::SeedAgent;
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_routes_agents::agents::{AgentProposalResponse, ListAgentsResponse};
@@ -29,7 +31,9 @@ use pierre_services::about_you::{persist_about_you, AboutYouAnswers};
 use pierre_services::default_agent::{
     FUELLING_AGENT_HANDLE, MOBILITY_AGENT_HANDLE, RECOVERY_AGENT_HANDLE,
 };
-use pierre_services::team_rules::{TeamRule, COLD_START_LEAD_ORDER, RED_S_AGENT_HANDLE};
+use pierre_services::team_rules::{
+    rule_context, TeamRule, COLD_START_LEAD_ORDER, RED_S_AGENT_HANDLE,
+};
 
 use axum::http::StatusCode;
 use dravr_tronc::dates::Timestamp;
@@ -37,6 +41,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
 use std::sync::Arc;
+use std::time::Duration;
 use uuid::Uuid;
 
 /// Build the agents router for a fresh user with no connected provider
@@ -356,6 +361,9 @@ async fn the_llm_writes_member_reasons_and_never_leads_with_a_member() {
     let (user_id, tenant, auth) = athlete(&resources).await;
     let (fuelling, recovery, _) = rule_agents(&resources, user_id, tenant).await;
     set_goal(&resources, user_id, tenant, "A gran fondo in June").await;
+    // The goal's pillar is what makes the re-rank run, and it reaches the
+    // model only under the athlete's sensitive_t3 (carnet#1544).
+    allow_memory_to_ai(&resources.common.repos, tenant.as_uuid(), user_id).await;
     llm.answer_with(
         &json!([
             { "id": fuelling, "reason": "Plans what you eat on long days." },
@@ -686,4 +694,144 @@ fn the_catalogue_holds_the_team_agents_and_each_needs_no_provider() {
             agent.prerequisites.providers
         );
     }
+}
+
+/// JF 2026-11-25 ("Gate on tier consent", carnet#1544): the re-rank is a
+/// model call, and its pillar context is the agent's memory (T3). Without the
+/// athlete's `sensitive_t3` none reaches the model — with nothing else to
+/// reason about the proposal takes the deterministic order — and the team
+/// rules beside it still read the goal, as the platform's own logic.
+#[tokio::test]
+async fn the_re_rank_reads_the_pillar_context_only_under_sensitive_t3() {
+    const CONTEXT: &str = "Has shared context on";
+    let llm = Arc::new(RecordingProvider::answering("[]"));
+    let resources = create_test_server_resources_with_llm(llm.clone())
+        .await
+        .unwrap();
+    let (user_id, tenant, auth) = athlete(&resources).await;
+    let (fuelling, _, _) = rule_agents(&resources, user_id, tenant).await;
+    set_goal(&resources, user_id, tenant, "A gran fondo in June").await;
+
+    let withheld = proposal(&resources, &auth).await;
+    assert!(
+        !llm.requests_since(0).iter().any(|request| format!(
+            "{}{}",
+            request.system, request.conversation
+        )
+        .contains(CONTEXT)),
+        "bug: the pillar context reached the re-rank without sensitive_t3"
+    );
+    let team = withheld.team.expect("a team is proposed");
+    assert!(
+        team.members
+            .iter()
+            .any(|member| member.agent.id == fuelling),
+        "the goal rule still picks its member"
+    );
+
+    allow_memory_to_ai(&resources.common.repos, tenant.as_uuid(), user_id).await;
+    let before = llm.calls_so_far();
+    proposal(&resources, &auth).await;
+    assert!(
+        llm.requests_since(before).iter().any(|request| format!(
+            "{}{}",
+            request.system, request.conversation
+        )
+        .contains(CONTEXT)),
+        "sensitive_t3 given: the re-rank reads the pillar context"
+    );
+}
+
+/// A recent sport profile for the athlete, where the proposal reads it: ten
+/// runs in the window, none of three hours. With it the re-rank runs whatever
+/// the athlete consented to, so what it is told is the gate under test.
+async fn runner_profile(resources: &Arc<ServerContext>, user_id: Uuid, tenant: TenantId) {
+    let profile = SportProfile {
+        total_activities: 10,
+        window_days: 90,
+        sport_counts: HashMap::from([("run".to_owned(), 10)]),
+        longest_session_min: 60,
+    };
+    // The key `load_sport_profile` caches a profile under for the athlete's
+    // own session.
+    let key = CacheKey::new(
+        tenant,
+        user_id,
+        "coach_recs".to_owned(),
+        CacheResource::Custom("sport_profile".to_owned()),
+    );
+    resources
+        .common
+        .cache
+        .set(&key, &profile, Duration::from_mins(10))
+        .await
+        .unwrap();
+}
+
+/// JF 2026-11-25 ("Gate on tier consent", carnet#1544): a member the Goal
+/// rule picked is picked from the Goal fact, the agent's memory (T3). The
+/// re-rank names it to the model ("the athlete named a goal") only under the
+/// athlete's `sensitive_t3`; without it the member stays on the team with its
+/// rule's own reason, and the model writes none for it.
+#[tokio::test]
+async fn the_re_rank_names_a_goal_member_only_under_sensitive_t3() {
+    const WRITTEN: &str = "Fuels the gran fondo you are training for.";
+    let llm = Arc::new(RecordingProvider::answering("[]"));
+    let resources = create_test_server_resources_with_llm(llm.clone())
+        .await
+        .unwrap();
+    let (user_id, tenant, auth) = athlete(&resources).await;
+    let (fuelling, recovery, _) = rule_agents(&resources, user_id, tenant).await;
+    set_goal(&resources, user_id, tenant, "A gran fondo in June").await;
+    runner_profile(&resources, user_id, tenant).await;
+    let scripted = json!([{ "id": fuelling, "reason": WRITTEN }]).to_string();
+    let goal_named = |from: usize| {
+        llm.requests_since(from)
+            .iter()
+            .any(|request| request.conversation.contains(rule_context(TeamRule::Goal)))
+    };
+
+    llm.answer_with(&scripted);
+    let withheld = proposal(&resources, &auth).await;
+    assert!(
+        llm.requests_since(0)
+            .iter()
+            .any(|request| request.conversation.contains(&recovery)),
+        "test setup bug: the sport profile makes the re-rank offer the model its candidates"
+    );
+    assert!(
+        !goal_named(0),
+        "bug: the re-rank named the goal member to the model without sensitive_t3"
+    );
+    let team = withheld.team.expect("a team is proposed");
+    let member = team
+        .members
+        .iter()
+        .find(|member| member.agent.id == fuelling)
+        .expect("the goal rule still picks its member, as the platform's own logic");
+    assert_eq!(member.rule, TeamRule::Goal);
+    assert!(
+        member.reason != WRITTEN && !member.reason.trim().is_empty(),
+        "bug: without sensitive_t3 the member takes its rule's own reason, got {:?}",
+        member.reason
+    );
+
+    allow_memory_to_ai(&resources.common.repos, tenant.as_uuid(), user_id).await;
+    let before = llm.calls_so_far();
+    llm.answer_with(&scripted);
+    let given = proposal(&resources, &auth).await;
+    assert!(
+        goal_named(before),
+        "sensitive_t3 given: the re-rank names the goal member to the model"
+    );
+    let team = given.team.expect("a team is proposed");
+    let member = team
+        .members
+        .iter()
+        .find(|member| member.agent.id == fuelling)
+        .expect("the goal rule picks its member");
+    assert_eq!(
+        member.reason, WRITTEN,
+        "sensitive_t3 given: the model writes the goal member's reason"
+    );
 }

@@ -32,6 +32,8 @@ pub mod admin_audit;
 pub mod agent_artefacts;
 /// Parked agent drafts (`SQLite`) backing `AgentDraftsRepository`.
 pub mod agent_drafts;
+/// Outside clients' proposed records and their record-log outbox (SQLite)
+pub mod agent_written_records;
 /// Coaches (custom AI personas) storage and management
 pub mod agents;
 /// Analytics and usage statistics database operations
@@ -102,6 +104,8 @@ pub mod grant_member_reads;
 pub mod health_persistence;
 /// Health records: self-reports, clinical records and lab documents (carnet#1544).
 pub mod health_records;
+/// The per-request Host Profile claims a step-up stands on (`SQLite`) backing `HostProfileClaimRepository`.
+pub mod host_profile_claims;
 /// Impersonation session management for admin user impersonation
 pub mod impersonation;
 /// Import tombstones (`SQLite`) backing `ImportTombstoneRepository`.

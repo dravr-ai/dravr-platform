@@ -990,6 +990,103 @@ async fn a_thread_the_account_shared_is_kept_with_what_the_others_posted() {
     assert_eq!(surviving(&resources, user_id).await, BTreeMap::new());
 }
 
+/// A shared thread outlives the reset, its activity link does not: one an
+/// earlier revision wrote without marking the conversation (a rollout's
+/// overlap, a rollback) held the thread first-party only while it lived, so
+/// the reset raises the conversation's marks from it before wiping it, and
+/// the kept thread stays off external readers.
+#[tokio::test]
+async fn a_kept_shared_thread_keeps_what_its_unmarked_activity_link_held_it_to() {
+    const LINK: &str = "INSERT INTO activity_conversations \
+         (tenant_id, user_id, provider, activity_id, conversation_id, created_at, first_party_only) \
+         VALUES ($1, $2, 'apple_health', 'apple-shared', $3, $4, TRUE)";
+    const MARKED: &str = "SELECT COUNT(*) AS n FROM chat_conversations \
+         WHERE id = $1 AND first_party_only = TRUE AND opened_from_activity = TRUE";
+    const LINKED: &str =
+        "SELECT COUNT(*) AS n FROM activity_conversations WHERE conversation_id = $1";
+    let stub = RevokeStub::start().await;
+    let resources = resources_revoking_at(&stub.url).await;
+    let repos = &resources.common.repos;
+    let (user_id, tenant_id) = seed_onboarded_user(repos, "reset-unmarked-link").await;
+    let (peer_id, _, _) = seed_user(repos, "reset-unmarked-link-peer").await;
+    let user = user_id.to_string();
+    let shared = repos
+        .chat
+        .create_conversation(&user, tenant_id, "shared run", "model", None, None)
+        .await
+        .unwrap()
+        .id;
+    repos
+        .chat
+        .add_participant(&shared, tenant_id, &peer_id.to_string(), &user)
+        .await
+        .unwrap();
+    let written = match resources.agent.database.backend() {
+        DatabaseBackend::SQLite(db) => sqlx::query(LINK)
+            .bind(tenant_id.to_string())
+            .bind(&user)
+            .bind(&shared)
+            .bind(Timestamp::now())
+            .execute(db.pool())
+            .await
+            .unwrap()
+            .rows_affected(),
+        #[cfg(feature = "postgresql")]
+        DatabaseBackend::PostgreSQL(db) => sqlx::query(LINK)
+            .bind(tenant_id.to_string())
+            .bind(&user)
+            .bind(&shared)
+            .bind(Timestamp::now())
+            .execute(db.pool())
+            .await
+            .unwrap()
+            .rows_affected(),
+    };
+    assert_eq!(written, 1, "premise: the unmarked link is written");
+    assert_eq!(
+        count_for(&resources, MARKED, &shared).await,
+        0,
+        "premise: the old writer left the conversation unmarked"
+    );
+    assert_eq!(
+        repos
+            .activity_conversations
+            .conversation_transport_policy(&tenant_id, &shared)
+            .await
+            .unwrap(),
+        TransportPolicy::FirstPartyOnly,
+        "premise: the live link holds the thread first-party only"
+    );
+
+    let response = reset(admin_context(&resources), super_admin_token(), user_id)
+        .await
+        .expect("reset handler");
+    let status = response.status();
+    let body = body_json(response).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    assert_eq!(
+        count_for(&resources, LINKED, &shared).await,
+        0,
+        "premise: the reset wiped the account's activity link"
+    );
+    assert_eq!(
+        count_for(&resources, MARKED, &shared).await,
+        1,
+        "bug: the reset wiped an unmarked activity link without raising its kept thread's marks"
+    );
+    assert_eq!(
+        repos
+            .activity_conversations
+            .conversation_transport_policy(&tenant_id, &shared)
+            .await
+            .unwrap(),
+        TransportPolicy::FirstPartyOnly,
+        "bug: once the reset wiped its unmarked link, the kept thread was open to external readers"
+    );
+    assert_eq!(surviving(&resources, user_id).await, BTreeMap::new());
+}
+
 /// The private agent a kept shared thread runs on is relied on by the other
 /// participant, so it refuses the reset like any other shared agent.
 #[tokio::test]

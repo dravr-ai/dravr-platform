@@ -31,6 +31,7 @@ use tracing::{debug, error, warn};
 use uuid::Uuid;
 
 use crate::admin::jwks::JwksManager;
+use crate::oauth2_server::authorization_details::AGENT_WRITE_SCOPE;
 use crate::oauth2_server::first_party::names_third_party;
 use crate::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_core::constants::{
@@ -49,7 +50,7 @@ const EXPIRED_AT: Pattern<Timestamp> = date_pattern!(Timestamp, "%Y-%m-%d %H:%M:
 mod delegated_token;
 mod method;
 mod session_token;
-pub use delegated_token::TokenLineage;
+pub use delegated_token::{TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 pub use method::{
     refuse_support_session, AuthMethod, ImpersonationGrant, IMPERSONATION_REFUSED_ACTION,
     IMPERSONATION_WRITE_REFUSED,
@@ -236,9 +237,67 @@ pub struct Claims {
     /// before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_grant_id: Option<String>,
+    /// The key the token is bound to (RFC 9449 §6.1, RFC 7800): present on a
+    /// token minted under a `DPoP` proof. The resource server then admits it
+    /// only under the `DPoP` scheme with a proof signed by that key, never as
+    /// Bearer. `None` on an unbound (Bearer) token and on any token minted
+    /// before this claim existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cnf: Option<Confirmation>,
+    /// When the athlete last signed in on the authorization server's own page
+    /// (RFC 9470 `auth_time`, seconds since the Unix epoch): set only on the
+    /// sign-in token the hosted login (password or Google, verified by Dravr)
+    /// mints, which a step-up approval must find at most five minutes old.
+    /// `None` on every other token, so no web-app session, refreshed session
+    /// or delegated token ever satisfies a step-up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_time: Option<i64>,
 }
 
+/// A token's confirmation claim (RFC 7800 `cnf`), carrying the RFC 7638
+/// SHA-256 thumbprint of the `DPoP` key it is bound to (RFC 9449 §6.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Confirmation {
+    /// The key's RFC 7638 thumbprint, base64url without padding
+    pub jkt: String,
+}
+
+/// The PDPP kind of a third party's token for proposing records under an
+/// agent-write grant: the only kind the agent-write endpoint admits.
+pub const AGENT_WRITE_TOKEN_KIND: &str = "agent_write";
+
+/// The token kinds (owl PDPP §5.1) this server mints.
+///
+/// The protected resource metadata lists them: `owner`, a session of Dravr's
+/// own apps, `client`, a third party's delegated token, and `agent_write`,
+/// a third party's token for proposing records under an agent-write grant
+/// (carnet#1544 slice 4c). owl's `relay_ingest` kind is not minted, so not
+/// listed.
+pub const PDPP_TOKEN_KINDS: [&str; 3] = ["owner", "client", AGENT_WRITE_TOKEN_KIND];
+
 impl Claims {
+    /// The token's PDPP kind, derived and never stored.
+    ///
+    /// `owner` for a session ([`Self::is_session`]), an impersonation
+    /// included; `agent_write` for a third party's token whose scope is
+    /// exactly `pdpp:agent_write`; `client` for any other token a third
+    /// party holds ([`Self::is_delegated`]), a client-credentials token
+    /// included; `None`
+    /// for anything else (a token naming no client and holding less than the
+    /// self grant, minted before the `client_id` or `scope` claim).
+    #[must_use]
+    pub fn pdpp_token_kind(&self) -> Option<&'static str> {
+        if self.is_session() {
+            Some(PDPP_TOKEN_KINDS[0])
+        } else if self.is_delegated() && self.scope == AGENT_WRITE_SCOPE {
+            Some(AGENT_WRITE_TOKEN_KIND)
+        } else if self.is_delegated() {
+            Some(PDPP_TOKEN_KINDS[1])
+        } else {
+            None
+        }
+    }
+
     /// The client a client-credentials token was issued to; `None` for a
     /// token that acts for a user. RFC 9068 §2.2 makes such a token's `sub`
     /// the client itself, and no `client_id` this server assigns is a user's
@@ -432,7 +491,7 @@ impl AuthManager {
         jwks_manager: &JwksManager,
         active_tenant_id: Option<String>,
     ) -> AppResult<String> {
-        self.generate_session_for(user, jwks_manager, active_tenant_id, MCP, None)
+        self.generate_session_for(user, jwks_manager, active_tenant_id, MCP, None, None)
     }
 
     /// [`Self::generate_token_with_tenant`] for a session a client signed in
@@ -451,7 +510,7 @@ impl AuthManager {
         active_tenant_id: Option<String>,
         client_id: Option<&str>,
     ) -> AppResult<String> {
-        self.generate_session_for(user, jwks_manager, active_tenant_id, MCP, client_id)
+        self.generate_session_for(user, jwks_manager, active_tenant_id, MCP, client_id, None)
     }
 
     /// Generate the authorization server's own sign-in token: the one the
@@ -474,11 +533,46 @@ impl AuthManager {
         jwks_manager: &JwksManager,
         active_tenant_id: Option<String>,
     ) -> AppResult<String> {
-        self.generate_session_for(user, jwks_manager, active_tenant_id, OAUTH2_AUTHORIZE, None)
+        self.generate_authorization_session_token_at(
+            user,
+            jwks_manager,
+            active_tenant_id,
+            Some(Timestamp::now().epoch_seconds()),
+        )
+    }
+
+    /// [`Self::generate_authorization_session_token`] recording `auth_time`
+    /// (Unix seconds) as when the athlete authenticated, or no sign-in time
+    /// when `None`.
+    ///
+    /// A federated sign-in passes the upstream provider's own authentication
+    /// time, never the time its callback ran: a step-up reads `auth_time` as
+    /// proof of a fresh sign-in, and an upstream session of any age would
+    /// otherwise pass for one.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::generate_token_with_tenant`].
+    pub fn generate_authorization_session_token_at(
+        &self,
+        user: &User,
+        jwks_manager: &JwksManager,
+        active_tenant_id: Option<String>,
+        auth_time: Option<i64>,
+    ) -> AppResult<String> {
+        self.generate_session_for(
+            user,
+            jwks_manager,
+            active_tenant_id,
+            OAUTH2_AUTHORIZE,
+            None,
+            auth_time,
+        )
     }
 
     /// Mint a self-grant session token for `user` addressed to `audience`,
-    /// naming the client it was signed in to, if any.
+    /// naming the client it was signed in to, if any, and recording
+    /// `auth_time` on the hosted login's audience only.
     ///
     /// Refuses a third-party `client_id` by the rule [`Claims::is_delegated`]
     /// reads a token with, so no token this signs is a delegation holding
@@ -490,6 +584,7 @@ impl AuthManager {
         active_tenant_id: Option<String>,
         audience: &str,
         client_id: Option<&str>,
+        auth_time: Option<i64>,
     ) -> AppResult<String> {
         if names_third_party(client_id) {
             return Err(AppError::internal(
@@ -515,6 +610,10 @@ impl AuthManager {
             client_id: client_id.map(str::to_owned),
             grant_id: None,
             client_grant_id: None,
+            cnf: None,
+            // Only the hosted login's sign-in records when it happened: a
+            // step-up reads it, and no other session may satisfy one.
+            auth_time: auth_time.filter(|_| audience == OAUTH2_AUTHORIZE),
         };
 
         // Get active RSA key from JWKS manager
@@ -586,6 +685,8 @@ impl AuthManager {
             client_id: None,
             grant_id: None,
             client_grant_id: None,
+            cnf: None,
+            auth_time: None,
         };
 
         // Get active RSA key from JWKS manager
@@ -806,6 +907,23 @@ impl AuthManager {
         resources: &[&str],
     ) -> Result<Claims, JwtValidationError> {
         self.validate_detailed_for(token, jwks_manager, &resource_audiences(resources))
+    }
+
+    /// Validate a RS256 JWT token audience-bound to one of `audiences` alone,
+    /// with detailed error information: the platform audience is refused, so a
+    /// resource that takes only its own tokens (the agent-write endpoint,
+    /// owl PDPP §5.3) never reads a token minted for another.
+    ///
+    /// # Errors
+    /// As [`Self::validate_token_detailed`], for a token bound to any other
+    /// audience included.
+    pub fn validate_audience_token_detailed(
+        &self,
+        token: &str,
+        jwks_manager: &JwksManager,
+        audiences: &[&str],
+    ) -> Result<Claims, JwtValidationError> {
+        self.validate_detailed_for(token, jwks_manager, audiences)
     }
 
     /// Validate a RS256 JWT token whose audience is one of `audiences`, with
@@ -1030,6 +1148,8 @@ impl AuthManager {
             client_id: Some(client_id.to_owned()),
             grant_id: None,
             client_grant_id: None,
+            cnf: None,
+            auth_time: None,
         };
 
         // Get active RSA key from JWKS manager

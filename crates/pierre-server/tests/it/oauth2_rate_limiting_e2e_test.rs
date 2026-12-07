@@ -16,6 +16,7 @@ use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
 use futures_util::future::join_all;
+use pierre_auth::dpop::DpopProofs;
 use pierre_auth::security::csrf::CsrfTokenManager;
 use pierre_auth::{
     config::{rate_limit::trusted_proxies, OAuth2ServerConfig, RateLimitConfig},
@@ -728,6 +729,7 @@ async fn oauth2_routes(limiter: OAuth2RateLimiter) -> (Router, String) {
         database: Arc::clone(&database),
         oauth2_server: Arc::clone(&repos.oauth2_server),
         standing_policies: Arc::clone(&repos.oauth_standing_policies),
+        host_profile_claims: Arc::clone(&repos.host_profile_claims),
         tenants: Arc::clone(&repos.tenants),
         users: Arc::clone(&repos.users),
         auth_manager: common::create_test_auth_manager(),
@@ -742,6 +744,9 @@ async fn oauth2_routes(limiter: OAuth2RateLimiter) -> (Router, String) {
         strings: Arc::clone(&resources.mcp.messaging_strings_registry),
         first_party_only_sources: Arc::default(),
         rate_limiter: Arc::new(limiter),
+        dpop_proofs: Arc::new(DpopProofs::new(Arc::new(
+            common::create_test_cache().await.unwrap(),
+        ))),
     });
     (routes, client_id)
 }

@@ -63,6 +63,10 @@ pub(super) fn renewing_policy<'policy>(
     strings: &MessagingStringsRegistry,
     subject: ConsentSubject<'_>,
 ) -> Option<(&'policy OAuthStandingPolicy, ResolvedDetails)> {
+    // A standing policy never approves an agent write (owl PDPP §6.4).
+    if checked.agent_write.is_some() {
+        return None;
+    }
     let (policy, requested) = if let Some(asked) = &checked.details {
         let preset = asked.preset().name();
         let policy = policies.iter().find(|policy| policy.preset == preset)?;
@@ -188,8 +192,10 @@ mod tests {
             client_name: None,
             consent_every_time: false,
             unstored_client: None,
+            client_host_profile: None,
             admin_grantable: false,
             details,
+            agent_write: None,
             preset_source: Some(SOURCE.to_owned()),
         }
     }
@@ -224,6 +230,45 @@ mod tests {
         assert!(
             details.same_terms(&terms),
             "bug: the renewal is not for the policy's terms"
+        );
+    }
+
+    /// owl PDPP §6.4: an agent-write grant is never approved by a standing
+    /// policy, beside a read grant the policy renews or alone (carnet#1544
+    /// slice 4c).
+    #[test]
+    fn a_policy_never_approves_an_agent_write() {
+        use pierre_auth::oauth2_server::authorization_details::{ResolvedAgentWrite, Stream};
+        let strings = MessagingStringsRegistry::new();
+        let terms = preset_defaults(Preset::TrainingCoach, SOURCE);
+        let policies = [policy(&strings, &terms)];
+        let write = ResolvedAgentWrite::for_write_scope(&[Stream::RecoveryDaily], None).unwrap();
+        for details in [Some(terms), None] {
+            let mut asking = checked(details);
+            asking.agent_write = Some(write.clone());
+            assert!(
+                renewing_policy(&policies, &asking, SCOPE, &strings, subject()).is_none(),
+                "bug: a standing policy approved an agent write"
+            );
+        }
+    }
+
+    /// owl §6.4: a standing policy never renews a T2 grant, even one whose
+    /// terms it holds word for word (no screen offers such a policy, so this
+    /// is a forged or seeded one).
+    #[test]
+    fn a_policy_never_renews_a_one_off_t2_question() {
+        let strings = MessagingStringsRegistry::new();
+        let terms = preset_defaults(Preset::OneOffQuestion, SOURCE);
+        assert_eq!(
+            terms.max_tier(),
+            Tier::T2,
+            "bug: the one-off preset is not T2"
+        );
+        let policies = [policy(&strings, &terms)];
+        assert!(
+            renewing_policy(&policies, &checked(Some(terms)), SCOPE, &strings, subject()).is_none(),
+            "bug: a standing policy renewed a T2 one-off question"
         );
     }
 

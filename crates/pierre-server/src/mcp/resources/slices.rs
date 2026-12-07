@@ -67,6 +67,7 @@ use dravr_canot::commands::CommandRegistry;
 use dravr_canot::ChannelRegistry;
 use pierre_auth::admin::jwks::JwksManager;
 use pierre_auth::auth::AuthManager;
+use pierre_auth::dpop::DpopProofs;
 use pierre_auth::firebase::FirebaseAuth;
 use pierre_auth::human_check::HumanCheck;
 use pierre_auth::oauth2_server::rate_limiting::OAuth2RateLimiter;
@@ -278,6 +279,9 @@ pub struct AuthSlice {
     pub firebase_auth: Option<Arc<FirebaseAuth>>,
     /// Rate limiter for `OAuth2` endpoints.
     pub oauth2_rate_limiter: Arc<OAuth2RateLimiter>,
+    /// `DPoP` proof verification and replay memory (RFC 9449), shared by the
+    /// token endpoint, PAR and the auth middleware.
+    pub dpop_proofs: Arc<DpopProofs>,
     /// The bot check on the self-serve sign-up form; `None` when Turnstile's
     /// keys are not configured, and sign-up then runs unchecked.
     pub human_check: Option<Arc<dyn HumanCheck>>,

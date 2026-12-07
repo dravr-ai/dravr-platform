@@ -87,8 +87,8 @@ pub trait RuntimeTool: McpTool<dyn ToolRuntime> {
     /// messaging channels and platform jobs are not.
     ///
     /// Defaults to [`ToolReach::AnyTransport`]. A tool opts in through
-    /// [`declare_security!`](crate::declare_security)'s `first_party_only` or
-    /// `app_only` arm, beside its security labels.
+    /// [`declare_security!`](crate::declare_security)'s `first_party_only`,
+    /// `app_only` or `agent_write` arm, beside its security labels.
     fn reach(&self) -> ToolReach {
         ToolReach::AnyTransport
     }
@@ -160,6 +160,12 @@ pub enum ToolReach {
     /// one an external transport refuses for everyone (carnet#1533), so
     /// listing it externally would offer a call that can only be refused.
     AppOnly,
+    /// An outside client's MCP package alone (owl PDPP §7.3, carnet#1544
+    /// slice 4c): what authorises a call is the package's agent-write child,
+    /// never a scope, so it is offered to an external caller whose token
+    /// names a live package and withheld from every first-party caller, an
+    /// API key and a support session, none of which holds one.
+    AgentWrite,
 }
 
 /// Who a tool serves: the role axis of the access predicate
@@ -377,6 +383,21 @@ macro_rules! declare_security {
 
             fn reach(&self) -> $crate::security::ToolReach {
                 $crate::security::ToolReach::AppOnly
+            }
+        }
+    };
+    ($t:ty => empty ; agent_write , reads: $data:expr $(,)?) => {
+        impl $crate::security::RuntimeTool for $t {
+            fn tool_data(&self) -> $crate::tool_data::ToolData {
+                $data
+            }
+
+            fn security_class(&self) -> $crate::security::SecurityLabels {
+                $crate::security::SecurityLabels::empty()
+            }
+
+            fn reach(&self) -> $crate::security::ToolReach {
+                $crate::security::ToolReach::AgentWrite
             }
         }
     };

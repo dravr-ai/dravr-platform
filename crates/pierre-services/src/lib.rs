@@ -284,6 +284,9 @@ pub mod health_sync;
 /// The T2–T3 records an import or a lab document yields, as the platform stores them (carnet#1544)
 pub mod health_records;
 
+/// Outside clients' proposals under an agent-write grant (carnet#1544)
+pub mod agent_writes;
+
 /// The lab reader's configurable model: none by default, else one tool-free HTTP provider or Ollama (carnet#1544)
 pub mod lab_document_model;
 
@@ -308,12 +311,16 @@ pub mod memory_extraction;
 /// Re-running the extractions an instance died owing, from the job ledger
 pub mod memory_extraction_resume;
 
-/// User-facing memory fact service — list and forget what the agent remembers
+/// The one-time in-app question asking the athlete to allow the agent's tier consents
+pub mod agent_consent_prompt;
 /// Deciding whether an extracted fact is new or a restatement of an existing one.
 pub mod memory_dedup;
 /// Folding an athlete's already-stored duplicate facts into their anchors.
 pub mod memory_dedup_backfill;
+/// User-facing memory fact service — list and forget what the agent remembers
 pub mod memory_facts;
+/// The tier consent on the agent's memory: notes and memory under `sensitive_t3`, health facts under `sensitive_t2`
+pub mod memory_tier;
 /// Re-cutting a tenant's stored zone copies with cageux's one zone model.
 pub mod zone_backfill;
 

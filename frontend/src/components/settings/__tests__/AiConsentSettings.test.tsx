@@ -7,8 +7,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { i18n } from '@pierre/i18n';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AiConsentSettings from '../AiConsentSettings';
 
 const getProvidersStatus = vi.fn();
@@ -137,7 +137,7 @@ describe('AiConsentSettings', () => {
     getProvidersStatus.mockResolvedValue({ providers: [card('strava', 'Strava', true)] });
     renderPane();
     const records = await screen.findByRole('switch', {
-      name: 'Let my AI agent read my health records (lab results, clinical records, blood glucose)',
+      name: 'Let my AI agent read my health records (medical screening answers, injuries, lab results, clinical records, blood glucose)',
     });
     await vi.waitFor(() => expect(records).toHaveAttribute('aria-checked', 'false'));
     expect(screen.getByText('Sensitive health records')).toBeInTheDocument();
@@ -166,15 +166,22 @@ describe('AiConsentSettings', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Your agent no longer reads these records');
   });
 
-  it('gives the intimate records consent its own switch, naming outside AI apps', async () => {
+  it('gives the notes, memory and intimate records consent its own switch, read by Dravr\'s agent alone', async () => {
     const user = userEvent.setup();
     renderPane();
     const intimate = await screen.findByRole('switch', {
-      name: 'Let AI read my intimate health records (cycle tracking, mental and reproductive health)',
+      name: "Let AI read my notes, my agent's memory and my intimate health records (cycle tracking, mental and reproductive health)",
     });
     await vi.waitFor(() => expect(intimate).not.toBeDisabled());
     expect(getAiConsent).toHaveBeenCalledWith('sensitive_t3');
-    expect(screen.getByTestId('ai-consent-hint-sensitive_t3')).toHaveTextContent('Claude or ChatGPT');
+    // carnet#1544: T3 never reaches an outside AI app, whatever the switch
+    // says (ChefFamille 2026-11-25), so the hint is the copy saying so, never
+    // the earlier one claiming Claude or ChatGPT read these records.
+    const hint = screen.getByTestId('ai-consent-hint-sensitive_t3');
+    expect(hint).toHaveTextContent(i18n.t('providers.aiConsent.sensitive.agentT3HintAgentOnly', { lng: 'en' }));
+    expect(hint).not.toHaveTextContent(i18n.t('providers.aiConsent.sensitive.agentT3Hint', { lng: 'en' }));
+    // The theme token flips with the theme, so the hint reads in light and dark.
+    expect(hint).toHaveClass('text-on-surface-variant');
 
     await user.click(intimate);
     expect(grantAiConsent).toHaveBeenCalledWith('sensitive_t3');

@@ -12,6 +12,7 @@ use pierre_core::redaction::redact_url;
 use url::Url;
 
 use super::oauth::OAuth2ServerConfig;
+use crate::oauth2_server::authorization_details::AGENT_WRITE_RESOURCE_PATH;
 
 /// The well-known path of the RFC 9728 protected resource metadata document.
 const PROTECTED_RESOURCE_WELL_KNOWN: &str = "/.well-known/oauth-protected-resource";
@@ -285,6 +286,29 @@ impl OAuth2ServerConfig {
         identifiers
     }
 
+    /// The canonical agent-write resource identifier (owl PDPP §5.3): its
+    /// path on the protocol origin, the PRM's `health_agent_write_base`.
+    #[must_use]
+    pub fn agent_write_resource_url(&self) -> String {
+        format!("{}{AGENT_WRITE_RESOURCE_PATH}", self.protocol_origin())
+    }
+
+    /// Every identifier of the agent-write resource, canonical first.
+    ///
+    /// Its path on each origin that serves `/mcp`. None is an MCP or A2A identifier, so a token
+    /// bound to one is good at the write endpoint alone.
+    #[must_use]
+    pub fn agent_write_resources(&self) -> Vec<String> {
+        let mut identifiers: Vec<String> = Vec::new();
+        for resource in self.mcp_resources() {
+            let identifier = format!("{}{AGENT_WRITE_RESOURCE_PATH}", origin_of(resource));
+            if !identifiers.contains(&identifier) {
+                identifiers.push(identifier);
+            }
+        }
+        identifiers
+    }
+
     /// The A2A resource identifier a client that dialed `host` knows the server
     /// by: RFC 9728 §3.3 has it refuse metadata naming any other. See
     /// [`Self::mcp_resource_for_host`] for what `host` is.
@@ -294,6 +318,55 @@ impl OAuth2ServerConfig {
             "{}{A2A_RESOURCE_PATH}",
             origin_of(self.mcp_resource_for_host(host))
         )
+    }
+
+    /// The URI a client dialed to reach `path`, as a `DPoP` proof's `htu`
+    /// names it (RFC 9449 §4.3).
+    ///
+    /// The origin is the configured resource origin whose authority is the
+    /// dialed one (`host`, as [`Self::mcp_resource_for_host`] reads it), host
+    /// lowercased and a default port dropped; `proto` (an `X-Forwarded-Proto`
+    /// value) only picks between two such origins that differ by scheme. The
+    /// scheme is never taken from the header alone: a proxy behind a TLS
+    /// front end forwards `http` for a client that dialed `https`.
+    ///
+    /// `None` unless the dialed authority is one of this server's: a forged
+    /// header can name only another of this server's own origins, never make
+    /// a proof for another server's URL pass.
+    #[must_use]
+    pub fn dialed_uri(
+        &self,
+        proto: Option<&str>,
+        host: Option<&str>,
+        path: &str,
+    ) -> Option<String> {
+        let first = |value: &str| {
+            value
+                .split(',')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        };
+        let proto = proto.map(first).filter(|p| !p.is_empty());
+        let host = host.map(first).filter(|h| !h.is_empty())?;
+        // Each configured origin the dialed authority names, read with that
+        // origin's own scheme so its default port is the one dropped.
+        let matching: Vec<Url> = self
+            .mcp_resources()
+            .into_iter()
+            .filter_map(|resource| Url::parse(resource).ok())
+            .filter(|resource| {
+                Url::parse(&format!("{}://{host}", resource.scheme())).is_ok_and(|dialed| {
+                    dialed.origin().ascii_serialization() == resource.origin().ascii_serialization()
+                })
+            })
+            .collect();
+        let chosen = matching
+            .iter()
+            .find(|resource| proto.as_deref() == Some(resource.scheme()))
+            .or_else(|| matching.first())?;
+        Some(format!("{}{path}", chosen.origin().ascii_serialization()))
     }
 
     /// The identifier a path-suffixed metadata document describes: the MCP or
@@ -311,6 +384,41 @@ impl OAuth2ServerConfig {
 #[cfg(test)]
 mod tests {
     use super::www_authenticate_challenge;
+    use crate::config::OAuth2ServerConfig;
+
+    #[test]
+    fn the_dialed_uri_is_one_of_the_servers_origins_or_none() {
+        let config = OAuth2ServerConfig {
+            mcp_resource_url: "https://mcp.example.test/mcp".to_owned(),
+            mcp_resource_aliases: vec!["http://localhost:8081/mcp".to_owned()],
+            ..OAuth2ServerConfig::default()
+        };
+        assert_eq!(
+            config.dialed_uri(None, Some("MCP.example.test:443"), "/mcp"),
+            Some("https://mcp.example.test/mcp".to_owned()),
+            "bug: scheme defaults to https, host is lowercased, default port dropped"
+        );
+        assert_eq!(
+            config.dialed_uri(Some("http, https"), Some("localhost:8081"), "/a2a"),
+            Some("http://localhost:8081/a2a".to_owned()),
+            "bug: the first forwarded proto picks the http alias, path appended"
+        );
+        assert_eq!(
+            config.dialed_uri(Some("http"), Some("mcp.example.test"), "/mcp"),
+            Some("https://mcp.example.test/mcp".to_owned()),
+            "bug: a TLS front end's proxy forwards http; the configured origin's scheme wins"
+        );
+        assert_eq!(
+            config.dialed_uri(Some("https"), Some("evil.example.test"), "/mcp"),
+            None,
+            "bug: an origin that is none of the server's must never be an htu"
+        );
+        assert_eq!(
+            config.dialed_uri(None, None, "/mcp"),
+            None,
+            "bug: a request naming no host dialed none of the server's origins"
+        );
+    }
 
     /// The dev environment's MCP resource, as the monitoring contract lists it.
     fn dev_mcp_resource_url() -> &'static str {

@@ -16,7 +16,8 @@
 //! monthly override read in the same statement; the counter's
 //! `updated_at` shape; an `llm_usage` row reading back exactly as its
 //! insert returned it; a key's window count and its oldest call; and a
-//! `since` given as a bare day or as garbage.
+//! `since` given as a bare day or as garbage; and a grant's request limit
+//! held by concurrent admits on a pool of several connections.
 //! These run on `SQLite` and on `PostgreSQL`: `create_test_db` opens
 //! whichever `DATABASE_URL` names, so the same assertions cover both.
 
@@ -32,7 +33,8 @@ use pierre_core::models::{
 };
 use pierre_database::repositories::UserRateLimitOverride;
 use pierre_database::RepositoryRegistry;
-use pierre_test_support::db::create_test_db;
+use pierre_test_support::db::{create_concurrent_test_db, create_test_db};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 /// A distinct user per call, so one test's rows cannot satisfy another's
@@ -806,4 +808,57 @@ async fn since_is_a_day_or_an_instant_on_both_engines() {
             "since {garbage:?} is refused on both engines, got {refused:?}"
         );
     }
+}
+
+/// Requests admitted under one consent grant at the same moment, on a pool
+/// of several connections so their transactions really overlap in the
+/// engine: exactly `limit` are admitted and recorded, and none fails. On
+/// `SQLite` the default test pool's one connection queued them in the pool
+/// and never reached the engine's locking; with several, a deferred `BEGIN`
+/// would read the same count in two transactions and fail one upgrade with a
+/// busy error, which the admit's `BEGIN IMMEDIATE` (`PostgreSQL`: the per-grant
+/// advisory lock) rules out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_admits_under_one_grant_never_pass_its_limit() {
+    const LIMIT: u32 = 3;
+    const CALLS: usize = 8;
+    let db = create_concurrent_test_db().await.unwrap();
+    let repos = db.repositories();
+    let user_id = fresh_user(repos).await;
+    let grant = Uuid::new_v4().to_string();
+    let window_start = Timestamp::now() - Elapsed::hours(1);
+
+    let mut admits = JoinSet::new();
+    for _ in 0..CALLS {
+        let usage = JwtUsage {
+            client_grant_id: Some(grant.clone()),
+            ..jwt_call(user_id, Timestamp::now())
+        };
+        let repo = repos.usage.clone();
+        admits.spawn(async move { repo.admit_grant_request(&usage, LIMIT, window_start).await });
+    }
+    let mut admitted = 0_u32;
+    while let Some(joined) = admits.join_next().await {
+        let before = joined
+            .unwrap()
+            .unwrap_or_else(|e| panic!("bug: a concurrent admit failed instead of queueing: {e}"));
+        if before.count < LIMIT {
+            admitted += 1;
+        }
+    }
+
+    assert_eq!(
+        admitted, LIMIT,
+        "bug: {admitted} of {CALLS} concurrent requests were admitted under a limit of {LIMIT}"
+    );
+    let recorded = repos
+        .usage
+        .get_grant_window_usage(user_id, &grant, window_start)
+        .await
+        .unwrap();
+    assert_eq!(
+        recorded.count, LIMIT,
+        "bug: the grant's window holds {} admitted rows under a limit of {LIMIT}",
+        recorded.count
+    );
 }

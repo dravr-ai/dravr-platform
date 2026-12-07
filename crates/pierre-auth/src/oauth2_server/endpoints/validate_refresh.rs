@@ -13,7 +13,8 @@ use uuid::Uuid;
 
 use super::admin_grant::holds_admin;
 use super::OAuth2AuthorizationServer;
-use crate::auth::{Claims, JwtValidationError, TokenLineage};
+use crate::auth::{Claims, JwtValidationError, TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
+use crate::oauth2_server::authorization_details::is_agent_write_scope;
 use crate::oauth2_server::first_party::is_first_party;
 use crate::oauth2_server::models::{
     OAuth2Error, OAuth2RefreshToken, ValidateRefreshRequest, ValidateRefreshResponse,
@@ -114,7 +115,7 @@ impl OAuth2AuthorizationServer {
     ) -> ValidateRefreshResponse {
         ValidateRefreshResponse {
             status: ValidationStatus::Refreshed,
-            expires_in: Some(3600), // 1 hour
+            expires_in: Some(OAUTH_ACCESS_TOKEN_LIFETIME_SECS),
             access_token: Some(SecretString::from(new_access_token)),
             refresh_token: Some(SecretString::from(refresh_token_value.to_owned())),
             token_type: Some("Bearer".to_owned()),
@@ -196,6 +197,9 @@ impl OAuth2AuthorizationServer {
             Some(TokenLineage {
                 family_id: &consumed.family_id,
                 client_grant_id: consumed.client_grant_id.as_deref(),
+                // A bound family never reaches here (`refused_here`).
+                dpop_jkt: None,
+                agent_write: is_agent_write_scope(consumed.scope.as_deref()),
             }),
             &granted,
             audience.as_deref(),
@@ -224,6 +228,13 @@ impl OAuth2AuthorizationServer {
     fn refused_here(refresh_token: &OAuth2RefreshToken) -> Option<ValidateRefreshResponse> {
         if holds_admin(refresh_token.scope.as_deref()) {
             warn!(user_id = %refresh_token.user_id, client_id = %refresh_token.client_id, "validate-and-refresh refused an admin grant; it refreshes at /oauth2/token");
+            return Some(Self::create_token_endpoint_response());
+        }
+        // A family bound to a `DPoP` key rotates only with a proof by it,
+        // which this route has no way to carry: it refreshes at
+        // `/oauth2/token`, where nothing here has rotated it away.
+        if refresh_token.dpop_jkt.is_some() {
+            warn!(user_id = %refresh_token.user_id, client_id = %refresh_token.client_id, "validate-and-refresh refused a DPoP-bound grant; it refreshes at /oauth2/token");
             return Some(Self::create_token_endpoint_response());
         }
         if is_first_party(&refresh_token.client_id) {

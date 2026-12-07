@@ -80,7 +80,7 @@ fn walk_started_at(state: &OnboardingState) -> Timestamp {
 /// Fetched by source rather than by kind: a walk's answers span several
 /// kinds, and a by-kind sweep would need one query per kind. An unreadable
 /// store reports none, which re-asks — the safe direction. The facts are the
-/// agent's memory ([`ai_scope::admit_memory`]): none is read over an outside
+/// agent's memory ([`ai_scope::admit_memory_by_stamp`]): none is read over an outside
 /// client's turn (carnet#1966), and one derived from first-party-only data
 /// stamps a first-party one (carnet#769).
 async fn landed_onboarding_facts(
@@ -104,7 +104,7 @@ async fn landed_onboarding_facts(
             tracing::warn!(error = %e, flow, "could not read the walk's landed facts; reporting zero");
             Vec::new()
         });
-    ai_scope::retain_memory(
+    ai_scope::retain_memory_by_stamp(
         &mut landed,
         |fact| fact.transport_policy,
         |fact| &fact.ai_consent_sources,

@@ -8,7 +8,8 @@
 #![allow(missing_docs)]
 
 use crate::common;
-use crate::tier_consent_test::allow_outside_memory;
+use crate::tier_consent_test::allow_memory_to_ai;
+use crate::transport_gate_e2e_test::api_key;
 
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use pierre_a2a::ClientRegistrationRequest;
 use pierre_core::constants::oauth_providers::{INTERVALS_ICU, USER_PROVIDED_PROVIDERS, WAHOO};
 use pierre_core::models::{
     Activity, ActivityBuilder, ConnectionType, SportType, TenantId, User, UserOAuthToken,
@@ -289,7 +291,7 @@ async fn an_a2a_tool_artifact_carries_the_same_label_in_its_metadata() {
         .a2a
         .a2a_client_manager
         .register_client(
-            pierre_a2a::ClientRegistrationRequest {
+            ClientRegistrationRequest {
                 name: format!("labels-agent-{}", rider.user_id),
                 description: "an agent writing its own replies".into(),
                 capabilities: vec!["fitness-data-analysis".into()],
@@ -489,7 +491,7 @@ async fn remember_approved(resources: &Arc<ServerContext>, rider: &Rider) {
 async fn the_agents_memory_and_the_dossier_never_reach_an_outside_caller() {
     let resources = server().await;
     let rider = athlete(&resources).await;
-    allow_outside_memory(
+    allow_memory_to_ai(
         resources.agent.database.repositories(),
         rider.tenant.as_uuid(),
         rider.user_id,
@@ -541,6 +543,138 @@ async fn the_agents_memory_and_the_dossier_never_reach_an_outside_caller() {
                 .is_some_and(|r| r.to_string().contains("morning workouts")),
         "bug: Dravr's own agent keeps its memory: {:?}",
         own.result
+    );
+}
+
+/// T3 never goes to an outside client on any surface, `sensitive_t3` given
+/// (JF 2026-11-25, carnet#1966): `/mcp` `tools/call`, `GET /mcp/tools`, A2A
+/// `SendMessage` and the REST memory route each carry nothing of the agent's
+/// memory, while the athlete's own session still reads it.
+#[tokio::test]
+async fn no_outside_surface_serves_t3_under_sensitive_t3() {
+    let resources = server().await;
+    let rider = athlete(&resources).await;
+    allow_memory_to_ai(
+        resources.agent.database.repositories(),
+        rider.tenant.as_uuid(),
+        rider.user_id,
+    )
+    .await;
+    remember_approved(&resources, &rider).await;
+    resources
+        .a2a
+        .a2a_client_manager
+        .register_client(
+            ClientRegistrationRequest {
+                name: format!("t3-agent-{}", rider.user_id),
+                description: "an agent writing its own replies".into(),
+                capabilities: vec!["fitness-data-analysis".into()],
+                redirect_uris: vec![],
+                contact_email: "agent@example.com".into(),
+            },
+            rider.user_id,
+        )
+        .await
+        .unwrap();
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let delegated = format!(
+        "Bearer {}",
+        common::generate_delegated_test_token(&resources, &rider.user).await
+    );
+    let leaks = |body: &Value| body.to_string().contains("morning workouts");
+
+    for tool in ["recall_user_memory", "export_dossier"] {
+        let body = post(
+            &app,
+            "/mcp",
+            &delegated,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": tool, "arguments": {} }
+            }),
+        )
+        .await;
+        assert_eq!(body["result"]["isError"], true, "bug: /mcp {tool}: {body}");
+        assert!(!leaks(&body), "bug: /mcp {tool} leaked T3: {body}");
+
+        let envelope = post(
+            &app,
+            "/a2a/jsonrpc",
+            &delegated,
+            &json!({
+                "jsonrpc": "2.0",
+                "method": "SendMessage",
+                "params": {
+                    "message": {
+                        "messageId": format!("m-t3-{tool}"),
+                        "role": "ROLE_USER",
+                        "parts": [{ "data": { "tool_name": tool, "parameters": {} } }]
+                    }
+                },
+                "id": 1
+            }),
+        )
+        .await;
+        assert!(!leaks(&envelope), "bug: A2A {tool} leaked T3: {envelope}");
+    }
+
+    let discovery = app
+        .clone()
+        .oneshot(
+            Request::get("/mcp/tools")
+                .header("authorization", &delegated)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(discovery.status(), StatusCode::OK, "GET /mcp/tools answers");
+    let bytes = to_bytes(discovery.into_body(), usize::MAX).await.unwrap();
+    let catalogue: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        !leaks(&catalogue),
+        "bug: /mcp/tools carried T3: {catalogue}"
+    );
+
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    let rest = |authorization: String| {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::get("/api/memory/facts")
+                        .header("authorization", authorization)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        }
+    };
+    let (status, outside) = rest(key).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "bug: REST over a key: {outside}"
+    );
+    assert!(
+        !outside.contains("morning workouts"),
+        "bug: REST leaked T3: {outside}"
+    );
+    let (status, own) = rest(session).await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert!(
+        own.contains("morning workouts"),
+        "bug: the athlete's own session reads their memory: {own}"
     );
 }
 

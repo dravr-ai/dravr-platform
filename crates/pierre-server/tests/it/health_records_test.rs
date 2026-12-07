@@ -23,12 +23,17 @@ use pierre_core::constants::oauth_providers::NoticeKind;
 use std::sync::Arc;
 
 use dravr_barrage::{
-    ClinicalResource, Derivation, GlucoseReading, ProjectionSink, RetractReason, ReviewState,
-    Scope, SelfReport, SelfReportKind, SensitivityClass, SourceKey, Tier, WellnessRecords,
+    ClinicalResource, Derivation, GlucoseReading, Preset, ProjectionSink, RetractReason,
+    ReviewState, Scope, SelfReport, SelfReportKind, SensitivityClass, SourceKey, Stream, Tier,
+    WellnessRecords,
 };
-use dravr_tronc::dates::{Elapsed, Timestamp};
+use dravr_tronc::dates::{Elapsed, Timestamp, Zone};
+use pierre_auth::oauth2_server::authorization_details::{
+    parse_authorization_details, preset_defaults, resolve, ResolvedDetails,
+};
+use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
 use pierre_core::constants::oauth::providers::{SENSITIVE_T2, SENSITIVE_T3};
-use pierre_core::models::TenantId;
+use pierre_core::models::{HostProfileBasis, StepUpTerms, TenantId, OWNER_VERIFIED_ACR};
 use pierre_core::transport::Transport;
 use pierre_database::repositories::{
     AccountDeletionPlan, ClinicalSelection, DeletionActor, PlannedBackend, PurgeReason,
@@ -210,7 +215,12 @@ impl Imported {
             .list_clinical_records(
                 &self.tenant,
                 self.user_id,
-                ClinicalSelection::Served { observations: None },
+                ClinicalSelection::Served {
+                    observations: None,
+                    dated_since: None,
+                    without_tier: None,
+                    skip: 0,
+                },
                 window(),
             )
             .await
@@ -424,5 +434,478 @@ async fn deleting_the_account_deletes_the_records() {
         f.held().await,
         (0, 0),
         "bug: the records outlived the account"
+    );
+}
+
+/// A `resource_type` record whose stripped copy carries `category`, at the
+/// tier barrage files it under: T1 for a `vital-signs` Observation, T2
+/// otherwise (dravr-barrage `import::clinical::classify`).
+fn typed(id: &str, resource_type: &str, category: Option<&str>) -> ClinicalResource {
+    let tier = if resource_type == "Observation" && category == Some("vital-signs") {
+        Tier::T1
+    } else {
+        Tier::T2
+    };
+    let mut record = clinical(id, resource_type, tier, None);
+    if let Some(code) = category {
+        let category = json!([{ "coding": [{ "code": code }] }]);
+        record.stripped["category"] = category.clone();
+        record.resource["category"] = category;
+    }
+    record
+}
+
+#[tokio::test]
+async fn each_typed_kind_reads_its_own_resource_type_and_labs_is_unchanged() {
+    let f = imported("health-records-typed").await;
+    let export = WellnessRecords {
+        clinical: vec![
+            typed("v-1", "Observation", Some("vital-signs")),
+            typed("l-1", "Observation", Some("laboratory")),
+            typed("r-1", "DiagnosticReport", None),
+            typed("m-1", "MedicationStatement", None),
+            typed("m-2", "MedicationRequest", None),
+            typed("k-1", "Condition", None),
+            typed("a-1", "AllergyIntolerance", None),
+            typed("i-1", "Immunization", None),
+            typed("p-1", "Procedure", None),
+        ],
+        ..WellnessRecords::default()
+    };
+    let sink = CachedActivitiesSink::new(Arc::clone(&f.resources));
+    sink.project_wellness(&f.scope(), SourceKey::GarminArchive, &export)
+        .await
+        .unwrap();
+
+    // Each record read, as its resource type and category.
+    let ids = |page: HealthRecordsPage| {
+        let mut ids: Vec<String> = page
+            .records
+            .into_iter()
+            .map(|record| {
+                let category = record.resource["category"][0]["coding"][0]["code"]
+                    .as_str()
+                    .unwrap_or("-")
+                    .to_owned();
+                format!("{}/{category}", record.resource_type)
+            })
+            .collect();
+        ids.sort();
+        ids
+    };
+    for (kind, expected) in [
+        (RecordKind::Vitals, vec!["Observation/vital-signs"]),
+        (RecordKind::Reports, vec!["DiagnosticReport/-"]),
+        (
+            RecordKind::Medications,
+            vec!["MedicationRequest/-", "MedicationStatement/-"],
+        ),
+        (RecordKind::Conditions, vec!["Condition/-", "Condition/-"]),
+        (RecordKind::Allergies, vec!["AllergyIntolerance/-"]),
+        (RecordKind::Immunizations, vec!["Immunization/-"]),
+        (RecordKind::Procedures, vec!["Procedure/-"]),
+    ] {
+        let read = ids(f.own(kind).await);
+        assert_eq!(
+            read.iter().map(String::as_str).collect::<Vec<_>>(),
+            expected,
+            "bug: {kind:?} read another resource type"
+        );
+    }
+    // Labs reads every Observation, a vital sign's among them, as before.
+    let labs = ids(f.own(RecordKind::Labs).await);
+    assert_eq!(
+        labs,
+        [
+            "Observation/-",
+            "Observation/laboratory",
+            "Observation/vital-signs"
+        ],
+        "bug: labs changed"
+    );
+}
+
+/// A [`typed`] Observation of `category`, effective `days_ago` days back.
+fn observation_of(id: &str, category: &str, days_ago: i64) -> ClinicalResource {
+    let mut record = typed(id, "Observation", Some(category));
+    let effective = (Timestamp::now() - Elapsed::days(days_ago)).to_rfc3339();
+    record.resource["effectiveDateTime"] = json!(effective);
+    record.stripped["effectiveDateTime"] = json!(effective);
+    record
+}
+
+#[tokio::test]
+async fn a_vitals_read_counts_its_limit_in_vital_signs_past_newer_labs() {
+    let f = imported("health-records-vitals-page").await;
+    // 300 lab results newer than every vital sign: a page of 100
+    // Observations holds none of the 10 vitals.
+    let mut clinical: Vec<ClinicalResource> = (0..300)
+        .map(|n| observation_of(&format!("lab-{n}"), "laboratory", 1))
+        .collect();
+    clinical.extend((0..10).map(|n| observation_of(&format!("vital-{n}"), "vital-signs", 20 + n)));
+    let export = WellnessRecords {
+        clinical,
+        ..WellnessRecords::default()
+    };
+    CachedActivitiesSink::new(Arc::clone(&f.resources))
+        .project_wellness(&f.scope(), SourceKey::GarminArchive, &export)
+        .await
+        .unwrap();
+
+    let page = f
+        .reader(RecordView::Owner)
+        .read(
+            RecordKind::Vitals,
+            RecordWindow {
+                since: None,
+                until: None,
+                limit: 100,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        page.records.len(),
+        10,
+        "bug: the vitals were crowded out by newer labs: {}",
+        page.records.len()
+    );
+    assert!(
+        page.records
+            .iter()
+            .all(|record| record.resource["category"][0]["coding"][0]["code"] == "vital-signs"),
+        "bug: a vitals read served a lab"
+    );
+
+    // The limit still bounds the page: 5 of the 10 vitals.
+    let page = f
+        .reader(RecordView::Owner)
+        .read(
+            RecordKind::Vitals,
+            RecordWindow {
+                since: None,
+                until: None,
+                limit: 5,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.records.len(), 5, "bug: the limit was not kept");
+}
+
+/// The ceiling a one-off step-up child holding `labs.summary` at T2 runs a
+/// labs call under, for an athlete in `zone`: a training-coach parent, its
+/// child stepped up `owner_verified` by a host on a T2 basis that declares
+/// T2 on the call (the fixture `ai_scope::consent`'s tests open T2 with).
+fn labs_step_up_child(zone: &Zone) -> GrantCeiling {
+    labs_step_up_child_from(zone, None)
+}
+
+/// [`labs_step_up_child`], its one-off request naming `time_range.since`
+/// `from` when there is one.
+fn labs_step_up_child_from(zone: &Zone, from: Option<Timestamp>) -> GrantCeiling {
+    const MCP: &str = "https://mcp.example.test/mcp";
+    let approved = |details: &ResolvedDetails| details.freeze(Timestamp::now(), zone).unwrap().0;
+    let parent = GrantCeiling::of_details(
+        "tenant",
+        "parent",
+        &approved(&preset_defaults(Preset::TrainingCoach, MCP)),
+        zone,
+    )
+    .unwrap();
+    let mut raw = json!([
+        {"type": "https://pdpp.dev/data-access", "source": {"id": MCP},
+         "selection_preset": "one_off_question", "streams": [{"name": "labs.summary"}]},
+        {"type": "https://dravr.ai/pdpp/health-profile/v0/health-constraints",
+         "applies_to": 0, "critical": true, "max_tier": "T2"},
+    ]);
+    if let Some(from) = from {
+        raw[0]["time_range"] = json!({ "since": from.to_rfc3339() });
+    }
+    let one_off = resolve(
+        &parse_authorization_details(&raw.to_string())
+            .unwrap()
+            .data_access
+            .unwrap(),
+        &[MCP],
+    )
+    .unwrap();
+    let child = GrantCeiling::of_details("tenant", "child", &approved(&one_off), zone).unwrap();
+    let ceiling = parent
+        .with_child(
+            child,
+            StepUpTerms {
+                parent_grant_id: "parent".to_owned(),
+                auth_time: Timestamp::now(),
+                acr: OWNER_VERIFIED_ACR.to_owned(),
+                host_profile_basis: HostProfileBasis::DeclaredCimd,
+                host_profile_tier: "T2".to_owned(),
+            },
+        )
+        .with_request_host_tier(Some(Tier::T2))
+        .for_streams(&[Stream::Labs]);
+    assert!(
+        ceiling.opens_t2(Stream::Labs) && !ceiling.holds(Stream::Vitals),
+        "fixture: the child opens labs at T2 and holds no vital signs"
+    );
+    ceiling
+}
+
+/// A lab result named `name` (its `id` in both copies), effective at `at`,
+/// or undated when `at` is `None`.
+fn named_lab(name: &str, at: Option<Timestamp>) -> ClinicalResource {
+    let mut record = typed(name, "Observation", Some("laboratory"));
+    for copy in [&mut record.resource, &mut record.stripped] {
+        copy["id"] = json!(name);
+        match at {
+            Some(at) => copy["effectiveDateTime"] = json!(at.to_rfc3339()),
+            None => {
+                copy.as_object_mut().unwrap().remove("effectiveDateTime");
+            }
+        }
+    }
+    record
+}
+
+/// A lab result named `name` whose FHIR date reads `date` as written: a
+/// bare `YYYY-MM-DD` or a date-time.
+fn lab_dated(name: &str, date: &str) -> ClinicalResource {
+    let mut record = named_lab(name, None);
+    for copy in [&mut record.resource, &mut record.stripped] {
+        copy["effectiveDateTime"] = json!(date);
+    }
+    record
+}
+
+impl Imported {
+    /// An outside client's read of `kind`, `limit` records at most, over MCP
+    /// under `ceiling`, with every consent the athlete gave.
+    async fn outside(
+        &self,
+        ceiling: &GrantCeiling,
+        kind: RecordKind,
+        limit: u32,
+    ) -> HealthRecordsPage {
+        let reader = self.reader(RecordView::Served);
+        let window = RecordWindow {
+            since: None,
+            until: None,
+            limit,
+        };
+        Box::pin(ai_scope::under_grant(
+            Some(ceiling.clone()),
+            ai_scope::serve_over(
+                Transport::McpHttp,
+                under_ai_consent(
+                    self.repos(),
+                    self.tenant.as_uuid(),
+                    self.user_id,
+                    ai_scope::ai_read(async { reader.read(kind, window).await.unwrap() }),
+                ),
+            ),
+        ))
+        .await
+        .0
+    }
+
+    /// Store `clinical` as one more source's import.
+    async fn store(&self, clinical: Vec<ClinicalResource>) {
+        let export = WellnessRecords {
+            clinical,
+            ..WellnessRecords::default()
+        };
+        CachedActivitiesSink::new(Arc::clone(&self.resources))
+            .project_wellness(&self.scope(), SourceKey::GarminArchive, &export)
+            .await
+            .unwrap();
+    }
+}
+
+/// The `id`s a page's records carry in their resource, sorted.
+fn named(page: &HealthRecordsPage) -> Vec<String> {
+    let mut names: Vec<String> = page
+        .records
+        .iter()
+        .filter_map(|record| record.resource["id"].as_str().map(str::to_owned))
+        .collect();
+    names.sort();
+    names
+}
+
+/// R5: a step-up child's grant window floors the stored clinical read. A lab
+/// result dated before the window the athlete approved, and one carrying no
+/// date at all, are not served under it; the athlete's own read keeps both.
+/// Before the floor, `clinical_page` bound only the caller's own window, and
+/// `typed_page` likewise.
+#[tokio::test]
+async fn a_step_up_child_reads_no_lab_dated_before_its_window_nor_an_undated_one() {
+    let f = imported("health-records-step-up-window").await;
+    f.allow(SENSITIVE_T2, "Health records").await;
+    let ceiling = labs_step_up_child(&Zone::utc());
+    f.store(vec![
+        named_lab("lab-before", Some(ceiling.floor() - Elapsed::days(30))),
+        named_lab("lab-undated", None),
+        named_lab("lab-inside", Some(Timestamp::now() - Elapsed::days(5))),
+    ])
+    .await;
+
+    let outside = f.outside(&ceiling, RecordKind::Labs, 200).await;
+    assert_eq!(
+        named(&outside),
+        ["lab-inside"],
+        "bug: the child's read crossed its window floor: {outside:?}"
+    );
+
+    let own = f.own(RecordKind::Labs).await;
+    assert_eq!(
+        named(&own),
+        ["lab-before", "lab-inside", "lab-undated"],
+        "bug: the athlete's own read was floored"
+    );
+}
+
+/// R8: a labs-only client's page is filled with lab results, never emptied
+/// by the vital signs its grant does not hold. Ten vital signs newer than
+/// every lab result: one query limited to five Observations returned five
+/// vital signs, all dropped after the limit, and the client read "no labs"
+/// while its single-use grant was spent.
+#[tokio::test]
+async fn a_labs_only_page_holds_the_labs_past_newer_vital_signs_it_cannot_read() {
+    let f = imported("health-records-labs-past-vitals").await;
+    f.allow(SENSITIVE_T2, "Health records").await;
+    let ceiling = labs_step_up_child(&Zone::utc());
+    let mut clinical: Vec<ClinicalResource> = (0..10)
+        .map(|n| observation_of(&format!("vital-{n}"), "vital-signs", 1))
+        .collect();
+    clinical.extend((0..2).map(|n| {
+        named_lab(
+            &format!("lab-{n}"),
+            Some(Timestamp::now() - Elapsed::days(10 + n)),
+        )
+    }));
+    f.store(clinical).await;
+
+    let page = f.outside(&ceiling, RecordKind::Labs, 5).await;
+    assert_eq!(
+        named(&page),
+        ["lab-0", "lab-1"],
+        "bug: the newer vital signs crowded the labs out: {page:?}"
+    );
+    assert!(
+        page.records
+            .iter()
+            .all(|record| record.resource["category"][0]["coding"][0]["code"] != "vital-signs"),
+        "bug: a labs-only client read a vital sign"
+    );
+    // The import's own lab result (`o-1`, three days back) is served too.
+    assert_eq!(page.records.len(), 3, "bug: {page:?}");
+}
+
+/// R5, west of UTC: the window's first day starts at the athlete's local
+/// midnight (`since`), after the UTC midnight a lab dated by that day alone
+/// is stored at. Such a lab is served; one timed in the evening before the
+/// window, between that UTC midnight and `since`, is not. Before the exact
+/// floor the query kept every row from the UTC midnight on, so the evening
+/// lab, dated before the window the athlete approved, was served.
+#[tokio::test]
+async fn a_step_up_child_west_of_utc_reads_its_first_day_but_not_the_evening_before() {
+    let f = imported("health-records-step-up-west").await;
+    f.allow(SENSITIVE_T2, "Health records").await;
+    let ceiling = labs_step_up_child(&Zone::from_name("America/Montreal").unwrap());
+    let day_start = ceiling.floor();
+    assert!(
+        day_start < ceiling.since,
+        "fixture: Montreal's first day starts after its UTC midnight"
+    );
+    let bare = |at: Timestamp| at.format("%Y-%m-%d").unwrap();
+    f.store(vec![
+        lab_dated("lab-first-day", &bare(day_start)),
+        lab_dated("lab-day-before", &bare(day_start - Elapsed::days(1))),
+        named_lab("lab-evening-before", Some(day_start + Elapsed::hours(1))),
+        named_lab("lab-at-since", Some(ceiling.since)),
+    ])
+    .await;
+
+    let outside = f.outside(&ceiling, RecordKind::Labs, 200).await;
+    assert_eq!(
+        named(&outside),
+        ["lab-at-since", "lab-first-day"],
+        "bug: the child's read crossed its window's first local day: {outside:?}"
+    );
+
+    let own = f.own(RecordKind::Labs).await;
+    assert_eq!(
+        named(&own),
+        [
+            "lab-at-since",
+            "lab-day-before",
+            "lab-evening-before",
+            "lab-first-day"
+        ],
+        "bug: the athlete's own read was floored"
+    );
+}
+
+/// S1: a one-off request's `time_range.since` late in a Montreal evening
+/// (02:00Z on day D, 21:00 or 22:00 local on D-1) is frozen as is, so the
+/// window's first day is D-1 and the UTC midnight of D, where a lab dated D
+/// alone is stored, lies before `since`. The labs dated D-1, D and D+1 are
+/// served; one dated D-2, and those timed between D's UTC midnight and
+/// `since`, are not. The query bound only `since` and D-1's UTC midnight, so
+/// the lab dated D was dropped though the grant covers its day. The timed
+/// labs outnumber the page: the read pages on past them, so the single-use
+/// grant is never spent on a page they emptied.
+#[tokio::test]
+async fn a_late_requested_since_west_of_utc_serves_the_next_days_lab_on_a_full_page() {
+    let f = imported("health-records-late-since").await;
+    f.allow(SENSITIVE_T2, "Health records").await;
+    let zone = Zone::from_name("America/Montreal").unwrap();
+    let day = (Timestamp::now() - Elapsed::days(4)).utc_date();
+    let midnight = day.and_hms(0, 0, 0).unwrap().and_utc().unwrap();
+    let requested = midnight + Elapsed::hours(2);
+    let ceiling = labs_step_up_child_from(&zone, Some(requested));
+    assert_eq!(
+        ceiling.since, requested,
+        "fixture: the requested since is frozen as is"
+    );
+    assert_eq!(
+        ceiling.floor(),
+        midnight - Elapsed::days(1),
+        "fixture: the window's first day is the day before since's UTC date"
+    );
+    let bare = |at: Timestamp| at.format("%Y-%m-%d").unwrap();
+    let mut labs = vec![
+        lab_dated("lab-first-day", &bare(midnight - Elapsed::days(1))),
+        lab_dated("lab-next-day", &bare(midnight)),
+        lab_dated("lab-day-after", &bare(midnight + Elapsed::days(1))),
+        lab_dated("lab-day-before", &bare(midnight - Elapsed::days(2))),
+    ];
+    labs.extend((0..6).map(|n| {
+        named_lab(
+            &format!("lab-early-{n}"),
+            Some(midnight + Elapsed::minutes(10 + n)),
+        )
+    }));
+    f.store(labs).await;
+
+    let wide = f.outside(&ceiling, RecordKind::Labs, 200).await;
+    assert_eq!(
+        named(&wide),
+        ["lab-day-after", "lab-first-day", "lab-next-day"],
+        "bug: the read left out a day inside the window or served one outside it: {wide:?}"
+    );
+
+    // Four records: the import's own lab (`o-1`, three days back) and the
+    // three dated ones, past the six timed before `since`.
+    let page = f.outside(&ceiling, RecordKind::Labs, 4).await;
+    assert_eq!(
+        page.records.len(),
+        4,
+        "bug: the labs before since emptied the page: {page:?}"
+    );
+    assert_eq!(
+        named(&page),
+        ["lab-day-after", "lab-first-day", "lab-next-day"],
+        "bug: {page:?}"
     );
 }

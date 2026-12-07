@@ -28,14 +28,14 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use dravr_barrage::Tier;
+use dravr_barrage::{Stream, Tier};
 use pierre_core::ai_policy::Withheld;
 use pierre_core::constants::oauth_providers::{
     ai_consent_backends, consent_key, is_consent_class, NoticeKind, SENSITIVE_T2, SENSITIVE_T3,
 };
 use pierre_core::errors::{AppError, AppResult};
 
-use super::{exposure, grant_ceiling, record_withheld, serving_external};
+use super::{exposure, grant_ceiling, read_by_ai, record_withheld};
 
 tokio::task_local! {
     /// The providers whose data the athlete has not consented to hand to AI,
@@ -186,16 +186,18 @@ pub fn consented_read(provider: &str) -> AppResult<()> {
 enum TierRefusal {
     /// A T2 or T3 record served over an external transport.
     ///
-    /// A delegated grant's ceiling for T2 is none until grants carry details
-    /// (owl phase 5, slice 3), and T3 never goes to an outside client,
-    /// consent or not (JF 2026-11-25, carnet#1966).
+    /// T2 is read there only through a step-up child grant that opens its
+    /// stream, the grant carrying details (carnet#1544 slice 4b); T3 never
+    /// goes to an outside client, consent or not (JF 2026-11-25,
+    /// carnet#1966).
     External,
     /// A read the athlete has not allowed: a model's or a human coach's read
     /// of a T2 or T3 record whose consent class they have not given.
     Withheld,
 }
 
-/// Why a `tier` record read now is refused, or `None` when it may be read.
+/// Why a `tier` record of `stream` read now is refused, or `None` when it
+/// may be read.
 ///
 /// T0 and T1 are always read (D1). Under any gate — a model read, a human
 /// coach's read ([`for_human_coach`](super::for_human_coach)), an external
@@ -203,18 +205,37 @@ enum TierRefusal {
 /// athlete gives [`SENSITIVE_T2`] and a T3 record only while they give
 /// [`SENSITIVE_T3`] ([`ai_consent_withheld`]), except that an external
 /// transport never reads T2 or T3, consent or not: T3 never goes to an
-/// outside client, `sensitive_t3` given or not (JF 2026-11-25). Anywhere
-/// else — the athlete's own screens — every tier is read.
-fn tier_refusal(tier: Tier) -> Option<TierRefusal> {
+/// outside client, `sensitive_t3` given or not (JF 2026-11-25,
+/// carnet#1966), and Dravr's own agent is no external transport. Anywhere else — the athlete's
+/// own screens — every tier is read.
+///
+/// The one exception for an outside client is a T2 record of a `stream` its
+/// step-up child grant opens ([`GrantCeiling::opens_t2`](pierre_auth::oauth2_server::grant_ceiling::GrantCeiling::opens_t2),
+/// carnet#1544 slice 4b): `owner_verified`, a T2 host on both carriers, and
+/// the athlete's `sensitive_t2` switch, asked below like any model read's. A
+/// read that names no stream never opens T2 outside.
+fn tier_refusal(tier: Tier, stream: Option<Stream>) -> Option<TierRefusal> {
     let gate = exposure()?;
+    let ceiling = grant_ceiling();
     // A call under a detailed consent grant reads nothing above its
     // `max_tier`, whatever the athlete consented to (plan slice 3).
-    if grant_ceiling().is_some_and(|ceiling| !ceiling.reaches(tier)) {
+    if ceiling
+        .as_ref()
+        .is_some_and(|ceiling| !ceiling.reaches(tier))
+    {
         return Some(TierRefusal::External);
     }
+    let opened = |stream: Stream| {
+        ceiling
+            .as_ref()
+            .is_some_and(|ceiling| ceiling.opens_t2(stream))
+    };
     let class = match tier {
         Tier::T0 | Tier::T1 => return None,
-        Tier::T2 | Tier::T3 if gate.external => return Some(TierRefusal::External),
+        Tier::T2 if gate.external && !stream.is_some_and(opened) => {
+            return Some(TierRefusal::External);
+        }
+        Tier::T3 if gate.external => return Some(TierRefusal::External),
         Tier::T2 => SENSITIVE_T2,
         Tier::T3 => SENSITIVE_T3,
     };
@@ -243,25 +264,29 @@ fn tally_refusal(refusal: TierRefusal) {
 /// so the caller tallies each row it nulls ([`withhold_tier`]).
 #[must_use]
 pub fn tier_readable(tier: Tier) -> bool {
-    tier_refusal(tier).is_none()
+    tier_refusal(tier, None).is_none()
 }
 
-/// Whether a `tier` record read now is kept from an outside client.
-///
-/// The read is served over an external transport (MCP, A2A, an API key) and
-/// the tier rule ([`tier_readable`]) withholds `tier` there. For T3 that is
-/// always: the athlete's notes and their agent's memory never go to an
-/// outside client, `sensitive_t3` given or not (JF 2026-11-25, carnet#1966).
-///
-/// `tier_readable` alone is also false on Dravr's own surfaces while the
-/// athlete has not given the tier's consent; this asks only about the
-/// outside client, so Dravr's own agent keeps its memory (E3). Every gate
-/// keeping a tier from outside clients asks it, so the conjunction is
-/// written once. Nothing is tallied: the caller tallies what it drops
-/// ([`withhold_tier`]).
+/// [`tier_readable`] for a record of `stream`: what a reader that knows the
+/// stream it serves asks, so a step-up child's T2 stream may open to an
+/// outside client.
 #[must_use]
-pub fn tier_withheld_outside(tier: Tier) -> bool {
-    serving_external() && !tier_readable(tier)
+pub fn tier_readable_in(tier: Tier, stream: Stream) -> bool {
+    tier_refusal(tier, Some(stream)).is_none()
+}
+
+/// Whether a `tier` record may reach the AI a read made now feeds.
+///
+/// JF 2026-11-25 ("Gate on tier consent", carnet#1544): what Dravr's own
+/// agent reads of the athlete's notes and of its memory (T3) and of their
+/// PAR-Q medical facts (T2) is held to the athlete's tier consent, like an
+/// outside client's, by the one tier rule ([`tier_readable`]). A read feeding
+/// no AI ([`read_by_ai`]) — the athlete's own screens, a
+/// human coach's own screen — is not asked here, so the coach keeps reading
+/// what the athlete shares with them.
+#[must_use]
+pub fn ai_reads_tier(tier: Tier) -> bool {
+    !read_by_ai() || tier_readable(tier)
 }
 
 /// Tally one field of `tier` a filter nulled because [`tier_readable`] said no.
@@ -270,7 +295,14 @@ pub fn tier_withheld_outside(tier: Tier) -> bool {
 /// or T3 field over an external transport counts as data not served over this
 /// interface.
 pub fn withhold_tier(tier: Tier) {
-    if let Some(refusal) = tier_refusal(tier) {
+    if let Some(refusal) = tier_refusal(tier, None) {
+        tally_refusal(refusal);
+    }
+}
+
+/// [`withhold_tier`] for a field of `stream`.
+pub fn withhold_tier_in(tier: Tier, stream: Stream) {
+    if let Some(refusal) = tier_refusal(tier, Some(stream)) {
         tally_refusal(refusal);
     }
 }
@@ -285,14 +317,22 @@ mod tests {
 
     use super::*;
 
-    use crate::ai_scope::{ai_read, filter_activities, serve_over, tallied};
+    use crate::ai_scope::{
+        ai_read, filter_activities, for_display, for_human_coach, serve_over, tallied, under_grant,
+    };
     use crate::provider_terms::WHOOP;
+    use dravr_tronc::dates::Zone;
+    use pierre_auth::oauth2_server::authorization_details::{
+        parse_authorization_details, preset_defaults, resolve, Preset, ResolvedDetails,
+    };
+    use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
+    use pierre_core::models::{HostProfileBasis, StepUpTerms, OWNER_VERIFIED_ACR};
 
     /// A sensitive read as a refusing reader asks it: [`tier_readable`],
     /// tallied once when refused, and answered as the read refusal a
     /// tool returns.
     fn consented_tier(tier: Tier) -> AppResult<()> {
-        let Some(refusal) = tier_refusal(tier) else {
+        let Some(refusal) = tier_refusal(tier, None) else {
             return Ok(());
         };
         tally_refusal(refusal);
@@ -515,7 +555,8 @@ mod tests {
         .await;
         assert_eq!(
             refused.expect_err("bug: T2 withheld from a model").code,
-            ErrorCode::ResourceNotFound
+            ErrorCode::ResourceNotFound,
+            "bug: a withheld T2 read is not the withheld-data error"
         );
         assert_eq!(
             (tally.sensitive_reduced, tally.dropped, tally.off_interface),
@@ -559,7 +600,10 @@ mod tests {
         )
         .await;
         assert!(given.is_ok(), "T3 is given: the model reads it, T2 aside");
-        assert!(tally.is_empty(), "{tally:?}");
+        assert!(
+            tally.is_empty(),
+            "bug: a given T3 read tallied a refusal: {tally:?}"
+        );
     }
 
     /// T3 never goes to an outside client, `sensitive_t3` given or not
@@ -599,8 +643,14 @@ mod tests {
                 ),
             )
             .await;
-            assert!(read.0.is_ok() && read.1.is_ok(), "{transport:?}");
-            assert!(tally.is_empty(), "{transport:?}: {tally:?}");
+            assert!(
+                read.0.is_ok() && read.1.is_ok(),
+                "bug: T0 or T1 was refused ({transport:?})"
+            );
+            assert!(
+                tally.is_empty(),
+                "bug: a T0 or T1 read tallied a refusal ({transport:?}): {tally:?}"
+            );
         }
     }
 
@@ -625,7 +675,7 @@ mod tests {
             assert_eq!(
                 (tally.off_interface, tally.sensitive_reduced),
                 (2, 0),
-                "{transport:?}: {tally:?}"
+                "bug: both T2 refusals are the interface's ({transport:?}): {tally:?}"
             );
             // No source serves a T2 record here, so the note names none: a
             // list of what is served would tell the caller that connecting
@@ -662,9 +712,7 @@ mod tests {
             Transport::WebApp,
             with_ai_consent(
                 t2_withheld(),
-                tallied(super::super::for_human_coach(async {
-                    consented_tier(Tier::T2)
-                })),
+                tallied(for_human_coach(async { consented_tier(Tier::T2) })),
             ),
         )
         .await;
@@ -681,9 +729,7 @@ mod tests {
             Transport::WebApp,
             with_ai_consent(
                 BTreeSet::new(),
-                tallied(super::super::for_human_coach(async {
-                    consented_tier(Tier::T2)
-                })),
+                tallied(for_human_coach(async { consented_tier(Tier::T2) })),
             ),
         )
         .await;
@@ -821,6 +867,176 @@ mod tests {
             outer,
             Some(BTreeSet::from(["oura".to_owned(), "whoop".to_owned()])),
             "the outer call's result carries both reads, so it withholds what either withheld"
+        );
+    }
+
+    // JF 2026-11-25 ("Gate on tier consent"): Dravr's own agent reads the
+    // athlete's notes and its memory (T3) and their PAR-Q facts (T2) only
+    // under the matching class; a person's own read is never asked.
+    #[tokio::test]
+    async fn dravr_s_agent_reads_a_tier_only_under_its_class_and_a_person_always() {
+        let neither = || BTreeSet::from([SENSITIVE_T2.to_owned(), SENSITIVE_T3.to_owned()]);
+        for transport in [Transport::WebApp, Transport::Messaging] {
+            let (read, _) = serve_over(
+                transport,
+                with_ai_consent(
+                    neither(),
+                    ai_read(async { (ai_reads_tier(Tier::T2), ai_reads_tier(Tier::T3)) }),
+                ),
+            )
+            .await;
+            assert_eq!(
+                read,
+                (false, false),
+                "bug: withheld from the agent ({transport:?})"
+            );
+
+            let (read, _) = serve_over(
+                transport,
+                with_ai_consent(
+                    t2_withheld(),
+                    ai_read(async { (ai_reads_tier(Tier::T2), ai_reads_tier(Tier::T3)) }),
+                ),
+            )
+            .await;
+            assert_eq!(
+                read,
+                (false, true),
+                "bug: each class opens its own tier ({transport:?})"
+            );
+
+            let (read, _) = serve_over(
+                transport,
+                with_ai_consent(
+                    BTreeSet::new(),
+                    ai_read(async { (ai_reads_tier(Tier::T2), ai_reads_tier(Tier::T3)) }),
+                ),
+            )
+            .await;
+            assert_eq!(
+                read,
+                (true, true),
+                "bug: both given, the agent reads both tiers ({transport:?})"
+            );
+        }
+
+        // The athlete's own screen, a chart drawn for them, the coach's own
+        // screen: no AI reads, so nothing is asked.
+        let own = serve_over(
+            Transport::WebApp,
+            with_ai_consent(neither(), async { ai_reads_tier(Tier::T3) }),
+        )
+        .await;
+        assert!(own, "bug: the athlete's own screen is no AI read");
+        let (drawn, _) = serve_over(
+            Transport::WebApp,
+            with_ai_consent(
+                neither(),
+                ai_read(for_display(async { ai_reads_tier(Tier::T3) })),
+            ),
+        )
+        .await;
+        assert!(drawn, "bug: a chart drawn for the athlete is no AI read");
+        let coach_screen = serve_over(
+            Transport::WebApp,
+            with_ai_consent(
+                neither(),
+                for_human_coach(async { ai_reads_tier(Tier::T3) }),
+            ),
+        )
+        .await;
+        assert!(
+            coach_screen,
+            "bug: the coach's own screen keeps what is shared"
+        );
+    }
+
+    /// The ceiling of a training-coach parent with a one-off child holding
+    /// `labs.summary` at T2, stepped up `owner_verified` by a host declaring
+    /// T2 at consent, for a call whose own claim declares `request_tier`.
+    fn labs_child(request_tier: Option<Tier>) -> GrantCeiling {
+        const MCP: &str = "https://mcp.example.test/mcp";
+        let approved =
+            |details: &ResolvedDetails| details.freeze(Timestamp::now(), &Zone::utc()).unwrap().0;
+        let parent = GrantCeiling::of_details(
+            "tenant",
+            "parent",
+            &approved(&preset_defaults(Preset::TrainingCoach, MCP)),
+            &Zone::utc(),
+        )
+        .unwrap();
+        let raw = serde_json::json!([
+            {"type": "https://pdpp.dev/data-access", "source": {"id": MCP},
+             "selection_preset": "one_off_question", "streams": [{"name": "labs.summary"}]},
+            {"type": "https://dravr.ai/pdpp/health-profile/v0/health-constraints",
+             "applies_to": 0, "critical": true, "max_tier": "T2"},
+        ]);
+        let one_off = resolve(
+            &parse_authorization_details(&raw.to_string())
+                .unwrap()
+                .data_access
+                .unwrap(),
+            &[MCP],
+        )
+        .unwrap();
+        let child =
+            GrantCeiling::of_details("tenant", "child", &approved(&one_off), &Zone::utc()).unwrap();
+        parent
+            .with_child(
+                child,
+                StepUpTerms {
+                    parent_grant_id: "parent".to_owned(),
+                    auth_time: Timestamp::now(),
+                    acr: OWNER_VERIFIED_ACR.to_owned(),
+                    host_profile_basis: HostProfileBasis::DeclaredCimd,
+                    host_profile_tier: "T2".to_owned(),
+                },
+            )
+            .with_request_host_tier(request_tier)
+            .for_streams(&[Stream::Labs])
+    }
+
+    /// Over MCP, under `ceiling` and consents `withheld`: whether labs (T2,
+    /// named and unnamed) and notes (T3) are readable.
+    async fn outside_reads(
+        ceiling: GrantCeiling,
+        withheld: BTreeSet<String>,
+    ) -> (bool, bool, bool) {
+        under_grant(
+            Some(ceiling),
+            serve_over(
+                Transport::McpHttp,
+                with_ai_consent(
+                    withheld,
+                    ai_read(async {
+                        (
+                            tier_readable_in(Tier::T2, Stream::Labs),
+                            tier_readable(Tier::T2),
+                            tier_readable_in(Tier::T3, Stream::RestrictedNotes),
+                        )
+                    }),
+                ),
+            ),
+        )
+        .await
+        .0
+    }
+
+    #[tokio::test]
+    async fn an_opened_child_reads_its_t2_stream_outside_only_under_sensitive_t2() {
+        let (labs, unnamed, notes) =
+            outside_reads(labs_child(Some(Tier::T2)), BTreeSet::new()).await;
+        assert!(labs, "bug: an opened child's labs stayed shut");
+        assert!(!unnamed, "bug: a T2 read naming no stream opened outside");
+        assert!(!notes, "bug: T3 reached an outside client");
+
+        let (labs, _, _) = outside_reads(labs_child(Some(Tier::T2)), t2_withheld()).await;
+        assert!(!labs, "bug: labs opened without the athlete's sensitive_t2");
+
+        let (labs, _, _) = outside_reads(labs_child(None), BTreeSet::new()).await;
+        assert!(
+            !labs,
+            "bug: labs opened on a call declaring no Host Profile"
         );
     }
 }

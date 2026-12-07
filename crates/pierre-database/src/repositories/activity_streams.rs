@@ -239,6 +239,20 @@ macro_rules! delete_activity_streams_sql {
     };
 }
 
+/// File the samples of the activity `$4` under the activity `$5` that
+/// replaced it, one user (`$1`), tenant (`$2`) and key (`$3`), unless `$5`
+/// already holds its own. Run by the move of a replaced activity's rows
+/// (`ProviderDataRepository::move_replaced_activities`), which deletes what
+/// stays under `$4`. One statement on both engines: `user_id` is compared
+/// cast down to text, as the provider purge compares it.
+pub(crate) const MOVE_REPLACED_ACTIVITY_STREAMS_SQL: &str = r"
+    UPDATE activity_streams SET activity_id = $5
+    WHERE CAST(user_id AS TEXT) = $1 AND tenant_id = $2 AND provider = $3 AND activity_id = $4
+      AND NOT EXISTS (
+          SELECT 1 FROM activity_streams k
+          WHERE CAST(k.user_id AS TEXT) = $1 AND k.tenant_id = $2 AND k.provider = $3
+            AND k.activity_id = $5)";
+
 /// Delete one provider key's samples for one user. `$uuid` as in
 /// [`get_activity_streams_sql`].
 macro_rules! delete_provider_activity_streams_sql {

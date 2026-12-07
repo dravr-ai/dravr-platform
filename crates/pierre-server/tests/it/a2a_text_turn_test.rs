@@ -18,6 +18,7 @@
 #![allow(missing_docs)]
 
 use crate::common::offline_provider_registry;
+use crate::tier_consent_test::allow_memory_to_ai;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,7 +64,6 @@ use uuid::Uuid;
 
 use crate::common;
 use crate::helpers::recording_llm::{RecordedRequest, RecordingProvider};
-use crate::tier_consent_test::allow_outside_memory;
 use crate::transport_gate_e2e_test::{
     athlete_with_relay, relay_factory, sessions, write_fact, RelayDescriptor, Rider, RELAY,
 };
@@ -293,6 +293,15 @@ async fn seed_withheld(fx: &Fixture, rider: &Rider) {
         TransportPolicy::AnyTransport,
     )
     .await;
+    // The athlete gives `sensitive_t3`, so Dravr's own agent reads the
+    // memory on the control turn; an outside client's turn never does, T3
+    // never going outside (carnet#1544, JF 2026-11-25).
+    allow_memory_to_ai(
+        &fx.resources.common.repos,
+        rider.tenant.as_uuid(),
+        rider.user_id,
+    )
+    .await;
 }
 
 // ============================================================================
@@ -332,7 +341,13 @@ async fn a_text_turn_feeds_the_model_nothing_a_providers_terms_keep_first_party(
     // too. The control below proves both facts were there to read.
     assert!(
         !over_a2a.contains(OPEN_FACT),
-        "bug: a memory fact reached the model over A2A"
+        "bug: the agent's memory (T3) reached the model over A2A under sensitive_t3"
+    );
+    assert!(
+        over_a2a.contains(
+            "never serves the athlete's notes or their agent's memory to outside AI apps"
+        ) && !over_a2a.contains("Only the athlete can change this"),
+        "bug: an A2A turn is told the athlete's switch withholds what the interface does"
     );
     assert!(
         over_a2a.contains(QUESTION),
@@ -361,7 +376,8 @@ async fn a_text_turn_feeds_the_model_nothing_a_providers_terms_keep_first_party(
     );
     assert!(
         own_surface.contains(OPEN_FACT),
-        "control: a first-party turn reads the unstamped fact"
+        "control: a first-party turn reads the unstamped fact, so an empty memory \
+         over A2A is the transport's doing"
     );
 }
 
@@ -470,7 +486,7 @@ async fn own_turn(fx: &Fixture, rider: &Rider, question: &str) {
 async fn athlete_who_allowed_outside_memory(fx: &Fixture, fact: &str) -> Rider {
     let rider = athlete_with_relay(&fx.resources).await;
     write_fact(&fx.resources, &rider, fact, TransportPolicy::AnyTransport).await;
-    allow_outside_memory(
+    allow_memory_to_ai(
         fx.resources.agent.database.repositories(),
         rider.tenant.as_uuid(),
         rider.user_id,
@@ -479,17 +495,24 @@ async fn athlete_who_allowed_outside_memory(fx: &Fixture, fact: &str) -> Rider {
     rider
 }
 
-/// The control: Dravr's own agent reads its memory into the prompt, without
-/// the tier consent, so a fact missing from an outside turn's prompt is the
-/// transport's doing and not an empty memory.
+/// The control: Dravr's own agent reads its memory into the prompt under the
+/// athlete's `sensitive_t3` (JF 2026-11-25, "Gate on tier consent"), the
+/// consent the outside athletes give too, so a fact missing from an outside
+/// turn's prompt is the transport's doing and not an empty memory.
 async fn assert_own_turn_reads_memory(fx: &Fixture) {
     let own = athlete_with_relay(&fx.resources).await;
     write_fact(&fx.resources, &own, OWN_FACT, TransportPolicy::AnyTransport).await;
+    allow_memory_to_ai(
+        fx.resources.agent.database.repositories(),
+        own.tenant.as_uuid(),
+        own.user_id,
+    )
+    .await;
     let before = fx.model.calls_so_far();
     own_turn(fx, &own, OWN_QUESTION).await;
     assert!(
         turn_calls(fx, before, OWN_QUESTION).contains(OWN_FACT),
-        "control: a first-party turn reads the athlete's memory without sensitive_t3"
+        "control: a first-party turn reads the athlete's memory under sensitive_t3"
     );
 }
 
@@ -605,12 +628,19 @@ async fn record_commitment(fx: &Fixture, rider: &Rider) {
 
 /// carnet#1966: the open commitments the agent recorded are its memory, so
 /// an API-key turn's prompt carries none, `sensitive_t3` given; Dravr's own
-/// agent is given them (the control).
+/// agent is given them (the control), under the athlete's `sensitive_t3`
+/// (JF 2026-11-25, "Gate on tier consent", carnet#1544).
 #[tokio::test]
 async fn an_api_key_turn_carries_no_commitment_and_a_web_turn_does() {
     let fx = fixture().await;
     let own = athlete_with_relay(&fx.resources).await;
     record_commitment(&fx, &own).await;
+    allow_memory_to_ai(
+        fx.resources.agent.database.repositories(),
+        own.tenant.as_uuid(),
+        own.user_id,
+    )
+    .await;
     let before = fx.model.calls_so_far();
     own_turn(&fx, &own, OWN_QUESTION).await;
     assert!(
@@ -921,9 +951,30 @@ async fn the_coach_family_stays_off_a_text_turn() {
     )
     .await;
     let requests = fx.model.requests_since(0);
+    // The index alone: the shared tool-discipline rules describe the coach
+    // tools by name on every turn (contremaitre 75128d39), which offers none.
+    // Its heading, its sentence, then the one line of names.
+    let system = &requests[0].system;
+    let index_lines: Vec<&str> = system
+        .find("## Your tools")
+        .map(|start| {
+            system[start..]
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .take(3)
+                .collect()
+        })
+        .expect("a text turn's prompt carries its tool index");
+    let index = index_lines.join("\n");
+    // The control: the slice is the line of names, so a coach tool missing
+    // from it is the index's doing and not a slice that missed the list.
     assert!(
-        !requests[0].system.contains("get_roster_overview"),
-        "a text turn's tool index names no coach tool (carnet#1511)"
+        index.contains("get_activities"),
+        "test setup bug: the slice holds the index's names, which offer get_activities: {index}"
+    );
+    assert!(
+        !index.contains("get_roster_overview"),
+        "a text turn's tool index names no coach tool (carnet#1511): {index}"
     );
     assert!(
         requests[1]

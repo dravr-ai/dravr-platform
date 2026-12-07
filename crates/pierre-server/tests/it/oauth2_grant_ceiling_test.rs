@@ -81,7 +81,7 @@ fn wahoo_account(config: ProviderConfig) -> Box<dyn FitnessProvider> {
 
 /// An athlete whose Wahoo account, stood in, holds [`history`], warm in the
 /// cache too.
-async fn reading_world() -> World {
+pub(crate) async fn reading_world() -> World {
     let mut world = world().await;
     world.resources = with_registry(&world.resources, standing_in(WAHOO, wahoo_account));
     let repos = &world.resources.common.repos;
@@ -132,7 +132,7 @@ fn training_coach_with(world: &World, budgets: &Value) -> String {
 }
 
 /// A fresh client, approved for the picker's `preset`: the client and token.
-async fn under_preset(world: &World, preset: &str) -> (Client, String) {
+pub(crate) async fn under_preset(world: &World, preset: &str) -> (Client, String) {
     let client = register(world).await;
     let token = connect(world, &client, &[], Some(preset)).await;
     (client, token)
@@ -167,7 +167,7 @@ async fn listed(world: &World, bearer: &str) -> BTreeSet<String> {
 }
 
 /// `tools/call` of `tool` with `arguments` under `bearer`: the JSON-RPC body.
-async fn call(world: &World, bearer: &str, tool: &str, arguments: &Value) -> Value {
+pub(crate) async fn call(world: &World, bearer: &str, tool: &str, arguments: &Value) -> Value {
     let (status, body) = mcp(
         world,
         bearer,

@@ -32,6 +32,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::llm_usage_recorder::{LlmUsageSink, UsageRepoCallRecorder};
+use crate::memory_tier::MemoryReach;
 use crate::periodic::spawn_periodic;
 use crate::provider_notice::under_ai_consent;
 use crate::stored_health::{self, SourceFilter};
@@ -400,6 +401,13 @@ async fn run_judge(
     if !ai_scope::admit_consent_sources(&ctx.advice.ai_consent_sources, true) {
         return None;
     }
+    // The advice is the raw material of the agent's playbooks, its memory
+    // (T3): it reaches the judge only under the athlete's `sensitive_t3`
+    // (JF 2026-11-25, "Gate on tier consent", carnet#1544), the scope above
+    // carrying their consents.
+    if !MemoryReach::now().reads_memory() {
+        return None;
+    }
     let summary = format!(
         "Recommendation: a '{}' intervention for a '{}' trigger. Observed {metric_label}: {} -> {} over the window. Did it work?",
         ctx.advice.intervention.kind.as_str(),
@@ -628,7 +636,9 @@ mod tests {
     use embacle::types::{
         ChatStream as EmbacleChatStream, LlmProvider as EmbacleLlmProvider, RunnerError, TokenUsage,
     };
-    use pierre_core::constants::oauth_providers::{NoticeKind, GARMIN, WHOOP};
+    use pierre_core::constants::oauth_providers::{
+        sensitive_display_name, NoticeKind, GARMIN, SENSITIVE_T3, WHOOP,
+    };
     use pierre_core::errors::AppError;
     use pierre_llm::config::LlmProviderType;
     use pierre_llm::stage::{StageModels, COPILOT_SDK_BACKGROUND_MODEL};
@@ -733,6 +743,23 @@ mod tests {
         }
     }
 
+    /// The athlete gives `sensitive_t3`: the advice is the agent's memory
+    /// (T3), which the judge reads only under it (carnet#1544).
+    async fn allow_memory(fx: &Athlete) {
+        let brand = sensitive_display_name(SENSITIVE_T3).unwrap();
+        let repos = fx.db.repositories();
+        grant_consent(
+            repos,
+            fx.tenant.as_uuid(),
+            fx.user_id,
+            SENSITIVE_T3,
+            NoticeKind::AiConsent,
+            brand,
+        )
+        .await
+        .unwrap();
+    }
+
     /// Evaluate `advice` under the Nolio terms, returning what the judge read.
     async fn judge_reads(fx: &Athlete, advice: &PendingAdvice) -> (AdviceResolution, Vec<String>) {
         let (judge, asked) = RecordingJudge::wired();
@@ -754,6 +781,7 @@ mod tests {
     #[tokio::test]
     async fn the_judge_never_counts_a_session_the_terms_withhold() {
         let fx = athlete().await;
+        allow_memory(&fx).await;
         fx.cache(&[
             relayed("g", "Garmin tempo", "garmin", noon(3)),
             relayed("z", "Secret zepp ride", "zepp", noon(2)),
@@ -780,6 +808,7 @@ mod tests {
     #[tokio::test]
     async fn the_judge_counts_a_ride_held_live_and_in_the_export_once() {
         let fx = athlete().await;
+        allow_memory(&fx).await;
         fx.cache_strava_twins(3).await;
 
         let advice = advice(&fx, OutcomeMetric::Consistency { window_days: 7 });
@@ -801,6 +830,7 @@ mod tests {
     #[tokio::test]
     async fn the_judge_never_reads_a_rollup_that_summed_a_withheld_session() {
         let control = athlete().await;
+        allow_memory(&control).await;
         control.cache_garmin_history(200).await;
         let to = Timestamp::now().utc_date();
         control
@@ -814,6 +844,7 @@ mod tests {
         );
 
         let fx = athlete().await;
+        allow_memory(&fx).await;
         fx.cache_garmin_history(200).await;
         fx.persist_rollup(to - Elapsed::days(7), to, 42.0).await;
         fx.cache(&[relayed("z", "Secret zepp ride", "zepp", noon(2))])
@@ -840,6 +871,7 @@ mod tests {
     #[tokio::test]
     async fn the_judge_never_reads_advice_naming_a_consent_the_athlete_withheld() {
         let fx = athlete().await;
+        allow_memory(&fx).await;
         let advice = whoop_advice(&fx).await;
         let (resolution, asked) = judge_reads(&fx, &advice).await;
         assert_eq!(
@@ -865,6 +897,35 @@ mod tests {
             AdviceResolution::Labeled(OutcomeLabel::Neutral, LabelSource::LlmJudge)
         );
         assert!(!asked.is_empty(), "with the consent the judge reads it");
+    }
+
+    // carnet#1544: the advice is the agent's memory (T3), so without the
+    // athlete's `sensitive_t3` the judge is never asked and the heuristic's
+    // label stands; with it, the same case reaches the judge.
+    #[tokio::test]
+    async fn the_judge_reads_the_advice_only_under_sensitive_t3() {
+        let fx = athlete().await;
+        fx.cache(&[relayed("g", "Garmin tempo", "garmin", noon(3))])
+            .await;
+        let advice = advice(&fx, OutcomeMetric::Consistency { window_days: 7 });
+        let (resolution, asked) = judge_reads(&fx, &advice).await;
+        assert_eq!(
+            resolution,
+            AdviceResolution::Labeled(OutcomeLabel::Neutral, LabelSource::DataHeuristic),
+            "bug: without sensitive_t3 the heuristic's label must stand"
+        );
+        assert!(
+            asked.is_empty(),
+            "bug: the judge read the advice: {asked:?}"
+        );
+
+        allow_memory(&fx).await;
+        let (resolution, asked) = judge_reads(&fx, &advice).await;
+        assert_eq!(
+            resolution,
+            AdviceResolution::Labeled(OutcomeLabel::Neutral, LabelSource::LlmJudge)
+        );
+        assert!(!asked.is_empty(), "with sensitive_t3 the judge reads it");
     }
 
     // carnet#1157: the playbook an outcome reinforces names the consents of
@@ -967,6 +1028,7 @@ mod tests {
     #[tokio::test]
     async fn the_judge_never_reads_hrv_from_a_source_the_terms_withhold() {
         let fx = athlete().await;
+        allow_memory(&fx).await;
         let garmin = fx.relay_source("garmin").await;
         let zepp = fx.relay_source("zepp").await;
         // The zepp readings bracket the window, so a merge of every source
@@ -1051,6 +1113,7 @@ mod tests {
     #[tokio::test]
     async fn the_judge_runs_on_its_stage_model_and_bills_its_own_row() {
         let fx = athlete().await;
+        allow_memory(&fx).await;
         fx.cache(&[
             relayed("g", "Garmin tempo", "garmin", noon(3)),
             relayed("z", "Secret zepp ride", "zepp", noon(2)),

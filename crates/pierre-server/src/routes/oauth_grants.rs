@@ -22,6 +22,7 @@
 //! screen; revoking one here means the next authorization for that client shows
 //! the consent screen again.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::{
@@ -37,11 +38,14 @@ use serde_json::Value;
 use tracing::warn;
 
 use crate::mcp::resources::ServerContext;
-use pierre_auth::oauth2_server::authorization_details::{ResolvedDetails, Tier};
+use pierre_auth::oauth2_server::authorization_details::{
+    GrantDocument, ResolvedDetails, Stream, Tier,
+};
 use pierre_auth::oauth2_server::client_registration::client_display_host;
 use pierre_core::errors::AppError;
 use pierre_core::models::{
-    GrantActor, GrantEvent, OAuthClientGrant, OAuthGrantEvent, OAuthStandingPolicy,
+    ChildGrant, GrantActor, GrantEvent, HostProfileBasis, OAuthClientGrant, OAuthGrantEvent,
+    OAuthStandingPolicy, AGENT_WRITE_SCOPE,
 };
 use pierre_middleware::extract_auth_from_headers;
 use pierre_runtime_context::require_tenant;
@@ -73,6 +77,52 @@ struct GrantView {
     /// expires. A past value is an expired grant, listed so it can be
     /// revoked.
     expires_at: Option<String>,
+    /// The grant's live one-off T2 question (a step-up child, carnet#1544
+    /// slice 4b), listed under its app and revocable on its own; `None`
+    /// when it has none.
+    step_up: Option<StepUpChildView>,
+    /// Whether the app may propose records for the athlete to review: the
+    /// grant is an agent-write grant, or it holds a live write child
+    /// (carnet#1544 slice 4c).
+    agent_write: bool,
+}
+
+/// A connected app's live step-up child.
+#[derive(Serialize)]
+struct StepUpChildView {
+    /// The child's grant id (used to revoke it alone).
+    id: String,
+    /// When it ends (RFC 3339).
+    expires_at: Option<String>,
+    /// How its host satisfied Host Profile T2 (owl §6.2): `declared_cimd`,
+    /// `declared_request` or `assessed`.
+    host_profile_basis: HostProfileBasis,
+    /// The streams the athlete left ticked on the step-up screen (owl stream
+    /// names, `labs.summary`): all the child reads.
+    streams: Vec<&'static str>,
+}
+
+/// The view of `child`, a live step-up child.
+fn step_up_view(child: &ChildGrant) -> StepUpChildView {
+    let streams = child
+        .grant
+        .authorization_details
+        .as_deref()
+        .map(ResolvedDetails::from_document)
+        .and_then(|details| {
+            details
+                .inspect_err(|error| warn!(grant_id = %child.grant.id, error = %error, "A step-up child's details do not read"))
+                .ok()
+        })
+        .map_or_else(Vec::new, |details| {
+            details.picked_streams().into_iter().map(Stream::name).collect()
+        });
+    StepUpChildView {
+        id: child.grant.id.clone(),
+        expires_at: child.grant.expires_at.map(Timestamp::to_rfc3339),
+        host_profile_basis: child.terms.host_profile_basis,
+        streams,
+    }
 }
 
 /// The preset and tier `grant`'s stored details name, `(None, None)` for a
@@ -85,8 +135,12 @@ fn preset_and_tier(grant: &OAuthClientGrant) -> (Option<&'static str>, Option<Ti
     let Some(document) = grant.authorization_details.as_deref() else {
         return (None, None);
     };
-    match ResolvedDetails::from_document(document) {
-        Ok(details) => (Some(details.preset().name()), Some(details.max_tier())),
+    match GrantDocument::from_document(document) {
+        Ok(GrantDocument::DataAccess(details)) => {
+            (Some(details.preset().name()), Some(details.max_tier()))
+        }
+        // An agent-write grant names no preset; its tier is its targets'.
+        Ok(GrantDocument::AgentWrite(write)) => (None, Some(write.max_tier())),
         Err(error) => {
             warn!(grant_id = %grant.id, error = %error, "A connected app's grant details do not read");
             (None, None)
@@ -117,8 +171,21 @@ async fn handle_list_grants(
         .oauth2_server
         .list_client_grants(&auth.user_id.to_string(), &tenant_id)
         .await?;
+    let children = resources
+        .common
+        .repos
+        .oauth2_server
+        .list_live_child_grants(&auth.user_id.to_string(), &tenant_id)
+        .await?;
+    // An expired child keeps `revoked_at` NULL (the expire pass writes only
+    // its receipt), so it is left out here: it reads nothing any more.
+    let now = Timestamp::now();
     let mut views = Vec::with_capacity(grants.len());
     for grant in grants {
+        let step_up = children
+            .iter()
+            .find(|child| child.terms.parent_grant_id == grant.id && child.grant.is_live_at(now))
+            .map(step_up_view);
         let client = resources
             .common
             .repos
@@ -128,6 +195,14 @@ async fn handle_list_grants(
         let redirect_uris = client.as_ref().map_or(&[][..], |c| &c.redirect_uris[..]);
         let client_host = client_display_host(&grant.client_id, redirect_uris);
         let (preset, max_tier) = preset_and_tier(&grant);
+        let agent_write = grant.scope == AGENT_WRITE_SCOPE
+            || resources
+                .common
+                .repos
+                .oauth2_server
+                .find_write_child_grant(&auth.user_id.to_string(), &tenant_id, &grant.id)
+                .await?
+                .is_some_and(|child| child.is_live_at(now));
         views.push(GrantView {
             id: grant.id,
             client_name: client.and_then(|client| client.client_name),
@@ -138,6 +213,8 @@ async fn handle_list_grants(
             preset,
             max_tier,
             expires_at: grant.expires_at.map(Timestamp::to_rfc3339),
+            step_up,
+            agent_write,
         });
     }
     Ok(Json(GrantsResponse { grants: views }).into_response())
@@ -157,13 +234,22 @@ async fn handle_revoke_grant(
     let user_id = auth.user_id.to_string();
     let repository = &resources.common.repos.oauth2_server;
     // Named before the revocation: the resource servers hold the client's
-    // standing by client, and a revoked grant no longer lists.
-    let client_id = repository
+    // standing by client, and a revoked grant no longer lists. A step-up
+    // child is revoked alone, its parent standing.
+    let mut client_id = repository
         .list_client_grants(&user_id, &tenant_id)
         .await?
         .into_iter()
         .find(|grant| grant.id == id)
         .map(|grant| grant.client_id);
+    if client_id.is_none() {
+        client_id = repository
+            .list_live_child_grants(&user_id, &tenant_id)
+            .await?
+            .into_iter()
+            .find(|child| child.grant.id == id)
+            .map(|child| child.grant.client_id);
+    }
     let revoked = repository
         .revoke_client_grant(&id, &user_id, &tenant_id, GrantActor::User)
         .await?;
@@ -218,6 +304,10 @@ struct ReceiptView {
     at: String,
     /// The receipt payload, as signed.
     payload: Value,
+    /// The name the receipt's client registered, read now, so a revoked
+    /// app's history still names it; `None` when it registered none or is
+    /// deleted. Not part of what was signed.
+    client_name: Option<String>,
     /// Hex SHA-256 of the stored payload bytes: the athlete's `record_log`
     /// entry names it.
     payload_sha256: String,
@@ -240,11 +330,45 @@ impl ReceiptView {
             actor: event.actor,
             at: event.at.to_rfc3339(),
             payload,
+            client_name: None,
             payload_sha256: event.payload_sha256,
             jws: event.jws,
             logged_at: event.logged_at.map(Timestamp::to_rfc3339),
         })
     }
+}
+
+/// `events` as the athlete reads them, each named by the name its client
+/// registered, read once per client.
+async fn receipt_views(
+    resources: &Arc<ServerContext>,
+    events: Vec<OAuthGrantEvent>,
+) -> Result<Vec<ReceiptView>, AppError> {
+    let mut views = events
+        .into_iter()
+        .map(ReceiptView::of)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut names: HashMap<String, Option<String>> = HashMap::new();
+    for view in &mut views {
+        let Some(client_id) = view.payload["grant"]["client_id"]
+            .as_str()
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if !names.contains_key(&client_id) {
+            let name = resources
+                .common
+                .repos
+                .oauth2_server
+                .get_client(&client_id)
+                .await?
+                .and_then(|client| client.client_name);
+            names.insert(client_id.clone(), name);
+        }
+        view.client_name = names.get(&client_id).cloned().flatten();
+    }
+    Ok(views)
 }
 
 /// Response body of the receipt listings.
@@ -281,10 +405,7 @@ async fn handle_grant_receipts(
     {
         return Err(AppError::not_found("OAuth grant"));
     }
-    let receipts = events
-        .into_iter()
-        .map(ReceiptView::of)
-        .collect::<Result<Vec<_>, _>>()?;
+    let receipts = receipt_views(&resources, events).await?;
     Ok(Json(ReceiptsResponse { receipts }).into_response())
 }
 
@@ -309,10 +430,7 @@ async fn handle_all_receipts(
             page.offset,
         )
         .await?;
-    let receipts = events
-        .into_iter()
-        .map(ReceiptView::of)
-        .collect::<Result<Vec<_>, _>>()?;
+    let receipts = receipt_views(&resources, events).await?;
     Ok(Json(ReceiptsResponse { receipts }).into_response())
 }
 

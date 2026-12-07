@@ -106,13 +106,8 @@ pub(super) async fn get_messages(
 
     // A thread opened from a first-party-only activity is about it
     // throughout (carnet#769).
-    derived_content::refuse_withheld_thread(
-        resources.as_ref(),
-        &tenant_id,
-        auth.user_id,
-        &conversation_id,
-    )
-    .await?;
+    derived_content::refuse_withheld_thread(resources.as_ref(), &tenant_id, &conversation_id)
+        .await?;
     // An API key reads only a thread it opened itself: any other may hold
     // replies built from the agent's memory, which never reaches an outside
     // app (carnet#1966).
@@ -336,13 +331,8 @@ pub(super) async fn list_topics(
         .ok_or_else(conversation_not_found)?;
     refuse_unshared_subject(&resources, &auth, &conversation).await?;
     refuse_foreign_thread(&auth, &conversation)?;
-    derived_content::refuse_withheld_thread(
-        resources.as_ref(),
-        &tenant_id,
-        auth.user_id,
-        &conversation_id,
-    )
-    .await?;
+    derived_content::refuse_withheld_thread(resources.as_ref(), &tenant_id, &conversation_id)
+        .await?;
 
     let topics = chat
         .list_topics(&conversation_id, &user_id_str, tenant_id, MAX_TOPICS)

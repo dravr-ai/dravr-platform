@@ -37,6 +37,7 @@ use pierre_services::locale::resolve_user_locale;
 use pierre_services::personal_thread::{
     find_personal_thread, resolve_personal_thread, PersonalForge,
 };
+use pierre_services::provider_notice::grant_consent;
 use secrecy::SecretString;
 use uuid::Uuid;
 
@@ -315,34 +316,84 @@ async fn the_welcome_leaves_the_figures_to_a_first_sync_post_that_already_spoke(
     assert!(row.content.contains(&discover), "{}", row.content);
 }
 
-/// The goal and the why the athlete gave About you are quoted back.
-#[tokio::test]
-async fn the_welcome_quotes_the_goal_and_the_why() {
-    let (resources, router, token, user_id, tenant) = athlete().await;
+/// The goal the athlete gave About you.
+const ABOUT_GOAL: &str = "Montreal marathon under 3:45";
+/// The why the athlete gave About you.
+const ABOUT_WHY: &str = "to run the race my father ran";
+
+/// The athlete's About-you goal and why, as the onboarding step stores them.
+async fn answered_about_you(resources: &ServerContext, user_id: Uuid, tenant: TenantId) {
     persist_about_you(
         resources.agent.database.repositories().memory.as_ref(),
         tenant,
         &user_id.to_string(),
         &AboutYouAnswers {
-            goal: Some("Montreal marathon under 3:45".to_owned()),
-            north_star: Some("to run the race my father ran".to_owned()),
+            goal: Some(ABOUT_GOAL.to_owned()),
+            north_star: Some(ABOUT_WHY.to_owned()),
             ..AboutYouAnswers::default()
         },
     )
     .await
     .unwrap();
+}
+
+/// The athlete lets AI read their notes and their agent's memory
+/// (`sensitive_t3`), which the About-you answers are (carnet#1544).
+async fn allow_memory(resources: &ServerContext, user_id: Uuid, tenant: TenantId) {
+    grant_consent(
+        &resources.common.repos,
+        tenant.as_uuid(),
+        user_id,
+        oauth_providers::SENSITIVE_T3,
+        oauth_providers::NoticeKind::AiConsent,
+        oauth_providers::sensitive_display_name(oauth_providers::SENSITIVE_T3)
+            .expect("a consent class"),
+    )
+    .await
+    .unwrap();
+}
+
+/// The goal and the why the athlete gave About you are quoted back, under
+/// their `sensitive_t3`.
+#[tokio::test]
+async fn the_welcome_quotes_the_goal_and_the_why() {
+    let (resources, router, token, user_id, tenant) = athlete().await;
+    answered_about_you(&resources, user_id, tenant).await;
+    allow_memory(&resources, user_id, tenant).await;
 
     skip_to(&resources, &router, &token, user_id, tenant).await;
     let row = welcome_row(&resources, user_id, tenant).await;
 
     let quoted = format_template(
         &said(&resources, user_id, KEY_AGENT_WELCOME_GOAL_WHY).await,
-        &[
-            "Montreal marathon under 3:45",
-            "to run the race my father ran",
-        ],
+        &[ABOUT_GOAL, ABOUT_WHY],
     );
     assert!(row.content.contains(&quoted), "{}", row.content);
+}
+
+/// JF 2026-11-25, "Gate on tier consent" (carnet#1544): the About-you answers
+/// are the agent's memory (T3), and the welcome stays in the thread every
+/// later turn sends the model, so without the athlete's `sensitive_t3` it
+/// quotes neither the goal nor the why. It still says the rest.
+#[tokio::test]
+async fn without_sensitive_t3_the_welcome_quotes_neither_the_goal_nor_the_why() {
+    let (resources, router, token, user_id, tenant) = athlete().await;
+    answered_about_you(&resources, user_id, tenant).await;
+
+    skip_to(&resources, &router, &token, user_id, tenant).await;
+    let row = welcome_row(&resources, user_id, tenant).await;
+
+    assert!(
+        !row.content.contains(ABOUT_GOAL) && !row.content.contains(ABOUT_WHY),
+        "bug: the welcome quoted the About-you memory without sensitive_t3: {}",
+        row.content
+    );
+    let solo = said(&resources, user_id, KEY_AGENT_WELCOME_TEAM_SOLO).await;
+    assert!(
+        row.content.contains(&solo),
+        "the welcome still introduces the team: {}",
+        row.content
+    );
 }
 
 /// A live Garmin grant and its connection row, as Garmin's OAuth connect

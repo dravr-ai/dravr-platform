@@ -8,7 +8,7 @@ use dravr_tronc::dates::Timestamp;
 use pierre_auth::auth::Claims;
 use pierre_auth::oauth2_server::authorization_details::athlete_zone;
 use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
-use pierre_auth::rate_limiting::{calculate_grant_budget, grant_window_start, RequestBudget};
+use pierre_auth::rate_limiting::RequestBudget;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::models::User;
 use tracing::{error, warn};
@@ -16,7 +16,6 @@ use uuid::Uuid;
 
 use super::outcome::Refused;
 use super::{GrantPolicy, McpAuthMiddleware};
-use crate::rate_limiting::{enforce_request_budget, log_budget_refusal};
 
 impl McpAuthMiddleware {
     /// Refuse a delegated token whose athlete has withdrawn the client's
@@ -93,7 +92,33 @@ impl McpAuthMiddleware {
             return Ok(None);
         };
         let zone = athlete_zone(user.timezone.as_deref());
-        GrantCeiling::from_document(&held.id, document, &zone)
+        // The grant's live step-up child, read whole or not at all: a child
+        // whose details do not read refuses the token as its parent would.
+        let child = held
+            .child
+            .as_ref()
+            .filter(|child| {
+                child
+                    .expires_at
+                    .is_none_or(|expires_at| Timestamp::now() < expires_at)
+            })
+            .map(|child| {
+                GrantCeiling::from_document(
+                    &tenant_id,
+                    &child.id,
+                    &child.authorization_details,
+                    &zone,
+                )
+                .map(|ceiling| (ceiling, child.terms.clone()))
+            })
+            .transpose();
+        GrantCeiling::from_document(&tenant_id, &held.id, document, &zone)
+            .and_then(|ceiling| {
+                Ok(match child? {
+                    Some((child, terms)) => ceiling.with_child(child, terms),
+                    None => ceiling,
+                })
+            })
             .map(Some)
             .map_err(|e| {
                 error!(
@@ -120,25 +145,12 @@ impl McpAuthMiddleware {
         ceiling: &GrantCeiling,
         now: Timestamp,
     ) -> Result<RequestBudget, Refused> {
-        let usage = self
-            .repos
-            .usage
-            .get_grant_window_usage(user_id, &ceiling.client_grant_id, grant_window_start(now))
-            .await?;
-        let budget = calculate_grant_budget(ceiling.budgets.requests_per_hour, &usage, now);
-        enforce_request_budget(budget, now).map_err(|error| {
-            log_budget_refusal(
-                budget,
-                &user_id.to_string(),
-                "grant_requests_per_hour",
-                "http",
-            );
-            Refused::OverBudget {
-                budget,
-                error,
-                caller: user_id,
-            }
-        })?;
-        Ok(budget)
+        self.enforce_grant_hour(
+            user_id,
+            &ceiling.client_grant_id,
+            ceiling.budgets.requests_per_hour,
+            now,
+        )
+        .await
     }
 }

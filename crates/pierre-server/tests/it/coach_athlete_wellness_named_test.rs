@@ -22,22 +22,31 @@
 //! record carries the id, source and time of a source that recorded
 //! something named.
 
+use std::slice;
+
+use dravr_barrage::Stream;
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use pierre_core::constants::oauth::providers::SENSITIVE_T2;
 use pierre_core::constants::oauth::INTERVALS_ICU;
 use pierre_core::constants::oauth_providers::NoticeKind;
+use pierre_core::models::carried_read::CLASS_WELLNESS;
 use pierre_core::models::{
     DataSource, DeviceType, StoredDailyActivity, StoredHealthMetrics, StoredRecoveryMetrics,
     StoredSleepSession,
 };
-use pierre_database::repositories::WellnessWriteMode;
+use pierre_database::repositories::{
+    AgentRecordWrite, AgentReviewState, ClinicalRecordWrite, CoachReadClass, RecordFiling,
+    WellnessWriteMode,
+};
+use pierre_providers::ai_scope;
 use pierre_services::provider_notice::grant_consent;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::coach_athlete_reads_test::{mentions, ok, refused_reason, Fixture};
+use crate::coach_athlete_reads_test::{mentions, ok, refused_reason, Fixture, UPLOAD};
 use crate::coach_athlete_wellness_reads_test::{naming_mira, world, NIGHTS};
 use crate::helpers::garmin_consent::give_garmin_ai_consent;
+use crate::tier_consent_test::{allow_memory_to_ai, coach_flag};
 
 /// What the coach's read says the grant covers.
 const GRANT_NAMES: &str = "Mira Subject shares their sleep, HRV, resting heart rate, weight, \
@@ -737,6 +746,9 @@ async fn a_coachs_recovery_and_sleep_reads_carry_only_what_the_consent_names() {
     let f = world().await;
     file_unnamed_health(&f).await;
     f.share_wellness(true).await;
+    // The daily note reaches the coach's agent only under the athlete's
+    // sensitive_t3 (carnet#1544); this test is about what the grant names.
+    allow_memory_to_ai(f.repos(), f.athlete.tenant.as_uuid(), f.athlete.id).await;
 
     let recovery = ok(
         f.in_thread("get_recovery_metrics", json!({})).await,
@@ -856,5 +868,527 @@ async fn a_coachs_heart_rate_series_read_is_refused_and_their_hrv_series_reads()
     assert!(
         mentions(&own, "57.0"),
         "the athlete's own read carries their heart rate: {own}"
+    );
+}
+
+// ── Confirmed agent records, joined beside the read ─────────────────────
+
+/// A record an outside client proposed of the athlete's `stream`, its row
+/// `row`, dated two days back, and the athlete confirmed: its id.
+async fn confirmed_agent_record(f: &Fixture, stream: Stream, row: Value) -> String {
+    let id = format!("agent-named-{}", Uuid::new_v4());
+    let tenant = f.athlete.tenant.to_string();
+    let repo = &f.repos().agent_written_records;
+    let tier = serde_json::to_value(stream.tier()).unwrap();
+    let stored = repo
+        .insert_agent_records(
+            &tenant,
+            f.athlete.id,
+            &[AgentRecordWrite {
+                id: id.clone(),
+                client_grant_id: "grant-of-the-test".to_owned(),
+                client_id: "client-of-the-test".to_owned(),
+                stream: stream.name().to_owned(),
+                tier: tier.as_str().unwrap().to_owned(),
+                effective_at: Some(Timestamp::now() - Elapsed::days(2)),
+                fields: row.to_string(),
+                fhir: None,
+                provenance: "{}".to_owned(),
+            }],
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stored, 1, "fixture: the proposal is stored");
+    let decided = repo
+        .decide_agent_records(
+            &tenant,
+            f.athlete.id,
+            slice::from_ref(&id),
+            AgentReviewState::Confirmed,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(decided, vec![id.clone()], "fixture: {id} is confirmed");
+    id
+}
+
+/// The joined agent record `id` of `payload`; `None` when it is not served.
+fn agent_row<'payload>(payload: &'payload Value, id: &str) -> Option<&'payload Value> {
+    payload["agent_records"]
+        .as_array()
+        .and_then(|records| records.iter().find(|record| record["id"] == id))
+        .map(|record| &record["row"])
+}
+
+/// An agent's night two days back, with its vitals beside its sleep.
+fn agent_night() -> Value {
+    let woke = Timestamp::now() - Elapsed::days(2);
+    json!({
+        "effective_at": (woke - Elapsed::hours(8)).to_rfc3339(),
+        "effective_end": woke.to_rfc3339(),
+        "local_date": woke.utc_date().to_string(),
+        "total_sleep_s": 27_000,
+        "latency_s": 600,
+        "lowest_hr": 44,
+        "avg_hrv_ms": 71.5,
+        "avg_hr": 51,
+        "avg_spo2_pct": 96.5,
+        "avg_resp_rate": 14.5,
+        "skin_temp_delta_c": 0.4,
+    })
+}
+
+/// What a sleep, body or cardio record of an agent carries that the
+/// wellness grant does not name.
+const UNNAMED_AGENT_FIELDS: [&str; 7] = [
+    "avg_hr",
+    "avg_spo2_pct",
+    "avg_resp_rate",
+    "skin_temp_delta_c",
+    "body_fat_pct",
+    "bmi",
+    "spo2_pct",
+];
+
+#[tokio::test]
+async fn a_coachs_read_cuts_a_confirmed_agent_record_as_it_cuts_the_stored_rows() {
+    let f = world().await;
+    f.share_wellness(true).await;
+    let at = (Timestamp::now() - Elapsed::days(2)).to_rfc3339();
+    let night = confirmed_agent_record(&f, Stream::Sleep, agent_night()).await;
+    let weigh_in = confirmed_agent_record(
+        &f,
+        Stream::Body,
+        json!({ "effective_at": at, "weight_kg": 61.5, "bmi": 21.1, "body_fat_pct": 17.4 }),
+    )
+    .await;
+    let fat_only = confirmed_agent_record(
+        &f,
+        Stream::Body,
+        json!({ "effective_at": at, "body_fat_pct": 17.9 }),
+    )
+    .await;
+
+    let sleep = ok(
+        f.in_thread("get_sleep_sessions", json!({})).await,
+        "sleep in the thread",
+    );
+    let snapshots = ok(
+        f.in_thread("get_health_snapshots", json!({})).await,
+        "snapshots in the thread",
+    );
+    for (tool, payload) in [("sleep", &sleep), ("snapshots", &snapshots)] {
+        let joined = payload["agent_records"]
+            .as_array()
+            .filter(|records| !records.is_empty())
+            .unwrap_or_else(|| panic!("bug ({tool}): the named records are joined: {payload}"));
+        // By key, never by substring: `avg_hrv_ms`, which is named, holds
+        // `avg_hr`, which is not.
+        for record in joined {
+            for unnamed in UNNAMED_AGENT_FIELDS {
+                assert!(
+                    record["row"].get(unnamed).is_none(),
+                    "bug ({tool}): a coach's read carries no agent record's {unnamed}: {record}"
+                );
+            }
+        }
+    }
+    let coachs_night = agent_row(&sleep, &night)
+        .unwrap_or_else(|| panic!("bug: the confirmed night is joined: {sleep}"));
+    assert_eq!(
+        (
+            &coachs_night["total_sleep_s"],
+            &coachs_night["latency_s"],
+            &coachs_night["lowest_hr"],
+            &coachs_night["avg_hrv_ms"]
+        ),
+        (&json!(27_000), &json!(600), &json!(44), &json!(71.5)),
+        "bug: the night's sleep, resting rate and HRV are named: {coachs_night}"
+    );
+    assert_eq!(
+        agent_row(&snapshots, &weigh_in).map(|row| &row["weight_kg"]),
+        Some(&json!(61.5)),
+        "bug: the agent's weigh-in is named: {snapshots}"
+    );
+    assert!(
+        agent_row(&snapshots, &fat_only).is_none(),
+        "bug: a record with nothing named is left out, not shown empty: {snapshots}"
+    );
+
+    // The athlete's own read carries every record whole.
+    let own_sleep = f.own_read(f.athlete, "get_sleep_sessions", json!({})).await;
+    let own_night = agent_row(&own_sleep, &night)
+        .unwrap_or_else(|| panic!("the athlete's own night: {own_sleep}"));
+    assert_eq!(
+        (
+            &own_night["avg_spo2_pct"],
+            &own_night["avg_resp_rate"],
+            &own_night["skin_temp_delta_c"],
+            &own_night["avg_hr"]
+        ),
+        (&json!(96.5), &json!(14.5), &json!(0.4), &json!(51)),
+        "the athlete's own read carries the night whole: {own_night}"
+    );
+    let own_body = f
+        .own_read(f.athlete, "get_health_snapshots", json!({}))
+        .await;
+    assert_eq!(
+        agent_row(&own_body, &weigh_in).map(|row| (&row["bmi"], &row["body_fat_pct"])),
+        Some((&json!(21.1), &json!(17.4))),
+        "the athlete's own read carries their body composition: {own_body}"
+    );
+    assert!(
+        agent_row(&own_body, &fat_only).is_some(),
+        "the athlete's own read carries the body-fat-only record: {own_body}"
+    );
+}
+
+#[tokio::test]
+async fn a_coachs_training_read_joins_an_agents_cardio_day_only_under_the_wellness_grant() {
+    let f = world().await;
+    let day = (Timestamp::now() - Elapsed::days(2)).utc_date().to_string();
+    let cardio = confirmed_agent_record(
+        &f,
+        Stream::CardioDaily,
+        json!({
+            "local_date": day,
+            "resting_hr": 46,
+            "hrv_rmssd_ms": 68.5,
+            "spo2_pct": 97.0,
+            "resp_rate": 14.5,
+        }),
+    )
+    .await;
+    let trends = json!({ "provider": UPLOAD, "metric": "distance", "timeframe": "month" });
+
+    f.share_wellness(false).await;
+    let withheld = ok(
+        f.in_thread("analyze_performance_trends", trends.clone())
+            .await,
+        "trends without the wellness grant",
+    );
+    assert!(
+        agent_row(&withheld, &cardio).is_none(),
+        "bug: a training read never joins the athlete's withheld wellness: {withheld}"
+    );
+
+    f.share_wellness(true).await;
+    let (shared, reads) =
+        ai_scope::reading_members(f.in_thread("analyze_performance_trends", trends)).await;
+    let shared = ok(shared, "trends under the wellness grant");
+    let row = agent_row(&shared, &cardio)
+        .unwrap_or_else(|| panic!("bug: under the grant the cardio day is joined: {shared}"));
+    assert_eq!(
+        row,
+        &json!({ "local_date": day, "resting_hr": 46, "hrv_rmssd_ms": 68.5 }),
+        "bug: the day's blood oxygen and breathing rate are not named"
+    );
+    // The call served the athlete's wellness, so it carries a wellness read:
+    // a row derived from it is re-read only while the wellness grant stands.
+    assert!(
+        reads
+            .iter()
+            .any(|read| read.member == f.athlete.id && read.class == CLASS_WELLNESS),
+        "bug: a training call that joined the athlete's wellness carries a wellness read: \
+         {reads:?}"
+    );
+    // And the read is on the athlete's record, once (carnet#1445).
+    let logged = f
+        .recorded_from("analyze_performance_trends")
+        .await
+        .into_iter()
+        .filter(|read| read.class == CoachReadClass::Wellness)
+        .count();
+    assert_eq!(
+        logged, 1,
+        "bug: the joined wellness goes on the athlete's record once"
+    );
+}
+
+/// The day the agent records of the remaining streams are dated.
+fn two_days_back() -> (String, String) {
+    let at = Timestamp::now() - Elapsed::days(2);
+    (at.utc_date().to_string(), at.to_rfc3339())
+}
+
+#[tokio::test]
+async fn a_coachs_read_never_joins_an_agents_recovery_day_activity_totals_or_heart_rate() {
+    let f = world().await;
+    f.share_wellness(true).await;
+    let (day, at) = two_days_back();
+    let recovery = confirmed_agent_record(
+        &f,
+        Stream::RecoveryDaily,
+        json!({
+            "local_date": day,
+            "scores": [{ "scheme": "garmin.readiness", "value": 71 }],
+            "soreness": 2,
+        }),
+    )
+    .await;
+    let totals = confirmed_agent_record(
+        &f,
+        Stream::ActivityDaily,
+        json!({ "local_date": day, "steps": 12_000, "active_kcal": 640.0 }),
+    )
+    .await;
+    let intraday = confirmed_agent_record(
+        &f,
+        Stream::CardioRaw,
+        json!({ "effective_at": at, "bpm": 61 }),
+    )
+    .await;
+    for (tool, params, id, what) in [
+        ("get_recovery_metrics", json!({}), &recovery, "recovery day"),
+        (
+            "get_stats",
+            json!({ "provider": UPLOAD }),
+            &totals,
+            "activity totals",
+        ),
+        (
+            "get_heart_rate_series",
+            json!({ "metric": "hrv_rmssd" }),
+            &intraday,
+            "intraday heart rate",
+        ),
+    ] {
+        let coach = ok(f.in_thread(tool, params.clone()).await, tool);
+        assert!(
+            agent_row(&coach, id).is_none(),
+            "bug ({tool}): the wellness grant does not name the agent's {what}: {coach}"
+        );
+        // The athlete's own read joins it, so its absence above is the cut.
+        let own = f.own_read(f.athlete, tool, params).await;
+        assert!(
+            agent_row(&own, id).is_some(),
+            "the athlete's own {tool} read joins the agent's {what}: {own}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_coachs_training_read_joins_an_agents_profile_under_the_sharing_grant_alone() {
+    let f = world().await;
+    f.share_wellness(false).await;
+    let profile = confirmed_agent_record(
+        &f,
+        Stream::Profile,
+        json!({ "birth_year": 1994, "primary_sports": ["run"] }),
+    )
+    .await;
+    // A training read of the profile stream that answers without a
+    // provider: the upload source keeps no athlete profile to join beside.
+    let configuration = ok(
+        f.in_thread("get_user_configuration", json!({})).await,
+        "get_user_configuration",
+    );
+    assert_eq!(
+        agent_row(&configuration, &profile).map(|row| &row["birth_year"]),
+        Some(&json!(1994)),
+        "bug: the athlete's profile is training, read under the sharing grant: {configuration}"
+    );
+    assert!(
+        f.recorded_from("get_user_configuration")
+            .await
+            .iter()
+            .all(|read| read.class != CoachReadClass::Wellness),
+        "bug: a profile is not the athlete's wellness, so no wellness read is recorded"
+    );
+}
+
+// ── Vital signs: the health-records grant, never the wellness grant ──────
+
+/// A blood pressure panel the athlete's import filed as a vital sign (T1),
+/// its served copy carrying its category as the stored one does.
+async fn file_native_vital_sign(f: &Fixture) {
+    file_vital_sign(
+        f,
+        "vital-blood-pressure",
+        json!([{ "coding": [{ "code": "vital-signs" }] }]),
+    )
+    .await;
+}
+
+/// A blood pressure panel filed as `record_id` at T1, as barrage files an
+/// Observation whose `category` (a list, or one concept as barrage also
+/// reads it) names `vital-signs`; its resource's `id` is `record_id` too.
+async fn file_vital_sign(f: &Fixture, record_id: &str, category: Value) {
+    let repos = f.repos();
+    let athlete = f.athlete;
+    let source = repos
+        .data_sources
+        .upsert_data_source(
+            &athlete.tenant,
+            &DataSource {
+                id: String::new(),
+                user_id: athlete.id.to_string(),
+                provider: INTERVALS_ICU.to_owned(),
+                device_model: None,
+                software_version: None,
+                source: None,
+                device_type: DeviceType::Band,
+                original_source_name: None,
+            },
+        )
+        .await
+        .unwrap();
+    let vital = json!({
+        "resourceType": "Observation",
+        "id": record_id,
+        "category": category,
+        "code": { "coding": [{ "code": "85354-9" }] },
+    });
+    let panel = ClinicalRecordWrite {
+        record_id: record_id.to_owned(),
+        resource_type: "Observation".to_owned(),
+        tier: "T1".to_owned(),
+        sensitivity_class: None,
+        fhir_version: "4.0.1".to_owned(),
+        resource: vital.to_string(),
+        stripped: vital.to_string(),
+        provenance: json!({ "resourceType": "Provenance" }).to_string(),
+        flat: None,
+        derivation: "verbatim".to_owned(),
+        review_state: "none".to_owned(),
+        checks: "[]".to_owned(),
+        locator: None,
+        read_by: None,
+        effective_at: Some(Timestamp::now() - Elapsed::days(2)),
+        lab_document_id: None,
+        legacy_id: None,
+    };
+    repos
+        .health_records
+        .upsert_clinical_records(
+            RecordFiling {
+                tenant_id: &athlete.tenant,
+                user_id: athlete.id,
+                provider: INTERVALS_ICU,
+                data_source_id: &source,
+            },
+            &[panel],
+        )
+        .await
+        .unwrap();
+}
+
+/// Whether `payload` serves a vital sign among its stored `records`.
+fn serves_a_vital_sign(payload: &Value) -> bool {
+    payload["records"].as_array().is_some_and(|records| {
+        records
+            .iter()
+            .any(|record| record["resource"]["category"][0]["coding"][0]["code"] == "vital-signs")
+    })
+}
+
+/// Whether `payload` serves the stored record whose resource is `id`.
+fn serves_record(payload: &Value, id: &str) -> bool {
+    payload["records"]
+        .as_array()
+        .is_some_and(|records| records.iter().any(|record| record["resource"]["id"] == id))
+}
+
+#[tokio::test]
+async fn a_vital_sign_with_one_category_object_is_the_vitals_streams_under_labs() {
+    const PANEL: &str = "vital-one-category";
+    let f = world().await;
+    f.share_wellness(true).await;
+    // One CodeableConcept, not a list: barrage reads it and files the panel
+    // as a vital sign (T1) all the same.
+    file_vital_sign(&f, PANEL, json!({ "coding": [{ "code": "vital-signs" }] })).await;
+
+    // The wellness grant alone names no vital sign, under `labs` too.
+    let labs = ok(
+        f.in_thread("get_health_records", json!({ "kind": "labs" }))
+            .await,
+        "labs",
+    );
+    assert!(
+        !serves_record(&labs, PANEL),
+        "bug: the wellness grant alone read a vital sign under kind=labs: {labs}"
+    );
+    // The athlete's own labs read serves it, so its absence above is the rule.
+    let own = f
+        .own_read(f.athlete, "get_health_records", json!({ "kind": "labs" }))
+        .await;
+    assert!(
+        serves_record(&own, PANEL),
+        "the athlete's own labs read serves their vital sign: {own}"
+    );
+
+    // Under the athlete's health-records grant, the coach reads it under
+    // both kinds.
+    coach_flag(&f, true, None).await;
+    for kind in ["labs", "vitals"] {
+        let granted = ok(
+            f.in_thread("get_health_records", json!({ "kind": kind }))
+                .await,
+            kind,
+        );
+        assert!(
+            serves_record(&granted, PANEL),
+            "bug ({kind}): the health-records grant reads the vital sign: {granted}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_coach_reads_the_athletes_vital_signs_only_under_the_health_records_grant() {
+    let f = world().await;
+    f.share_wellness(true).await;
+    file_native_vital_sign(&f).await;
+    let (_, at) = two_days_back();
+    let spo2 = confirmed_agent_record(
+        &f,
+        Stream::Vitals,
+        json!({ "effective_at": at, "code": "59408-5", "value": 97.0, "unit": "%" }),
+    )
+    .await;
+
+    // The wellness grant alone names no vital sign: neither reader serves
+    // one, whichever kind asks.
+    for kind in ["vitals", "labs"] {
+        let read = ok(
+            f.in_thread("get_health_records", json!({ "kind": kind }))
+                .await,
+            kind,
+        );
+        assert!(
+            !serves_a_vital_sign(&read),
+            "bug ({kind}): the wellness grant alone reached a stored vital sign: {read}"
+        );
+        assert!(
+            agent_row(&read, &spo2).is_none(),
+            "bug ({kind}): the wellness grant alone reached an agent's vital sign: {read}"
+        );
+    }
+    // The athlete's own read serves both, so their absence above is the rule.
+    let own = f
+        .own_read(f.athlete, "get_health_records", json!({ "kind": "vitals" }))
+        .await;
+    assert!(
+        serves_a_vital_sign(&own) && agent_row(&own, &spo2).is_some(),
+        "the athlete's own read serves their vital signs: {own}"
+    );
+
+    // Under the athlete's health-records grant to the coach, both readers
+    // serve them.
+    coach_flag(&f, true, None).await;
+    let granted = ok(
+        f.in_thread("get_health_records", json!({ "kind": "vitals" }))
+            .await,
+        "vitals under the health-records grant",
+    );
+    assert!(
+        serves_a_vital_sign(&granted),
+        "bug: the health-records grant reads the stored vital sign: {granted}"
+    );
+    assert_eq!(
+        agent_row(&granted, &spo2).map(|row| &row["value"]),
+        Some(&json!(97.0)),
+        "bug: the health-records grant reads the agent's vital sign: {granted}"
     );
 }

@@ -6,11 +6,12 @@
 
 use dravr_tronc::dates::{Elapsed, Timestamp};
 use jsonwebtoken::{encode, Algorithm, Header};
-use pierre_core::constants::{limits::OAUTH_ACCESS_TOKEN_EXPIRY_HOURS, service_names::MCP};
+use pierre_core::constants::limits::OAUTH_ACCESS_TOKEN_EXPIRY_HOURS;
+use pierre_core::constants::service_names::MCP;
 use pierre_core::errors::{AppError, AppResult};
 use uuid::Uuid;
 
-use super::{AuthManager, Claims, DelegatedGrant};
+use super::{AuthManager, Claims, Confirmation, DelegatedGrant};
 use crate::admin::jwks::JwksManager;
 
 /// Where a delegated access token comes from: the refresh family its
@@ -23,7 +24,18 @@ pub struct TokenLineage<'grant> {
     /// The consent grant ([`Claims::client_grant_id`]); `None` for a family
     /// begun before grants were named
     pub client_grant_id: Option<&'grant str>,
+    /// The RFC 7638 thumbprint of the `DPoP` key the token is bound to, which
+    /// it carries as `cnf.jkt` ([`Claims::cnf`]); `None` mints a Bearer token
+    pub dpop_jkt: Option<&'grant str>,
+    /// Whether the family is an agent-write grant's (owl PDPP §5.1): its
+    /// tokens carry `pdpp:agent_write` as their scope, and nothing else
+    pub agent_write: bool,
 }
+
+/// How long a delegated access token lives, in seconds: an hour, for Dravr's
+/// own apps and third-party clients alike. The token's `exp`, the token
+/// response's `expires_in` and introspection all follow it.
+pub const OAUTH_ACCESS_TOKEN_LIFETIME_SECS: i64 = OAUTH_ACCESS_TOKEN_EXPIRY_HOURS * 3600;
 
 impl AuthManager {
     /// Generate OAuth access token with RS256 asymmetric signing
@@ -86,7 +98,7 @@ impl AuthManager {
         active_tenant_id: Option<String>,
     ) -> AppResult<String> {
         let now = Timestamp::now();
-        let expiry = now + Elapsed::hours(OAUTH_ACCESS_TOKEN_EXPIRY_HOURS);
+        let expiry = now + Elapsed::seconds(OAUTH_ACCESS_TOKEN_LIFETIME_SECS);
 
         let claims = Claims {
             sub: user_id.to_string(),
@@ -107,6 +119,12 @@ impl AuthManager {
             client_grant_id: lineage
                 .and_then(|lineage| lineage.client_grant_id)
                 .map(str::to_owned),
+            cnf: lineage
+                .and_then(|lineage| lineage.dpop_jkt)
+                .map(|jkt| Confirmation {
+                    jkt: jkt.to_owned(),
+                }),
+            auth_time: None,
         };
 
         // Get active RSA key from JWKS manager

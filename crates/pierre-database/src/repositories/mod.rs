@@ -38,6 +38,8 @@ pub mod agent_artefacts;
 pub mod agent_drafts;
 /// The agent row decoders both backends share, emitted per backend.
 pub(crate) mod agent_rows;
+/// Outside clients' proposed records, pending the athlete's review (carnet#1544)
+pub mod agent_written_records;
 /// Repository traits for the agents catalogue and coaching groups.
 pub mod agents;
 /// The one `AgentsRepository` body, emitted per backend.
@@ -162,6 +164,8 @@ pub mod health;
 pub mod health_persistence;
 /// The T2–T3 health records an import or a lab document yields (carnet#1544).
 pub mod health_records;
+/// The per-request Host Profile claims a step-up of a client with no metadata document stands on (carnet#1544).
+pub mod host_profile_claims;
 /// Repository trait, statements and shared body for admin impersonation sessions.
 pub mod impersonation;
 /// Tombstones of a deleted account's provider accounts and email, by hash, refused until cleared.
@@ -381,6 +385,10 @@ pub use admin_audit::{
 pub use admin_standing::{StandingWrite, WithdrawnAdminCredentials};
 pub use agent_artefacts::*;
 pub use agent_drafts::*;
+pub use agent_written_records::{
+    AgentRecordOutboxRow, AgentRecordWrite, AgentReviewState, AgentWrittenRecordRepository,
+    ClinicalReviewOutboxRow, StoredAgentRecord, AGENT_WRITE_PROVIDER, MAX_AGENT_RECORDS_PAGE,
+};
 pub use agents::*;
 pub use api_keys::*;
 pub use app_attest_keys::AppAttestKeyRepository;
@@ -445,6 +453,7 @@ pub use health_records::{
     StoredClinicalRecord, StoredLabDocument, StoredSelfReport, LAB_DOCUMENT_PROVIDER,
     LAB_DOCUMENT_SOURCE_MARKER, MAX_HEALTH_RECORDS_PAGE,
 };
+pub use host_profile_claims::HostProfileClaimRepository;
 pub use impersonation::*;
 pub use import_tombstones::{
     athlete_marker, email_identity_hash, provider_identity_hash, subject_hash, ImportTombstone,
@@ -503,6 +512,7 @@ pub use strava_seat_reclaim_warnings::StravaSeatReclaimWarningRepository;
 pub use subscriptions::*;
 pub use system_settings::SystemSettingsRepository;
 pub use tenants::*;
+pub use tokens::grant_backfill::UngrantedRefreshFamilies;
 pub use tool_selection::*;
 pub use training_plans::*;
 pub use uploaded_activity_files::{

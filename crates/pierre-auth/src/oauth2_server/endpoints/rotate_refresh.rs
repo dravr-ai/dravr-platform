@@ -82,15 +82,17 @@ impl OAuth2AuthorizationServer {
             client_id: consumed.client_id.clone(),
             user_id: consumed.user_id,
             tenant_id: consumed.tenant_id.clone(), // Safe: Clone for tenant isolation
-            scope: Self::rendered_scope(&granted),
+            scope: Self::minted_scope(&granted, consumed.scope.as_deref()),
             expires_at,
             created_at: now,
             revoked: false,
             family_id: consumed.family_id.clone(),
             family_created_at: consumed.family_created_at,
-            // Rotation keeps the grant's resource binding and its consent grant.
+            // Rotation keeps the grant's resource binding and its consent grant,
             resource: consumed.resource.clone(),
             client_grant_id: consumed.client_grant_id.clone(),
+            // And the key the family is bound to: every successor needs it.
+            dpop_jkt: consumed.dpop_jkt.clone(),
         };
         self.store_refresh_token(&successor).await?;
 

@@ -25,6 +25,9 @@ base64 = "0.22"
 # the same decoder tower-http's response compression already links.
 brotli-decompressor = "6"
 dravr-contremaitre = { workspace = true }
+# barrage's row schemas name every field an agent-write client may propose,
+# so the write consent's switch covers each field's label (carnet#1544).
+dravr-barrage = { workspace = true }
 dravr-tronc = { workspace = true, features = ["notifications"] }
 hex = "0.4"
 regex = "1.13"

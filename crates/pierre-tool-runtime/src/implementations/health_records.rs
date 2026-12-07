@@ -1,5 +1,5 @@
 // ABOUTME: get_health_records — the athlete's lab results, clinical records, glucose and cycle tracking, each row by its own tier
-// ABOUTME: Free-text-stripped copies only; outside clients are refused at dispatch (a T2 stream), a coach reaches T2 under their grant only
+// ABOUTME: Free-text-stripped copies only; an outside client reads labs under a step-up child alone, a coach reaches T2 under their grant only
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -9,9 +9,10 @@
 //! The one reader of the T2–T3 records every import stores
 //! ([`pierre_services::health_records::read`]). It declares owl's streams
 //! `labs.summary` and `clinical.raw` (T2) and `restricted.clinical.summary`
-//! and `restricted.selfreport.summary` (T3), so the dispatch tier gate refuses
-//! every outside client (a T2 stream is never readable there until grants
-//! carry authorization details, slice 3). Within Dravr:
+//! and `restricted.selfreport.summary` (T3); a `labs` call reads the labs
+//! stream alone, so an outside client holding a step-up child over it reads
+//! lab results, and the dispatch tier gate refuses it every other kind
+//! (slice 4b). Within Dravr:
 //!
 //! - every record is served as its free-text-stripped copy, never the
 //!   resource as read, and only once read as it is or confirmed by the
@@ -71,7 +72,9 @@ fn kind_property() -> PropertySchema {
     PropertySchema {
         property_type: "string".to_owned(),
         description: Some(
-            "labs, clinical, glucose (mg/dL) or self_reports (cycle tracking)".to_owned(),
+            "labs, clinical, glucose (mg/dL), self_reports (cycle tracking), vitals, reports, \
+             medications, conditions, allergies, immunizations or procedures"
+                .to_owned(),
         ),
         ..Default::default()
     }
@@ -93,7 +96,10 @@ fn kind_of(args: &Value) -> AppResult<RecordKind> {
         .and_then(Value::as_str)
         .and_then(RecordKind::parse)
         .ok_or_else(|| {
-            AppError::invalid_input("kind must be labs, clinical, glucose or self_reports")
+            AppError::invalid_input(
+                "kind must be labs, clinical, glucose, self_reports, vitals, reports, \
+                 medications, conditions, allergies, immunizations or procedures",
+            )
         })
 }
 
@@ -124,8 +130,7 @@ impl McpTool<dyn ToolRuntime> for GetHealthRecordsTool {
         };
         answers_with::<Formatted<HealthRecordsResult>>(tool_definition(
             "get_health_records",
-            "The athlete's lab results, clinical records, glucose or cycle tracking, as far as \
-             they let AI read them",
+            "The athlete's lab results and other health records, as far as they let AI read them",
             schema,
             annotations("Get health records", Effect::ReadOnly, Reach::Internal),
         ))
@@ -190,9 +195,20 @@ impl McpTool<dyn ToolRuntime> for GetHealthRecordsTool {
     }
 }
 
-// The T2–T3 records every import stores (carnet#1544): a T2 stream, so
-// the dispatch gate refuses it to every outside client until grants carry
-// authorization details.
+// The T2–T3 records every import stores (carnet#1544). A call names one
+// kind and reads that kind's streams alone: a `labs` read is the labs stream
+// (T2), which an outside client reads through a step-up child holding it
+// (slice 4b), and each of owl's seven clinical kinds its own stream (4c).
+// `clinical`, `glucose` and `self_reports` are asked about the raw and T3
+// streams, so no outside client reaches them; a call naming no kind about
+// every stream. The executor joins the confirmed agent records of exactly
+// the streams a call reads, so a glucose read never carries a medication.
+const OTHER_RECORDS: &[Stream] = &[
+    Stream::ClinicalRaw,
+    Stream::RestrictedClinical,
+    Stream::RestrictedSelfReport,
+];
+
 crate::declare_security!(
     GetHealthRecordsTool => empty,
     reads: ToolData::of(
@@ -202,6 +218,29 @@ crate::declare_security!(
             Stream::ClinicalRaw,
             Stream::RestrictedClinical,
             Stream::RestrictedSelfReport,
+            Stream::Vitals,
+            Stream::Reports,
+            Stream::Medications,
+            Stream::Conditions,
+            Stream::Allergies,
+            Stream::Immunizations,
+            Stream::Procedures,
+        ],
+    )
+    .with_streams_by(
+        "kind",
+        &[
+            ("labs", &[Stream::Labs]),
+            ("clinical", OTHER_RECORDS),
+            ("glucose", OTHER_RECORDS),
+            ("self_reports", OTHER_RECORDS),
+            ("vitals", &[Stream::Vitals]),
+            ("reports", &[Stream::Reports]),
+            ("medications", &[Stream::Medications]),
+            ("conditions", &[Stream::Conditions]),
+            ("allergies", &[Stream::Allergies]),
+            ("immunizations", &[Stream::Immunizations]),
+            ("procedures", &[Stream::Procedures]),
         ],
     ),
 );
@@ -211,7 +250,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_call_names_one_kind_of_four() {
+    fn a_call_names_one_kind_of_eleven() {
         assert_eq!(
             kind_of(&json!({ "kind": "labs" })).ok(),
             Some(RecordKind::Labs),

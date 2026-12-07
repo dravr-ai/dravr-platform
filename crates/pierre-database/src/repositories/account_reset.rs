@@ -326,6 +326,7 @@ account_reset_tables!(
     "daily_activity",
     "self_reports",
     "clinical_records",
+    "agent_written_records",
     "lab_documents",
     "data_point_series" where "data_source_id IN (SELECT d.id FROM data_sources d WHERE CAST(d.user_id AS TEXT) = $1)",
     "data_sources",
@@ -383,6 +384,7 @@ pub const RESET_KEEP: &[(&str, &str)] = &[
     ("oauth_client_grants", "OAuth client authorization grants"),
     ("oauth_grant_events", "the signed receipts of the account's OAuth client grants, which stay with the grants"),
     ("oauth_standing_policies", "the account's standing approvals of OAuth clients, which stay with the grants"),
+    ("oauth_host_profile_claims", "the Host Profile claims seen under the account's OAuth client grants, which stay with the grants"),
     ("audit_events", "the admin audit trail, the record of this reset included"),
     ("usage_counters", "quota metering: a reset is not a new quota"),
     ("llm_usage", "the LLM cost ledger"),
@@ -750,6 +752,19 @@ macro_rules! impl_account_reset_repository {
 
                 let mut rows_changed = BTreeMap::new();
                 for (table, statement) in $wipe.tables.iter().zip($wipe.statements) {
+                    // A thread the account shared outlives the reset, so its
+                    // marks are raised from the links about to go: one a
+                    // revision that predates the marks wrote holds it only
+                    // while it lives.
+                    if *table == $crate::repositories::activity_conversations::LINKS_TABLE {
+                        sqlx::query(
+                            $crate::repositories::activity_conversations::RAISE_ACCOUNT_LINK_MARKS_SQL,
+                        )
+                        .bind(&owner)
+                        .execute(guard.executor()?)
+                        .await
+                        .map_err(|e| reset_error(user_id, &e))?;
+                    }
                     let removed = sqlx::query(statement)
                         .bind(&owner)
                         .execute(guard.executor()?)

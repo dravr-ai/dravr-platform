@@ -63,6 +63,10 @@
 //! ([`Withheld::Stream`]); and a tool aggregating the whole history is
 //! withheld under the grant's data window ([`Withheld::Window`]).
 //!
+//! Outside Dravr's own surfaces a tool every call of which reads T3 is
+//! withheld too ([`Withheld::NeverExternal`]): the tier gate would refuse
+//! each call, since T3 never goes to an outside client (carnet#1544).
+//!
 //! Listing keeps a tool when [`withheld`] answers `None`; the dispatch
 //! chokepoint refuses a call with the same answer. The role is read live on
 //! each listing and each call and kept nowhere: `/mcp` holds no session, and
@@ -77,7 +81,7 @@ use pierre_core::transport::Transport;
 use pierre_database::RepositoryRegistry;
 use pierre_mcp_schema::ToolSchema;
 use pierre_services::coach_roster::{self, RosterAccess};
-use serde_json::json;
+use serde_json::{json, Value};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -157,6 +161,10 @@ pub struct Caller<'grant> {
     /// The ceiling of the detailed consent grant the credential was minted
     /// under; `None` under a plain grant and for every other credential.
     pub ceiling: Option<&'grant GrantCeiling>,
+    /// The live consent grant an outside client's delegated token names:
+    /// the MCP package an agent-write child sits in. `None` for every other
+    /// credential.
+    pub package: Option<&'grant str>,
 }
 
 impl Caller<'_> {
@@ -186,7 +194,20 @@ pub enum Withheld {
     /// The tool aggregates the whole history, past the consent grant's data
     /// window.
     Window,
+    /// Every call of the tool reads T3, and the caller is outside Dravr's
+    /// own surfaces, where T3 never goes (JF 2026-11-25): the tier gate
+    /// would refuse each call, so the tool is not offered there.
+    NeverExternal,
+    /// The tool is authorised by an MCP package's agent-write child
+    /// ([`ToolReach::AgentWrite`]), and the caller holds no package: a
+    /// first-party caller, an API key, an undeclared transport or an
+    /// admin's support session.
+    NoPackage,
 }
+
+/// The `error_code` of a call refused because it reads a tier never served
+/// to its caller: the tier gate's at dispatch, and [`Withheld::NeverExternal`]'s.
+pub const SENSITIVE_TIER_WITHHELD: &str = "sensitive_tier_withheld";
 
 /// The first reason `tool`, registered in `registry` as `name`, is withheld
 /// from `caller`, or `None` when it is offered and may be called. What the
@@ -198,18 +219,64 @@ pub fn withheld(
     tool: &dyn RuntimeTool,
     caller: &Caller<'_>,
 ) -> Option<Withheld> {
-    decide(
-        Declared {
-            surface: tool.reach(),
-            audience: tool.audience(),
-            capabilities: tool.capabilities(),
-            exports_record: tool.exports_record(),
-            serves_group_peers: tool.serves_group_peers(),
-            data: registry.tool_data(name).copied(),
-            requires_athlete: requires_athlete_argument(tool),
-        },
-        caller,
-    )
+    decide(declared(tool, registry.tool_data(name).copied()), caller)
+}
+
+/// [`withheld`] for one call with `args`.
+///
+/// What it reads is the declaration narrowed to the streams its arguments
+/// pick, so a `labs` read of `get_health_records` is asked about labs alone
+/// (carnet#1544 slice 4b).
+#[must_use]
+pub(crate) fn withheld_call(
+    registry: &ToolRegistry,
+    name: &str,
+    tool: &dyn RuntimeTool,
+    caller: &Caller<'_>,
+    args: &Value,
+) -> Option<Withheld> {
+    decide(declared(tool, registry.call_data(name, args)), caller)
+}
+
+/// The streams a step-up would open for a call to `name` with `args`.
+///
+/// The call is one the consent grant `grant` was minted under with `ceiling`
+/// refuses on its tier or its streams (owl §7.6): `None` when it is not so refused,
+/// or a step-up cannot cure it (a T3 or raw stream, one a one-off question
+/// never picks).
+///
+/// The one predicate of the step-up answer: the dispatch chokepoint gives it
+/// in band, and `/mcp` as RFC 6750's `403 insufficient_scope` before
+/// dispatch, so a host following MCP's step-up flow re-authorizes for it.
+#[must_use]
+pub fn step_up_cure(
+    registry: &ToolRegistry,
+    (name, args): (&str, &Value),
+    grant: &[OAuthScope],
+    ceiling: &GrantCeiling,
+) -> Option<Vec<Stream>> {
+    let tool = registry.get(name)?;
+    let data = registry.call_data(name, args)?;
+    let streams: Vec<Stream> = data.required_streams().collect();
+    let call = ceiling.for_streams(&streams);
+    match beyond_ceiling(&declared(tool.as_ref(), Some(data)), grant, &call) {
+        Some(Withheld::Tier(_) | Withheld::Stream) => {}
+        _ => return None,
+    }
+    ceiling.step_up_cures(&streams).then_some(streams)
+}
+
+/// What `tool` declares, reading `data`.
+fn declared(tool: &dyn RuntimeTool, data: Option<ToolData>) -> Declared {
+    Declared {
+        surface: tool.reach(),
+        audience: tool.audience(),
+        capabilities: tool.capabilities(),
+        exports_record: tool.exports_record(),
+        serves_group_peers: tool.serves_group_peers(),
+        data,
+        requires_athlete: requires_athlete_argument(tool),
+    }
 }
 
 /// What a tool declares about itself that the predicate reads.
@@ -229,6 +296,13 @@ struct Declared {
 
 /// [`withheld`] over what a tool declares.
 fn decide(tool: Declared, caller: &Caller<'_>) -> Option<Withheld> {
+    // What authorises an agent-write tool is the package's write child,
+    // which the dispatch chokepoint reads, never a scope or the read
+    // ceiling: a read-only package is offered it, and is challenged for the
+    // child (owl PDPP §7.4).
+    if tool.surface == ToolReach::AgentWrite {
+        return (!holds_package(caller)).then_some(Withheld::NoPackage);
+    }
     if let Some(missing) = missing_scope(caller.grant, tool.capabilities) {
         return Some(Withheld::Scope(missing));
     }
@@ -243,13 +317,26 @@ fn decide(tool: Declared, caller: &Caller<'_>) -> Option<Withheld> {
     if caller.is_external() {
         let lifted = match tool.surface {
             ToolReach::AnyTransport => true,
-            ToolReach::AppOnly => false,
+            ToolReach::AppOnly | ToolReach::AgentWrite => false,
             ToolReach::FirstPartyOnly => {
                 caller.role.admin && caller.grant.contains(&OAuthScope::Admin)
             }
         };
         if !lifted {
             return Some(Withheld::Transport);
+        }
+        // Only on a declared outside transport, as every listing declares
+        // one: a call with none (a worker, a routine) is judged by the tier
+        // gate, which reads its credential.
+        let declared_outside = caller
+            .transport
+            .is_some_and(|transport| !transport.is_first_party());
+        if declared_outside
+            && tool
+                .data
+                .is_some_and(|data| data.every_call_reads(Tier::T3))
+        {
+            return Some(Withheld::NeverExternal);
         }
     }
     // A tool whose every call names an athlete is offered only to a caller
@@ -275,6 +362,16 @@ fn decide(tool: Declared, caller: &Caller<'_>) -> Option<Withheld> {
             && (caller.is_external() || !tool.serves_group_peers))
             .then_some(Withheld::Role(Audience::Coach)),
     }
+}
+
+/// Whether `caller` is an outside client's package: a declared external
+/// transport, a token naming a live consent grant, and no support session.
+fn holds_package(caller: &Caller<'_>) -> bool {
+    caller
+        .transport
+        .is_some_and(|transport| !transport.is_first_party())
+        && caller.package.is_some()
+        && !caller.support_session
 }
 
 /// Why `tool` is beyond `ceiling`, the consent grant `grant` was minted
@@ -420,6 +517,7 @@ mod tests {
             transport: Some(transport),
             support_session: false,
             ceiling: None,
+            package: None,
         }
     }
 
@@ -641,11 +739,85 @@ mod tests {
             transport: None,
             support_session: false,
             ceiling: None,
+            package: None,
         };
         assert_eq!(
             decide(roster, &undeclared),
             Some(Withheld::Role(Audience::Coach)),
             "bug: an undeclared transport reads as external"
+        );
+    }
+
+    // carnet#1544 slice 4c: an agent-write tool is a package's alone, read
+    // only or detailed, and no one else's, an admin's support session
+    // included.
+    #[test]
+    fn an_agent_write_tool_is_offered_to_a_live_package_alone() {
+        use dravr_barrage::Preset;
+        use dravr_tronc::dates::{Timestamp, Zone};
+        use pierre_auth::oauth2_server::authorization_details::preset_defaults;
+
+        let write = tool(ToolReach::AgentWrite, Audience::Athlete, WRITE);
+        let details = preset_defaults(Preset::SleepCoach, "https://mcp.example.test/mcp")
+            .freeze(Timestamp::now(), &Zone::utc())
+            .unwrap()
+            .0;
+        let ceiling = GrantCeiling::of_details("tenant", "g", &details, &Zone::utc()).unwrap();
+        for transport in [Transport::McpHttp, Transport::A2a] {
+            let package = Caller {
+                package: Some("grant"),
+                ..caller(ATHLETE, &READ_ONLY, transport)
+            };
+            assert_eq!(
+                decide(write, &package),
+                None,
+                "bug: a read-only package over {transport:?} is not offered the write tool"
+            );
+            let detailed = Caller {
+                ceiling: Some(&ceiling),
+                ..package
+            };
+            assert_eq!(
+                decide(write, &detailed),
+                None,
+                "bug: a detailed package's read ceiling withheld the write tool"
+            );
+            let supported = Caller {
+                support_session: true,
+                ..package
+            };
+            assert_eq!(
+                decide(write, &supported),
+                Some(Withheld::NoPackage),
+                "bug: an admin's support session is offered the write tool"
+            );
+        }
+        let every = OAuthScope::self_grant();
+        for transport in [Transport::WebApp, Transport::ApiKey, Transport::McpHttp] {
+            assert_eq!(
+                decide(write, &caller(ADMIN, &every, transport)),
+                Some(Withheld::NoPackage),
+                "bug: a caller with no package over {transport:?} is offered the write tool"
+            );
+        }
+        let first_party = Caller {
+            package: Some("grant"),
+            ..caller(ADMIN, &every, Transport::WebApp)
+        };
+        assert_eq!(
+            decide(write, &first_party),
+            Some(Withheld::NoPackage),
+            "bug: a first-party caller is offered the write tool"
+        );
+        let undeclared = Caller {
+            transport: None,
+            package: Some("grant"),
+            ..caller(ATHLETE, &READ_ONLY, Transport::McpHttp)
+        };
+        assert_eq!(
+            decide(write, &undeclared),
+            Some(Withheld::NoPackage),
+            "bug: a call over no declared transport is offered the write tool"
         );
     }
 
@@ -740,7 +912,7 @@ mod tests {
                 .freeze(Timestamp::now(), &Zone::utc())
                 .unwrap()
                 .0;
-            GrantCeiling::of_details("g", &details, &Zone::utc()).unwrap()
+            GrantCeiling::of_details("tenant", "g", &details, &Zone::utc()).unwrap()
         }
 
         fn reads(capabilities: ToolCapabilities, data: ToolData) -> Declared {

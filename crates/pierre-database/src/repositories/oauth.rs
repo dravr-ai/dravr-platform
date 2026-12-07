@@ -10,13 +10,15 @@ use pierre_core::errors::AppResult;
 
 use pierre_core::models::TenantId;
 use pierre_core::models::{
-    ClientGrantStanding, ConnectionType, DeviceAuthorization, GrantActor, GrantApproval,
-    OAuth2AuthCode, OAuth2Client, OAuth2ClientSweep, OAuth2PushedRequest, OAuth2RefreshToken,
-    OAuth2State, OAuthClientGrant, OAuthClientState, ProviderAccountRole, ProviderConnection,
-    ReauthMark, StravaPoolApp, StravaSeatHolder, StravaTokenApp, UserOAuthApp, UserOAuthToken,
+    ChildGrant, ClientGrantStanding, ConnectionType, DeviceAuthorization, GrantActor,
+    GrantApproval, OAuth2AuthCode, OAuth2Client, OAuth2ClientSweep, OAuth2PushedRequest,
+    OAuth2RefreshToken, OAuth2State, OAuthClientGrant, OAuthClientState, ProviderAccountRole,
+    ProviderConnection, ReauthMark, StravaPoolApp, StravaSeatHolder, StravaTokenApp, UserOAuthApp,
+    UserOAuthToken, WriteChildGrant,
 };
 use uuid::Uuid;
 
+use super::UngrantedRefreshFamilies;
 use crate::clear_lock::ProviderClearLock;
 
 /// When a `needs_reauth` connection was flagged and its athlete last told.
@@ -356,8 +358,9 @@ pub trait OAuth2ServerRepository: Send + Sync {
     ///
     /// Every other live grant the user gave the client in the tenant, whatever
     /// its scope, is revoked in the same transaction, as
-    /// [`revoke_client_grant`](Self::revoke_client_grant) revokes one: an
-    /// approval leaves the client one live grant.
+    /// [`revoke_client_grant`](Self::revoke_client_grant) revokes one, but
+    /// the client's standing policies stay: an approval leaves the client one
+    /// live grant.
     ///
     /// Returns the id of the row that holds the grant: `grant.id` for a new
     /// one, the existing row's on a re-consent. That id is what the codes it
@@ -379,7 +382,9 @@ pub trait OAuth2ServerRepository: Send + Sync {
     /// `grant` is inserted. A grant's details never change under it, so a
     /// re-consent to other details, or onto an expired row, is a new grant.
     /// The client's other live grants are revoked with it, as
-    /// [`store_client_grant`](Self::store_client_grant) revokes them.
+    /// [`store_client_grant`](Self::store_client_grant) revokes them. The
+    /// client's standing policies stay: a policy's renewal replaces through
+    /// here.
     /// Returns the id of the grant stored, `grant.id`. Each grant ended gets
     /// its ending receipt, by `approval.actor`, and the new one its `issue`.
     async fn replace_client_grant(
@@ -431,7 +436,8 @@ pub trait OAuth2ServerRepository: Send + Sync {
     ///
     /// The grant's ending receipt is written in the same transaction, caused
     /// by `actor` (or, for a grant already past its expiry, an `expire` by
-    /// the AS at its expiry).
+    /// the AS at its expiry), and the user's standing policies for the
+    /// grant's client are revoked with it: nothing renews a revoked grant.
     async fn revoke_client_grant(
         &self,
         id: &str,
@@ -468,6 +474,105 @@ pub trait OAuth2ServerRepository: Send + Sync {
         client_id: &str,
         now: Timestamp,
     ) -> AppResult<bool>;
+
+    /// The live refresh-token families in `tenant_id`, unexpired at `now`,
+    /// that name no grant.
+    ///
+    /// Grouped by client and user: what the one-time grant backfill
+    /// (migration `20261126001550`, carnet#1550) left `NULL`, read for the
+    /// boot log, which asks each tenant in turn. Never a token or family id.
+    async fn refresh_families_without_grant(
+        &self,
+        tenant_id: &str,
+        now: Timestamp,
+    ) -> AppResult<Vec<UngrantedRefreshFamilies>>;
+
+    /// Record the Host Profile client `client_id`'s metadata document
+    /// declares (owl §6.2 carrier A, `{"tier_max", "version"}` as JSON), or
+    /// `None` when it declares none. Only the metadata document resolver
+    /// calls it, so a client registered by DCR never has one.
+    async fn set_client_host_profile(
+        &self,
+        client_id: &str,
+        host_profile: Option<&str>,
+    ) -> AppResult<()>;
+
+    /// The Host Profile `client_id`'s metadata document declared; `None` for
+    /// a client that declared none, and for every client registered by DCR.
+    async fn client_host_profile(&self, client_id: &str) -> AppResult<Option<String>>;
+
+    /// Record a step-up child grant under the live parent its terms name
+    /// (carnet#1544 slice 4b, owl §7.6): the parent's previous live child is
+    /// revoked, the child inserted and its `step_up` receipt written, in one
+    /// transaction. The parent and the client's tokens are not touched.
+    ///
+    /// Returns the child's id, or `None`, storing nothing, when the parent is
+    /// not a live grant of the same user, tenant and client.
+    async fn store_child_grant(
+        &self,
+        child: &ChildGrant,
+        approval: &GrantApproval,
+    ) -> AppResult<Option<String>>;
+
+    /// Record agent-write child `child` under the live read grant it names
+    /// (carnet#1544 slice 4c binding B2): the parent's previous live write
+    /// child is revoked, the child inserted and its `issue` receipt written,
+    /// in one transaction. The parent, its step-up child and the client's
+    /// tokens are not touched.
+    ///
+    /// Returns the child's id, or `None`, storing nothing, when the parent is
+    /// not a live read grant of the same user, tenant and client.
+    async fn store_write_child_grant(
+        &self,
+        child: &WriteChildGrant,
+        approval: &GrantApproval,
+    ) -> AppResult<Option<String>>;
+
+    /// Record a read grant and an agent-write child under it, approved on
+    /// one consent screen (binding B1), in one transaction.
+    ///
+    /// `parent` is stored as [`store_client_grant`](Self::store_client_grant)
+    /// stores one, after revoking `replaces` (a live grant of other terms) as
+    /// [`replace_client_grant`](Self::replace_client_grant) does; then
+    /// `write`, whose `parent_grant_id` is ignored, is stored as the write
+    /// child of the row that holds the parent. Each gets its `issue` receipt.
+    /// Returns the parent's id, the grant the code names.
+    async fn store_package_grant(
+        &self,
+        parent: &OAuthClientGrant,
+        replaces: Option<&str>,
+        write: &OAuthClientGrant,
+        approval: &GrantApproval,
+    ) -> AppResult<String>;
+
+    /// Consume single-use child grant `id`, held by `user_id` in
+    /// `tenant_id`, with its `consume` receipt. One statement decides, so two
+    /// calls racing consume it once; returns whether this call did.
+    async fn consume_child_grant(
+        &self,
+        id: &str,
+        user_id: &str,
+        tenant_id: &str,
+    ) -> AppResult<bool>;
+
+    /// The agent-write child (scope `pdpp:agent_write`) of package
+    /// `parent_grant_id` that is not revoked, else the newest revoked one,
+    /// when `user_id` holds it in
+    /// `tenant_id`: what binding B's write tool is authorised by.
+    async fn find_write_child_grant(
+        &self,
+        user_id: &str,
+        tenant_id: &str,
+        parent_grant_id: &str,
+    ) -> AppResult<Option<OAuthClientGrant>>;
+
+    /// A user's live step-up children within a tenant, newest first: what
+    /// Connected apps lists under each parent.
+    async fn list_live_child_grants(
+        &self,
+        user_id: &str,
+        tenant_id: &str,
+    ) -> AppResult<Vec<ChildGrant>>;
 
     /// Where the user's consent to `client_id` stands in `tenant_id`, across
     /// every scope set they granted it. The resource servers' question about a

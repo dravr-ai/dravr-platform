@@ -1,5 +1,5 @@
 // ABOUTME: The activity store's projection into cached_activities: the cache's one writer, and its live-source sink
-// ABOUTME: A live read's rows land at their sync stamp; a retraction releases gear, drops rows and samples, settles expiry
+// ABOUTME: A live read's rows land at their sync stamp; a retraction releases gear, drops rows and samples, erases or expires
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -17,7 +17,12 @@
 //! The retraction of named records
 //! ([`retract_activities`](crate::activity_cache_sink::retract_activities)) is
 //! shared by every source: each one's gear attribution is released, its cached
-//! row and samples deleted, and an expiry settled: routes, sync state, attestation. An imported archive's
+//! row and samples deleted, and an expiry settled: routes, sync state,
+//! attestation. A deletion releases the gear the same way, then takes the
+//! cached row and every row kept beside the record in one transaction
+//! ([`erase_activities`](crate::activity_cache_sink::erase_activities)). A record that
+//! replaces one stored under another id takes what was kept beside it first
+//! ([`move_replaced_rows`](crate::activity_cache_sink::move_replaced_rows)). An imported archive's
 //! projection — samples, best efforts and gear beside the rows — needs the
 //! server, and lives there
 //! (`pierre_mcp_server::services::archive_import::sink`); it writes its rows
@@ -35,7 +40,10 @@ use dravr_barrage::{
 use dravr_tronc::dates::Timestamp;
 use pierre_core::errors::AppError;
 use pierre_core::models::{Activity, TenantId};
+use pierre_database::repositories::ReplacedActivity;
 use pierre_database::RepositoryRegistry;
+use pierre_providers::backend_resolver::activity_origin;
+use pierre_providers::precedence::same_service_keys;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -76,11 +84,70 @@ pub async fn project_cached_activities(
     Ok(())
 }
 
+/// Re-file what the platform keeps beside a replaced activity under the id
+/// that replaces it.
+///
+/// For each of `rows` that replaces a record stored under another id (its
+/// `provenance.legacy_id`): samples, route read, conversation link, best
+/// efforts, route summary, and the cached row's place and stored detail
+/// (`ProviderDataRepository::move_replaced_activities`).
+///
+/// Run by every projection right after the rows are cached, so the
+/// replacing row stands to carry onto, and before the activity store
+/// retracts the replaced record ([`retract_activities`]), which deletes its
+/// cached row and samples and hands its gear to the replacing copy. The
+/// replaced id stays on the record as its alias, so later projections of it
+/// run this again and find nothing left to move.
+///
+/// # Errors
+///
+/// A projection error when the move fails; nothing is moved then, and the
+/// retried step moves it.
+pub async fn move_replaced_rows(
+    repos: &RepositoryRegistry,
+    tenant_id: TenantId,
+    user_id: Uuid,
+    source: SourceKey,
+    rows: &[ActivityRecord],
+) -> Result<(), BarrageError> {
+    let replaced: Vec<ReplacedActivity<'_>> = rows
+        .iter()
+        .filter_map(|row| {
+            let legacy = row.provenance.legacy_id.as_ref()?;
+            if *legacy == row.activity_id {
+                return None;
+            }
+            Some(ReplacedActivity {
+                replaced_id: legacy.as_str(),
+                replacing_id: row.activity_id.as_str(),
+            })
+        })
+        .collect();
+    if replaced.is_empty() {
+        return Ok(());
+    }
+    let key = source.as_str();
+    let moved = repos
+        .provider_data
+        .move_replaced_activities(user_id, &tenant_id, key, &replaced)
+        .await
+        .map_err(|e| projection_error(&e))?;
+    if moved > 0 {
+        info!(%user_id, source = key, activities = replaced.len(), moved, "replaced activities' rows re-filed");
+    }
+    Ok(())
+}
+
 /// Stop serving the records `activity_ids` of `source`: gear released, rows
 /// and samples deleted.
 ///
 /// When retention expired them, their routes go too, the provider's activity
-/// sync state is reset and the purge attested.
+/// sync state is reset and the purge attested. What else is kept beside a
+/// record stays: a deletion of it, the athlete's or the provider's, goes
+/// through [`erase_activities`] instead, while a record retired because another
+/// replaced it had it moved by the replacing record's projection
+/// ([`move_replaced_rows`]), and a record taken back or evicted for a read
+/// to bring again keeps it for that read.
 ///
 /// An athlete retries the deletion of an archive or of a file they uploaded
 /// when it failed, so its gear release stops it (`athlete_retries`). A
@@ -133,6 +200,106 @@ pub async fn retract_activities(
             .map_err(|e| projection_error(&e))?;
     }
     Ok(())
+}
+
+/// Stop serving `source`'s `activity_ids` and delete what is kept beside each.
+///
+/// The ids were deleted by the athlete or by the provider. Each one's gear
+/// attribution is released as [`retract_activities`] releases it; then, in
+/// one transaction per activity
+/// (`ProviderDataRepository::erase_provider_activities`), go its cached row,
+/// samples, route read, pushed file, conversation link (never the
+/// conversation, which is the athlete's), route summary, and the best-effort
+/// scan and personal bests its run set, which stop being served and are
+/// measured again from the athlete's other runs.
+///
+/// The row and its kept rows go together or not at all: a failed erasure
+/// leaves the activity served with its best and every kept row (its gear,
+/// released first, stays released), and the repeated deletion finds the row
+/// and erases it all; never a row gone with its best still served and
+/// nothing left to name it. Never run by a retraction that a later read
+/// undoes — a write taken back, a window evicted on an empty answer — whose
+/// activity comes back under the same id and finds its rows.
+///
+/// A run's personal bests and scan go under any key of the run's service
+/// (`precedence::same_service_keys` of its origin), once no other key's
+/// cached copy of the run stands: the grant's copy, its mirror's and the
+/// imported export's share the id but not always the key. Another service's
+/// best is never reached, though a run of it may carry the same id string.
+///
+/// A cached row that cannot be read (it no longer decodes) does not stop its
+/// erasure: its bests are then named by its key's own service, as a row
+/// already gone names them, and a provider's deletion releases what gear it
+/// can and erases the row all the same.
+///
+/// # Errors
+///
+/// A projection error when an athlete-retried gear release fails (a row that
+/// cannot be read fails it too) or the erasure fails; the activity the error
+/// names, and every one after it, is still served then, with its kept rows.
+pub async fn erase_activities(
+    repos: &RepositoryRegistry,
+    tenant_id: TenantId,
+    user_id: Uuid,
+    source: SourceKey,
+    activity_ids: &[ActivityId],
+) -> Result<(), BarrageError> {
+    let key = source.as_str();
+    for id in activity_ids {
+        let best_keys = erased_run_best_keys(repos, tenant_id, user_id, key, id).await;
+        let released = release_activity_gear(repos, user_id, &tenant_id, key, id.as_str()).await;
+        match released {
+            Ok(()) => {}
+            Err(e) if athlete_retries(source) => return Err(projection_error(&e)),
+            Err(e) => {
+                warn!(%user_id, source = key, activity_id = id.as_str(), error = %e, "gear attribution not released; the activity goes anyway");
+            }
+        }
+        let named_by: Vec<&str> = best_keys.iter().map(String::as_str).collect();
+        let removed = repos
+            .provider_data
+            .erase_provider_activities(user_id, &tenant_id, key, &[id.as_str()], &named_by)
+            .await
+            .map_err(|e| projection_error(&e))?;
+        info!(%user_id, source = key, activity_id = id.as_str(), removed = removed.total(), "erased activity and its kept rows deleted");
+    }
+    Ok(())
+}
+
+/// The keys an erased run's personal bests and scans are named under: its
+/// service's keys ([`same_service_keys`]), the service read from the run's
+/// cached row while it stands.
+///
+/// A row that cannot be read (it no longer decodes) is erased all the same:
+/// a deletion never needs the row it deletes to decode. A mirror's row names
+/// the service it signed in to; a row already gone, or unreadable, names its
+/// key's own.
+async fn erased_run_best_keys(
+    repos: &RepositoryRegistry,
+    tenant_id: TenantId,
+    user_id: Uuid,
+    key: &str,
+    id: &ActivityId,
+) -> Vec<String> {
+    let cached = match repos
+        .activity_cache
+        .get_cached_activity(user_id, &tenant_id, key, id.as_str())
+        .await
+    {
+        Ok(cached) => cached,
+        Err(e) => {
+            warn!(%user_id, source = key, activity_id = id.as_str(), error = %e, "erased activity's cached row unreadable; its bests are named by its key's own service");
+            None
+        }
+    };
+    let origin = cached.as_ref().map_or_else(
+        || activity_origin(key, None),
+        |activity| activity_origin(activity.provider(), activity.source()),
+    );
+    same_service_keys(origin)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Whether a deletion of `source`'s records is the athlete's own, which they
@@ -205,7 +372,8 @@ impl ProjectionSink for LiveCacheSink {
             &activities,
             synced_at,
         )
-        .await
+        .await?;
+        move_replaced_rows(&self.repos, tenant_id, user_id, source, rows).await
     }
 
     /// A live read carries no wellness: only an archive's does.

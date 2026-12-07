@@ -354,8 +354,47 @@ where
 ///
 /// The body names its consts, helpers and types unqualified, so the
 /// invoking shell must `use` every one of them.
+///
+/// A grant's admitted request ([`admit_grant_request`](super::UsageRepository::admit_grant_request))
+/// runs in a transaction opened by `begin`, after `grant_lock` when the
+/// engine needs one: `BEGIN IMMEDIATE` already serializes SQLite's writers,
+/// where PostgreSQL takes a transaction-scoped advisory lock on the grant.
 macro_rules! impl_usage_repository {
-    ($ty:ty, $ids:ident, usage_id = $usage_id:literal, inet = $inet:literal) => {
+    (
+        $ty:ty,
+        $ids:ident,
+        db = $db:ty,
+        usage_id = $usage_id:literal,
+        inet = $inet:literal,
+        begin = $begin:literal
+        $(, grant_lock = $grant_lock:literal)?
+    ) => {
+        impl $ty {
+            /// Insert one `jwt_usage` row on `executor`: the pool, or an
+            /// admit's transaction.
+            async fn record_jwt_usage_on<'c, E>(executor: E, usage: &JwtUsage) -> AppResult<()>
+            where
+                E: sqlx::Executor<'c, Database = $db>,
+            {
+                sqlx::query(record_jwt_usage_sql!($usage_id, $inet))
+                    .bind($ids::bind(usage.user_id))
+                    .bind(usage.timestamp)
+                    .bind(&usage.endpoint)
+                    .bind(&usage.method)
+                    .bind(i32::from(usage.status_code))
+                    .bind(usage.response_time_ms.map(saturating_i32))
+                    .bind(usage.request_size_bytes.map(saturating_i32))
+                    .bind(usage.response_size_bytes.map(saturating_i32))
+                    .bind(&usage.ip_address)
+                    .bind(&usage.user_agent)
+                    .bind(&usage.client_grant_id)
+                    .execute(executor)
+                    .await
+                    .map_err(|e| AppError::database(format!("Failed to record JWT usage: {e}")))?;
+                Ok(())
+            }
+        }
+
         #[async_trait::async_trait]
         impl UsageRepository for $ty {
             async fn record_api_key(&self, usage: &ApiKeyUsage) -> AppResult<()> {
@@ -480,22 +519,53 @@ macro_rules! impl_usage_repository {
             }
 
             async fn record_jwt_usage(&self, usage: &JwtUsage) -> AppResult<()> {
-                sqlx::query(record_jwt_usage_sql!($usage_id, $inet))
+                Self::record_jwt_usage_on(self.pool(), usage).await
+            }
+
+            async fn admit_grant_request(
+                &self,
+                usage: &JwtUsage,
+                limit: u32,
+                window_start: Timestamp,
+            ) -> AppResult<WindowUsage> {
+                let failed = |e: sqlx::Error| {
+                    AppError::database(format!("Failed to admit a grant's request: {e}"))
+                };
+                let Some(client_grant_id) = usage.client_grant_id.as_deref() else {
+                    return Err(AppError::internal(
+                        "A grant's admitted request names its grant",
+                    ));
+                };
+                let mut tx = self.pool().begin_with($begin).await.map_err(failed)?;
+                $(
+                    sqlx::query($grant_lock)
+                        .bind(format!("grant_requests:{client_grant_id}"))
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(failed)?;
+                )?
+                let row = sqlx::query(GRANT_WINDOW_USAGE_SQL)
                     .bind($ids::bind(usage.user_id))
-                    .bind(usage.timestamp)
-                    .bind(&usage.endpoint)
-                    .bind(&usage.method)
-                    .bind(i32::from(usage.status_code))
-                    .bind(usage.response_time_ms.map(saturating_i32))
-                    .bind(usage.request_size_bytes.map(saturating_i32))
-                    .bind(usage.response_size_bytes.map(saturating_i32))
-                    .bind(&usage.ip_address)
-                    .bind(&usage.user_agent)
-                    .bind(&usage.client_grant_id)
-                    .execute(self.pool())
+                    .bind(client_grant_id)
+                    .bind(window_start)
+                    .fetch_one(&mut *tx)
                     .await
-                    .map_err(|e| AppError::database(format!("Failed to record JWT usage: {e}")))?;
-                Ok(())
+                    .map_err(failed)?;
+                let count: i64 = row
+                    .try_get("count")
+                    .map_err(|e| usage_column_error("count", e))?;
+                let oldest: Option<Timestamp> = row
+                    .try_get("oldest")
+                    .map_err(|e| usage_column_error("oldest", e))?;
+                let window = WindowUsage {
+                    count: u32_from_count(count, "count")?,
+                    oldest,
+                };
+                if window.count < limit {
+                    Self::record_jwt_usage_on(&mut *tx, usage).await?;
+                }
+                tx.commit().await.map_err(failed)?;
+                Ok(window)
             }
 
             async fn get_grant_window_usage(

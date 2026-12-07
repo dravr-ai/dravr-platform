@@ -36,6 +36,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::common;
+use crate::tier_consent_test::allow_memory_to_ai;
 use dravr_tronc::dates::{CivilDate, Elapsed};
 
 async fn create_executor() -> Result<Arc<UniversalToolExecutor>> {
@@ -1126,6 +1127,9 @@ async fn read_plan(
 async fn an_outside_client_reads_nothing_of_the_goal_fact() -> Result<()> {
     let app = create_executor().await?;
     let (user_id, tenant_id) = create_test_user(&app).await?;
+    // The app reads the flag under the athlete's `sensitive_t3` (carnet#1544),
+    // which opens nothing to an outside client (carnet#1966).
+    allow_memory_to_ai(app.resources.repos(), Uuid::parse_str(&tenant_id)?, user_id).await;
 
     let saved = app
         .execute_tool(make_request(
@@ -1253,6 +1257,9 @@ async fn a_real_but_non_goal_fact_id_is_not_linked() -> Result<()> {
     let executor = create_executor().await?;
     let (user_id, tenant_id) = create_test_user(&executor).await?;
     let tenant = TenantId::from_uuid(Uuid::parse_str(&tenant_id)?);
+    // The staleness read is the agent's memory, reported under the athlete's
+    // `sensitive_t3` (carnet#1544).
+    allow_memory_to_ai(executor.resources.repos(), tenant.as_uuid(), user_id).await;
 
     // A genuine non-Goal fact the LLM could echo back from recalled memory.
     let schedule_fact = executor
@@ -1317,9 +1324,17 @@ async fn a_real_but_non_goal_fact_id_is_not_linked() -> Result<()> {
 #[tokio::test]
 async fn get_flags_goal_stale_when_the_linked_goal_is_gone() -> Result<()> {
     // F7: the plan snapshots the goal; when the living goal fact disappears
-    // the read flags the snapshot stale so the agent re-confirms.
+    // the read flags the snapshot stale so the agent re-confirms. The flag is
+    // read from the agent's memory, under the athlete's `sensitive_t3`
+    // (carnet#1544).
     let executor = create_executor().await?;
     let (user_id, tenant_id) = create_test_user(&executor).await?;
+    allow_memory_to_ai(
+        executor.resources.repos(),
+        Uuid::parse_str(&tenant_id)?,
+        user_id,
+    )
+    .await;
 
     let save = executor
         .execute_tool(make_request(

@@ -17,6 +17,8 @@
 
 use crate::common::offline_provider_registry;
 use crate::helpers::axum_test::AxumTestRequest;
+use pierre_contremaitre::consent_strings::health_field_keys;
+use pierre_contremaitre::consent_strings::KEY_CONSENT_STANDING_POLICY;
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::html::escape_html_attribute;
 use pierre_core::models::SUPPORTED_LOCALES;
@@ -146,11 +148,13 @@ fn google_login_params(
         code_challenge: "challenge_abc",
         code_challenge_method: "S256",
         resource: "https://mcp.example.test",
+        dpop_jkt: "",
         request_uri: "",
         default_email: "",
         default_password: "",
         google_start_url,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     }
 }
@@ -228,6 +232,7 @@ fn test_consent_page_escapes_the_client_name_and_names_the_account() {
         code_challenge: "challenge_abc",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         csrf_token: "token",
         client_label: "<script>alert(1)</script>",
@@ -277,6 +282,7 @@ fn test_consent_page_names_the_host_the_browser_goes_to() {
             code_challenge: "challenge_abc",
             code_challenge_method: "S256",
             resource: "",
+            dpop_jkt: "",
             request_uri: "",
             csrf_token: "token",
             client_label: "Claude",
@@ -329,6 +335,7 @@ fn test_consent_page_names_the_data_that_stays_inside_dravr() {
             code_challenge: "challenge_abc",
             code_challenge_method: "S256",
             resource: "",
+            dpop_jkt: "",
             request_uri: "",
             csrf_token: "token",
             client_label: "Claude",
@@ -386,6 +393,7 @@ fn test_consent_page_states_the_client_trust_and_the_data_obligations() {
             code_challenge: "challenge_abc",
             code_challenge_method: "S256",
             resource: "",
+            dpop_jkt: "",
             request_uri: "",
             csrf_token: "token",
             client_label: label,
@@ -457,11 +465,13 @@ async fn test_generate_login_html() {
         code_challenge: test_challenge,
         code_challenge_method: test_method,
         resource: test_resource,
+        dpop_jkt: "",
         request_uri: "",
         default_email: test_email,
         default_password: test_password,
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -576,11 +586,13 @@ async fn test_generate_login_html_empty_scope() {
         code_challenge: "challenge",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         default_email: "test@example.com",
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -698,11 +710,13 @@ async fn test_templates_use_boreal_design_system() {
         code_challenge: "challenge",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         default_email: "",
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
     let dark_at = html
@@ -860,11 +874,13 @@ async fn test_login_html_escapes_xss_in_state() {
         code_challenge: "challenge",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         default_email: "",
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -895,11 +911,13 @@ async fn test_login_html_escapes_xss_in_redirect_uri() {
         code_challenge: "challenge",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         default_email: "",
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -929,11 +947,13 @@ async fn test_oauth_login_page_integration() {
         code_challenge: "integration_challenge",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         default_email: "test@pierre.test",
         default_password: "test123",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
         authorization_details: "",
     });
 
@@ -1020,6 +1040,7 @@ fn consent_in(locale: &str, client_id: &str, redirect_uri: &str, scope: &str) ->
         code_challenge: "challenge_abc",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         csrf_token: "token",
         client_label: "Agent",
@@ -1104,7 +1125,13 @@ fn offline_access_is_worded_in_every_locale() {
 
 #[test]
 fn every_consent_flow_key_has_text_and_the_slots_english_has_in_every_locale() {
-    let keys = consent_flow_keys();
+    // Every proposable field's label is a consent line too: the agent-write
+    // section reads each field by it (plan §21.14).
+    let fields = health_field_keys();
+    let keys: Vec<&str> = consent_flow_keys()
+        .into_iter()
+        .chain(fields.iter().map(String::as_str))
+        .collect();
     assert!(keys.len() > 40, "the keys were read: {keys:?}");
     let slots = |line: &str| {
         let mut found: Vec<String> = SLOT
@@ -1133,13 +1160,15 @@ fn every_consent_flow_key_has_text_and_the_slots_english_has_in_every_locale() {
 fn a_french_consent_page_says_every_line_in_french() {
     // The grant picker's lines and a preset grant's own lines are read in the
     // athlete's language where those screens are served, in
-    // oauth2_grant_details_test; this page is the plain screen.
+    // oauth2_grant_details_test, and the standing-policy box beside a preset
+    // in oauth_standing_policy_test; this page is the plain screen.
     let keys: Vec<&str> = consent_flow_keys()
         .into_iter()
         .filter(|key| {
             key.starts_with("oauth.consent.")
                 && !key.starts_with("oauth.consent.grant")
                 && !key.ends_with("Preset")
+                && *key != KEY_CONSENT_STANDING_POLICY
         })
         .collect();
     let french = every_consent_line_in("fr");
@@ -1259,6 +1288,7 @@ fn a_french_consent_page_escapes_what_the_client_supplies() {
         code_challenge: "c",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         csrf_token: "token",
         client_label: "<script>alert(1)</script>{1}{{T_ALLOW}}",
@@ -1330,6 +1360,7 @@ fn consent_for_role(role: pierre_routes_identity::ConsentRole, locale: &str) -> 
         code_challenge: "challenge_abc",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         csrf_token: "token",
         client_label: "Claude",
@@ -1443,12 +1474,14 @@ async fn the_login_page_carries_the_requests_authorization_details() {
         code_challenge: "challenge_abc",
         code_challenge_method: "S256",
         resource: "",
+        dpop_jkt: "",
         request_uri: "",
         authorization_details: details,
         default_email: "",
         default_password: "",
         google_start_url: None,
         labels: &ENGLISH_LABELS,
+        step_up_reason: None,
     });
     assert!(
         html.contains(&format!(

@@ -1,5 +1,5 @@
-// ABOUTME: The tier gate at dispatch — an outside client never calls a tool reading T2 or T3 streams, consent or not
-// ABOUTME: Every tier its declared streams reach is asked (ToolData::tiers); a refusal is an in-band tool error, tallied (carnet#1544)
+// ABOUTME: The tier gate at dispatch — an outside client never calls a tool reading T3 streams, nor T2 without a grant reaching it
+// ABOUTME: Every stream it declares is asked as itself (ToolData::streams); a refusal is an in-band tool error, tallied (carnet#1544)
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
@@ -8,16 +8,24 @@
 //!
 //! An outside AI client — MCP, A2A, an API key — never reads the athlete's
 //! notes and their agent's memory: T3 never goes to an outside client,
-//! `sensitive_t3` given or not (JF 2026-11-25, carnet#1966). The memory
-//! tools declare the `RestrictedNotes` stream (T3) in their
-//! [`ToolData`](crate::tool_data::ToolData), so a call to a tool any of whose
-//! declared tiers ([`ToolData::tiers`](crate::tool_data::ToolData::tiers)) is
-//! unreadable is refused here before its body reads or writes anything, by
-//! the one tier rule ([`ai_scope::tier_withheld_outside`]): a T3 tool never,
-//! a T2 tool never until grants carry details. A write tool declaring the
-//! stream is held to it alike. Dravr's own agent and the human
-//! coach are not gated here: on Dravr's own surfaces the agent keeps its
-//! memory (E3, directive 2).
+//! `sensitive_t3` given or not (JF 2026-11-25, carnet#1966, closing JF
+//! 2026-11-20's "Gate for third parties" path). The memory tools declare the
+//! `RestrictedNotes` stream (T3) in their [`ToolData`](crate::tool_data::ToolData),
+//! so a call to a tool any of whose declared streams
+//! ([`ToolData::streams`](crate::tool_data::ToolData::streams)) is unreadable is
+//! refused here before its body reads or writes anything, by the one tier rule
+//! ([`ai_scope::tier_readable_in`]): a T3 tool never, a T2 tool only through a
+//! step-up child that opens its T2 stream, the grant carrying details
+//! (carnet#1544 slice 4b); without one, T2 stays refused outside. A write
+//! tool declaring the stream is held to it alike. Dravr's own agent and the
+//! human coach are not gated here — on Dravr's own surfaces the agent keeps
+//! calling its memory tools (E3, directive 2) — but in the tools' bodies,
+//! by the same rule ([`ai_scope::ai_reads_tier`], JF 2026-11-25, "Gate on
+//! tier consent"): it
+//! still calls a memory tool without the consent, and the result holds what
+//! the athlete lets it read with the withheld note for the rest, so a tool
+//! reading training beside memory (`export_dossier`) keeps the training, and
+//! the memory writes stay open.
 //!
 //! It runs inside the scopes the body runs in, so it reads the consents the
 //! body would have read under — the athlete's own on a read of a coached
@@ -25,46 +33,75 @@
 
 use std::future::Future;
 
-use dravr_barrage::Tier;
+use dravr_barrage::{Stream, Tier};
 use dravr_tronc::mcp::schema::ToolResponse;
 use pierre_providers::ai_scope;
 use pierre_tools_core::ToolResult;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::conversions::tool_result_to_response;
+use crate::protocol::types::UniversalResponse;
+use crate::tool_access::SENSITIVE_TIER_WITHHELD;
 
 /// The `error_code` of a call the tier gate refused.
-const TIER_GATE_ERROR_CODE: &str = "sensitive_tier_withheld";
+const TIER_GATE_ERROR_CODE: &str = SENSITIVE_TIER_WITHHELD;
 
-/// Run `body`, a call to `tool_name` whose declared streams reach `tiers`
+/// Run `body`, a call to `tool_name` whose declared `streams` it reads
 /// (empty: it declares none), unless the tier gate refuses it here: then the
 /// refusal, tallied once, and the body never runs.
 ///
-/// Every tier is asked, not only the most sensitive, so a tool reading
-/// several is refused while any is unreadable, and the refusal names the
-/// lowest one refused — the health records a T2 stream reads before the
-/// notes and memory a T3 copy names (carnet#1544).
-pub(super) async fn gated<F>(tool_name: &str, tiers: &[Tier], body: F) -> ToolResponse
+/// Every stream's tier is asked, not only the most sensitive, so a tool
+/// reading several is refused while any is unreadable, and the refusal names
+/// the lowest tier refused — the health records a T2 stream reads before the
+/// notes and memory a T3 copy names (carnet#1544). Each stream is asked as
+/// itself, so a step-up child's T2 stream may open (slice 4b).
+pub(super) async fn gated<F>(tool_name: &str, streams: &[Stream], body: F) -> ToolResponse
 where
     F: Future<Output = ToolResponse>,
 {
-    match tiers.iter().copied().find(|tier| refused(*tier)) {
-        Some(tier) => {
-            ai_scope::withhold_tier(tier);
-            tool_result_to_response(Ok(refusal(tool_name, tier)))
+    let mut streams = streams.to_vec();
+    streams.sort_unstable_by_key(|stream| stream.tier());
+    match streams.into_iter().find(|stream| refused(*stream)) {
+        Some(stream) => {
+            ai_scope::withhold_tier_in(stream.tier(), stream);
+            tool_result_to_response(Ok(refusal(tool_name, stream.tier())))
         }
         None => body.await,
     }
 }
 
-/// Whether a call reaching `tier` is refused now: it is served to an outside
-/// client and the tier rule withholds `tier` there.
-fn refused(tier: Tier) -> bool {
-    ai_scope::tier_withheld_outside(tier)
+/// Whether a call reading `stream` is refused now: it is served to an
+/// outside client and the tier rule withholds the stream's tier there.
+fn refused(stream: Stream) -> bool {
+    ai_scope::serving_external() && !ai_scope::tier_readable_in(stream.tier(), stream)
 }
 
 /// The in-band refusal of `tool_name`, which reads `tier` records.
 fn refusal(tool_name: &str, tier: Tier) -> ToolResult {
+    let (result, error) = refusal_parts(tool_name, tier);
+    let mut body = result;
+    if let Some(object) = body.as_object_mut() {
+        object.insert("error".to_owned(), json!(error));
+    }
+    ToolResult::error(body)
+}
+
+/// The access check's refusal of `tool_name`, every call of which reads T3,
+/// to an outside caller
+/// ([`Withheld::NeverExternal`](crate::tool_access::Withheld::NeverExternal)):
+/// the tier gate's own answer, so the call reads alike either way.
+pub(super) fn never_external(tool_name: &str) -> UniversalResponse {
+    let (result, error) = refusal_parts(tool_name, Tier::T3);
+    UniversalResponse {
+        success: false,
+        result: Some(result),
+        error: Some(error),
+        metadata: None,
+    }
+}
+
+/// The refusal's data and its message, for `tool_name` reading `tier`.
+fn refusal_parts(tool_name: &str, tier: Tier) -> (Value, String) {
     let error = match tier {
         Tier::T3 => format!(
             "'{tool_name}' reads the athlete's notes and their agent's memory, which are never \
@@ -76,12 +113,12 @@ fn refusal(tool_name: &str, tier: Tier) -> ToolResult {
              interface. The athlete still sees them in Dravr."
         ),
     };
-    ToolResult::error(json!({
+    let result = json!({
         "error_code": TIER_GATE_ERROR_CODE,
         "reason": "sensitive_tier",
         "tier": tier,
-        "error": error,
-    }))
+    });
+    (result, error)
 }
 
 #[cfg(test)]
@@ -109,6 +146,16 @@ mod tests {
         call_reaching(transport, withheld, tier.as_slice()).await
     }
 
+    /// A stream of `tier`.
+    const fn stream_of(tier: Tier) -> Stream {
+        match tier {
+            Tier::T0 => Stream::Workout,
+            Tier::T1 => Stream::Sleep,
+            Tier::T2 => Stream::Labs,
+            Tier::T3 => Stream::RestrictedNotes,
+        }
+    }
+
     /// [`call`] for a tool whose streams reach every tier of `tiers`.
     async fn call_reaching(
         transport: Transport,
@@ -116,11 +163,12 @@ mod tests {
         tiers: &[Tier],
     ) -> (ToolResponse, Withheld) {
         let withheld: BTreeSet<String> = withheld.iter().map(|key| (*key).to_owned()).collect();
+        let streams: Vec<Stream> = tiers.iter().copied().map(stream_of).collect();
         serve_over(
             transport,
             with_ai_consent(
                 withheld,
-                ai_read(gated("recall_user_memory", tiers, async { ran() })),
+                ai_read(gated("recall_user_memory", &streams, async { ran() })),
             ),
         )
         .await

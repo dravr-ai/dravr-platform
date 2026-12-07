@@ -46,6 +46,7 @@ use pierre_services::agent_package::{load_agent_package, PackagedCatalogue};
 use pierre_services::athlete_anchors::stored_athlete_anchors;
 use pierre_services::athlete_clock::athlete_today;
 use pierre_services::coach_plan_draft::CoachDraftTarget;
+use pierre_services::memory_tier::MemoryReach;
 use pierre_services::own_plan::{write_live_weeks, LiveWrite};
 use pierre_services::plan_fueling::FuelingDisclosure;
 use pierre_services::plan_goal_fact::{
@@ -481,14 +482,23 @@ async fn read_plan(
     // The plan snapshots the goal at save time; flag it stale if the
     // living goal fact has since expired so the agent re-confirms. Not
     // reported to an outside client: the flag is read from the Goal fact,
-    // the agent's memory, which is first-party only (carnet#1982).
-    let goal_stale = if ai_scope::memory_withheld_outside() {
-        None
-    } else {
-        Some(match plan.goal_fact_id.as_deref() {
-            Some(fid) => plan_goal_is_stale(repos, tenant, &user_id, fid).await?,
-            None => false,
-        })
+    // the agent's memory, which is first-party only (carnet#1982), and on
+    // Dravr's own surfaces only under the athlete's `sensitive_t3` (JF
+    // 2026-11-25, "Gate on tier consent", carnet#1544).
+    let goal_stale = match plan.goal_fact_id.as_deref() {
+        Some(fid) if MemoryReach::now().admit_memory_read() => {
+            Some(plan_goal_is_stale(repos, tenant, &user_id, fid).await?)
+        }
+        // Withheld, and tallied once: the plan names a goal the read may not
+        // look at. Over an outside transport the tally is counted as data
+        // this interface never serves, so the withheld note appears only for
+        // a plan that links a Goal fact; that tells the client no more than
+        // the `plan.goal_fact_id` the same result already carries.
+        Some(_) => None,
+        // No goal linked: nothing of the memory is read, so nothing is
+        // withheld or tallied. An outside client gets no `goal_stale` here
+        // either, as it gets none for a linked plan.
+        None => (!ai_scope::memory_withheld_outside()).then_some(false),
     };
     let active_weeks: Vec<PlanWeek> = weeks
         .iter()

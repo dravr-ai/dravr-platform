@@ -382,8 +382,10 @@ pub async fn under_subject_ai_consent<F: Future>(
 /// `tier` records.
 ///
 /// By the one tier rule ([`tier_readable`](ai_scope::tier_readable)) under
-/// their consents: a T2 or T3 record never, `sensitive_t3` given or not
-/// (JF 2026-11-25, carnet#1966).
+/// their consents: a T3 record never, `sensitive_t3` given or not
+/// (JF 2026-11-25, carnet#1966), and a T2 record never here either: the read
+/// names no stream and runs under no grant, so no step-up child opens it
+/// (carnet#1544 slice 4b).
 ///
 /// For a route outside the tool executor serving such records to an outside
 /// credential, such as the athlete's memory (JF 2026-11-20, carnet#1544).

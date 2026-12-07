@@ -20,7 +20,9 @@ use dravr_tronc::dates::Timestamp;
 use pierre_auth::admin::jwks::JwksManager;
 use pierre_auth::auth::{AuthManager, Claims};
 use pierre_auth::config::oauth::OAuth2ServerConfig;
+use pierre_auth::dpop::DpopProofs;
 use pierre_auth::oauth2_server::{
+    authorization_details::athlete_zone,
     client_auth::{is_basic_authorization, resolve_client_credentials},
     client_registration::ClientRegistrationManager,
     endpoints::{AdminAccess, CheckedAuthorization, OAuth2AuthorizationServer},
@@ -39,7 +41,7 @@ use pierre_core::errors::AppResult;
 use pierre_core::models::supported_ui_locale;
 use pierre_database::backends::{factory::Database, OAuth2ServerRepository};
 use pierre_database::database::repositories::{TenantRepository, UserRepository};
-use pierre_database::repositories::OAuthStandingPolicyRepository;
+use pierre_database::repositories::{HostProfileClaimRepository, OAuthStandingPolicyRepository};
 use pierre_services::auth::AuthService;
 use secrecy::{ExposeSecret, SecretString};
 use std::fmt;
@@ -56,6 +58,8 @@ use self::session::SignInCookie;
 
 /// The consent screen's Admin access box, offered to a live admin (carnet#1511)
 mod admin_access;
+/// The agent-write section of the consent screen and its approval
+mod agent_write;
 /// How a pending authorization request travels between the flow's pages
 mod authorize_params;
 /// The consent form's submission: the user's decision on an authorization
@@ -68,6 +72,8 @@ mod consent_role;
 mod consent_text;
 /// Which consent text a grant was approved under, and whether it is current.
 mod consent_version;
+/// The `DPoP` proof a token or pushed authorization request carries (RFC 9449)
+mod dpop_proof;
 /// "Continue with Google": server-side Google sign-in on the hosted login page
 mod google_login;
 /// RFC 7662 token introspection for the resource servers an admin named
@@ -90,6 +96,8 @@ mod revoke;
 mod session;
 /// A standing policy's renewal of a preset grant without the consent screen
 mod standing_policy;
+/// The step-up approval of a one-off T2 question
+mod step_up;
 /// `POST /oauth2/token-validate`: the SDK's check of its own token
 mod token_validate;
 /// did:web for the checkpoint key and the newest signed checkpoint (carnet#1542)
@@ -115,6 +123,9 @@ pub struct OAuth2Context {
     /// The athletes' standing policies: stored from the consent screen, read
     /// where it would be skipped
     pub standing_policies: Arc<dyn OAuthStandingPolicyRepository>,
+    /// The per-request Host Profile claims `/mcp` recorded, which a step-up
+    /// of a client with no metadata document stands on
+    pub host_profile_claims: Arc<dyn HostProfileClaimRepository>,
     /// Tenant repository for user-tenant lookups
     pub tenants: Arc<dyn TenantRepository>,
     /// User repository for credential and profile lookups
@@ -130,6 +141,9 @@ pub struct OAuth2Context {
     pub config: Arc<OAuth2ServerConfig>,
     /// Rate limiter for OAuth endpoints
     pub rate_limiter: Arc<OAuth2RateLimiter>,
+    /// Verifies and burns the `DPoP` proofs (RFC 9449) PAR and the token
+    /// endpoint bind a grant to
+    pub dpop_proofs: Arc<DpopProofs>,
     /// Refresh-token lifetime in days, the `REFRESH_TOKEN_EXPIRY_DAYS` sessions read too
     pub refresh_token_expiry_days: i64,
     /// `Max-Age` of the sign-in cookie in seconds, the configured
@@ -333,6 +347,7 @@ impl OAuth2Routes {
         let Some(authenticated_user_id) = user_id else {
             info!("No authenticated session for OAuth authorization, redirecting to login");
             let mut login_url = Self::build_login_url_with_oauth_params(&request);
+            step_up::mark_step_up_sign_in(&mut login_url, &checked);
             // The language the app asked for carries to the page (one of the
             // platform's own locale codes, so nothing to escape)
             if let Some(locale) = supported_ui_locale(params.get("ui_locales").map(String::as_str))
@@ -342,6 +357,31 @@ impl OAuth2Routes {
             }
             return Redirect::to(&login_url).into_response();
         };
+
+        // A write step-up's detail keeps what the client's live write child
+        // was approved for, now the athlete is known.
+        let checked = match Self::over_live_write_child(
+            &context,
+            checked,
+            &request,
+            authenticated_user_id,
+            tenant_id.clone(),
+        )
+        .await
+        {
+            Ok(checked) => checked,
+            Err(error) => {
+                let text = Self::reader_text(&context, &headers).await;
+                return Self::render_oauth_error_response(&error, &text);
+            }
+        };
+
+        // A step-up is approved only after a sign-in on this page at most
+        // five minutes old: any other session signs in again first
+        // (carnet#1544 slice 4b).
+        if let Some(sign_in) = Self::step_up_sign_in(&context, &checked, &request, &headers).await {
+            return sign_in;
+        }
 
         Self::execute_authorization(
             &context,
@@ -532,12 +572,13 @@ impl OAuth2Routes {
         let role = Self::consent_role(context, &user, checked.admin_grantable).await;
         let raw_details = request.authorization_details.as_deref();
         let standing_policy_box = picker::offers_standing_policy_box(&user);
+        let zone = athlete_zone(user.timezone.as_deref());
         let choice = match GrantChoice::for_screen(
             checked,
             raw_details,
             &text,
             subject,
-            standing_policy_box,
+            (standing_policy_box, &zone),
         ) {
             Ok(choice) => choice,
             Err(error) => return Self::render_oauth_error_response(&error, &text),
@@ -573,7 +614,7 @@ impl OAuth2Routes {
                 },
             ),
             Err(e) => {
-                error!("Failed to mint the consent form token: {e}");
+                error!(error = %e, "Failed to mint the consent form token");
                 Self::render_oauth_error_response(
                     &OAuth2Error::server_error(consent::CONSENT_UNAVAILABLE),
                     &text,
@@ -617,6 +658,8 @@ impl OAuth2Routes {
             context.refresh_token_expiry_days,
         )
         .with_token_limiter(context.rate_limiter.clone())
+        .with_step_up_offered(picker::step_up_offered(&context.strings))
+        .with_agent_write_offered(picker::agent_write_offered(&context.strings))
     }
 
     /// Mint an authorization code and redirect back to the client.
@@ -699,9 +742,14 @@ impl OAuth2Routes {
             Err(error) => return Self::token_error_response(&error, basic),
         };
 
+        // A proof binds what the exchange mints (RFC 9449 §5).
+        let dpop_jkt = match Self::proven_dpop_key(&context, &headers, "/oauth2/token").await {
+            Ok(jkt) => jkt,
+            Err(error) => return Self::token_error_response(&error, basic),
+        };
         let auth_server = Self::authorization_server(&context);
 
-        Self::execute_token_exchange(auth_server, request, basic).await
+        Self::execute_token_exchange(auth_server, request, dpop_jkt.as_deref(), basic).await
     }
 
     fn parse_and_log_token_request(
@@ -714,19 +762,19 @@ impl OAuth2Routes {
             form.get("client_id")
         );
 
-        Self::parse_token_request(form, headers).map_err(|error| {
-            warn!("OAuth token request parsing failed: {:?}", error);
-            error
+        Self::parse_token_request(form, headers).inspect_err(|error| {
+            warn!(error_code = %error.error, "OAuth token request parsing failed");
         })
     }
 
     async fn execute_token_exchange(
         auth_server: OAuth2AuthorizationServer,
         request: TokenRequest,
+        dpop_jkt: Option<&str>,
         basic: bool,
     ) -> Response {
         let client_id = request.client_id.clone();
-        match auth_server.token(request).await {
+        match auth_server.token_with_dpop(request, dpop_jkt).await {
             Ok(response) => {
                 info!("OAuth token exchange successful for client: {}", client_id);
                 (StatusCode::OK, Json(response)).into_response()
@@ -844,6 +892,7 @@ impl OAuth2Routes {
         )
         .labels();
         let lang = labels.lang.clone();
+        let step_up_reason = Self::step_up_sign_in_reason(&context, &params, &lang).await;
         // Extract OAuth parameters to preserve them through login flow (including PKCE)
         let client_id = params
             .get("client_id")
@@ -868,6 +917,9 @@ impl OAuth2Routes {
             .map_or_else(String::new, ToString::to_string);
         let resource = params
             .get("resource")
+            .map_or_else(String::new, ToString::to_string);
+        let dpop_jkt = params
+            .get("dpop_jkt")
             .map_or_else(String::new, ToString::to_string);
         let request_uri = params
             .get("request_uri")
@@ -919,12 +971,14 @@ impl OAuth2Routes {
                 code_challenge: &code_challenge,
                 code_challenge_method: &code_challenge_method,
                 resource: &resource,
+                dpop_jkt: &dpop_jkt,
                 request_uri: &request_uri,
                 authorization_details: &authorization_details,
                 default_email: &default_email,
                 default_password: &default_password,
                 google_start_url: google_start_url.as_deref(),
                 labels: &labels,
+                step_up_reason: step_up_reason.as_deref(),
             })
         })
         .await

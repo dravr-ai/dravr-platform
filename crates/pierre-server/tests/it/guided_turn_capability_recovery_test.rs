@@ -40,6 +40,7 @@ mod guided_turn {
         test_server_config_with_sciotte,
     };
     use crate::helpers::sciotte_mock::{seed_sciotte_session, spawn_mock_session_reader};
+    use crate::tier_consent_test::allow_memory_to_ai;
     use pierre_chat_pipeline::stages::capability_recovery::REPAIR_EVIDENCE_FRAME;
     use pierre_chat_pipeline::{
         CommandPersistence, InputSource, PipelineHooks, ServedTurn, SurfaceId, SurfaceProfile,
@@ -446,6 +447,13 @@ mod guided_turn {
             })
             .await
             .unwrap();
+        // The goal reaches the model only under sensitive_t3 (carnet#1544).
+        allow_memory_to_ai(
+            &fx.resources.common.repos,
+            fx.tenant_id.as_uuid(),
+            fx.user_id,
+        )
+        .await;
         start_season_walk(&fx, &[SeasonTopic::RaceCalendar]).await;
         seed_history(&fx, &[("user", "Salut !"), ("assistant", DOSSIER_QUESTION)]).await;
 

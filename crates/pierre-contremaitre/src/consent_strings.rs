@@ -10,6 +10,12 @@
 //! outside-Québec and express-consent lines carry legal weight, so a change to
 //! their wording in any locale is a change a person reads, not a copy edit.
 
+use std::collections::BTreeSet;
+
+use dravr_barrage::agent_write::{row_schema, writable_streams};
+
+use crate::MessagingStringsRegistry;
+
 /// Key: "Authorize access": the page title and heading. No format placeholders.
 pub const KEY_CONSENT_TITLE: &str = "oauth.consent.title";
 /// Key: "`{0}` wants to access your Dravr fitness data."
@@ -125,18 +131,229 @@ pub const KEY_CONSENT_GRANT_REQUESTED: &str = "oauth.consent.grantRequested";
 pub const KEY_CONSENT_GRANT_PURPOSE: &str = "oauth.consent.grantPurpose";
 /// Key: above the client's commitments, each quoted: `{0}`, the client
 pub const KEY_CONSENT_GRANT_COMMITMENTS: &str = "oauth.consent.grantCommitments";
-
-// The standing-policy box's line (owl Phase 5, slice 3b): listed in
-// CONSENT_SCREEN_KEYS ahead of the catalogue, so the pin that brings it never
-// ships a consent line the consent version does not cover, and named
-// PRESET_KEY_*, not KEY_*, while the catalogue lacks it: the platform's
-// contremaitre coupling check holds every KEY_ to a key dravr-contremaitre
-// lists. It takes its KEY_CONSENT_STANDING_POLICY name once the pin carries
-// the text.
-
 /// Key: the box beside a preset choice: always allow `{0}`, the client, this
 /// preset, renewing it without asking again
-pub const PRESET_KEY_STANDING_POLICY: &str = "oauth.consent.standingPolicy";
+pub const KEY_CONSENT_STANDING_POLICY: &str = "oauth.consent.standingPolicy";
+
+// The step-up screen's lines (owl Phase 5, slice 4b), under their own
+// `oauth.stepUp.` namespace: the plain consent screen never shows them, so
+// they are versioned with the step-up screen's own review digest
+// (`STEP_UP_SCREEN_KEYS`), never in `CONSENT_SCREEN_KEYS`, and a remembered
+// ordinary grant is not asked again when they change. While the English line
+// of any is empty, the step-up screen is not offered and a step-up request is
+// refused before sign-in ("step-up is not offered yet").
+
+/// Key: the step-up screen's title: `{0}`, the client, asks for a one-off
+/// look that includes health records
+pub const KEY_STEP_UP_TITLE: &str = "oauth.stepUp.title";
+/// Key: what a one-off grant discloses: health records (T2) among what it
+/// reads, read once, then ended. `{0}`, the client
+pub const KEY_STEP_UP_T2_DISCLOSURE: &str = "oauth.stepUp.t2Disclosure";
+/// Key: the host's own declaration, which Dravr cannot verify: `{0}`, the
+/// client, says it handles health records with care
+pub const KEY_STEP_UP_HOST: &str = "oauth.stepUp.host";
+/// Key: above the streams a one-off question reads: `{0}`, the client, may
+/// read these once
+pub const KEY_STEP_UP_STREAMS_TITLE: &str = "oauth.stepUp.streamsTitle";
+/// Key: the daily activity stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_ACTIVITY_DAILY: &str = "oauth.stepUp.stream.activityDaily";
+/// Key: the workouts stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_WORKOUT: &str = "oauth.stepUp.stream.workout";
+/// Key: the training load stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_TRAINING_LOAD: &str = "oauth.stepUp.stream.trainingLoad";
+/// Key: the sleep stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_SLEEP: &str = "oauth.stepUp.stream.sleep";
+/// Key: the daily heart rate summary stream, on the step-up screen. No
+/// placeholders.
+pub const KEY_STEP_UP_STREAM_CARDIO_DAILY: &str = "oauth.stepUp.stream.cardioDaily";
+/// Key: the body measurements stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_BODY: &str = "oauth.stepUp.stream.body";
+/// Key: the fitness estimates stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_FITNESS: &str = "oauth.stepUp.stream.fitness";
+/// Key: the daily recovery stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_RECOVERY_DAILY: &str = "oauth.stepUp.stream.recoveryDaily";
+/// Key: the profile stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_PROFILE: &str = "oauth.stepUp.stream.profile";
+/// Key: the lab results stream, on the step-up screen. No placeholders.
+pub const KEY_STEP_UP_STREAM_LABS: &str = "oauth.stepUp.stream.labs";
+/// Key: [`KEY_CONSENT_GRANT_LASTS_HOURS`] for a count of one, on the step-up
+/// screen: `{0}`, the 1
+pub const KEY_STEP_UP_LASTS_HOUR: &str = "oauth.stepUp.lastsHour";
+/// Key: [`KEY_CONSENT_GRANT_LASTS_DAYS`] for a count of one, on the step-up
+/// screen: `{0}`, the 1
+pub const KEY_STEP_UP_LASTS_DAY: &str = "oauth.stepUp.lastsDay";
+/// Key: Law 25 s.12 on the step-up screen, in place of
+/// [`KEY_CONSENT_EXPRESS_PRESET`]: choosing the button `{0}` expressly
+/// consents to sharing with `{1}` the streams `{2}` names, and only those
+pub const KEY_STEP_UP_EXPRESS: &str = "oauth.stepUp.express";
+
+/// Key: the hosted sign-in's reason for asking before a step-up: `{0}`, the
+/// app, asked for sensitive health data, so the athlete signs in to confirm
+/// it is them, even when already signed in
+pub const KEY_SIGN_IN_STEP_UP_REASON: &str = "oauth.signIn.stepUpReason";
+
+/// The step-up screen's lines that replace a line of the plain screen when
+/// the catalogue words them, and leave it in place until then: worded or not,
+/// they never switch the step-up off ([`step_up_worded`]).
+const STEP_UP_REPLACING_KEYS: [&str; 3] = [
+    KEY_STEP_UP_LASTS_HOUR,
+    KEY_STEP_UP_LASTS_DAY,
+    KEY_STEP_UP_EXPRESS,
+];
+
+/// Every line the step-up screen can show beside the requested details': its
+/// own review digest covers them, and its test holds every `oauth.stepUp.`
+/// key in the catalogue to this list.
+pub const STEP_UP_SCREEN_KEYS: [&str; 17] = [
+    KEY_STEP_UP_TITLE,
+    KEY_STEP_UP_T2_DISCLOSURE,
+    KEY_STEP_UP_HOST,
+    KEY_STEP_UP_STREAMS_TITLE,
+    KEY_STEP_UP_STREAM_ACTIVITY_DAILY,
+    KEY_STEP_UP_STREAM_WORKOUT,
+    KEY_STEP_UP_STREAM_TRAINING_LOAD,
+    KEY_STEP_UP_STREAM_SLEEP,
+    KEY_STEP_UP_STREAM_CARDIO_DAILY,
+    KEY_STEP_UP_STREAM_BODY,
+    KEY_STEP_UP_STREAM_FITNESS,
+    KEY_STEP_UP_STREAM_RECOVERY_DAILY,
+    KEY_STEP_UP_STREAM_PROFILE,
+    KEY_STEP_UP_STREAM_LABS,
+    KEY_STEP_UP_LASTS_HOUR,
+    KEY_STEP_UP_LASTS_DAY,
+    KEY_STEP_UP_EXPRESS,
+];
+
+/// Whether `strings` word every line of the step-up screen in English.
+///
+/// The one switch of the step-up. The pinned catalogue words them; a catalogue
+/// that lost any (a contremaitre sync dropping it) turns the step-up off
+/// rather than show an athlete a screen with a line missing: the AS refuses a
+/// step-up request and no tool refusal offers one. A line that replaces one of
+/// the plain screen's ([`STEP_UP_REPLACING_KEYS`]) is not needed: unworded,
+/// the screen shows the line it replaces.
+#[must_use]
+pub fn step_up_worded(strings: &MessagingStringsRegistry) -> bool {
+    STEP_UP_SCREEN_KEYS
+        .iter()
+        .filter(|key| !STEP_UP_REPLACING_KEYS.contains(key))
+        .all(|key| strings.get_exact(key, "en").is_some())
+}
+
+// The agent-write section of the consent screen (carnet#1544 slice 4c, owl
+// PDPP §4.5): what a client may propose for the athlete to review. Its lines
+// are its own review digest's, as the step-up screen's are its; until the
+// catalogue words every one in English, an agent-write request is refused
+// before sign-in ("agent writes are not offered yet").
+
+/// Key: the write section's title: `{0}`, the client, asks to propose records
+/// for the athlete to review
+pub const KEY_AGENT_WRITE_TITLE: &str = "oauth.agentWrite.title";
+/// Key: above the streams it may propose into: `{0}`, the client
+pub const KEY_AGENT_WRITE_PROPOSES: &str = "oauth.agentWrite.proposes";
+/// Key: nothing proposed is used until the athlete confirms it. No
+/// placeholders.
+pub const KEY_AGENT_WRITE_REVIEW: &str = "oauth.agentWrite.review";
+/// Key: the daily record cap: `{0}`, the number
+pub const KEY_AGENT_WRITE_RATE: &str = "oauth.agentWrite.rate";
+/// Key: the hourly request cap beside it: `{0}`, the number
+pub const KEY_AGENT_WRITE_RATE_HOURLY: &str = "oauth.agentWrite.rateHourly";
+/// Key: when the grant ends: `{0}`, the date
+pub const KEY_AGENT_WRITE_UNTIL: &str = "oauth.agentWrite.until";
+/// Key: above a stream's proposable fields. No placeholders.
+pub const KEY_AGENT_WRITE_FIELDS_TITLE: &str = "oauth.agentWrite.fieldsTitle";
+/// Key: the vital signs stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_VITALS: &str = "oauth.stepUp.stream.vitals";
+/// Key: the clinical reports stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_REPORTS: &str = "oauth.stepUp.stream.reports";
+/// Key: the medications stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_MEDICATIONS: &str = "oauth.stepUp.stream.medications";
+/// Key: the conditions stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_CONDITIONS: &str = "oauth.stepUp.stream.conditions";
+/// Key: the allergies stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_ALLERGIES: &str = "oauth.stepUp.stream.allergies";
+/// Key: the immunizations stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_IMMUNIZATIONS: &str = "oauth.stepUp.stream.immunizations";
+/// Key: the procedures stream. No placeholders.
+pub const KEY_STEP_UP_STREAM_PROCEDURES: &str = "oauth.stepUp.stream.procedures";
+
+/// The prefix of every stream label key, on the step-up screen and in the
+/// agent-write section.
+pub const STREAM_LABEL_PREFIX: &str = "oauth.stepUp.stream.";
+
+/// The prefix of every proposable field's label key (`healthFields.soreness`).
+///
+/// The agent-write section and the athlete's proposals screens read each
+/// field by it (carnet#1544, plan §21.14); every field any writable stream
+/// proposes has one.
+pub const HEALTH_FIELD_PREFIX: &str = "healthFields.";
+
+/// The label key of a proposable `field` (`healthFields.soreness`).
+#[must_use]
+pub fn health_field_key(field: &str) -> String {
+    format!("{HEALTH_FIELD_PREFIX}{field}")
+}
+
+/// The label key of every field any writable stream proposes, each once:
+/// barrage's row schemas are the one list of what a client may propose.
+#[must_use]
+pub fn health_field_keys() -> BTreeSet<String> {
+    writable_streams()
+        .filter_map(row_schema)
+        .flat_map(|schema| schema.fields.iter())
+        .map(|field| health_field_key(field.name))
+        .collect()
+}
+
+/// Every line the agent-write section can show beside the stream labels.
+///
+/// Its review digest covers them, and its test holds every
+/// `oauth.agentWrite.` key, and every `oauth.stepUp.` key the step-up list
+/// leaves out, to this list.
+///
+/// The seven stream labels are not step-up lines: no step-up preset reads
+/// those streams, and listing them there would turn the step-up off under a
+/// catalogue that lacks them.
+pub const AGENT_WRITE_SCREEN_KEYS: [&str; 14] = [
+    KEY_AGENT_WRITE_TITLE,
+    KEY_AGENT_WRITE_PROPOSES,
+    KEY_AGENT_WRITE_REVIEW,
+    KEY_AGENT_WRITE_RATE,
+    KEY_AGENT_WRITE_RATE_HOURLY,
+    KEY_AGENT_WRITE_UNTIL,
+    KEY_AGENT_WRITE_FIELDS_TITLE,
+    KEY_STEP_UP_STREAM_VITALS,
+    KEY_STEP_UP_STREAM_REPORTS,
+    KEY_STEP_UP_STREAM_MEDICATIONS,
+    KEY_STEP_UP_STREAM_CONDITIONS,
+    KEY_STEP_UP_STREAM_ALLERGIES,
+    KEY_STEP_UP_STREAM_IMMUNIZATIONS,
+    KEY_STEP_UP_STREAM_PROCEDURES,
+];
+
+/// Whether `strings` word every line of the agent-write section in English:
+/// its own lines, the step-up screen's stream labels, and the label of every
+/// field a client may propose ([`health_field_keys`]).
+///
+/// The one switch of agent-write grants (`consent-agent-write` in
+/// `feature-phases.yaml`), read by the authorization server and by every
+/// surface that offers the write tool or challenges for it: a catalogue
+/// missing any line refuses an agent-write request rather than show the
+/// athlete a section with a line missing, and then no host is offered one.
+#[must_use]
+pub fn agent_write_worded(strings: &MessagingStringsRegistry) -> bool {
+    AGENT_WRITE_SCREEN_KEYS
+        .iter()
+        .chain(
+            STEP_UP_SCREEN_KEYS
+                .iter()
+                .filter(|key| key.starts_with(STREAM_LABEL_PREFIX)),
+        )
+        .all(|key| strings.get_exact(key, "en").is_some())
+        && health_field_keys()
+            .iter()
+            .all(|key| strings.get_exact(key, "en").is_some())
+}
 
 /// Every line the consent screen can show.
 ///
@@ -197,7 +414,7 @@ pub const CONSENT_SCREEN_KEYS: [&str; 52] = [
     KEY_CONSENT_GRANT_REQUESTED,
     KEY_CONSENT_GRANT_PURPOSE,
     KEY_CONSENT_GRANT_COMMITMENTS,
-    PRESET_KEY_STANDING_POLICY,
+    KEY_CONSENT_STANDING_POLICY,
 ];
 
 /// Key: "Connection Failed": the error page's title and heading. No format placeholders.
@@ -241,3 +458,88 @@ pub const KEY_ERROR_DENIED: &str = "oauth.error.denied";
 pub const KEY_ERROR_SERVER: &str = "oauth.error.serverError";
 /// Key: any other `temporarily_unavailable`. No format placeholders.
 pub const KEY_ERROR_UNAVAILABLE: &str = "oauth.error.unavailable";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line that replaces one of the plain screen's never switches the
+    /// step-up off: the screen shows the line it replaces until it is
+    /// worded. Every other step-up line still does.
+    #[test]
+    fn only_a_missing_step_up_line_of_its_own_turns_the_step_up_off() {
+        let strings = MessagingStringsRegistry::new();
+        for key in STEP_UP_SCREEN_KEYS {
+            strings.update(key, "en", format!("{key} {{0}}"), "worded".to_owned());
+        }
+        assert!(step_up_worded(&strings), "a fully worded step-up is on");
+        for key in STEP_UP_REPLACING_KEYS {
+            strings.update(key, "en", String::new(), String::new());
+        }
+        assert!(
+            step_up_worded(&strings),
+            "bug: an unworded replacing line turned the step-up off"
+        );
+        strings.update(KEY_STEP_UP_TITLE, "en", String::new(), String::new());
+        assert!(
+            !step_up_worded(&strings),
+            "bug: a step-up with no title is on"
+        );
+    }
+
+    /// The write consent is lit only when its section, the stream labels and
+    /// every proposable field's label are worded: one unlabelled field keeps
+    /// it dark, so no surface offers a write the authorization server refuses.
+    #[test]
+    fn an_unlabelled_field_keeps_the_write_consent_dark() {
+        let strings = MessagingStringsRegistry::new();
+        let stream_labels = STEP_UP_SCREEN_KEYS
+            .into_iter()
+            .filter(|key| key.starts_with(STREAM_LABEL_PREFIX));
+        for key in AGENT_WRITE_SCREEN_KEYS.into_iter().chain(stream_labels) {
+            strings.update(key, "en", format!("{key} {{0}}"), "worded".to_owned());
+        }
+        let fields = health_field_keys();
+        for key in &fields {
+            strings.update(key, "en", key.clone(), "worded".to_owned());
+        }
+        assert!(
+            agent_write_worded(&strings),
+            "bug: a fully worded write consent is dark"
+        );
+        let unlabelled = health_field_key("value");
+        assert!(
+            fields.contains(&unlabelled),
+            "bug: vitals and labs no longer propose `value`; pick another field"
+        );
+        strings.update(&unlabelled, "en", String::new(), String::new());
+        assert!(
+            !agent_write_worded(&strings),
+            "bug: a write consent with an unlabelled field is lit"
+        );
+    }
+
+    /// Every field a writable stream proposes has one label key, each once,
+    /// and a field two streams share (`local_date`) one key.
+    #[test]
+    fn every_proposable_field_has_one_label_key() {
+        let keys = health_field_keys();
+        let mut names: Vec<&str> = writable_streams()
+            .filter_map(row_schema)
+            .flat_map(|schema| schema.fields.iter().map(|field| field.name))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(keys.len(), names.len(), "bug: one key per field name");
+        for name in names {
+            assert!(
+                keys.contains(&format!("healthFields.{name}")),
+                "bug: {name} has no label key"
+            );
+        }
+        assert!(
+            keys.contains("healthFields.soreness"),
+            "bug: owl row 12's soreness"
+        );
+    }
+}

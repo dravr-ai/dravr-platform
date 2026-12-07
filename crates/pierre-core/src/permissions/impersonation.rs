@@ -112,6 +112,10 @@ pub struct CallerCredential {
     /// What a support session started through this credential is bound to;
     /// `None` for a credential that never starts one.
     pub binding: Option<BoundCredential>,
+    /// The consent grant an outside client's delegated token was minted
+    /// under: the MCP package an agent-write child sits in (owl PDPP §7.3).
+    /// `None` for every other credential, and for a Dravr app's own token.
+    pub package_grant_id: Option<String>,
 }
 
 impl CallerCredential {

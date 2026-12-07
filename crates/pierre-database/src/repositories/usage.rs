@@ -54,6 +54,21 @@ pub trait UsageRepository: Send + Sync {
         client_grant_id: &str,
         window_start: Timestamp,
     ) -> AppResult<WindowUsage>;
+    /// Admit one request under the consent grant `usage` names, of `limit`
+    /// over the window after `window_start`: count the grant's requests in
+    /// the window and record `usage` only when they are fewer than `limit`.
+    ///
+    /// The count and the write are one transaction, serialized per grant, so
+    /// requests arriving together never all read the same count and pass:
+    /// the window never holds more than `limit` admitted rows. Returns the
+    /// window as it stood before this request; it was admitted when its
+    /// count is below `limit`. A `usage` naming no grant is an error.
+    async fn admit_grant_request(
+        &self,
+        usage: &JwtUsage,
+        limit: u32,
+        window_start: Timestamp,
+    ) -> AppResult<WindowUsage>;
     /// Get request logs with filtering options
     async fn get_request_logs(
         &self,

@@ -154,6 +154,10 @@ pub mod sign_in_follow_up;
 /// GitHub webhook handler for the contremaitre source repository (push events).
 pub mod contremaitre_webhook;
 
+/// The athlete's review of what outside clients proposed: list, confirm, reject (carnet#1544).
+pub mod agent_proposals;
+/// Binding A's agent-write endpoint: an outside client proposes records for review (carnet#1544).
+pub mod agent_write;
 /// Athlete Home read-side endpoints (`GET /api/me/activities/recent`, one
 /// activity's route, `GET /api/me/training-plan`).
 pub mod athlete_home;

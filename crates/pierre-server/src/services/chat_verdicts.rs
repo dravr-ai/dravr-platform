@@ -68,13 +68,8 @@ pub async fn get_verdicts_handler(
     // A thread opened from a first-party-only activity is about it
     // throughout; within any other, a verdict on a reply derived from such
     // data is withheld from an external caller (carnet#769).
-    derived_content::refuse_withheld_thread(
-        resources.as_ref(),
-        &tenant_id,
-        auth.user_id,
-        &conversation_id,
-    )
-    .await?;
+    derived_content::refuse_withheld_thread(resources.as_ref(), &tenant_id, &conversation_id)
+        .await?;
     let response = list_for_conversation(
         &resources.data().repos().agent_repos(),
         &resources.mcp.evidence_registry,

@@ -1,7 +1,7 @@
 // ABOUTME: Auto-generated TypeScript type definitions for Pierre MCP tool parameters
 // ABOUTME: Generated from server tool schemas - DO NOT EDIT MANUALLY
 //
-// Tool count: 91
+// Tool count: 89
 // To regenerate: bun run generate (from packages/mcp-types)
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-object-type */
@@ -14,7 +14,7 @@
 
 
 /**
- * Analyze a single activity: a short summary with insights and recommendations drawn from its distance, elevation gain, heart rate and calories, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
+ * Analyze a single activity: a short summary with insights and recommendations, plus its performance metrics (distance, duration, elevation, average and peak heart rate, calories). An ID that is not found analyzes the most recent activity instead and says so under `auto_selected`. `provider_context`: the provider's zones and best efforts, not Dravr's.
  */
 export interface AnalyzeActivityParams {
 
@@ -468,12 +468,6 @@ export interface EstimateVo2maxParams {
 
 
 /**
- * Export the athlete's Endurance dossier: physiological profile (VO2max, FTP, threshold pace, fitness level, critical power, W′, critical speed, D′), HR and power zones, goals and nutrition slots; an empty slot is `null`. Critical power, W′, critical speed and D′ each carry `kind` (measured or estimated) and `origin`. An FTP, threshold or max heart rate, or threshold pace named in `threshold_provenance` came from that provider; one not named there is the athlete's own.
- */
-export interface ExportDossierParams {}
-
-
-/**
  * Export the Endurance 'intervals.json' shape for one activity, e.g. a tempo/threshold/VO2max workout — one row per lap with avg HR, normalized power, intensity factor and decoupling. An activity without laps returns one interval covering the whole session.
  */
 export interface ExportIntervalsParams {
@@ -685,7 +679,7 @@ export interface GetGroupMemberPlanStatusParams {
 
 
 /**
- * The athlete's lab results, clinical records, glucose or cycle tracking, as far as they let AI read them
+ * The athlete's lab results and other health records, as far as they let AI read them
  */
 export interface GetHealthRecordsParams {
 
@@ -698,7 +692,7 @@ export interface GetHealthRecordsParams {
   /** 'json' (default) or 'toon' (compact). */
   format?: string;
 
-  /** labs, clinical, glucose (mg/dL) or self_reports (cycle tracking) */
+  /** labs, clinical, glucose (mg/dL), self_reports (cycle tracking), vitals, reports, medications, conditions, allergies, immunizations or procedures */
   kind: string;
 
   /** Max records, 1-200 (default 50) */
@@ -1327,22 +1321,6 @@ export interface QueryActivitiesParams {
 
   /** race, long_run, workout, commute, recovery, with_pet, for_a_cause, competition, with_kid. */
   workout_type?: string[];
-}
-
-
-/**
- * Retrieve the facts remembered about the user, most recently updated first. Medical answers are returned only inside Dravr's own app.
- */
-export interface RecallUserMemoryParams {
-
-  /** Return only facts attached to this agent. */
-  agent_id?: string;
-
-  /** Fact kind filter (preference | physiology | injury | goal | schedule | equipment | other). */
-  kind?: string;
-
-  /** Maximum facts to return (1–50, default 12). */
-  limit?: number;
 }
 
 
@@ -2226,7 +2204,6 @@ export const TOOL_NAMES = [
   "discover_routes",
   "estimate_lactate_thresholds",
   "estimate_vo2max",
-  "export_dossier",
   "export_intervals",
   "export_latest_snapshot",
   "export_routes",
@@ -2270,7 +2247,6 @@ export const TOOL_NAMES = [
   "prescribe_workout",
   "push_training_plan",
   "query_activities",
-  "recall_user_memory",
   "recommend_plan_flavour",
   "record_session_done",
   "refresh_provider_data",
@@ -2328,7 +2304,6 @@ export interface ToolParamsMap {
   "discover_routes": DiscoverRoutesParams;
   "estimate_lactate_thresholds": EstimateLactateThresholdsParams;
   "estimate_vo2max": EstimateVo2maxParams;
-  "export_dossier": ExportDossierParams;
   "export_intervals": ExportIntervalsParams;
   "export_latest_snapshot": ExportLatestSnapshotParams;
   "export_routes": ExportRoutesParams;
@@ -2372,7 +2347,6 @@ export interface ToolParamsMap {
   "prescribe_workout": PrescribeWorkoutParams;
   "push_training_plan": PushTrainingPlanParams;
   "query_activities": QueryActivitiesParams;
-  "recall_user_memory": RecallUserMemoryParams;
   "recommend_plan_flavour": RecommendPlanFlavourParams;
   "record_session_done": RecordSessionDoneParams;
   "refresh_provider_data": RefreshProviderDataParams;

@@ -33,11 +33,13 @@ use crate::read_subject::{platform_refusal, ReadSubject};
 use crate::reply_check;
 use crate::runtime::ToolRuntime;
 use crate::scopes::missing_scope;
+use crate::security::RuntimeTool;
 use crate::security::SecurityLabels;
 use crate::support_session;
 use crate::tool_access::CallerRole;
 use crate::turn_end::{self, HandoffSlot};
 use dispatch_record::DispatchRecord;
+use dravr_barrage::Stream;
 use dravr_cageux::config::intelligence::IntelligenceConfig;
 use dravr_tronc::mcp::tool::ToolCapabilities;
 use futures_util::future::Either;
@@ -68,6 +70,9 @@ use uuid::Uuid;
 mod access;
 /// Admin-only tool calls from outside Dravr's own surfaces, on the audit trail.
 mod admin_call_audit;
+mod agent_records;
+/// Binding B's write child, read for an agent-write call (carnet#1544 slice 4c).
+pub mod agent_write;
 /// The usage row of a tool call an outside client made (carnet#1543).
 mod delegated_read;
 /// Charging a dispatch to the athlete's tool budget and telling admins it ran.
@@ -458,14 +463,17 @@ impl UniversalExecutor {
 
     /// Pre-dispatch authorization refusals shared by every transport: the
     /// always-on tool-disable, per tenant and per user (S3, fail-closed on a
-    /// genuine lookup error). Returns `Some(refusal)`
+    /// genuine lookup error), then an agent-write call's package's write
+    /// child (carnet#1544 slice 4c). Returns `Some(refusal)`
     /// to block in-band (a refusal the LLM adapts to — NOT a security block that
     /// abandons the turn), or `None` to proceed to the Guardian budget check.
     async fn authorization_refusal(
         &self,
-        tool_name: &str,
+        tool: &dyn RuntimeTool,
+        (tool_name, args): (&str, &JsonValue),
         parties: Parties,
         provider_gate: ProviderGate<'_>,
+        ceiling: Option<&GrantCeiling>,
     ) -> Result<Option<UniversalResponse>, ProtocolError> {
         // Tool-disable (absorbed `enforce_tool_allowlist`): an admin's
         // explicit config for the tenant, or a per-user override above it,
@@ -482,6 +490,10 @@ impl UniversalExecutor {
             );
             return Ok(Some(refusal_response::tenant_disabled_response(tool_name)));
         }
+        let write = Box::pin(self.agent_write_refusal(tool, (tool_name, args), parties));
+        if let Some(refusal) = write.await {
+            return Ok(Some(refusal));
+        }
 
         // The data sources asked of are the reader's: a coach's read of their
         // athlete needs the athlete's connection, not the coach's.
@@ -495,7 +507,7 @@ impl UniversalExecutor {
         }
 
         // A consent grant whose day of rows is spent runs nothing more today.
-        Ok(self.row_budget_refusal(tool_name, parties).await)
+        Ok(self.row_budget_refusal(tool_name, parties, ceiling).await)
     }
 
     /// The `REQUIRES_PROVIDER` half of the pre-dispatch refusals.
@@ -693,6 +705,17 @@ impl UniversalExecutor {
             user_uuid,
             turn_token: resolved_turn_token,
         } = self.set_up_call(&request).await?;
+        // The one grant this call runs under: the token's own, or its live
+        // step-up child when only the child covers what the tool reads
+        // (carnet#1544 slice 4b). Every gate, budget and reader below asks it.
+        let call_ceiling = self.ceiling.as_ref().map(|ceiling| {
+            let streams: Vec<Stream> = self
+                .resources
+                .tool_registry()
+                .call_data(&request.tool_name, &request.parameters)
+                .map_or_default(|data| data.required_streams().collect());
+            ceiling.for_streams(&streams)
+        });
         // Captured before `request` is torn apart: the charge and the admin
         // event below are owed for every transport, and `protocol` is the only
         // thing that says which one this was.
@@ -731,7 +754,14 @@ impl UniversalExecutor {
         // Last, an /mcp or A2A call has no topic: a grant that read another
         // member has its free-text writes wait (carnet#1511 call 30).
         if let Some(refusal) = self
-            .call_refusal(tool.as_ref(), &tool_name, &args, user_uuid, is_admin)
+            .call_refusal(
+                tool.as_ref(),
+                &tool_name,
+                &args,
+                user_uuid,
+                is_admin,
+                call_ceiling.as_ref(),
+            )
             .await?
         {
             return Ok(refusal);
@@ -761,7 +791,13 @@ impl UniversalExecutor {
                 .filter(|s| !s.is_empty()),
         };
         if let Some(refusal) = self
-            .authorization_refusal(&tool_name, parties, provider_gate)
+            .authorization_refusal(
+                tool.as_ref(),
+                (&tool_name, &args),
+                parties,
+                provider_gate,
+                call_ceiling.as_ref(),
+            )
             .await?
         {
             return Ok(refusal);
@@ -843,26 +879,35 @@ impl UniversalExecutor {
         // body starts on the athlete's account (a backfill, a reconnect
         // notice) is the athlete's, and never posts into the coach's thread.
         let in_conversation = subject.is_none();
-        // An outside client never reaches a tool reading T2/T3 streams,
-        // consent or not (`tier_gate`, carnet#1544, carnet#1966).
+        // An outside client never reaches a tool reading T3 streams, consent
+        // or not (carnet#1966), nor T2 ones without a step-up grant opening
+        // them (`tier_gate`, carnet#1544 slice 4b).
+        let call_data = self.resources.tool_registry().call_data(&tool_name, &args);
+        let streams = call_data.map_or(&[][..], |data| data.streams());
         // The coach's read of the athlete, as every row derived from it
         // carries it (carnet#1511 calls 19, 23 and 27).
-        let (tiers, member_read) = self.coach_read(&tool_name, subject.as_ref());
-        let execute = tier_gate::gated(&tool_name, &tiers, async move {
+        let member_read = self.coach_read(&tool_name, subject.as_ref());
+        // Past the tier gate a single-use grant is spent before it reads.
+        let ceiling = call_ceiling.as_ref();
+        let on = agent_records::joined_streams(call_data.as_ref());
+        let claimed = self.single_use_claimed(&tool_name, parties, ceiling, async move {
             // What the call derives from here on is the athlete's (carnet#1174),
             // and so is every attribution what it serves owes (carnet#1464).
+            // The confirmed agent records join inside the member read: a
+            // training call that serves the athlete's wellness through them
+            // carries a wellness read, as one whose body read it does.
+            let read_and_join = async {
+                let response = tool.execute(&self.resources, &ctx, args).await;
+                Box::pin(agent_records::joined(&self.resources, &ctx, &on, response)).await
+            };
             match member_read {
                 Some((read, wellness_recorded)) => {
-                    subject::reading_member(
-                        read,
-                        &wellness_recorded,
-                        tool.execute(&self.resources, &ctx, args),
-                    )
-                    .await
+                    subject::reading_member(read, &wellness_recorded, read_and_join).await
                 }
-                None => tool.execute(&self.resources, &ctx, args).await,
+                None => read_and_join.await,
             }
         });
+        let execute = tier_gate::gated(&tool_name, streams, Box::pin(claimed));
         // A call that answers a chat turn under its real turn token may hand
         // its effect over, giving its destructive charge back when it wrote
         // nothing destructive (carnet#1702). A one-shot MCP or A2A call is its
@@ -921,8 +966,11 @@ impl UniversalExecutor {
         // Every reader below runs under the grant's ceiling, which counts
         // the rows they serve for its daily budgets.
         // Boxed for the reason the body above is.
-        let body =
-            Box::pin(self.levied(parties, ai_scope::under_grant(self.ceiling.clone(), body)));
+        let body = Box::pin(self.levied(
+            parties,
+            call_ceiling.as_ref(),
+            ai_scope::under_grant(call_ceiling.clone(), body),
+        ));
         // A call feeding a group chat reads nothing kept to Dravr's members
         // (carnet#1170).
         let group_chat = self.group_chat;
@@ -1072,11 +1120,10 @@ impl UniversalExecutor {
             if provenance.served_provider_data() {
                 reply_check::note_unchecked_reply(&mut universal);
             }
-            let declared = self.resources.tool_registry().tool_data(&tool_name);
             trust_labels::attach(
                 &mut universal,
                 &tool_name,
-                declared,
+                call_data.as_ref(),
                 &provenance.source_classes(),
             );
         }

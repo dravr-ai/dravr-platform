@@ -125,7 +125,7 @@ pub async fn dossier_coverage(
             user_id,
             ai_scope::readable_policy(),
             &ai_scope::admit_derived,
-            &ai_scope::admit_memory,
+            &ai_scope::admit_memory_by_stamp,
         )
         .await?;
     let coverage = CoverageMap::from_dossier(&dossier);

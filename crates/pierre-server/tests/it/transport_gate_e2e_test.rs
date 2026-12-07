@@ -9,7 +9,7 @@
 
 use crate::common;
 use crate::common::offline_provider_registry;
-use crate::tier_consent_test::allow_outside_memory;
+use crate::tier_consent_test::allow_memory_to_ai;
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
@@ -447,7 +447,7 @@ async fn the_profile_is_refused_externally_even_from_a_warm_cache() {
 // ── The REST routes, through the production HTTP app ─────────────────────
 
 /// A stored API key for `user_id`, and the full key to present.
-async fn api_key(resources: &Arc<ServerContext>, user_id: Uuid) -> String {
+pub(crate) async fn api_key(resources: &Arc<ServerContext>, user_id: Uuid) -> String {
     let data = ApiKeyManager::new().generate_api_key(false);
     let key = ApiKey {
         id: Uuid::new_v4().to_string(),
@@ -2045,7 +2045,8 @@ async fn an_a2a_turn_never_replays_a_row_an_in_app_turn_wrote() {
 
 /// The athlete's memory over REST is the agent's memory like the tool's, T3:
 /// an API key never reads it, `sensitive_t3` given or not (JF
-/// 2026-11-25, carnet#1966), and their own session reads it either way.
+/// 2026-11-25, carnet#1544, carnet#1966), and their own session reads it
+/// either way.
 #[tokio::test]
 async fn an_api_key_never_reads_the_memory_facts_even_under_sensitive_t3() {
     let resources = server_with_relay().await;
@@ -2077,7 +2078,7 @@ async fn an_api_key_never_reads_the_memory_facts_even_under_sensitive_t3() {
     assert_eq!(status, StatusCode::OK, "{own}");
     assert!(own.to_string().contains("morning runs"), "{own}");
 
-    allow_outside_memory(
+    allow_memory_to_ai(
         resources.agent.database.repositories(),
         rider.tenant.as_uuid(),
         rider.user_id,
@@ -2114,7 +2115,7 @@ async fn an_api_keys_agent_proposal_carries_no_memory_even_under_sensitive_t3() 
     .await
     .unwrap();
     assert_eq!(written, 1, "test setup bug: the goal fact is on file");
-    allow_outside_memory(
+    allow_memory_to_ai(
         resources.agent.database.repositories(),
         rider.tenant.as_uuid(),
         rider.user_id,
@@ -2160,7 +2161,7 @@ async fn an_api_keys_agent_proposal_carries_no_memory_even_under_sensitive_t3() 
 async fn facts_and_the_plan_derived_from_the_relay_are_withheld_and_the_rest_served() {
     let resources = server_with_relay().await;
     let rider = athlete_with_relay(&resources).await;
-    allow_outside_memory(
+    allow_memory_to_ai(
         resources.agent.database.repositories(),
         rider.tenant.as_uuid(),
         rider.user_id,
@@ -2293,7 +2294,7 @@ async fn facts_and_the_plan_derived_from_the_relay_are_withheld_and_the_rest_ser
 async fn a_turn_that_served_the_relay_stamps_what_its_tools_write() {
     let resources = server_with_relay().await;
     let rider = athlete_with_relay(&resources).await;
-    allow_outside_memory(
+    allow_memory_to_ai(
         resources.agent.database.repositories(),
         rider.tenant.as_uuid(),
         rider.user_id,
@@ -2478,11 +2479,111 @@ async fn a_thread_opened_from_a_relay_activity_is_withheld_whole_over_an_api_key
     assert!(own_list.to_string().contains(thread.as_str()), "{own_list}");
 }
 
+/// A thread opened from a relay activity stays withheld from an API key once
+/// its link is gone: the activity erased, or the view's link forgotten. The
+/// key's chat list neither names the threads nor counts them, and their
+/// messages are refused; the athlete's own app still lists both.
+#[tokio::test]
+async fn a_relay_activity_thread_stays_withheld_over_an_api_key_once_its_link_is_gone() {
+    let resources = server_with_relay().await;
+    let rider = athlete_with_relay(&resources).await;
+    let app = ProviderToolRouter::build_http_app(&resources);
+    let session = format!(
+        "Bearer {}",
+        common::generate_test_token(&resources, &rider.user).await
+    );
+    let key = api_key(&resources, rider.user_id).await;
+    let repos = &resources.common.repos;
+    repos
+        .activity_cache
+        .upsert_activities(rider.user_id, &rider.tenant, RELAY, &sessions())
+        .await
+        .unwrap();
+    let open = open_thread(&app, &session, "Open thread").await;
+    let erased = open_thread(&app, &session, "Garmin Hills").await;
+    let forgotten = open_thread(&app, &session, "Garmin Tempo").await;
+    for (activity, thread) in [("g1", &erased), ("g2", &forgotten)] {
+        let (status, linked) = send_json(
+            &app,
+            "PUT",
+            &format!("/api/me/activities/{RELAY}/{activity}/conversation"),
+            &session,
+            &serde_json::json!({ "conversation_id": thread }),
+        )
+        .await;
+        assert!(status.is_success(), "{linked}");
+    }
+
+    // The athlete erases the first activity, and the view forgets the
+    // second one's thread.
+    repos
+        .provider_data
+        .erase_provider_activities(rider.user_id, &rider.tenant, RELAY, &["g1"], &[RELAY])
+        .await
+        .unwrap();
+    let (status, unlinked) = send_json(
+        &app,
+        "PUT",
+        &format!("/api/me/activities/{RELAY}/g2/conversation"),
+        &session,
+        &serde_json::json!({ "conversation_id": null }),
+    )
+    .await;
+    assert!(status.is_success(), "{unlinked}");
+    for activity in ["g1", "g2"] {
+        assert_eq!(
+            repos
+                .activity_conversations
+                .get_activity_conversation(&rider.tenant, rider.user_id, RELAY, activity)
+                .await
+                .unwrap(),
+            None,
+            "premise: {activity} opens no thread any more"
+        );
+    }
+
+    let (status, external_list) = get(&app, "/api/chat/conversations", &key).await;
+    assert_eq!(status, StatusCode::OK, "{external_list}");
+    let ids: Vec<&str> = external_list["conversations"]
+        .as_array()
+        .map_or_default(|rows| rows.iter().filter_map(|c| c["id"].as_str()).collect());
+    assert!(ids.contains(&open.as_str()), "{external_list}");
+    assert!(
+        !ids.contains(&erased.as_str()),
+        "bug: erasing the activity listed its thread to an API key: {external_list}"
+    );
+    assert!(
+        !ids.contains(&forgotten.as_str()),
+        "bug: forgetting the link listed its thread to an API key: {external_list}"
+    );
+    assert_eq!(external_list["total"], 1, "{external_list}");
+    assert!(
+        !external_list.to_string().contains("Garmin"),
+        "{external_list}"
+    );
+    for thread in [&erased, &forgotten] {
+        let (status, refused) = get(
+            &app,
+            &format!("/api/chat/conversations/{thread}/messages"),
+            &key,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+        assert_eq!(refused["code"], "UnavailableOverTransport", "{refused}");
+    }
+    let (_, own_list) = get(&app, "/api/chat/conversations", &session).await;
+    assert!(
+        own_list.to_string().contains(erased.as_str())
+            && own_list.to_string().contains(forgotten.as_str()),
+        "{own_list}"
+    );
+}
+
 #[tokio::test]
 async fn stamped_rows_filling_the_first_page_still_leave_an_external_page_full() {
     let resources = server_with_relay().await;
     let rider = athlete_with_relay(&resources).await;
-    allow_outside_memory(
+    allow_memory_to_ai(
         resources.agent.database.repositories(),
         rider.tenant.as_uuid(),
         rider.user_id,

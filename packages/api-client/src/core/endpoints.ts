@@ -219,6 +219,8 @@ export const ENDPOINTS = {
     /** Give (PUT) or withdraw (DELETE) the consent to AI use of a provider's data */
     AI_CONSENT: (provider: string) => `/api/providers/${provider}/ai-consent`,
     TRANSFER_CONSENT: (provider: string) => `/api/providers/${provider}/transfer-consent`,
+    /** Read (GET) or answer (POST) the one-time question about the agent's tier consents */
+    AGENT_CONSENT_PROMPT: '/api/consents/agent-prompt',
     /**
      * WebSocket of a sign-in parked at a provider's robot check (ADR-034),
      * opened with the takeover token offered as a subprotocol, never in the
@@ -554,6 +556,14 @@ export const ENDPOINTS = {
     SEND: '/api/me/plan/send',
     /** The athlete's own plan thread, the Plan tab's Dravr tab: found or opened (`POST`) */
     THREAD: '/api/me/plan/thread',
+  },
+  // ==================== AGENT PROPOSALS ====================
+  /** What outside apps proposed for the athlete to review (carnet#1544); session only, an outside credential gets 403 */
+  AGENT_PROPOSALS: {
+    /** What outside apps proposed, in one state (`GET`, `?state=pending|confirmed|rejected&limit`) */
+    LIST: '/api/me/agent-proposals',
+    /** Decide pending records (`POST {ids, decision: confirm|reject}`) */
+    REVIEW: '/api/me/agent-proposals/review',
   },
   // ==================== HEALTH RECORDS ====================
   /** The athlete's own health records and lab reports (owl phase 5); session only, an outside credential gets 403 */

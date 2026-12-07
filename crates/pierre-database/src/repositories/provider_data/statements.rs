@@ -1,4 +1,4 @@
-// ABOUTME: The ordered DELETE statements every provider-data purge and retention expiry runs
+// ABOUTME: The ordered DELETE statements every provider-data purge and retention expiry runs, and the move of a replaced activity's rows
 // ABOUTME: One table per entry, children before the data sources they reference; both engines share them
 
 // SPDX-License-Identifier: MIT OR Apache-2.0
@@ -7,6 +7,9 @@
 //! The statements of [`super`]'s purges, as data: which table each deletes
 //! from and under which scope. See the parent module for what each purge
 //! owes and why the order matters.
+
+use crate::repositories::activity_cache::sql::CARRY_REPLACED_ROW_SQL;
+use crate::repositories::activity_streams::MOVE_REPLACED_ACTIVITY_STREAMS_SQL;
 
 /// One user's rows for one provider under one tenant, on a table whose ids
 /// are `TEXT` on both engines: `$1` user id, `$2` tenant id, `$3` provider.
@@ -86,7 +89,7 @@ macro_rules! provider_sources {
 /// them reference. A user's purge runs them first, then
 /// [`USER_ACTIVITY_ROWS_SQL`]; a wellness purge runs them alone, with the
 /// sync's cursors ([`USER_SYNC_CURSORS_SQL`]).
-pub(crate) const USER_WELLNESS_ROWS_SQL: [(&str, &str); 9] = [
+pub(crate) const USER_WELLNESS_ROWS_SQL: [(&str, &str); 10] = [
     (
         "data_point_series",
         concat!("DELETE FROM data_point_series WHERE ", user_sources!()),
@@ -120,6 +123,15 @@ pub(crate) const USER_WELLNESS_ROWS_SQL: [(&str, &str); 9] = [
     (
         "lab_documents",
         concat!("DELETE FROM lab_documents WHERE ", user_lab_documents!()),
+    ),
+    // The records outside clients proposed under an agent-write grant
+    // (carnet#1544), pending or decided: purged as provider `agent_write`.
+    // No data source files them, so the source-scoped purge never reaches
+    // them.
+    (
+        "agent_written_records",
+        "DELETE FROM agent_written_records WHERE CAST(user_id AS TEXT) = $1 \
+         AND tenant_id = $2 AND $3 = 'agent_write'",
     ),
     (
         "data_sources",
@@ -231,7 +243,22 @@ pub(crate) const USER_SOURCE_WELLNESS_ROWS_SQL: [(&str, &str); 9] = [
 /// after [`USER_WELLNESS_ROWS_SQL`], in order: `(table, statement)`, each
 /// binding `$1` user id, `$2` tenant id and `$3` provider. The sync state
 /// describing them, [`USER_SYNC_STATE_SQL`], goes after.
-pub(crate) const USER_ACTIVITY_ROWS_SQL: [(&str, &str); 9] = [
+///
+/// A route summary keeps no provider column, so it goes first, while the
+/// provider's cached rows still name the activities it was read from, and
+/// only when no other provider's cached row of the user holds the same id
+/// (the summary may be that activity's).
+pub(crate) const USER_ACTIVITY_ROWS_SQL: [(&str, &str); 10] = [
+    (
+        "route_summaries",
+        "DELETE FROM route_summaries WHERE CAST(user_id AS TEXT) = $1 \
+         AND CAST(tenant_id AS TEXT) = $2 \
+         AND activity_id IN (SELECT c.activity_id FROM cached_activities c \
+         WHERE c.user_id = $1 AND c.tenant_id = $2 AND c.provider = $3) \
+         AND NOT EXISTS (SELECT 1 FROM cached_activities o WHERE o.user_id = $1 \
+         AND o.tenant_id = $2 AND o.provider <> $3 \
+         AND o.activity_id = route_summaries.activity_id)",
+    ),
     (
         "cached_activities",
         concat!("DELETE FROM cached_activities WHERE ", user_rows!()),
@@ -404,6 +431,324 @@ pub(crate) const USER_EXPIRED_ROUTE_TRACK_SQL: (&str, &str) = (
     ),
 );
 
+/// [`user_rows!`] on the row a replacing activity already holds, aliased
+/// `k` inside a move's `NOT EXISTS`.
+macro_rules! held_rows {
+    () => {
+        "k.user_id = $1 AND k.tenant_id = $2 AND k.provider = $3"
+    };
+}
+
+/// [`held_rows!`] on a table whose ids are `uuid` on Postgres.
+macro_rules! held_rows_cast {
+    () => {
+        "CAST(k.user_id AS TEXT) = $1 AND CAST(k.tenant_id AS TEXT) = $2 AND k.provider = $3"
+    };
+}
+
+/// One user's rows under one tenant, whichever provider they name, on a
+/// table whose ids are `uuid` on Postgres: `$1` user id, `$2` tenant id. On
+/// `route_summaries`, which keeps no provider column (an activity id names
+/// its provider), `$3` is bound with every other statement's and read by
+/// none here.
+macro_rules! user_summary_rows {
+    () => {
+        "CAST(user_id AS TEXT) = $1 AND CAST(tenant_id AS TEXT) = $2"
+    };
+}
+
+/// A route summary keeps no provider column, so the activity id `$4` alone
+/// names whose summary it is. When another provider's cached row of the same
+/// user and tenant (`$1`, `$2`) holds that id string, the summary may be that
+/// activity's, and a statement of provider `$3` leaves it alone.
+macro_rules! summary_unclaimed {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM cached_activities c WHERE c.user_id = $1 \
+         AND c.tenant_id = $2 AND c.provider <> $3 AND c.activity_id = $4)"
+    };
+}
+
+/// The replacing activity's (`$5`) conversation link yields: the replaced
+/// one (`$4`) holds a link at least as old.
+macro_rules! yielding_link {
+    () => {
+        concat!(
+            user_rows!(),
+            " AND activity_id = $5 \
+             AND EXISTS (SELECT 1 FROM activity_conversations l WHERE \
+             l.user_id = $1 AND l.tenant_id = $2 AND l.provider = $3 \
+             AND l.activity_id = $4 AND l.created_at <= activity_conversations.created_at)"
+        )
+    };
+}
+
+/// What a replacing activity holds of its own that yields to the replaced
+/// activity's row, deleted before [`USER_REPLACED_ACTIVITY_MOVE_SQL`] runs so
+/// the replaced row moves in its place. Each binds `$1` user id, `$2` tenant
+/// id, `$3` provider, `$4` the replaced activity's id and `$5` the
+/// replacing one's.
+///
+/// The replacing id can hold a row before the move only when a projection
+/// stopped between caching the replacing row and moving (a failed move, a
+/// process that died), and something wrote under the replacing id before the
+/// retry. Those two tables are the athlete's, so a bare "the replacing id
+/// keeps its own" would let that window win:
+///
+/// - a route read that drew no line yields to a drawn one, as the route
+///   store's own writer ranks them (`activity_track::store_route_read`): a
+///   drawn track proves the miss lost it;
+/// - a conversation link yields to an older one: the thread the athlete
+///   opened first stays the one the activity opens. Only the link goes; the
+///   conversation is the athlete's and stays, its marks
+///   (`chat_conversations.first_party_only` and `opened_from_activity`)
+///   raised from the link first, in the same transaction
+///   (`activity_conversations::RAISE_ACTIVITY_LINK_MARKS_SQL`), so a link
+///   whose writer left no mark holds its thread once it is gone.
+pub(crate) const USER_REPLACED_ACTIVITY_YIELD_SQL: [(&str, &str); 2] = [
+    (
+        "activity_route_tracks",
+        concat!(
+            "DELETE FROM activity_route_tracks WHERE ",
+            user_rows!(),
+            " AND activity_id = $5 AND track_json IS NULL \
+             AND EXISTS (SELECT 1 FROM activity_route_tracks l WHERE \
+             l.user_id = $1 AND l.tenant_id = $2 AND l.provider = $3 \
+             AND l.activity_id = $4 AND l.track_json IS NOT NULL)"
+        ),
+    ),
+    (
+        "activity_conversations",
+        concat!(
+            "DELETE FROM activity_conversations WHERE ",
+            yielding_link!()
+        ),
+    ),
+];
+
+/// What the platform keeps beside an activity, re-filed under the activity
+/// that replaced it: `(table, statement)`, each binding `$1` user id, `$2`
+/// tenant id, `$3` provider, `$4` the replaced activity's id and `$5` the
+/// replacing one's (`ProviderDataRepository::move_replaced_activities`).
+///
+/// A row moves only when the replacing activity holds none of its own in
+/// that table, which it keeps, once the rows of its own that yield went
+/// ([`USER_REPLACED_ACTIVITY_YIELD_SQL`]);
+/// [`USER_REPLACED_ACTIVITY_LEFTOVER_SQL`] then deletes what stayed under the
+/// replaced id. A route summary another provider's activity may own (the
+/// table keeps no provider column) neither moves nor goes. The cached row itself is not
+/// moved: the replacing record's projection wrote its own, which takes the
+/// replaced row's place and stored detail ([`CARRY_REPLACED_ROW_SQL`]), and
+/// the activity store retracts the replaced row, releasing its gear to the
+/// replacing copy (`gear_release::release_activity_gear`). A personal best
+/// is one row per distance naming the run that set it, so its pointer moves
+/// whatever else the replacing run holds.
+pub(crate) const USER_REPLACED_ACTIVITY_MOVE_SQL: [(&str, &str); 8] = [
+    ("cached_activities", CARRY_REPLACED_ROW_SQL),
+    ("activity_streams", MOVE_REPLACED_ACTIVITY_STREAMS_SQL),
+    (
+        "activity_route_tracks",
+        concat!(
+            "UPDATE activity_route_tracks SET activity_id = $5 WHERE ",
+            user_rows!(),
+            " AND activity_id = $4 AND NOT EXISTS (SELECT 1 FROM activity_route_tracks k WHERE ",
+            held_rows!(),
+            " AND k.activity_id = $5)"
+        ),
+    ),
+    (
+        "pushed_activity_files",
+        concat!(
+            "UPDATE pushed_activity_files SET activity_id = $5 WHERE ",
+            user_rows!(),
+            " AND activity_id = $4 AND NOT EXISTS (SELECT 1 FROM pushed_activity_files k WHERE ",
+            held_rows!(),
+            " AND k.activity_id = $5)"
+        ),
+    ),
+    (
+        "activity_conversations",
+        concat!(
+            "UPDATE activity_conversations SET activity_id = $5 WHERE ",
+            user_rows!(),
+            " AND activity_id = $4 AND NOT EXISTS (SELECT 1 FROM activity_conversations k WHERE ",
+            held_rows!(),
+            " AND k.activity_id = $5)"
+        ),
+    ),
+    (
+        "personal_best_efforts",
+        concat!(
+            "UPDATE personal_best_efforts SET activity_id = $5 WHERE ",
+            user_rows_cast!(),
+            " AND activity_id = $4"
+        ),
+    ),
+    (
+        "best_effort_scans",
+        concat!(
+            "UPDATE best_effort_scans SET activity_id = $5 WHERE ",
+            user_rows_cast!(),
+            " AND activity_id = $4 AND NOT EXISTS (SELECT 1 FROM best_effort_scans k WHERE ",
+            held_rows_cast!(),
+            " AND k.activity_id = $5)"
+        ),
+    ),
+    (
+        "route_summaries",
+        concat!(
+            "UPDATE route_summaries SET activity_id = $5 WHERE ",
+            user_summary_rows!(),
+            " AND activity_id = $4 AND NOT EXISTS (SELECT 1 FROM route_summaries k WHERE \
+             CAST(k.user_id AS TEXT) = $1 AND CAST(k.tenant_id AS TEXT) = $2 \
+             AND k.activity_id = $5) AND ",
+            summary_unclaimed!()
+        ),
+    ),
+];
+
+/// What stayed under a replaced activity's id once
+/// [`USER_REPLACED_ACTIVITY_MOVE_SQL`] ran, deleted: the replacing activity
+/// held its own row in that table. Each binds `$1` user id, `$2` tenant id,
+/// `$3` provider and `$4` the activity's id. A conversation's link goes,
+/// never the conversation, which is the athlete's and keeps its marks
+/// (`chat_conversations.first_party_only` and `opened_from_activity`), raised
+/// from the link before it goes, in the same transaction
+/// (`activity_conversations::RAISE_ACTIVITY_LINK_MARKS_SQL`), so neither a
+/// replaced nor an erased activity opens its thread to external readers or
+/// to personal-thread adoption, even when the link's writer left no mark. An
+/// erased activity's rows go through the same statements
+/// (`ProviderDataRepository::erase_provider_activities`).
+pub(crate) const USER_REPLACED_ACTIVITY_LEFTOVER_SQL: [(&str, &str); 6] = [
+    (
+        "activity_streams",
+        concat!(
+            "DELETE FROM activity_streams WHERE ",
+            user_rows_cast!(),
+            " AND activity_id = $4"
+        ),
+    ),
+    (
+        "activity_route_tracks",
+        concat!(
+            "DELETE FROM activity_route_tracks WHERE ",
+            user_rows!(),
+            " AND activity_id = $4"
+        ),
+    ),
+    (
+        "pushed_activity_files",
+        concat!(
+            "DELETE FROM pushed_activity_files WHERE ",
+            user_rows!(),
+            " AND activity_id = $4"
+        ),
+    ),
+    (
+        "activity_conversations",
+        concat!(
+            "DELETE FROM activity_conversations WHERE ",
+            user_rows!(),
+            " AND activity_id = $4"
+        ),
+    ),
+    (
+        "best_effort_scans",
+        concat!(
+            "DELETE FROM best_effort_scans WHERE ",
+            user_rows_cast!(),
+            " AND activity_id = $4"
+        ),
+    ),
+    (
+        "route_summaries",
+        concat!(
+            "DELETE FROM route_summaries WHERE ",
+            user_summary_rows!(),
+            " AND activity_id = $4 AND ",
+            summary_unclaimed!()
+        ),
+    ),
+];
+
+/// The run `$3` stands under no other key than the erased one (`$4`): no
+/// other cached row of the user (`$1`) in the tenant (`$2`) holds its id. A
+/// mirror's copy, the grant's and the athlete's imported export of the same
+/// service share the id, so erasing one copy leaves what the run set while
+/// another is served.
+macro_rules! run_unserved_elsewhere {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM cached_activities c WHERE c.user_id = $1 \
+         AND c.tenant_id = $2 AND c.provider <> $4 AND c.activity_id = $3)"
+    };
+}
+
+/// What an erased activity's run set, deleted: `(table, statement)`, each
+/// binding `$1` user id, `$2` tenant id, `$3` the erased activity's id, `$4`
+/// the key it was erased under and `$5` one of the keys the run's service
+/// records it under. A best it set stops being served, unless another copy
+/// of the run is still served (`run_unserved_elsewhere!`);
+/// [`USER_BEST_EFFORTS_REMEASURE_SQL`] then lets the athlete's other runs set
+/// it again.
+///
+/// Run once per key of the erased copy's service: the grant's copy, its
+/// mirror's and the imported export's each record the run under their own
+/// key (`strava`, `strava_archive`), and the copy erased last is not always
+/// the one whose key the best names. Never another service's key: a run of
+/// another service may carry the same id string, and its best is its own.
+pub(crate) const USER_ERASED_ACTIVITY_BEST_SQL: [(&str, &str); 2] = [
+    (
+        "personal_best_efforts",
+        concat!(
+            "DELETE FROM personal_best_efforts WHERE ",
+            user_summary_rows!(),
+            " AND activity_id = $3 AND provider = $5 AND ",
+            run_unserved_elsewhere!()
+        ),
+    ),
+    (
+        "best_effort_scans",
+        concat!(
+            "DELETE FROM best_effort_scans WHERE ",
+            user_summary_rows!(),
+            " AND activity_id = $3 AND provider = $5 AND ",
+            run_unserved_elsewhere!()
+        ),
+    ),
+];
+
+/// An erased activity's cached row, deleted in the erasure's transaction
+/// before what is kept beside it, so the row and its kept rows go together
+/// or not at all. Binds `$1` user id, `$2` tenant id, `$3` provider and `$4`
+/// the activity's id, as [`USER_REPLACED_ACTIVITY_LEFTOVER_SQL`] does.
+pub(crate) const USER_ERASED_CACHED_ROW_SQL: (&str, &str) = (
+    "cached_activities",
+    concat!(
+        "DELETE FROM cached_activities WHERE ",
+        user_rows!(),
+        " AND activity_id = $4"
+    ),
+);
+
+/// Every run of one user under one tenant measured again, run when an erased
+/// activity held one of their personal bests: the next best at that distance
+/// is one of their other runs, and each was recorded scanned, so nothing
+/// would measure it again. Their scans go, and the walk of each provider's
+/// history starts over, measuring every run silently, as a first walk does:
+/// until it completes nothing is announced. Each binds `$1` user id and `$2`
+/// tenant id; a best is per user and tenant, whichever provider's run set it.
+pub(crate) const USER_BEST_EFFORTS_REMEASURE_SQL: [(&str, &str); 2] = [
+    (
+        "best_effort_scans",
+        "DELETE FROM best_effort_scans WHERE CAST(user_id AS TEXT) = $1 \
+         AND CAST(tenant_id AS TEXT) = $2",
+    ),
+    (
+        "personal_best_seeds",
+        "DELETE FROM personal_best_seeds WHERE CAST(user_id AS TEXT) = $1 \
+         AND CAST(tenant_id AS TEXT) = $2",
+    ),
+];
+
 /// A user's wellness copies of a provider held past its retention, in order:
 /// `(table, statement)`, each binding `$1` user id, `$2` tenant id, `$3`
 /// provider and `$4` the cutoff instant.
@@ -507,7 +852,7 @@ pub(crate) const PURGE_REASONS_SINCE_SQL: &str = "SELECT reason FROM provider_da
 /// provider's terms can require across the whole platform (WHOOP API Terms
 /// §7), and are reachable only from the super-admin route that audits the
 /// call. No tenant- or user-facing path may run them.
-pub(crate) const PROVIDER_PURGE_SQL: [(&str, &str); 23] = [
+pub(crate) const PROVIDER_PURGE_SQL: [(&str, &str); 25] = [
     (
         "data_point_series",
         concat!("DELETE FROM data_point_series WHERE ", provider_sources!()),
@@ -543,8 +888,23 @@ pub(crate) const PROVIDER_PURGE_SQL: [(&str, &str); 23] = [
         "DELETE FROM lab_documents WHERE $1 = 'lab_document'",
     ),
     (
+        "agent_written_records",
+        "DELETE FROM agent_written_records WHERE $1 = 'agent_write'",
+    ),
+    (
         "data_sources",
         concat!("DELETE FROM data_sources WHERE ", provider_rows!()),
+    ),
+    (
+        "route_summaries",
+        "DELETE FROM route_summaries WHERE EXISTS (SELECT 1 FROM cached_activities c \
+         WHERE c.provider = $1 AND c.user_id = CAST(route_summaries.user_id AS TEXT) \
+         AND c.tenant_id = CAST(route_summaries.tenant_id AS TEXT) \
+         AND c.activity_id = route_summaries.activity_id) \
+         AND NOT EXISTS (SELECT 1 FROM cached_activities o WHERE o.provider <> $1 \
+         AND o.user_id = CAST(route_summaries.user_id AS TEXT) \
+         AND o.tenant_id = CAST(route_summaries.tenant_id AS TEXT) \
+         AND o.activity_id = route_summaries.activity_id)",
     ),
     (
         "cached_activities",
@@ -627,7 +987,21 @@ pub(crate) const PROVIDER_PURGE_SQL: [(&str, &str); 23] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repositories::agent_written_records::AGENT_WRITE_PROVIDER;
     use crate::repositories::health_records::{LAB_DOCUMENT_PROVIDER, LAB_DOCUMENT_SOURCE_MARKER};
+
+    #[test]
+    fn the_agent_write_purges_name_the_agent_write_provider() {
+        let provider = format!("'{AGENT_WRITE_PROVIDER}'");
+        for set in [&USER_WELLNESS_ROWS_SQL[..], &PROVIDER_PURGE_SQL[..]] {
+            let statement = set
+                .iter()
+                .find(|(table, _)| *table == "agent_written_records")
+                .map(|(_, statement)| *statement)
+                .expect("bug: a purge leaves the agent_written_records rows");
+            assert!(statement.contains(&provider), "bug: {statement}");
+        }
+    }
 
     #[test]
     fn the_purge_statements_name_the_lab_document_provider_and_source() {

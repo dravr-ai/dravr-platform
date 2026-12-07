@@ -15,8 +15,10 @@
 //! lists and dispatches as the user. The two session tools are the one
 //! exception: they run as the admin, so the session can always be ended.
 
+use dravr_barrage::Tier;
 use dravr_tronc::mcp::tool::ToolContext;
 use pierre_auth::oauth2_server::grant_ceiling::GrantCeiling;
+use pierre_auth::oauth2_server::host_profile;
 use pierre_core::errors::AppResult;
 use pierre_core::permissions::impersonation::CallerCredential;
 use pierre_core::permissions::scopes::OAuthScope;
@@ -43,6 +45,19 @@ pub(super) fn credential() -> Option<CallerCredential> {
 /// HTTP request.
 pub(super) fn ceiling() -> Option<GrantCeiling> {
     rate_limiting::request_ceiling()
+}
+
+/// [`ceiling`] for the call `ctx` serves, with the Host Profile tier its own
+/// request declares: a step-up child's T2 opens only while each call's claim
+/// still says T2 (owl §6.1, the stricter carrier wins).
+pub(super) fn call_ceiling(ctx: &ToolContext) -> Option<GrantCeiling> {
+    ceiling().map(|ceiling| ceiling.with_request_host_tier(request_host_tier(ctx)))
+}
+
+/// The tier `ctx`'s request declares in its Host Profile client extension
+/// ([`host_profile::request_host_tier`]); `None` when it declares none.
+fn request_host_tier(ctx: &ToolContext) -> Option<Tier> {
+    host_profile::request_host_tier(ctx.client_capabilities.as_ref()?)
 }
 
 /// The support session live for the admin `ctx` names on the credential
@@ -96,4 +111,44 @@ pub(super) fn as_user(ctx: &ToolContext, live: &LiveSupport) -> ToolContext {
         .map(|scope| scope.as_str().to_owned())
         .collect();
     user
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn declaring(capabilities: serde_json::Value) -> ToolContext {
+        ToolContext::default().with_client_capabilities(capabilities)
+    }
+
+    #[test]
+    fn a_requests_host_profile_claim_is_read_and_anything_else_opens_nothing() {
+        let claim = |value| json!({"extensions": {host_profile::HOST_PROFILE_EXTENSION: value}});
+        assert_eq!(
+            request_host_tier(&declaring(claim(json!({"tier_max": "t2", "version": 1})))),
+            Some(Tier::T2),
+            "bug: a T2 claim was not read"
+        );
+        assert_eq!(
+            request_host_tier(&declaring(claim(json!({"tier_max": "t3"})))),
+            None,
+            "bug: a T3 claim read as a tier"
+        );
+        assert_eq!(
+            request_host_tier(&declaring(claim(json!({})))),
+            None,
+            "bug: a claim with no tier read as one"
+        );
+        assert_eq!(
+            request_host_tier(&declaring(json!({}))),
+            None,
+            "bug: no claim read as one"
+        );
+        assert_eq!(
+            request_host_tier(&ToolContext::default()),
+            None,
+            "bug: a request declaring no capabilities read as a claim"
+        );
+    }
 }

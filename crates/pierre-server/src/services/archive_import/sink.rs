@@ -19,7 +19,10 @@
 //!    version barrage decoded them to — before the row they belong to, so a
 //!    cached archive activity is never read without its samples;
 //! 2. the records' activities into the activity cache under the source key
-//!    (`strava_archive`, `whoop_archive`, ...), which no provider sync prunes;
+//!    (`strava_archive`, `whoop_archive`, ...), which no provider sync prunes,
+//!    and, for a record that replaces one stored under another id, what was
+//!    kept beside the replaced one re-filed under it
+//!    ([`move_replaced_rows`]);
 //! 3. the best efforts each run with samples sets, recorded without an
 //!    announcement (an import is history, not news);
 //! 4. the gear the export named for each run, walk or hike, attributed in the
@@ -56,7 +59,8 @@ use pierre_core::models::{Activity, DataSource, DeviceType, TenantId};
 use pierre_database::repositories::{ActivityStreamsWrite, PurgeReason, StreamOrigin};
 use pierre_database::RepositoryRegistry;
 use pierre_services::activity_cache_sink::{
-    project_cached_activities, projection_error, retract_activities, scope_ids, LiveCacheSink,
+    erase_activities, move_replaced_rows, project_cached_activities, projection_error,
+    retract_activities, scope_ids, LiveCacheSink,
 };
 use pierre_services::wellness_projection::{self, WellnessFiling, WellnessModes};
 use pierre_services::wellness_store::WellnessWriteMode;
@@ -155,6 +159,10 @@ impl ProjectionSink for CachedActivitiesSink {
         let activities: Vec<Activity> = rows.iter().map(|row| row.activity.clone()).collect();
         project_cached_activities(repos, tenant_id, user_id, source, &activities, synced_at)
             .await?;
+        // A record that replaces one stored under another id (a re-import, the
+        // Apple re-key) takes what was kept beside it before the store
+        // retracts the replaced one.
+        move_replaced_rows(repos, tenant_id, user_id, source, rows).await?;
         // Best efforts are measured where the health sync is built in, as
         // the seed of a connected athlete's are.
         #[cfg(feature = "health-sync")]
@@ -270,6 +278,14 @@ impl ProjectionSink for CachedActivitiesSink {
                     .map_err(|e| projection_error(&e))?;
                 info!(%user_id, source = key, removed = purge.total(), samples, "imported history retracted");
             }
+            // The athlete deleted them: each one's cached row and what is
+            // kept beside it go in one transaction, after its gear, so a
+            // failure leaves the activity whole for the retried step.
+            Some(activity_ids) if reason == RetractReason::Erased => {
+                erase_activities(repos, tenant_id, user_id, source, activity_ids).await?;
+            }
+            // A gear release that fails stops the retraction before anything
+            // goes, so the retried step finds each whole.
             Some(activity_ids) => {
                 retract_activities(repos, scope, source, activity_ids, reason).await?;
             }

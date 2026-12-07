@@ -468,13 +468,8 @@ pub(super) async fn get_conversation(
     refuse_foreign_thread(&auth, &conv)?;
     // A thread opened from a first-party-only activity is about it
     // throughout (carnet#769).
-    derived_content::refuse_withheld_thread(
-        resources.as_ref(),
-        &tenant_id,
-        auth.user_id,
-        &conversation_id,
-    )
-    .await?;
+    derived_content::refuse_withheld_thread(resources.as_ref(), &tenant_id, &conversation_id)
+        .await?;
 
     let response = conversation_response(&resources, conv).await;
 

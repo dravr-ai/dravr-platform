@@ -13,6 +13,7 @@ import type {
   AccessFeedCredential,
   AccessFeedTransport,
   OAuthGrant,
+  OAuthGrantStepUp,
 } from '@pierre/shared-types';
 
 /** Build `useAccessFeed` over one client's access feed API. */
@@ -44,9 +45,11 @@ export function createConnectedAppsHook(oauthApi: Pick<OAuthApi, 'listConnectedA
 /**
  * Build `useRevokeConnectedApps` over one client's OAuth API: revoke every
  * grant id it is given (a client may hold one grant per scope), then reread
- * the Connected-apps list and the access feed. It rereads them after a
- * failure too, since a revoke that failed part-way still revoked something.
- * Callers pass their own `onSuccess` / `onError` to `mutate`.
+ * the Connected-apps list, the access feed and the standing policies (a
+ * revoke also ends the athlete's policies for the client, carnet#1544). It
+ * rereads them after a failure too, since a revoke that failed part-way
+ * still revoked something. Callers pass their own `onSuccess` / `onError` to
+ * `mutate`.
  */
 export function createRevokeConnectedAppsHook(oauthApi: Pick<OAuthApi, 'revokeConnectedApp'>) {
   return function useRevokeConnectedApps() {
@@ -59,6 +62,9 @@ export function createRevokeConnectedAppsHook(oauthApi: Pick<OAuthApi, 'revokeCo
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: QUERY_KEYS.oauth.connectedApps() }),
           queryClient.invalidateQueries({ queryKey: QUERY_KEYS.accessFeed.feed() }),
+          queryClient.invalidateQueries({ queryKey: QUERY_KEYS.oauth.standingPolicies() }),
+          // The revoke writes the receipt the consent history shows.
+          queryClient.invalidateQueries({ queryKey: QUERY_KEYS.oauth.allGrantReceipts() }),
         ]);
       },
     });
@@ -83,6 +89,11 @@ export interface AccessFeedAppGroup {
    * Empty when the app is not a Connected app, or no grant of it is left.
    */
   revokeGrantIds: string[];
+  /**
+   * The Connected app's live one-off look at health records (a step-up child), shown with what it
+   * reads and on what the app's word stands; null for any other group.
+   */
+  stepUp: OAuthGrantStepUp | null;
 }
 
 /**
@@ -115,6 +126,7 @@ export function groupAccessFeedApps(
         transport: read.transport,
         reads: [read],
         revokeGrantIds: [],
+        stepUp: null,
       });
       continue;
     }
@@ -128,6 +140,8 @@ export function groupAccessFeedApps(
       transport: read.transport,
       reads: [read],
       revokeGrantIds: read.credential === 'oauth_grant' ? clientGrants.map((grant) => grant.id) : [],
+      stepUp:
+        read.credential === 'oauth_grant' ? (clientGrants.find((grant) => grant.step_up)?.step_up ?? null) : null,
     });
   }
   return [...groups.values()];

@@ -167,6 +167,11 @@ pub(crate) mod stored_copy;
 #[cfg(feature = "tools-data")]
 pub mod stored_data;
 
+/// `propose_health_records` — binding B's write tool: an outside app proposes
+/// records for the athlete's review (`tools-data` feature).
+#[cfg(feature = "tools-data")]
+pub mod agent_write;
+
 /// `get_health_records` — the athlete's lab results, clinical records, glucose and
 /// cycle tracking, each row by its own tier (`tools-data` feature).
 #[cfg(feature = "tools-data")]

@@ -49,7 +49,10 @@
 
 use pierre_auth::oauth2_server::authorization_details::{review_digest, ResolvedDetails};
 use pierre_auth::oauth2_server::client_registration::redirects_to_loopback;
-use pierre_contremaitre::consent_strings::CONSENT_SCREEN_KEYS;
+use pierre_contremaitre::consent_strings::{
+    health_field_keys, AGENT_WRITE_SCREEN_KEYS, CONSENT_SCREEN_KEYS, STEP_UP_SCREEN_KEYS,
+    STREAM_LABEL_PREFIX,
+};
 use pierre_contremaitre::MessagingStringsRegistry;
 use pierre_core::models::OAuthClientGrant;
 use pierre_core::permissions::scopes::OAuthScope;
@@ -73,6 +76,59 @@ const DIGESTED_ACCOUNT: &str = "athlete@example.invalid";
 /// the two it is changes what the screen discloses.
 const DIGESTED_LOOPBACK_REDIRECT: &str = "http://127.0.0.1/callback";
 const DIGESTED_REDIRECT: &str = "https://client.invalid/callback";
+
+/// The text version the screen for `details` is digested under.
+///
+/// Given the consent `version`: that version, and for a step-up request
+/// ([`Preset::requires_step_up`](pierre_auth::oauth2_server::authorization_details::Preset::requires_step_up))
+/// the step-up screen's own lines besides ([`STEP_UP_SCREEN_KEYS`]), which
+/// only that screen shows. So a step-up wording change is a new review digest
+/// for the step-up alone, and asks no ordinary grant again.
+pub(super) fn screen_version(
+    version: &str,
+    text: &ConsentText<'_>,
+    details: Option<&ResolvedDetails>,
+) -> String {
+    if !details.is_some_and(|details| details.preset().requires_step_up()) {
+        return version.to_owned();
+    }
+    let mut digest = Sha256::new();
+    digest.update(version.as_bytes());
+    for key in STEP_UP_SCREEN_KEYS {
+        digest.update(b"\n");
+        digest.update(key.as_bytes());
+        digest.update(b"=");
+        digest.update(text.line(key).as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
+/// The text version an agent-write section is approved under: the screen's
+/// `version` with every line the section can show
+/// ([`AGENT_WRITE_SCREEN_KEYS`], the stream labels and every field's label),
+/// so a change to any of them is a section nobody approved.
+/// `agent_write_review_digest` binds it to the detail.
+pub(super) fn write_screen_version(version: &str, text: &ConsentText<'_>) -> String {
+    let mut digest = Sha256::new();
+    digest.update(version.as_bytes());
+    digest.update(b"\nagent-write");
+    let labels = STEP_UP_SCREEN_KEYS
+        .iter()
+        .filter(|key| key.starts_with(STREAM_LABEL_PREFIX));
+    let fields = health_field_keys();
+    let keys = AGENT_WRITE_SCREEN_KEYS
+        .iter()
+        .chain(labels)
+        .copied()
+        .chain(fields.iter().map(String::as_str));
+    for key in keys {
+        digest.update(b"\n");
+        digest.update(key.as_bytes());
+        digest.update(b"=");
+        digest.update(text.line(key).as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
 
 /// Who the consent screen is shown for, as far as it changes what the screen
 /// discloses.
@@ -112,7 +168,7 @@ fn digested_page(template: &str, text: &ConsentText<'_>, subject: ConsentSubject
     let scope = OAuthScope::advertised_as_str().join(" ");
     OAuth2Routes::consent_html_from(
         template,
-        ConsentHtmlParams {
+        &ConsentHtmlParams {
             client_id: subject.client_id,
             redirect_uri,
             response_type: "code",
@@ -121,6 +177,7 @@ fn digested_page(template: &str, text: &ConsentText<'_>, subject: ConsentSubject
             code_challenge: "",
             code_challenge_method: "",
             resource: "",
+            dpop_jkt: "",
             request_uri: "",
             csrf_token: "",
             client_label: DIGESTED_CLIENT_LABEL,
@@ -225,6 +282,63 @@ mod tests {
         assert!(
             missing.is_empty(),
             "bug: add these keys to CONSENT_SCREEN_KEYS: {missing:?}"
+        );
+    }
+
+    /// The step-up screen's lines are its own review digest's: a key added
+    /// under `oauth.stepUp.` and left out of its list would change the
+    /// step-up screen without changing what its approval is bound to.
+    #[test]
+    fn every_step_up_key_in_the_catalogue_is_in_the_step_up_digest() {
+        let registry = MessagingStringsRegistry::new();
+        let mut missing: Vec<String> = registry
+            .list()
+            .into_iter()
+            .map(|(key, _, _)| key)
+            .filter(|key| key.starts_with("oauth.stepUp."))
+            .filter(|key| !STEP_UP_SCREEN_KEYS.contains(&key.as_str()))
+            // A stream label only the agent-write section shows is its
+            // digest's.
+            .filter(|key| !AGENT_WRITE_SCREEN_KEYS.contains(&key.as_str()))
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "bug: add these keys to STEP_UP_SCREEN_KEYS: {missing:?}"
+        );
+        assert!(
+            STEP_UP_SCREEN_KEYS
+                .iter()
+                .all(|key| !CONSENT_SCREEN_KEYS.contains(key)),
+            "bug: a step-up line is in the plain screen's version"
+        );
+    }
+
+    /// The agent-write section's lines are its own review digest's: a key
+    /// added under `oauth.agentWrite.` and left out of its list would change
+    /// the section without changing what its approval is bound to.
+    #[test]
+    fn every_agent_write_key_in_the_catalogue_is_in_the_write_digest() {
+        let registry = MessagingStringsRegistry::new();
+        let mut missing: Vec<String> = registry
+            .list()
+            .into_iter()
+            .map(|(key, _, _)| key)
+            .filter(|key| key.starts_with("oauth.agentWrite."))
+            .filter(|key| !AGENT_WRITE_SCREEN_KEYS.contains(&key.as_str()))
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "bug: add these keys to AGENT_WRITE_SCREEN_KEYS: {missing:?}"
+        );
+        assert!(
+            AGENT_WRITE_SCREEN_KEYS
+                .iter()
+                .all(|key| !CONSENT_SCREEN_KEYS.contains(key) && !STEP_UP_SCREEN_KEYS.contains(key)),
+            "bug: an agent-write line is in another screen's version"
         );
     }
 
@@ -785,6 +899,57 @@ mod tests {
                 subject
             ),
             "bug: a plain grant's digest is its text version"
+        );
+    }
+
+    /// The step-up screen's singular lifetimes and its express line, and the
+    /// hosted sign-in's step-up reason, are read on no plain screen: wording
+    /// them leaves the plain text version, and with it every remembered
+    /// grant, as it was. The step-up's own digest covers its lines.
+    #[test]
+    fn the_step_up_screens_own_lines_ask_no_remembered_grant_again() {
+        use pierre_auth::oauth2_server::authorization_details::{preset_defaults, Preset};
+        use pierre_contremaitre::consent_strings::{
+            KEY_SIGN_IN_STEP_UP_REASON, KEY_STEP_UP_EXPRESS, KEY_STEP_UP_LASTS_DAY,
+            KEY_STEP_UP_LASTS_HOUR,
+        };
+        const NEW_LINES: [&str; 4] = [
+            KEY_STEP_UP_LASTS_HOUR,
+            KEY_STEP_UP_LASTS_DAY,
+            KEY_STEP_UP_EXPRESS,
+            KEY_SIGN_IN_STEP_UP_REASON,
+        ];
+        let subject = claude(&SOURCES);
+        let source = "https://mcp.example.test/mcp";
+        let training = preset_defaults(Preset::TrainingCoach, source);
+        let one_off = preset_defaults(Preset::OneOffQuestion, source);
+
+        let unworded = MessagingStringsRegistry::new();
+        for key in NEW_LINES {
+            unworded.update(key, "en", String::new(), String::new());
+        }
+        let before = version(&unworded, "en");
+        let remembered = grant(review_digest(&before, Some(&training)).ok(), Some("en"));
+        let step_up_before =
+            screen_version(&before, &ConsentText::new(&unworded, "en"), Some(&one_off));
+
+        let worded = MessagingStringsRegistry::new();
+        for key in NEW_LINES {
+            worded.update(key, "en", format!("{key} {{0}}"), "worded".to_owned());
+        }
+        assert_eq!(
+            version(&worded, "en"),
+            before,
+            "bug: a step-up line changed the plain screen's version"
+        );
+        assert!(
+            approved_under_current_text(&worded, &remembered, Some(&training), subject),
+            "bug: wording the step-up's lines asked a remembered grant again"
+        );
+        assert_ne!(
+            screen_version(&before, &ConsentText::new(&worded, "en"), Some(&one_off)),
+            step_up_before,
+            "bug: the step-up's digest does not cover its own lines"
         );
     }
 }

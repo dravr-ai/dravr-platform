@@ -24,13 +24,16 @@
 //! carry something named, so the merged record's id, source and time never
 //! belong to a source that recorded only what the grant leaves out.
 
+use dravr_barrage::Stream;
 use dravr_tronc::dates::Timestamp;
 use pierre_core::models::{
     StoredDailyActivity, StoredHealthMetrics, StoredRecoveryMetrics, StoredSleepSession,
 };
 use pierre_services::stored_health::{self, RowProjection};
 use pierre_tools_core::ToolResult;
-use serde_json::json;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Map, Value};
 
 use super::{wellness_data, GrantNamed};
 use crate::context::scoped_read_subject;
@@ -260,6 +263,302 @@ pub(crate) fn readable_wellness<T: GrantedOnly>() -> RowProjection<T> {
     } else {
         |row: T| row.granted_only(false)
     }
+}
+
+/// A confirmed agent record's fields, as the in-flight read may show them
+/// beside a tool's result.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ReadableAgentRow {
+    /// The row's fields this read shows.
+    pub(crate) row: Value,
+    /// Whether the row is the athlete's wellness, so a coach's read of it
+    /// goes on their record (carnet#1445).
+    pub(crate) wellness: bool,
+}
+
+/// A barrage field of an agent record's row, beside the field of the stored
+/// record its stream's native reader returns that holds the same measure
+/// (or, with no field of its own there, the closest one of the same entry):
+/// the [`GrantedOnly`] cut of that stored field decides the barrage one.
+type Correspondence = &'static [(&'static str, &'static str)];
+
+/// owl's `sleep.summary` against [`StoredSleepSession`]. Its breathing rate
+/// and skin temperature have no stored field, so no coach's read keeps them.
+/// Its `score` is paired with nothing: it carries a score of any `scheme`
+/// (a stress score as much as a sleep one), as `recovery.daily.summary`'s
+/// `scores` do ([`NO_FIELDS`]), so no coach's read keeps it.
+const SLEEP_FIELDS: Correspondence = &[
+    ("total_sleep_s", "total_sleep_seconds"),
+    ("time_in_bed_s", "total_sleep_seconds"),
+    ("deep_s", "deep_sleep_seconds"),
+    ("light_s", "light_sleep_seconds"),
+    ("rem_s", "rem_sleep_seconds"),
+    ("awake_s", "awake_seconds"),
+    ("latency_s", "awake_seconds"),
+    ("awakenings", "awake_seconds"),
+    ("efficiency_pct", "sleep_efficiency"),
+    ("avg_hr", "avg_heart_rate"),
+    ("lowest_hr", "min_heart_rate"),
+    ("avg_hrv_ms", "avg_hrv"),
+    ("avg_spo2_pct", "avg_spo2"),
+];
+
+/// What dates a `sleep.summary` row and qualifies its measures.
+const SLEEP_FRAME: &[&str] = &[
+    "effective_at",
+    "effective_end",
+    "local_date",
+    "is_nap",
+    "hrv_method",
+    "stages_available",
+];
+
+/// owl's `cardio.daily.summary` against [`StoredRecoveryMetrics`]. Its
+/// day's average, lowest and highest heart rate have no stored field, so no
+/// coach's read keeps them.
+const CARDIO_DAILY_FIELDS: Correspondence = &[
+    ("resting_hr", "resting_heart_rate"),
+    ("hrv_rmssd_ms", "hrv_rmssd"),
+    ("hrv_sdnn_ms", "hrv_ms"),
+    ("resp_rate", "respiratory_rate"),
+    ("spo2_pct", "spo2"),
+    ("skin_temp_delta_c", "skin_temp_deviation"),
+];
+
+/// What dates a `cardio.daily.summary` row and qualifies its measures.
+const CARDIO_DAILY_FRAME: &[&str] = &["local_date", "hrv_window", "selected_from"];
+
+/// What dates a daily row.
+const DAILY_FRAME: &[&str] = &["local_date", "selected_from"];
+
+/// owl's `body.summary` against [`StoredHealthMetrics`].
+const BODY_FIELDS: Correspondence = &[
+    ("weight_kg", "weight_kg"),
+    ("bmi", "bmi"),
+    ("body_fat_pct", "body_fat_pct"),
+];
+
+/// What dates a `body.summary` row.
+const BODY_FRAME: &[&str] = &["effective_at"];
+
+/// No field paired: owl's `activity.daily.summary` against
+/// [`StoredDailyActivity`], whose day's activity totals no coach's read
+/// keeps, and its `recovery.daily.summary` against
+/// [`StoredRecoveryMetrics`]: its self-reported soreness, fatigue and injury
+/// have no stored field, and its `scores` list carries any scheme's score
+/// (a stress or strain score as much as a readiness one), so no coach's read
+/// keeps a record of it.
+const NO_FIELDS: Correspondence = &[];
+
+/// The fields of `row`, a confirmed agent record of `stream`, the in-flight
+/// read may show; `None` when it shows none of the record.
+///
+/// The caller's own read shows the row whole. A coach's read shows their
+/// training and physiology streams whole (the sharing grant reads them), and
+/// the health records whole past the tier gate, as `get_health_records`
+/// reads them: that gate (`CoachReach::admits`, applied to each record
+/// before it gets here) holds their vital signs, which the wellness grant
+/// does not name, to the health-records grant as it holds T2. Their
+/// wellness it cuts as their stored wellness is cut, by
+/// [`readable_wellness`] on the stored record each stream's native reader
+/// returns: a row is left out with the athlete's wellness withheld from
+/// the coach, or with nothing [`GrantNamed`] lists; otherwise it keeps the
+/// fields whose stored counterpart the cut keeps, with what dates it. A
+/// field with no counterpart is left out, so a measure barrage adds never
+/// reaches a coach by default. The athlete's intraday heart rate is never
+/// named, so a coach's read shows none of `cardio.raw`.
+pub(crate) fn readable_agent_row(stream: Stream, row: Value) -> Option<ReadableAgentRow> {
+    let Some(subject) = scoped_read_subject() else {
+        return Some(ReadableAgentRow {
+            row,
+            wellness: false,
+        });
+    };
+    let now = Timestamp::now();
+    let cut = match stream {
+        Stream::Workout
+        | Stream::WorkoutRaw
+        | Stream::WorkoutRoute
+        | Stream::TrainingLoad
+        | Stream::Fitness
+        | Stream::Profile
+        | Stream::Labs
+        | Stream::ClinicalRaw
+        | Stream::Vitals
+        | Stream::Reports
+        | Stream::Medications
+        | Stream::Conditions
+        | Stream::Allergies
+        | Stream::Immunizations
+        | Stream::Procedures
+        | Stream::RestrictedNotes
+        | Stream::RestrictedClinical
+        | Stream::RestrictedSelfReport => {
+            return Some(ReadableAgentRow {
+                row,
+                wellness: false,
+            })
+        }
+        _ if subject.wellness_withheld().is_some() => return None,
+        Stream::Sleep => cut_row(
+            readable_wellness::<StoredSleepSession>(),
+            blank_night(now),
+            (SLEEP_FIELDS, SLEEP_FRAME),
+            row,
+        ),
+        Stream::CardioDaily => cut_row(
+            readable_wellness::<StoredRecoveryMetrics>(),
+            blank_recovery(now),
+            (CARDIO_DAILY_FIELDS, CARDIO_DAILY_FRAME),
+            row,
+        ),
+        Stream::RecoveryDaily => cut_row(
+            readable_wellness::<StoredRecoveryMetrics>(),
+            blank_recovery(now),
+            (NO_FIELDS, DAILY_FRAME),
+            row,
+        ),
+        Stream::Body => cut_row(
+            readable_wellness::<StoredHealthMetrics>(),
+            blank_body(now),
+            (BODY_FIELDS, BODY_FRAME),
+            row,
+        ),
+        Stream::ActivityDaily => cut_row(
+            readable_wellness::<StoredDailyActivity>(),
+            blank_activity(now),
+            (NO_FIELDS, DAILY_FRAME),
+            row,
+        ),
+        // `cardio.raw`, the athlete's intraday heart rate, and any stream
+        // barrage adds: none is named.
+        _ => return None,
+    };
+    cut.map(|row| ReadableAgentRow {
+        row,
+        wellness: true,
+    })
+}
+
+/// A stored night carrying no measure, at `now`.
+fn blank_night(now: Timestamp) -> StoredSleepSession {
+    StoredSleepSession {
+        id: String::new(),
+        user_id: String::new(),
+        data_source_id: String::new(),
+        is_nap: false,
+        start_datetime: now,
+        end_datetime: now,
+        total_sleep_seconds: None,
+        deep_sleep_seconds: None,
+        light_sleep_seconds: None,
+        rem_sleep_seconds: None,
+        awake_seconds: None,
+        sleep_efficiency: None,
+        avg_heart_rate: None,
+        min_heart_rate: None,
+        avg_hrv: None,
+        sleep_score: None,
+        avg_spo2: None,
+        stages: Vec::new(),
+        source_name: String::new(),
+    }
+}
+
+/// A stored recovery day carrying no measure, dated `now`.
+fn blank_recovery(now: Timestamp) -> StoredRecoveryMetrics {
+    StoredRecoveryMetrics {
+        id: String::new(),
+        user_id: String::new(),
+        data_source_id: String::new(),
+        date: now.utc_date(),
+        recovery_score: None,
+        readiness_score: None,
+        hrv_ms: None,
+        hrv_rmssd: None,
+        resting_heart_rate: None,
+        stress_score: None,
+        body_battery: None,
+        spo2: None,
+        respiratory_rate: None,
+        skin_temp_deviation: None,
+        daily_strain: None,
+        athlete_note: None,
+        source_name: String::new(),
+        recorded_at: now,
+    }
+}
+
+/// A stored body day carrying no measure, dated `now`.
+fn blank_body(now: Timestamp) -> StoredHealthMetrics {
+    StoredHealthMetrics {
+        id: String::new(),
+        user_id: String::new(),
+        data_source_id: String::new(),
+        date: now.utc_date(),
+        weight_kg: None,
+        body_fat_pct: None,
+        muscle_mass_kg: None,
+        bmi: None,
+        bone_mass_kg: None,
+        water_pct: None,
+        systolic_bp: None,
+        diastolic_bp: None,
+        blood_glucose: None,
+        vo2_max: None,
+        source_name: String::new(),
+        recorded_at: now,
+    }
+}
+
+/// A stored day of activity totals carrying no measure, dated `now`.
+fn blank_activity(now: Timestamp) -> StoredDailyActivity {
+    StoredDailyActivity {
+        id: String::new(),
+        user_id: String::new(),
+        data_source_id: String::new(),
+        date: now.utc_date(),
+        steps: None,
+        active_kcal: None,
+        total_kcal: None,
+        intensity_minutes: None,
+        source_name: String::new(),
+        recorded_at: now,
+    }
+}
+
+/// `row` cut by `project` through `blank`, the stored record its stream's
+/// native reader returns, carrying no measure: each field `fields` pairs
+/// with a stored one marks that one present, `project` cuts the record, and
+/// the row keeps what the cut kept, with its `frame` (what dates it). `None`
+/// when the cut leaves the record out, or the row is no object or cannot be
+/// carried (left out, never shown uncut).
+fn cut_row<T: Serialize + DeserializeOwned>(
+    project: RowProjection<T>,
+    blank: T,
+    (fields, frame): (Correspondence, &[&str]),
+    row: Value,
+) -> Option<Value> {
+    let Value::Object(row) = row else {
+        return None;
+    };
+    let mut carrier = serde_json::to_value(blank).ok()?;
+    for (field, stored) in fields {
+        if row.get(*field).is_some_and(|value| !value.is_null()) {
+            carrier[*stored] = json!(0);
+        }
+    }
+    let kept = serde_json::to_value(project(serde_json::from_value(carrier).ok()?)?).ok()?;
+    let shown: Map<String, Value> = row
+        .into_iter()
+        .filter(|(field, _)| {
+            frame.contains(&field.as_str())
+                || fields
+                    .iter()
+                    .any(|(named, stored)| *named == field.as_str() && !kept[*stored].is_null())
+        })
+        .collect();
+    Some(Value::Object(shown))
 }
 
 /// What a coach's read of `athlete`'s stored wellness says of the rest of
@@ -541,6 +840,163 @@ mod tests {
             (kept.body_fat_pct, kept.systolic_bp, kept.weight_kg),
             (Some(17.0), Some(118), Some(61.5)),
             "bug: outside a coach's read no row is cut down before the merge"
+        );
+    }
+
+    /// `row` of a stream paired as `fields`, framed by `frame`, cut as a
+    /// coach's read without the health-records grant cuts `blank`.
+    fn coach_cut<T: GrantedOnly + Serialize + DeserializeOwned>(
+        blank: T,
+        shape: (Correspondence, &[&str]),
+        row: Value,
+    ) -> Option<Value> {
+        cut_row(|record: T| record.granted_only(false), blank, shape, row)
+    }
+
+    #[test]
+    fn an_agent_night_keeps_its_sleep_and_loses_its_vitals_on_a_coachs_read() {
+        let row = json!({
+            "effective_at": "2026-11-20T23:00:00Z",
+            "effective_end": "2026-11-21T07:00:00Z",
+            "local_date": "2026-11-21",
+            "total_sleep_s": 27_000,
+            "latency_s": 600,
+            "lowest_hr": 44,
+            "avg_hrv_ms": 71.5,
+            "avg_hr": 51,
+            "avg_spo2_pct": 96.5,
+            "avg_resp_rate": 14.5,
+            "skin_temp_delta_c": 0.4,
+        });
+        let shown = coach_cut(
+            blank_night(Timestamp::now()),
+            (SLEEP_FIELDS, SLEEP_FRAME),
+            row,
+        )
+        .expect("bug: the sleep itself is named, so a night always stays");
+        for kept in [
+            "local_date",
+            "effective_at",
+            "total_sleep_s",
+            "latency_s",
+            "lowest_hr",
+            "avg_hrv_ms",
+        ] {
+            assert!(!shown[kept].is_null(), "bug: {kept} is named: {shown}");
+        }
+        for cut in [
+            "avg_hr",
+            "avg_spo2_pct",
+            "avg_resp_rate",
+            "skin_temp_delta_c",
+        ] {
+            assert!(shown.get(cut).is_none(), "bug: {cut} is not named: {shown}");
+        }
+    }
+
+    #[test]
+    fn an_agent_nights_score_of_any_scheme_never_reaches_a_coachs_read() {
+        let shown = coach_cut(
+            blank_night(Timestamp::now()),
+            (SLEEP_FIELDS, SLEEP_FRAME),
+            json!({
+                "local_date": "2026-11-21",
+                "total_sleep_s": 27_000,
+                "score": { "value": 22, "scheme": "garmin.stress" },
+            }),
+        )
+        .expect("bug: the sleep itself is named, so a night always stays");
+        assert_eq!(
+            shown,
+            json!({ "local_date": "2026-11-21", "total_sleep_s": 27_000 }),
+            "bug: a score's free scheme says nothing of what it scores, so it is not named"
+        );
+    }
+
+    #[test]
+    fn an_agent_body_row_keeps_its_weight_alone_on_a_coachs_read() {
+        let shown = coach_cut(
+            blank_body(Timestamp::now()),
+            (BODY_FIELDS, BODY_FRAME),
+            json!({ "effective_at": "2026-11-20T07:00:00Z", "weight_kg": 61.5, "bmi": 21.1, "body_fat_pct": 17.0 }),
+        )
+        .expect("bug: the weigh-in is named");
+        assert_eq!(
+            shown,
+            json!({ "effective_at": "2026-11-20T07:00:00Z", "weight_kg": 61.5 }),
+            "bug: body composition is not named"
+        );
+        assert!(
+            coach_cut(
+                blank_body(Timestamp::now()),
+                (BODY_FIELDS, BODY_FRAME),
+                json!({ "effective_at": "2026-11-20T07:00:00Z", "body_fat_pct": 17.0 }),
+            )
+            .is_none(),
+            "bug: a row with only unnamed measures is left out, not shown empty"
+        );
+    }
+
+    #[test]
+    fn an_agent_cardio_day_keeps_hrv_and_resting_rate_alone_on_a_coachs_read() {
+        let shown = coach_cut(
+            blank_recovery(Timestamp::now()),
+            (CARDIO_DAILY_FIELDS, CARDIO_DAILY_FRAME),
+            json!({
+                "local_date": "2026-11-20",
+                "resting_hr": 46,
+                "hrv_rmssd_ms": 68.5,
+                "hrv_window": "night",
+                "avg_hr": 61,
+                "max_hr": 171,
+                "spo2_pct": 97.0,
+                "resp_rate": 14.5,
+                "skin_temp_delta_c": 0.3,
+            }),
+        )
+        .expect("bug: HRV and resting heart rate are named");
+        assert_eq!(
+            shown,
+            json!({
+                "local_date": "2026-11-20",
+                "resting_hr": 46,
+                "hrv_rmssd_ms": 68.5,
+                "hrv_window": "night",
+            }),
+            "bug: blood oxygen, breathing rate, skin temperature and the day's heart rate are \
+             not named"
+        );
+    }
+
+    #[test]
+    fn an_agent_recovery_day_never_reaches_a_coachs_read() {
+        let row = json!({
+            "local_date": "2026-11-20",
+            "scores": [{ "scheme": "garmin.stress", "value": 22 }],
+            "soreness": 2,
+            "fatigue": 3,
+        });
+        assert!(
+            coach_cut(
+                blank_recovery(Timestamp::now()),
+                (NO_FIELDS, DAILY_FRAME),
+                row
+            )
+            .is_none(),
+            "bug: a score of any scheme and a self-report are not named"
+        );
+    }
+
+    #[test]
+    fn a_callers_own_read_keeps_an_agent_row_whole() {
+        let row = json!({ "local_date": "2026-11-20", "spo2_pct": 97.0 });
+        assert_eq!(
+            readable_agent_row(Stream::CardioDaily, row.clone()),
+            Some(ReadableAgentRow {
+                row,
+                wellness: false
+            }),
+            "bug: outside a coach's read an agent row is never cut"
         );
     }
 

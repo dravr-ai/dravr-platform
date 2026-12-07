@@ -54,37 +54,33 @@ import ProductUpdatesEmailSettings from './settings/ProductUpdatesEmailSettings'
 import PrivacySettingsTab from './PrivacySettingsTab';
 import MemoryPanel from './memory/MemoryPanel';
 import { PROVIDER_BRAND } from '@pierre/shared-constants';
-import { formatCompactNumber, formatCount, formatDate, formatResetTime } from '@pierre/chat-utils';
+import { formatCompactNumber, formatCount, formatDate, formatDateTime, formatResetTime } from '@pierre/chat-utils';
 import { useUsageStatus } from '../hooks/useUsageStatus';
 import { useAiConsent } from '../hooks/useAiConsent';
 import { useConnectedApps, useRevokeConnectedApps } from '../hooks/useAccessFeed';
+import { useStandingPolicies } from '../hooks/useGrantHistory';
+import StandingPoliciesSection from './settings/StandingPoliciesSection';
+import AgentProposalsSection, { AGENT_PROPOSALS_ANCHOR } from './settings/AgentProposalsSection';
+import GrantHistorySection from './settings/GrantHistorySection';
 import { useFeatureFlags, FEATURE_KEYS } from '../hooks/useFeatureFlags';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import UnitsSettings from './settings/UnitsSettings';
 import RoutinesSettings from './settings/RoutinesSettings';
 import PreferredCalendarSettings from './settings/PreferredCalendarSettings';
 import WorkoutCreditSettings from './settings/WorkoutCreditSettings';
-import { describeApiError, MIN_PASSWORD_LENGTH, isPasswordLongEnough } from '@pierre/ui-logic';
+import {
+  alwaysAllowedClients,
+  connectedAppPresetLabel,
+  describeApiError,
+  stepUpLines,
+  MIN_PASSWORD_LENGTH,
+  isPasswordLongEnough,
+} from '@pierre/ui-logic';
 
 // BYO-OAuth-app credentials are only collected for WHOOP. Strava and Garmin
 // use the session-read hosted-login flow (credentials handled in SciotteLoginModal)
 // and have no developer-app registration step the user controls.
 const PROVIDERS = [{ id: 'whoop', name: PROVIDER_BRAND.whoop }];
-
-/**
- * The name of the preset a connected app's grant was approved for, or `null` for a plain grant
- * and for a preset this build does not know yet. Each key is a literal so the catalogue gate sees it.
- */
-function connectedAppPresetLabel(preset: string | null, t: (key: string) => string): string | null {
-  switch (preset) {
-    case 'training_coach':
-      return t('tokens.connectedAppsPresetTrainingCoach');
-    case 'sleep_coach':
-      return t('tokens.connectedAppsPresetSleepCoach');
-    default:
-      return null;
-  }
-}
 
 /** Whether a connected app's grant, ending at `expiresAt`, has already ended. */
 function grantHasExpired(expiresAt: string): boolean {
@@ -341,6 +337,9 @@ export default function UserSettings({
   // Revoke a connected OAuth app (external MCP client): the shared revoke
   // rereads this list and the privacy pane's access feed alike.
   const revokeConnectedAppMutation = useRevokeConnectedApps();
+  // An always-allowed app's row says so; revoking its grant also ends the policy.
+  const { data: standingPolicies } = useStandingPolicies(isAuthenticated);
+  const alwaysAllowed = useMemo(() => alwaysAllowedClients(standingPolicies ?? []), [standingPolicies]);
 
   // Change password mutation
   const changePasswordMutation = useMutation({
@@ -1335,7 +1334,7 @@ Authorization: Bearer <your-token-here>`}
                   // the consent screen. Distinct from the A2A "Connected Apps" card in
                   // the API Tokens pane, which lists self-registered agent clients.
                   return (
-                      <div key={section} data-testid="account-section-connected-mcp-apps">
+                      <div key={section} data-testid="account-section-connected-mcp-apps" className="space-y-10">
                         <Section title={t('tokens.connectedMcpApps')} description={t('tokens.connectedAppsHint')}>
 
                         {isLoadingConnectedApps ? (
@@ -1358,6 +1357,7 @@ Authorization: Bearer <your-token-here>`}
                               >
                                 <div className="min-w-0">
                                   <p
+                                    id={`connected-app-name-${app.id}`}
                                     className={`font-medium break-all ${
                                       app.expires_at && grantHasExpired(app.expires_at)
                                         ? 'text-on-surface-variant'
@@ -1372,6 +1372,11 @@ Authorization: Bearer <your-token-here>`}
                                   <p className="text-sm text-on-surface-variant break-words">
                                     {connectedAppPresetLabel(app.preset, t) ?? app.scope}
                                   </p>
+                                  {alwaysAllowed.has(app.client_id) && (
+                                    <Badge variant="primary" className="mt-1" data-testid={`connected-app-always-allowed-${app.id}`}>
+                                      {t('tokens.connectedAppsAlwaysAllowed')}
+                                    </Badge>
+                                  )}
                                   <p className="text-xs text-outline mt-1">
                                     {t('app.connectedOn', { date: formatDate(app.granted_at, language) })}
                                   </p>
@@ -1390,6 +1395,64 @@ Authorization: Bearer <your-token-here>`}
                                       </p>
                                     )
                                   )}
+                                  {app.agent_write && (
+                                    <p
+                                      className="mt-1 text-xs text-on-surface-variant break-words"
+                                      data-testid={`connected-app-agent-write-${app.id}`}
+                                    >
+                                      {t('tokens.connectedAppsAgentWrite')}
+                                      {' · '}
+                                      {/* A button, not a #anchor link: the app routes on the hash, so
+                                          an anchor would leave Settings for Home. */}
+                                      <button
+                                        type="button"
+                                        className="text-primary underline"
+                                        onClick={() =>
+                                          document
+                                            .getElementById(AGENT_PROPOSALS_ANCHOR)
+                                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                                        }
+                                      >
+                                        {t('agentProposals.title')}
+                                      </button>
+                                    </p>
+                                  )}
+                                  {app.step_up && (
+                                    <div
+                                      className="mt-2 flex flex-wrap items-center gap-2"
+                                      data-testid={`connected-app-step-up-${app.id}`}
+                                    >
+                                      <p
+                                        id={`connected-app-step-up-text-${app.id}`}
+                                        className="text-xs text-on-surface-variant break-words"
+                                      >
+                                        {t('tokens.connectedAppsStepUpChild', {
+                                          time: app.step_up.expires_at
+                                            ? formatDateTime(app.step_up.expires_at, language)
+                                            : '',
+                                        })}
+                                      </p>
+                                      {stepUpLines(app.step_up, t).map((line) => (
+                                        <p
+                                          key={line}
+                                          className="w-full text-xs text-on-surface-variant break-words"
+                                          data-testid={`connected-app-step-up-detail-${app.id}`}
+                                        >
+                                          {line}
+                                        </p>
+                                      ))}
+                                      <Button
+                                        variant="danger-outline"
+                                        size="sm"
+                                        onClick={() => app.step_up && revokeConnectedAppMutation.mutate([app.step_up.id])}
+                                        disabled={revokeConnectedAppMutation.isPending}
+                                        data-testid={`connected-app-step-up-revoke-${app.id}`}
+                                        aria-describedby={[`connected-app-name-${app.id}`, `connected-app-step-up-text-${app.id}`].join(' ')}
+                                      >
+                                        {t('settingsUi.revoke')}
+                                      </Button>
+                                    </div>
+                                  )}
                                 </div>
                                 <Button
                                   variant="danger-outline"
@@ -1397,6 +1460,8 @@ Authorization: Bearer <your-token-here>`}
                                   onClick={() => setAppToRevoke(app)}
                                   disabled={revokeConnectedAppMutation.isPending}
                                   className="flex-shrink-0"
+                                  aria-describedby={`connected-app-name-${app.id}`}
+                                  data-testid={`connected-app-revoke-${app.id}`}
                                 >
                                   {t('settingsUi.revoke')}
                                 </Button>
@@ -1407,6 +1472,9 @@ Authorization: Bearer <your-token-here>`}
                           <EmptyState>{t('tokens.connectedAppsEmpty')}</EmptyState>
                         )}
                         </Section>
+                        <AgentProposalsSection />
+                        <StandingPoliciesSection />
+                        <GrantHistorySection grants={connectedApps ?? []} policies={standingPolicies ?? []} />
                       </div>
                   );
                 case 'sign-out':

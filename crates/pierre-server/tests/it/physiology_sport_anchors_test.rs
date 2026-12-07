@@ -336,7 +336,7 @@ async fn an_outside_dossier_keeps_the_physiology_and_drops_the_memory() -> Resul
                     user_id,
                     ai_scope::readable_policy(),
                     &ai_scope::admit_derived,
-                    &ai_scope::admit_memory,
+                    &ai_scope::admit_memory_by_stamp,
                 )
                 .await
         })

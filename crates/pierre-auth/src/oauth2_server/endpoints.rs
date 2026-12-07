@@ -8,7 +8,7 @@
 // - String ownership transfers to struct constructors (OAuth2AuthCode, TokenResponse)
 // - Arc clone for database manager creation
 
-use super::authorization_details::ResolvedDetails;
+use super::authorization_details::{is_agent_write_scope, ResolvedAgentWrite, ResolvedDetails};
 use super::cimd::{self, MetadataFetcher, MetadataResolver};
 use super::client_registration::{
     is_public_client, redirect_uri_matches, redirects_to_any_local_process,
@@ -23,8 +23,9 @@ use super::pkce::{check_code_challenge, check_pkce};
 use super::rate_limiting::OAuth2RateLimiter;
 use super::request_text::{refuse_control_characters, refuse_oversized_state};
 use super::resource::bound_audience;
+use super::step_up_scope;
 use crate::admin::jwks::JwksManager;
-use crate::auth::{AuthManager, TokenLineage};
+use crate::auth::{AuthManager, TokenLineage, OAUTH_ACCESS_TOKEN_LIFETIME_SECS};
 use crate::config::oauth::ClientRetentionConfig;
 use crate::config::OAuth2ServerConfig;
 use crate::refresh_rotation::{
@@ -32,6 +33,7 @@ use crate::refresh_rotation::{
 };
 use base64::{engine::general_purpose, Engine as _};
 use dravr_tronc::dates::{Elapsed, Timestamp};
+use grant_checks::require_refresh_dpop_binding;
 use pierre_core::errors::{AppError, AppResult};
 use pierre_core::permissions::scopes::{OAuthScope, OFFLINE_ACCESS};
 use pierre_core::redaction;
@@ -45,37 +47,29 @@ use uuid::Uuid;
 
 /// Minting the access token a grant is redeemed for, under its refresh family
 mod access_token;
+/// Minting an authorization code, its state and its `DPoP` binding
+mod auth_code;
+use auth_code::{check_dpop_jkt, AuthCodeParams};
 /// Admin access at consent: the one way a grant holds `admin` (carnet#1511)
 mod admin_grant;
 pub use admin_grant::{without_admin, AdminAccess};
+/// Agent-write grants at authorization: the binding a detail asks for
+mod agent_write;
 /// The request's RFC 9396 details, and the details a grant's tokens echo
 mod details;
+pub use details::RequestDetails;
 /// Access-token validation with refresh, `validate_and_refresh`
 mod first_party_code;
 mod grant_checks;
 /// The scope an authorization or client-credentials request is granted
 mod granted_scope;
+/// The resource servers this server mints for, and their builders
+mod resource_servers;
 pub use grant_checks::TokenGrant;
 mod rotate_refresh;
 pub use first_party_code::RedeemedFirstPartyCode;
 mod validate_refresh;
 pub use validate_refresh::ADMIN_REFRESHES_AT_TOKEN_ENDPOINT;
-
-/// Parameters for authorization code generation
-struct AuthCodeParams<'a> {
-    client_id: &'a str,
-    user_id: Uuid,
-    tenant_id: &'a str,
-    redirect_uri: &'a str,
-    scope: Option<&'a str>,
-    state: Option<&'a str>,
-    code_challenge: Option<&'a str>,
-    code_challenge_method: Option<&'a str>,
-    resource: Option<&'a str>,
-    /// The consent grant the code is issued under; `None` for a code no
-    /// consent grant governs
-    client_grant_id: Option<&'a str>,
-}
 
 /// What an accepted authorization request is granted: the scope the code
 /// carries and the RFC 8707 resource its tokens are bound to, if it named one.
@@ -94,6 +88,10 @@ pub struct CheckedAuthorization {
     /// [`OAuth2AuthorizationServer::enroll_checked_client`] stores it once an
     /// athlete is signed in
     pub unstored_client: Option<OAuth2Client>,
+    /// The Host Profile the client's metadata document declared when it was
+    /// read for this request (owl §6.2 carrier A); `None` when it declares
+    /// none, was not re-read, or the client has no document
+    pub client_host_profile: Option<String>,
     /// Whether an admin's Admin access may be granted on this request: it is
     /// bound to the platform's own `/mcp` or `/a2a` resource. No resource, or
     /// a satellite's, is never granted `admin`
@@ -101,6 +99,8 @@ pub struct CheckedAuthorization {
     /// The request's RFC 9396 details, resolved: the preset grant it asks
     /// for; `None` when it asks for none
     pub details: Option<ResolvedDetails>,
+    /// The records the request asks to propose; `None` when it asks none
+    pub agent_write: Option<ResolvedAgentWrite>,
     /// The resource a preset grant on this request reads from, which the
     /// consent screen's picker grants for; `None` when no preset may be
     /// granted (a request bound to a satellite)
@@ -128,6 +128,9 @@ pub struct OAuth2AuthorizationServer {
     /// mints for: `/a2a` on those origins; empty until
     /// [`Self::with_a2a_resources`] names them
     a2a_resources: Vec<String>,
+    /// The agent-write resource's identifiers (owl PDPP §5.3): only a
+    /// binding-A agent-write grant is bound to them
+    agent_write_resources: Vec<String>,
     /// Identifiers of the satellite MCP servers this authorization server also
     /// mints for, one each; empty until [`Self::with_satellite_resources`]
     satellites: Vec<String>,
@@ -143,6 +146,14 @@ pub struct OAuth2AuthorizationServer {
     /// [`Self::with_token_limiter`] names it, which meters nobody per user.
     /// Shared with the routes' limiter, so one store counts every window
     token_limiter: Option<Arc<OAuth2RateLimiter>>,
+    /// Whether the step-up screen is offered, so a step-up preset's request
+    /// (`one_off_question`) is resolved rather than refused "step-up is not
+    /// offered yet"; off until [`Self::with_step_up_offered`] says the
+    /// catalogue words the screen (carnet#1544 slice 4b)
+    step_up_offered: bool,
+    /// Whether agent-write details are resolved; off until
+    /// [`Self::with_agent_write_offered`] says the catalogue words them
+    agent_write_offered: bool,
 }
 
 impl fmt::Debug for OAuth2AuthorizationServer {
@@ -190,11 +201,14 @@ impl OAuth2AuthorizationServer {
             refresh_token_lifetime: refresh_token_lifetime(refresh_token_expiry_days),
             resources,
             a2a_resources: Vec::new(),
+            agent_write_resources: Vec::new(),
             satellites: Vec::new(),
             first_party: FirstPartyRedirects::default(),
             metadata_fetcher: cimd::production_fetcher(),
             max_pending_registrations: ClientRetentionConfig::default().max_pending_registrations,
             token_limiter: None,
+            step_up_offered: false,
+            agent_write_offered: false,
         }
     }
 
@@ -229,6 +243,7 @@ impl OAuth2AuthorizationServer {
                 .collect(),
         )
         .with_a2a_resources(config.a2a_resources())
+        .with_agent_write_resources(config.agent_write_resources())
         .with_satellite_resources(config.satellite_resources.clone())
         .with_first_party_redirects(config.first_party_redirects.clone())
         .with_max_pending_registrations(config.client_retention.max_pending_registrations)
@@ -252,29 +267,25 @@ impl OAuth2AuthorizationServer {
         self
     }
 
+    /// Offer the step-up screen: a `one_off_question` request is resolved,
+    /// and granted only as a child of a live grant after a fresh sign-in.
+    #[must_use]
+    pub const fn with_step_up_offered(mut self, offered: bool) -> Self {
+        self.step_up_offered = offered;
+        self
+    }
+
+    /// Whether the step-up screen is offered here.
+    #[must_use]
+    pub const fn step_up_offered(&self) -> bool {
+        self.step_up_offered
+    }
+
     /// Read client metadata documents through `fetcher` instead of the SSRF
     /// guarded client; for a test that serves them itself.
     #[must_use]
     pub fn with_metadata_fetcher(mut self, fetcher: Arc<dyn MetadataFetcher>) -> Self {
         self.metadata_fetcher = fetcher;
-        self
-    }
-
-    /// Also mint for the A2A resource server, known by `a2a_resources`
-    /// (`OAuth2ServerConfig::a2a_resources`): a grant bound to it never mints
-    /// for the MCP resource server, or the reverse.
-    #[must_use]
-    pub fn with_a2a_resources(mut self, a2a_resources: Vec<String>) -> Self {
-        self.a2a_resources = a2a_resources;
-        self
-    }
-
-    /// Also mint for the satellite MCP servers `satellites` names
-    /// (`OAuth2ServerConfig::satellite_resources`), each its own resource
-    /// server: a grant bound to one never mints for the platform or another.
-    #[must_use]
-    pub fn with_satellite_resources(mut self, satellites: Vec<String>) -> Self {
-        self.satellites = satellites;
         self
     }
 
@@ -284,17 +295,6 @@ impl OAuth2AuthorizationServer {
     pub fn with_first_party_redirects(mut self, redirects: FirstPartyRedirects) -> Self {
         self.first_party = redirects;
         self
-    }
-
-    /// Every identifier this server mints for, the platform's then the
-    /// satellites', as the resource checks take them.
-    fn served(&self) -> Vec<&str> {
-        self.resources
-            .iter()
-            .chain(&self.a2a_resources)
-            .chain(&self.satellites)
-            .map(String::as_str)
-            .collect()
     }
 
     /// Check an authorization request and resolve the scope and resource it
@@ -314,6 +314,7 @@ impl OAuth2AuthorizationServer {
         &self,
         request: &AuthorizeRequest,
     ) -> Result<CheckedAuthorization, AuthorizeRejection> {
+        let mut host_profile = None;
         let (client, is_stored) = if cimd::is_metadata_document_id(&request.client_id) {
             // An https URL `client_id` names its own metadata document.
             let resolved = self
@@ -321,6 +322,7 @@ impl OAuth2AuthorizationServer {
                 .resolve(&request.client_id)
                 .await
                 .map_err(|e| AuthorizeRejection::ShownToUser(e.into_oauth2_error()))?;
+            host_profile = resolved.host_profile;
             (resolved.client, resolved.is_stored)
         } else {
             let client = self
@@ -366,6 +368,7 @@ impl OAuth2AuthorizationServer {
         if !is_stored {
             checked.unstored_client = Some(client);
         }
+        checked.client_host_profile = host_profile;
         Ok(checked)
     }
 
@@ -390,7 +393,7 @@ impl OAuth2AuthorizationServer {
             return Ok(());
         };
         self.metadata_resolver()
-            .enroll(client)
+            .enroll(client, checked.client_host_profile.as_deref())
             .await
             .map_err(|error| {
                 warn!(error = %error, "metadata document client could not be stored");
@@ -433,10 +436,18 @@ impl OAuth2AuthorizationServer {
         // the client's registered scope. `admin` is offered on the consent
         // screen, never asked for, so a request naming it is checked without
         // it rather than refused (carnet#1511, Q20).
-        let requested = without_admin(request.scope.as_deref());
+        // A step-up scope (`pdpp:`, owl §7.6) asks for a one-off question
+        // over its streams; the rest of it is the grant the code carries.
+        let step_up = step_up_scope::split(request.scope.as_deref())?;
+        let requested = without_admin(
+            step_up
+                .as_ref()
+                .map_or(request.scope.as_deref(), |step_up| Some(&step_up.scope)),
+        );
         let scope = Self::authorized_scope(client, requested.as_deref())?;
 
         check_code_challenge(request)?;
+        check_dpop_jkt(request.dpop_jkt.as_deref())?;
 
         // RFC 8707 §2: a resource this server does not serve is refused with
         // `invalid_target` now, before the user is asked to consent to it.
@@ -446,24 +457,35 @@ impl OAuth2AuthorizationServer {
             .map(|requested| bound_audience(&self.served(), requested))
             .transpose()?;
         // RFC 9396: details the server cannot resolve are refused now too.
-        let details = self.resolve_request_details(
-            request.authorization_details.as_deref(),
+        let asked = self.step_up_details(step_up.as_ref(), request, resource.as_deref())?;
+        let RequestDetails {
+            details,
+            agent_write,
+        } = self.resolve_request_details(
+            asked
+                .as_deref()
+                .or(request.authorization_details.as_deref()),
             resource.as_deref(),
+            request.dpop_jkt.as_deref(),
         )?;
         let preset_source = self
             .preset_sources(resource.as_deref())
             .first()
             .map(|s| (*s).to_owned());
         // A preset grant never carries `admin`.
-        let admin_grantable = details.is_none() && self.is_platform_resource(resource.as_deref());
+        let admin_grantable = details.is_none()
+            && agent_write.is_none()
+            && self.is_platform_resource(resource.as_deref());
         Ok(CheckedAuthorization {
-            scope,
+            scope: Self::agent_write_scope(scope, details.as_ref(), agent_write.as_ref()),
             resource,
             client_name: client.client_name.clone(),
             consent_every_time: redirects_to_any_local_process(client, &request.redirect_uri),
             unstored_client: None,
+            client_host_profile: None,
             admin_grantable,
             details,
+            agent_write,
             preset_source,
         })
     }
@@ -541,6 +563,7 @@ impl OAuth2AuthorizationServer {
                 code_challenge_method: request.code_challenge_method.as_deref(),
                 resource: checked.resource.as_deref(),
                 client_grant_id: client_grant_id.as_deref(),
+                dpop_jkt: request.dpop_jkt.as_deref(),
             })
             .await
             .map_err(|e| {
@@ -564,11 +587,35 @@ impl OAuth2AuthorizationServer {
         })
     }
 
-    /// Handle token request (POST /oauth/token)
+    /// Handle token request (POST /oauth/token) that carries no `DPoP` proof.
     ///
     /// # Errors
     /// Returns an error if client validation fails or token generation fails
     pub async fn token(&self, request: TokenRequest) -> Result<TokenResponse, OAuth2Error> {
+        self.token_with_dpop(request, None).await
+    }
+
+    /// Handle a token request whose `DPoP` proof (RFC 9449 §5), when it
+    /// carried one, the route already verified and burned: `dpop_jkt` is that
+    /// proof's key thumbprint.
+    ///
+    /// - A code bound to a key (`dpop_jkt` at PAR or authorize) is redeemed
+    ///   only with a proof by that key, and is left unspent otherwise.
+    /// - A refresh token bound to a key is rotated only with a proof by it.
+    /// - A proof binds what is minted: the access token carries `cnf.jkt` and
+    ///   is answered as `token_type: DPoP`, and a code grant's refresh family
+    ///   is bound to the same key. Without one the token is Bearer, as before.
+    /// - The client-credentials grant ignores a proof: its token acts for no
+    ///   user and stays Bearer.
+    ///
+    /// # Errors
+    /// As [`Self::token`], plus `invalid_dpop_proof` for a missing or
+    /// mismatched proof on a bound grant.
+    pub async fn token_with_dpop(
+        &self,
+        request: TokenRequest,
+        dpop_jkt: Option<&str>,
+    ) -> Result<TokenResponse, OAuth2Error> {
         // Dravr's own apps are public clients with no secret to present here;
         // they redeem their codes at the first-party `/oauth/token` (carnet#787).
         if is_first_party(&request.client_id) {
@@ -644,9 +691,12 @@ impl OAuth2AuthorizationServer {
         ])?;
 
         let response = match request.grant_type.as_str() {
-            "authorization_code" => self.handle_authorization_code_grant(request).await,
+            "authorization_code" => {
+                self.handle_authorization_code_grant(request, dpop_jkt)
+                    .await
+            }
             "client_credentials" => self.handle_client_credentials_grant(&client, &request),
-            "refresh_token" => self.handle_refresh_token_grant(request).await,
+            "refresh_token" => self.handle_refresh_token_grant(request, dpop_jkt).await,
             _ => Err(OAuth2Error::unsupported_grant_type()),
         }?;
         // A refresh token was issued through this client: it is in use.
@@ -660,6 +710,7 @@ impl OAuth2AuthorizationServer {
     async fn handle_authorization_code_grant(
         &self,
         request: TokenRequest,
+        dpop_jkt: Option<&str>,
     ) -> Result<TokenResponse, OAuth2Error> {
         let code = request
             .code
@@ -673,6 +724,10 @@ impl OAuth2AuthorizationServer {
         // spent, so a client that named the wrong one can still correct it.
         self.check_requested_resource(request.resource.as_deref())?;
 
+        // A code bound to a key is refused without a proof by it before it is
+        // spent, so the client holding the key can still redeem it.
+        self.require_code_dpop_binding(&code, &request.client_id, &redirect_uri, dpop_jkt)
+            .await?;
         self.admit_code_user(&code, &request.client_id, &redirect_uri)
             .await?;
 
@@ -699,6 +754,13 @@ impl OAuth2AuthorizationServer {
                 auth_code.client_grant_id.as_deref(),
             )
             .await?;
+        let step_up = self
+            .step_up_echo(
+                auth_code.user_id,
+                &auth_code.tenant_id,
+                auth_code.client_grant_id.as_deref(),
+            )
+            .await?;
 
         // Generate JWT access token; `admin` only while the user is an admin
         let granted = self
@@ -718,6 +780,8 @@ impl OAuth2AuthorizationServer {
                 Some(TokenLineage {
                     family_id: &family_id,
                     client_grant_id: auth_code.client_grant_id.as_deref(),
+                    dpop_jkt,
+                    agent_write: is_agent_write_scope(auth_code.scope.as_deref()),
                 }),
                 &granted,
                 audience.as_deref(),
@@ -748,7 +812,7 @@ impl OAuth2AuthorizationServer {
             client_id: request.client_id.clone(),                   // Safe: Clone for ownership
             user_id: auth_code.user_id,
             tenant_id: auth_code.tenant_id.clone(), // Safe: Clone for tenant isolation
-            scope: Self::rendered_scope(&granted),
+            scope: Self::minted_scope(&granted, auth_code.scope.as_deref()),
             expires_at,
             created_at: now,
             revoked: false,
@@ -759,6 +823,9 @@ impl OAuth2AuthorizationServer {
             // request that narrowed an unbound grant bound only that token.
             resource: auth_code.resource,
             client_grant_id: auth_code.client_grant_id,
+            // The family is bound to the key the code was redeemed with
+            // (RFC 9449 §5): every refresh needs a proof by it.
+            dpop_jkt: dpop_jkt.map(str::to_owned),
         };
 
         // Store refresh token
@@ -774,11 +841,12 @@ impl OAuth2AuthorizationServer {
 
         Ok(TokenResponse {
             access_token: SecretString::from(access_token),
-            token_type: "Bearer".to_owned(),
-            expires_in: 3600, // 1 hour
-            scope: Self::rendered_scope(&granted),
+            token_type: grant_checks::token_type(dpop_jkt).to_owned(),
+            expires_in: OAUTH_ACCESS_TOKEN_LIFETIME_SECS,
+            scope: Self::minted_scope(&granted, auth_code.scope.as_deref()),
             refresh_token: Some(SecretString::from(refresh_token_value)),
             authorization_details,
+            step_up,
         })
     }
 
@@ -830,6 +898,7 @@ impl OAuth2AuthorizationServer {
             scope: Self::rendered_scope(&granted),
             refresh_token: None,
             authorization_details: None,
+            step_up: None,
         })
     }
 
@@ -837,6 +906,7 @@ impl OAuth2AuthorizationServer {
     async fn handle_refresh_token_grant(
         &self,
         request: TokenRequest,
+        dpop_jkt: Option<&str>,
     ) -> Result<TokenResponse, OAuth2Error> {
         let refresh_token_value = request
             .refresh_token
@@ -852,6 +922,17 @@ impl OAuth2AuthorizationServer {
                 request.resource.as_deref(),
             )
             .await?;
+        // A family bound to a key rotates only with a proof by it (RFC 9449
+        // §5), checked before the token is rotated away.
+        require_refresh_dpop_binding(grant.as_ref(), dpop_jkt)?;
+        let step_up = match &grant {
+            Some(grant) => {
+                let user_id = grant.user_id;
+                let named = grant.client_grant_id.as_deref();
+                self.step_up_echo(user_id, &grant.tenant_id, named).await?
+            }
+            None => None,
+        };
         self.admit_refresh_user(grant.as_ref(), &request.client_id)
             .await?;
 
@@ -894,6 +975,8 @@ impl OAuth2AuthorizationServer {
                 Some(TokenLineage {
                     family_id: &old_refresh_token.family_id,
                     client_grant_id: old_refresh_token.client_grant_id.as_deref(),
+                    dpop_jkt,
+                    agent_write: is_agent_write_scope(old_refresh_token.scope.as_deref()),
                 }),
                 &granted,
                 audience.as_deref(),
@@ -913,99 +996,13 @@ impl OAuth2AuthorizationServer {
 
         Ok(TokenResponse {
             access_token: SecretString::from(access_token),
-            token_type: "Bearer".to_owned(),
-            expires_in: 3600, // 1 hour
-            scope: Self::rendered_scope(&granted),
+            token_type: grant_checks::token_type(dpop_jkt).to_owned(),
+            expires_in: OAUTH_ACCESS_TOKEN_LIFETIME_SECS,
+            scope: Self::minted_scope(&granted, old_refresh_token.scope.as_deref()),
             refresh_token: Some(SecretString::from(new_refresh_token_value)),
             authorization_details,
+            step_up,
         })
-    }
-
-    /// Generate authorization code
-    async fn generate_authorization_code(&self, params: AuthCodeParams<'_>) -> AppResult<String> {
-        let code = Self::generate_random_string(32)?;
-        let expires_at = Timestamp::now() + Elapsed::minutes(10); // 10 minute expiry
-
-        let auth_code = OAuth2AuthCode {
-            code: code.clone(), // Safe: String ownership for OAuth2AuthCode struct
-            client_id: params.client_id.to_owned(),
-            user_id: params.user_id,
-            tenant_id: params.tenant_id.to_owned(),
-            redirect_uri: params.redirect_uri.to_owned(),
-            scope: params.scope.map(str::to_owned),
-            expires_at,
-            used: false,
-            state: params.state.map(str::to_owned),
-            code_challenge: params.code_challenge.map(str::to_owned),
-            code_challenge_method: params.code_challenge_method.map(str::to_owned),
-            resource: params.resource.map(str::to_owned),
-            client_grant_id: params.client_grant_id.map(str::to_owned),
-        };
-
-        self.store_auth_code(&auth_code).await?;
-
-        // Server-Side State Validation (Defense-in-Depth CSRF Protection)
-        //
-        // RFC 6749 § 10.12 BASELINE: State is client-side CSRF protection. Server echoes state unchanged.
-        // The state parameter is OPAQUE to the server - clients generate it, store it in their session,
-        // and validate it matches on callback. Server's only job is to echo it back.
-        //
-        // OWASP ENHANCEMENT: We ALSO validate state server-side for defense-in-depth security.
-        //
-        // Why defense-in-depth?
-        // 1. Early CSRF Detection: Detects attacks at the server level before client validation
-        // 2. Replay Prevention: 10-minute TTL + single-use flag prevents state reuse
-        // 3. Client Binding: State bound to client_id prevents cross-client attacks
-        // 4. Tenant Isolation: State bound to tenant_id enforces multi-tenant security
-        // 5. Audit Trail: Server-side validation provides security event logging
-        //
-        // Implementation: oauth2_states table (src/database/mod.rs:232)
-        // Consumption: validate_and_consume_auth_code() below (line ~457)
-        // Tests: tests/oauth2_state_validation_test.rs (7 security scenarios)
-        if let Some(state_value) = params.state {
-            let oauth2_state = super::models::OAuth2State {
-                state: state_value.to_owned(),
-                client_id: params.client_id.to_owned(),
-                user_id: Some(params.user_id),
-                tenant_id: Some(params.tenant_id.to_owned()),
-                redirect_uri: params.redirect_uri.to_owned(),
-                scope: params.scope.map(str::to_owned),
-                code_challenge: params.code_challenge.map(str::to_owned),
-                code_challenge_method: params.code_challenge_method.map(str::to_owned),
-                created_at: Timestamp::now(),
-                expires_at,
-                used: false,
-            };
-
-            self.store_state(&oauth2_state).await?;
-        }
-
-        Ok(code)
-    }
-
-    /// Store the state an authorization binds its code to.
-    ///
-    /// `state` is the client's own value and the table's primary key, so a
-    /// repeat is the client reusing one (a reloaded authorize URL): refused at
-    /// WARN. The insert failing otherwise is the server's, and pages.
-    async fn store_state(&self, state: &super::models::OAuth2State) -> AppResult<()> {
-        if let Err(e) = self.oauth2_server.store_state(state).await {
-            if e.is_server_fault() {
-                error!(
-                    "Failed to store OAuth2 state for client_id={}: {:#}",
-                    state.client_id, e
-                );
-            } else {
-                warn!(client_id = %state.client_id, "OAuth2 authorization refused: state already used");
-            }
-            return Err(e);
-        }
-        debug!(
-            "Stored OAuth2 state for server-side validation: client_id={}, state_length={}",
-            state.client_id,
-            state.state.len()
-        );
-        Ok(())
     }
 
     /// Validate and consume authorization code

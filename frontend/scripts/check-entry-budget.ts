@@ -49,9 +49,14 @@ import { gzipSync } from 'node:zlib';
  * keep-list). The same commit built 331.4 KB before the strip and 304.5 KB
  * after, so the budget is 315 KB: the measured size, CI's ~0.2 KB, and 10 KB
  * for features. A new client string still grows the entry; a new server
- * string no longer does.
+ * string no longer does. Main stood at 313.5 KB when owl parity
+ * (carnet#1534, #1544) landed: the athlete's consent, grant-history,
+ * standing-policy, access-feed and agent-proposal screens all load lazily,
+ * but their query keys, endpoints and OAuth-domain methods sit in the shared
+ * QUERY_KEYS, ENDPOINTS and oauthApi objects every page loads, about 1.6 KB,
+ * which took the CI build to 315.1 KB, so the budget is 320 KB.
  */
-const BUDGET_BYTES = 315 * 1024;
+const BUDGET_BYTES = 320 * 1024;
 
 const DIST = resolve(import.meta.dirname, '..', 'dist');
 const html = readFileSync(join(DIST, 'index.html'), 'utf8');

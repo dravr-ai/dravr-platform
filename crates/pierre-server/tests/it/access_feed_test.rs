@@ -125,6 +125,7 @@ pub(crate) fn oauth_credential() -> CallerCredential {
         kind: CredentialKind::OAuthGrant,
         client_id: Some(OAUTH_CLIENT_ID.to_owned()),
         binding: None,
+        package_grant_id: None,
     }
 }
 
@@ -453,6 +454,7 @@ async fn an_a2a_read_writes_one_row_over_a2a_for_a_user_token_and_a_client_crede
                 kind: CredentialKind::A2aClientCredentials,
                 client_id: Some(a2a_client.clone()),
                 binding: None,
+                package_grant_id: None,
             }),
             Transport::A2a,
             f.athlete,

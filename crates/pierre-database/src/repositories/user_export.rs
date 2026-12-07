@@ -457,6 +457,7 @@ user_export_tables_sql!(
     "oauth_client_grants" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 50, key: [text "id"] },
     "oauth_grant_events" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 50, key: [text "id"] },
     "oauth_standing_policies" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 50, key: [text "id"] },
+    "oauth_host_profile_claims" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 50, key: [text "client_grant_id"] },
     // The admin and the credential they acted through are theirs, not the user's.
     "impersonation_sessions" { rows: [uuid "target_user_id"], tenant: none, except: ["impersonator_id", "grant_id", "api_key_id"], page: 50, key: [text "id"] },
     "permission_delegations" { rows: [uuid "grantor_id"], tenant: none, except: [], page: 50, key: [text "id"] },
@@ -479,6 +480,8 @@ user_export_tables_sql!(
     "self_reports" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 200, key: [text "id"] },
     "clinical_records" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [text "id"] },
     "lab_documents" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [text "id"] },
+    // What outside clients proposed under an agent-write grant, pending or decided (carnet#1544).
+    "agent_written_records" { rows: [uuid "user_id"], tenant: "tenant_id", except: [], page: 100, key: [text "tenant_id", uuid "user_id", text "id"] },
     "activity_conversations" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 200, key: [text "tenant_id", text "user_id", text "provider", text "activity_id"] },
     // The places the athlete trains from, centroids included: the export is their own.
     "athlete_places" { rows: [text "user_id"], tenant: "tenant_id", except: [], page: 200, key: [text "id"] },
