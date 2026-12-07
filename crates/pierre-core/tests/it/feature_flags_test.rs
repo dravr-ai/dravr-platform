@@ -26,7 +26,6 @@ fn all_constant_matches_variants() {
     let mut expected = vec![
         "api_tokens",
         "billing_header",
-        "dravr_workout_credit",
         "persona_notification_policy",
         "provider_exposure_notice",
         "route_km_markers",

@@ -11,8 +11,7 @@ import { useWorkoutPreferences } from '../../hooks/useWorkoutPreferences';
 
 /**
  * Whether Dravr credits itself in the names of the workouts it writes to the
- * athlete's provider calendar. Rendered only while the `dravr_workout_credit`
- * flag is on for the account; the caller decides that.
+ * athlete's provider calendar.
  */
 export default function WorkoutCreditSettings() {
   const { t } = useTranslation();

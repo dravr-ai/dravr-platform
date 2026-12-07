@@ -79,7 +79,6 @@ vi.mock('../../hooks/useFeatureFlags', () => ({
     apiTokens: 'api_tokens',
     billingHeader: 'billing_header',
     whatsNew: 'whats_new',
-    dravrWorkoutCredit: 'dravr_workout_credit',
   },
 }));
 
@@ -822,26 +821,13 @@ describe('UserSettings Component', () => {
   });
 
   describe('Data Providers — the Dravr credit switch (carnet#2019)', () => {
-    afterEach(() => {
-      featureFlags.current = DEFAULT_FLAGS;
-    });
-
-    it('stays out of Connections while the dravr_workout_credit flag is off', async () => {
+    it('shows in Connections for every account', async () => {
       await act(async () => {
         renderUserSettings({ initialTab: 'connections', hideTabNav: true });
       });
 
       expect(await screen.findByText('Fitness Providers')).toBeInTheDocument();
-      expect(screen.queryByTestId('workout-credit-settings')).not.toBeInTheDocument();
-    });
-
-    it('shows in Connections once the flag arms the account', async () => {
-      featureFlags.current = { ...DEFAULT_FLAGS, dravr_workout_credit: true };
-      await act(async () => {
-        renderUserSettings({ initialTab: 'connections', hideTabNav: true });
-      });
-
-      expect(await screen.findByTestId('workout-credit-settings')).toBeInTheDocument();
+      expect(screen.getByTestId('workout-credit-settings')).toBeInTheDocument();
     });
   });
 

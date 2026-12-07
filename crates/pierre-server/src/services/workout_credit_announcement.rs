@@ -6,8 +6,8 @@
 
 //! The workout credit announcement (carnet#2019).
 //!
-//! Before the credit on workout names is armed, everyone it concerns is told
-//! once, in their own language, with a message the platform words itself:
+//! Everyone the credit on workout names concerns is told once, in their own
+//! language, with a message the platform words itself:
 //!
 //! - an athlete with an intervals.icu calendar connected gets the athlete's
 //!   message ([`KEY_PLATFORM_POST_ANNOUNCEMENT_WORKOUT_CREDIT`]), since that

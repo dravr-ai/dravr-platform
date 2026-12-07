@@ -113,7 +113,7 @@ pub async fn ledger_diff(
     let desired = for_calendar(
         desired_entries(user_id, weeks, today, &fueling),
         calendar_holds_week_notes(registry, backend),
-        credits_dravr_on(repos, registry, tenant, user_id, backend).await,
+        credits_dravr_on(repos, registry, user_id, backend).await,
     );
     let diff = diff_against_ledger(&desired, &live)?;
     Ok(LedgerRead { live, diff })
@@ -820,7 +820,7 @@ pub(super) async fn push_active_plan_for(
         // inline call has no flag and pushes to completion.
         let cancel_flag = current_task_cancel_flag();
         let registry = context.resources.provider_registry();
-        let credit_dravr = credits_dravr_on(repos, registry, tenant, user_id, &target).await;
+        let credit_dravr = credits_dravr_on(repos, registry, user_id, &target).await;
         let pushed = push_active_plan(
             repos,
             provider.as_ref(),

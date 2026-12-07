@@ -74,7 +74,7 @@ export default function FeatureFlagsPanel({ scope }: FeatureFlagsPanelProps) {
   const heading = scope.kind === 'tenant' ? 'Feature Flags' : 'Feature Flag Overrides';
   const subtitle =
     scope.kind === 'tenant'
-      ? 'Toggle features for everyone in this tenant. Per-user overrides win when set.'
+      ? 'Toggle features for your own tenant only: an athlete who signed up on their own has a tenant of their own, which this does not reach. Turn a flag on for one person from Users, in their Feature Flag Overrides. Per-user overrides win when set.'
       : 'Per-user overrides win over the tenant default. "Inherit" removes the override.';
 
   return (

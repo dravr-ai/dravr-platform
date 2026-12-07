@@ -63,12 +63,6 @@ pub enum FeatureKey {
     /// notice when a post is published (carnet#2015, carnet#2016). Disabled by
     /// default: it ships dark until the privacy policy names it.
     WhatsNew,
-    /// Credit Dravr in the name of a workout it writes to intervals.icu
-    /// (" · Dravr" appended) for an athlete whose "Credit Dravr on my
-    /// workouts" preference is on, and show that preference in Settings ›
-    /// Connections. Disabled by default until athletes and coaches have been
-    /// told; then armed by tenant default.
-    DravrWorkoutCredit,
 }
 
 impl FeatureKey {
@@ -80,7 +74,6 @@ impl FeatureKey {
         Self::ProviderExposureNotice,
         Self::RouteKmMarkers,
         Self::WhatsNew,
-        Self::DravrWorkoutCredit,
     ];
 
     /// Storage key (matches the `feature_key` column and the JSON field
@@ -94,7 +87,6 @@ impl FeatureKey {
             Self::ProviderExposureNotice => "provider_exposure_notice",
             Self::RouteKmMarkers => "route_km_markers",
             Self::WhatsNew => "whats_new",
-            Self::DravrWorkoutCredit => "dravr_workout_credit",
         }
     }
 
@@ -108,8 +100,7 @@ impl FeatureKey {
             | Self::PersonaNotificationPolicy
             | Self::ProviderExposureNotice
             | Self::RouteKmMarkers
-            | Self::WhatsNew
-            | Self::DravrWorkoutCredit => false,
+            | Self::WhatsNew => false,
         }
     }
 
@@ -134,9 +125,6 @@ impl FeatureKey {
             }
             Self::WhatsNew => {
                 "Show What's New: the product-updates page, the email ask on Home and in Settings, the sign-up box, and the in-app notice when a post is published."
-            }
-            Self::DravrWorkoutCredit => {
-                "Append \" · Dravr\" to the names of workouts Dravr writes to intervals.icu for athletes who leave \"Credit Dravr on my workouts\" on, and show that switch in Settings › Connections."
             }
         }
     }
@@ -172,7 +160,6 @@ impl FromStr for FeatureKey {
             "provider_exposure_notice" => Ok(Self::ProviderExposureNotice),
             "route_km_markers" => Ok(Self::RouteKmMarkers),
             "whats_new" => Ok(Self::WhatsNew),
-            "dravr_workout_credit" => Ok(Self::DravrWorkoutCredit),
             other => Err(UnknownFeatureKey(other.to_owned())),
         }
     }

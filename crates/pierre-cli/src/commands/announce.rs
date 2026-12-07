@@ -41,8 +41,8 @@ const COUNTS: [&str; 6] = [
 #[derive(Subcommand)]
 pub(crate) enum AnnounceCommand {
     /// Tell each athlete with intervals.icu connected, and each coach, that
-    /// Dravr ends the workout names it writes with " · Dravr". Run it before
-    /// arming the `dravr_workout_credit` flag.
+    /// Dravr ends the workout names it writes with " · Dravr". Run it again
+    /// to reach athletes who connected intervals.icu since the last run.
     WorkoutCredit,
 }
 

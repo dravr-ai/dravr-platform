@@ -12,10 +12,8 @@
 //!   is stored, answering with every field as it now stands. A field the body
 //!   leaves out keeps its stored value.
 //!
-//! Stored server-side, keyed by the user alone. The routes answer whatever
-//! the `dravr_workout_credit` flag says: the flag gates the Settings switch
-//! and the credit itself (`pierre_services::workout_credit`), never the
-//! athlete's access to their own choice.
+//! Stored server-side, keyed by the user alone. The credit reads the stored
+//! choice (`pierre_services::workout_credit`).
 
 use std::sync::Arc;
 

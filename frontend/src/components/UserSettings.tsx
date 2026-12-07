@@ -680,8 +680,8 @@ export default function UserSettings({
               {/* Which connected calendar the plan goes on (carnet#1393) */}
               <PreferredCalendarSettings connected={connectedProviders} />
 
-              {/* Whether Dravr credits itself on the workouts it writes, while the flag is armed (carnet#2019) */}
-              {featureFlags[FEATURE_KEYS.dravrWorkoutCredit] && <WorkoutCreditSettings />}
+              {/* Whether Dravr credits itself on the workouts it writes (carnet#2019) */}
+              <WorkoutCreditSettings />
 
               {/* Privacy note */}
               <p className="mt-4 text-xs text-outline">{t('providers.privacyNote')}</p>

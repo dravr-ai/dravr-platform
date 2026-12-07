@@ -113,17 +113,16 @@ pub fn for_calendar(
 /// Dravr's credit (carnet#2019).
 ///
 /// They do when the calendar shows the titles Dravr writes
-/// ([`calendar_shows_session_titles`]), and the athlete's preference and its
-/// feature flag are both on ([`credits_dravr`]). A calendar that generates
-/// its own titles (Garmin, Wahoo) never does, so its entries hash as before.
+/// ([`calendar_shows_session_titles`]) and the athlete left their preference
+/// on ([`credits_dravr`]). A calendar that generates its own titles (Garmin,
+/// Wahoo) never does, so the credit never enters its entries' hash.
 pub async fn credits_dravr_on(
     repos: &RepositoryRegistry,
     registry: &ProviderRegistry,
-    tenant: TenantId,
     user_id: Uuid,
     backend: &str,
 ) -> bool {
-    calendar_shows_session_titles(registry, backend) && credits_dravr(repos, tenant, user_id).await
+    calendar_shows_session_titles(registry, backend) && credits_dravr(repos, user_id).await
 }
 
 /// Seconds a provider-side `updated` stamp must trail the ledger's own write

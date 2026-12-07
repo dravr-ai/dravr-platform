@@ -24,7 +24,6 @@ use crate::common;
 use crate::common::{offline_provider_config, offline_provider_registry};
 use secrecy::SecretString;
 
-use pierre_core::feature_flags::FeatureKey;
 use pierre_core::permissions::scopes::OAuthScope;
 use pierre_core::transport::{Transport, TransportPolicy};
 use std::collections::BTreeMap;
@@ -430,6 +429,24 @@ struct Fixture {
 impl Fixture {
     fn tenant_str(&self) -> String {
         self.tenant.to_string()
+    }
+
+    /// Turn the athlete's « Credit Dravr on my workouts » off, so the names
+    /// a test reads are the titles alone (carnet#2019: the credit is on by
+    /// default).
+    async fn keep_names_plain(&self) {
+        self.executor
+            .resources
+            .repos()
+            .workout_preferences
+            .set_workout_preferences(
+                self.user_id,
+                WorkoutPreferencesUpdate {
+                    credit_dravr: Some(false),
+                },
+            )
+            .await
+            .expect("turn the credit off");
     }
 
     /// Every ledger row recorded for this athlete, newest first, whatever
@@ -940,6 +957,7 @@ async fn a_refused_push_records_a_failed_row_and_reports_the_failure() -> Result
 async fn an_inline_session_is_stored_and_pushed_with_its_coaching_cue() -> Result<()> {
     let stub = stub_live(424_242).await;
     let fixture = Box::pin(fixture(&stub.base_url, true)).await?;
+    fixture.keep_names_plain().await;
 
     let resp = fixture
         .prescribe(json!({ "session": trail_session(), "date": "2026-09-17" }))
@@ -2321,6 +2339,7 @@ async fn lay_season(fixture: &Fixture, monday: CivilDate) {
 async fn an_athletes_own_save_waits_for_their_send() -> Result<()> {
     let stub = stub_live(6000).await;
     let fixture = Box::pin(fixture(&stub.base_url, true)).await?;
+    fixture.keep_names_plain().await;
     let monday = next_plan_monday();
     lay_season(&fixture, monday).await;
     assert!(stub.requests().await.is_empty(), "nothing pushed yet");
@@ -2364,6 +2383,7 @@ async fn an_athletes_own_save_waits_for_their_send() -> Result<()> {
 async fn a_saved_days_title_is_its_calendar_title() -> Result<()> {
     let stub = stub_live(6100).await;
     let fixture = Box::pin(fixture(&stub.base_url, true)).await?;
+    fixture.keep_names_plain().await;
     let monday = next_plan_monday();
     lay_season(&fixture, monday).await;
 
@@ -2417,20 +2437,16 @@ async fn a_saved_days_title_is_its_calendar_title() -> Result<()> {
     Ok(())
 }
 
-/// An athlete whose account the credit is armed for, with the preference
-/// left on, gets « · Dravr » at the end of every workout name on their
-/// intervals.icu calendar (carnet#2019). Switching the preference off
-/// rewrites those entries on the next push, and a push after that writes
-/// nothing: the send review and the push agree on the credit.
+/// An athlete who left the preference on, as it is by default, gets « · Dravr »
+/// at the end of every workout name on their intervals.icu calendar
+/// (carnet#2019). Switching the preference off rewrites those entries on the
+/// next push, and a push after that writes nothing: the send review and the
+/// push agree on the credit.
 #[tokio::test]
 async fn a_credited_athletes_workouts_end_with_dravr_until_they_switch_it_off() -> Result<()> {
     let stub = stub_live(6200).await;
     let fixture = Box::pin(fixture(&stub.base_url, true)).await?;
     let repos = fixture.executor.resources.repos();
-    repos
-        .feature_flags
-        .set_user_override(fixture.user_id, FeatureKey::DravrWorkoutCredit, true, None)
-        .await?;
     assert!(
         calendar_shows_session_titles(
             fixture.executor.resources.provider_registry(),
@@ -2497,13 +2513,6 @@ async fn a_credited_athletes_workouts_end_with_dravr_until_they_switch_it_off() 
 async fn a_credited_athletes_prescription_ends_with_dravr() -> Result<()> {
     let stub = stub_live(6300).await;
     let fixture = Box::pin(fixture(&stub.base_url, true)).await?;
-    fixture
-        .executor
-        .resources
-        .repos()
-        .feature_flags
-        .set_user_override(fixture.user_id, FeatureKey::DravrWorkoutCredit, true, None)
-        .await?;
 
     let resp = fixture
         .prescribe(json!({ "session": trail_session(), "date": "2026-09-17" }))

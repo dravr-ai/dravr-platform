@@ -863,7 +863,6 @@ impl McpTool<dyn ToolRuntime> for PrescribeWorkoutTool {
                 session.credit_dravr = credits_dravr_on(
                     context.resources.repos(),
                     context.resources.provider_registry(),
-                    tenant_id,
                     user_id,
                     &target,
                 )

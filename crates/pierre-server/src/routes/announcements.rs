@@ -9,8 +9,8 @@
 //! - `POST /admin/announcements/workout-credit` — tell every athlete with an
 //!   intervals.icu calendar connected, and every user who holds coach access,
 //!   that Dravr will end the workout names it writes with " · Dravr"
-//!   ([`workout_credit`]). Run it once the strings are in the catalogue and
-//!   before the `dravr_workout_credit` flag is armed.
+//!   ([`workout_credit`]). Run it again to reach athletes who connected
+//!   intervals.icu since the last run.
 //!
 //! Run it with `pierre-cli announce workout-credit`, which calls it with the
 //! super-admin token `pierre-cli auth login` caches.

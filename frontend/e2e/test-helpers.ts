@@ -320,7 +320,6 @@ export async function applyTestStubs(page: Page) {
   // The athlete's workout preferences (carnet#2019): Dravr credits itself on
   // the workouts it writes until a PUT turns it off; a PUT merges the choices
   // it names, as the server does, and answers with every choice as it stands.
-  // Settings asks only while the dravr_workout_credit flag is on.
   let workoutPreferences = { credit_dravr: true };
   await page.route('**/api/me/workout-preferences', async (route) => {
     if (route.request().method() === 'PUT') {

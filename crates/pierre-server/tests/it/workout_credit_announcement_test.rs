@@ -4,9 +4,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) 2026 dravr.ai
 
-//! carnet#2019: before the " · Dravr" credit on workout names is armed,
-//! every athlete with an intervals.icu calendar connected and every user who
-//! holds coach access is told once, with a fixed message and no model turn.
+//! carnet#2019: every athlete with an intervals.icu calendar connected and
+//! every user who holds coach access is told once of the " · Dravr" credit on
+//! workout names, with a fixed message and no model turn.
 //!
 //! The message's words are registered here, so a test reads which message
 //! landed whatever the pinned catalogue says. Nobody in these tests has a
