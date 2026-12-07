@@ -5544,6 +5544,9 @@
         "already_paused": "« {0} » est déjà en pause.",
         "expired": "Cette carte a expiré. Tu peux toujours mettre la routine en pause, la modifier ou la supprimer dans Réglages, sous Routines."
       }
+    },
+    "silence": {
+      "reminder": "Tu n’as pas écrit à Dravr depuis une semaine : tes routines se mettront en pause dans une semaine si tu ne réponds pas. Envoie n’importe quel message pour les garder."
     }
   },
   "settings": {

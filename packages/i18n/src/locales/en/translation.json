@@ -5544,6 +5544,9 @@
         "already_paused": "“{0}” is already paused.",
         "expired": "That card has expired. You can still pause, change or delete it in Settings, under Routines."
       }
+    },
+    "silence": {
+      "reminder": "You haven't written to Dravr in a week, so your routines will pause in a week unless you reply. Send anything to keep them going."
     }
   },
   "settings": {

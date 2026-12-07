@@ -5544,6 +5544,9 @@
         "already_paused": "«{0}» ya está en pausa.",
         "expired": "Esa tarjeta ha caducado. Aún puedes pausar, cambiar o eliminar la rutina en Ajustes, en Rutinas."
       }
+    },
+    "silence": {
+      "reminder": "Hace una semana que no escribes a Dravr, así que tus rutinas se pausarán dentro de una semana si no respondes. Envía cualquier mensaje para mantenerlas."
     }
   },
   "settings": {

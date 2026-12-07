@@ -5544,6 +5544,9 @@
         "already_paused": "„{0}“ ist schon pausiert.",
         "expired": "Diese Karte ist abgelaufen. Du kannst die Routine weiterhin in den Einstellungen unter Routinen pausieren, ändern oder löschen."
       }
+    },
+    "silence": {
+      "reminder": "Du hast Dravr seit einer Woche nicht geschrieben, deshalb pausieren deine Routinen in einer Woche, wenn du nicht antwortest. Schreib irgendetwas, damit sie weiterlaufen."
     }
   },
   "settings": {

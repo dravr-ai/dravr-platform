@@ -1270,6 +1270,7 @@ routines.event.running_min
 routines.event.swimming
 routines.event.swimming_athlete
 routines.event.swimming_min
+routines.silence.reminder
 shell.intervalsApiKeyLabel
 shell.intervalsAthleteId
 shell.intervalsAuthorizeAction

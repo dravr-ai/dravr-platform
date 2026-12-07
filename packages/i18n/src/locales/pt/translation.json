@@ -5544,6 +5544,9 @@
         "already_paused": "«{0}» já está em pausa.",
         "expired": "Esse cartão expirou. Ainda podes pausar, alterar ou eliminar a rotina nas Definições, em Rotinas."
       }
+    },
+    "silence": {
+      "reminder": "Há uma semana que não escreves ao Dravr, por isso as tuas rotinas vão ficar em pausa daqui a uma semana se não responderes. Envia qualquer mensagem para as manteres."
     }
   },
   "settings": {
