@@ -265,6 +265,9 @@ describe('what a member lets their coach do', () => {
     // The step is the one the athlete takes on the platform whose coach writes calendars.
     expect(coachPlatformName(COACH_CALENDAR_PLATFORM)).toBe('Intervals.icu');
     expect(lookup(COACH_CONSENTS_KEYS.calendarStep)).toContain('intervals.icu/athletes');
+    // Intervals.icu lists the athlete on the coach's roster only once they let their coaches'
+    // apps in, Coach role or not (carnet#2037).
+    expect(lookup(COACH_CONSENTS_KEYS.calendarStep)).toContain('Who can access your data using apps');
   });
 
   it('offers the member\'s coach consents as it offers a link\'s', () => {

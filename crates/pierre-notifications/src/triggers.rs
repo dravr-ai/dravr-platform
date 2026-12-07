@@ -39,8 +39,9 @@ use uuid::Uuid;
 use crate::events::{
     NotificationActionSpec, SubjectAthlete, ACTION_DONE_WITHOUT_WATCH, ACTION_NOT_DONE,
     ACTION_OPEN_COACH_HOME, ACTION_OPEN_PROVIDER_APP, ACTION_RECONNECT,
-    COACH_ACCESS_DECLINE_REASON_PARAM, PROPOSAL_SESSION_PARAM, PROPOSAL_WATCH_UPDATED_PARAM,
-    SUBJECT_ATHLETE_DATA_KEY, WATCH_PUSH_CAUSE_PARAM, WATCH_PUSH_CAUSE_RECONNECT,
+    COACH_ACCESS_DECLINE_REASON_PARAM, OFF_ROSTER_CAUSE_APP_ACCESS, OFF_ROSTER_CAUSE_PARAM,
+    PROPOSAL_SESSION_PARAM, PROPOSAL_WATCH_UPDATED_PARAM, SUBJECT_ATHLETE_DATA_KEY,
+    WATCH_PUSH_CAUSE_PARAM, WATCH_PUSH_CAUSE_RECONNECT,
 };
 use crate::models::{NotificationActionType, NotificationCategory, TenantId};
 use crate::{EventDispatch, NotificationEvent, NotificationService, PushTier, RoomDelivery};
@@ -340,15 +341,16 @@ pub async fn trigger_sync_failure(
 // Delegated Connection Triggers (bypass frequency cap)
 // ============================================================================
 //
-// A group's coach reads a member's TrainingPeaks workouts through the coach's
-// own TrainingPeaks account once the member confirms. Each step reaches the
+// A group's coach reads a member's workouts through the coach's own account
+// on a coaching platform once the member confirms. Each step reaches the
 // other side: the member is asked, the coach hears the answer, and both hear
-// when TrainingPeaks drops the athlete from the coach's roster. They bypass
-// the daily cap like agent traffic: each is a one-off answer between two
-// people, and a coach linking a whole squad must not lose the last replies.
+// when the platform drops the athlete from the coach's roster, the likely
+// cause named where an opt-in decides it ([`RosterListing`]). They bypass the
+// daily cap like agent traffic: each is a one-off answer between two people,
+// and a coach linking a whole squad must not lose the last replies.
 // The member's request opens the group's info over their copy of the group's
 // chat, where they answer it; their other notices open their connections,
-// where the TrainingPeaks card names the link. The coach's name the group and
+// where the platform's card names the link. The coach's name the group and
 // carry no destination, like the group's weekly digest. Each of the coach's
 // names the member it concerns under `SUBJECT_ATHLETE_DATA_KEY`, which is what
 // a `per_athlete` persona digest rolls the coach's withheld notices up on.
@@ -392,6 +394,41 @@ pub struct LinkPlatform<'a> {
     pub provider: &'a str,
     /// The platform's brand, as the notice's words name it.
     pub name: &'a str,
+}
+
+/// What a coaching platform's roster listing an athlete rests on, which
+/// decides what the two roster-drop notices say a drop may mean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RosterListing {
+    /// The coaching relation alone: the notices say only that the drop
+    /// happened.
+    Relation,
+    /// The relation and the athlete's own app-access opt-in (Intervals.icu):
+    /// the notices name that setting as the likely cause
+    /// ([`OFF_ROSTER_CAUSE_APP_ACCESS`]).
+    AppAccessOptIn,
+}
+
+/// The coaching platform whose roster dropped a linked athlete, as both
+/// roster-drop notices name it.
+#[derive(Debug, Clone, Copy)]
+pub struct RosterPlatform<'link> {
+    /// The card the member's notice opens and the brand both notices name.
+    pub platform: LinkPlatform<'link>,
+    /// What its roster listing an athlete rests on.
+    pub listing: RosterListing,
+}
+
+/// A roster-drop notice's `params`, with [`OFF_ROSTER_CAUSE_APP_ACCESS`]
+/// under [`OFF_ROSTER_CAUSE_PARAM`] when `listing` rests on the opt-in.
+fn with_roster_cause(mut params: Value, listing: RosterListing) -> Value {
+    if let (RosterListing::AppAccessOptIn, Value::Object(fields)) = (listing, &mut params) {
+        fields.insert(
+            OFF_ROSTER_CAUSE_PARAM.to_owned(),
+            Value::from(OFF_ROSTER_CAUSE_APP_ACCESS),
+        );
+    }
+    params
 }
 
 /// The recipient's connections, opened on the card of `provider` (the
@@ -492,12 +529,13 @@ pub async fn trigger_delegation_declined(
 }
 
 /// Trigger notification telling the coach a linked member left their
-/// coaching-platform roster, which ended the link.
+/// coaching-platform roster, which ended the link, naming the likely cause
+/// where the `roster` listing rests on an opt-in.
 pub async fn trigger_delegation_off_roster(
     service: &Arc<NotificationService>,
     coach_id: Uuid,
     tenant_id: TenantId,
-    platform_name: &str,
+    roster: RosterPlatform<'_>,
     member_id: Uuid,
     member_name: &str,
     group_name: &str,
@@ -506,11 +544,14 @@ pub async fn trigger_delegation_off_roster(
         coach_id,
         tenant_id,
         NotificationEvent::DelegationOffRoster,
-        json!({
-            "member_name": member_name,
-            "group_name": group_name,
-            "platform_name": platform_name,
-        }),
+        with_roster_cause(
+            json!({
+                "member_name": member_name,
+                "group_name": group_name,
+                "platform_name": roster.platform.name,
+            }),
+            roster.listing,
+        ),
         about_member(member_id, member_name),
     );
     deliver(service, dispatch, PushTier::P2).await;
@@ -518,13 +559,15 @@ pub async fn trigger_delegation_off_roster(
 
 /// Trigger notification telling the member their coach's roster dropped them.
 ///
-/// Their workouts are no longer read through the coach's account. P1: their
-/// data on `platform` stopped flowing.
+/// Their workouts are no longer read through the coach's account; on a
+/// `roster` whose listing rests on their app-access setting, the notice names
+/// that setting as the likely cause. P1: their data on the platform stopped
+/// flowing.
 pub async fn trigger_delegation_off_coach_roster(
     service: &Arc<NotificationService>,
     member_id: Uuid,
     tenant_id: TenantId,
-    platform: LinkPlatform<'_>,
+    roster: RosterPlatform<'_>,
     coach_name: &str,
     group_name: &str,
 ) {
@@ -532,12 +575,15 @@ pub async fn trigger_delegation_off_coach_roster(
         member_id,
         tenant_id,
         NotificationEvent::DelegationOffCoachRoster,
-        json!({
-            "coach_name": coach_name,
-            "group_name": group_name,
-            "platform_name": platform.name,
-        }),
-        connections_route(platform.provider),
+        with_roster_cause(
+            json!({
+                "coach_name": coach_name,
+                "group_name": group_name,
+                "platform_name": roster.platform.name,
+            }),
+            roster.listing,
+        ),
+        connections_route(roster.platform.provider),
     );
     deliver(service, dispatch, PushTier::P1).await;
 }

@@ -38,7 +38,8 @@
 //! ([`CoachPlatform::roster_gates_reads`]: Intervals.icu, where the athlete
 //! lets their coaches' apps reach their data), a link also reads only while
 //! the coach's roster lists its athlete. A roster that no longer does, read
-//! once more live, ends the link as every live roster read does.
+//! once more live, ends the link as every live roster read does, and the
+//! refusal names the setting the athlete turns on.
 //!
 //! None of these refusals is the member's authentication failure: signing in
 //! again leaves a coach account a coach account, and a link's reader cannot
@@ -119,6 +120,23 @@ fn link_ended(brand: &str) -> UniversalResponse {
     refusal(format!(
         "The {brand} link through the athlete's coach has ended. The athlete can ask the \
          coach to link again, or connect {brand} themselves."
+    ))
+}
+
+/// What a linked member's read answers once the coach's roster on `platform`
+/// stopped listing the athlete, which ended the link. Where the roster waits
+/// on an opt-in the athlete can turn off without leaving the coach
+/// ([`CoachPlatform::app_access_step`]), the answer names it before the way
+/// back; elsewhere it is [`link_ended`]'s.
+fn off_roster_link_ended(platform: &dyn CoachPlatform) -> UniversalResponse {
+    let brand = platform.brand();
+    let Some(step) = platform.app_access_step() else {
+        return link_ended(brand);
+    };
+    refusal(format!(
+        "The {brand} link through the athlete's coach has ended: the coach's {brand} roster \
+         no longer lists the athlete. {step} Once that setting lets the coach in, the athlete \
+         can ask the coach to link again, or connect {brand} themselves."
     ))
 }
 
@@ -316,8 +334,8 @@ impl AuthService {
 
     /// What `read` answers instead of reading, on a platform whose roster
     /// gates reads ([`CoachPlatform::roster_gates_reads`]), when the coach's
-    /// roster no longer lists the link's athlete; `None` when the read goes
-    /// ahead.
+    /// roster no longer lists the link's athlete ([`off_roster_link_ended`]);
+    /// `None` when the read goes ahead.
     ///
     /// The roster is read once more, live, before the athlete counts as off
     /// it ([`coach_roster_entry`]), and that live read ends the link and
@@ -345,7 +363,7 @@ impl AuthService {
                     provider = %link.provider,
                     "Delegated read refused: the coach's roster no longer lists its athlete"
                 );
-                Some(Box::new(link_ended(platform.brand())))
+                Some(Box::new(off_roster_link_ended(platform)))
             }
             Err(e) => unchecked_roster_answer(platform, link, &e),
         }

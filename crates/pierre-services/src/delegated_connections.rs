@@ -61,7 +61,7 @@ use pierre_core::models::{
 use pierre_database::repositories::ProviderPurge;
 use pierre_database::RepositoryRegistry;
 use pierre_groups::delegation::DelegationStore;
-use pierre_notifications::triggers::{self, LinkPlatform};
+use pierre_notifications::triggers::{self, LinkPlatform, RosterListing, RosterPlatform};
 use pierre_notifications::{NotificationService, TenantId as NoticeTenantId};
 use pierre_providers::backend_resolver::user_facing_name;
 use pierre_providers::registry::{global_registry, ProviderRegistry};
@@ -920,7 +920,8 @@ impl<'a> Notices<'a> {
     }
 
     /// Tell both sides the provider dropped the athlete from the coach's
-    /// roster, which ended the link.
+    /// roster, which ended the link, naming the athlete's app-access setting
+    /// as the likely cause on a platform whose roster rests on it.
     async fn off_roster(&self, link: &DelegatedConnection) {
         let (Some(service), Some(parties)) = (self.service, self.parties(link).await) else {
             return;
@@ -941,11 +942,12 @@ impl<'a> Notices<'a> {
                 return;
             }
         };
+        let roster = roster_platform(link);
         triggers::trigger_delegation_off_roster(
             service,
             link.coach_user_id,
             notice_tenant(link.coach_tenant_id),
-            link_platform(link).name,
+            roster,
             link.member_user_id,
             &parties.member_name,
             &group_name,
@@ -960,7 +962,7 @@ impl<'a> Notices<'a> {
                 service,
                 link.member_user_id,
                 notice_tenant(member_tenant),
-                link_platform(link),
+                roster,
                 &parties.coach_name,
                 &group_name,
             )
@@ -1020,6 +1022,24 @@ fn link_platform(link: &DelegatedConnection) -> LinkPlatform<'_> {
         provider,
         name: coach_platform(&global_registry(), &link.provider)
             .map_or(provider, |platform| platform.brand()),
+    }
+}
+
+/// The coaching platform whose roster dropped `link`'s athlete, as the
+/// roster-drop notices name it: [`link_platform`], and whether the platform
+/// lists an athlete only while they let their coaches' apps reach their data
+/// ([`CoachPlatform::app_access_step`]), which makes that setting the likely
+/// cause.
+fn roster_platform(link: &DelegatedConnection) -> RosterPlatform<'_> {
+    let opt_in = coach_platform(&global_registry(), &link.provider)
+        .is_some_and(|platform| platform.app_access_step().is_some());
+    RosterPlatform {
+        platform: link_platform(link),
+        listing: if opt_in {
+            RosterListing::AppAccessOptIn
+        } else {
+            RosterListing::Relation
+        },
     }
 }
 

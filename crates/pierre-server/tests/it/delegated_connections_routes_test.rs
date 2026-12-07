@@ -13,8 +13,9 @@
 //! confirms (`…/confirm`) — their consent to the read — and either side
 //! ends it (`DELETE`). The member is told when asked; the coach is told the
 //! answer; both are told when TrainingPeaks drops the athlete from the
-//! coach's roster. Every notice is read back from the feed the clients read,
-//! in the reader's own language.
+//! coach's roster. An Intervals.icu drop names the athlete's app-access
+//! setting as the likely cause. Every notice is read back from the feed the
+//! clients read, in the reader's own language.
 //!
 //! The session reader is a loopback stand-in (a test double, per the repo's mock rule) that
 //! answers by session and counts the roster reads it serves.
@@ -39,6 +40,10 @@ use dravr_barrage::{LiveSource, Scope, SourceKey};
 use dravr_tronc::dates::Timestamp;
 use helpers::axum_test::AxumTestRequest;
 use pierre_auth::api_keys::{ApiKey, ApiKeyManager, ApiKeyTier};
+use pierre_contremaitre::messaging_strings::{
+    KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_APP_ACCESS_BODY,
+    KEY_NOTIFICATION_DELEGATION_OFF_ROSTER_APP_ACCESS_BODY,
+};
 use pierre_core::constants::oauth::providers as oauth_providers;
 use pierre_core::constants::oauth::providers::provider_terms_version;
 use pierre_core::constants::oauth_providers::TOKEN_TYPE_SESSION;
@@ -54,6 +59,7 @@ use pierre_core::models::{
 use pierre_mcp_server::mcp::resources::ServerContext;
 use pierre_mcp_server::routes::chat::ChatRoutes;
 use pierre_mcp_server::routes::request_transport::declare_request_transport;
+use pierre_notifications::events::{OFF_ROSTER_CAUSE_APP_ACCESS, OFF_ROSTER_CAUSE_PARAM};
 use pierre_routes_auth::AuthRoutes;
 use pierre_routes_groups::{DelegatedConnectionRoutes, GroupRoutes, NotificationRoutes};
 use pierre_services::delegated_connections::{end_off_roster, roster_cache_key};
@@ -1296,6 +1302,16 @@ async fn a_roster_drop_ends_the_link_and_tells_both_sides(w: &World) {
         OFF_ROSTER_MEMBER_BODY,
     );
     assert_eq!(member_notice["data"]["screen"], "connections");
+    // A TrainingPeaks roster lists an athlete on the coaching relation alone,
+    // so neither notice points to the app-access setting.
+    for notice in [&coach_notice, &member_notice] {
+        assert!(
+            notice["data"]["params"]
+                .get(OFF_ROSTER_CAUSE_PARAM)
+                .is_none(),
+            "a TrainingPeaks drop stores no cause: {notice}"
+        );
+    }
 }
 
 /// A proposal whose athlete left the roster ends on the next live roster
@@ -1428,4 +1444,80 @@ async fn a_coach_links_trainingpeaks_athletes_and_members_answer() {
     a_roster_drop_ends_the_link_and_tells_both_sides(&w).await;
     a_live_roster_read_ends_a_proposal_off_the_roster(&w).await;
     an_inactive_group_admits_nobody(&w).await;
+}
+
+/// Intervals.icu lists an athlete on a coach's roster only while they let
+/// their coaches' apps reach their data, so when its roster drops a linked
+/// athlete, both sides are told that setting is the likely cause: each notice
+/// stores the cause and reads the body that names it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_intervals_icu_roster_drop_names_the_app_access_setting() {
+    let roster_reads: Calls = Arc::new(Mutex::new(0));
+    let dropped: Dropped = Arc::new(Mutex::new(Vec::new()));
+    let url = spawn_session_reader(roster_reads.clone(), dropped.clone()).await;
+    let w = world(roster_reads, dropped, &url).await;
+    let links = &w.res.common.repos.delegated_connections;
+
+    // A confirmed Intervals.icu link, written straight to the store: the
+    // roster read and the confirm that make one are the TrainingPeaks test's
+    // subject, the drop is this one's.
+    let proposal = DelegatedConnection::propose(
+        oauth_providers::INTERVALS_ICU.to_owned(),
+        w.group,
+        w.coach.id,
+        w.coach.tenant,
+        w.m1.id,
+        RosterAthlete::new("i201", Some(M1_NAME.to_owned()), Some(w.m1.email.clone())),
+    );
+    let link = links
+        .propose(&proposal)
+        .await
+        .unwrap()
+        .expect("the proposal is stored");
+    links
+        .confirm(link.id, w.m1.id, w.m1.tenant, Timestamp::now())
+        .await
+        .unwrap()
+        .expect("the member confirms the proposal");
+
+    let ended = end_off_roster(
+        &w.res.common.repos,
+        &w.res.common.provider_purge,
+        w.res.common.notification_service.as_ref(),
+        w.m1.id,
+        w.m1.tenant,
+        oauth_providers::INTERVALS_ICU,
+    )
+    .await
+    .unwrap();
+    assert_eq!(ended.len(), 1, "the confirmed link ends: {ended:?}");
+    assert_eq!(ended[0].id, link.id, "the drop ends the member's link");
+
+    let strings = &w.res.mcp.messaging_strings_registry;
+    for (who, wire, key, other) in [
+        (
+            &w.coach,
+            "delegation_off_roster",
+            KEY_NOTIFICATION_DELEGATION_OFF_ROSTER_APP_ACCESS_BODY,
+            M1_NAME,
+        ),
+        (
+            &w.m1,
+            "delegation_off_coach_roster",
+            KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_APP_ACCESS_BODY,
+            COACH_NAME,
+        ),
+    ] {
+        let notice = w.notice(who, wire).await;
+        assert_eq!(
+            notice["data"]["params"][OFF_ROSTER_CAUSE_PARAM], OFF_ROSTER_CAUSE_APP_ACCESS,
+            "an Intervals.icu drop stores the app-access cause: {notice}"
+        );
+        let body = strings.render(key, "en", &[other, GROUP_NAME, "Intervals.icu"]);
+        assert!(
+            body.contains(other) && body.contains(GROUP_NAME),
+            "the catalogue holds {key} with its slots: {body:?}"
+        );
+        assert_notice(&notice, "Intervals.icu link ended", &body);
+    }
 }

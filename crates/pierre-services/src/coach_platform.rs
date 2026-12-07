@@ -141,11 +141,61 @@ pub trait CoachPlatform: Send + Sync {
         false
     }
 
-    /// What the athlete does on the platform to make the coach's account
-    /// their coach, in words a refusal ends with; `None` where the platform
-    /// names no such step.
-    fn coach_access_step(&self) -> Option<String> {
+    /// What the athlete does on the platform so the coach's account may
+    /// `access` their calendar, in words a refusal to the coach ends with;
+    /// `None` where the platform names no such step.
+    fn coach_access_step(&self, _access: CoachAccess) -> Option<String> {
         None
+    }
+
+    /// What an athlete does on the platform to let their coaches' apps reach
+    /// their data, on a platform whose coach roster lists an athlete only
+    /// once they have, in words a refusal on the athlete's side carries.
+    /// A roster drops such an athlete when they turn the setting off, never
+    /// only when they leave the coach. `None` where the platform asks no such
+    /// opt-in.
+    fn app_access_step(&self) -> Option<String> {
+        None
+    }
+}
+
+/// What a coach's account does with an athlete's calendar through a link,
+/// which decides how a refusal words it and the step it names
+/// ([`CoachPlatform::coach_access_step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoachAccess {
+    /// Reads the athlete's planned calendar.
+    Read,
+    /// Writes workouts onto it.
+    Write,
+}
+
+impl CoachAccess {
+    /// The verb, as "the link writes nothing".
+    #[must_use]
+    pub const fn verb(self) -> &'static str {
+        match self {
+            Self::Read => "reads",
+            Self::Write => "writes",
+        }
+    }
+
+    /// The participle, as "the calendar cannot be written".
+    #[must_use]
+    pub const fn participle(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "written",
+        }
+    }
+
+    /// The bare verb, as "to write their calendar".
+    #[must_use]
+    pub const fn infinitive(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
     }
 }
 
@@ -324,17 +374,38 @@ impl CoachPlatform for IntervalsIcuPlatform {
     }
 
     // Intervals.icu has no API that makes a coach: the athlete picks the
-    // Coach role for the coach on their Athletes page (Follower only reads).
-    // LIMITATION(registre#2037): `coach_access_step` names the Coach role only, never the
-    // app-access setting that keeps an athlete off the roster a coach's key lists.
-    fn coach_access_step(&self) -> Option<String> {
-        Some(
-            "On Intervals.icu, the athlete opens intervals.icu/athletes, clicks you and picks \
-             Coach (not Follower)."
-                .to_owned(),
-        )
+    // Coach role for the coach on their Athletes page (Follower only reads),
+    // and lets their coaches' apps reach their data, without which the
+    // coach's key lists them nowhere, Coach or not. A follower reads once the
+    // athlete lets their followers' apps in.
+    fn coach_access_step(&self, access: CoachAccess) -> Option<String> {
+        Some(match access {
+            CoachAccess::Write => format!(
+                "On Intervals.icu the athlete does both: on intervals.icu/athletes they click \
+                 you and pick Coach (not Follower), and under Settings → Apps they set \
+                 {INTERVALS_APP_ACCESS} to “Your coaches”."
+            ),
+            CoachAccess::Read => format!(
+                "On Intervals.icu the athlete has you as their Coach or Follower on \
+                 intervals.icu/athletes, and under Settings → Apps they set \
+                 {INTERVALS_APP_ACCESS} to “Your coaches” (“Your followers” when you follow \
+                 them)."
+            ),
+        })
+    }
+
+    fn app_access_step(&self) -> Option<String> {
+        Some(format!(
+            "Intervals.icu lists an athlete on their coach's roster only while their \
+             {INTERVALS_APP_ACCESS}, under Settings → Apps, is set to “Your coaches”; “Only \
+             yourself” is the default."
+        ))
     }
 }
+
+/// The Intervals.icu setting that lets apps reach an athlete's data, as its
+/// settings page names it.
+const INTERVALS_APP_ACCESS: &str = "“Who can access your data using apps”";
 
 /// Any other coaching platform: a provider whose descriptor declares
 /// [`ProviderCapabilities::COACH_ROSTER`], read through its API with the
@@ -910,5 +981,64 @@ mod tests {
     fn only_a_trainingpeaks_coach_account_keeps_no_calendar_of_its_own() {
         assert!(TrainingPeaksPlatform.own_calendar_refusal().is_some());
         assert!(IntervalsIcuPlatform.own_calendar_refusal().is_none());
+    }
+
+    /// Intervals.icu lists an athlete on a coach's roster only once they let
+    /// their coaches' apps in, so every step it names carries that setting:
+    /// a write needs the Coach role besides, a read lets a follower in too.
+    #[test]
+    fn intervals_steps_name_the_app_access_setting_its_roster_waits_on() {
+        let write = IntervalsIcuPlatform
+            .coach_access_step(CoachAccess::Write)
+            .expect("bug: Intervals.icu names no step for a coach's write");
+        for words in [
+            "intervals.icu/athletes",
+            "Coach (not Follower)",
+            "Who can access your data using apps",
+            "Your coaches",
+        ] {
+            assert!(
+                write.contains(words),
+                "bug: the write step leaves out {words:?}: {write}"
+            );
+        }
+
+        let read = IntervalsIcuPlatform
+            .coach_access_step(CoachAccess::Read)
+            .expect("bug: Intervals.icu names no step for a coach's read");
+        for words in ["Who can access your data using apps", "Your followers"] {
+            assert!(
+                read.contains(words),
+                "bug: the read step leaves out {words:?}: {read}"
+            );
+        }
+        assert!(
+            !read.contains("(not Follower)"),
+            "bug: the read step asks for the Coach role a read does not need: {read}"
+        );
+
+        let opt_in = IntervalsIcuPlatform
+            .app_access_step()
+            .expect("bug: Intervals.icu names no app-access opt-in");
+        for words in ["Who can access your data using apps", "Your coaches"] {
+            assert!(
+                opt_in.contains(words),
+                "bug: the app-access step leaves out {words:?}: {opt_in}"
+            );
+        }
+    }
+
+    #[test]
+    fn trainingpeaks_names_no_step_for_its_athletes_to_take() {
+        for access in [CoachAccess::Read, CoachAccess::Write] {
+            assert!(
+                TrainingPeaksPlatform.coach_access_step(access).is_none(),
+                "bug: TrainingPeaks names a step for a coach's {access:?}"
+            );
+        }
+        assert!(
+            TrainingPeaksPlatform.app_access_step().is_none(),
+            "bug: TrainingPeaks names an app-access opt-in it does not ask"
+        );
     }
 }

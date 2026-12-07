@@ -1030,6 +1030,22 @@ fn error_text(payload: &Value) -> &str {
         .unwrap_or_else(|| panic!("expected a refusal, got {payload}"))
 }
 
+/// A write refusal that names both steps an Intervals.icu athlete takes: the
+/// Coach role on their Athletes page, and the app-access setting without
+/// which the coach's key lists them nowhere, Coach or not.
+fn assert_names_both_write_steps(payload: &Value) {
+    let text = error_text(payload);
+    assert!(
+        text.contains("intervals.icu/athletes"),
+        "bug: the refusal leaves out the Coach role on the athlete's Athletes page: {payload}"
+    );
+    assert!(
+        text.contains("Who can access your data using apps") && text.contains("Your coaches"),
+        "bug: the refusal leaves out the app-access setting the coach's roster waits on: \
+         {payload}"
+    );
+}
+
 // ════════════════════════════════════════════════════════════════════════
 // Writes
 // ════════════════════════════════════════════════════════════════════════
@@ -1452,10 +1468,7 @@ async fn every_refusal_is_named_and_reaches_no_athletes_calendar() {
     let (refusal, _) = w.in_app(&PushTrainingPlanTool, push("Fiona")).await;
     assert_eq!(reason(&refusal), "coach_follower", "{refusal}");
     assert!(error_text(&refusal).contains("follow this athlete"));
-    assert!(
-        error_text(&refusal).contains("intervals.icu/athletes"),
-        "the refusal names the step the athlete takes on Intervals.icu: {refusal}"
-    );
+    assert_names_both_write_steps(&refusal);
     assert_eq!(w.api.roster_reads(), 1);
     let (refusal, _) = w.in_app(&PrescribeWorkoutTool, prescribe("Fiona")).await;
     assert_eq!(reason(&refusal), "coach_follower", "{refusal}");
@@ -2096,10 +2109,7 @@ async fn every_own_connection_refusal_is_named_and_reaches_no_calendar() {
         .await;
     let (refusal, _) = w.in_app(&PrescribeWorkoutTool, prescribe("Fern")).await;
     assert_eq!(reason(&refusal), "coach_follower", "{refusal}");
-    assert!(
-        error_text(&refusal).contains("intervals.icu/athletes"),
-        "{refusal}"
-    );
+    assert_names_both_write_steps(&refusal);
 
     // Not on the coach's roster at all.
     let rory = w
@@ -2114,10 +2124,7 @@ async fn every_own_connection_refusal_is_named_and_reaches_no_calendar() {
         .await;
     let (refusal, _) = w.in_app(&PrescribeWorkoutTool, prescribe("Rory")).await;
     assert_eq!(reason(&refusal), "athlete_not_on_roster", "{refusal}");
-    assert!(
-        error_text(&refusal).contains("intervals.icu/athletes"),
-        "{refusal}"
-    );
+    assert_names_both_write_steps(&refusal);
     assert_unlinked(&w, rory).await;
 
     // Their own session names no Intervals.icu account.

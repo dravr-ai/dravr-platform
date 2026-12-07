@@ -84,7 +84,7 @@ use pierre_providers::ai_scope::AiGovernedProvider;
 use pierre_providers::{CoreFitnessProvider, OAuth2Credentials};
 use pierre_services::coach_consents::member_consents;
 use pierre_services::coach_platform::{
-    check_roster_transport, coach_platform, with_request_budget, CoachPlatform,
+    check_roster_transport, coach_platform, with_request_budget, CoachAccess, CoachPlatform,
 };
 use pierre_services::delegated_connections::{
     coach_roster_entry, coach_session_state, CoachSession, DelegationServices,
@@ -187,46 +187,6 @@ const fn refused(reason: &'static str, message: String) -> CoachCalendarRefusal 
     CoachCalendarRefusal { reason, message }
 }
 
-/// What a coach asked to do with an athlete's calendar, as a refusal words
-/// it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Access {
-    /// Write it.
-    Write,
-    /// Read its plan: only the planned-workouts tool does (`tools-data`).
-    #[cfg(feature = "tools-data")]
-    Read,
-}
-
-impl Access {
-    /// The verb, as "the link writes nothing".
-    const fn verb(self) -> &'static str {
-        match self {
-            Self::Write => "writes",
-            #[cfg(feature = "tools-data")]
-            Self::Read => "reads",
-        }
-    }
-
-    /// The participle, as "the calendar cannot be written".
-    const fn participle(self) -> &'static str {
-        match self {
-            Self::Write => "written",
-            #[cfg(feature = "tools-data")]
-            Self::Read => "read",
-        }
-    }
-
-    /// The bare verb, as "to write their calendar".
-    const fn infinitive(self) -> &'static str {
-        match self {
-            Self::Write => "write",
-            #[cfg(feature = "tools-data")]
-            Self::Read => "read",
-        }
-    }
-}
-
 impl AuthService {
     /// The writer `requester`, a human coach, writes `athlete`'s training
     /// calendar on `backend` with, or why they may not.
@@ -271,7 +231,13 @@ impl AuthService {
             )));
         }
         let reach = match self
-            .reach(requester, athlete, athlete_tenant, platform, Access::Write)
+            .reach(
+                requester,
+                athlete,
+                athlete_tenant,
+                platform,
+                CoachAccess::Write,
+            )
             .await?
         {
             Ok(reach) => reach,
@@ -300,7 +266,7 @@ impl AuthService {
                 requester,
                 &reach.athlete_id,
                 reach.seat.coach_tenant,
-                Access::Write,
+                CoachAccess::Write,
             )
             .await?
         {
@@ -336,7 +302,7 @@ impl AuthService {
         athlete: Uuid,
         athlete_tenant: TenantId,
         platform: &dyn CoachPlatform,
-        access: Access,
+        access: CoachAccess,
     ) -> AppResult<Result<Reach, CoachCalendarRefusal>> {
         let brand = platform.brand();
         let read = match member_read(
@@ -397,7 +363,7 @@ impl AuthService {
         athlete: Uuid,
         athlete_tenant: TenantId,
         platform: &dyn CoachPlatform,
-        access: Access,
+        access: CoachAccess,
     ) -> AppResult<Result<Reach, CoachCalendarRefusal>> {
         let repos = self.runtime().repos();
         let brand = platform.brand();
@@ -491,25 +457,26 @@ impl AuthService {
     /// athlete's coach; access the platform did not report is read again,
     /// live, then refused as unknown, never taken for a follower's. A read
     /// needs only the athlete listed with an access other than none: the
-    /// platform enforces its own read permission on the read.
+    /// platform enforces its own read permission on the read. A refusal on
+    /// the roster's word ends with what the athlete does on the platform for
+    /// `access` ([`CoachPlatform::coach_access_step`]).
     async fn coach_access(
         &self,
         platform: &dyn CoachPlatform,
         coach: Uuid,
         athlete_id: &str,
         coach_tenant: TenantId,
-        access: Access,
+        access: CoachAccess,
     ) -> AppResult<Result<(), CoachCalendarRefusal>> {
         let brand = platform.brand();
         let step = platform
-            .coach_access_step()
+            .coach_access_step(access)
             .map_or_else(String::new, |step| format!(" {step}"));
         check_roster_transport(self.runtime().provider_registry(), platform)?;
         let services = delegation_services(self.runtime().as_ref());
         let settles: fn(&RosterAthlete) -> bool = match access {
-            Access::Write => |athlete| athlete.access.is_some(),
-            #[cfg(feature = "tools-data")]
-            Access::Read => |_| true,
+            CoachAccess::Write => |athlete| athlete.access.is_some(),
+            CoachAccess::Read => |_| true,
         };
         let Some(entry) =
             coach_roster_entry(services, platform, coach, coach_tenant, athlete_id, settles)
@@ -533,14 +500,14 @@ impl AuthService {
                     access.participle()
                 ),
             ))),
-            (Some(RosterAccess::Follower), Access::Write) => Ok(Err(refused(
+            (Some(RosterAccess::Follower), CoachAccess::Write) => Ok(Err(refused(
                 "coach_follower",
                 format!(
                     "On {brand} you follow this athlete rather than coach them, so {brand} does \
                      not let you write their calendar.{step}"
                 ),
             ))),
-            (None, Access::Write) => Ok(Err(refused(
+            (None, CoachAccess::Write) => Ok(Err(refused(
                 "coach_access_unknown",
                 format!(
                     "{brand} did not say what access your account has to this athlete, so their \
@@ -599,7 +566,13 @@ impl AuthService {
             )));
         }
         let reach = match self
-            .reach(requester, athlete, athlete_tenant, platform, Access::Read)
+            .reach(
+                requester,
+                athlete,
+                athlete_tenant,
+                platform,
+                CoachAccess::Read,
+            )
             .await?
         {
             Ok(reach) => reach,
@@ -612,7 +585,7 @@ impl AuthService {
                     requester,
                     &reach.athlete_id,
                     reach.seat.coach_tenant,
-                    Access::Read,
+                    CoachAccess::Read,
                 )
                 .await
             {
@@ -723,7 +696,7 @@ async fn coach_session_tenant(
 fn coach_session_refusal(
     gap: CoachSessionGap,
     brand: &str,
-    access: Access,
+    access: CoachAccess,
 ) -> CoachCalendarRefusal {
     match gap {
         CoachSessionGap::NeedsReconnect => refused(
@@ -747,7 +720,7 @@ fn coach_session_refusal(
 }
 
 /// The refusal of `access` through a link another coach holds.
-fn another_coach(brand: &str, access: Access) -> CoachCalendarRefusal {
+fn another_coach(brand: &str, access: CoachAccess) -> CoachCalendarRefusal {
     refused(
         "linked_through_another_coach",
         format!(
@@ -765,7 +738,7 @@ fn unreadable_link(
     refusal: CoachReadRefusal,
     requester: Uuid,
     brand: &str,
-    access: Access,
+    access: CoachAccess,
 ) -> CoachCalendarRefusal {
     if link.coach_user_id != requester {
         return another_coach(brand, access);
@@ -819,7 +792,7 @@ mod tests {
                 refusal,
                 requester,
                 "Intervals.icu",
-                Access::Write,
+                CoachAccess::Write,
             );
             assert_eq!(refused.reason, "linked_through_another_coach");
         }
@@ -829,8 +802,9 @@ mod tests {
     fn the_requesters_own_unreadable_link_says_what_to_fix() {
         let coach = Uuid::new_v4();
         let own = link(coach);
-        let reason =
-            |refusal| unreadable_link(&own, refusal, coach, "Intervals.icu", Access::Write).reason;
+        let reason = |refusal| {
+            unreadable_link(&own, refusal, coach, "Intervals.icu", CoachAccess::Write).reason
+        };
         assert_eq!(
             reason(CoachReadRefusal::Unbound(
                 EmailBinding::ProviderEmailMissing
@@ -852,7 +826,7 @@ mod tests {
             CoachReadRefusal::CoachDisconnected,
             coach,
             "Intervals.icu",
-            Access::Write,
+            CoachAccess::Write,
         );
         assert!(words.message.contains("Intervals.icu"), "{}", words.message);
         assert!(
@@ -889,7 +863,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "tools-data")]
     #[test]
     fn a_refused_read_keeps_the_writes_names_in_a_readers_words() {
         let (coach, other) = (Uuid::new_v4(), Uuid::new_v4());
@@ -899,16 +872,21 @@ mod tests {
             CoachReadRefusal::CoachNeedsReconnect,
             CoachReadRefusal::CoachDisconnected,
         ] {
-            let write = unreadable_link(&own, refusal, coach, "Intervals.icu", Access::Write);
-            let read = unreadable_link(&own, refusal, coach, "Intervals.icu", Access::Read);
+            let write = unreadable_link(&own, refusal, coach, "Intervals.icu", CoachAccess::Write);
+            let read = unreadable_link(&own, refusal, coach, "Intervals.icu", CoachAccess::Read);
             assert_eq!(read.reason, write.reason);
             assert!(!read.message.contains("writ"), "{}", read.message);
             assert!(read.message.contains("read"), "{}", read.message);
-            let elsewhere =
-                unreadable_link(&link(other), refusal, coach, "Intervals.icu", Access::Read);
+            let elsewhere = unreadable_link(
+                &link(other),
+                refusal,
+                coach,
+                "Intervals.icu",
+                CoachAccess::Read,
+            );
             assert_eq!(elsewhere.reason, "linked_through_another_coach");
         }
-        let other = another_coach("Intervals.icu", Access::Read);
+        let other = another_coach("Intervals.icu", CoachAccess::Read);
         assert!(
             other.message.contains("reads their calendar"),
             "{}",

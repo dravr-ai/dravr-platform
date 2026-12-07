@@ -80,11 +80,15 @@ pub enum NotificationEvent {
     DelegationConfirmed,
     /// The member declined the coach's link: sent to the coach.
     DelegationDeclined,
-    /// `TrainingPeaks` no longer lists a linked member on the coach's roster,
-    /// so the link ended: sent to the coach.
+    /// The coaching platform no longer lists a linked member on the coach's
+    /// roster, so the link ended: sent to the coach. On a platform that lists
+    /// an athlete only while they let their coaches' apps reach their data,
+    /// the notice carries [`OFF_ROSTER_CAUSE_APP_ACCESS`] and its body names
+    /// that setting as the likely cause.
     DelegationOffRoster,
     /// The same end, sent to the member: their workouts are no longer read
-    /// through the coach's account.
+    /// through the coach's account. Its body names the app-access setting
+    /// whenever the coach's does.
     DelegationOffCoachRoster,
     /// A group's human coach published their draft of the athlete's plan: it
     /// is the plan the athlete reads now. Sent to the athlete.
@@ -315,6 +319,10 @@ impl NotificationEvent {
             Self::DelegationProposed => "notifications.event.delegation_proposed.body",
             Self::DelegationConfirmed => "notifications.event.delegation_confirmed.body",
             Self::DelegationDeclined => "notifications.event.delegation_declined.body",
+            // The plain drops; the renderer takes
+            // `humanCoach.offRoster.appAccessCoach` and
+            // `humanCoach.offRoster.appAccessMember` when the notice carries
+            // [`OFF_ROSTER_CAUSE_APP_ACCESS`].
             Self::DelegationOffRoster => "notifications.event.delegation_off_roster.body",
             Self::DelegationOffCoachRoster => {
                 "notifications.event.delegation_off_coach_roster.body"
@@ -490,6 +498,17 @@ pub const WATCH_PUSH_CAUSE_REFUSED: &str = "refused";
 /// again.
 pub const WATCH_PUSH_RECONNECT_BODY_KEY: &str =
     "notifications.event.watch_push_failed.body_reconnect";
+
+/// The parameter both roster-drop notices carry their cause under, when the
+/// platform points to one.
+pub const OFF_ROSTER_CAUSE_PARAM: &str = "cause";
+/// A roster drop's cause: the athlete's app-access opt-in.
+///
+/// The platform lists an athlete on a coach's roster only while the athlete
+/// lets their coaches' apps reach their data (Intervals.icu), so turning that
+/// setting off drops them as surely as leaving the coach does. A notice
+/// without it says the roster dropped the athlete and nothing of why.
+pub const OFF_ROSTER_CAUSE_APP_ACCESS: &str = "app_access";
 
 /// The parameter an agent message carries its post's first line under.
 ///

@@ -2386,6 +2386,18 @@ pub const KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_TITLE: &str =
 /// Key: whose roster, where. `{0}` coach name, `{1}` group name.
 pub const KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_BODY: &str =
     "notifications.event.delegation_off_coach_roster.body";
+/// Key: a linked member left the coach's roster on a platform with an
+/// app-access opt-in (Intervals.icu); to the coach, naming it as the cause.
+///
+/// Under `humanCoach.*` because it quotes the platform's own label, "Your
+/// coaches". `{0}` member name, `{1}` group name, `{2}` platform name.
+pub const KEY_NOTIFICATION_DELEGATION_OFF_ROSTER_APP_ACCESS_BODY: &str =
+    "humanCoach.offRoster.appAccessCoach";
+/// Key: the same end, to the member, naming the setting they would turn
+/// back on. Under `humanCoach.*` for the same label. `{0}` coach name, `{1}`
+/// group name, `{2}` platform name.
+pub const KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_APP_ACCESS_BODY: &str =
+    "humanCoach.offRoster.appAccessMember";
 /// Key: the athlete's human coach published their plan. `{0}` coach name,
 /// `{1}` goal race name.
 pub const KEY_NOTIFICATION_COACH_PLAN_PUBLISHED_TITLE: &str =

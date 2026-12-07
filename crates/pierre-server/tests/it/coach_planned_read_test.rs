@@ -596,6 +596,26 @@ fn error_text(payload: &Value) -> &str {
         .unwrap_or_else(|| panic!("expected a refusal, got {payload}"))
 }
 
+/// A read refusal that names the app-access setting a coach's roster waits
+/// on, with the choice that lets a follower read too, and never asks the
+/// athlete to make a follower their coach.
+fn assert_names_the_read_step(payload: &Value) {
+    let text = error_text(payload);
+    assert!(
+        text.contains("Who can access your data using apps"),
+        "bug: the refusal leaves out the app-access setting the coach's roster waits on: \
+         {payload}"
+    );
+    assert!(
+        text.contains("Your followers"),
+        "bug: the refusal leaves out the choice that lets a follower read: {payload}"
+    );
+    assert!(
+        !text.contains("(not Follower)"),
+        "bug: a read refusal asks for the Coach role, which a read does not need: {payload}"
+    );
+}
+
 #[tokio::test]
 async fn a_coach_reads_a_linked_athletes_calendar_hidden_drafts_and_all_with_the_coach_key() {
     let w = World::new().await;
@@ -802,6 +822,7 @@ async fn a_linked_athlete_the_roster_no_longer_lists_is_not_read_and_the_link_en
         error_text(&refusal).contains("not yours to read"),
         "{refusal}"
     );
+    assert_names_the_read_step(&refusal);
     assert!(
         w.api.calendar_calls().is_empty(),
         "bug: a calendar the roster no longer lists was read: {:?}",
@@ -833,6 +854,13 @@ async fn an_athletes_own_read_through_a_link_the_roster_no_longer_lists_ends_it(
         "the athlete is told the link ended: {refusal}"
     );
     assert!(
+        refusal
+            .to_string()
+            .contains("Who can access your data using apps"),
+        "bug: the athlete is not told the app-access setting the coach's roster waits on: \
+         {refusal}"
+    );
+    assert!(
         w.api.calendar_calls().is_empty(),
         "bug: a calendar the roster no longer lists was read: {:?}",
         w.api.hits()
@@ -857,6 +885,7 @@ async fn an_own_connection_athlete_off_the_roster_is_read_once_they_let_the_coac
     let (refusal, refused) = w.coach_reads("Rory").await;
     assert!(refused, "{refusal}");
     assert_eq!(reason(&refusal), "athlete_not_on_roster", "{refusal}");
+    assert_names_the_read_step(&refusal);
     assert!(
         w.api.calendar_calls().is_empty(),
         "bug: a calendar the roster does not list was read: {:?}",

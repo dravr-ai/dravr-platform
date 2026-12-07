@@ -663,7 +663,13 @@ personas:
             &service,
             coach,
             comm(tenant),
-            "TrainingPeaks",
+            triggers::RosterPlatform {
+                platform: triggers::LinkPlatform {
+                    provider: "trainingpeaks",
+                    name: "TrainingPeaks",
+                },
+                listing: triggers::RosterListing::Relation,
+            },
             alice,
             "Alice",
             "Crew",

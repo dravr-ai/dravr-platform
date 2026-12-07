@@ -31,7 +31,9 @@ use pierre_contremaitre::messaging_strings::{
     KEY_GROUP_DIGEST_MEMBER_DISTANCE_LINE_PREV, KEY_GROUP_DIGEST_ROOM_SCOPE,
     KEY_GROUP_DIGEST_SUMMARY_DISTANCE, KEY_GROUP_DIGEST_TREND_DECLINING,
     KEY_GROUP_DIGEST_TREND_IMPROVING, KEY_GROUP_DIGEST_TREND_STABLE, KEY_NOTIFICATION_CHANNEL_BODY,
-    KEY_NOTIFICATION_COACH_PLAN_PUBLISHED_NO_RACE_BODY, KEY_NOTIFICATION_PR_DISTANCE_10K,
+    KEY_NOTIFICATION_COACH_PLAN_PUBLISHED_NO_RACE_BODY,
+    KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_APP_ACCESS_BODY,
+    KEY_NOTIFICATION_DELEGATION_OFF_ROSTER_APP_ACCESS_BODY, KEY_NOTIFICATION_PR_DISTANCE_10K,
     KEY_NOTIFICATION_PR_DISTANCE_5K, KEY_NOTIFICATION_PR_DISTANCE_HALF_MARATHON,
     KEY_NOTIFICATION_PR_DISTANCE_MARATHON, KEY_REPLY_GARMIN_ATTRIBUTION,
 };
@@ -40,8 +42,9 @@ use pierre_notifications::events::{
     action_label_key, NotificationEvent, AGENT_MESSAGE_PREVIEW_PARAM,
     AGENT_MESSAGE_PREVIEW_TITLE_PARAM, COACH_ACCESS_DECLINE_REASON_PARAM,
     DATA_ACCESS_COMPANY_PARAM, DATA_ACCESS_DUE_ON_PARAM, DATA_ACCESS_REFERENCE_PARAM,
-    PLAN_PROPOSAL_APPROVED_WATCH_BODY_KEY, PROPOSAL_WATCH_UPDATED_PARAM, WATCH_PUSH_CAUSE_PARAM,
-    WATCH_PUSH_CAUSE_RECONNECT, WATCH_PUSH_RECONNECT_BODY_KEY,
+    OFF_ROSTER_CAUSE_APP_ACCESS, OFF_ROSTER_CAUSE_PARAM, PLAN_PROPOSAL_APPROVED_WATCH_BODY_KEY,
+    PROPOSAL_WATCH_UPDATED_PARAM, WATCH_PUSH_CAUSE_PARAM, WATCH_PUSH_CAUSE_RECONNECT,
+    WATCH_PUSH_RECONNECT_BODY_KEY,
 };
 use serde_json::{Map, Value};
 
@@ -152,6 +155,8 @@ impl<'a> NotificationTextRenderer<'a> {
             NotificationEvent::CoachPhysiologySet => self.coach_physiology_set_body(params),
             NotificationEvent::PlanProposalApproved => self.approved_body(params),
             NotificationEvent::WatchPushFailed => self.watch_push_failed_body(params),
+            NotificationEvent::DelegationOffRoster
+            | NotificationEvent::DelegationOffCoachRoster => self.off_roster_body(event, params),
             NotificationEvent::DataAccessRequestDueSoon
             | NotificationEvent::DataAccessRequestOverdue => self.data_access_body(event, params),
             _ => self.render(event.body_key(), event.body_params(), params),
@@ -278,6 +283,25 @@ impl<'a> NotificationTextRenderer<'a> {
             NotificationEvent::WatchPushFailed.body_key()
         };
         self.line(key, &[&param_text(params.get("provider_name"))])
+    }
+
+    /// A roster drop's body: the one naming the athlete's app-access setting
+    /// as the likely cause when the notice carries
+    /// [`OFF_ROSTER_CAUSE_APP_ACCESS`], the plain drop otherwise. Both fill
+    /// the event's own slots, in its order.
+    fn off_roster_body(&self, event: NotificationEvent, params: &Map<String, Value>) -> String {
+        let app_access = params.get(OFF_ROSTER_CAUSE_PARAM).and_then(Value::as_str)
+            == Some(OFF_ROSTER_CAUSE_APP_ACCESS);
+        let key = match event {
+            NotificationEvent::DelegationOffRoster if app_access => {
+                KEY_NOTIFICATION_DELEGATION_OFF_ROSTER_APP_ACCESS_BODY
+            }
+            NotificationEvent::DelegationOffCoachRoster if app_access => {
+                KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_APP_ACCESS_BODY
+            }
+            _ => event.body_key(),
+        };
+        self.render(key, event.body_params(), params)
     }
 
     /// The body telling an athlete their coach set a threshold: the coach,
@@ -566,13 +590,107 @@ fn param_text(value: Option<&Value>) -> String {
 mod tests {
     use serde_json::{json, Map, Value};
 
-    use super::post_preview;
+    use super::{
+        post_preview, MessagingStringsRegistry, NotificationEvent, NotificationTextRenderer,
+        KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_APP_ACCESS_BODY,
+        KEY_NOTIFICATION_DELEGATION_OFF_ROSTER_APP_ACCESS_BODY, OFF_ROSTER_CAUSE_APP_ACCESS,
+        OFF_ROSTER_CAUSE_PARAM,
+    };
 
     fn params(value: Value) -> Map<String, Value> {
         match value {
             Value::Object(map) => map,
             _ => Map::new(),
         }
+    }
+
+    /// A registry whose four roster-drop bodies are templates of the test's
+    /// own, each naming its key and echoing its three slots, so a rendering
+    /// says which key the renderer took and what filled each slot, whatever
+    /// words the catalogue holds.
+    fn roster_drop_strings() -> MessagingStringsRegistry {
+        let strings = MessagingStringsRegistry::new();
+        for (key, label) in [
+            (
+                NotificationEvent::DelegationOffRoster.body_key(),
+                "coach drop",
+            ),
+            (
+                KEY_NOTIFICATION_DELEGATION_OFF_ROSTER_APP_ACCESS_BODY,
+                "coach app access",
+            ),
+            (
+                NotificationEvent::DelegationOffCoachRoster.body_key(),
+                "member drop",
+            ),
+            (
+                KEY_NOTIFICATION_DELEGATION_OFF_COACH_ROSTER_APP_ACCESS_BODY,
+                "member app access",
+            ),
+        ] {
+            strings.update(
+                key,
+                "en",
+                format!("{label}: {{0}} / {{1}} / {{2}}"),
+                String::new(),
+            );
+        }
+        strings
+    }
+
+    #[test]
+    fn an_app_access_drop_names_the_setting_to_both_sides() {
+        let strings = roster_drop_strings();
+        let renderer = NotificationTextRenderer::new(&strings, "en");
+        let coach = params(json!({
+            "member_name": "Alex",
+            "group_name": "Squad",
+            "platform_name": "Intervals.icu",
+            OFF_ROSTER_CAUSE_PARAM: OFF_ROSTER_CAUSE_APP_ACCESS,
+        }));
+        assert_eq!(
+            renderer.body(NotificationEvent::DelegationOffRoster, &coach),
+            "coach app access: Alex / Squad / Intervals.icu",
+            "bug: the coach's app-access drop does not name the setting, or fills the wrong slots"
+        );
+        let member = params(json!({
+            "coach_name": "Casey",
+            "group_name": "Squad",
+            "platform_name": "Intervals.icu",
+            OFF_ROSTER_CAUSE_PARAM: OFF_ROSTER_CAUSE_APP_ACCESS,
+        }));
+        assert_eq!(
+            renderer.body(NotificationEvent::DelegationOffCoachRoster, &member),
+            "member app access: Casey / Squad / Intervals.icu",
+            "bug: the member's app-access drop does not name the setting, or fills the wrong slots"
+        );
+    }
+
+    #[test]
+    fn a_drop_without_the_cause_keeps_the_plain_body() {
+        let strings = roster_drop_strings();
+        let renderer = NotificationTextRenderer::new(&strings, "en");
+        let coach = params(json!({
+            "member_name": "Sam",
+            "group_name": "Squad",
+            "platform_name": "TrainingPeaks",
+        }));
+        assert_eq!(
+            renderer.body(NotificationEvent::DelegationOffRoster, &coach),
+            "coach drop: Sam / Squad / TrainingPeaks",
+            "bug: a coach's drop with no cause names the app-access setting"
+        );
+        let member = params(json!({
+            "coach_name": "Casey",
+            "group_name": "Squad",
+            "platform_name": "TrainingPeaks",
+            OFF_ROSTER_CAUSE_PARAM: "something_else",
+        }));
+        assert_eq!(
+            renderer.body(NotificationEvent::DelegationOffCoachRoster, &member),
+            "member drop: Casey / Squad / TrainingPeaks",
+            "bug: a member's drop with a cause other than app access names the setting"
+        );
     }
 
     #[test]

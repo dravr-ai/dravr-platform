@@ -96,7 +96,7 @@ describe('CoachConsentsSection', () => {
       within(block).getByRole('checkbox', { name: /Let Casey Coach put workouts on your Intervals\.icu calendar/ }),
     ).not.toBeChecked();
     expect(within(block).getByTestId('coach-consent-calendar-step')).toHaveTextContent(
-      'On Intervals.icu, Casey Coach must also be your human coach there: open intervals.icu/athletes, click Casey Coach and pick the Coach role, not Follower.',
+      'On Intervals.icu, Casey Coach must also be your human coach there: open intervals.icu/athletes, click Casey Coach and pick the Coach role, not Follower. Then, under Settings → Apps, set “Who can access your data using apps” to “Your coaches”.',
     );
     // A relationship that does not offer wellness shows no wellness switch.
     expect(within(block).queryByTestId('coach-consent-wellness_read')).toBeNull();
